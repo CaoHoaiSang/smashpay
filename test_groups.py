@@ -6,7 +6,7 @@ os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="smashpay-groups-")
 from fastapi.testclient import TestClient
 
 from database import DATA_DIR, db_cursor, init_db
-from main import app
+from main import _prune_all_orphaned_expense_participants, app
 
 
 def _auth(token: str) -> dict:
@@ -204,3 +204,111 @@ def test_groups_isolate_ledgers_and_backup():
 
     backups = list((DATA_DIR / "backups").glob("badminton-*.db"))
     assert backups, "daily sqlite backup was not written"
+
+
+def test_removing_session_participant_prunes_expense_splits_and_template_clone():
+    init_db()
+    with TestClient(app) as client:
+        group = client.post("/api/groups", json={"name": "Nhóm Bánh Ngọt"}).json()
+        token = group["token"]
+        members = [
+            client.post("/api/members", headers=_auth(token), json={"name": name}).json()
+            for name in ("An", "Binh", "Chi", "Dung", "Em", "Khach")
+        ]
+        mids = [m["id"] for m in members]
+        five_ids = mids[:5]
+        sixth_id = mids[5]
+
+        sess = client.post(
+            "/api/sessions",
+            headers=_auth(token),
+            json={"title": "Buổi 1", "played_at": "2026-11-24", "participant_ids": mids},
+        ).json()
+        sid = sess["session"]["id"]
+
+        created = client.post(
+            f"/api/sessions/{sid}/expenses",
+            headers=_auth(token),
+            json={
+                "category": "snack",
+                "title": "Bánh / Ăn nhẹ",
+                "split_type": "itemized",
+                "payer_id": mids[0],
+                "items": [{"item_name": "Bánh loại 1", "amount": 30000, "pricing_mode": "per_person", "participant_ids": mids}],
+                "base_updated_at": sess["session"]["updated_at"],
+            },
+        )
+        assert created.status_code == 201
+        assert created.json()["expenses"][0]["computed_total"] == 180000
+
+        # Remove 6th person via Sửa buổi: splits must prune immediately and stay pruned if re-added.
+        removed = client.put(
+            f"/api/sessions/{sid}",
+            headers=_auth(token),
+            json={"participant_ids": five_ids, "base_updated_at": created.json()["session"]["updated_at"]},
+        )
+        assert removed.status_code == 200
+        snack_after_remove = removed.json()["expenses"][0]
+        assert snack_after_remove["computed_total"] == 150000
+        assert snack_after_remove["items"][0]["participant_ids"] == sorted(five_ids)
+
+        readded = client.put(
+            f"/api/sessions/{sid}",
+            headers=_auth(token),
+            json={"participant_ids": mids, "base_updated_at": removed.json()["session"]["updated_at"]},
+        )
+        assert readded.status_code == 200
+        assert readded.json()["expenses"][0]["items"][0]["participant_ids"] == sorted(five_ids)
+
+        # Simulate pre-existing orphaned DB row for a non-session member; read, clone, and startup heal must drop it.
+        without_sixth = client.put(
+            f"/api/sessions/{sid}",
+            headers=_auth(token),
+            json={"participant_ids": five_ids, "base_updated_at": readded.json()["session"]["updated_at"]},
+        )
+        assert without_sixth.status_code == 200
+        item_id = without_sixth.json()["expenses"][0]["items"][0]["id"]
+        with db_cursor() as cur:
+            cur.execute("INSERT INTO expense_item_participants (item_id, member_id) VALUES (?, ?)", (item_id, sixth_id))
+
+        fetched = client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()
+        assert fetched["expenses"][0]["items"][0]["participant_ids"] == sorted(five_ids)
+
+        cloned = client.post(
+            "/api/sessions",
+            headers=_auth(token),
+            json={
+                "title": "Buổi 2",
+                "played_at": "2026-12-01",
+                "participant_ids": mids,
+                "template_session_id": sid,
+            },
+        )
+        assert cloned.status_code == 201
+        assert cloned.json()["expenses"][0]["computed_total"] == 150000
+        assert cloned.json()["expenses"][0]["items"][0]["participant_ids"] == sorted(five_ids)
+
+        with db_cursor() as cur:
+            _prune_all_orphaned_expense_participants(cur)
+            cur.execute("SELECT member_id FROM expense_item_participants WHERE item_id = ? ORDER BY member_id", (item_id,))
+            assert [r["member_id"] for r in cur.fetchall()] == sorted(five_ids)
+
+        # Adding an expense directly ignores any group member who is not in this session.
+        non_session_exp = client.post(
+            f"/api/sessions/{sid}/expenses",
+            headers=_auth(token),
+            json={
+                "category": "parking",
+                "title": "Gửi xe",
+                "split_type": "parking",
+                "payer_id": mids[0],
+                "parking_mode": "separate_payer",
+                "unit_fee": 5000,
+                "participant_ids": mids,
+                "base_updated_at": fetched["session"]["updated_at"],
+            },
+        )
+        assert non_session_exp.status_code == 201
+        parking = next(e for e in non_session_exp.json()["expenses"] if e["category"] == "parking")
+        assert parking["computed_total"] == 25000
+        assert parking["participant_ids"] == sorted(five_ids)

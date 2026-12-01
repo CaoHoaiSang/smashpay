@@ -5,7 +5,7 @@ import tempfile
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -34,6 +34,8 @@ app.add_middleware(
 @app.on_event("startup")
 def on_startup() -> None:
     init_db()
+    with db_cursor() as cur:
+        _prune_all_orphaned_expense_participants(cur)
     backup_db_daily()
 
 
@@ -236,6 +238,51 @@ def _expense_member_ids(payload: ExpenseIn) -> List[int]:
     return ids
 
 
+def _session_participant_ids(cur, session_id: int) -> set:
+    cur.execute("SELECT member_id FROM session_participants WHERE session_id = ?", (session_id,))
+    return {row["member_id"] for row in cur.fetchall()}
+
+
+def _prune_all_orphaned_expense_participants(cur, session_id: Optional[int] = None) -> None:
+    """Remove expense/item splits for members not in that session's participants."""
+    scope = "AND e.session_id = ?" if session_id is not None else ""
+    params: Tuple[Any, ...] = (session_id,) if session_id is not None else ()
+    cur.execute(
+        f"""
+        DELETE FROM expense_participants
+        WHERE EXISTS (
+            SELECT 1 FROM expenses e
+            WHERE e.id = expense_participants.expense_id
+              {scope}
+              AND NOT EXISTS (
+                  SELECT 1 FROM session_participants sp
+                  WHERE sp.session_id = e.session_id
+                    AND sp.member_id = expense_participants.member_id
+              )
+        )
+        """,
+        params,
+    )
+    cur.execute(
+        f"""
+        DELETE FROM expense_item_participants
+        WHERE EXISTS (
+            SELECT 1
+            FROM expense_items ei
+            JOIN expenses e ON e.id = ei.expense_id
+            WHERE ei.id = expense_item_participants.item_id
+              {scope}
+              AND NOT EXISTS (
+                  SELECT 1 FROM session_participants sp
+                  WHERE sp.session_id = e.session_id
+                    AND sp.member_id = expense_item_participants.member_id
+              )
+        )
+        """,
+        params,
+    )
+
+
 def _group_login(cur, group_row, role: str) -> Dict[str, Any]:
     token = _issue_token(cur, group_row["id"], role)
     group = {
@@ -271,6 +318,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         (session_id,),
     )
     participants = [dict(r) for r in cur.fetchall()]
+    session_pids = {p["id"] for p in participants}
 
     cur.execute(
         """
@@ -291,7 +339,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
             "SELECT member_id FROM expense_participants WHERE expense_id = ? ORDER BY member_id ASC",
             (exp_id,),
         )
-        exp["participant_ids"] = [r["member_id"] for r in cur.fetchall()]
+        exp["participant_ids"] = [r["member_id"] for r in cur.fetchall() if r["member_id"] in session_pids]
 
         cur.execute(
             "SELECT * FROM expense_items WHERE expense_id = ? ORDER BY id ASC",
@@ -303,7 +351,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
                 "SELECT member_id FROM expense_item_participants WHERE item_id = ? ORDER BY member_id ASC",
                 (item["id"],),
             )
-            item["participant_ids"] = [r["member_id"] for r in cur.fetchall()]
+            item["participant_ids"] = [r["member_id"] for r in cur.fetchall() if r["member_id"] in session_pids]
         exp["items"] = item_rows
         expenses.append(exp)
 
@@ -642,7 +690,7 @@ def _copy_session_expenses(cur, source_id: int, dest_id: int, participant_ids: s
     People who are not coming this time are dropped from each split. A fixed
     invoice stays the same amount and is split among whoever remains.
     """
-    allowed = set(participant_ids)
+    allowed = set(participant_ids) & _session_participant_ids(cur, source_id)
     cur.execute("SELECT * FROM expenses WHERE session_id = ? ORDER BY id ASC", (source_id,))
     expenses = [dict(row) for row in cur.fetchall()]
     for exp in expenses:
@@ -801,6 +849,7 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
                     "INSERT OR IGNORE INTO session_participants (session_id, member_id, payer_member_id) VALUES (?, ?, ?)",
                     (session_id, mid, payer),
                 )
+            _prune_all_orphaned_expense_participants(cur, session_id=session_id)
 
         return _load_session_full(cur, session_id, access["group_id"])
 
@@ -858,12 +907,12 @@ def delete_session(session_id: int, base_updated_at: Optional[str] = None, acces
 # ---------- Expenses API ----------
 
 
-def _write_expense_children(cur, expense_id: int, payload: ExpenseIn) -> None:
+def _write_expense_children(cur, expense_id: int, payload: ExpenseIn, allowed_pids: set) -> None:
     cur.execute("DELETE FROM expense_participants WHERE expense_id = ?", (expense_id,))
     cur.execute("DELETE FROM expense_items WHERE expense_id = ?", (expense_id,))
 
     if payload.split_type in ("equal_split", "parking"):
-        for mid in set(payload.participant_ids):
+        for mid in set(payload.participant_ids) & allowed_pids:
             cur.execute(
                 "INSERT OR IGNORE INTO expense_participants (expense_id, member_id) VALUES (?, ?)",
                 (expense_id, mid),
@@ -878,22 +927,22 @@ def _write_expense_children(cur, expense_id: int, payload: ExpenseIn) -> None:
                 (expense_id, item.item_name.strip(), item.amount, item.pricing_mode),
             )
             item_id = cur.lastrowid
-            for mid in set(item.participant_ids):
+            for mid in set(item.participant_ids) & allowed_pids:
                 cur.execute(
                     "INSERT OR IGNORE INTO expense_item_participants (item_id, member_id) VALUES (?, ?)",
                     (item_id, mid),
                 )
 
 
-def _compute_stored_total(payload: ExpenseIn) -> int:
+def _compute_stored_total(payload: ExpenseIn, allowed_pids: set) -> int:
     if payload.split_type == "equal_split":
         return payload.total_amount
     if payload.split_type == "parking":
-        return payload.unit_fee * len(set(payload.participant_ids))
+        return payload.unit_fee * len(set(payload.participant_ids) & allowed_pids)
     if payload.split_type == "itemized":
         total = 0
         for item in payload.items:
-            cnt = len(set(item.participant_ids))
+            cnt = len(set(item.participant_ids) & allowed_pids)
             if cnt == 0:
                 continue
             if item.pricing_mode == "per_person":
@@ -917,7 +966,8 @@ def create_expense(session_id: int, payload: ExpenseIn, access: Dict[str, Any] =
         _guard_fresh(session_row["updated_at"], payload.base_updated_at)
         _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
 
-        stored_total = _compute_stored_total(payload)
+        allowed_pids = _session_participant_ids(cur, session_id)
+        stored_total = _compute_stored_total(payload, allowed_pids)
         cur.execute(
             """
             INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount, parking_mode, unit_fee)
@@ -935,7 +985,7 @@ def create_expense(session_id: int, payload: ExpenseIn, access: Dict[str, Any] =
             ),
         )
         expense_id = cur.lastrowid
-        _write_expense_children(cur, expense_id, payload)
+        _write_expense_children(cur, expense_id, payload, allowed_pids)
         cur.execute(
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
             (session_id,),
@@ -962,7 +1012,8 @@ def update_expense(expense_id: int, payload: ExpenseIn, access: Dict[str, Any] =
         _guard_fresh(row["updated_at"], payload.base_updated_at)
         _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
 
-        stored_total = _compute_stored_total(payload)
+        allowed_pids = _session_participant_ids(cur, session_id)
+        stored_total = _compute_stored_total(payload, allowed_pids)
         cur.execute(
             """
             UPDATE expenses
@@ -981,7 +1032,7 @@ def update_expense(expense_id: int, payload: ExpenseIn, access: Dict[str, Any] =
                 expense_id,
             ),
         )
-        _write_expense_children(cur, expense_id, payload)
+        _write_expense_children(cur, expense_id, payload, allowed_pids)
         cur.execute(
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
             (session_id,),

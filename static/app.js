@@ -1568,7 +1568,7 @@ function renderExpensesList(expenses, participants) {
         const rows = (exp.items || [])
           .map((it) => {
             const names = it.participant_ids.map((id) => nameById[id]).filter(Boolean);
-            const sub = it.pricing_mode === "per_person" ? it.amount * names.length : it.amount;
+            const sub = names.length === 0 ? 0 : it.pricing_mode === "per_person" ? it.amount * names.length : it.amount;
             const modeLabel =
               it.pricing_mode === "per_person"
                 ? `${vnd(it.amount)}/người × ${names.length}`
@@ -2279,6 +2279,27 @@ window.deleteSession = async function (id) {
 
 // ---------- Expense Modal ----------
 
+function sessionParticipantIdSet() {
+  return new Set((state.current?.participants || []).map((p) => p.id));
+}
+
+function filterToSessionParticipants(ids, validSet = sessionParticipantIdSet()) {
+  return Array.from(ids || []).filter((id) => validSet.has(id));
+}
+
+function itemCalcDisplay(item, validSet = sessionParticipantIdSet()) {
+  const amt = Number(item.amount) || 0;
+  const cnt = filterToSessionParticipants(item.participant_ids, validSet).length;
+  const sub = cnt === 0 ? 0 : item.pricing_mode === "per_person" ? amt * cnt : amt;
+  const text =
+    cnt === 0
+      ? "Chưa chọn người"
+      : item.pricing_mode === "per_person"
+      ? `${vnd(amt)}/người × ${cnt} người = ${vnd(sub)}`
+      : `Chia đều ${vnd(amt)} / ${cnt} người ≈ ${vnd(Math.round(amt / cnt))}/người`;
+  return { cnt, sub, text };
+}
+
 function populatePayerSelect(selectedId = null) {
   const sel = document.getElementById("input-expense-payer");
   const participants = state.current ? state.current.participants : [];
@@ -2344,16 +2365,17 @@ window.openEditExpense = function (expenseId) {
   populatePayerSelect(exp.payer_id);
 
   configureExpenseModalBlocks(exp.split_type);
+  const sessionPids = sessionParticipantIdSet();
 
   if (exp.split_type === "equal_split") {
     document.getElementById("input-expense-total").value = exp.total_amount;
-    state.expenseDraft.equalIds = new Set(exp.participant_ids);
+    state.expenseDraft.equalIds = new Set(filterToSessionParticipants(exp.participant_ids, sessionPids));
     renderEqualChips();
   } else if (exp.split_type === "parking") {
     const mode = exp.parking_mode || "separate_payer";
     document.querySelector(`input[name="parking_mode"][value="${mode}"]`).checked = true;
     document.getElementById("input-parking-unit").value = moneyOrFallback(exp.unit_fee, 5000);
-    state.expenseDraft.parkingIds = new Set(exp.participant_ids);
+    state.expenseDraft.parkingIds = new Set(filterToSessionParticipants(exp.participant_ids, sessionPids));
     updateParkingModeVisibility();
     renderParkingChips();
   } else if (exp.split_type === "itemized") {
@@ -2361,7 +2383,7 @@ window.openEditExpense = function (expenseId) {
       item_name: it.item_name,
       amount: it.amount,
       pricing_mode: it.pricing_mode || "per_person",
-      participant_ids: new Set(it.participant_ids),
+      participant_ids: new Set(filterToSessionParticipants(it.participant_ids, sessionPids)),
     }));
     if (state.expenseDraft.items.length === 0) {
       state.expenseDraft.items.push({
@@ -2395,7 +2417,7 @@ function updateParkingModeVisibility() {
 function updateParkingPreview() {
   const raw = document.getElementById("input-parking-unit").value;
   const unit = String(raw).trim() === "" ? 5000 : Math.max(0, Math.round(Number(raw)) || 0);
-  const count = state.expenseDraft.parkingIds.size;
+  const count = filterToSessionParticipants(state.expenseDraft.parkingIds).length;
   const mode = document.querySelector('input[name="parking_mode"]:checked')?.value;
   const total = unit * count;
   const el = document.getElementById("parking-preview");
@@ -2447,13 +2469,12 @@ window.toggleParkingChip = function (id) {
 function renderItemizedRows() {
   const wrap = document.getElementById("itemized-rows");
   const participants = state.current?.participants || [];
+  const sessionPids = sessionParticipantIdSet();
   let grandTotal = 0;
 
   wrap.innerHTML = state.expenseDraft.items
     .map((item, idx) => {
-      const amt = Number(item.amount) || 0;
-      const cnt = item.participant_ids.size;
-      const sub = cnt === 0 ? 0 : item.pricing_mode === "per_person" ? amt * cnt : amt;
+      const { sub, text: calcText } = itemCalcDisplay(item, sessionPids);
       grandTotal += sub;
 
       const chipsHtml = participants
@@ -2464,13 +2485,6 @@ function renderItemizedRows() {
           )}</button>`;
         })
         .join("");
-
-      const calcText =
-        cnt === 0
-          ? "Chưa chọn người"
-          : item.pricing_mode === "per_person"
-          ? `${vnd(amt)}/người × ${cnt} người = ${vnd(sub)}`
-          : `Chia đều ${vnd(amt)} / ${cnt} người ≈ ${vnd(Math.round(amt / cnt))}/người`;
 
       return `
         <div class="item-row-card">
@@ -2500,21 +2514,15 @@ window.updateItemField = function (idx, field, val) {
   state.expenseDraft.items[idx][field] = field === "amount" ? (val === "" ? "" : Number(val)) : val;
   if (field === "amount") {
     // Recompute totals smoothly without losing input focus
+    const sessionPids = sessionParticipantIdSet();
     let grandTotal = 0;
     const cards = document.querySelectorAll(".item-row-card");
     state.expenseDraft.items.forEach((item, i) => {
-      const amt = Number(item.amount) || 0;
-      const cnt = item.participant_ids.size;
-      const sub = cnt === 0 ? 0 : item.pricing_mode === "per_person" ? amt * cnt : amt;
+      const { sub, text } = itemCalcDisplay(item, sessionPids);
       grandTotal += sub;
       const foot = cards[i]?.querySelector(".item-row-foot");
       if (foot) {
-        foot.children[0].textContent =
-          cnt === 0
-            ? "Chưa chọn người"
-            : item.pricing_mode === "per_person"
-            ? `${vnd(amt)}/người × ${cnt} người = ${vnd(sub)}`
-            : `Chia đều ${vnd(amt)} / ${cnt} người ≈ ${vnd(Math.round(amt / cnt))}/người`;
+        foot.children[0].textContent = text;
         foot.children[1].textContent = vnd(sub);
       }
     });
@@ -2571,9 +2579,11 @@ async function submitExpenseForm(e) {
     items: [],
   };
 
+  const sessionPids = sessionParticipantIdSet();
+
   if (splitType === "equal_split") {
     payload.total_amount = Number(document.getElementById("input-expense-total").value) || 0;
-    payload.participant_ids = Array.from(state.expenseDraft.equalIds);
+    payload.participant_ids = filterToSessionParticipants(state.expenseDraft.equalIds, sessionPids);
     if (payload.participant_ids.length === 0) {
       showToast("Hãy chọn ít nhất 1 người chia khoản này.");
       return;
@@ -2582,19 +2592,19 @@ async function submitExpenseForm(e) {
     const mode = document.querySelector('input[name="parking_mode"]:checked')?.value || "separate_payer";
     payload.parking_mode = mode;
     payload.unit_fee = readMoneyInput("input-parking-unit", 5000);
-    payload.participant_ids = Array.from(state.expenseDraft.parkingIds);
+    payload.participant_ids = filterToSessionParticipants(state.expenseDraft.parkingIds, sessionPids);
     if (mode === "included_in_court") {
       payload.payer_id = null;
     }
   } else if (splitType === "itemized") {
     payload.items = state.expenseDraft.items
-      .filter((it) => Number(it.amount) > 0 && it.participant_ids.size > 0)
       .map((it) => ({
         item_name: it.item_name.trim() || "Món",
         amount: Number(it.amount),
         pricing_mode: it.pricing_mode,
-        participant_ids: Array.from(it.participant_ids),
-      }));
+        participant_ids: filterToSessionParticipants(it.participant_ids, sessionPids),
+      }))
+      .filter((it) => it.amount > 0 && it.participant_ids.length > 0);
     if (payload.items.length === 0) {
       showToast("Hãy nhập giá và tích chọn người cho ít nhất 1 dòng món.");
       return;
