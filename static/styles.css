@@ -6692,6 +6692,19 @@ body.is-pro-group .tip-nudge {
   white-space: nowrap;
 }
 
+/* Footer links to the guide pages */
+.footer-guides {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 0.8rem;
+}
+
+.footer-guides a {
+  color: var(--text-muted);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
 /* Mini tournament (giải mini) */
 .tournament-intro {
   margin: 0 0 12px;

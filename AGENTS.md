@@ -23,6 +23,7 @@
 | `api/routes_voice.py` | `/api/voice/transcribe`, `/api/health` | |
 | `api/routes_advisor.py` | `/api/advisor/racket`, `/api/advisor/gear` (Tư vấn cầu lông, **public**, không cần nhóm) | 240 lượt/10 phút/IP; 403 khi chủ web tắt mục tư vấn. Link shop bọc qua `advisor.link_template` (chỉ ở server). |
 | `api/routes_tournaments.py` + `tournament.py` | Giải mini: `GET/POST /api/tournaments`, `PUT/DELETE /api/tournaments/{id}/matches/{no}` (nhập / xóa tỷ số), `POST .../finish`, `DELETE /api/tournaments/{id}`. `tournament.py` thuần: `make_teams` (đôi: mạnh nhất + yếu nhất), `round_robin` (xoay vòng), `standings` (thắng → hiệu số → điểm ghi), `sync_final`, `champion` | 1 giải đang mở/nhóm (409); 3–10 đội; đội + trận lưu JSON trong `tournaments.data`; trận tính Elo giữ `elo_match_id` để sửa/xóa không bị nhân đôi. |
+| `api/routes_seo.py` + `seo_pages.py` | Trang cho Google (HTML dựng sẵn ở server, không cần JS): `/vot-cau-long` (bảng vợt theo trình độ + cước + cầu, lấy từ `advisor_catalog.json`), `/luat-cau-long-3x15`, `/robots.txt`, `/sitemap.xml` | Đăng ký **trước** SPA fallback. Link chuẩn (canonical) dùng `SMASHPAY_PUBLIC_URL` (mặc định `https://smashpay.bot-keep.xyz`), **không** đọc header Host. Link shop bọc `advisor.link_template`, gắn `rel="sponsored nofollow"`. |
 | `api/routes_fund.py` | Quỹ nhóm: `GET /api/fund` (tiền quỹ, số dư từng người, lịch sử), `PUT /api/fund/settings` (thủ quỹ, mức nộp gợi ý), `POST/DELETE /api/fund/entries` (nộp / rút), `GET/POST/DELETE /api/sessions/{id}/fund` (xem trước / trừ quỹ cho buổi / hoàn tác) | Ghi cần PRO khi chủ web bật `pro.fund_pro_only` (402); đọc và hoàn tác luôn được. |
 | `api/routes_signups.py` | Đăng ký buổi tới: `/api/signups*` (nhóm: tạo, đóng/mở, thêm/xóa tên, xóa lịch, `POST /api/signups/{id}/session` tạo buổi) và `/api/public/signups/{token}*` (link công khai `/?dk=<token>`: xem, ghi tên, tự hủy bằng `device_key`) | Ghi tên công khai 20 lần/giờ/IP; token 10 ký tự **khác** mã mời; tối đa 10 lịch đang mở/nhóm, 200 tên/lịch. |
 | `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. `groups.plan` (`free`/`pro`) + `groups.pro_until` (ngày cuối, giờ VN) thêm bằng `_ensure_group_plan_columns` (idempotent); bảng `pro_requests`. Bảng `matches` (`_ensure_match_tables`): `group_id`, `played_at` (giờ VN), `a1_id/a2_id/b1_id/b2_id` (a2/b2 NULL khi đánh đơn), `sets_a/sets_b`, `set_scores` (JSON), `winner`. `sessions.guest_fee` + `session_participants.is_guest` (`_ensure_guest_fee_columns`, chụp trạng thái khách lúc vào buổi). `groups.pro_trial_until` + `groups.referral_rewarded`. Bảng `signups` + `signup_entries` (`_ensure_signup_tables`). Bảng `fund_entries` (số tiền có dấu) + `fund_settings`, cột `sessions.fund_applied_at` / `fund_marked_ids` (`_ensure_fund_tables`). Bảng `tournaments` (`_ensure_tournament_tables`). |
@@ -44,13 +45,13 @@
 | `test_groups.py` | Integration test phân tách nhóm, backup, mẫu buổi, lọc thành viên & migration cột PRO | Dùng `TestClient(app)` với `DATA_DIR` tạm. |
 | `test_monetization.py` | Integration test config kiếm tiền, chặn XSS URL, `.env`, tracking, `#admin-stats`, gói PRO (yêu cầu, kích hoạt, hết hạn, báo cáo CSV 401/402/403, dùng thử, thưởng giới thiệu) | Chạy qua `pytest`. |
 | `static/advisor.js` | Popup Tư vấn cầu lông (3 tab: Chọn vợt · Giày/Cước/Cầu · Luật cầu lông) | **Chỉ tải khi mở lần đầu** (`openAdvisor()` trong app.js). Mở thẳng bằng `/#tu-van`, `/#tu-van-vot`, `/#luat`, `/#luat-cau-long`. Câu trả lời lưu `localStorage["smashpay.advisor"]`. Kiểm tra `node -c static/advisor.js`. |
-| `test_advisor.py`, `test_pairing.py`, `test_guest_fee.py`, `test_debts.py`, `test_signups.py`, `test_fund.py`, `test_tournament.py`, `test_tournaments_api.py` | Test cho tư vấn, chia cặp, giá khách vãng lai, công nợ, đăng ký buổi, quỹ nhóm (tiền quỹ luôn bằng tổng số dư), giải mini | `test_pairing.py`, `test_tournament.py` chạy được cả bằng `unittest`. |
+| `test_advisor.py`, `test_pairing.py`, `test_guest_fee.py`, `test_debts.py`, `test_signups.py`, `test_fund.py`, `test_tournament.py`, `test_tournaments_api.py`, `test_seo.py` | Test cho tư vấn, chia cặp, giá khách vãng lai, công nợ, đăng ký buổi, quỹ nhóm (tiền quỹ luôn bằng tổng số dư), giải mini, trang SEO | `test_pairing.py`, `test_tournament.py` chạy được cả bằng `unittest`. |
 
 ---
 
 ## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 8a89bf6`, deploy 2026-12-12 — gồm PRO, Elo, thẻ sản phẩm có hình, link Cake, bộ icon, tiêu đề mới, nhãn PRO chỉ cho nhóm PRO; `v=5.18`)
 
-> **Đêm 2026-12-12 (nhánh `feat/night-upgrades`, `v=5.19`, CHƯA deploy — chờ chủ web đồng ý):** mục 12–22 bên dưới.
+> **Đêm 2026-12-12 (nhánh `feat/night-upgrades`, `v=5.19`, CHƯA deploy — chờ chủ web đồng ý):** mục 12–23 bên dưới.
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
@@ -156,7 +157,9 @@
 
 21. **Trang đăng ký công khai mời người lạ** dùng app: khung cuối trang có "Tạo nhóm của bạn" (mở màn hình vào nhóm) và "Tư vấn chọn vợt" (sự kiện `signup_view` với `cta_group` / `cta_advisor`).
 
-22. **Icon mới cùng phong cách** `static/img/icons/`: `racket`, `rulebook`, `shoe`, `ticket`, `pairs`, `calendar`, `piggy`, `cup`.
+22. **Trang tìm kiếm Google (2026-12-12)** — `/vot-cau-long` ("Chọn vợt cầu lông theo trình độ và ngân sách": cách đọc thông số, 4 bảng vợt theo trình độ có giá tham khảo, cước, quả cầu, nút sang Tư vấn tương tác `/#tu-van-vot`) và `/luat-cau-long-3x15` (bảng so sánh 3×21 / 3×15, luật giữ nguyên, câu hỏi thường gặp, nguồn BWF). Có `robots.txt` + `sitemap.xml`, `<meta name="description">` cho trang chủ, link 2 trang ở chân trang app. Sau khi deploy: chủ web nên khai báo sitemap trong Google Search Console.
+
+23. **Icon mới cùng phong cách** `static/img/icons/`: `racket`, `rulebook`, `shoe`, `ticket`, `pairs`, `calendar`, `piggy`, `cup`.
 
 ---
 

@@ -18,6 +18,7 @@ from api import (
     routes_members,
     routes_monetization,
     routes_pro,
+    routes_seo,
     routes_sessions,
     routes_signups,
     routes_tournaments,
@@ -67,6 +68,7 @@ for module in (
     routes_fund,
     routes_tournaments,
     routes_voice,
+    routes_seo,
 ):
     app.include_router(module.router)
 
