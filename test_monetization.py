@@ -876,6 +876,8 @@ def test_pro_config_is_admin_editable_and_free_groups_are_unchanged(monkeypatch)
             "price_month": 29000,
             "price_year": 249000,
             "note_prefix": "PRO",
+            "trial_days": 14,
+            "referral_days": 30,
         }
 
         cfg = _full_config(
@@ -906,3 +908,71 @@ def test_pro_config_is_admin_editable_and_free_groups_are_unchanged(monkeypatch)
         # Selling is off, but the owner card still loads (a PRO group keeps its perks).
         assert client.get("/api/group/pro", headers=_auth(owner)).status_code == 200
         assert client.get("/api/monetization/config").json()["affiliates"]  # shelf data untouched
+
+
+def test_pro_trial_once_per_group_and_referral_reward_on_first_paid_pro(monkeypatch):
+    monkeypatch.delenv("SMASHPAY_MONETIZATION_FILE", raising=False)
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    today = today_vn()
+    with TestClient(app) as client:
+        public = client.get("/api/monetization/config").json()["pro"]
+        assert public["trial_days"] == 14 and public["referral_days"] == 30
+
+        owner, group = _new_group(client, "CLB Dùng Thử")
+        member = _member_token(client, owner, group["invite_code"])
+        card = client.get("/api/group/pro", headers=_auth(owner)).json()
+        assert card["trial"] == {"days": 14, "available": True, "active": False}
+        assert card["referral_days"] == 30
+
+        # Only the owner starts it; it runs 14 days counting today; only once.
+        assert client.post("/api/group/pro-trial", headers=_auth(member)).status_code == 403
+        started = client.post("/api/group/pro-trial", headers=_auth(owner))
+        assert started.status_code == 200, started.text
+        assert started.json()["pro_until"] == (today + timedelta(days=13)).isoformat()
+        assert client.get("/api/group", headers=_auth(member)).json()["is_pro"] is True
+        card = client.get("/api/group/pro", headers=_auth(owner)).json()
+        assert card["trial"]["active"] is True and card["trial"]["available"] is False
+        assert client.post("/api/group/pro-trial", headers=_auth(owner)).status_code == 409
+        # Once the trial ended, it cannot be started again.
+        _set_pro_until(group["id"], (today - timedelta(days=1)).isoformat())
+        with db_cursor() as cur:
+            cur.execute("UPDATE groups SET pro_trial_until = pro_until WHERE id = ?", (group["id"],))
+        assert client.post("/api/group/pro-trial", headers=_auth(owner)).status_code == 409
+        listing = client.get("/api/admin/pro", headers=ADMIN).json()
+        assert any(g["id"] == group["id"] for g in listing["groups"])
+
+        # A group that already had paid PRO gets no trial.
+        paid_owner, paid_group = _new_group(client, "CLB Đã Trả")
+        _set_pro_until(paid_group["id"], (today - timedelta(days=3)).isoformat())
+        assert client.get("/api/group/pro", headers=_auth(paid_owner)).json()["trial"]["available"] is False
+
+        # Referral: B joins through A's link; B's first paid month gives A 30 free days, once.
+        a_owner, a_group = _new_group(client, "CLB Giới Thiệu")
+        code = client.get("/api/group/referral", headers=_auth(a_owner)).json()["ref_code"]
+        b = client.post("/api/groups", json={"name": "CLB Được Mời", "ref": code}).json()
+        b_group = b["group"]
+        # A trial does not reward anyone.
+        assert client.post("/api/group/pro-trial", headers=_auth(b["token"])).status_code == 200
+        assert client.get("/api/group", headers=_auth(a_owner)).json()["is_pro"] is False
+        # A short manual gift (under 30 days) does not count as paid either.
+        small = client.post("/api/admin/pro/activate", headers=ADMIN, json={"group_id": b_group["id"], "days": 7}).json()
+        assert small["referral_reward"] is None
+        paid = client.post("/api/admin/pro/activate", headers=ADMIN, json={"group_id": b_group["id"], "days": 30})
+        assert paid.status_code == 200, paid.text
+        reward = paid.json()["referral_reward"]
+        assert reward["group_id"] == a_group["id"] and reward["days"] == 30
+        assert reward["pro_until"] == (today + timedelta(days=29)).isoformat()
+        a_now = client.get("/api/group", headers=_auth(a_owner)).json()
+        assert a_now["is_pro"] is True and a_now["pro_until"] == reward["pro_until"]
+        again = client.post("/api/admin/pro/activate", headers=ADMIN, json={"group_id": b_group["id"], "days": 365}).json()
+        assert again["referral_reward"] is None
+        assert client.get("/api/group", headers=_auth(a_owner)).json()["pro_until"] == reward["pro_until"]
+
+        # Settings: 0 turns the trial off; values are bounded.
+        cfg = _full_config(pro={"enabled": True, "price_month": 29000, "price_year": 249000, "trial_days": 0, "referral_days": 0})
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=cfg).status_code == 200
+        fresh_owner, _ = _new_group(client, "CLB Sau")
+        assert client.get("/api/group/pro", headers=_auth(fresh_owner)).json()["trial"]["available"] is False
+        assert client.post("/api/group/pro-trial", headers=_auth(fresh_owner)).status_code == 403
+        too_long = _full_config(pro={"trial_days": 90})
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=too_long).status_code in (400, 422)

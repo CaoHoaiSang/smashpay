@@ -5519,6 +5519,7 @@ function renderMonetizationUi() {
   document.getElementById("advisor-promo")?.classList.toggle("hidden", !hasAdvisor);
 
   const carousel = document.getElementById("aff-carousel");
+  document.getElementById("aff-disclosure")?.classList.toggle("hidden", affiliates.length === 0);
   if (affiliates.length > 0) {
     carousel?.classList.remove("hidden");
     affGrid.classList.remove("hidden");
@@ -5919,23 +5920,41 @@ function renderProCard() {
   const months = proMonthOptions();
   if (!months.some((mo) => mo.value === state.proMonth)) state.proMonth = months[0].value;
 
+  const trial = state.pro?.groupId === state.group?.id ? state.pro?.trial || null : null;
+  const onTrial = Boolean(isPro && trial?.active);
+  const canTrial = Boolean(!isPro && trial?.available && trial.days > 0);
   let statusHtml;
   if (isPro) {
     const until = state.group.pro_until || "";
     const left = state.pro?.today && until ? daysFromTo(state.pro.today, until) + 1 : null;
     const soon = left !== null && left <= 7;
-    statusHtml = `<p class="group-pro-status ${soon ? "is-warn" : "is-on"}">${
-      soon ? "⏳" : "✅"
-    } Nhóm đang dùng PRO tới hết <strong>${escapeHtml(formatDateVi(until))}</strong>${
-      left !== null ? ` (còn ${left} ngày)` : ""
-    }.${soon && cfgPro ? " Gia hạn để không bị gián đoạn." : ""}</p>`;
+    statusHtml = onTrial
+      ? `<p class="group-pro-status ${soon ? "is-warn" : "is-on"}">${iconImg("gift", "ico")} Nhóm đang <strong>dùng thử PRO</strong> tới hết <strong>${escapeHtml(
+          formatDateVi(until)
+        )}</strong>${left !== null ? ` (còn ${left} ngày)` : ""}. Nâng cấp trước khi hết hạn để giữ quyền lợi cho cả nhóm.</p>`
+      : `<p class="group-pro-status ${soon ? "is-warn" : "is-on"}">${
+          soon ? "⏳" : "✅"
+        } Nhóm đang dùng PRO tới hết <strong>${escapeHtml(formatDateVi(until))}</strong>${
+          left !== null ? ` (còn ${left} ngày)` : ""
+        }.${soon && cfgPro ? " Gia hạn để không bị gián đoạn." : ""}</p>`;
   } else {
     statusHtml = `<p class="group-pro-status">${escapeHtml(cfgPro.description || "")}</p>`;
   }
-  const actionBtn = cfgPro && entry
-    ? `<button type="button" class="btn ${isPro ? "btn-secondary" : "btn-primary btn-gradient"} btn-sm" data-open-pro="card">${
-        isPro ? "Gia hạn" : `Nâng cấp · ${vnd(entry.price)}/${entry.id === "year" ? "năm" : "tháng"}`
+  const actionBtn = canTrial
+    ? `<button type="button" class="btn btn-primary btn-gradient btn-sm" data-pro-trial>Dùng thử ${trial.days} ngày miễn phí</button>`
+    : cfgPro && entry
+    ? `<button type="button" class="btn ${isPro && !onTrial ? "btn-secondary" : "btn-primary btn-gradient"} btn-sm" data-open-pro="card">${
+        isPro && !onTrial ? "Gia hạn" : `Nâng cấp · ${vnd(entry.price)}/${entry.id === "year" ? "năm" : "tháng"}`
       }</button>`
+    : "";
+  const trialNote = canTrial && cfgPro && entry
+    ? `<p class="muted small group-pro-trial-note">Không cần chuyển khoản, bật ngay cho cả nhóm. Muốn mua luôn? <button type="button" class="btn-link-tip" data-open-pro="card">Xem giá ${vnd(
+        entry.price
+      )}/${entry.id === "year" ? "năm" : "tháng"}</button></p>`
+    : "";
+  const refDays = state.pro?.groupId === state.group?.id ? Number(state.pro?.referral_days) || 0 : 0;
+  const referralHtml = refDays
+    ? `<div class="group-pro-referral">${iconImg("gift", "ico")}<span>Giới thiệu nhóm khác dùng SmashPay: khi nhóm đó lên PRO, nhóm bạn được <strong>tặng ${refDays} ngày PRO</strong>.</span><button type="button" class="btn btn-secondary btn-xs" data-pro-referral>Gửi link</button></div>`
     : "";
   const pendingHtml = pending
     ? `<p class="group-pro-pending">⏳ Đã gửi yêu cầu <strong>#${pending.id}</strong> (${escapeHtml(pending.plan_label || "")} · ${vnd(
@@ -5952,6 +5971,7 @@ function renderProCard() {
       ${actionBtn}
     </div>
     ${statusHtml}
+    ${trialNote}
     ${
       isPro
         ? ""
@@ -5961,6 +5981,7 @@ function renderProCard() {
           </ul>`
     }
     ${pendingHtml}
+    ${referralHtml}
     <div class="group-pro-export">
       <label for="select-pro-month" class="group-action-label">📊 Báo cáo tháng (CSV)</label>
       <div class="group-pro-export-row">
@@ -5972,6 +5993,24 @@ function renderProCard() {
       ${isPro ? "" : `<p class="muted small group-pro-lock-hint">Mở khóa khi nhóm lên PRO.</p>`}
     </div>`;
   card.classList.remove("hidden");
+}
+
+async function startProTrial() {
+  const days = Number(state.pro?.trial?.days) || 0;
+  if (!days || !state.group) return;
+  if (!confirm(`Bật dùng thử PRO ${days} ngày cho cả nhóm? Mỗi nhóm chỉ dùng thử được 1 lần, hết hạn tự về miễn phí.`)) return;
+  try {
+    const data = await api("/api/group/pro-trial", { method: "POST" });
+    state.group.is_pro = true;
+    state.group.pro_until = data.pro_until || "";
+    state.pro = { ...(state.pro || {}), groupId: state.group.id, today: data.today, is_pro: true, pro_until: data.pro_until, trial: { days, available: false, active: true } };
+    applyProGroupUi();
+    closeModal("modal-pro");
+    showToast(`🎁 Đã bật PRO dùng thử tới hết ${formatDateVi(data.pro_until)} cho cả nhóm!`);
+  } catch (err) {
+    showToast(err.message);
+    refreshProCard();
+  }
 }
 
 function renderProPlans() {
@@ -6013,6 +6052,15 @@ function openProModal(source = "") {
   document.getElementById("pro-modal-perks")?.classList.remove("hidden");
   document.getElementById("form-pro")?.classList.remove("hidden");
   document.getElementById("pro-done")?.classList.add("hidden");
+  const trialBox = document.getElementById("pro-trial-box");
+  const trial = state.pro?.groupId === state.group?.id ? state.pro?.trial : null;
+  if (trialBox) {
+    const canTrial = Boolean(!groupIsPro() && trial?.available && trial.days > 0);
+    trialBox.classList.toggle("hidden", !canTrial);
+    if (canTrial) {
+      trialBox.innerHTML = `${iconImg("gift", "ico-lg")}<div><strong>Dùng thử ${trial.days} ngày miễn phí</strong><span class="muted small">Không cần chuyển khoản · bật ngay cho cả nhóm · mỗi nhóm 1 lần</span></div><button type="button" class="btn btn-primary btn-sm" data-pro-trial>Dùng thử</button>`;
+    }
+  }
   renderProPlans();
   openModal("modal-pro");
   trackMonetizationEvent("pro_open", source);
@@ -6390,6 +6438,14 @@ function bindMonetizationEvents() {
       showPendingProPayment();
       return;
     }
+    if (e.target.closest("[data-pro-trial]")) {
+      startProTrial();
+      return;
+    }
+    if (e.target.closest("[data-pro-referral]")) {
+      shareReferral();
+      return;
+    }
     if (e.target.closest("#btn-pro-export")) downloadMonthReport();
   });
   proCard?.addEventListener("change", (e) => {
@@ -6403,6 +6459,9 @@ function bindMonetizationEvents() {
     trackMonetizationEvent("pro_plan", state.proPlanId);
   });
   document.getElementById("form-pro")?.addEventListener("submit", submitProRequest);
+  document.getElementById("pro-trial-box")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-pro-trial]")) startProTrial();
+  });
 
   window.addEventListener("hashchange", checkAdminStatsHash);
   window.addEventListener("hashchange", checkAdvisorHash);

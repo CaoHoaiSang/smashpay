@@ -317,6 +317,10 @@ def _ensure_group_plan_columns(cur) -> None:
     for stmt in (
         "ALTER TABLE groups ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'",
         "ALTER TABLE groups ADD COLUMN pro_until TEXT DEFAULT NULL",
+        # Last day of the one free trial (NULL = never tried) and whether this group's
+        # first paid PRO already rewarded the group that referred it.
+        "ALTER TABLE groups ADD COLUMN pro_trial_until TEXT DEFAULT NULL",
+        "ALTER TABLE groups ADD COLUMN referral_rewarded INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             cur.execute(stmt)

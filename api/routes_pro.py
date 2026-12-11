@@ -28,6 +28,8 @@ from monetization import (
     group_pro_status,
     load_monetization_config,
     pro_is_active,
+    pro_plans,
+    pro_settings,
     record_monetization_event,
     today_vn,
 )
@@ -67,15 +69,76 @@ def _open_request(cur, group_id: int) -> Optional[Dict[str, Any]]:
 # ---------- Owner side ----------
 
 
+def _selling(pro: Dict[str, Any]) -> bool:
+    return bool(pro.get("enabled")) and bool(pro_plans(pro))
+
+
+def _trial_info(group, pro: Dict[str, Any]) -> Dict[str, Any]:
+    """One free trial per group that never had PRO; 'active' while the trial is what runs."""
+    days = int(pro.get("trial_days") or 0) if _selling(pro) else 0
+    is_pro = pro_is_active(group["plan"], group["pro_until"])
+    trial_until = group["pro_trial_until"] or ""
+    return {
+        "days": days,
+        "available": days > 0 and not trial_until and not group["pro_until"],
+        "active": bool(is_pro and trial_until and group["pro_until"] == trial_until),
+    }
+
+
 @router.get("/api/group/pro")
 def get_group_pro(access: Dict[str, Any] = Depends(require_owner)):
+    pro = pro_settings()
     with db_cursor() as cur:
         pending = _open_request(cur, access["group_id"])
+        cur.execute("SELECT plan, pro_until, pro_trial_until FROM groups WHERE id = ?", (access["group_id"],))
+        group = cur.fetchone()
     return {
         **group_pro_status(access.get("plan"), access.get("pro_until")),
         "today": today_vn().isoformat(),
         "pending": pending,
+        "trial": _trial_info(group, pro),
+        "referral_days": int(pro.get("referral_days") or 0) if _selling(pro) else 0,
     }
+
+
+@router.post("/api/group/pro-trial")
+def start_pro_trial(access: Dict[str, Any] = Depends(require_owner)):
+    """Owner starts the group's one free PRO trial (today counts as day 1)."""
+    pro = pro_settings()
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        cur.execute("SELECT plan, pro_until, pro_trial_until FROM groups WHERE id = ?", (group_id,))
+        group = cur.fetchone()
+        trial = _trial_info(group, pro)
+        if trial["days"] <= 0:
+            raise HTTPException(status_code=403, detail="Hiện chưa mở dùng thử PRO.")
+        if not trial["available"]:
+            raise HTTPException(status_code=409, detail="Nhóm đã dùng thử hoặc đã từng có PRO, nên không dùng thử lại được.")
+        until = extend_pro_until(None, trial["days"])
+        cur.execute(
+            "UPDATE groups SET plan = 'pro', pro_until = ?, pro_trial_until = ? WHERE id = ?",
+            (until, until, group_id),
+        )
+        record_monetization_event(cur, "pro_trial", str(trial["days"]), group_id=group_id)
+    return {"ok": True, "is_pro": True, "pro_until": until, "trial_days": trial["days"], "today": today_vn().isoformat()}
+
+
+def _reward_referrer(cur, group) -> Optional[Dict[str, Any]]:
+    """First paid PRO of a referred group: give the referring group free PRO days, once."""
+    days = int(pro_settings().get("referral_days") or 0)
+    ref_id = group["referred_by"]
+    if days <= 0 or not ref_id or int(group["referral_rewarded"] or 0) or int(ref_id) == int(group["id"]):
+        return None
+    cur.execute("SELECT * FROM groups WHERE id = ?", (ref_id,))
+    referrer = cur.fetchone()
+    if not referrer:
+        return None
+    running = referrer["pro_until"] if referrer["plan"] == "pro" else None
+    until = extend_pro_until(running, days)
+    cur.execute("UPDATE groups SET plan = 'pro', pro_until = ? WHERE id = ?", (until, referrer["id"]))
+    cur.execute("UPDATE groups SET referral_rewarded = 1 WHERE id = ?", (group["id"],))
+    record_monetization_event(cur, "pro_referral_reward", str(group["id"]), group_id=referrer["id"])
+    return {"group_id": int(referrer["id"]), "name": referrer["name"], "days": days, "pro_until": until}
 
 
 @router.post("/api/group/pro-requests")
@@ -291,6 +354,7 @@ def _admin_group(row) -> Dict[str, Any]:
         "plan": row["plan"],
         "pro_until": row["pro_until"] or "",
         "is_pro": pro_is_active(row["plan"], row["pro_until"]),
+        "is_trial": bool(row["pro_trial_until"]) and row["pro_until"] == row["pro_trial_until"],
         "created_at": row["created_at"],
     }
 
@@ -319,7 +383,7 @@ def admin_pro_overview(_: str = Depends(require_admin)):
             counts[row["status"]] = int(row["n"] or 0)
         cur.execute(
             """
-            SELECT id, name, invite_code, plan, pro_until, created_at FROM groups
+            SELECT id, name, invite_code, plan, pro_until, pro_trial_until, created_at FROM groups
             WHERE plan = 'pro'
             ORDER BY pro_until DESC, id DESC
             LIMIT 200
@@ -349,6 +413,7 @@ def admin_activate_pro(payload: ProActivateIn, _: str = Depends(require_admin_wr
             )
             if not cur.fetchone():
                 raise HTTPException(status_code=404, detail="Yêu cầu PRO không khớp với nhóm này.")
+        reward = None
         if payload.days == 0:
             cur.execute("UPDATE groups SET plan = 'free', pro_until = NULL WHERE id = ?", (group["id"],))
         else:
@@ -362,9 +427,12 @@ def admin_activate_pro(payload: ProActivateIn, _: str = Depends(require_admin_wr
                     "UPDATE pro_requests SET status = 'done', updated_at = datetime('now', 'localtime') WHERE id = ?",
                     (payload.request_id,),
                 )
+            # Paid PRO (a month or more): thank the group whose ?ref= link brought this one.
+            if payload.days >= 30:
+                reward = _reward_referrer(cur, group)
         cur.execute("SELECT * FROM groups WHERE id = ?", (group["id"],))
         updated = _admin_group(cur.fetchone())
-    return {"ok": True, "group": updated, "today": today_vn().isoformat()}
+    return {"ok": True, "group": updated, "today": today_vn().isoformat(), "referral_reward": reward}
 
 
 @router.patch("/api/admin/pro-requests/{request_id}")

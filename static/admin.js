@@ -255,7 +255,7 @@
           <div class="admin-ads-card ${g.is_pro ? "is-pro-on" : "is-done"}">
             <div class="admin-ads-head">
               <strong>#${g.id} · ${escapeHtml(g.name)}</strong>
-              <span>${escapeHtml(proUntilText(g, today))}</span>
+              <span>${g.is_trial ? "🎁 Dùng thử · " : ""}${escapeHtml(proUntilText(g, today))}</span>
             </div>
             <p class="admin-ads-meta">Mã mời: <strong>${escapeHtml(g.invite_code)}</strong></p>
             <div class="admin-ads-actions">
@@ -291,9 +291,12 @@
     showAdminError("");
     const res = await adminFetch("/api/admin/pro/activate", { method: "POST", body: JSON.stringify(body) });
     const g = res.group || {};
+    const reward = res.referral_reward;
     showToast(
       body.days > 0
-        ? `Đã bật PRO cho "${g.name || label}" tới hết ${viDate(g.pro_until)} ✓`
+        ? `Đã bật PRO cho "${g.name || label}" tới hết ${viDate(g.pro_until)} ✓${
+            reward ? ` · Tặng ${reward.days} ngày PRO cho nhóm giới thiệu #${reward.group_id}` : ""
+          }`
         : `Đã tắt PRO cho "${g.name || label}"`
     );
     await loadProOverview();
@@ -412,6 +415,8 @@
         referral_share: "Chia sẻ link giới thiệu nhóm",
         share_image: "Ảnh tổng kết buổi chơi (tạo / chia sẻ / tải)",
         match_save: "Lưu kết quả trận vào Xếp hạng nhóm",
+        pro_trial: "Bật dùng thử PRO",
+        pro_referral_reward: "Tặng ngày PRO cho nhóm giới thiệu",
         pairing_open: "Mở Chia cặp cân sức",
         pairing_plan: "Chia cặp cân sức (lượt được xếp)",
         pro_open: "Mở bảng giá PRO",
@@ -821,6 +826,11 @@
           ${adminInput("pro.price_year", pro.price_year || 0, { label: "Giá gói 1 năm (đ)", type: "number", extra: 'min="0" step="1000" inputmode="numeric"' })}
           ${adminInput("pro.note_prefix", pro.note_prefix, { label: "Tiền tố nội dung CK", maxlength: 20 })}
         </div>
+        <div class="form-row">
+          ${adminInput("pro.trial_days", pro.trial_days ?? 14, { label: "Dùng thử miễn phí (ngày, 0 = tắt)", type: "number", extra: 'min="0" max="60" step="1" inputmode="numeric"' })}
+          ${adminInput("pro.referral_days", pro.referral_days ?? 30, { label: "Tặng nhóm giới thiệu khi nhóm được mời trả PRO (ngày, 0 = tắt)", type: "number", extra: 'min="0" max="365" step="1" inputmode="numeric"' })}
+        </div>
+        <p class="muted small" style="margin:0;">Mỗi nhóm chỉ dùng thử 1 lần (nhóm từng có PRO thì không). Ngày tặng giới thiệu chỉ cộng 1 lần khi bạn bật PRO trả phí từ 30 ngày trở lên cho nhóm được mời.</p>
       </section>`
           : ""
       }
@@ -1090,6 +1100,8 @@
             ...cfg.pro,
             price_month: Math.max(0, Math.round(Number(cfg.pro.price_month) || 0)),
             price_year: Math.max(0, Math.round(Number(cfg.pro.price_year) || 0)),
+            trial_days: Math.min(60, Math.max(0, Math.round(Number(cfg.pro.trial_days ?? 14) || 0))),
+            referral_days: Math.min(365, Math.max(0, Math.round(Number(cfg.pro.referral_days ?? 30) || 0))),
           }
         : undefined,
     };

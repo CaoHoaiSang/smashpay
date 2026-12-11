@@ -6691,6 +6691,86 @@ body.is-pro-group .tip-nudge {
   white-space: nowrap;
 }
 
+/* Affiliate disclosure (Luật Quảng cáo: ads must be told apart from content) */
+.aff-disclosure {
+  margin: 8px 2px 0;
+  color: #94a3b8;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+/* PRO trial & referral reward */
+.pro-trial-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  border: 1px solid #fbcfe8;
+  background: linear-gradient(135deg, #fdf2f8 0%, #fffbeb 100%);
+  text-align: left;
+}
+
+.pro-trial-box > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.pro-trial-box strong {
+  color: #9d174d;
+}
+
+.pro-trial-box .ico-lg {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+
+.group-pro-trial-note {
+  margin: 6px 0 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #fde68a;
+}
+
+.group-pro-status .ico {
+  width: 20px;
+  height: 20px;
+  vertical-align: -4px;
+}
+
+.group-pro-referral {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px dashed #f9a8d4;
+  background: #fff7fb;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.group-pro-referral .ico {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+.group-pro-referral span {
+  flex: 1;
+  min-width: 0;
+}
+
+.group-pro-referral .btn {
+  flex: none;
+}
+
 /* Balanced pairing (chia cặp cân sức) */
 .ranking-head-actions {
   display: flex;

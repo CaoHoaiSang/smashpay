@@ -14,8 +14,8 @@ from database import db_cursor
 from referrals import collect_referral_stats
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
-# Events the browser may report. "ads_request", "pro_request", "pro_export", "match_save" and
-# "pairing_plan" are recorded by the server itself.
+# Events the browser may report. "ads_request", "pro_request", "pro_export", "pro_trial",
+# "pro_referral_reward", "match_save" and "pairing_plan" are recorded by the server itself.
 ALLOWED_EVENT_TYPES = frozenset(
     {
         "tip_open",
@@ -220,6 +220,12 @@ DEFAULT_PRO_DESCRIPTION = (
 DEFAULT_PRO_NOTE = "PRO"
 DEFAULT_PRO_PRICE_MONTH = 29000
 DEFAULT_PRO_PRICE_YEAR = 249000
+# Free PRO days a group may start once, and days given to a group whose referral
+# (?ref= link) later pays for PRO. 0 turns either off.
+DEFAULT_PRO_TRIAL_DAYS = 14
+DEFAULT_PRO_REFERRAL_DAYS = 30
+MAX_PRO_TRIAL_DAYS = 60
+MAX_PRO_REFERRAL_DAYS = 365
 DEFAULT_AD_PACKAGES = [
     {"id": "week", "name": "Gói 1 tuần", "price": 50000, "days": 7, "description": "Chạy thử xem hiệu quả"},
     {"id": "month", "name": "Gói 1 tháng", "price": 150000, "days": 30, "description": "Phổ biến nhất"},
@@ -389,6 +395,18 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
             return default
         return price
 
+    def days_of(key: str, default: int, cap: int, label: str) -> int:
+        value = pro_raw.get(key, default)
+        try:
+            days = int(value if value not in (None, "") else 0)
+        except (TypeError, ValueError):
+            days = -1
+        if not 0 <= days <= cap:
+            if strict:
+                raise ValueError(f"Gói PRO - {label}: từ 0 (tắt) tới {cap} ngày")
+            return default
+        return days
+
     pro = {
         "enabled": _as_bool(pro_raw.get("enabled"), True),
         "title": _text(pro_raw.get("title"), 80) or DEFAULT_PRO_TITLE,
@@ -397,6 +415,8 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "price_month": price_of("price_month", DEFAULT_PRO_PRICE_MONTH, "giá 1 tháng"),
         "price_year": price_of("price_year", DEFAULT_PRO_PRICE_YEAR, "giá 1 năm"),
         "note_prefix": ascii_note(_text(pro_raw.get("note_prefix"), 20), 20) or DEFAULT_PRO_NOTE,
+        "trial_days": days_of("trial_days", DEFAULT_PRO_TRIAL_DAYS, MAX_PRO_TRIAL_DAYS, "số ngày dùng thử"),
+        "referral_days": days_of("referral_days", DEFAULT_PRO_REFERRAL_DAYS, MAX_PRO_REFERRAL_DAYS, "số ngày tặng khi giới thiệu"),
     }
 
     social_raw = raw.get("social") if isinstance(raw.get("social"), dict) else {}
@@ -597,6 +617,12 @@ def advisor_settings() -> Dict[str, Any]:
     return cfg["advisor"]
 
 
+def pro_settings() -> Dict[str, Any]:
+    """The PRO section as saved (enabled flag, prices, trial and referral days)."""
+    cfg, _, _ = _effective_editable()
+    return cfg["pro"]
+
+
 def pro_plans(pro: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The month/year options the owner can buy (a price of 0 hides that option)."""
     plans = []
@@ -618,6 +644,8 @@ def _public_pro(pro: Dict[str, Any], tip: Dict[str, Any]) -> Optional[Dict[str, 
         "description": pro["description"],
         "note_prefix": pro["note_prefix"],
         "plans": plans,
+        "trial_days": pro["trial_days"],
+        "referral_days": pro["referral_days"],
         # Paid to the same account as coffee tips, even if the tip button is off.
         "payment": (
             {key: tip[key] for key in ("bank_id", "account_no", "account_name")}

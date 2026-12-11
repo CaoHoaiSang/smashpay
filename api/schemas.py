@@ -140,6 +140,8 @@ class ProConfigIn(BaseModel):
     price_month: int = Field(default=0, ge=0, le=100_000_000)
     price_year: int = Field(default=0, ge=0, le=100_000_000)
     note_prefix: str = Field(default="", max_length=20)
+    trial_days: int = Field(default=14, ge=0, le=60)
+    referral_days: int = Field(default=30, ge=0, le=365)
 
 
 class ProRequestIn(BaseModel):
