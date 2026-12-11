@@ -564,6 +564,7 @@ function dropGroupAccess() {
   renderGroupBar();
   renderGroupSwitcherBadge();
   renderTabPlaceholders();
+  onRankingGroupChange();
   const url = new URL(window.location.href);
   if (url.searchParams.has("session")) {
     url.searchParams.delete("session");
@@ -583,6 +584,7 @@ async function enterGroup() {
   renderTabPlaceholders();
   closeGroupGate();
   showGroupError("");
+  onRankingGroupChange();
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
     ? openSession(requestedId).catch(() => null)
@@ -1333,6 +1335,7 @@ function switchTab(tabName) {
 
   // Scoreboard, History, and Members have dedicated tabs/views even without a group
   document.body.classList.toggle("on-scoreboard", tabName === "scoreboard");
+  if (tabName === "scoreboard" && state.group) loadRanking();
   if (!state.group) {
     if (tabName === "scoreboard" || tabName === "history" || tabName === "members") {
       closeGroupGate();
@@ -1449,6 +1452,7 @@ async function loadMembers() {
   state.members = all.filter((m) => Number(m.is_active) === 1);
   state.hiddenMembers = all.filter((m) => Number(m.is_active) !== 1);
   renderMembers();
+  if (rankingState.data) renderRanking();
 }
 
 async function loadSessions() {
@@ -3165,7 +3169,21 @@ const scoreState = {
   isSwapped: false,
   isFullscreen: false,
   isMatchOver: false,
+  setScores: [], // finished games of this match: [[scoreA, scoreB], ...] (saved to the group ranking)
+  savedSignature: "", // setScores JSON last saved to the group, so one result is not saved twice
 };
+
+function scoreSnapshot() {
+  return {
+    teamA: { ...scoreState.teamA },
+    teamB: { ...scoreState.teamB },
+    currentSet: scoreState.currentSet,
+    serving: scoreState.serving,
+    isSwapped: scoreState.isSwapped,
+    isMatchOver: scoreState.isMatchOver,
+    setScores: scoreState.setScores.map((pair) => pair.slice()),
+  };
+}
 
 function syncBoardOrder() {
   const sideA = document.getElementById("sb-side-a");
@@ -3266,6 +3284,7 @@ function initScoreboard() {
 
   syncBoardOrder();
   renderScoreboard();
+  bindRankingEvents();
 }
 
 function renderScoreboard() {
@@ -3370,14 +3389,7 @@ function addScore(side) {
   }
 
   // Push state to history for undo
-  scoreState.history.push({
-    teamA: { ...scoreState.teamA },
-    teamB: { ...scoreState.teamB },
-    currentSet: scoreState.currentSet,
-    serving: scoreState.serving,
-    isSwapped: scoreState.isSwapped,
-    isMatchOver: scoreState.isMatchOver,
-  });
+  scoreState.history.push(scoreSnapshot());
 
   if (side === "A") {
     scoreState.teamA.score++;
@@ -3415,6 +3427,7 @@ function checkSetWinner() {
   if (winner) {
     const winningName = winner === "A" ? scoreState.teamA.name : scoreState.teamB.name;
     const finalScore = `${sA} - ${sB}`;
+    scoreState.setScores.push([sA, sB]);
     if (winner === "A") scoreState.teamA.sets++;
     else scoreState.teamB.sets++;
 
@@ -3450,6 +3463,7 @@ function undoScore() {
   scoreState.serving = prev.serving;
   if (prev.isSwapped !== undefined) scoreState.isSwapped = prev.isSwapped;
   scoreState.isMatchOver = prev.isMatchOver || false;
+  scoreState.setScores = Array.isArray(prev.setScores) ? prev.setScores : [];
   syncBoardOrder();
   renderScoreboard();
   showToast("Đã hoàn tác 1 điểm.");
@@ -3466,14 +3480,7 @@ function resetSet() {
     resetMatch();
     return;
   }
-  scoreState.history.push({
-    teamA: { ...scoreState.teamA },
-    teamB: { ...scoreState.teamB },
-    currentSet: scoreState.currentSet,
-    serving: scoreState.serving,
-    isSwapped: scoreState.isSwapped,
-    isMatchOver: scoreState.isMatchOver,
-  });
+  scoreState.history.push(scoreSnapshot());
   scoreState.teamA.score = 0;
   scoreState.teamB.score = 0;
   renderScoreboard();
@@ -3491,6 +3498,8 @@ function resetMatch() {
   scoreState.isSwapped = false;
   scoreState.isMatchOver = false;
   scoreState.trackedStart = false;
+  scoreState.setScores = [];
+  scoreState.savedSignature = "";
   syncBoardOrder();
   renderScoreboard();
   hideMatchWin();
@@ -3966,6 +3975,7 @@ function showSetWin(winningName, setNum, finalScore, winnerSide) {
   if (title) title.textContent = `🎉 Chúc mừng ${winningName}!`;
   if (detail) detail.textContent = `${winningName} thắng Ván ${setNum} với tỷ số ${finalScore}.`;
   if (overlay) overlay.classList.remove("hidden");
+  renderMatchSaveButtons();
 
   // Play celebration sound for set win!
   playWinSound(winningName, scoreState.teamA.sets, scoreState.teamB.sets, false);
@@ -3998,12 +4008,398 @@ function showMatchWin(winnerName, setsA, setsB) {
   if (title) title.textContent = `🏆 Chúc mừng ${winnerName}`;
   if (detail) detail.textContent = `${winnerName} thắng chung cuộc! Tỷ số ván ${setsA} - ${setsB}.`;
   if (overlay) overlay.classList.remove("hidden");
+  renderMatchSaveButtons();
   playMatchWinCelebration(winnerName, setsA, setsB);
 }
 
 function hideMatchWin() {
   document.getElementById("sb-win-overlay")?.classList.add("hidden");
   document.getElementById("sb-set-win-overlay")?.classList.add("hidden");
+}
+
+// =========================================
+// GROUP MATCH RESULTS & ELO RANKING (LƯU KẾT QUẢ & XẾP HẠNG NHÓM)
+// =========================================
+
+const MATCH_LINEUP_KEY = "smashpay.matchLineup"; // last saved line-up per group: { [groupId]: { mode, a, b } }
+const rankingState = {
+  data: null, // GET /api/matches payload for rankingState.groupId
+  groupId: null,
+  loading: false,
+  error: "",
+  limit: 30,
+  historyOpen: false,
+  saveContext: "match", // "match" (match-win overlay) or "set" (stop after a game)
+  mode: 2,
+};
+
+function currentMatchSummary() {
+  const pairs = scoreState.setScores;
+  const setsA = pairs.filter(([a, b]) => a > b).length;
+  const setsB = pairs.length - setsA;
+  return { pairs, setsA, setsB, winner: setsA > setsB ? "A" : setsB > setsA ? "B" : "" };
+}
+
+function currentMatchSaved() {
+  return scoreState.savedSignature !== "" && scoreState.savedSignature === JSON.stringify(scoreState.setScores);
+}
+
+function renderMatchSaveButtons() {
+  const hasGroup = Boolean(state.group);
+  const canSave = hasGroup && currentMatchSummary().winner !== "";
+  const saved = currentMatchSaved();
+  const winBtn = document.getElementById("btn-sb-win-save");
+  const setBtn = document.getElementById("btn-sb-set-save");
+  const resetBtn = document.getElementById("btn-sb-win-reset");
+  const showWinBtn = hasGroup && (canSave || saved);
+  if (winBtn) {
+    winBtn.classList.toggle("hidden", !showWinBtn);
+    winBtn.textContent = saved ? "🏆 Xem xếp hạng nhóm" : "💾 Lưu kết quả cho nhóm";
+    winBtn.classList.toggle("btn-primary", !saved);
+    winBtn.classList.toggle("btn-gradient", !saved);
+    winBtn.classList.toggle("btn-secondary", saved);
+  }
+  if (setBtn) setBtn.classList.toggle("hidden", !canSave || saved);
+  if (resetBtn) {
+    // The save step is the main action until it is done; otherwise "new match" is.
+    const resetIsMain = !showWinBtn || saved;
+    resetBtn.classList.toggle("btn-primary", resetIsMain);
+    resetBtn.classList.toggle("btn-gradient", resetIsMain);
+    resetBtn.classList.toggle("btn-secondary", !resetIsMain);
+  }
+}
+
+function readMatchLineup() {
+  if (!state.group) return null;
+  try {
+    const all = JSON.parse(localStorage.getItem(MATCH_LINEUP_KEY) || "{}");
+    return all && typeof all === "object" ? all[state.group.id] || null : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeMatchLineup(lineup) {
+  if (!state.group) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(MATCH_LINEUP_KEY) || "{}") || {};
+    all[state.group.id] = lineup;
+    localStorage.setItem(MATCH_LINEUP_KEY, JSON.stringify(all));
+  } catch (_) {}
+}
+
+function showSaveMatchError(message) {
+  const el = document.getElementById("save-match-error");
+  if (!el) return;
+  el.textContent = message || "";
+  el.classList.toggle("hidden", !message);
+}
+
+function saveMatchPicks() {
+  const pick = (id) => Number(document.getElementById(id)?.value) || 0;
+  return {
+    a: [pick("select-match-a1"), pick("select-match-a2")],
+    b: [pick("select-match-b1"), pick("select-match-b2")],
+  };
+}
+
+function renderSaveMatchSides(picks) {
+  const box = document.getElementById("save-match-sides");
+  if (!box) return;
+  const mode = rankingState.mode;
+  const members = state.members || [];
+  const summary = currentMatchSummary();
+  const options = (selectedId) =>
+    `<option value="">— Chọn người —</option>` +
+    members
+      .map((m) => `<option value="${m.id}"${Number(selectedId) === Number(m.id) ? " selected" : ""}>${escapeHtml(m.name)}</option>`)
+      .join("");
+  const side = (key, team, ids) => {
+    const won = summary.winner === key.toUpperCase();
+    const selects = [0, 1]
+      .slice(0, mode)
+      .map(
+        (i) =>
+          `<select id="select-match-${key}${i + 1}" aria-label="${escapeHtml(team.name)} – người ${i + 1}">${options(ids[i])}</select>`
+      )
+      .join("");
+    return `
+      <fieldset class="save-match-side save-match-side-${key}${won ? " is-winner" : ""}">
+        <legend>${won ? "🏆 " : ""}${escapeHtml(team.name)}${won ? " (thắng)" : ""}</legend>
+        ${selects}
+      </fieldset>`;
+  };
+  box.innerHTML = side("a", scoreState.teamA, picks.a) + side("b", scoreState.teamB, picks.b);
+  document.getElementById("label-match-mode-1")?.classList.toggle("active", mode === 1);
+  document.getElementById("label-match-mode-2")?.classList.toggle("active", mode === 2);
+  const radio = document.querySelector(`input[name="match_mode"][value="${mode}"]`);
+  if (radio) radio.checked = true;
+}
+
+function openSaveMatchModal(context = "match") {
+  if (!state.group) {
+    openGroupGate(true);
+    return;
+  }
+  const summary = currentMatchSummary();
+  if (!summary.winner) {
+    showToast("Trận chưa có đội thắng để lưu.");
+    return;
+  }
+  const members = state.members || [];
+  if (members.length < 2) {
+    showToast("Nhóm cần ít nhất 2 thành viên. Thêm người ở tab Thành viên trước.");
+    return;
+  }
+  rankingState.saveContext = context;
+  const lineup = readMatchLineup();
+  const known = new Set(members.map((m) => Number(m.id)));
+  const keep = (ids) => (Array.isArray(ids) ? ids : []).map((id) => (known.has(Number(id)) ? Number(id) : 0));
+  rankingState.mode = members.length >= 4 && (!lineup || Number(lineup.mode) !== 1) ? 2 : 1;
+  const teams = (pairs) => pairs.map(([a, b]) => `${a}–${b}`).join(" · ");
+  const summaryEl = document.getElementById("save-match-summary");
+  if (summaryEl) {
+    summaryEl.innerHTML = `
+      <div class="save-match-score">
+        <span class="${summary.winner === "A" ? "is-winner" : ""}">${escapeHtml(scoreState.teamA.name)}</span>
+        <strong>${summary.setsA} – ${summary.setsB}</strong>
+        <span class="${summary.winner === "B" ? "is-winner" : ""}">${escapeHtml(scoreState.teamB.name)}</span>
+      </div>
+      <div class="save-match-sets">Tỷ số từng ván: ${teams(summary.pairs)}</div>`;
+  }
+  showSaveMatchError("");
+  renderSaveMatchSides({ a: keep(lineup?.a), b: keep(lineup?.b) });
+  openModal("modal-save-match");
+}
+
+async function submitSaveMatch(e) {
+  e.preventDefault();
+  const mode = rankingState.mode;
+  const picks = saveMatchPicks();
+  const sideA = picks.a.slice(0, mode);
+  const sideB = picks.b.slice(0, mode);
+  const everyone = [...sideA, ...sideB];
+  if (everyone.some((id) => !id)) return showSaveMatchError("Hãy chọn đủ người cho cả hai đội.");
+  if (new Set(everyone).size !== everyone.length) return showSaveMatchError("Mỗi người chỉ được chọn một lần.");
+  const setScores = scoreState.setScores.map((pair) => pair.slice());
+  const btn = document.getElementById("btn-save-match-submit");
+  if (btn) btn.disabled = true;
+  showSaveMatchError("");
+  try {
+    const data = await api("/api/matches", {
+      method: "POST",
+      body: JSON.stringify({ side_a: sideA, side_b: sideB, set_scores: setScores }),
+    });
+    writeMatchLineup({ mode, a: sideA, b: sideB });
+    closeModal("modal-save-match");
+    if (rankingState.saveContext === "set") {
+      // Stopped after a game: clear the board for the next match.
+      document.getElementById("sb-set-win-overlay")?.classList.add("hidden");
+      resetMatch();
+    } else {
+      scoreState.savedSignature = JSON.stringify(setScores);
+    }
+    renderMatchSaveButtons();
+    const moves = (data.players || [])
+      .map((p) => `${p.name} ${p.points >= 0 ? "+" : "−"}${Math.abs(p.points)}`)
+      .join(" · ");
+    showToast(data.duplicate ? "Trận này đã được lưu rồi." : `✅ Đã lưu! ${moves}`);
+    loadRanking();
+  } catch (err) {
+    showSaveMatchError(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function goToRanking() {
+  if (scoreState.isFullscreen) toggleScoreboardFullscreen();
+  const card = document.getElementById("ranking-card");
+  if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function loadRanking() {
+  if (!state.group) {
+    rankingState.data = null;
+    rankingState.groupId = null;
+    renderRanking();
+    return;
+  }
+  const groupId = state.group.id;
+  if (rankingState.groupId !== groupId) {
+    rankingState.data = null;
+    rankingState.groupId = groupId;
+    rankingState.limit = 30;
+  }
+  rankingState.loading = true;
+  rankingState.error = "";
+  renderRanking();
+  try {
+    const data = await api(`/api/matches?limit=${rankingState.limit}`);
+    if (state.group && state.group.id === groupId) rankingState.data = data;
+  } catch (err) {
+    if (state.group && state.group.id === groupId) rankingState.error = err.message;
+  } finally {
+    rankingState.loading = false;
+    renderRanking();
+  }
+}
+
+function loadMoreMatches() {
+  rankingState.limit = Math.min(500, rankingState.limit * 2);
+  rankingState.historyOpen = true;
+  loadRanking();
+}
+
+async function deleteMatch(matchId) {
+  if (!confirm("Xóa trận này khỏi lịch sử? Điểm xếp hạng của cả nhóm sẽ được tính lại từ đầu.")) return;
+  try {
+    await api(`/api/matches/${matchId}`, { method: "DELETE" });
+    showToast("Đã xóa trận và tính lại xếp hạng.");
+    loadRanking();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function formatMatchTime(playedAt) {
+  const [day, time] = String(playedAt || "").split(" ");
+  const [y, m, d] = (day || "").split("-");
+  if (!y || !m || !d) return escapeHtml(playedAt || "");
+  const thisYear = String(new Date().getFullYear()) === y;
+  return `${(time || "").slice(0, 5)} · ${d}/${m}${thisYear ? "" : `/${y}`}`;
+}
+
+function rankingPointsHtml(points) {
+  const n = Number(points) || 0;
+  const cls = n > 0 ? "pts-up" : n < 0 ? "pts-down" : "pts-even";
+  const sign = n > 0 ? "+" : n < 0 ? "−" : "±";
+  return `<b class="match-pts ${cls}">${sign}${Math.abs(n)}</b>`;
+}
+
+function renderRanking() {
+  const body = document.getElementById("ranking-body");
+  const refreshBtn = document.getElementById("btn-ranking-refresh");
+  if (!body) return;
+  if (refreshBtn) refreshBtn.classList.toggle("hidden", !state.group);
+  if (!state.group) {
+    body.innerHTML = `
+      <div class="ranking-empty">
+        <p>Vào nhóm để lưu kết quả các trận và xem bảng xếp hạng Elo của cả nhóm: ai đang lên phong độ, ai thắng nhiều nhất.</p>
+        <button type="button" class="btn btn-primary btn-sm btn-gradient" onclick="openGroupGate(true)">🔑 Vào hoặc tạo nhóm</button>
+      </div>`;
+    return;
+  }
+  const data = rankingState.groupId === state.group.id ? rankingState.data : null;
+  if (!data) {
+    body.innerHTML = rankingState.error
+      ? `<div class="ranking-empty"><p>${escapeHtml(rankingState.error)}</p><button type="button" class="btn btn-secondary btn-sm" onclick="loadRanking()">Thử lại</button></div>`
+      : `<p class="muted small">Đang tải xếp hạng…</p>`;
+    return;
+  }
+  if (!data.total_matches) {
+    body.innerHTML = `
+      <div class="ranking-empty">
+        <div class="ranking-empty-icon">🏸</div>
+        <p><strong>Chưa có trận nào được lưu.</strong></p>
+        <p class="muted small">Đánh xong một trận trên Bảng điểm ở trên → bấm <strong>💾 Lưu kết quả cho nhóm</strong> → chọn ai đánh cho mỗi đội. Mọi người bắt đầu từ ${data.base_rating} điểm.</p>
+      </div>`;
+    return;
+  }
+  const medals = ["🥇", "🥈", "🥉"];
+  const rows = (data.ratings || [])
+    .map((r) => {
+      const form = (r.form || [])
+        .map((f) => `<i class="form-dot ${f === "W" ? "form-win" : "form-loss"}" title="${f === "W" ? "Thắng" : "Thua"}"></i>`)
+        .join("");
+      return `
+        <li class="rank-row${r.rank <= 3 ? ` rank-top rank-top-${r.rank}` : ""}">
+          <span class="rank-pos">${r.rank <= 3 ? medals[r.rank - 1] : `#${r.rank}`}</span>
+          <span class="avatar-circle rank-avatar" style="${getAvatarStyle(r.name, r.member_id)}">${escapeHtml(getInitials(r.name))}</span>
+          <span class="rank-main">
+            <span class="rank-name">${escapeHtml(r.name)}${
+              r.provisional ? ` <span class="badge badge-neutral rank-new" title="Chưa đủ ${data.provisional_matches} trận, điểm còn dao động">Mới</span>` : ""
+            }</span>
+            <span class="rank-meta">${r.matches} trận · ${r.win_rate}% thắng <span class="rank-form" title="Phong độ ${(r.form || []).length} trận gần nhất (mới nhất bên phải)">${form}</span></span>
+          </span>
+          <strong class="rank-rating" title="Điểm cao nhất: ${r.peak}">${r.rating}</strong>
+        </li>`;
+    })
+    .join("");
+  const names = (side) => side.map((p) => escapeHtml(p.name)).join(" & ");
+  const matchRows = (data.matches || [])
+    .map(
+      (m) => `
+        <li class="match-row">
+          <div class="match-line">
+            <span class="match-side${m.winner === "A" ? " is-winner" : ""}">${m.winner === "A" ? "🏆 " : ""}${names(m.side_a)} ${rankingPointsHtml(m.points_a)}</span>
+            <span class="match-score">${m.sets_a}–${m.sets_b}</span>
+            <span class="match-side match-side-b${m.winner === "B" ? " is-winner" : ""}">${rankingPointsHtml(m.points_b)} ${names(m.side_b)}${m.winner === "B" ? " 🏆" : ""}</span>
+          </div>
+          <div class="match-sub">
+            <span>${formatMatchTime(m.played_at)} · ${(m.set_scores || []).map(([a, b]) => `${a}–${b}`).join(", ")}</span>
+            <button type="button" class="btn btn-ghost-danger btn-xs owner-only" onclick="deleteMatch(${Number(m.id)})">Xóa</button>
+          </div>
+        </li>`
+    )
+    .join("");
+  const more =
+    data.visible_matches > (data.matches || []).length
+      ? `<button type="button" class="btn btn-secondary btn-xs ranking-more" onclick="loadMoreMatches()">Xem thêm trận cũ</button>`
+      : "";
+  const isOwner = state.group.role === "owner";
+  const locked = data.older_hidden
+    ? `<div class="ranking-locked">🔒 ${data.older_hidden} trận cũ hơn ${data.history_days} ngày chỉ hiện với nhóm PRO. Điểm xếp hạng vẫn tính đủ mọi trận.${
+        isOwner && typeof openProModal === "function"
+          ? ` <button type="button" class="btn btn-secondary btn-xs" onclick="openProModal('ranking')">⭐ Xem gói PRO</button>`
+          : ""
+      }</div>`
+    : "";
+  const unranked = (state.members || []).length - (data.ratings || []).length;
+  body.innerHTML = `
+    <ol class="rank-list">${rows}</ol>
+    ${unranked > 0 ? `<p class="muted small ranking-unranked">${unranked} thành viên chưa có trận nào được lưu.</p>` : ""}
+    <details class="ranking-history"${rankingState.historyOpen ? " open" : ""} ontoggle="rankingState.historyOpen = this.open">
+      <summary>📜 Lịch sử trận (${data.visible_matches})</summary>
+      <ol class="match-list">${matchRows}</ol>
+      ${more}
+      ${locked}
+    </details>
+    <details class="ranking-help">
+      <summary>ⓘ Điểm Elo tính thế nào?</summary>
+      <p>Ai cũng bắt đầu ${data.base_rating} điểm. Sau mỗi trận, đội thắng được cộng và đội thua bị trừ cùng số điểm (tối đa ${data.k_factor}). Thắng đội mạnh hơn mình được cộng nhiều, thắng đội yếu hơn chỉ được ít. Đánh đôi tính theo điểm trung bình của cặp, hai người cùng lên/xuống như nhau. “Mới” = chưa đủ ${data.provisional_matches} trận nên điểm còn dao động. Xóa một trận thì cả bảng được tính lại từ đầu.</p>
+    </details>`;
+}
+
+function bindRankingEvents() {
+  document.getElementById("btn-sb-win-save")?.addEventListener("click", () => {
+    if (currentMatchSaved()) goToRanking();
+    else openSaveMatchModal("match");
+  });
+  document.getElementById("btn-sb-set-save")?.addEventListener("click", () => openSaveMatchModal("set"));
+  document.getElementById("form-save-match")?.addEventListener("submit", submitSaveMatch);
+  document.getElementById("btn-ranking-refresh")?.addEventListener("click", () => loadRanking());
+  document.querySelectorAll('input[name="match_mode"]').forEach((radio) => {
+    radio.addEventListener("change", (e) => {
+      const picks = saveMatchPicks();
+      rankingState.mode = Number(e.target.value) === 1 ? 1 : 2;
+      renderSaveMatchSides(picks);
+    });
+  });
+  renderMatchSaveButtons();
+  renderRanking();
+}
+
+// Group entered, switched or left: drop the other group's table and refresh what is on screen.
+function onRankingGroupChange() {
+  rankingState.historyOpen = false;
+  renderMatchSaveButtons();
+  if (state.group && currentActiveTab === "scoreboard") loadRanking();
+  else {
+    rankingState.data = null;
+    rankingState.groupId = null;
+    renderRanking();
+  }
 }
 
 function foldVi(str) {
@@ -4291,14 +4687,7 @@ function handleVoiceTranscript(rawText) {
 
   if (parsed.action === "set_score") {
     // Push state to history for undo
-    scoreState.history.push({
-      teamA: { ...scoreState.teamA },
-      teamB: { ...scoreState.teamB },
-      currentSet: scoreState.currentSet,
-      serving: scoreState.serving,
-      isSwapped: scoreState.isSwapped,
-      isMatchOver: scoreState.isMatchOver,
-    });
+    scoreState.history.push(scoreSnapshot());
 
     scoreState.teamA.score = parsed.scoreA;
     scoreState.teamB.score = parsed.scoreB;

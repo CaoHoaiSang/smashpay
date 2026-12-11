@@ -185,6 +185,7 @@ def init_db() -> None:
         _ensure_access_extras(cur)
         _ensure_group_plan_columns(cur)
         _ensure_monetization_tables(cur)
+        _ensure_match_tables(cur)
         _ensure_scale_indexes(cur)
         _attach_legacy_rows(cur)
 
@@ -246,6 +247,36 @@ def _ensure_monetization_tables(cur) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_pro_requests_status ON pro_requests(status, created_at);
         CREATE INDEX IF NOT EXISTS idx_pro_requests_group ON pro_requests(group_id, status);
+        """
+    )
+
+
+def _ensure_match_tables(cur) -> None:
+    """Match results saved from the scoreboard; player ratings (Elo) are rebuilt from
+    these rows on every read, so deleting a match re-rates everyone automatically.
+    played_at is Vietnam local time 'YYYY-MM-DD HH:MM:SS'. a2/b2 are NULL in singles."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS matches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            played_at TEXT NOT NULL,
+            a1_id INTEGER NOT NULL,
+            a2_id INTEGER DEFAULT NULL,
+            b1_id INTEGER NOT NULL,
+            b2_id INTEGER DEFAULT NULL,
+            sets_a INTEGER NOT NULL DEFAULT 0,
+            sets_b INTEGER NOT NULL DEFAULT 0,
+            set_scores TEXT NOT NULL DEFAULT '[]',
+            winner TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (a1_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (a2_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (b1_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (b2_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_matches_group ON matches(group_id, played_at, id);
         """
     )
 

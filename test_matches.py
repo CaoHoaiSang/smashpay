@@ -1,0 +1,226 @@
+import os
+import tempfile
+from datetime import timedelta
+
+if "DATA_DIR" not in os.environ:
+    os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="smashpay-matches-")
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api import routes_matches
+from api.deps import reset_limiters
+from database import db_cursor, init_db
+from main import app
+from monetization import today_vn
+
+
+@pytest.fixture(autouse=True)
+def _fresh_state():
+    init_db()
+    reset_limiters()
+    yield
+    reset_limiters()
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _new_group(client, name, members):
+    body = client.post("/api/groups", json={"name": name})
+    assert body.status_code == 201
+    token = body.json()["token"]
+    ids = {}
+    for member in members:
+        created = client.post("/api/members", headers=_auth(token), json={"name": member})
+        assert created.status_code == 201
+        ids[member] = created.json()["id"]
+    return token, body.json()["group"], ids
+
+
+def _member_token(client, owner_token, invite_code, display_name):
+    sent = client.post("/api/groups/requests", json={"code": invite_code, "display_name": display_name}).json()
+    pending = client.get("/api/group/requests", headers=_auth(owner_token)).json()
+    req = next(r for r in pending if r["display_name"] == display_name)
+    assert client.post(f"/api/group/requests/{req['id']}/approve", headers=_auth(owner_token)).status_code == 200
+    return client.get("/api/groups/requests/status", params={"claim": sent["claim_code"]}).json()["token"]
+
+
+def _save(client, token, side_a, side_b, set_scores):
+    return client.post(
+        "/api/matches",
+        headers=_auth(token),
+        json={"side_a": side_a, "side_b": side_b, "set_scores": set_scores},
+    )
+
+
+def test_saved_matches_build_an_elo_table_per_group():
+    with TestClient(app) as client:
+        token_a, _, ids = _new_group(client, "CLB Elo A", ["An", "Bình", "Chi", "Dũng"])
+        token_b, _, ids_b = _new_group(client, "CLB Elo B", ["Xuân"])
+
+        assert client.get("/api/matches").status_code == 401
+        empty = client.get("/api/matches", headers=_auth(token_a)).json()
+        assert empty["ratings"] == [] and empty["matches"] == [] and empty["total_matches"] == 0
+        assert empty["base_rating"] == 1000 and empty["k_factor"] == 24
+
+        singles = _save(client, token_a, [ids["An"]], [ids["Bình"]], [[21, 18], [21, 19]])
+        assert singles.status_code == 201
+        body = singles.json()
+        assert body["duplicate"] is False
+        assert body["match"]["winner"] == "A"
+        assert (body["match"]["sets_a"], body["match"]["sets_b"]) == (2, 0)
+        assert body["match"]["set_scores"] == [[21, 18], [21, 19]]
+        assert {p["name"]: (p["points"], p["rating"]) for p in body["players"]} == {
+            "An": (12, 1012),
+            "Bình": (-12, 988),
+        }
+
+        doubles = _save(
+            client,
+            token_a,
+            [ids["Bình"], ids["Dũng"]],
+            [ids["An"], ids["Chi"]],
+            [[21, 15], [18, 21], [21, 19]],
+        )
+        assert doubles.status_code == 201
+        assert doubles.json()["match"]["winner"] == "A"
+        # (988 + 1000) / 2 = 994 beat (1012 + 1000) / 2 = 1006 -> 24 * (1 - 0.4827) = 12.4
+        assert doubles.json()["match"]["points_a"] == 12
+
+        table = client.get("/api/matches", headers=_auth(token_a)).json()
+        assert table["total_matches"] == 2 and table["full_history"] is True and table["older_hidden"] == 0
+        by_name = {row["name"]: row for row in table["ratings"]}
+        assert by_name["Dũng"]["rating"] == 1012 and by_name["Dũng"]["matches"] == 1
+        assert by_name["An"]["rating"] == 1000 and by_name["An"]["win_rate"] == 50
+        assert by_name["An"]["form"] == ["W", "L"] and by_name["An"]["provisional"] is True
+        assert sum(row["rating"] for row in table["ratings"]) == 4000
+        assert [row["rank"] for row in table["ratings"]] == [1, 2, 3, 4]
+        assert table["ratings"][0]["rating"] >= table["ratings"][-1]["rating"]
+        # Newest first, with names and the points each side moved.
+        assert table["matches"][0]["id"] == doubles.json()["match"]["id"]
+        assert [p["name"] for p in table["matches"][0]["side_a"]] == ["Bình", "Dũng"]
+        assert table["matches"][1]["points_b"] == -12
+        assert len(client.get("/api/matches?limit=1", headers=_auth(token_a)).json()["matches"]) == 1
+
+        # Other groups see nothing and cannot use or delete this group's players/matches.
+        other = client.get("/api/matches", headers=_auth(token_b)).json()
+        assert other["ratings"] == [] and other["total_matches"] == 0
+        assert _save(client, token_b, [ids_b["Xuân"]], [ids["An"]], [[21, 5]]).status_code == 400
+        assert _save(client, token_a, [ids["An"]], [ids_b["Xuân"]], [[21, 5]]).status_code == 400
+        assert _save(client, token_a, [ids["An"]], [999999], [[21, 5]]).status_code == 400
+        match_id = singles.json()["match"]["id"]
+        assert client.delete(f"/api/matches/{match_id}", headers=_auth(token_b)).status_code == 404
+        assert client.get("/api/matches", headers=_auth(token_a)).json()["total_matches"] == 2
+
+        # A hidden member still counts for everyone else's rating but leaves the table.
+        assert client.delete(f"/api/members/{ids['Chi']}", headers=_auth(token_a)).status_code == 200
+        hidden = client.get("/api/matches", headers=_auth(token_a)).json()
+        assert "Chi" not in {row["name"] for row in hidden["ratings"]}
+        assert {row["name"]: row["rating"] for row in hidden["ratings"]}["Dũng"] == 1012
+
+
+def test_match_payload_validation_and_double_tap():
+    with TestClient(app) as client:
+        token, _, ids = _new_group(client, "CLB Kiểm tra", ["An", "Bình", "Chi", "Dũng", "Em"])
+        an, binh, chi, dung, em = (ids[n] for n in ("An", "Bình", "Chi", "Dũng", "Em"))
+        bad = [
+            ([an], [binh, chi], [[21, 10]]),  # 1 vs 2
+            ([an, binh], [an, chi], [[21, 10]]),  # same person on both sides
+            ([an, an], [binh, chi], [[21, 10]]),  # same person twice
+            ([an], [binh], [[21, 21]]),  # tied game
+            ([an], [binh], [[21, 10], [10, 21]]),  # 1-1 in games, no winner
+            ([an], [binh], [[61, 10]]),  # impossible score
+        ]
+        for side_a, side_b, sets in bad:
+            res = _save(client, token, side_a, side_b, sets)
+            assert res.status_code == 400, (side_a, side_b, sets, res.text)
+            assert res.json()["detail"]
+        assert _save(client, token, [an, binh, chi], [dung, em, an], [[21, 10]]).status_code == 422
+        assert _save(client, token, [an], [binh], []).status_code == 422
+        assert _save(client, token, [an], [binh], [[21, 1]] * 6).status_code == 422
+        assert client.get("/api/matches", headers=_auth(token)).json()["total_matches"] == 0
+
+        first = _save(client, token, [an, binh], [chi, dung], [[21, 17], [21, 12]])
+        again = _save(client, token, [binh, an], [dung, chi], [[21, 17], [21, 12]])
+        assert first.status_code == 201
+        assert again.status_code == 200 and again.json()["duplicate"] is True
+        assert again.json()["match"]["id"] == first.json()["match"]["id"]
+        different = _save(client, token, [an, binh], [chi, dung], [[21, 17], [21, 13]])
+        assert different.status_code == 201
+        assert client.get("/api/matches", headers=_auth(token)).json()["total_matches"] == 2
+
+        with db_cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM monetization_events WHERE event_type = 'match_save' AND target_id = 'doubles'"
+            )
+            assert cur.fetchone()["n"] >= 2
+
+
+def test_only_the_owner_deletes_and_ratings_are_rebuilt():
+    with TestClient(app) as client:
+        owner, group, ids = _new_group(client, "CLB Xóa trận", ["An", "Bình"])
+        member = _member_token(client, owner, group["invite_code"], "Máy bạn Bình")
+        an, binh = ids["An"], ids["Bình"]
+
+        # Any device of the group may save a result.
+        first = _save(client, member, [an], [binh], [[21, 9]])
+        assert first.status_code == 201
+        second = _save(client, owner, [binh], [an], [[21, 19], [21, 19]])
+        assert second.status_code == 201
+        before = {r["name"]: r["rating"] for r in client.get("/api/matches", headers=_auth(member)).json()["ratings"]}
+        assert before == {"An": 1012 - 13, "Bình": 988 + 13}
+
+        first_id = first.json()["match"]["id"]
+        assert client.delete(f"/api/matches/{first_id}", headers=_auth(member)).status_code == 403
+        assert client.delete(f"/api/matches/{first_id}").status_code == 401
+        assert client.delete(f"/api/matches/{first_id}", headers=_auth(owner)).status_code == 200
+        assert client.delete(f"/api/matches/{first_id}", headers=_auth(owner)).status_code == 404
+
+        after = client.get("/api/matches", headers=_auth(member)).json()
+        assert after["total_matches"] == 1
+        # Replayed without the deleted match: Bình simply won one even match.
+        assert {r["name"]: (r["rating"], r["matches"]) for r in after["ratings"]} == {
+            "Bình": (1012, 1),
+            "An": (988, 1),
+        }
+        assert after["matches"][0]["points_a"] == 12
+
+
+def test_history_older_than_30_days_can_become_a_pro_perk(monkeypatch):
+    with TestClient(app) as client:
+        token, group, ids = _new_group(client, "CLB Lịch sử", ["An", "Bình"])
+        an, binh = ids["An"], ids["Bình"]
+        assert _save(client, token, [an], [binh], [[21, 10]]).status_code == 201
+        old_day = (today_vn() - timedelta(days=45)).isoformat() + " 19:30:00"
+        with db_cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO matches (group_id, played_at, a1_id, b1_id, sets_a, sets_b, set_scores, winner)
+                VALUES (?, ?, ?, ?, 0, 1, '[[15,21]]', 'B')
+                """,
+                (group["id"], old_day, an, binh),
+            )
+
+        free_now = client.get("/api/matches", headers=_auth(token)).json()
+        assert free_now["full_history"] is True
+        assert len(free_now["matches"]) == 2 and free_now["older_hidden"] == 0
+        assert free_now["matches"][-1]["played_at"] == old_day
+
+        monkeypatch.setattr(routes_matches, "FULL_MATCH_HISTORY_FREE", False)
+        limited = client.get("/api/matches", headers=_auth(token)).json()
+        assert limited["full_history"] is False and limited["history_days"] == 30
+        assert len(limited["matches"]) == 1 and limited["older_hidden"] == 1
+        # The old match still counts: An lost it first (988), then won an even-ish match.
+        assert limited["total_matches"] == 2
+        assert {r["name"]: r["matches"] for r in limited["ratings"]} == {"An": 2, "Bình": 2}
+        assert limited["ratings"] == free_now["ratings"]
+
+        with db_cursor() as cur:
+            cur.execute(
+                "UPDATE groups SET plan = 'pro', pro_until = ? WHERE id = ?",
+                ((today_vn() + timedelta(days=10)).isoformat(), group["id"]),
+            )
+        pro = client.get("/api/matches", headers=_auth(token)).json()
+        assert pro["full_history"] is True and len(pro["matches"]) == 2

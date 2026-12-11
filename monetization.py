@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 from database import db_cursor
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
-# Events the browser may report. "ads_request" is recorded by the server itself.
+# Events the browser may report. "ads_request", "pro_request", "pro_export" and "match_save"
+# are recorded by the server itself.
 ALLOWED_EVENT_TYPES = frozenset(
     {
         "tip_open",

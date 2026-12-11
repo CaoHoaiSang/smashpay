@@ -19,17 +19,21 @@
 | `api/routes_groups.py` | `/api/groups*` (tạo, tra mã, vào nhóm, yêu cầu vào), `/api/group*` (duyệt, thiết bị, mã mời, backup) | Giới hạn theo IP: tạo nhóm 20/giờ, gửi yêu cầu vào nhóm 20/giờ, tra/nhập sai mã 30 lần/10 phút → 429. |
 | `api/routes_pro.py` | Gói PRO theo nhóm: `/api/group/pro` (thẻ PRO của chủ nhóm), `/api/group/pro-requests` (tạo yêu cầu + VietQR), `/api/group/report.csv?month=YYYY-MM` (báo cáo tháng, chỉ chủ nhóm PRO), `/api/admin/pro`, `/api/admin/pro/activate`, `/api/admin/pro-requests/{id}` | Tạo yêu cầu: chỉ chủ nhóm, 10 yêu cầu mới/giờ/IP, bấm lại cùng gói trong 7 ngày trả về yêu cầu cũ. Kích hoạt/sửa cần `require_admin_write`. |
 | `api/routes_monetization.py` | `/api/monetization/*` (public: config, events, `ad-requests`) và `/api/admin/*` (stats, cấu hình, `ad-requests`) | `POST /api/monetization/ad-requests` giới hạn 5/giờ/IP + ô honeypot `website`. |
+| `api/routes_matches.py` | `/api/matches` (GET bảng xếp hạng + lịch sử trận, POST lưu trận — mọi máy trong nhóm), `DELETE /api/matches/{id}` (chỉ chủ nhóm) | Điểm Elo **không lưu trong DB**: mỗi lần GET dựng lại từ toàn bộ trận của nhóm (xóa trận = tự tính lại). Cờ `FULL_MATCH_HISTORY_FREE` (đang `True`) — đặt `False` thì lịch sử trận cũ hơn 30 ngày chỉ hiện cho nhóm PRO (điểm vẫn tính đủ). Lưu trùng cùng người + cùng tỷ số trong 120 giây trả về trận cũ (`duplicate: true`). |
 | `api/routes_voice.py` | `/api/voice/transcribe`, `/api/health` | |
-| `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. `groups.plan` (`free`/`pro`) + `groups.pro_until` (ngày cuối, giờ VN) thêm bằng `_ensure_group_plan_columns` (idempotent); bảng `pro_requests`. |
+| `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. `groups.plan` (`free`/`pro`) + `groups.pro_until` (ngày cuối, giờ VN) thêm bằng `_ensure_group_plan_columns` (idempotent); bảng `pro_requests`. Bảng `matches` (`_ensure_match_tables`): `group_id`, `played_at` (giờ VN), `a1_id/a2_id/b1_id/b2_id` (a2/b2 NULL khi đánh đơn), `sets_a/sets_b`, `set_scores` (JSON), `winner`. |
+| `rating.py` | Elo thuần (pure functions) cho Xếp hạng nhóm: `expected_score`, `match_points`, `summarize_sets` (kiểm tỷ số ván), `compute_ratings` (phát lại các trận theo thứ tự), `leaderboard` | Mọi người bắt đầu 1000, K = 24, điểm nguyên, đội thắng +d / đội thua −d (tổng không đổi). Đánh đôi dùng điểm trung bình của cặp, 2 người cùng lên/xuống như nhau. < 5 trận = "Mới". |
 | `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. |
 | `monetization.py` | Nạp `.env`, đọc/lưu cấu hình kiếm tiền (gồm mục `pro`: giá tháng/năm), ghi nhận sự kiện & thống kê admin; `pro_is_active`, `group_pro_status`, `extend_pro_until` | Thứ tự ưu tiên: **cấu hình đã lưu trong bảng `app_settings`** → biến môi trường `SMASHPAY_*` → `monetization.json`. Chặn URL không phải `http/https`. |
 | `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Chỉ đúng khi chạy **1 tiến trình** (1 worker uvicorn). |
 | `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ (có `active_until`), Affiliate, `advertise` (gói bán quảng cáo), `social` (TikTok/Facebook/YouTube) và `pro` (gói PRO nhóm: 29.000đ/tháng, 249.000đ/năm) | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
-| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.14`). `admin.js` tự dùng cùng version với `app.js`. |
+| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.15`). `admin.js` tự dùng cùng version với `app.js`. |
 | `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
 | `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, tip/affiliate shelf) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
 | `static/admin.js` | Trang quản trị `/#admin-stats` (thống kê + trình sửa cấu hình kiếm tiền) | **Chỉ tải khi mở `#admin-stats`** (`loadAdminScript()` trong app.js). Dùng biến/hàm toàn cục của app.js; bọc trong IIFE, xuất `window.SmashAdmin.open()`. Kiểm tra bằng `node -c static/admin.js`. |
 | `test_calculator.py` | Unit test cho `calculator.py` (12 tests) | Chạy qua `unittest` hoặc `pytest`. |
+| `test_rating.py` | Unit test cho `rating.py` (11 tests: công thức Elo, đánh đôi, tổng không đổi, phong độ, kiểm tỷ số ván) | Chạy qua `unittest` hoặc `pytest`. |
+| `test_matches.py` | Integration test `/api/matches`: tách nhóm, chặn id thành viên nhóm khác, kiểm dữ liệu, chống lưu trùng, chỉ chủ nhóm xóa + tính lại điểm, cờ lịch sử 30 ngày | Dùng `TestClient(app)`. |
 | `test_groups.py` | Integration test phân tách nhóm, backup, mẫu buổi, lọc thành viên & migration cột PRO | Dùng `TestClient(app)` với `DATA_DIR` tạm. |
 | `test_monetization.py` | Integration test config kiếm tiền, chặn XSS URL, `.env`, tracking, `#admin-stats`, gói PRO (yêu cầu, kích hoạt, hết hạn, báo cáo CSV 401/402/403) | Chạy qua `pytest`. |
 
@@ -80,6 +84,13 @@
    - Quyền lợi PRO hiện có: (a) ẩn `#monetization-shelf` (affiliate + tài trợ + ô "Vị trí còn trống") và lời nhắc cà phê sau khi trả đủ cho **mọi máy** trong nhóm (`body.is-pro-group`); chân trang Mời cà phê/Quảng cáo vẫn giữ; (b) **Báo cáo tháng CSV** (UTF-8 BOM, mở bằng Excel): buổi chơi, khoản chi, chuyển khoản, tổng kết từng thành viên (đã ứng, phần phải chịu, còn phải chuyển, còn chờ nhận). Nhóm miễn phí thấy nút "🔒 Tải báo cáo" mở popup nâng cấp; API trả **402** cho nhóm miễn phí/hết hạn, **403** cho máy không phải chủ nhóm.
    - `/api/group` và phản hồi vào nhóm có thêm `is_pro`, `pro_until`. Sự kiện: `pro_open`, `pro_plan` (trình duyệt), `pro_request`, `pro_export` (chỉ server ghi). Thống kê admin: `pro_requests_new`, `pro_groups_active`, `config_status.pro_active`.
 
+8. **Xếp hạng nhóm (Elo) từ Bảng điểm (thêm 2026-12-12, CHƯA deploy — miễn phí cho mọi nhóm)**
+   - Bảng điểm giờ nhớ tỷ số từng ván (`scoreState.setScores`, hoàn tác vẫn đúng). Kết thúc trận → overlay chiến thắng có nút **"💾 Lưu kết quả cho nhóm"**; sau mỗi ván có thêm **"💾 Dừng trận & lưu kết quả"** (nhóm chỉ đánh 1 ván; lưu xong bảng điểm về 0-0). Chỉ hiện khi máy đã vào nhóm.
+   - Popup `#modal-save-match`: chọn Đánh đơn/Đánh đôi rồi chọn thành viên cho từng đội (nhớ đội hình lần trước theo nhóm trong `localStorage` `smashpay.matchLineup`) → `POST /api/matches`. Toast hiện điểm cộng/trừ của từng người.
+   - Thẻ **"🏆 Xếp hạng nhóm"** (`#ranking-card`) nằm dưới bảng điểm ở tab **Bảng điểm**: huy chương top 3, điểm Elo, số trận, % thắng, chấm phong độ 5 trận gần nhất, nhãn "Mới" (< 5 trận); mục "📜 Lịch sử trận" có điểm ± từng trận và nút **Xóa** (chỉ chủ nhóm). Thành viên đã ẩn vẫn tính vào điểm người khác nhưng không hiện trong bảng. Chưa vào nhóm thì thẻ mời vào/tạo nhóm.
+   - Sự kiện `match_save` (server ghi, `target_id` = `singles`/`doubles`) để đo mức dùng ở `/#admin-stats`.
+   - Để biến thành quyền lợi PRO sau này: đặt `FULL_MATCH_HISTORY_FREE = False` trong `api/routes_matches.py` → nhóm miễn phí chỉ thấy lịch sử 30 ngày (giao diện tự hiện dòng "🔒 … trận cũ hơn 30 ngày chỉ hiện với nhóm PRO" + nút xem gói PRO cho chủ nhóm); nhóm PRO còn hạn thấy đủ. Nhớ cập nhật quyền lợi PRO trong `monetization.json`/popup PRO nếu bật.
+
 ---
 
 ## 3. Lộ trình việc cần làm tiếp (Cho AI kế tiếp thực hiện)
@@ -124,7 +135,7 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
 - **Tính năng Gói PRO thu phí từ các Trưởng nhóm / CLB khác** (nếu chủ web muốn thương mại hóa app như một SaaS):
   - **Quỹ CLB theo tháng:** Thành viên nộp quỹ đầu tháng, app tự trừ tiền mỗi buổi đi đánh thay vì chuyển khoản từng buổi.
   - **Xuất báo cáo tổng kết tháng (CSV / Excel / Ảnh thẻ chia tiền đẹp gửi Zalo).**
-  - **Chia cặp / Xoay tua sân đánh công bằng & lưu lịch sử Bảng điểm / Elo nhóm.**
+  - **Chia cặp / Xoay tua sân đánh công bằng** (có thể dùng điểm Elo để chia cặp cân sức). ✅ Lưu lịch sử Bảng điểm + Elo nhóm đã xong (mục 2.8). Còn có thể thêm: nhập kết quả tay không cần Bảng điểm, biểu đồ điểm theo thời gian (ứng viên quyền lợi PRO), hoàn tác cho máy vừa lưu nhầm.
   - **Đa môn thể thao:** Thêm lựa chọn môn khi tạo nhóm (**Pickleball**, **Tennis**, **Bóng đá phủi**) để nhân rộng tệp người dùng.
   - ✅ ĐÃ XONG (2026-12-12, chưa deploy): **Cổng mở khóa PRO theo nhóm** (`plan` / `pro_until`, VietQR + duyệt kích hoạt từ `/#admin-stats`) với 2 quyền lợi đầu: ẩn khu vực quảng cáo + báo cáo tháng CSV — xem mục 2.7. Các ý tưởng ở trên (quỹ CLB, Elo, đa môn) có thể gắn sau `require_pro_owner` / `groupIsPro()`.
   - **Cần chủ web quyết định:** logo đầu trang đang có nhãn trang trí "PRO" (`.brand-badge-pro` trong `static/index.html`) hiện cho mọi người, dễ làm nhóm miễn phí tưởng đã có PRO. Cân nhắc bỏ nhãn này hoặc chỉ hiện khi nhóm là PRO.
@@ -139,6 +150,7 @@ node -c static/app.js
 node -c static/admin.js
 python -m pytest -v
 python -m unittest -v test_calculator.py
+python -m unittest -v test_rating.py
 ```
 
 ### Triển khai lên Botkeep (`https://smashpay.bot-keep.xyz`)

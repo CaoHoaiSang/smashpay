@@ -191,3 +191,11 @@ class MonetizationConfigIn(BaseModel):
     advertise: Optional[AdvertiseConfigIn] = None
     social: Optional[SocialConfigIn] = None
     pro: Optional[ProConfigIn] = None
+
+
+class MatchIn(BaseModel):
+    """A finished match from the scoreboard: 1 or 2 group members per side and every game's score."""
+
+    side_a: List[int] = Field(..., min_length=1, max_length=2)
+    side_b: List[int] = Field(..., min_length=1, max_length=2)
+    set_scores: List[List[int]] = Field(..., min_length=1, max_length=5)

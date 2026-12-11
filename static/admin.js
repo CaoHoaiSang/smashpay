@@ -408,6 +408,7 @@
         ads_contact: "Bấm nhắn Zalo đặt QC",
         social_click: "Bấm kênh TikTok/Facebook/YouTube",
         scoreboard_start: "Bắt đầu trận Bảng điểm",
+        match_save: "Lưu kết quả trận vào Xếp hạng nhóm",
         pro_open: "Mở bảng giá PRO",
         pro_plan: "Chọn gói PRO",
         pro_request: "Chủ nhóm gửi yêu cầu PRO",

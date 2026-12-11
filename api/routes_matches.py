@@ -1,0 +1,211 @@
+"""Match results saved from the scoreboard and the group's Elo leaderboard ("🏆 Xếp hạng nhóm")."""
+
+import json
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
+
+from api.deps import require_access, require_owner
+from api.ledger import _assert_members_in_group
+from api.schemas import MatchIn
+from database import db_cursor
+from monetization import VN_TZ, pro_is_active, record_monetization_event
+from rating import BASE_RATING, K_FACTOR, PROVISIONAL_MATCHES, compute_ratings, leaderboard, summarize_sets
+
+router = APIRouter()
+
+# The one switch for a future PRO perk: set to False and only PRO groups see match
+# history older than FREE_HISTORY_DAYS. Ratings always count every match either way.
+FULL_MATCH_HISTORY_FREE = True
+FREE_HISTORY_DAYS = 30
+# Saving the same result twice this soon (double tap, flaky network retry) returns the first one.
+DUPLICATE_WINDOW_SECONDS = 120
+_TIME_FMT = "%Y-%m-%d %H:%M:%S"
+
+
+def full_history_allowed(access: Dict[str, Any]) -> bool:
+    return FULL_MATCH_HISTORY_FREE or pro_is_active(access.get("plan"), access.get("pro_until"))
+
+
+def _now_vn() -> datetime:
+    return datetime.now(VN_TZ).replace(tzinfo=None)
+
+
+def _side(row, first: str, second: str) -> List[int]:
+    return [int(row[first])] + ([int(row[second])] if row[second] is not None else [])
+
+
+def _load_matches(cur, group_id: int) -> List[Dict[str, Any]]:
+    cur.execute(
+        """
+        SELECT id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner
+        FROM matches WHERE group_id = ?
+        ORDER BY played_at ASC, id ASC
+        """,
+        (group_id,),
+    )
+    matches = []
+    for row in cur.fetchall():
+        try:
+            set_scores = json.loads(row["set_scores"] or "[]")
+        except ValueError:
+            set_scores = []
+        matches.append(
+            {
+                "id": int(row["id"]),
+                "played_at": row["played_at"],
+                "side_a": _side(row, "a1_id", "a2_id"),
+                "side_b": _side(row, "b1_id", "b2_id"),
+                "sets_a": int(row["sets_a"]),
+                "sets_b": int(row["sets_b"]),
+                "set_scores": set_scores,
+                "winner": row["winner"],
+            }
+        )
+    return matches
+
+
+def _member_names(cur, group_id: int) -> Dict[int, Dict[str, Any]]:
+    cur.execute("SELECT id, name, is_active FROM members WHERE group_id = ?", (group_id,))
+    return {int(r["id"]): {"name": r["name"], "is_active": int(r["is_active"]) == 1} for r in cur.fetchall()}
+
+
+def _public_match(match: Dict[str, Any], delta: Dict[str, Any], members: Dict[int, Dict[str, Any]]) -> Dict[str, Any]:
+    def people(ids: List[int]) -> List[Dict[str, Any]]:
+        return [{"id": mid, "name": members.get(mid, {}).get("name", "?")} for mid in ids]
+
+    return {
+        **match,
+        "side_a": people(match["side_a"]),
+        "side_b": people(match["side_b"]),
+        "points_a": delta["a"],
+        "points_b": delta["b"],
+        "rating_a": delta["rating_a"],
+        "rating_b": delta["rating_b"],
+    }
+
+
+@router.get("/api/matches")
+def list_matches(
+    limit: int = Query(default=50, ge=1, le=500),
+    access: Dict[str, Any] = Depends(require_access),
+):
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        matches = _load_matches(cur, group_id)
+        members = _member_names(cur, group_id)
+    result = compute_ratings(matches)
+    # Hidden members keep shaping everyone's rating but leave the table.
+    active_players = {mid: stats for mid, stats in result["players"].items() if members.get(mid, {}).get("is_active")}
+    ratings = leaderboard(active_players, {mid: info["name"] for mid, info in members.items()})
+
+    full = full_history_allowed(access)
+    visible = matches
+    older_hidden = 0
+    if not full:
+        cutoff = (_now_vn() - timedelta(days=FREE_HISTORY_DAYS)).strftime(_TIME_FMT)
+        visible = [m for m in matches if m["played_at"] >= cutoff]
+        older_hidden = len(matches) - len(visible)
+    newest = list(reversed(visible))[:limit]
+    return {
+        "ratings": ratings,
+        "matches": [_public_match(m, result["deltas"][m["id"]], members) for m in newest],
+        "total_matches": len(matches),
+        "visible_matches": len(visible),
+        "full_history": full,
+        "history_days": FREE_HISTORY_DAYS,
+        "older_hidden": older_hidden,
+        "base_rating": BASE_RATING,
+        "k_factor": K_FACTOR,
+        "provisional_matches": PROVISIONAL_MATCHES,
+    }
+
+
+def _find_recent_duplicate(cur, group_id: int, side_a: List[int], side_b: List[int], set_scores_json: str) -> Optional[int]:
+    since = (_now_vn() - timedelta(seconds=DUPLICATE_WINDOW_SECONDS)).strftime(_TIME_FMT)
+    cur.execute(
+        """
+        SELECT id, a1_id, a2_id, b1_id, b2_id FROM matches
+        WHERE group_id = ? AND played_at >= ? AND set_scores = ?
+        ORDER BY id DESC
+        """,
+        (group_id, since, set_scores_json),
+    )
+    for row in cur.fetchall():
+        if sorted(_side(row, "a1_id", "a2_id")) == sorted(side_a) and sorted(_side(row, "b1_id", "b2_id")) == sorted(side_b):
+            return int(row["id"])
+    return None
+
+
+def _match_response(cur, group_id: int, match_id: int) -> Dict[str, Any]:
+    matches = _load_matches(cur, group_id)
+    members = _member_names(cur, group_id)
+    result = compute_ratings(matches)
+    match = next(m for m in matches if m["id"] == match_id)
+    delta = result["deltas"][match_id]
+    players = []
+    for side, points in (("side_a", delta["a"]), ("side_b", delta["b"])):
+        for mid in match[side]:
+            players.append(
+                {
+                    "id": mid,
+                    "name": members.get(mid, {}).get("name", "?"),
+                    "points": points,
+                    "rating": result["players"][mid]["rating"],
+                }
+            )
+    return {"match": _public_match(match, delta, members), "players": players}
+
+
+@router.post("/api/matches", status_code=201)
+def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_access)):
+    group_id = access["group_id"]
+    side_a = [int(m) for m in payload.side_a]
+    side_b = [int(m) for m in payload.side_b]
+    if len(side_a) != len(side_b):
+        raise HTTPException(status_code=400, detail="Hai đội phải cùng số người: đánh đơn 1–1 hoặc đánh đôi 2–2.")
+    if len(set(side_a + side_b)) != len(side_a) + len(side_b):
+        raise HTTPException(status_code=400, detail="Mỗi người chỉ được chọn một lần trong trận.")
+    try:
+        summary = summarize_sets(payload.set_scores)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    set_scores_json = json.dumps(summary["set_scores"], separators=(",", ":"))
+
+    with db_cursor() as cur:
+        _assert_members_in_group(cur, side_a + side_b, group_id)
+        duplicate = _find_recent_duplicate(cur, group_id, side_a, side_b, set_scores_json)
+        if duplicate is not None:
+            return JSONResponse({**_match_response(cur, group_id, duplicate), "duplicate": True}, status_code=200)
+        cur.execute(
+            """
+            INSERT INTO matches (group_id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                group_id,
+                _now_vn().strftime(_TIME_FMT),
+                side_a[0],
+                side_a[1] if len(side_a) > 1 else None,
+                side_b[0],
+                side_b[1] if len(side_b) > 1 else None,
+                summary["sets_a"],
+                summary["sets_b"],
+                set_scores_json,
+                summary["winner"],
+            ),
+        )
+        match_id = int(cur.lastrowid)
+        record_monetization_event(cur, "match_save", "doubles" if len(side_a) == 2 else "singles", group_id=group_id)
+        return {**_match_response(cur, group_id, match_id), "duplicate": False}
+
+
+@router.delete("/api/matches/{match_id}")
+def delete_match(match_id: int, access: Dict[str, Any] = Depends(require_owner)):
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM matches WHERE id = ? AND group_id = ?", (match_id, access["group_id"]))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Không tìm thấy trận này.")
+    return {"ok": True}

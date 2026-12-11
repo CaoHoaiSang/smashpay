@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.14" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.15" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -532,6 +532,7 @@
             <div class="sb-win-actions">
               <button type="button" class="btn btn-primary btn-gradient" id="btn-sb-set-swap">🏸 Ván mới & Đổi sân</button>
               <button type="button" class="btn btn-secondary" id="btn-sb-set-stay">Tiếp tục (Không đổi sân)</button>
+              <button type="button" class="btn btn-secondary sb-save-match-btn hidden" id="btn-sb-set-save" title="Kết thúc trận ở đây và lưu kết quả vào Xếp hạng nhóm">💾 Dừng trận &amp; lưu kết quả</button>
             </div>
           </div>
         </div>
@@ -542,7 +543,10 @@
             <p class="sb-win-kicker">Chiến thắng chung cuộc</p>
             <h3 id="sb-win-title">🏆 Vô địch</h3>
             <p id="sb-win-detail"></p>
-            <button type="button" class="btn btn-primary btn-gradient" id="btn-sb-win-reset">Làm mới trận đấu</button>
+            <div class="sb-win-actions">
+              <button type="button" class="btn btn-primary btn-gradient sb-save-match-btn hidden" id="btn-sb-win-save">💾 Lưu kết quả cho nhóm</button>
+              <button type="button" class="btn btn-secondary" id="btn-sb-win-reset">Làm mới trận đấu</button>
+            </div>
           </div>
         </div>
 
@@ -628,6 +632,18 @@
             <span>Trận mới</span>
           </button>
         </div>
+      </div>
+
+      <!-- Xếp hạng Elo của nhóm, dựng từ các trận đã lưu (nội dung do app.js vẽ) -->
+      <div class="card ranking-card" id="ranking-card">
+        <div class="section-head ranking-head">
+          <div>
+            <h2>🏆 Xếp hạng nhóm</h2>
+            <p class="muted small">Kết thúc trận trên Bảng điểm rồi bấm <strong>💾 Lưu kết quả cho nhóm</strong> — điểm Elo của mọi người tự cập nhật.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-ranking-refresh" title="Tải lại xếp hạng">↻ Tải lại</button>
+        </div>
+        <div id="ranking-body" aria-live="polite"></div>
       </div>
 
       <!-- Hướng dẫn dùng Micro nằm bên ngoài thẻ bảng điểm thi đấu -->
@@ -1261,6 +1277,39 @@
     </div>
   </div>
 
+  <!-- MODAL: SAVE A FINISHED MATCH TO THE GROUP RANKING -->
+  <div id="modal-save-match" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Lưu kết quả trận cho nhóm">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>💾 Lưu kết quả cho nhóm</h3>
+        <button class="icon-close" data-close-modal="modal-save-match" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-save-match" class="modal-body" novalidate>
+        <div id="save-match-summary" class="save-match-summary"></div>
+        <div class="form-group">
+          <label>Kiểu trận</label>
+          <div class="sb-radio-group" role="radiogroup" aria-label="Đánh đơn hay đánh đôi">
+            <label class="sb-radio-pill" id="label-match-mode-1">
+              <input type="radio" name="match_mode" value="1" />
+              <span>👤 Đánh đơn (1–1)</span>
+            </label>
+            <label class="sb-radio-pill active" id="label-match-mode-2">
+              <input type="radio" name="match_mode" value="2" checked />
+              <span>👥 Đánh đôi (2–2)</span>
+            </label>
+          </div>
+        </div>
+        <div id="save-match-sides" class="save-match-sides"></div>
+        <div id="save-match-error" class="warning-banner hidden"></div>
+        <p class="muted small save-match-note">Ai cũng bắt đầu 1000 điểm. Thắng đội mạnh hơn được cộng nhiều hơn. Chủ nhóm có thể xóa trận lưu nhầm.</p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-save-match">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-match-submit">Lưu kết quả</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Mobile Bottom Navigation Bar (Direct child of body, 100% fixed bottom viewport) -->
   <nav class="nav-tabs nav-tabs-mobile" role="tablist" aria-label="Thanh điều hướng di động">
     <button class="nav-tab active" data-tab="session" role="tab" aria-label="Buổi chơi">
@@ -1364,6 +1413,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=5.14"></script>
+  <script src="/static/app.js?v=5.15"></script>
 </body>
 </html>
