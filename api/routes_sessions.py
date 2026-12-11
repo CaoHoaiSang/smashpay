@@ -37,6 +37,16 @@ def list_sessions(access: Dict[str, Any] = Depends(require_access)):
         return _history_cards(cur, access["group_id"])
 
 
+def _guest_ids(cur, member_ids) -> set:
+    """Members marked "Vãng lai" right now; copied onto the session when they join it."""
+    ids = [int(mid) for mid in member_ids]
+    if not ids:
+        return set()
+    marks = ",".join("?" for _ in ids)
+    cur.execute(f"SELECT id FROM members WHERE id IN ({marks}) AND is_regular = 0", ids)
+    return {row["id"] for row in cur.fetchall()}
+
+
 @router.post("/api/sessions", status_code=201)
 def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
@@ -44,12 +54,20 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
         _assert_members_in_group(cur, list(pids), access["group_id"])
         cur.execute(
             """
-            INSERT INTO sessions (title, played_at, parking_fee, notes, group_id)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO sessions (title, played_at, parking_fee, guest_fee, notes, group_id)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (payload.title.strip(), payload.played_at.strip(), payload.parking_fee, payload.notes.strip(), access["group_id"]),
+            (
+                payload.title.strip(),
+                payload.played_at.strip(),
+                payload.parking_fee,
+                payload.guest_fee,
+                payload.notes.strip(),
+                access["group_id"],
+            ),
         )
         session_id = cur.lastrowid
+        guests = _guest_ids(cur, pids)
         for mid in pids:
             payer = payload.participant_payers.get(mid)
             if payer is None:
@@ -60,8 +78,8 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
             if payer == mid or (payer and payer not in pids):
                 payer = None
             cur.execute(
-                "INSERT OR IGNORE INTO session_participants (session_id, member_id, payer_member_id) VALUES (?, ?, ?)",
-                (session_id, mid, payer),
+                "INSERT OR IGNORE INTO session_participants (session_id, member_id, payer_member_id, is_guest) VALUES (?, ?, ?, ?)",
+                (session_id, mid, payer, 1 if mid in guests else 0),
             )
         if payload.template_session_id:
             cur.execute(
@@ -112,17 +130,18 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
         title = payload.title.strip() if payload.title is not None else row["title"]
         played_at = payload.played_at.strip() if payload.played_at is not None else row["played_at"]
         parking_fee = payload.parking_fee if payload.parking_fee is not None else row["parking_fee"]
+        guest_fee = payload.guest_fee if payload.guest_fee is not None else row["guest_fee"]
         notes = payload.notes.strip() if payload.notes is not None else row["notes"]
         status = payload.status if payload.status is not None else row["status"]
 
         cur.execute(
             """
             UPDATE sessions
-            SET title = ?, played_at = ?, parking_fee = ?, notes = ?, status = ?,
+            SET title = ?, played_at = ?, parking_fee = ?, guest_fee = ?, notes = ?, status = ?,
                 updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')
             WHERE id = ? AND group_id = ?
             """,
-            (title, played_at, parking_fee, notes, status, session_id, access["group_id"]),
+            (title, played_at, parking_fee, guest_fee, notes, status, session_id, access["group_id"]),
         )
 
         if payload.participant_ids is not None:
@@ -134,8 +153,11 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
                     [pid for pid in payload.participant_payers.values() if pid],
                     access["group_id"],
                 )
-            cur.execute("SELECT member_id, payer_member_id FROM session_participants WHERE session_id = ?", (session_id,))
-            existing_payers = {r["member_id"]: r["payer_member_id"] for r in cur.fetchall()}
+            cur.execute("SELECT member_id, payer_member_id, is_guest FROM session_participants WHERE session_id = ?", (session_id,))
+            existing_rows = cur.fetchall()
+            existing_payers = {r["member_id"]: r["payer_member_id"] for r in existing_rows}
+            existing_guest = {r["member_id"]: r["is_guest"] for r in existing_rows}
+            new_guests = _guest_ids(cur, pids - set(existing_guest))
 
             cur.execute("DELETE FROM session_participants WHERE session_id = ?", (session_id,))
             for mid in pids:
@@ -150,9 +172,10 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
                             payer = d_row["default_payer_id"]
                 if payer == mid or (payer and payer not in pids):
                     payer = None
+                is_guest = existing_guest[mid] if mid in existing_guest else (1 if mid in new_guests else 0)
                 cur.execute(
-                    "INSERT OR IGNORE INTO session_participants (session_id, member_id, payer_member_id) VALUES (?, ?, ?)",
-                    (session_id, mid, payer),
+                    "INSERT OR IGNORE INTO session_participants (session_id, member_id, payer_member_id, is_guest) VALUES (?, ?, ?, ?)",
+                    (session_id, mid, payer, is_guest),
                 )
             _prune_all_orphaned_expense_participants(cur, session_id=session_id)
 

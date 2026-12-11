@@ -194,5 +194,96 @@ class CalculatorTests(unittest.TestCase):
         self.assertTrue(session_is_settled(balanced, paid))
 
 
+def guest(pid, name):
+    return {"id": pid, "name": name, "payer_member_id": None, "is_regular": 0}
+
+
+class GuestFeeTests(unittest.TestCase):
+    """Drop-in players pay a fixed price for court + shuttles; regulars share the rest."""
+
+    def court_and_shuttle(self, ids):
+        return [
+            {"id": 1, "category": "court", "split_type": "equal_split", "payer_id": 1, "total_amount": 240000, "participant_ids": ids},
+            {"id": 2, "category": "shuttle", "split_type": "equal_split", "payer_id": 1, "total_amount": 60000, "participant_ids": ids},
+        ]
+
+    def test_without_fee_everyone_splits_evenly(self):
+        people = [person(1, "An"), person(2, "Binh"), guest(3, "Khach")]
+        result = calculate_session_summary(people, self.court_and_shuttle([1, 2, 3]))
+        self.assertEqual([r["consumed"] for r in result["member_summaries"]], [100000, 100000, 100000])
+        self.assertFalse(result["guest_fee"]["applied"])
+
+    def test_guest_pays_fixed_price_and_regulars_share_the_rest(self):
+        people = [person(1, "An"), person(2, "Binh"), guest(3, "Khach")]
+        result = calculate_session_summary(people, self.court_and_shuttle([1, 2, 3]), guest_fee=120000)
+        rows = by_name(result)
+        self.assertEqual(rows["Khach"]["consumed"], 120000)
+        self.assertEqual(rows["An"]["consumed"], 90000)
+        self.assertEqual(rows["Binh"]["consumed"], 90000)
+        # category mix is kept: 4/5 court, 1/5 shuttle
+        self.assertEqual(rows["Khach"]["breakdown"]["court"], 96000)
+        self.assertEqual(rows["Khach"]["breakdown"]["shuttle"], 24000)
+        self.assertEqual(sum(r["consumed"] for r in result["member_summaries"]), result["total_spent"])
+        self.assertTrue(rows["Khach"]["is_guest"])
+        self.assertFalse(rows["An"]["is_guest"])
+        self.assertEqual(result["guest_fee"]["per_guest"], 120000)
+        self.assertEqual(set(nets_clear_after_transfers(result).values()), {0})
+
+    def test_cheaper_guest_price_raises_regular_shares(self):
+        people = [person(1, "An"), person(2, "Binh"), guest(3, "Khach")]
+        result = calculate_session_summary(people, self.court_and_shuttle([1, 2, 3]), guest_fee=50000)
+        rows = by_name(result)
+        self.assertEqual(rows["Khach"]["consumed"], 50000)
+        self.assertEqual(rows["An"]["consumed"] + rows["Binh"]["consumed"], 250000)
+
+    def test_drinks_and_parking_are_not_part_of_the_guest_price(self):
+        people = [person(1, "An"), person(2, "Binh"), guest(3, "Khach")]
+        expenses = self.court_and_shuttle([1, 2, 3]) + [
+            {"id": 3, "category": "drink", "split_type": "equal_split", "payer_id": 2, "total_amount": 30000, "participant_ids": [1, 2, 3]},
+            {"id": 4, "category": "parking", "split_type": "parking", "parking_mode": "separate_payer", "payer_id": 2, "unit_fee": 5000, "participant_ids": [1, 2, 3]},
+        ]
+        result = calculate_session_summary(people, expenses, guest_fee=120000)
+        rows = by_name(result)
+        self.assertEqual(rows["Khach"]["consumed"], 120000 + 10000 + 5000)
+        self.assertEqual(rows["Khach"]["breakdown"]["drink"], 10000)
+        self.assertEqual(sum(r["consumed"] for r in result["member_summaries"]), result["total_spent"])
+
+    def test_guest_price_is_capped_at_the_pool(self):
+        people = [person(1, "An"), guest(2, "K1"), guest(3, "K2")]
+        result = calculate_session_summary(people, self.court_and_shuttle([1, 2, 3]), guest_fee=200000)
+        rows = by_name(result)
+        self.assertEqual(rows["K1"]["consumed"] + rows["K2"]["consumed"], 300000)
+        self.assertEqual(rows["An"]["consumed"], 0)
+        self.assertTrue(any("vượt" in w for w in result["warnings"]))
+
+    def test_only_guests_keeps_even_split(self):
+        people = [guest(1, "K1"), guest(2, "K2")]
+        result = calculate_session_summary(people, self.court_and_shuttle([1, 2]), guest_fee=50000)
+        self.assertEqual([r["consumed"] for r in result["member_summaries"]], [150000, 150000])
+        self.assertFalse(result["guest_fee"]["applied"])
+        self.assertTrue(result["warnings"])
+
+    def test_guest_left_out_of_court_is_not_charged(self):
+        people = [person(1, "An"), person(2, "Binh"), guest(3, "Khach")]
+        result = calculate_session_summary(people, self.court_and_shuttle([1, 2]), guest_fee=120000)
+        rows = by_name(result)
+        self.assertEqual(rows["Khach"]["consumed"], 0)
+        self.assertEqual(rows["An"]["consumed"], 150000)
+
+    def test_odd_amounts_still_add_up(self):
+        people = [person(1, "An"), person(2, "Binh"), person(4, "Dung"), guest(3, "Khach")]
+        expenses = [
+            {"id": 1, "category": "court", "split_type": "equal_split", "payer_id": 1, "total_amount": 233333, "participant_ids": [1, 2, 3, 4]},
+            {"id": 2, "category": "shuttle", "split_type": "equal_split", "payer_id": 2, "total_amount": 77777, "participant_ids": [1, 2, 3, 4]},
+        ]
+        result = calculate_session_summary(people, expenses, guest_fee=70000)
+        rows = by_name(result)
+        self.assertEqual(rows["Khach"]["consumed"], 70000)
+        self.assertEqual(sum(r["consumed"] for r in result["member_summaries"]), 311110)
+        for row in result["member_summaries"]:
+            self.assertEqual(sum(row["breakdown"].values()), row["consumed"])
+        self.assertEqual(set(nets_clear_after_transfers(result).values()), {0})
+
+
 if __name__ == "__main__":
     unittest.main()

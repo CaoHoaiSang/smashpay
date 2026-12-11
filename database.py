@@ -184,6 +184,7 @@ def init_db() -> None:
             pass
         _ensure_access_extras(cur)
         _ensure_group_plan_columns(cur)
+        _ensure_guest_fee_columns(cur)
         _ensure_monetization_tables(cur)
         _ensure_match_tables(cur)
         _ensure_scale_indexes(cur)
@@ -294,6 +295,20 @@ def _ensure_match_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_matches_group ON matches(group_id, played_at, id);
         """
     )
+
+
+def _ensure_guest_fee_columns(cur) -> None:
+    """Fixed drop-in price per session (0 = split evenly as before). Whether a participant
+    counts as a guest is copied from members.is_regular when they join that session, so
+    relabelling a member later never changes the money of older sessions."""
+    for stmt in (
+        "ALTER TABLE sessions ADD COLUMN guest_fee INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE session_participants ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
 
 
 def _ensure_group_plan_columns(cur) -> None:

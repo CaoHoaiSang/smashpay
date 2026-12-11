@@ -1530,6 +1530,18 @@ function renderCurrentSession() {
     progressFill.style.width = `${pct}%`;
   }
 
+  const guestNote = document.getElementById("session-guest-note");
+  if (guestNote) {
+    const gf = summary.guest_fee || {};
+    if (gf.applied) {
+      const count = (gf.guest_ids || []).length;
+      guestNote.innerHTML = `${iconImg("ticket", "ico")} <span><strong>Giá khách vãng lai: ${vnd(gf.per_guest)}/người</strong> (sân + cầu) · ${count} khách · thành viên cố định chia phần còn lại.</span>`;
+      guestNote.classList.remove("hidden");
+    } else {
+      guestNote.classList.add("hidden");
+    }
+  }
+
   const warnEl = document.getElementById("session-warnings");
   if (summary.warnings && summary.warnings.length > 0) {
     warnEl.innerHTML = summary.warnings.map((w) => `⚠️ ${escapeHtml(w)}`).join("<br/>");
@@ -1712,6 +1724,12 @@ function renderSettlementsList(settlements) {
     .join("");
 }
 
+function guestBadgeHtml(row) {
+  const gf = state.current?.summary?.guest_fee;
+  if (!row.is_guest || !gf || !gf.applied) return "";
+  return `<span class="guest-badge" title="Khách vãng lai trả giá cố định">Khách</span>`;
+}
+
 function renderBreakdownTable(rows) {
   const tbody = document.getElementById("breakdown-tbody");
   tbody.innerHTML = rows
@@ -1734,7 +1752,7 @@ function renderBreakdownTable(rows) {
           <td>
             <div class="member-td-flex">
               <span class="avatar-sm" style="${getAvatarStyle(r.name, r.member_id)}">${getInitials(r.name)}</span>
-              <strong>${escapeHtml(r.name)}</strong>
+              <strong>${escapeHtml(r.name)}</strong>${guestBadgeHtml(r)}
             </div>
           </td>
           <td class="num">${vnd(b.court)}</td>
@@ -1773,7 +1791,7 @@ function renderBreakdownCards(rows) {
           <div class="mb-card-head">
             <div class="mb-card-title">
               <span class="avatar-sm" style="${getAvatarStyle(r.name, r.member_id)}">${getInitials(r.name)}</span>
-              <strong>${escapeHtml(r.name)}</strong>
+              <strong>${escapeHtml(r.name)}</strong>${guestBadgeHtml(r)}
               <button type="button" class="couple-pill-btn ${r.couple_cycle ? "cycle-pill" : r.paid_for_names?.length ? "payer-pill" : ""}" onclick="openCoupleLinkModal(${r.member_id})">
                 ${r.couple_cycle ? `${ICONS.linked} Ghép vòng, tự trả` : r.paid_by_name ? `${ICONS.linked} ${escapeHtml(r.paid_by_name)} trả` : r.paid_for_names?.length ? `${ICONS.linked} Trả thay (${r.paid_for_names.length})` : `${ICONS.linked} Trả kèm`}
               </button>
@@ -2000,6 +2018,7 @@ function todaySessionTitle() {
 
 function applyBlankSessionDefaults() {
   document.getElementById("input-session-parking").value = 5000;
+  document.getElementById("input-session-guest-fee").value = "";
   document.getElementById("input-session-notes").value = "";
   state.sessionParticipantIds = new Set(state.members.filter((m) => m.is_regular).map((m) => m.id));
   state.sessionCouplePairs = new Map();
@@ -2025,6 +2044,7 @@ function applyTemplateSource(full) {
     }
   });
   document.getElementById("input-session-parking").value = moneyOrFallback(full.session.parking_fee, 5000);
+  document.getElementById("input-session-guest-fee").value = Number(full.session.guest_fee) > 0 ? full.session.guest_fee : "";
   document.getElementById("input-session-notes").value = full.session.notes || "";
 }
 
@@ -2110,6 +2130,7 @@ function openEditSessionModal() {
   document.getElementById("input-session-title").value = session.title;
   document.getElementById("input-session-date").value = session.played_at;
   document.getElementById("input-session-parking").value = session.parking_fee;
+  document.getElementById("input-session-guest-fee").value = Number(session.guest_fee) > 0 ? session.guest_fee : "";
   document.getElementById("input-session-notes").value = session.notes || "";
 
   state.sessionParticipantIds = new Set(participants.map((p) => p.id));
@@ -2131,14 +2152,49 @@ function renderSessionParticipantChips() {
     wrap.innerHTML = `<span class="muted small">Chưa có thành viên nào. Hãy thêm nhanh tên thành viên ở ô bên dưới!</span>`;
     return;
   }
+  const guests = sessionFormGuestIds();
   wrap.innerHTML = state.members
     .map((m) => {
       const sel = state.sessionParticipantIds.has(m.id);
+      const guestTag = guests.has(m.id) ? `<small class="chip-guest-tag">khách</small>` : "";
       return `<button type="button" class="chip ${sel ? "selected" : ""}" onclick="toggleSessionParticipant(${m.id})">${escapeHtml(
         m.name
-      )}</button>`;
+      )}${guestTag}</button>`;
     })
     .join("");
+  renderGuestFeeHint();
+}
+
+// Who counts as a drop-in in the session form: people already in the session keep the
+// label they had when they joined (the server stores it); everyone else uses "Vãng lai".
+function sessionFormGuestIds() {
+  const editId = Number(document.getElementById("session-edit-id")?.value || 0);
+  const frozen = new Map();
+  if (editId && state.current && state.current.session.id === editId) {
+    state.current.participants.forEach((p) => frozen.set(p.id, Boolean(p.is_guest)));
+  }
+  const out = new Set();
+  state.members.forEach((m) => {
+    const guest = frozen.has(m.id) ? frozen.get(m.id) : !m.is_regular;
+    if (guest) out.add(m.id);
+  });
+  return out;
+}
+
+function renderGuestFeeHint() {
+  const hint = document.getElementById("guest-fee-hint");
+  if (!hint) return;
+  const guests = sessionFormGuestIds();
+  const picked = state.members.filter((m) => guests.has(m.id) && state.sessionParticipantIds.has(m.id));
+  const fee = readMoneyInput("input-session-guest-fee", 0);
+  if (!picked.length) {
+    hint.textContent = "Chưa có khách vãng lai trong buổi. Khách là người được đánh dấu \"Vãng lai\" khi thêm thành viên.";
+    return;
+  }
+  const names = picked.map((m) => m.name).join(", ");
+  hint.textContent = fee
+    ? `${picked.length} khách (${names}) mỗi người trả ${vnd(fee)} tiền sân + cầu; thành viên cố định chia phần còn lại.`
+    : `${picked.length} khách (${names}) đang chia đều như mọi người. Nhập giá nếu nhóm thu khách giá cố định.`;
 }
 
 window.toggleSessionParticipant = function (id) {
@@ -2251,6 +2307,7 @@ async function submitSessionForm(e) {
     title: document.getElementById("input-session-title").value.trim(),
     played_at: document.getElementById("input-session-date").value,
     parking_fee: readMoneyInput("input-session-parking", 5000),
+    guest_fee: readMoneyInput("input-session-guest-fee", 0),
     notes: document.getElementById("input-session-notes").value.trim(),
     participant_ids: Array.from(state.sessionParticipantIds),
     participant_payers: Object.fromEntries(state.sessionCouplePairs),
@@ -2764,6 +2821,9 @@ function copyZaloSummary() {
   if (c.drink) catParts.push(`Nước ${vnd(c.drink)}`);
   if (c.other) catParts.push(`Khác ${vnd(c.other)}`);
   if (catParts.length) lines.push(`📌 Chi tiết: ${catParts.join(" · ")}`);
+  if (summary.guest_fee && summary.guest_fee.applied) {
+    lines.push(`🎟️ Khách vãng lai: ${vnd(summary.guest_fee.per_guest)}/người (sân + cầu), cố định chia phần còn lại`);
+  }
 
   // Couple / joint payment notes
   const coupleNotes = [];
@@ -3050,6 +3110,8 @@ function bindEvents() {
   document.querySelectorAll("[data-quick-cat]").forEach((btn) => {
     btn.addEventListener("click", () => openQuickExpense(btn.dataset.quickCat));
   });
+
+  document.getElementById("input-session-guest-fee").addEventListener("input", renderGuestFeeHint);
 
   document.getElementById("btn-session-select-all").addEventListener("click", () => {
     state.members.forEach((m) => state.sessionParticipantIds.add(m.id));

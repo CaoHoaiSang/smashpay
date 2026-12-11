@@ -60,6 +60,92 @@ def _allocate_by_weights(total: int, weights: List[int]) -> List[int]:
     return base
 
 
+# A drop-in price covers the court and the shuttles; drinks, food and parking stay as usual.
+GUEST_FEE_CATEGORIES = ("court", "shuttle")
+
+
+def _proportional(total: int, weights: List[int]) -> List[int]:
+    """Split a non-negative `total` in proportion to `weights` (largest remainder).
+
+    Unlike _allocate_by_weights, the parts may exceed the weights; they always sum to `total`.
+    """
+    count = len(weights)
+    if count == 0:
+        return []
+    if total <= 0:
+        return [0] * count
+    safe = [max(0, int(w)) for w in weights]
+    weight_sum = sum(safe)
+    if weight_sum == 0:
+        return _split_integer_evenly(total, count)
+    base = [total * w // weight_sum for w in safe]
+    leftover = total - sum(base)
+    order = sorted(range(count), key=lambda idx: (-(total * safe[idx] % weight_sum), idx))
+    for idx in order[:leftover]:
+        base[idx] += 1
+    return base
+
+
+def _reshape(member: Dict[str, Any], cats: Dict[str, int], new_total: int) -> int:
+    """Move a member's shared (equal-split) cost to `new_total`, keeping its category mix."""
+    keys = list(cats.keys())
+    old = [cats[k] for k in keys]
+    new = _proportional(new_total, old)
+    for key, before, after in zip(keys, old, new):
+        member["breakdown"][key] += after - before
+    delta = new_total - sum(old)
+    member["consumed"] += delta
+    return delta
+
+
+def _apply_guest_fee(
+    member_map: Dict[int, Dict[str, Any]],
+    shared: Dict[int, Dict[str, int]],
+    guest_ids: set,
+    guest_fee: int,
+    warnings: List[str],
+) -> Dict[str, Any]:
+    """Drop-in players pay a fixed amount for the court and shuttles split evenly;
+    regular members share what is left. Drinks, food and parking are not touched.
+
+    The guests' total is capped at the whole shared pool so regulars never go below zero.
+    """
+    info: Dict[str, Any] = {"fee": max(0, int(guest_fee or 0)), "per_guest": 0, "guest_ids": [], "applied": False}
+    if info["fee"] <= 0:
+        return info
+    guests = sorted(pid for pid, cats in shared.items() if pid in guest_ids and sum(cats.values()) > 0)
+    regulars = sorted(pid for pid, cats in shared.items() if pid not in guest_ids and sum(cats.values()) > 0)
+    if not guests:
+        return info
+    info["guest_ids"] = guests
+    if not regulars:
+        warnings.append("Buổi này chỉ có khách vãng lai nên vẫn chia đều, chưa áp giá cố định cho khách.")
+        return info
+
+    pool = sum(sum(cats.values()) for cats in shared.values())
+    if info["fee"] * len(guests) > pool:
+        guest_totals = _split_integer_evenly(pool, len(guests))
+        warnings.append(
+            f"Giá khách vãng lai ({_format_vnd(info['fee'])}/người) vượt tổng tiền sân + cầu của buổi — "
+            f"mỗi khách chỉ tính {_format_vnd(max(guest_totals))}."
+        )
+    else:
+        guest_totals = [info["fee"]] * len(guests)
+
+    guest_delta = 0
+    for pid, total in zip(guests, guest_totals):
+        guest_delta += _reshape(member_map[pid], shared[pid], total)
+
+    regular_old = [sum(shared[pid].values()) for pid in regulars]
+    regular_new = _proportional(sum(regular_old) - guest_delta, regular_old)
+    for pid, total in zip(regulars, regular_new):
+        _reshape(member_map[pid], shared[pid], total)
+
+    info["per_guest"] = max(guest_totals)
+    info["applied"] = True
+    return info
+
+
 def _find_cycles(links: Dict[int, int]) -> set:
     cyclic = set()
     for start in links:
@@ -148,6 +234,7 @@ def session_is_settled(member_summaries: List[Dict[str, Any]], settlements: List
 def calculate_session_summary(
     participants: List[Dict[str, Any]],
     expenses: List[Dict[str, Any]],
+    guest_fee: int = 0,
 ) -> Dict[str, Any]:
     """
     Calculate per-member breakdown, net balances, and minimum transfers.
@@ -176,10 +263,18 @@ def calculate_session_summary(
     split-total) is re-split among whoever remains. A per-person price or a
     separate parking fee drops the removed person's share.
     Couple links roll the whole balance to the final payer. A cycle is not rolled.
+
+    guest_fee > 0: drop-in players (is_regular falsy) pay exactly that amount for the
+    court and shuttle costs split evenly; regular members share the rest (see _apply_guest_fee).
     """
     member_map: Dict[int, Dict[str, Any]] = {}
+    guest_ids = set()
     for m in participants:
         mid = int(m["id"])
+        # A session snapshot (is_guest) wins over the member's current label.
+        is_guest = bool(m["is_guest"]) if "is_guest" in m and m["is_guest"] is not None else not m.get("is_regular", 1)
+        if is_guest:
+            guest_ids.add(mid)
         member_map[mid] = {
             "member_id": mid,
             "name": m["name"],
@@ -234,6 +329,7 @@ def calculate_session_summary(
         "other": 0,
     }
     warnings: List[str] = []
+    shared: Dict[int, Dict[str, int]] = {}
     expense_computed_totals: Dict[int, int] = {}
     expense_meta: Dict[int, Dict[str, int]] = {}
 
@@ -322,6 +418,9 @@ def calculate_session_summary(
             for pid, share in zip(p_ids, shares):
                 member_map[pid]["consumed"] += share
                 member_map[pid]["breakdown"][cat] += share
+                if cat in GUEST_FEE_CATEGORIES:
+                    bucket = shared.setdefault(pid, {})
+                    bucket[cat] = bucket.get(cat, 0) + share
 
             category_totals[cat] += splittable_amount
             expense_computed_totals[exp_id] = splittable_amount
@@ -395,6 +494,11 @@ def calculate_session_summary(
             expense_computed_totals[exp_id] = invoice_total
             expense_meta[exp_id] = blank_meta(invoice_total)
 
+    # 2b. Fixed price for drop-in players
+    guest_info = _apply_guest_fee(member_map, shared, guest_ids, guest_fee, warnings)
+    for mid, info in member_map.items():
+        info["is_guest"] = mid in guest_ids
+
     # 3. Net balances, then roll couple chains onto the final payer
     for info in member_map.values():
         info["raw_net"] = info["paid"] - info["consumed"]
@@ -421,6 +525,7 @@ def calculate_session_summary(
         "warnings": warnings,
         "expense_computed_totals": expense_computed_totals,
         "expense_meta": expense_meta,
+        "guest_fee": guest_info,
     }
 
 

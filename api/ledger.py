@@ -94,7 +94,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
 
     cur.execute(
         """
-        SELECT m.*, sp.payer_member_id, mp.name AS payer_member_name
+        SELECT m.*, sp.payer_member_id, sp.is_guest, mp.name AS payer_member_name
         FROM session_participants sp
         JOIN members m ON m.id = sp.member_id
         LEFT JOIN members mp ON mp.id = sp.payer_member_id
@@ -141,7 +141,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         exp["items"] = item_rows
         expenses.append(exp)
 
-    summary = calculate_session_summary(participants, expenses)
+    summary = calculate_session_summary(participants, expenses, guest_fee=session.get("guest_fee") or 0)
 
     # Sync settlements only when transfer set actually changes, preserving stable IDs and is_paid flags
     cur.execute("SELECT * FROM settlements WHERE session_id = ?", (session_id,))
@@ -213,6 +213,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
             "category_totals": summary["category_totals"],
             "member_summaries": summary["member_summaries"],
             "warnings": summary["warnings"],
+            "guest_fee": summary["guest_fee"],
         },
         "settlements": settlements,
     }
@@ -242,7 +243,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
     participants = _rows_by(
         cur,
         f"""
-        SELECT m.*, sp.session_id, sp.payer_member_id, mp.name AS payer_member_name
+        SELECT m.*, sp.session_id, sp.payer_member_id, sp.is_guest, mp.name AS payer_member_name
         FROM session_participants sp
         JOIN members m ON m.id = sp.member_id
         LEFT JOIN members mp ON mp.id = sp.payer_member_id
@@ -310,7 +311,9 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             exp["participant_ids"] = participants_by_expense.get(exp["id"], [])
             exp["items"] = items_by_expense.get(exp["id"], [])
             session_expenses.append(exp)
-        summary = calculate_session_summary(participants.get(session_id, []), session_expenses)
+        summary = calculate_session_summary(
+            participants.get(session_id, []), session_expenses, guest_fee=session.get("guest_fee") or 0
+        )
         paid_map = paid_by_session.get(session_id, {})
         settlement_view = [
             {"is_paid": paid_map.get((tr["from_member_id"], tr["to_member_id"], tr["amount"]), 0)}

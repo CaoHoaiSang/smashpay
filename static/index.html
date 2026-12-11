@@ -207,6 +207,7 @@
             </div>
           </div>
 
+          <div id="session-guest-note" class="guest-note hidden"></div>
           <div id="session-warnings" class="warning-banner hidden"></div>
         </div>
 
@@ -792,6 +793,11 @@
             <label for="input-session-parking">Phí gửi xe mặc định (đ)</label>
             <input type="number" id="input-session-parking" min="0" step="1000" value="5000" />
           </div>
+        </div>
+        <div class="form-group guest-fee-group">
+          <label for="input-session-guest-fee">Giá khách vãng lai (đ/người · tiền sân + cầu)</label>
+          <input type="number" id="input-session-guest-fee" min="0" step="5000" inputmode="numeric" placeholder="Để trống = chia đều như mọi người" />
+          <small class="muted" id="guest-fee-hint">Khách trả đúng số này, thành viên cố định chia phần còn lại. Nước, bánh, gửi xe vẫn tính riêng.</small>
         </div>
         <div class="form-group">
           <label for="input-session-notes">Ghi chú (tùy chọn)</label>

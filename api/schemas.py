@@ -20,6 +20,7 @@ class SessionCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     played_at: str = Field(..., min_length=4, max_length=30)
     parking_fee: int = Field(default=5000, ge=0)
+    guest_fee: int = Field(default=0, ge=0, le=10_000_000)
     notes: str = Field(default="", max_length=500)
     participant_ids: List[int] = Field(default_factory=list)
     participant_payers: Dict[int, Optional[int]] = Field(default_factory=dict)
@@ -34,6 +35,7 @@ class SessionUpdate(BaseModel):
     title: Optional[str] = Field(default=None, min_length=1, max_length=120)
     played_at: Optional[str] = Field(default=None, min_length=4, max_length=30)
     parking_fee: Optional[int] = Field(default=None, ge=0)
+    guest_fee: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     notes: Optional[str] = Field(default=None, max_length=500)
     status: Optional[str] = Field(default=None, pattern="^(open|settled)$")
     participant_ids: Optional[List[int]] = None
