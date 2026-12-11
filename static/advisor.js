@@ -1,6 +1,7 @@
 /* SmashPay badminton advisor (#tu-van): racket picker today, more topics as tabs.
  * Lazy-loaded by app.js (loadAdvisorScript) the first time someone opens the advisor.
  * Uses app.js globals: escapeHtml, vnd, showToast, trackMonetizationEvent, iconImg.
+ * Tabs: racket picker (API-scored) and a rules explainer (static, searchable, court diagram).
  * Exposes window.SmashAdvisor.open(tab). */
 (function () {
   "use strict";
@@ -78,7 +79,10 @@
   };
 
   // Topics shown as tabs. Each one renders itself into its own panel the first time it opens.
-  const TABS = [{ id: "racket", label: "Chọn vợt", icon: "racket", render: renderRacketPanel }];
+  const TABS = [
+    { id: "racket", label: "Chọn vợt", icon: "racket", render: renderRacketPanel },
+    { id: "rules", label: "Luật cầu lông", icon: "rulebook", render: renderRulesPanel },
+  ];
 
   const adv = {
     tab: "racket",
@@ -419,6 +423,397 @@
     copyText(url, "Đã copy link tư vấn — dán vào Zalo gửi bạn nhé.");
   }
 
+
+  // ---------- rules explainer ----------
+
+  // Scoring differs by format: BWF switches to 3×15 on 4 Jan 2027; 3×21 stays an allowed option.
+  const SCORING = {
+    15: {
+      label: "15 điểm",
+      badge: "Luật BWF mới · từ 4/1/2027",
+      points: [
+        "Trận đánh 3 ván, thắng 2 ván là thắng trận. Mỗi pha cầu đều tính 1 điểm cho bên thắng pha đó (kể cả bên nhận).",
+        "Ván tới <strong>15 điểm</strong>. <strong>14–14</strong>: phải hơn 2 điểm mới thắng ván.",
+        "<strong>20–20</strong>: ai ghi điểm thứ 21 thắng ván (ván dài nhất là 21–20).",
+        "Nghỉ tối đa 60 giây khi bên dẫn đạt <strong>8 điểm</strong>; nghỉ 2 phút giữa các ván.",
+        "Đổi sân sau mỗi ván; ván 3 đổi sân khi một bên đạt <strong>8 điểm</strong>. Bên thắng ván giao trước ở ván sau.",
+      ],
+    },
+    21: {
+      label: "21 điểm",
+      badge: "Thể thức quen thuộc · vẫn được phép",
+      points: [
+        "Trận đánh 3 ván, thắng 2 ván là thắng trận. Mỗi pha cầu đều tính 1 điểm cho bên thắng pha đó (kể cả bên nhận).",
+        "Ván tới <strong>21 điểm</strong>. <strong>20–20</strong>: phải hơn 2 điểm mới thắng ván.",
+        "<strong>29–29</strong>: ai ghi điểm thứ 30 thắng ván (ván dài nhất là 30–29).",
+        "Nghỉ tối đa 60 giây khi bên dẫn đạt <strong>11 điểm</strong>; nghỉ 2 phút giữa các ván.",
+        "Đổi sân sau mỗi ván; ván 3 đổi sân khi một bên đạt <strong>11 điểm</strong>. Bên thắng ván giao trước ở ván sau.",
+      ],
+    },
+  };
+
+  // Topic cards (plain facts; HTML allowed only in our own strings).
+  const RULE_TOPICS = [
+    {
+      id: "serve",
+      title: "Giao cầu đúng luật",
+      points: [
+        "Người giao và người nhận đứng trong ô giao cầu <strong>chéo nhau</strong>, không dẫm lên vạch.",
+        "Một phần của cả hai bàn chân luôn chạm sàn và đứng yên cho tới khi giao xong — không bước, không nhảy.",
+        "Vợt chạm vào <strong>đế cầu</strong> (núm) trước; vung vợt về trước một mạch, không dừng giữa chừng để đánh lừa.",
+        "Thi đấu BWF: toàn bộ quả cầu phải <strong>thấp hơn 1,15 m</strong> tính từ mặt sân lúc chạm vợt. Phong trào thường chỉ cần giao dưới thắt lưng.",
+        "Vung trượt cầu khi giao là <strong>lỗi</strong>. Cầu chạm lưới rồi rơi đúng ô là <strong>hợp lệ</strong> — đánh tiếp, không giao lại như tennis.",
+        "Đánh đôi: chỉ người nhận được đỡ quả giao; đồng đội đứng đâu cũng được nhưng không che tầm nhìn đối phương.",
+      ],
+    },
+    {
+      id: "court",
+      title: "Sân & vạch: cầu trong hay ngoài?",
+      points: [
+        "Cầu rơi <strong>trúng vạch là TRONG</strong>.",
+        "Đánh đơn: sân hẹp (vạch biên trong), dài tới vạch cuối sân. Đánh đôi: sân rộng (vạch biên ngoài), dài tới vạch cuối sân.",
+        "Quả giao đơn: ô hẹp nhưng <strong>dài tới vạch cuối</strong>. Quả giao đôi: ô rộng nhưng <strong>ngắn</strong> — chỉ tới vạch giao cầu xa (cách cuối sân 0,76 m).",
+        "Quả giao phải bay qua vạch giao cầu gần (cách lưới 1,98 m).",
+        "Kích thước chuẩn: sân 13,4 × 6,1 m (đơn rộng 5,18 m); lưới cao 1,524 m ở giữa, 1,55 m ở hai cột.",
+      ],
+    },
+    {
+      id: "faults",
+      title: "Các lỗi hay gặp khi đánh qua lại",
+      points: [
+        "Cầu rơi ngoài sân, không qua lưới, chui qua/dưới lưới, hoặc chạm trần, tường, vật cản.",
+        "Cầu chạm <strong>người hoặc quần áo</strong> của bạn — bạn mất điểm.",
+        "Vợt, người hay quần áo <strong>chạm lưới hoặc cột lưới</strong> khi cầu còn đang trong cuộc.",
+        "Đánh cầu khi cầu <strong>chưa sang phần sân mình</strong>. Đánh xong ở phần sân mình thì vợt được vung theo đà qua lưới.",
+        "Chui chân/vợt sang sân đối phương dưới lưới làm cản trở hoặc khiến đối phương phân tâm.",
+        "Một người đánh 2 lần liên tiếp, hoặc 2 người cùng đội đánh nối tiếp. Cầu chạm cả khung lẫn mặt lưới trong <em>cùng một cú</em> thì vẫn hợp lệ.",
+        "Cầu dính trên mặt vợt rồi bị hất đi; cố tình la hét, giơ vợt để làm đối phương phân tâm.",
+      ],
+    },
+    {
+      id: "let",
+      title: "Khi nào đánh lại (let)?",
+      points: [
+        "Giao cầu khi người nhận chưa sẵn sàng — nhưng nếu người nhận đã cố đỡ thì coi như đã sẵn sàng.",
+        "Người giao và người nhận cùng phạm lỗi một lúc.",
+        "<strong>Sau quả giao</strong>, cầu mắc trên mép lưới hoặc mắc vào lưới sau khi đã qua lưới. (Nếu xảy ra <strong>ngay ở quả giao</strong> thì là lỗi của người giao.)",
+        "Cầu bị vỡ, đế cầu rời ra; hoặc tình huống bất ngờ như cầu sân bên bay sang.",
+        "Đánh lại thì pha đó không tính, người vừa giao giao lại.",
+      ],
+    },
+    {
+      id: "etiquette",
+      title: "Văn hóa sân phong trào",
+      points: [
+        "Thống nhất trước khi đánh: chạm mấy điểm (15 hay 21), mấy ván, có đổi sân không.",
+        "Cầu rơi bên sân nào thì <strong>bên đó gọi</strong> trong/ngoài, gọi sớm và rõ. Không chắc thì tính trong hoặc đánh lại.",
+        "Người giao đọc điểm to trước mỗi quả giao (điểm bên giao đọc trước).",
+        "Cầu sân bên lăn sang: hô to và dừng pha đó, đánh lại cho an toàn.",
+        "Trả cầu cho bên giao bằng một cú nhẹ qua lưới; hết giờ thuê sân thì dọn chai nước, vỏ cầu.",
+      ],
+    },
+  ];
+
+  // Quick answers for the search box: q = question, k = extra keywords (no accents needed).
+  const RULE_FAQ = [
+    { q: "Cầu rơi trúng vạch là trong hay ngoài?", k: "vach line in out cham vach trong ngoai bien", a: "TRONG. Cầu chạm bất kỳ phần nào của vạch đều tính là trong sân." },
+    { q: "Giao cầu chạm lưới rồi rơi vào ô có được không?", k: "giao cham luoi net service let qua luoi", a: "Được, hợp lệ và đánh tiếp. Cầu lông không có luật giao lại khi chạm lưới như tennis. Chỉ khi cầu mắc lại trên lưới ở quả giao mới là lỗi." },
+    { q: "Giao cầu phải thấp bao nhiêu?", k: "do cao giao cau 1m15 1,15 that lung eo cao qua", a: "Luật BWF: toàn bộ quả cầu thấp hơn 1,15 m tính từ mặt sân lúc chạm vợt. Đánh phong trào thường chỉ cần giao dưới thắt lưng." },
+    { q: "Vung trượt khi giao cầu thì sao?", k: "giao truot hut vung truot miss", a: "Là lỗi giao cầu, bên nhận được điểm và giành quyền giao." },
+    { q: "Đứng ô nào để giao cầu?", k: "o giao ben phai ben trai chan le vi tri giao", a: "Điểm của bên giao chẵn (0, 2, 4…) thì giao từ ô PHẢI, lẻ thì giao từ ô TRÁI — chéo sang ô đối diện. Dùng công cụ \"Giao cầu ô nào?\" bên dưới để xem trên hình sân." },
+    { q: "Đánh đôi: ai giao khi đội mình giành lại quyền giao?", k: "danh doi ai giao doi giao xoay vong luot giao dong doi", a: "Không ai đổi ô. Người đang đứng ở ô ứng với điểm số mới của đội (chẵn = ô phải, lẻ = ô trái) sẽ giao. Chỉ khi thắng điểm trên quả giao của mình, người giao mới đổi sang ô bên kia và giao tiếp." },
+    { q: "Đứng sai ô giao hoặc nhận thì sao?", k: "sai o nham vi tri dung sai giao sai nguoi", a: "Phát hiện thì sửa lại vị trí cho đúng, điểm số giữ nguyên." },
+    { q: "Vợt qua lưới có bị lỗi không?", k: "vot qua luoi vung theo da qua phan san doi phuong", a: "Không lỗi nếu bạn chạm cầu ở phần sân mình rồi vợt vung theo đà qua lưới (và không chạm lưới). Lỗi nếu bạn vươn qua lưới đánh cầu khi cầu còn ở sân đối phương." },
+    { q: "Chạm lưới có bị lỗi không?", k: "cham luoi dung luoi vot cham luoi nguoi cham luoi cot", a: "Lỗi nếu vợt, người hoặc quần áo chạm lưới hay cột lưới khi cầu còn đang trong cuộc. Cầu đã chạm sàn rồi mới chạm lưới thì không tính." },
+    { q: "Cầu chạm người thì tính sao?", k: "cau cham nguoi trung nguoi ao trung than", a: "Cầu chạm người hoặc quần áo của ai thì bên đó mất điểm — kể cả khi bạn đang đứng ngoài sân." },
+    { q: "Cầu chạm khung vợt (đánh cán) có được không?", k: "khung vot can vot frame danh 2 lan hai lan double hit", a: "Được, nếu là một cú đánh. Cầu chạm cả khung lẫn mặt lưới trong cùng một cú vẫn hợp lệ. Lỗi là khi một người đánh 2 cú liên tiếp hoặc 2 người cùng đội đánh nối tiếp." },
+    { q: "14–14 hoặc 20–20 thì sao?", k: "deuce 14 14 20 20 29 29 hon 2 diem cham 30 cham 21 cach biet", a: "Luật 15 điểm: 14–14 phải hơn 2 điểm, 20–20 thì ai ghi điểm thứ 21 thắng. Luật 21 điểm: 20–20 phải hơn 2 điểm, 29–29 thì ai ghi điểm thứ 30 thắng." },
+    { q: "Luật mới 15 điểm áp dụng từ khi nào?", k: "luat moi 15 diem 3x15 2027 bwf thay doi tinh diem", a: "BWF chuyển sang 3 ván × 15 điểm từ ngày 4/1/2027. Thể thức 3 × 21 vẫn là lựa chọn được phép; nhóm phong trào chọn kiểu nào cũng được, miễn thống nhất trước." },
+    { q: "Nghỉ giữa ván và đổi sân khi nào?", k: "nghi giai lao doi san 60 giay 2 phut 8 diem 11 diem", a: "Luật 15 điểm: nghỉ 60 giây khi bên dẫn đạt 8 điểm; ván 3 đổi sân ở 8 điểm. Luật 21 điểm: mốc này là 11 điểm. Giữa các ván nghỉ 2 phút và đổi sân." },
+    { q: "Người nhận chưa sẵn sàng mà bên kia đã giao?", k: "chua san sang giao som giao nhanh nguoi nhan", a: "Đánh lại (let). Nhưng nếu người nhận đã cố đỡ quả giao thì coi như đã sẵn sàng, pha đó tính bình thường." },
+    { q: "Cầu mắc trên lưới thì sao?", k: "mac luoi nam tren luoi cau treo tren luoi ket luoi", a: "Ngay ở quả giao: lỗi của người giao. Trong lúc đánh qua lại (sau quả giao): đánh lại pha đó." },
+    { q: "Cầu chạm trần hoặc đèn?", k: "tran nha den quat vat can cham tran", a: "Là lỗi của bên đánh quả đó (theo luật chung). Một số sân phong trào thống nhất luật riêng — nên nói trước khi đánh." },
+    { q: "Ai được giao trước?", k: "giao truoc tung cau chon san boc tham", a: "Thi đấu: bốc thăm, bên thắng chọn giao/nhận trước hoặc chọn sân. Phong trào: thường tung cầu lên, đầu cầu chỉ về bên nào thì bên đó giao trước. Ván sau, bên thắng ván trước giao trước." },
+    { q: "Ô giao cầu đôi khác đơn thế nào?", k: "o giao doi don san giao cau doi vach giao xa 0,76 dai hep rong", a: "Giao đôi: ô rộng tới biên ngoài nhưng ngắn, chỉ tới vạch giao cầu xa (cách cuối sân 0,76 m). Giao đơn: ô hẹp tới biên trong nhưng dài tới vạch cuối sân." },
+    { q: "Chân giao cầu được nhấc lên không?", k: "chan nhac chan buoc chan nhay giao cau dung yen dam vach", a: "Không. Một phần của cả hai bàn chân phải chạm sàn, đứng yên trong ô (không dẫm vạch) cho tới khi giao xong." },
+  ];
+
+  function normalizeVi(text) {
+    return String(text || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/[^a-z0-9,.\s–-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  const FAQ_INDEX = RULE_FAQ.map((item) => ({
+    item,
+    head: ` ${normalizeVi(`${item.q} ${item.k}`)} `,
+    body: ` ${normalizeVi(item.a)} `,
+  }));
+
+  function searchFaq(query) {
+    const q = normalizeVi(query);
+    const words = q.split(" ").filter((w) => w.length >= 2 || /\d/.test(w));
+    if (!words.length) return [];
+    return FAQ_INDEX.map((row) => {
+      let score = 0;
+      words.forEach((w) => {
+        if (row.head.includes(` ${w} `)) score += 3;
+        else if (row.head.includes(w)) score += 2;
+        else if (row.body.includes(` ${w} `)) score += 1;
+      });
+      // Reward consecutive word pairs ("cham luoi", "giao cau") matched as a phrase.
+      for (let i = 0; i < words.length - 1; i += 1) {
+        if (row.head.includes(`${words[i]} ${words[i + 1]}`)) score += 3;
+      }
+      return { item: row.item, score };
+    })
+      .filter((r) => r.score >= Math.min(3, words.length * 2))
+      .sort((a, b) => b.score - a.score)
+      .filter((r, i, all) => i === 0 || r.score >= all[0].score * 0.7)
+      .slice(0, 4)
+      .map((r) => r.item);
+  }
+
+  const rulesState = { scoring: "15", format: "singles", phase: "serve", score: 0 };
+
+  function faqHtml(items) {
+    return items
+      .map(
+        (f) => `
+        <details class="rules-faq" open>
+          <summary>${escapeHtml(f.q)}</summary>
+          <p>${escapeHtml(f.a)}</p>
+        </details>`
+      )
+      .join("");
+  }
+
+  // Court in metres: 6.1 wide × 13.4 long, net across the middle; the server is at the bottom.
+  function courtSvg({ format, phase, score }) {
+    const doubles = format === "doubles";
+    const sideL = doubles ? 0 : 0.46;
+    const sideR = doubles ? 6.1 : 5.64;
+    const even = score % 2 === 0;
+    let areas = "";
+    let labels = "";
+    if (phase === "rally") {
+      areas = `<rect x="${sideL}" y="0" width="${(sideR - sideL).toFixed(2)}" height="13.4" class="court-in" />`;
+      labels = `<text x="3.05" y="3.4" class="court-label">Trong sân</text><text x="3.05" y="10.4" class="court-label">Trong sân</text>`;
+    } else {
+      // Server stands in the right box (screen right) on even scores, left box on odd scores.
+      const sx = even ? 3.05 : sideL;
+      const sw = even ? sideR - 3.05 : 3.05 - sideL;
+      const serverBack = doubles ? 12.64 : 13.4;
+      const tx = even ? sideL : 3.05;
+      const tw = even ? 3.05 - sideL : sideR - 3.05;
+      const targetBack = doubles ? 0.76 : 0;
+      areas = `
+        <rect x="${sx}" y="8.68" width="${sw.toFixed(2)}" height="${(serverBack - 8.68).toFixed(2)}" class="court-server" />
+        <rect x="${tx}" y="${targetBack}" width="${tw.toFixed(2)}" height="${(4.72 - targetBack).toFixed(2)}" class="court-target" />`;
+      labels = `
+        <text x="${(sx + sw / 2).toFixed(2)}" y="11.2" class="court-label">Bạn giao</text>
+        <text x="${(tx + tw / 2).toFixed(2)}" y="2.6" class="court-label">Cầu phải</text>
+        <text x="${(tx + tw / 2).toFixed(2)}" y="3.15" class="court-label">rơi vào đây</text>
+        <path d="M${(sx + sw / 2).toFixed(2)} 10.6 L${(tx + tw / 2).toFixed(2)} 3.6" class="court-arrow" marker-end="url(#court-arrowhead)" />`;
+    }
+    return `
+      <svg class="court-svg" viewBox="-0.7 -0.6 7.5 14.6" role="img" aria-label="Sơ đồ sân cầu lông">
+        <defs>
+          <marker id="court-arrowhead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M0 0 L10 5 L0 10 z" fill="#db2777" />
+          </marker>
+        </defs>
+        <rect x="0" y="0" width="6.1" height="13.4" class="court-floor" />
+        ${areas}
+        <g class="court-lines">
+          <rect x="0" y="0" width="6.1" height="13.4" />
+          <line x1="0.46" y1="0" x2="0.46" y2="13.4" />
+          <line x1="5.64" y1="0" x2="5.64" y2="13.4" />
+          <line x1="0" y1="0.76" x2="6.1" y2="0.76" />
+          <line x1="0" y1="12.64" x2="6.1" y2="12.64" />
+          <line x1="0" y1="4.72" x2="6.1" y2="4.72" />
+          <line x1="0" y1="8.68" x2="6.1" y2="8.68" />
+          <line x1="3.05" y1="0" x2="3.05" y2="4.72" />
+          <line x1="3.05" y1="8.68" x2="3.05" y2="13.4" />
+        </g>
+        <line x1="-0.35" y1="6.7" x2="6.45" y2="6.7" class="court-net" />
+        <circle cx="-0.35" cy="6.7" r="0.14" class="court-post" />
+        <circle cx="6.45" cy="6.7" r="0.14" class="court-post" />
+        <text x="0.75" y="6.5" class="court-net-label">LƯỚI</text>
+        ${labels}
+      </svg>`;
+  }
+
+  function serveExplain({ format, phase, score }) {
+    if (phase === "rally") {
+      return format === "doubles"
+        ? "Đánh đôi: sân <strong>rộng tới biên ngoài</strong>, dài tới vạch cuối sân. Cầu rơi trúng vạch là trong."
+        : "Đánh đơn: sân <strong>hẹp tới biên trong</strong>, dài tới vạch cuối sân. Cầu rơi trúng vạch là trong.";
+    }
+    const even = score % 2 === 0;
+    const box = even ? "PHẢI" : "TRÁI";
+    const parity = even ? "chẵn" : "lẻ";
+    const zone =
+      format === "doubles"
+        ? "Ô giao đôi rộng tới biên ngoài nhưng chỉ dài tới <strong>vạch giao cầu xa</strong> (cách cuối sân 0,76 m)."
+        : "Ô giao đơn hẹp tới biên trong nhưng dài tới <strong>vạch cuối sân</strong>.";
+    const who =
+      format === "doubles"
+        ? `Đội giao có ${score} điểm (${parity}) → người đứng <strong>ô ${box}</strong> của đội giao, chéo sang ô ${box.toLowerCase()} của đối phương.`
+        : `Bạn có ${score} điểm (${parity}) → giao từ <strong>ô ${box}</strong>, chéo sang ô đối diện.`;
+    return `${who} ${zone}`;
+  }
+
+  function renderCourtTool() {
+    const holder = document.getElementById("rules-court");
+    if (!holder) return;
+    const s = rulesState;
+    holder.querySelector(".court-figure").innerHTML = courtSvg(s);
+    holder.querySelector(".court-explain").innerHTML = serveExplain(s);
+    holder.querySelector("[data-court-score-value]").textContent = String(s.score);
+    holder.querySelector(".court-score").classList.toggle("hidden", s.phase !== "serve");
+    holder.querySelectorAll("[data-court]").forEach((btn) => {
+      const on = s[btn.dataset.court] === btn.dataset.v;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function renderScoring() {
+    const box = document.getElementById("rules-scoring");
+    if (!box) return;
+    const fmt = SCORING[rulesState.scoring];
+    box.querySelectorAll("[data-scoring]").forEach((btn) => {
+      const on = btn.dataset.scoring === rulesState.scoring;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    box.querySelector(".rules-scoring-badge").textContent = fmt.badge;
+    box.querySelector(".rules-scoring-list").innerHTML = fmt.points.map((p) => `<li>${p}</li>`).join("");
+  }
+
+  function renderRulesPanel(panel) {
+    if (!panel) return;
+    const suggestions = ["Cầu chạm vạch?", "Giao chạm lưới?", "Vợt qua lưới?", "Đổi sân khi nào?", "Luật 15 điểm"];
+    panel.innerHTML = `
+      <div class="rules-search">
+        <label for="rules-q" class="rules-search-label">Hỏi nhanh về luật</label>
+        <input id="rules-q" type="search" autocomplete="off" placeholder="VD: cầu chạm vạch, chạm lưới, giao cầu cao bao nhiêu…" />
+        <div class="rules-suggest">${suggestions
+          .map((s) => `<button type="button" class="advisor-chip rules-suggest-chip" data-rules-ask="${escapeHtml(s)}">${escapeHtml(s)}</button>`)
+          .join("")}</div>
+        <div id="rules-answers" class="rules-answers" aria-live="polite"></div>
+      </div>
+
+      <section class="rules-card" id="rules-scoring">
+        <div class="rules-card-head">
+          <h4>Tính điểm</h4>
+          <div class="rules-toggle" role="group" aria-label="Thể thức tính điểm">
+            <button type="button" class="advisor-chip" data-scoring="15">15 điểm</button>
+            <button type="button" class="advisor-chip" data-scoring="21">21 điểm</button>
+          </div>
+        </div>
+        <span class="rules-scoring-badge"></span>
+        <ul class="rules-scoring-list"></ul>
+      </section>
+
+      <section class="rules-card" id="rules-court">
+        <div class="rules-card-head">
+          <h4>Giao cầu ô nào? Cầu trong hay ngoài?</h4>
+        </div>
+        <div class="court-tool">
+          <div class="court-controls">
+            <div class="rules-toggle" role="group" aria-label="Đánh đơn hay đôi">
+              <button type="button" class="advisor-chip" data-court="format" data-v="singles">Đánh đơn</button>
+              <button type="button" class="advisor-chip" data-court="format" data-v="doubles">Đánh đôi</button>
+            </div>
+            <div class="rules-toggle" role="group" aria-label="Lúc giao cầu hay đánh qua lại">
+              <button type="button" class="advisor-chip" data-court="phase" data-v="serve">Lúc giao cầu</button>
+              <button type="button" class="advisor-chip" data-court="phase" data-v="rally">Đánh qua lại</button>
+            </div>
+            <div class="court-score">
+              <span>Điểm bên giao</span>
+              <div class="court-stepper">
+                <button type="button" class="court-step" data-court-step="-1" aria-label="Bớt 1 điểm">−</button>
+                <strong data-court-score-value>0</strong>
+                <button type="button" class="court-step" data-court-step="1" aria-label="Thêm 1 điểm">+</button>
+              </div>
+            </div>
+            <p class="court-explain"></p>
+          </div>
+          <div class="court-figure"></div>
+        </div>
+      </section>
+
+      ${RULE_TOPICS.map(
+        (t) => `
+        <details class="rules-topic">
+          <summary>${escapeHtml(t.title)}</summary>
+          <ul>${t.points.map((p) => `<li>${p}</li>`).join("")}</ul>
+        </details>`
+      ).join("")}
+
+      <p class="advisor-disclaimer">Tóm tắt theo Luật Cầu lông của Liên đoàn Cầu lông Thế giới (BWF), cập nhật luật tính điểm 3×15 áp dụng từ 4/1/2027. Giải đấu có thể có điều lệ riêng.</p>
+    `;
+    renderScoring();
+    renderCourtTool();
+    let timer = null;
+    panel.querySelector("#rules-q").addEventListener("input", (e) => {
+      clearTimeout(timer);
+      const value = e.target.value;
+      timer = setTimeout(() => showAnswers(value), 120);
+    });
+  }
+
+  function showAnswers(query) {
+    const box = document.getElementById("rules-answers");
+    if (!box) return;
+    const q = String(query || "").trim();
+    if (!q) {
+      box.innerHTML = "";
+      return;
+    }
+    const hits = searchFaq(q);
+    box.innerHTML = hits.length
+      ? faqHtml(hits)
+      : `<p class="muted small">Chưa thấy câu trả lời khớp — thử từ khác như "giao cầu", "chạm lưới", "vạch", "đổi sân", hoặc xem các mục bên dưới.</p>`;
+    if (hits.length) trackMonetizationEvent("advisor_open", "rules_search");
+  }
+
+  function onRulesClick(e) {
+    const ask = e.target.closest("[data-rules-ask]");
+    if (ask) {
+      const input = document.getElementById("rules-q");
+      if (input) input.value = ask.dataset.rulesAsk;
+      showAnswers(ask.dataset.rulesAsk);
+      return true;
+    }
+    const scoring = e.target.closest("[data-scoring]");
+    if (scoring) {
+      rulesState.scoring = scoring.dataset.scoring;
+      renderScoring();
+      return true;
+    }
+    const court = e.target.closest("[data-court]");
+    if (court) {
+      rulesState[court.dataset.court] = court.dataset.v;
+      renderCourtTool();
+      return true;
+    }
+    const step = e.target.closest("[data-court-step]");
+    if (step) {
+      rulesState.score = Math.max(0, Math.min(29, rulesState.score + Number(step.dataset.courtStep)));
+      renderCourtTool();
+      return true;
+    }
+    return false;
+  }
+
   // ---------- events ----------
 
   function onClick(e) {
@@ -427,6 +822,7 @@
       switchTab(tabBtn.dataset.advisorTab);
       return;
     }
+    if (onRulesClick(e)) return;
     const chip = e.target.closest(".advisor-chip[data-q]");
     if (chip) {
       const { q, v } = chip.dataset;

@@ -5916,7 +5916,7 @@ function openAdvisor(source = "", tab = "") {
     .catch((err) => showToast(err.message));
 }
 
-const ADVISOR_HASHES = { "#tu-van": "", "#tu-van-vot": "racket" };
+const ADVISOR_HASHES = { "#tu-van": "", "#tu-van-vot": "racket", "#luat": "rules", "#luat-cau-long": "rules" };
 
 function checkAdvisorHash() {
   const hash = window.location.hash;
