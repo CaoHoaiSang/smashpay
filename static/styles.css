@@ -5739,3 +5739,86 @@ body.in-fullscreen .tip-nudge {
   font-weight: 700;
   color: #b45309;
 }
+
+/* ---------- Growth: share image, referral link, bank-account offer ---------- */
+.share-buttons {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-link-ref {
+  color: #7c3aed;
+}
+
+.share-image-preview {
+  margin: 12px 0;
+  max-height: 60vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.share-image-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.share-image-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.share-image-actions .btn {
+  flex: 1 1 140px;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.bank-offer-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px dashed #93c5fd;
+  border-radius: 12px;
+  background: #eff6ff;
+  text-align: left;
+}
+
+.bank-offer-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.bank-offer-text strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.bank-offer-bonus {
+  color: #b45309;
+  font-weight: 700;
+}
+
+.bank-offer-card .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+@media (max-width: 480px) {
+  .bank-offer-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

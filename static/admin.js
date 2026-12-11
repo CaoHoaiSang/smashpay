@@ -209,7 +209,20 @@
         ads_contact: "Bấm nhắn Zalo đặt QC",
         social_click: "Bấm kênh TikTok/Facebook/YouTube",
         scoreboard_start: "Bắt đầu trận Bảng điểm",
+        bank_offer_click: "Bấm link mở tài khoản ngân hàng",
+        referral_share: "Chia sẻ link giới thiệu nhóm",
+        share_image: "Ảnh tổng kết buổi chơi (tạo / chia sẻ / tải)",
       };
+      const refs = data.referrals || {};
+      const refRows = (refs.top_referrers || [])
+        .map(
+          (r) => `
+            <div class="admin-event-row">
+              <span>Nhóm #${Number(r.group_id)}</span>
+              <strong>${r.total} nhóm mới · ${r.active} đã tạo buổi</strong>
+            </div>`
+        )
+        .join("");
       const platformNames = { shopee: "Shopee", tiktok: "TikTok Shop", lazada: "Lazada", tiki: "Tiki", other: "Khác" };
       const platformText = Object.entries(cfg.affiliate_platforms || {})
         .map(([k, n]) => `${platformNames[k] || k}: ${n}`)
@@ -253,6 +266,7 @@
           <strong>${cfg.tip_active ? "☕ Tip Bật" : "☕ Tip Chưa điền"}</strong> ·
           <strong>${sponsorText}</strong> ·
           <strong>📣 Bán QC ${cfg.advertise_active ? "Bật" : "Tắt"}</strong> ·
+          <strong>🏦 Mở TK ${cfg.bank_offer_active ? "Bật" : "Chưa có link"}</strong> ·
           <strong>🛒 ${cfg.affiliates_count || 0} link Affiliate${platformText ? ` (${escapeHtml(platformText)})` : ""}</strong> ·
           <span>${cfg.source === "saved" ? "Nguồn: đã lưu từ trang quản trị" : "Nguồn: file mặc định"}</span>
         </p>
@@ -271,6 +285,13 @@
           <div class="admin-stat-box"><span>Giao dịch đã trả</span><strong>${u.paid_settlements_count || 0}</strong></div>
           <div class="admin-stat-box"><span>Tiền đã tất toán qua app</span><strong>${vnd(u.paid_settlements_amount || 0)}</strong></div>
         </div>
+        <h4 style="margin:12px 0 6px;">🎁 Giới thiệu nhóm mới (link ?ref=)</h4>
+        <div class="admin-stats-grid">
+          <div class="admin-stat-box"><span>Nhóm mới nhờ giới thiệu</span><strong>${refs.groups_referred || 0}</strong></div>
+          <div class="admin-stat-box"><span>Trong 30 ngày</span><strong>${refs.groups_referred_30d || 0}</strong></div>
+          <div class="admin-stat-box"><span>Nhóm đã lấy link giới thiệu</span><strong>${refs.groups_with_ref_link || 0}</strong></div>
+        </div>
+        ${refRows ? `<div class="admin-events-list">${refRows}</div>` : ""}
         <h4 style="margin:12px 0 6px;">Sự kiện kiếm tiền &amp; tương tác</h4>
         <div class="admin-events-list">${eventRows}</div>
         <h4 style="margin:12px 0 6px;">Chi tiết theo mục / mức ủng hộ</h4>
@@ -436,6 +457,8 @@
     const sp = cfg.sponsor || {};
     const ad = cfg.advertise || {};
     const social = cfg.social || {};
+    const bankOffer = cfg.bank_offer || {};
+    const bankOfferClicks = adminState.stats?.monetization?.by_type?.bank_offer_click?.total || 0;
     const untilHint = sponsorUntilText(sp);
     const affs = Array.isArray(cfg.affiliates) ? cfg.affiliates : [];
     const clicks = affiliateClickCounts();
@@ -575,6 +598,31 @@
             extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
           })}
         </div>
+      </section>
+
+      <section class="admin-config-section">
+        <div class="admin-section-head">
+          <h4>🏦 Giới thiệu mở tài khoản ngân hàng</h4>
+          ${adminSwitch("bank_offer.enabled", bankOffer.enabled, "Bật")}
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">Hiện cho người <strong>chưa có số tài khoản</strong>: lúc thêm thành viên và trong mã QR của người chưa có STK. Ngân hàng trả thưởng cho mỗi tài khoản mở qua link của bạn: lấy link "Mời bạn bè" trong app Cake / VPBank NEO / MB..., hoặc link chiến dịch mở tài khoản trên ACCESSTRADE / Ecomobi.</p>
+        ${adminInput("bank_offer.url", bankOffer.url, {
+          label: "Link giới thiệu mở tài khoản",
+          type: "url",
+          placeholder: "https://...",
+          maxlength: 500,
+          extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
+        })}
+        <p class="admin-link-hint is-${bankOffer.url ? "good" : "muted"}">${
+          bankOffer.url ? "✅ Đang hiện cho người chưa có STK" : "⚪ Chưa có link — ô này đang ẩn với người dùng."
+        }${bankOfferClicks ? ` · 👆 ${bankOfferClicks} lượt bấm` : ""}</p>
+        <div class="form-row admin-row-3">
+          ${adminInput("bank_offer.bank_name", bankOffer.bank_name, { label: "Tên ngân hàng", maxlength: 40, placeholder: "Cake by VPBank" })}
+          ${adminInput("bank_offer.cta_text", bankOffer.cta_text, { label: "Chữ nút", maxlength: 30 })}
+          ${adminInput("bank_offer.bonus_text", bankOffer.bonus_text, { label: "Quà cho người mở (tùy chọn)", maxlength: 60, placeholder: "VD: Nhận 20k khi mở qua link" })}
+        </div>
+        ${adminInput("bank_offer.title", bankOffer.title, { label: "Tiêu đề", maxlength: 80 })}
+        ${adminInput("bank_offer.description", bankOffer.description, { label: "Mô tả", type: "textarea", maxlength: 200 })}
       </section>
 
       <section class="admin-config-section">
@@ -751,6 +799,7 @@
           .map((p) => ({ ...p, price: Math.round(Number(p.price) || 0), days: Math.round(Number(p.days) || 0) })),
       },
       social: { ...(cfg.social || {}) },
+      bank_offer: { ...(cfg.bank_offer || {}) },
     };
   }
 

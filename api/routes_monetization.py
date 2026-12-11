@@ -99,7 +99,7 @@ def get_admin_monetization(_: str = Depends(require_admin)):
 def put_admin_monetization(payload: MonetizationConfigIn, _: str = Depends(require_admin_write)):
     data = payload.model_dump()
     current = admin_monetization_view()["config"]
-    for section in ("advertise", "social"):
+    for section in ("advertise", "social", "bank_offer"):
         if data.get(section) is None:
             data[section] = current[section]
     try:

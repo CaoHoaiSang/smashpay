@@ -185,7 +185,22 @@ def init_db() -> None:
         _ensure_access_extras(cur)
         _ensure_monetization_tables(cur)
         _ensure_scale_indexes(cur)
+        _ensure_referrals(cur)
         _attach_legacy_rows(cur)
+
+
+def _ensure_referrals(cur) -> None:
+    """Group-to-group referral links (?ref=CODE): which group brought in a new group."""
+    for stmt in (
+        "ALTER TABLE groups ADD COLUMN ref_code TEXT",
+        "ALTER TABLE groups ADD COLUMN referred_by INTEGER DEFAULT NULL",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_ref_code ON groups(ref_code)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_groups_referred_by ON groups(referred_by)")
 
 
 def _ensure_monetization_tables(cur) -> None:

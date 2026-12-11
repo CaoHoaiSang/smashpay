@@ -73,6 +73,8 @@ class SettlementToggle(BaseModel):
 
 class GroupCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
+    # Referral code from a ?ref= link shared by another group (optional, never required).
+    ref: Optional[str] = Field(default=None, max_length=16)
 
 
 class GroupJoin(BaseModel):
@@ -135,6 +137,16 @@ class SocialConfigIn(BaseModel):
     youtube_url: str = Field(default="", max_length=500)
 
 
+class BankOfferConfigIn(BaseModel):
+    enabled: bool = True
+    bank_name: str = Field(default="", max_length=40)
+    title: str = Field(default="", max_length=80)
+    description: str = Field(default="", max_length=200)
+    bonus_text: str = Field(default="", max_length=60)
+    cta_text: str = Field(default="", max_length=30)
+    url: str = Field(default="", max_length=500)
+
+
 class AdRequestIn(BaseModel):
     shop_name: str = Field(..., min_length=2, max_length=80)
     contact: str = Field(..., min_length=6, max_length=80)
@@ -166,3 +178,4 @@ class MonetizationConfigIn(BaseModel):
     # Optional so an older admin page that does not send these keeps the stored values.
     advertise: Optional[AdvertiseConfigIn] = None
     social: Optional[SocialConfigIn] = None
+    bank_offer: Optional[BankOfferConfigIn] = None

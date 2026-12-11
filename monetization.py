@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from database import db_cursor
+from referrals import collect_referral_stats
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
 # Events the browser may report. "ads_request" is recorded by the server itself.
@@ -27,6 +28,9 @@ ALLOWED_EVENT_TYPES = frozenset(
         "ads_contact",
         "social_click",
         "scoreboard_start",
+        "bank_offer_click",
+        "referral_share",
+        "share_image",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -192,6 +196,11 @@ DEFAULT_AD_PACKAGES = [
     {"id": "month", "name": "Gói 1 tháng", "price": 150000, "days": 30, "description": "Phổ biến nhất"},
     {"id": "quarter", "name": "Gói 3 tháng", "price": 400000, "days": 90, "description": "Rẻ hơn ~10%"},
 ]
+DEFAULT_BANK_OFFER_TITLE = "Chưa có tài khoản nhận tiền?"
+DEFAULT_BANK_OFFER_DESCRIPTION = (
+    "Mở tài khoản ngân hàng số online trong vài phút, miễn phí chuyển khoản, "
+    "có ngay STK để bạn bè quét VietQR trả tiền sân."
+)
 
 
 def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -212,7 +221,7 @@ def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
         except json.JSONDecodeError:
             pass
     overlaid = {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
-    for section in ("advertise", "social"):
+    for section in ("advertise", "social", "bank_offer"):
         if isinstance(raw.get(section), dict):
             overlaid[section] = raw[section]
     return overlaid
@@ -371,6 +380,25 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "affiliates": affiliates,
         "advertise": advertise,
         "social": social,
+        "bank_offer": _normalize_bank_offer(raw.get("bank_offer"), url_of),
+    }
+
+
+def _normalize_bank_offer(raw: Any, url_of) -> Dict[str, Any]:
+    """Referral link for opening a bank account (banks/CPA networks pay per new account).
+
+    Shown where members type a bank account for VietQR, so it only appears to people
+    who actually need an account to receive money.
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "enabled": _as_bool(raw.get("enabled"), True),
+        "bank_name": _text(raw.get("bank_name"), 40),
+        "title": _text(raw.get("title"), 80) or DEFAULT_BANK_OFFER_TITLE,
+        "description": _text(raw.get("description"), 200) or DEFAULT_BANK_OFFER_DESCRIPTION,
+        "bonus_text": _text(raw.get("bonus_text"), 60),
+        "cta_text": _text(raw.get("cta_text"), 30) or "Mở tài khoản",
+        "url": url_of(raw.get("url"), "Ưu đãi mở tài khoản - link"),
     }
 
 
@@ -461,12 +489,17 @@ def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     social = {field: url for field, url in cfg["social"].items() if url} or None
+    offer = cfg["bank_offer"]
+    bank_offer = (
+        {key: offer[key] for key in offer if key != "enabled"} if offer["enabled"] and offer["url"] else None
+    )
     return {
         "tip": tip_config,
         "sponsor": sponsor_config,
         "affiliates": affiliates,
         "advertise": advertise_config,
         "social": social,
+        "bank_offer": bank_offer,
     }
 
 
@@ -645,11 +678,13 @@ def collect_admin_stats(cur) -> Dict[str, Any]:
             "ad_requests_new": scalar("SELECT COUNT(*) FROM ad_requests WHERE status = 'new'"),
             "ad_requests_total": scalar("SELECT COUNT(*) FROM ad_requests"),
         },
+        "referrals": collect_referral_stats(cur),
         "config_status": {
             "tip_active": cfg["tip"] is not None,
             "sponsor_active": cfg["sponsor"] is not None,
             "sponsor_until": editable["sponsor"]["active_until"],
             "advertise_active": cfg["advertise"] is not None,
+            "bank_offer_active": cfg["bank_offer"] is not None,
             "social_count": len(cfg["social"] or {}),
             "affiliates_count": len(cfg["affiliates"]),
             "affiliate_platforms": platforms,

@@ -528,3 +528,66 @@ def test_affiliate_platforms_social_links_and_section_validation(monkeypatch):
             assert client.put("/api/admin/monetization", headers=ADMIN, json=broken).status_code == 400
         too_many = _full_config(advertise={"packages": [{"name": f"G{i}", "price": 1000, "days": 1} for i in range(5)]})
         assert client.put("/api/admin/monetization", headers=ADMIN, json=too_many).status_code == 422
+
+
+def test_bank_offer_shows_only_with_safe_link_and_is_kept_on_partial_save(monkeypatch):
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    with TestClient(app) as client:
+        # Default file ships the section without a link, so nothing is shown yet.
+        assert client.get("/api/monetization/config").json()["bank_offer"] is None
+        default_offer = client.get("/api/admin/monetization", headers=ADMIN).json()["config"]["bank_offer"]
+        assert default_offer["url"] == "" and default_offer["title"]
+
+        offer = {"bank_name": "Cake", "bonus_text": "Nhận 50k", "url": "https://cake.vn/ref/abc"}
+        saved = client.put("/api/admin/monetization", headers=ADMIN, json=_full_config(bank_offer=offer))
+        assert saved.status_code == 200, saved.text
+        public = saved.json()["public"]["bank_offer"]
+        assert public["url"] == "https://cake.vn/ref/abc" and public["bonus_text"] == "Nhận 50k"
+        assert "enabled" not in public and public["cta_text"] == "Mở tài khoản"
+
+        # An older admin page that does not send the section keeps the stored link.
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=_full_config()).status_code == 200
+        assert client.get("/api/monetization/config").json()["bank_offer"]["url"] == "https://cake.vn/ref/abc"
+        stats = client.get("/api/admin/stats", headers=ADMIN).json()
+        assert stats["config_status"]["bank_offer_active"] is True
+
+        off = _full_config(bank_offer={**offer, "enabled": False})
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=off).status_code == 200
+        assert client.get("/api/monetization/config").json()["bank_offer"] is None
+
+        bad = _full_config(bank_offer={"url": "javascript:alert(1)"})
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=bad).status_code == 400
+
+        assert client.post("/api/monetization/events", json={"event_type": "bank_offer_click", "target_id": "qr"}).status_code == 200
+        by_type = client.get("/api/admin/stats", headers=ADMIN).json()["monetization"]["by_type"]
+        assert by_type["bank_offer_click"]["total"] >= 1
+
+
+def test_referral_link_credits_the_group_that_shared_it(monkeypatch):
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    with TestClient(app) as client:
+        assert client.get("/api/group/referral").status_code == 401
+
+        owner = client.post("/api/groups", json={"name": "Nhóm Giới Thiệu"}).json()
+        headers = {"Authorization": f"Bearer {owner['token']}"}
+        first = client.get("/api/group/referral", headers=headers).json()
+        code = first["ref_code"]
+        assert len(code) == 6 and first["referred_groups"] == 0
+        # The code is stable and is not the invite or owner code.
+        assert client.get("/api/group/referral", headers=headers).json()["ref_code"] == code
+        assert code not in (owner["group"]["invite_code"], owner["group"]["owner_code"])
+
+        # Links are typed/pasted by people: case and separators do not matter.
+        loose = f"{code[:3].lower()}-{code[3:]}"
+        new_group = client.post("/api/groups", json={"name": "Nhóm Mới", "ref": loose})
+        assert new_group.status_code == 201
+        client.post("/api/groups", json={"name": "Không mã", "ref": "ZZZZZZZZ"})
+        client.post("/api/groups", json={"name": "Không ref"})
+
+        assert client.get("/api/group/referral", headers=headers).json()["referred_groups"] == 1
+
+        refs = client.get("/api/admin/stats", headers=ADMIN).json()["referrals"]
+        assert refs["groups_referred"] >= 1 and refs["groups_with_ref_link"] >= 1
+        mine = [r for r in refs["top_referrers"] if r["group_id"] == owner["group"]["id"]]
+        assert mine == [{"group_id": owner["group"]["id"], "total": 1, "active": 0}]
+        assert "name" not in json.dumps(refs)  # admin sees ids and counts, not group names

@@ -22,8 +22,9 @@
 | `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. |
 | `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. |
 | `monetization.py` | Nạp `.env`, đọc/lưu cấu hình kiếm tiền, ghi nhận sự kiện & thống kê admin | Thứ tự ưu tiên: **cấu hình đã lưu trong bảng `app_settings`** → biến môi trường `SMASHPAY_*` → `monetization.json`. Chặn URL không phải `http/https`. |
+| `referrals.py` | Mã giới thiệu nhóm `?ref=` (`ensure_ref_code`, `resolve_referrer`, `collect_referral_stats`) | Mã giới thiệu tách riêng khỏi mã mời/mã chủ. |
 | `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Chỉ đúng khi chạy **1 tiến trình** (1 worker uvicorn). |
-| `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ (có `active_until`), Affiliate, `advertise` (gói bán quảng cáo) và `social` (TikTok/Facebook/YouTube) | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
+| `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ (có `active_until`), `bank_offer` (link mở tài khoản ngân hàng), Affiliate, `advertise` (gói bán quảng cáo) và `social` (TikTok/Facebook/YouTube) | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
 | `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.13`). `admin.js` tự dùng cùng version với `app.js`. |
 | `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
 | `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, tip/affiliate shelf) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
@@ -71,6 +72,19 @@
 
 6. **Lời nhắc mời cà phê sau khi buổi chơi trả đủ (`#tip-nudge`)**
    - Khi bấm "đã trả" làm buổi chuyển sang `settled` → hiện thẻ nhỏ (không phải modal) mời cà phê, tự ẩn sau 15 giây; mỗi máy tối đa 1 lần/14 ngày và không hiện nếu máy đó đã mở popup cà phê trong 30 ngày (`localStorage`). Sự kiện `tip_nudge_show`, `tip_nudge_open`.
+
+7. **Giới thiệu mở tài khoản ngân hàng (`bank_offer`, thêm 2026-12-12)** — kênh CPA: ngân hàng/mạng tiếp thị trả thưởng mỗi tài khoản mở qua link (VD VPBank NEO trên Ecomobi ~64k/tài khoản eKYC; chương trình "Mời bạn bè" trong app ngân hàng).
+   - Chỉ hiện cho người **chưa có STK**: trong popup thêm/sửa thành viên (`#bank-offer-member`, ẩn khi ô số tài khoản có chữ) và trong popup QR khi người nhận chưa có STK (`bankOfferHtml("qr")`).
+   - Cấu hình `bank_offer` {enabled, bank_name, title, description, bonus_text, cta_text, url} sửa ở tab Cấu hình; `url` rỗng = ẩn. Sự kiện `bank_offer_click` (target `member`/`qr`).
+
+8. **Link giới thiệu nhóm `?ref=` (thêm 2026-12-12)** — đo lan truyền giữa các CLB.
+   - Cột `groups.ref_code` (6 ký tự, tạo lười qua `GET /api/group/referral`, **khác** mã mời/mã chủ nên chia sẻ không lộ quyền vào nhóm) và `groups.referred_by`. Logic ở `referrals.py`.
+   - Mở `/?ref=CODE` → lưu `localStorage["smashpay.ref"]` 60 ngày, xóa khỏi URL; khi tạo nhóm gửi `ref` trong `POST /api/groups` (mã sai bị bỏ qua, không lỗi).
+   - Nút "🎁 Giới thiệu cho nhóm khác" ở chân trang (Web Share hoặc copy). `/#admin-stats` → khối "Giới thiệu nhóm mới": tổng, 30 ngày, top nhóm giới thiệu (chỉ hiện `Nhóm #id`, không hiện tên). Sự kiện `referral_share`.
+   - Gợi ý về sau: thưởng nhóm giới thiệu bằng ngày PRO miễn phí.
+
+9. **Ảnh tổng kết buổi chơi gửi Zalo (thêm 2026-12-12)** — vòng lan truyền miễn phí: mỗi ảnh có chân "Chia tiền cầu lông trong 1 phút · miễn phí" + link `?ref=` của nhóm.
+   - Nút "🖼️ Ảnh gửi nhóm" cạnh "Copy gửi Zalo" → vẽ canvas 1080px (`drawSessionSummary` trong app.js: tổng chi, chi theo mục, tối đa 12 lượt chuyển + STK) → popup `#modal-share-image` với "Chia sẻ ảnh" (Web Share files, chỉ hiện khi máy hỗ trợ) và "Tải ảnh". Sự kiện `share_image` (`open`/`native`/`download`).
 
 ---
 

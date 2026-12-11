@@ -20,6 +20,7 @@ from api.deps import (
 )
 from api.schemas import GroupCreate, GroupJoin, GroupRequestIn
 from database import DB_PATH, db_cursor, make_code
+from referrals import referral_summary, resolve_referrer
 
 router = APIRouter()
 
@@ -129,8 +130,13 @@ def create_group(payload: GroupCreate, request: Request):
         if _legacy_unclaimed(cur):
             raise HTTPException(status_code=409, detail="Hãy nhận sổ cũ trước khi tạo nhóm mới.")
         cur.execute(
-            "INSERT INTO groups (name, invite_code, owner_code) VALUES (?, ?, ?)",
-            (name, _fresh_code(cur, "invite_code", 6), _fresh_code(cur, "owner_code", 10)),
+            "INSERT INTO groups (name, invite_code, owner_code, referred_by) VALUES (?, ?, ?, ?)",
+            (
+                name,
+                _fresh_code(cur, "invite_code", 6),
+                _fresh_code(cur, "owner_code", 10),
+                resolve_referrer(cur, payload.ref),
+            ),
         )
         cur.execute("SELECT * FROM groups WHERE id = ?", (cur.lastrowid,))
         return _group_login(cur, cur.fetchone(), "owner")
@@ -231,6 +237,13 @@ def claim_legacy():
 @router.get("/api/group")
 def get_current_group(access: Dict[str, Any] = Depends(require_access)):
     return _public_group(access)
+
+
+@router.get("/api/group/referral")
+def get_group_referral(access: Dict[str, Any] = Depends(require_access)):
+    """Public ?ref= code for "giới thiệu SmashPay cho nhóm khác" (not an invite code)."""
+    with db_cursor() as cur:
+        return referral_summary(cur, access["group_id"])
 
 
 @router.get("/api/group/requests")

@@ -19,6 +19,15 @@
     "promo_code": "",
     "active_until": ""
   },
+  "bank_offer": {
+    "enabled": true,
+    "bank_name": "Cake by VPBank",
+    "title": "Chưa có tài khoản nhận tiền?",
+    "description": "Mở tài khoản ngân hàng số online trong vài phút, miễn phí chuyển khoản, có ngay STK để bạn bè quét VietQR trả tiền sân.",
+    "bonus_text": "",
+    "cta_text": "Mở tài khoản",
+    "url": ""
+  },
   "advertise": {
     "enabled": true,
     "title": "Quảng cáo sân / shop của bạn tại đây",

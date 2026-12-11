@@ -1007,16 +1007,18 @@ function bindGroupEvents() {
       showGroupError("");
       const name = document.getElementById("group-create-name").value.trim();
       try {
+        const ref = pendingReferralCode();
         const res = await fetch("/api/groups", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name }),
+          body: JSON.stringify(ref ? { name, ref } : { name }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           showGroupError(errorDetail(data, "Không tạo được nhóm."));
           return;
         }
+        if (ref) localStorage.removeItem(REFERRAL_KEY);
         await acceptGroupLogin(data);
         showToast("Đã tạo nhóm. Bấm Mời để gửi link, và giữ mã chủ.");
       } catch (err) {
@@ -1415,6 +1417,7 @@ async function initApp() {
   renderTabPlaceholders();
   loadMonetizationConfig();
   checkAdminStatsHash();
+  captureReferralFromUrl();
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -2708,7 +2711,9 @@ window.openQrModal = function (settlementId) {
   } else {
     wrap.innerHTML = `<p class="muted small" style="padding:18px 8px;">Thành viên <strong>${escapeHtml(
       s.to_name
-    )}</strong> chưa cập nhật ngân hàng & số tài khoản. Vào tab <strong>Thành viên</strong> để bổ sung và tự động hiện mã VietQR.</p>`;
+    )}</strong> chưa cập nhật ngân hàng & số tài khoản. Vào tab <strong>Thành viên</strong> để bổ sung và tự động hiện mã VietQR.</p>${bankOfferHtml(
+      "qr"
+    )}`;
   }
 
   document.getElementById("qr-details").innerHTML = `
@@ -2872,6 +2877,7 @@ function openAddMemberModal() {
   document.getElementById("input-member-regular").checked = true;
   isMemberAccNameManual = false;
   populateDefaultPayerSelect(0, null);
+  updateMemberBankOffer();
   openModal("modal-member");
 }
 
@@ -2887,6 +2893,7 @@ window.openEditMember = function (memberId) {
   document.getElementById("input-member-regular").checked = Boolean(m.is_regular);
   isMemberAccNameManual = Boolean(m.account_name);
   populateDefaultPayerSelect(m.id, m.default_payer_id);
+  updateMemberBankOffer();
   openModal("modal-member");
 };
 
@@ -4648,7 +4655,8 @@ function renderSupportFooter(cfg, hasTip) {
           .join(" · ")}`
       : "";
   }
-  footer.classList.toggle("hidden", !hasTip && !hasAds && socialLinks.length === 0);
+  // The "giới thiệu cho nhóm khác" link is always useful, so the footer stays visible.
+  footer.classList.remove("hidden");
 }
 
 function renderMonetizationUi() {
@@ -5074,6 +5082,309 @@ function bindMonetizationEvents() {
   document.getElementById("btn-tip-nudge-close")?.addEventListener("click", hideTipNudge);
 
   window.addEventListener("hashchange", checkAdminStatsHash);
+  bindGrowthEvents();
+}
+
+// ---------- Growth: bank-account offer, ?ref= referrals, session summary image ----------
+
+const REFERRAL_KEY = "smashpay.ref";
+const REFERRAL_MAX_AGE_MS = 60 * 24 * 3600 * 1000;
+
+function bankOfferHtml(placement) {
+  const offer = state.monetization?.bank_offer;
+  if (!offer || !offer.url) return "";
+  const label = `${offer.cta_text || "Mở tài khoản"}${offer.bank_name ? ` ${offer.bank_name}` : ""}`;
+  return `
+    <div class="bank-offer-card">
+      <div class="bank-offer-text">
+        <strong>🏦 ${escapeHtml(offer.title || "Chưa có tài khoản nhận tiền?")}</strong>
+        ${offer.description ? `<span>${escapeHtml(offer.description)}</span>` : ""}
+        ${offer.bonus_text ? `<span class="bank-offer-bonus">🎁 ${escapeHtml(offer.bonus_text)}</span>` : ""}
+      </div>
+      <a class="btn btn-secondary btn-sm" href="${escapeHtml(offer.url)}" target="_blank" rel="noopener noreferrer sponsored" data-bank-offer="${escapeHtml(placement)}">${escapeHtml(label)} →</a>
+    </div>`;
+}
+
+// Only people without an account number see the offer: the ones who need one to get paid.
+function updateMemberBankOffer() {
+  const box = document.getElementById("bank-offer-member");
+  if (!box) return;
+  const accNo = document.getElementById("input-member-accno")?.value.trim();
+  const html = accNo ? "" : bankOfferHtml("member");
+  box.innerHTML = html;
+  box.classList.toggle("hidden", !html);
+}
+
+function captureReferralFromUrl() {
+  const url = new URL(window.location.href);
+  const ref = (url.searchParams.get("ref") || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  if (!url.searchParams.has("ref")) return;
+  if (ref.length >= 4 && ref.length <= 12) {
+    localStorage.setItem(REFERRAL_KEY, JSON.stringify({ code: ref, at: Date.now() }));
+  }
+  url.searchParams.delete("ref");
+  window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+}
+
+function pendingReferralCode() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REFERRAL_KEY) || "null");
+    if (saved && saved.code && Date.now() - Number(saved.at || 0) < REFERRAL_MAX_AGE_MS) return saved.code;
+  } catch (_) {}
+  localStorage.removeItem(REFERRAL_KEY);
+  return "";
+}
+
+async function loadReferral() {
+  if (!state.group) return null;
+  if (state.referral && state.referral.groupId === state.group.id) return state.referral;
+  try {
+    const data = await api("/api/group/referral");
+    state.referral = { ...data, groupId: state.group.id };
+    return state.referral;
+  } catch (_) {
+    return null;
+  }
+}
+
+function referralUrl(ref) {
+  return ref && ref.ref_code ? `${window.location.origin}/?ref=${encodeURIComponent(ref.ref_code)}` : window.location.origin;
+}
+
+async function shareReferral() {
+  if (!state.group) {
+    showToast("Vào nhóm trước rồi mới lấy được link giới thiệu.");
+    return;
+  }
+  const ref = await loadReferral();
+  const link = referralUrl(ref);
+  const text =
+    "Nhóm mình chia tiền cầu lông bằng SmashPay: tạo buổi, tự chia tiền sân/cầu/nước, mỗi người có mã VietQR để chuyển. Miễn phí, không cần cài app 👉 " +
+    link;
+  trackMonetizationEvent("referral_share", navigator.share ? "native" : "copy");
+  const thanks = ref && ref.referred_groups ? ` · ${ref.referred_groups} nhóm đã dùng nhờ bạn 🎉` : "";
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: "SmashPay", text });
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  copyGroupText(text, `Đã copy link giới thiệu${thanks}`);
+}
+
+// ----- Session summary image (canvas) -----
+
+const SHARE_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+
+function fitText(ctx, text, maxWidth) {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let cut = text;
+  while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxWidth) cut = cut.slice(0, -1);
+  return `${cut}…`;
+}
+
+function wrapLines(ctx, text, maxWidth) {
+  const lines = [];
+  let line = "";
+  text.split(" ").forEach((word) => {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  });
+  if (line) lines.push(line);
+  return lines;
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawSessionSummary(canvas, data, refLink) {
+  const { session, summary, settlements } = data;
+  const W = 1080;
+  const PAD = 64;
+  const ROW_H = 112;
+  const MAX_ROWS = 12;
+  const c = summary.category_totals || {};
+  const cats = [
+    ["Sân", c.court],
+    ["Cầu", c.shuttle],
+    ["Gửi xe", c.parking],
+    ["Bánh", c.snack],
+    ["Nước", c.drink],
+    ["Khác", c.other],
+  ]
+    .filter(([, v]) => Number(v) > 0)
+    .map(([k, v]) => `${k} ${vnd(v)}`)
+    .join(" · ");
+  const rows = settlements.slice(0, MAX_ROWS);
+  const extra = settlements.length - rows.length;
+
+  const ctx = canvas.getContext("2d");
+  ctx.font = `500 34px ${SHARE_FONT}`;
+  const catLines = cats ? wrapLines(ctx, cats, W - PAD * 2) : [];
+  const listH = rows.length ? rows.length * (ROW_H + 16) + (extra > 0 ? 56 : 0) : 120;
+  const H = 300 + 210 + catLines.length * 46 + 90 + listH + 190;
+  canvas.width = W;
+  canvas.height = H;
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(0, 0, W, H);
+
+  // Header band
+  const grad = ctx.createLinearGradient(0, 0, W, 300);
+  grad.addColorStop(0, "#10b981");
+  grad.addColorStop(1, "#047857");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, 300);
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.font = `700 36px ${SHARE_FONT}`;
+  ctx.fillText("🏸 SmashPay · Tổng kết buổi chơi", PAD, 92);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `800 64px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, session.title || "Buổi cầu lông", W - PAD * 2), PAD, 182);
+  ctx.font = `500 34px ${SHARE_FONT}`;
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  const dateText = String(session.played_at || "").split("-").reverse().join("/");
+  const people = (summary.member_summaries || []).length;
+  ctx.fillText(`${dateText}${people ? ` · ${people} người` : ""}`, PAD, 246);
+
+  // Total
+  let y = 300 + 80;
+  ctx.fillStyle = "#64748b";
+  ctx.font = `600 32px ${SHARE_FONT}`;
+  ctx.fillText("Tổng chi", PAD, y);
+  y += 84;
+  ctx.fillStyle = "#047857";
+  ctx.font = `800 76px ${SHARE_FONT}`;
+  ctx.fillText(vnd(summary.total_spent), PAD, y);
+  y += 46;
+  ctx.fillStyle = "#475569";
+  ctx.font = `500 34px ${SHARE_FONT}`;
+  catLines.forEach((line) => {
+    ctx.fillText(line, PAD, y + 10);
+    y += 46;
+  });
+
+  // Transfers
+  y += 70;
+  ctx.fillStyle = "#0f172a";
+  ctx.font = `800 40px ${SHARE_FONT}`;
+  ctx.fillText(rows.length ? "💸 Ai chuyển cho ai" : "✅ Mọi người đã cân bằng", PAD, y);
+  y += 30;
+  rows.forEach((s) => {
+    roundRect(ctx, PAD, y, W - PAD * 2, ROW_H, 24);
+    ctx.fillStyle = s.is_paid ? "#ecfdf5" : "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = s.is_paid ? "#a7f3d0" : "#e2e8f0";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    const amount = vnd(s.amount);
+    ctx.font = `800 40px ${SHARE_FONT}`;
+    const amountW = ctx.measureText(amount).width;
+    ctx.fillStyle = s.is_paid ? "#047857" : "#0f172a";
+    ctx.textAlign = "right";
+    ctx.fillText(amount, W - PAD - 28, y + 70);
+    ctx.textAlign = "left";
+    const nameMax = W - PAD * 2 - 56 - amountW - 40;
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `700 36px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, `${s.is_paid ? "✅" : "⏳"} ${s.from_name} → ${s.to_name}`, nameMax), PAD + 28, y + 52);
+    ctx.fillStyle = "#64748b";
+    ctx.font = `500 28px ${SHARE_FONT}`;
+    const sub = s.is_paid
+      ? "Đã chuyển"
+      : s.to_bank_id && s.to_account_no
+      ? `${s.to_bank_id} · ${s.to_account_no}`
+      : "Chưa có STK người nhận";
+    ctx.fillText(fitText(ctx, sub, nameMax), PAD + 28, y + 92);
+    y += ROW_H + 16;
+  });
+  if (extra > 0) {
+    ctx.fillStyle = "#64748b";
+    ctx.font = `600 32px ${SHARE_FONT}`;
+    ctx.fillText(`+ ${extra} lượt chuyển khác — xem trong app`, PAD, y + 36);
+    y += 56;
+  }
+  if (!rows.length) y += 90;
+
+  // Footer: every shared image doubles as an invite to SmashPay.
+  const footY = H - 150;
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(0, footY, W, 150);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `700 34px ${SHARE_FONT}`;
+  ctx.fillText("Chia tiền cầu lông trong 1 phút · miễn phí", PAD, footY + 62);
+  ctx.fillStyle = "#6ee7b7";
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, refLink.replace(/^https?:\/\//, ""), W - PAD * 2), PAD, footY + 112);
+}
+
+async function openShareImage() {
+  if (!state.current || !state.current.session) return;
+  const btn = document.getElementById("btn-share-image");
+  if (btn) btn.disabled = true;
+  try {
+    const ref = await loadReferral();
+    const link = referralUrl(ref);
+    const canvas = document.createElement("canvas");
+    drawSessionSummary(canvas, state.current, link);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("Trình duyệt không tạo được ảnh.");
+    const fileName = `smashpay-${state.current.session.played_at || "buoi-choi"}.png`;
+    if (state.shareImageUrl) URL.revokeObjectURL(state.shareImageUrl);
+    state.shareImageUrl = URL.createObjectURL(blob);
+    state.shareImageFile = new File([blob], fileName, { type: "image/png" });
+    state.shareImageText = `🏸 ${state.current.session.title} — chi tiết & mã VietQR: ${window.location.origin}`;
+    document.getElementById("share-image-preview").src = state.shareImageUrl;
+    const download = document.getElementById("btn-share-image-download");
+    download.href = state.shareImageUrl;
+    download.download = fileName;
+    const canShareFile = Boolean(navigator.canShare && navigator.canShare({ files: [state.shareImageFile] }));
+    document.getElementById("btn-share-image-native").classList.toggle("hidden", !canShareFile);
+    trackMonetizationEvent("share_image", "open");
+    openModal("modal-share-image");
+  } catch (err) {
+    showToast(err.message || "Không tạo được ảnh.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function shareImageNative() {
+  if (!state.shareImageFile) return;
+  try {
+    await navigator.share({ files: [state.shareImageFile], text: state.shareImageText, title: "SmashPay" });
+    trackMonetizationEvent("share_image", "native");
+  } catch (err) {
+    if (!err || err.name !== "AbortError") showToast("Máy này chưa chia sẻ ảnh được, hãy bấm Tải ảnh.");
+  }
+}
+
+function bindGrowthEvents() {
+  document.getElementById("btn-footer-referral")?.addEventListener("click", shareReferral);
+  document.getElementById("btn-share-image")?.addEventListener("click", openShareImage);
+  document.getElementById("btn-share-image-native")?.addEventListener("click", shareImageNative);
+  document.getElementById("btn-share-image-download")?.addEventListener("click", () =>
+    trackMonetizationEvent("share_image", "download")
+  );
+  document.getElementById("input-member-accno")?.addEventListener("input", updateMemberBankOffer);
+  document.addEventListener("click", (e) => {
+    const offer = e.target.closest("[data-bank-offer]");
+    if (offer) trackMonetizationEvent("bank_offer_click", offer.dataset.bankOffer);
+  });
 }
 
 document.addEventListener("DOMContentLoaded", initApp);

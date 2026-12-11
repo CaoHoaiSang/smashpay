@@ -310,12 +310,17 @@
               <h3>Cân đối chuyển khoản tối ưu</h3>
               <p class="muted small">Tự động gom gọn thành ít lượt chuyển nhất. Bấm quét VietQR tức thì.</p>
             </div>
-            <button class="btn btn-zalo btn-sm" id="btn-copy-zalo" type="button" title="Sao chép nội dung gửi Zalo">
-              <span class="btn-copy-icon">
-                <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-              </span>
-              <span>Copy gửi Zalo</span>
-            </button>
+            <div class="share-buttons">
+              <button class="btn btn-secondary btn-sm" id="btn-share-image" type="button" title="Tạo ảnh tổng kết để gửi nhóm">
+                🖼️ <span>Ảnh gửi nhóm</span>
+              </button>
+              <button class="btn btn-zalo btn-sm" id="btn-copy-zalo" type="button" title="Sao chép nội dung gửi Zalo">
+                <span class="btn-copy-icon">
+                  <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                </span>
+                <span>Copy gửi Zalo</span>
+              </button>
+            </div>
           </div>
           <div id="settlements-list" class="settlements-list"></div>
         </div>
@@ -692,6 +697,7 @@
       <span>SmashPay miễn phí cho cộng đồng cầu lông</span>
       <span id="footer-tip-wrap" class="hidden"> · <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip">☕ Mời tác giả ly cà phê</button></span>
       <span id="footer-ads-wrap" class="hidden"> · <button type="button" id="btn-footer-advertise" class="btn-link-tip btn-link-ads">📣 Quảng cáo sân/shop</button></span>
+      <span id="footer-ref-wrap"> · <button type="button" id="btn-footer-referral" class="btn-link-tip btn-link-ref">🎁 Giới thiệu cho nhóm khác</button></span>
       <div id="footer-social" class="footer-social hidden"></div>
     </div>
 
@@ -869,6 +875,24 @@
     </div>
   </div>
 
+  <!-- MODAL: SESSION SUMMARY IMAGE (share to Zalo / Messenger) -->
+  <div id="modal-share-image" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Ảnh tổng kết buổi chơi</h3>
+        <button class="icon-close" data-close-modal="modal-share-image" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted small">Gửi ảnh vào nhóm Zalo để mọi người thấy ai chuyển cho ai. Trên điện thoại có thể nhấn giữ ảnh để lưu hoặc chuyển tiếp.</p>
+        <div class="share-image-preview"><img id="share-image-preview" alt="Ảnh tổng kết buổi chơi" /></div>
+        <div class="share-image-actions">
+          <button type="button" class="btn btn-primary" id="btn-share-image-native">📤 Chia sẻ ảnh</button>
+          <a class="btn btn-secondary" id="btn-share-image-download" href="#" download="smashpay.png">⬇️ Tải ảnh</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: CREATE / EDIT MEMBER -->
   <div id="modal-member" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
@@ -903,6 +927,7 @@
               <div class="custom-select-options" id="custom-select-bank-options"></div>
             </div>
           </div>
+          <div id="bank-offer-member" class="hidden"></div>
         </div>
         <div class="form-row">
           <div class="form-group">
