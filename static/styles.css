@@ -1961,6 +1961,7 @@ body.modal-open {
 input[type="text"],
 input[type="number"],
 input[type="date"],
+input[type="time"],
 textarea {
   width: 100%;
   padding: 9px 12px;
@@ -6689,6 +6690,268 @@ body.is-pro-group .tip-nudge {
   font-size: 0.82rem;
   font-weight: 700;
   white-space: nowrap;
+}
+
+/* Sign-up sheets for the next session (đăng ký buổi tới) */
+.signups-card {
+  padding: 14px 16px;
+  border: 1px solid #bae6fd;
+  background: linear-gradient(135deg, #f0f9ff 0%, #ffffff 60%);
+}
+
+.signups-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.signups-head .ico-lg {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+
+.signups-head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.signups-head-text h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: #065f46;
+}
+
+.signups-head-text p {
+  margin: 2px 0 0;
+}
+
+.signups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.signups-list:not(:empty) {
+  margin-top: 12px;
+}
+
+.signup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #e0f2fe;
+  border-radius: 14px;
+  background: #ffffff;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.signup-row:hover {
+  border-color: #7dd3fc;
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.12);
+}
+
+.signup-row.is-closed {
+  opacity: 0.72;
+}
+
+.signup-row-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.signup-row-main small {
+  color: var(--text-muted);
+}
+
+.signup-row-seats,
+.signup-seats-pill,
+.signup-fee-pill {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.signup-fee-pill {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.signup-head,
+.signup-hero div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.signup-head strong,
+.signup-hero strong {
+  font-size: 1.08rem;
+  color: #065f46;
+}
+
+.signup-head .signup-seats-pill {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
+.signup-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #e0f2fe 0%, #fdf2f8 100%);
+}
+
+.signup-hero .ico-lg {
+  width: 56px;
+  height: 56px;
+  flex: none;
+}
+
+.signup-hero small {
+  color: var(--text-muted);
+}
+
+.signup-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.signup-note {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  font-size: 0.88rem;
+}
+
+.signup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.signup-sub {
+  margin: 14px 0 6px;
+  font-size: 0.9rem;
+}
+
+.signup-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.signup-people li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.signup-people li.is-new {
+  background: #dcfce7;
+  animation: signup-pop 0.6s ease;
+}
+
+@keyframes signup-pop {
+  0% { transform: scale(0.97); }
+  60% { transform: scale(1.02); }
+  100% { transform: scale(1); }
+}
+
+.signup-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  background: #bbf7d0;
+  color: #166534;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.signup-num.is-wait {
+  background: #fde68a;
+  color: #92400e;
+}
+
+.signup-person {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.signup-person small {
+  color: #16a34a;
+  font-weight: 700;
+}
+
+.signup-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.signup-add input {
+  flex: 1;
+  min-width: 0;
+}
+
+.signup-add-public {
+  margin-top: 14px;
+}
+
+.signup-add-public input {
+  font-size: 1rem;
+  padding: 12px 14px;
+}
+
+.signup-brand {
+  margin: 16px 0 0;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+@media (max-width: 480px) {
+  .signups-head {
+    flex-wrap: wrap;
+  }
+
+  .signups-head .btn {
+    margin-left: auto;
+  }
+
+  .signup-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 /* Still owed across sessions (công nợ chưa trả) */

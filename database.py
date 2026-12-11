@@ -187,6 +187,7 @@ def init_db() -> None:
         _ensure_guest_fee_columns(cur)
         _ensure_monetization_tables(cur)
         _ensure_match_tables(cur)
+        _ensure_signup_tables(cur)
         _ensure_scale_indexes(cur)
         _ensure_referrals(cur)
         _attach_legacy_rows(cur)
@@ -293,6 +294,43 @@ def _ensure_match_tables(cur) -> None:
             FOREIGN KEY (b2_id) REFERENCES members(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_matches_group ON matches(group_id, played_at, id);
+        """
+    )
+
+
+def _ensure_signup_tables(cur) -> None:
+    """Sign-up sheets for an upcoming session. Players open /?dk=<token> (no group
+    access needed), type a name and get a place or the waiting list. device_key lets the
+    same browser cancel its own entry; the group can remove anyone."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS signups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            token TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            starts_at TEXT NOT NULL,
+            venue TEXT NOT NULL DEFAULT '',
+            slots INTEGER NOT NULL DEFAULT 0,
+            guest_fee INTEGER NOT NULL DEFAULT 0,
+            note TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'open',
+            session_id INTEGER DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_signups_group ON signups(group_id, starts_at);
+        CREATE TABLE IF NOT EXISTS signup_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            signup_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL,
+            device_key TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')),
+            FOREIGN KEY (signup_id) REFERENCES signups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_signup_entries ON signup_entries(signup_id, id);
         """
     )
 

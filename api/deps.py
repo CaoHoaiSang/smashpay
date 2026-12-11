@@ -19,6 +19,8 @@ _ad_request_limiter = SlidingWindowLimiter(limit=5, window_seconds=3600)
 _pro_request_limiter = SlidingWindowLimiter(limit=10, window_seconds=3600)
 # The advisor re-scores on every tap, so allow plenty, but stop scripted scraping.
 _advisor_limiter = SlidingWindowLimiter(limit=240, window_seconds=600)
+# Public sign-up links: a few names per phone is normal, a script filling a list is not.
+_signup_entry_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 MIN_ADMIN_KEY_LEN_FOR_WRITE = 12
 
 
@@ -33,6 +35,7 @@ def reset_limiters() -> None:
         _ad_request_limiter,
         _pro_request_limiter,
         _advisor_limiter,
+        _signup_entry_limiter,
     ):
         limiter.clear()
 

@@ -565,6 +565,7 @@ function dropGroupAccess() {
   renderGroupSwitcherBadge();
   renderTabPlaceholders();
   onRankingGroupChange();
+  loadSignups();
   const url = new URL(window.location.href);
   if (url.searchParams.has("session")) {
     url.searchParams.delete("session");
@@ -585,6 +586,7 @@ async function enterGroup() {
   closeGroupGate();
   showGroupError("");
   onRankingGroupChange();
+  loadSignups();
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
     ? openSession(requestedId).catch(() => null)
@@ -1433,6 +1435,8 @@ async function initApp() {
   checkAdminStatsHash();
   checkAdvisorHash();
   captureReferralFromUrl();
+  const signupToken = new URLSearchParams(window.location.search).get("dk");
+  if (signupToken) openPublicSignup(signupToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -1473,6 +1477,425 @@ async function openSession(sessionId) {
   window.history.replaceState({}, "", url.pathname + url.search);
   renderCurrentSession();
   switchTab("session");
+}
+
+// ---------- Sign-up sheets for the next session (Đăng ký buổi tới) ----------
+
+const SIGNUP_DEVICE_KEY = "smashpay.signupDevice"; // random id so this phone can cancel its own names
+const SIGNUP_MINE_KEY = "smashpay.signupMine"; // { [token]: [entry ids signed up from this phone] }
+const signupState = { list: [], groupId: null, manageId: null, publicToken: "", publicData: null, busy: false };
+
+function signupDeviceKey() {
+  let key = localStorage.getItem(SIGNUP_DEVICE_KEY) || "";
+  if (key.length < 16) {
+    const bytes = new Uint8Array(12);
+    (window.crypto || {}).getRandomValues?.(bytes);
+    key = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("") || String(Math.random()).slice(2);
+    localStorage.setItem(SIGNUP_DEVICE_KEY, key);
+  }
+  return key;
+}
+
+function signupMine(token) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SIGNUP_MINE_KEY) || "{}");
+    return Array.isArray(all[token]) ? all[token].map(Number) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function setSignupMine(token, ids) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SIGNUP_MINE_KEY) || "{}") || {};
+    if (ids.length) all[token] = ids;
+    else delete all[token];
+    localStorage.setItem(SIGNUP_MINE_KEY, JSON.stringify(all));
+  } catch (_) {}
+}
+
+const WEEKDAYS_VI = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
+
+function signupWhen(startsAt) {
+  const [day, time] = String(startsAt || "").split(" ");
+  const [y, m, d] = (day || "").split("-").map(Number);
+  if (!y || !m || !d) return String(startsAt || "");
+  const weekday = WEEKDAYS_VI[new Date(y, m - 1, d).getDay()];
+  return `${weekday}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}${time ? ` · ${time}` : ""}`;
+}
+
+function signupLink(token) {
+  return `${window.location.origin}/?dk=${encodeURIComponent(token)}`;
+}
+
+function signupSeatsText(s) {
+  const going = (s.going || []).length;
+  if (!s.slots) return `${going} người đăng ký`;
+  const left = Math.max(0, s.slots - going);
+  return `${going}/${s.slots} chỗ${left ? ` · còn ${left}` : " · đã đủ"}${(s.waitlist || []).length ? ` · ${s.waitlist.length} chờ` : ""}`;
+}
+
+async function loadSignups() {
+  if (!state.group) {
+    signupState.list = [];
+    signupState.groupId = null;
+    renderSignupsCard();
+    return;
+  }
+  const groupId = state.group.id;
+  try {
+    const list = await api("/api/signups");
+    if (!state.group || state.group.id !== groupId) return;
+    signupState.list = list;
+    signupState.groupId = groupId;
+  } catch (_) {}
+  renderSignupsCard();
+  if (signupState.manageId) renderSignupManage();
+}
+
+function renderSignupsCard() {
+  const card = document.getElementById("signups-card");
+  if (!card) return;
+  if (!state.group) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  const list = signupState.groupId === state.group.id ? signupState.list : [];
+  const rows = list
+    .map(
+      (s) => `
+      <button type="button" class="signup-row ${s.status !== "open" ? "is-closed" : ""}" data-signup-manage="${s.id}">
+        <span class="signup-row-main">
+          <strong>${escapeHtml(s.title)}</strong>
+          <small>${escapeHtml(signupWhen(s.starts_at))}${s.venue ? ` · ${escapeHtml(s.venue)}` : ""}</small>
+        </span>
+        <span class="signup-row-seats">${escapeHtml(signupSeatsText(s))}${s.session_id ? " · đã tạo buổi" : s.status !== "open" ? " · đã đóng" : ""}</span>
+      </button>`
+    )
+    .join("");
+  document.getElementById("signups-list").innerHTML = rows;
+}
+
+function openSignupCreate() {
+  if (!state.group) return openGroupGate(true);
+  const next = new Date();
+  next.setDate(next.getDate() + 1);
+  const iso = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
+  const last = signupState.list[signupState.list.length - 1];
+  document.getElementById("input-signup-date").value = iso;
+  document.getElementById("input-signup-time").value = (last?.starts_at || "").split(" ")[1] || "19:00";
+  document.getElementById("input-signup-title").value = `Cầu lông ${signupWhen(iso).split(" · ")[0]}`;
+  document.getElementById("input-signup-venue").value = last?.venue || "";
+  document.getElementById("input-signup-slots").value = last?.slots || 12;
+  document.getElementById("input-signup-fee").value = last?.guest_fee || "";
+  document.getElementById("input-signup-note").value = "";
+  openModal("modal-signup-new");
+}
+
+async function submitSignupCreate(e) {
+  e.preventDefault();
+  const date = document.getElementById("input-signup-date").value;
+  if (!date) return showToast("Chọn ngày đánh.");
+  const btn = document.getElementById("btn-signup-create");
+  btn.disabled = true;
+  try {
+    const sheet = await api("/api/signups", {
+      method: "POST",
+      body: JSON.stringify({
+        title: document.getElementById("input-signup-title").value.trim() || `Cầu lông ${signupWhen(date)}`,
+        date,
+        time: document.getElementById("input-signup-time").value || "",
+        venue: document.getElementById("input-signup-venue").value.trim(),
+        slots: readMoneyInput("input-signup-slots", 0),
+        guest_fee: readMoneyInput("input-signup-fee", 0),
+        note: document.getElementById("input-signup-note").value.trim(),
+      }),
+    });
+    closeModal("modal-signup-new");
+    await loadSignups();
+    openSignupManage(sheet.id);
+    shareSignup(sheet);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function signupShareText(s) {
+  const lines = [
+    `🏸 ${s.title}`,
+    `🕖 ${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}`,
+    s.slots ? `👥 ${s.slots} chỗ — ai đánh ghi tên giữ chỗ nhé, hết chỗ vào danh sách chờ` : "👥 Ai đánh ghi tên nhé",
+  ];
+  if (s.guest_fee) lines.push(`🎟️ Khách vãng lai: ${vnd(s.guest_fee)}/người`);
+  if (s.note) lines.push(`📝 ${s.note}`);
+  lines.push(`👉 ${signupLink(s.token)}`);
+  return lines.join("\n");
+}
+
+async function shareSignup(s) {
+  const text = signupShareText(s);
+  trackMonetizationEvent("signup_share", navigator.share ? "native" : "copy");
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: s.title, text });
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => showToast("Đã copy lời mời kèm link đăng ký. Dán vào nhóm Zalo nhé!"))
+    .catch(() => window.prompt("Copy lời mời đăng ký:", text));
+}
+
+function currentSignup() {
+  return signupState.list.find((s) => s.id === signupState.manageId) || null;
+}
+
+function openSignupManage(id) {
+  signupState.manageId = id;
+  renderSignupManage();
+  openModal("modal-signup-manage");
+}
+
+function renderSignupManage() {
+  const s = currentSignup();
+  const body = document.getElementById("signup-manage-body");
+  if (!body) return;
+  if (!s) {
+    body.innerHTML = `<p class="muted small">Lịch này không còn nữa.</p>`;
+    return;
+  }
+  const person = (e, i, waiting) => `
+    <li>
+      <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
+      <span class="signup-person">${escapeHtml(e.name)}</span>
+      <button type="button" class="btn btn-ghost btn-xs" data-signup-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">Xóa</button>
+    </li>`;
+  body.innerHTML = `
+    <div class="signup-head">
+      <strong>${escapeHtml(s.title)}</strong>
+      <span>${escapeHtml(signupWhen(s.starts_at))}${s.venue ? ` · ${escapeHtml(s.venue)}` : ""}</span>
+      <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
+    </div>
+    <div class="signup-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-signup-share>Gửi link vào Zalo</button>
+      ${
+        s.session_id
+          ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openSession(${s.session_id}); closeModal('modal-signup-manage')">Mở buổi đã tạo</button>`
+          : `<button type="button" class="btn btn-secondary btn-sm" data-signup-session ${s.going.length ? "" : "disabled"}>Tạo buổi chơi từ danh sách</button>`
+      }
+      <button type="button" class="btn btn-ghost btn-sm" data-signup-toggle>${s.status === "open" ? "Đóng đăng ký" : "Mở lại đăng ký"}</button>
+    </div>
+    <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
+    ${s.going.length ? `<ol class="signup-people">${s.going.map((e, i) => person(e, i, false)).join("")}</ol>` : `<p class="muted small">Chưa có ai. Gửi link để mọi người tự ghi tên.</p>`}
+    ${
+      s.waitlist.length
+        ? `<h4 class="signup-sub">Danh sách chờ (${s.waitlist.length})</h4><ol class="signup-people">${s.waitlist.map((e, i) => person(e, i, true)).join("")}</ol>`
+        : ""
+    }
+    <form class="signup-add" data-signup-add>
+      <input type="text" maxlength="40" placeholder="Thêm tên người báo qua Zalo..." aria-label="Tên người chơi" />
+      <button type="submit" class="btn btn-secondary btn-sm">+ Thêm</button>
+    </form>
+    <p class="muted small">Tạo buổi chơi: người đã đăng ký (không gồm danh sách chờ) thành người tham gia; tên trùng thành viên thì dùng thành viên đó, tên mới thêm vào nhóm dạng khách vãng lai.</p>
+    <button type="button" class="btn btn-ghost-danger btn-xs" data-signup-delete>Xóa lịch này</button>`;
+}
+
+async function signupAction(fn, okText) {
+  if (signupState.busy) return;
+  signupState.busy = true;
+  try {
+    await fn();
+    if (okText) showToast(okText);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    signupState.busy = false;
+    await loadSignups();
+  }
+}
+
+function bindSignupEvents() {
+  document.getElementById("btn-signup-new")?.addEventListener("click", openSignupCreate);
+  document.getElementById("form-signup-new")?.addEventListener("submit", submitSignupCreate);
+  document.getElementById("signups-list")?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-signup-manage]");
+    if (row) openSignupManage(Number(row.dataset.signupManage));
+  });
+  const manage = document.getElementById("signup-manage-body");
+  manage?.addEventListener("click", (e) => {
+    const s = currentSignup();
+    if (!s) return;
+    if (e.target.closest("[data-signup-share]")) return shareSignup(s);
+    const remove = e.target.closest("[data-signup-remove]");
+    if (remove) {
+      return signupAction(() => api(`/api/signups/${s.id}/entries/${remove.dataset.signupRemove}`, { method: "DELETE" }));
+    }
+    if (e.target.closest("[data-signup-toggle]")) {
+      const status = s.status === "open" ? "closed" : "open";
+      return signupAction(
+        () => api(`/api/signups/${s.id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
+        status === "open" ? "Đã mở lại đăng ký." : "Đã đóng đăng ký — link vẫn xem được danh sách."
+      );
+    }
+    if (e.target.closest("[data-signup-delete]")) {
+      if (!confirm("Xóa lịch đăng ký này? Link đã gửi sẽ không mở được nữa.")) return;
+      signupState.manageId = null;
+      closeModal("modal-signup-manage");
+      return signupAction(() => api(`/api/signups/${s.id}`, { method: "DELETE" }), "Đã xóa lịch đăng ký.");
+    }
+    if (e.target.closest("[data-signup-session]")) {
+      if (!confirm(`Tạo buổi chơi với ${s.going.length} người đã đăng ký?`)) return;
+      return signupAction(async () => {
+        const res = await api(`/api/signups/${s.id}/session`, { method: "POST" });
+        closeModal("modal-signup-manage");
+        signupState.manageId = null;
+        await loadMembers();
+        await loadSessions();
+        state.current = res.session;
+        renderCurrentSession();
+        switchTab("session");
+        showToast(
+          res.new_members.length
+            ? `Đã tạo buổi. Thêm ${res.new_members.length} khách mới: ${res.new_members.join(", ")}. Giờ nhập tiền sân, cầu nhé!`
+            : "Đã tạo buổi từ danh sách đăng ký. Giờ nhập tiền sân, cầu nhé!"
+        );
+      });
+    }
+  });
+  manage?.addEventListener("submit", (e) => {
+    const form = e.target.closest("[data-signup-add]");
+    if (!form) return;
+    e.preventDefault();
+    const s = currentSignup();
+    const input = form.querySelector("input");
+    const name = input.value.trim();
+    if (!s || !name) return;
+    signupAction(async () => {
+      await api(`/api/signups/${s.id}/entries`, { method: "POST", body: JSON.stringify({ name }) });
+      input.value = "";
+    });
+  });
+
+  const pub = document.getElementById("signup-public-body");
+  pub?.addEventListener("submit", (e) => {
+    if (!e.target.closest("[data-signup-public-add]")) return;
+    e.preventDefault();
+    submitPublicSignup(e.target.querySelector("input"));
+  });
+  pub?.addEventListener("click", (e) => {
+    const cancel = e.target.closest("[data-signup-cancel]");
+    if (cancel) cancelPublicSignup(Number(cancel.dataset.signupCancel));
+  });
+}
+
+// ----- Public page: /?dk=<token> -----
+
+async function openPublicSignup(token) {
+  signupState.publicToken = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  if (!signupState.publicToken) return;
+  openModal("modal-signup-public");
+  document.getElementById("signup-public-body").innerHTML = `<p class="muted small">Đang mở danh sách…</p>`;
+  try {
+    signupState.publicData = await api(`/api/public/signups/${signupState.publicToken}`);
+    trackMonetizationEvent("signup_view", "link");
+  } catch (err) {
+    signupState.publicData = null;
+    document.getElementById("signup-public-body").innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderPublicSignup();
+}
+
+function renderPublicSignup(highlightId = 0) {
+  const s = signupState.publicData;
+  const body = document.getElementById("signup-public-body");
+  if (!s || !body) return;
+  const mine = new Set(signupMine(s.token));
+  const known = new Set([...s.going, ...s.waitlist].map((e) => e.id));
+  const stillMine = [...mine].filter((id) => known.has(id));
+  if (stillMine.length !== mine.size) setSignupMine(s.token, stillMine);
+  const row = (e, i, waiting) => `
+    <li class="${e.id === highlightId ? "is-new" : ""}">
+      <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
+      <span class="signup-person">${escapeHtml(e.name)}${mine.has(e.id) ? ` <small>(bạn)</small>` : ""}</span>
+      ${mine.has(e.id) && s.status === "open" ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-cancel="${e.id}">Hủy</button>` : ""}
+    </li>`;
+  const full = s.slots && s.going.length >= s.slots;
+  body.innerHTML = `
+    <div class="signup-hero">
+      ${iconImg("calendar", "ico-lg")}
+      <div>
+        <strong>${escapeHtml(s.title)}</strong>
+        <span>${escapeHtml(signupWhen(s.starts_at))}</span>
+        ${s.venue ? `<span>${escapeHtml(s.venue)}</span>` : ""}
+        <small>${escapeHtml(s.group_name)}</small>
+      </div>
+    </div>
+    <div class="signup-facts">
+      <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
+      ${s.guest_fee ? `<span class="signup-fee-pill">Khách vãng lai: ${vnd(s.guest_fee)}/người</span>` : ""}
+    </div>
+    ${s.note ? `<p class="signup-note">${escapeHtml(s.note)}</p>` : ""}
+    ${
+      s.status === "open"
+        ? `<form class="signup-add signup-add-public" data-signup-public-add>
+            <input type="text" maxlength="40" placeholder="Tên của bạn" aria-label="Tên của bạn" autocomplete="nickname" />
+            <button type="submit" class="btn btn-primary">${full ? "Vào danh sách chờ" : "Đăng ký"}</button>
+          </form>`
+        : `<p class="warning-banner">Lịch này đã đóng đăng ký.</p>`
+    }
+    <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
+    ${s.going.length ? `<ol class="signup-people">${s.going.map((e, i) => row(e, i, false)).join("")}</ol>` : `<p class="muted small">Chưa có ai — bạn là người đầu tiên!</p>`}
+    ${s.waitlist.length ? `<h4 class="signup-sub">Danh sách chờ (${s.waitlist.length})</h4><ol class="signup-people">${s.waitlist.map((e, i) => row(e, i, true)).join("")}</ol>` : ""}
+    <p class="signup-brand">Chia tiền sân, cầu sau buổi trong 1 phút bằng <strong>SmashPay</strong> — miễn phí.</p>`;
+}
+
+async function submitPublicSignup(input) {
+  const s = signupState.publicData;
+  const name = (input?.value || "").trim();
+  if (!s || !name || signupState.busy) return;
+  signupState.busy = true;
+  try {
+    const res = await api(`/api/public/signups/${s.token}/entries`, {
+      method: "POST",
+      body: JSON.stringify({ name, device_key: signupDeviceKey() }),
+    });
+    signupState.publicData = res;
+    if (!res.duplicate) setSignupMine(s.token, [...signupMine(s.token), res.entry_id]);
+    renderPublicSignup(res.entry_id);
+    showToast(
+      res.duplicate
+        ? `Tên "${name}" đã có trong danh sách rồi.`
+        : res.place
+        ? `Đã giữ chỗ số ${res.place} cho ${name}. Hẹn gặp ở sân! 🏸`
+        : `Đã hết chỗ — ${name} đứng thứ ${res.waitlist_place} trong danh sách chờ.`
+    );
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    signupState.busy = false;
+  }
+}
+
+async function cancelPublicSignup(entryId) {
+  const s = signupState.publicData;
+  if (!s || !confirm("Hủy đăng ký của bạn?")) return;
+  try {
+    signupState.publicData = await api(`/api/public/signups/${s.token}/entries/${entryId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ device_key: signupDeviceKey() }),
+    });
+    setSignupMine(s.token, signupMine(s.token).filter((id) => id !== entryId));
+    renderPublicSignup();
+    showToast("Đã hủy đăng ký.");
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 // ---------- Still owed across sessions (Công nợ chưa trả) ----------
@@ -6974,6 +7397,7 @@ async function shareImageNative() {
 
 function bindGrowthEvents() {
   bindDebtEvents();
+  bindSignupEvents();
   bindAffiliateCarousel();
   document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-open-advisor]");

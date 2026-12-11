@@ -15,7 +15,8 @@ from referrals import collect_referral_stats
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
 # Events the browser may report. "ads_request", "pro_request", "pro_export", "pro_trial",
-# "pro_referral_reward", "match_save" and "pairing_plan" are recorded by the server itself.
+# "pro_referral_reward", "match_save", "pairing_plan" and "signup_create" are recorded by the
+# server itself.
 ALLOWED_EVENT_TYPES = frozenset(
     {
         "tip_open",
@@ -38,6 +39,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "advisor_open",
         "advisor_click",
         "pairing_open",
+        "signup_share",
+        "signup_view",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]

@@ -268,3 +268,30 @@ class PairingIn(BaseModel):
     played: Dict[int, int] = Field(default_factory=dict, max_length=60)
     partners: List[List[int]] = Field(default_factory=list, max_length=400)
     seed: Optional[int] = Field(default=None, ge=0, le=2_147_483_647)
+
+
+class SignupIn(BaseModel):
+    """An upcoming session people can sign up for through a public link."""
+
+    title: str = Field(..., min_length=1, max_length=120)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    time: str = Field(default="", pattern=r"^(\d{2}:\d{2})?$")
+    venue: str = Field(default="", max_length=120)
+    slots: int = Field(default=0, ge=0, le=200)
+    guest_fee: int = Field(default=0, ge=0, le=10_000_000)
+    note: str = Field(default="", max_length=300)
+
+
+class SignupUpdate(BaseModel):
+    status: Optional[Literal["open", "closed"]] = None
+    slots: Optional[int] = Field(default=None, ge=0, le=200)
+
+
+class SignupEntryIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=40)
+    # Random id the browser keeps, so the same phone can cancel its own entry.
+    device_key: str = Field(default="", max_length=64)
+
+
+class SignupCancelIn(BaseModel):
+    device_key: str = Field(..., min_length=8, max_length=64)

@@ -1,0 +1,304 @@
+"""Sign-up sheets for the next session ("Đăng ký buổi tới").
+
+The group creates a sheet and shares /?dk=<token> in its Zalo chat. Anyone with the link
+sees the time, place and who is coming, and adds a name; past the slot count names go to
+the waiting list. When the evening comes, the group turns the confirmed names into a
+session (matching existing members by name, adding the rest as drop-in players).
+"""
+
+import re
+import secrets
+import string
+import unicodedata
+from datetime import timedelta
+from typing import Any, Dict, List
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from api.deps import _client_ip, _signup_entry_limiter, require_access
+from api.routes_sessions import create_session
+from api.schemas import SessionCreate, SignupCancelIn, SignupEntryIn, SignupIn, SignupUpdate
+from database import db_cursor
+from monetization import record_monetization_event, today_vn
+
+router = APIRouter()
+
+MAX_ENTRIES = 200
+TOKEN_ALPHABET = string.ascii_uppercase + string.digits
+TOKEN_RE = re.compile(r"^[A-Z0-9]{6,16}$")
+# Sheets stay in the group's list until two days after the evening.
+KEEP_DAYS = 2
+
+
+def name_key(name: str) -> str:
+    """Compare names the way people type them: no accents, case or extra spaces."""
+    text = unicodedata.normalize("NFD", str(name or "")).replace("đ", "d").replace("Đ", "D")
+    text = "".join(ch for ch in text if unicodedata.category(ch) != "Mn")
+    return " ".join(text.lower().split())
+
+
+def _clean_name(name: str) -> str:
+    cleaned = " ".join(str(name or "").split())[:40]
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Hãy nhập tên.")
+    return cleaned
+
+
+def _new_token(cur) -> str:
+    for _ in range(20):
+        token = "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(10))
+        cur.execute("SELECT 1 FROM signups WHERE token = ?", (token,))
+        if not cur.fetchone():
+            return token
+    raise HTTPException(status_code=500, detail="Không tạo được link đăng ký. Thử lại.")
+
+
+def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    cur.execute(
+        "SELECT id, name, created_at FROM signup_entries WHERE signup_id = ? ORDER BY created_at ASC, id ASC",
+        (signup["id"],),
+    )
+    rows = [{"id": int(r["id"]), "name": r["name"], "created_at": r["created_at"]} for r in cur.fetchall()]
+    slots = int(signup["slots"] or 0)
+    if slots <= 0:
+        return {"going": rows, "waitlist": []}
+    return {"going": rows[:slots], "waitlist": rows[slots:]}
+
+
+def _public_view(cur, signup) -> Dict[str, Any]:
+    signup = dict(signup)
+    lists = _entries(cur, signup)
+    cur.execute("SELECT name FROM groups WHERE id = ?", (signup["group_id"],))
+    group = cur.fetchone()
+    return {
+        "token": signup["token"],
+        "title": signup["title"],
+        "starts_at": signup["starts_at"],
+        "venue": signup["venue"],
+        "slots": int(signup["slots"] or 0),
+        "guest_fee": int(signup["guest_fee"] or 0),
+        "note": signup["note"],
+        "status": signup["status"],
+        "group_name": group["name"] if group else "",
+        "going": [{"id": e["id"], "name": e["name"]} for e in lists["going"]],
+        "waitlist": [{"id": e["id"], "name": e["name"]} for e in lists["waitlist"]],
+    }
+
+
+def _group_view(cur, signup) -> Dict[str, Any]:
+    view = _public_view(cur, signup)
+    view["id"] = int(signup["id"])
+    view["session_id"] = signup["session_id"]
+    view["created_at"] = signup["created_at"]
+    return view
+
+
+def _signup_for_group(cur, signup_id: int, group_id: int):
+    cur.execute("SELECT * FROM signups WHERE id = ? AND group_id = ?", (signup_id, group_id))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lịch đăng ký.")
+    return row
+
+
+def _add_entry(cur, signup, name: str, device_key: str) -> Dict[str, Any]:
+    cleaned = _clean_name(name)
+    key = name_key(cleaned)
+    cur.execute("SELECT id FROM signup_entries WHERE signup_id = ? AND name_key = ?", (signup["id"], key))
+    existing = cur.fetchone()
+    if existing:
+        return {"entry_id": int(existing["id"]), "duplicate": True}
+    cur.execute("SELECT COUNT(*) AS n FROM signup_entries WHERE signup_id = ?", (signup["id"],))
+    if int(cur.fetchone()["n"]) >= MAX_ENTRIES:
+        raise HTTPException(status_code=409, detail="Danh sách đã quá dài, nhờ trưởng nhóm kiểm tra lại.")
+    cur.execute(
+        "INSERT INTO signup_entries (signup_id, name, name_key, device_key) VALUES (?, ?, ?, ?)",
+        (signup["id"], cleaned, key, str(device_key or "")[:64]),
+    )
+    return {"entry_id": int(cur.lastrowid), "duplicate": False}
+
+
+# ---------- Group side ----------
+
+
+@router.get("/api/signups")
+def list_signups(access: Dict[str, Any] = Depends(require_access)):
+    since = (today_vn() - timedelta(days=KEEP_DAYS)).isoformat()
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM signups
+            WHERE group_id = ? AND (substr(starts_at, 1, 10) >= ? OR (status = 'open' AND session_id IS NULL))
+            ORDER BY starts_at ASC, id ASC
+            LIMIT 10
+            """,
+            (access["group_id"], since),
+        )
+        return [_group_view(cur, row) for row in cur.fetchall()]
+
+
+@router.post("/api/signups", status_code=201)
+def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_access)):
+    starts_at = f"{payload.date} {payload.time}".strip()
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM signups WHERE group_id = ? AND status = 'open' AND session_id IS NULL",
+            (access["group_id"],),
+        )
+        if int(cur.fetchone()["n"]) >= 10:
+            raise HTTPException(status_code=409, detail="Nhóm đang mở 10 lịch đăng ký. Đóng bớt lịch cũ trước nhé.")
+        cur.execute(
+            """
+            INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                access["group_id"],
+                _new_token(cur),
+                payload.title.strip(),
+                starts_at,
+                payload.venue.strip(),
+                payload.slots,
+                payload.guest_fee,
+                payload.note.strip(),
+            ),
+        )
+        signup_id = int(cur.lastrowid)
+        record_monetization_event(cur, "signup_create", "", group_id=access["group_id"])
+        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
+
+
+@router.patch("/api/signups/{signup_id}")
+def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        row = _signup_for_group(cur, signup_id, access["group_id"])
+        status = payload.status or row["status"]
+        slots = payload.slots if payload.slots is not None else row["slots"]
+        cur.execute("UPDATE signups SET status = ?, slots = ? WHERE id = ?", (status, slots, signup_id))
+        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
+
+
+@router.delete("/api/signups/{signup_id}")
+def delete_signup(signup_id: int, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        _signup_for_group(cur, signup_id, access["group_id"])
+        cur.execute("DELETE FROM signup_entries WHERE signup_id = ?", (signup_id,))
+        cur.execute("DELETE FROM signups WHERE id = ?", (signup_id,))
+    return {"ok": True}
+
+
+@router.post("/api/signups/{signup_id}/entries", status_code=201)
+def add_signup_entry_by_group(signup_id: int, payload: SignupEntryIn, access: Dict[str, Any] = Depends(require_access)):
+    """The organiser adds someone who answered in the chat instead of using the link."""
+    with db_cursor() as cur:
+        row = _signup_for_group(cur, signup_id, access["group_id"])
+        _add_entry(cur, row, payload.name, "")
+        return _group_view(cur, row)
+
+
+@router.delete("/api/signups/{signup_id}/entries/{entry_id}")
+def remove_signup_entry(signup_id: int, entry_id: int, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        row = _signup_for_group(cur, signup_id, access["group_id"])
+        cur.execute("DELETE FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
+        return _group_view(cur, row)
+
+
+@router.post("/api/signups/{signup_id}/session")
+def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_access)):
+    """Turn the confirmed names (not the waiting list) into a session of this group."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        row = _signup_for_group(cur, signup_id, group_id)
+        signup = dict(row)
+        going = _entries(cur, signup)["going"]
+        if not going:
+            raise HTTPException(status_code=400, detail="Chưa có ai đăng ký.")
+        cur.execute("SELECT id, name, is_active FROM members WHERE group_id = ?", (group_id,))
+        members = [dict(r) for r in cur.fetchall()]
+        by_key: Dict[str, Dict[str, Any]] = {}
+        # Active members win over hidden ones with the same name.
+        for member in sorted(members, key=lambda m: (int(m["is_active"]), -int(m["id"]))):
+            by_key[name_key(member["name"])] = member
+        participant_ids: List[int] = []
+        added: List[str] = []
+        for entry in going:
+            member = by_key.get(name_key(entry["name"]))
+            if member is None:
+                cur.execute(
+                    "INSERT INTO members (name, is_regular, group_id) VALUES (?, 0, ?)",
+                    (entry["name"], group_id),
+                )
+                member = {"id": int(cur.lastrowid), "name": entry["name"], "is_active": 1}
+                by_key[name_key(entry["name"])] = member
+                added.append(entry["name"])
+            elif not int(member["is_active"]):
+                cur.execute("UPDATE members SET is_active = 1 WHERE id = ?", (member["id"],))
+            if member["id"] not in participant_ids:
+                participant_ids.append(int(member["id"]))
+    full = create_session(
+        SessionCreate(
+            title=signup["title"],
+            played_at=signup["starts_at"][:10],
+            guest_fee=int(signup["guest_fee"] or 0),
+            notes=signup["venue"],
+            participant_ids=participant_ids,
+        ),
+        access,
+    )
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE signups SET session_id = ?, status = 'closed' WHERE id = ?",
+            (full["session"]["id"], signup_id),
+        )
+    return {"session": full, "new_members": added}
+
+
+# ---------- Public link ----------
+
+
+def _public_signup(cur, token: str):
+    code = str(token or "").strip().upper()
+    if not TOKEN_RE.match(code):
+        raise HTTPException(status_code=404, detail="Link đăng ký không đúng hoặc đã bị xóa.")
+    cur.execute("SELECT * FROM signups WHERE token = ?", (code,))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Link đăng ký không đúng hoặc đã bị xóa.")
+    return row
+
+
+@router.get("/api/public/signups/{token}")
+def public_signup(token: str):
+    with db_cursor() as cur:
+        return _public_view(cur, _public_signup(cur, token))
+
+
+@router.post("/api/public/signups/{token}/entries", status_code=201)
+def public_add_entry(token: str, payload: SignupEntryIn, request: Request):
+    with db_cursor() as cur:
+        row = _public_signup(cur, token)
+        if row["status"] != "open":
+            raise HTTPException(status_code=409, detail="Lịch này đã đóng đăng ký.")
+        if not _signup_entry_limiter.hit(_client_ip(request)):
+            raise HTTPException(status_code=429, detail="Máy này đã đăng ký nhiều tên trong 1 giờ. Thử lại sau.")
+        result = _add_entry(cur, row, payload.name, payload.device_key)
+        view = _public_view(cur, row)
+    place = next((i + 1 for i, e in enumerate(view["going"]) if e["id"] == result["entry_id"]), 0)
+    wait = next((i + 1 for i, e in enumerate(view["waitlist"]) if e["id"] == result["entry_id"]), 0)
+    return {**view, "entry_id": result["entry_id"], "duplicate": result["duplicate"], "place": place, "waitlist_place": wait}
+
+
+@router.post("/api/public/signups/{token}/entries/{entry_id}/cancel")
+def public_cancel_entry(token: str, entry_id: int, payload: SignupCancelIn):
+    with db_cursor() as cur:
+        row = _public_signup(cur, token)
+        cur.execute(
+            "SELECT device_key FROM signup_entries WHERE id = ? AND signup_id = ?",
+            (entry_id, row["id"]),
+        )
+        entry = cur.fetchone()
+        if not entry or not entry["device_key"] or entry["device_key"] != payload.device_key:
+            raise HTTPException(status_code=403, detail="Chỉ máy đã đăng ký tên này mới hủy được. Nhờ trưởng nhóm xóa giúp nhé.")
+        cur.execute("DELETE FROM signup_entries WHERE id = ?", (entry_id,))
+        return _public_view(cur, row)

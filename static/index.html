@@ -114,6 +114,18 @@
     <button id="pending-banner" class="pending-banner hidden" type="button"></button>
     <!-- TAB 1: ACTIVE SESSION -->
     <section id="tab-session" class="tab-panel active">
+      <div id="signups-card" class="card signups-card hidden">
+        <div class="signups-head">
+          <img class="ico-lg" src="/static/img/icons/calendar.svg" alt="" aria-hidden="true" />
+          <div class="signups-head-text">
+            <h3>Đăng ký buổi tới</h3>
+            <p class="muted small">Gửi link vào nhóm Zalo — ai đánh tự ghi tên giữ chỗ.</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-signup-new">+ Tạo lịch</button>
+        </div>
+        <div id="signups-list" class="signups-list"></div>
+      </div>
+
       <div id="session-empty" class="card empty-state hidden">
         <div class="empty-icon-circle">
           <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -1360,6 +1372,74 @@
   </div>
 
   <!-- MODAL: SAVE A FINISHED MATCH TO THE GROUP RANKING -->
+  <div id="modal-signup-new" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tạo lịch đăng ký buổi tới">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/calendar.svg" alt="" aria-hidden="true" /> Tạo lịch đăng ký</h3>
+        <button class="icon-close" data-close-modal="modal-signup-new" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-signup-new" class="modal-body">
+        <div class="form-group">
+            <label for="input-signup-title">Tên buổi</label>
+            <input type="text" id="input-signup-title" maxlength="120" placeholder="VD: Cầu tối thứ 6" />
+          </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="input-signup-date">Ngày</label>
+            <input type="date" id="input-signup-date" required />
+          </div>
+          <div class="form-group">
+            <label for="input-signup-time">Giờ</label>
+            <input type="time" id="input-signup-time" />
+          </div>
+        </div>
+        <div class="form-group">
+            <label for="input-signup-venue">Sân / địa chỉ</label>
+            <input type="text" id="input-signup-venue" maxlength="120" placeholder="VD: Sân Phú Thọ, sân số 3-4" />
+          </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="input-signup-slots">Số chỗ (0 = không giới hạn)</label>
+            <input type="number" id="input-signup-slots" min="0" max="200" inputmode="numeric" />
+          </div>
+          <div class="form-group">
+            <label for="input-signup-fee">Giá khách vãng lai (đ)</label>
+            <input type="number" id="input-signup-fee" min="0" step="1000" inputmode="numeric" placeholder="Để trống nếu chia đều" />
+          </div>
+        </div>
+        <div class="form-group">
+            <label for="input-signup-note">Ghi chú (tùy chọn)</label>
+            <input type="text" id="input-signup-note" maxlength="300" placeholder="VD: Mang giày sân, có cầu Thành Công" />
+          </div>
+        <p class="muted small">Hết chỗ thì người đến sau tự vào danh sách chờ; ai hủy thì người chờ đầu tiên được lên.</p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-signup-new">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="btn-signup-create">Tạo &amp; gửi link</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-signup-manage" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Danh sách đăng ký">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/calendar.svg" alt="" aria-hidden="true" /> Danh sách đăng ký</h3>
+        <button class="icon-close" data-close-modal="modal-signup-manage" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="signup-manage-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-signup-public" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Đăng ký buổi cầu lông">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/calendar.svg" alt="" aria-hidden="true" /> Đăng ký buổi cầu lông</h3>
+        <button class="icon-close" data-close-modal="modal-signup-public" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="signup-public-body"></div>
+    </div>
+  </div>
+
   <div id="modal-pairing" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Chia cặp cân sức">
     <div class="modal-card modal-lg pairing-card">
       <div class="modal-head">
