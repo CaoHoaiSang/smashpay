@@ -6705,6 +6705,42 @@ body.is-pro-group .tip-nudge {
   text-underline-offset: 3px;
 }
 
+/* Scoreboard playing a Giải mini match */
+.sb-tour-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #fef3c7 0%, #fdf2f8 100%);
+  border: 1px solid #fcd34d;
+  color: #78350f;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.sb-tour-banner .ico {
+  width: 22px;
+  height: 22px;
+}
+
+.sb-tour-text {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.scoreboard-fullscreen .sb-tour-banner {
+  display: none;
+}
+
+@media (max-width: 520px) {
+  .sb-tour-text {
+    flex-basis: calc(100% - 32px);
+  }
+}
+
 /* Mini tournament (giải mini) */
 .tournament-intro {
   margin: 0 0 12px;

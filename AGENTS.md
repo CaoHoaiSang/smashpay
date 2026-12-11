@@ -153,6 +153,7 @@
 20. **Giải mini trong nhóm (2026-12-12, miễn phí)** — nút "Giải mini" ở thẻ Xếp hạng (tab Bảng điểm) → `#modal-tournament`.
    - Tạo: tên, đánh đôi/đơn, 11/15/21 điểm, chọn người (mặc định người có mặt ở Chia cặp hôm nay, không thì thành viên cố định), "Có trận chung kết", "Tính vào Elo". Xem trước "6 người → 3 đội, 3 trận…" và báo lỗi số người lẻ / < 3 đội / > 10 đội.
    - Đang diễn ra: thanh tiến độ, bảng xếp hạng (Tr/T/B/HS), lịch theo lượt, ô nhập tỷ số từng trận (Enter để lưu, "Sửa", "Xóa tỷ số"); xong vòng tròn thì trận **Chung kết** (nhất – nhì) tự hiện, chưa đánh thì tự đổi theo bảng. Có nhà vô địch → khung cúp. "Copy kết quả gửi Zalo", "Kết thúc giải" (khóa tỷ số), "Xóa giải" (trận đã tính Elo vẫn giữ).
+   - **Đánh trên Bảng điểm:** mỗi trận chưa có tỷ số có nút này → Bảng điểm đặt tên 2 đội, số điểm của giải, 1 ván (`scoreState.tournamentLink`, nhớ cài đặt cũ trong `prev`), dải `#sb-tour-banner` ("Xem giải" / "Bỏ liên kết"). Thắng ván → nút "💾 Lưu vào giải mini" (`PUT` tỷ số vào giải; **không** đi qua popup lưu Elo thường để khỏi tính 2 lần). "Làm mới trận đấu" sau khi lưu trả lại tên đội + cài đặt cũ; đổi nhóm thì tự bỏ liên kết.
    - Sự kiện `tournament_open`, `tournament_share` (trình duyệt), `tournament_create` (server).
 
 21. **Trang đăng ký công khai mời người lạ** dùng app: khung cuối trang có "Tạo nhóm của bạn" (mở màn hình vào nhóm) và "Tư vấn chọn vợt" (sự kiện `signup_view` với `cta_group` / `cta_advisor`).
@@ -197,7 +198,7 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
 
 ### Việc tiếp theo đề xuất (từ nghiên cứu nhu cầu đêm 2026-12-12)
 - ✅ **Quỹ nhóm** — đã xong (mục 2.19). Có thể thêm: nhắc tự động khi số dư dưới mức, báo cáo quỹ trong CSV tháng.
-- ✅ **Giải đấu mini** — đã xong (mục 2.20). Có thể thêm: thể thức loại trực tiếp, ảnh kết quả gửi Zalo, "Đánh trận này trên Bảng điểm" tự điền tỷ số vào giải.
+- ✅ **Giải đấu mini** — đã xong (mục 2.20, kể cả đánh trên Bảng điểm). Có thể thêm: thể thức loại trực tiếp, ảnh kết quả gửi Zalo.
 - **Đăng ký buổi định kỳ** (lịch lặp hằng tuần, tự mở link mới) và nhắc người trong danh sách chờ khi có chỗ.
 - **Kiếm tiền:** chủ web điền `advisor.link_template` (ACCESSTRADE/Shopee deep link) để mọi link trong Tư vấn có hoa hồng; đăng ký CPA mở tài khoản ngân hàng qua mạng tiếp thị (VD Ecomobi); bán quảng cáo theo khu vực sân; đa môn (pickleball).
 

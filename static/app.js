@@ -1612,7 +1612,11 @@ function tournamentMatchHtml(t, m) {
         <span class="tour-team tour-team-b">${escapeHtml(m.b_name)}</span>
         <span class="tour-actions">
           <button type="button" class="btn btn-primary btn-xs" data-tour-save="${m.no}">Lưu</button>
-          ${scored ? `<button type="button" class="btn btn-ghost btn-xs" data-tour-clear="${m.no}">Xóa tỷ số</button>` : ""}
+          ${
+            scored
+              ? `<button type="button" class="btn btn-ghost btn-xs" data-tour-clear="${m.no}">Xóa tỷ số</button>`
+              : `<button type="button" class="btn btn-secondary btn-xs" data-tour-play="${m.no}" title="Mở Bảng điểm cho trận này, đánh xong tỷ số tự vào giải">Đánh trên Bảng điểm</button>`
+          }
         </span>
       </li>`;
   }
@@ -1735,8 +1739,140 @@ async function tournamentCall(fn, okText) {
   }
 }
 
+function activeTournamentLink() {
+  const link = scoreState.tournamentLink;
+  return link && state.group && link.groupId === state.group.id ? link : null;
+}
+
+function playTournamentMatch(no) {
+  const t = currentTournament();
+  const m = t?.matches.find((x) => x.no === no);
+  if (!t || !m || t.status !== "open") return;
+  const hasScore = scoreState.history.length > 0 || scoreState.setScores.length > 0;
+  if (hasScore && !currentMatchSaved() && !confirm("Bảng điểm đang có tỷ số. Bắt đầu trận giải này?")) return;
+  const old = scoreState.tournamentLink;
+  const prev = old?.prev || {
+    maxPoints: scoreState.maxPoints,
+    targetSets: scoreState.targetSets,
+    a: scoreState.teamA.name,
+    b: scoreState.teamB.name,
+  };
+  scoreState.tournamentLink = null; // resetMatch must not hand the board back mid-switch
+  if (hasScore) resetMatch();
+  scoreState.tournamentLink = {
+    tid: t.id,
+    no: m.no,
+    groupId: state.group.id,
+    label: `${t.title} · ${m.stage === "final" ? "Chung kết" : `Lượt ${m.round}`}`,
+    saved: false,
+    prev,
+  };
+  scoreState.maxPoints = t.points;
+  scoreState.targetSets = 1;
+  scoreState.teamA.name = m.a_name.slice(0, 30);
+  scoreState.teamB.name = m.b_name.slice(0, 30);
+  renderScoreboard();
+  renderMatchSaveButtons();
+  closeModal("modal-tournament");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  showToast(`Trận giải ${t.points} điểm, 1 ván. Đánh xong bấm "Lưu vào giải mini".`);
+}
+
+function unlinkTournamentMatch(render = true) {
+  const link = scoreState.tournamentLink;
+  if (!link) return;
+  scoreState.tournamentLink = null;
+  scoreState.maxPoints = link.prev.maxPoints;
+  scoreState.targetSets = link.prev.targetSets;
+  scoreState.teamA.name = link.prev.a;
+  scoreState.teamB.name = link.prev.b;
+  scoreState.savedSignature = "";
+  if (render) {
+    renderScoreboard();
+    renderMatchSaveButtons();
+  }
+}
+
+function renderTournamentBanner() {
+  const banner = document.getElementById("sb-tour-banner");
+  if (!banner) return;
+  const link = activeTournamentLink();
+  banner.classList.toggle("hidden", !link);
+  if (!link) return;
+  const text = document.getElementById("sb-tour-text");
+  if (text) {
+    text.textContent = link.saved
+      ? `${link.label} · đã lưu vào giải`
+      : `${link.label} · ${scoreState.maxPoints} điểm, 1 ván`;
+  }
+  const unlink = document.getElementById("btn-sb-tour-unlink");
+  if (unlink) unlink.classList.toggle("hidden", link.saved);
+}
+
+function renderTournamentSaveButtons() {
+  const saved = currentMatchSaved();
+  const over = scoreState.setScores.length > 0;
+  const winBtn = document.getElementById("btn-sb-win-save");
+  const setBtn = document.getElementById("btn-sb-set-save");
+  const resetBtn = document.getElementById("btn-sb-win-reset");
+  if (winBtn) {
+    winBtn.classList.toggle("hidden", !over);
+    winBtn.textContent = saved ? "🏆 Xem bảng giải" : "💾 Lưu vào giải mini";
+    winBtn.classList.toggle("btn-primary", !saved);
+    winBtn.classList.toggle("btn-gradient", !saved);
+    winBtn.classList.toggle("btn-secondary", saved);
+  }
+  if (setBtn) setBtn.classList.add("hidden");
+  if (resetBtn) {
+    resetBtn.classList.toggle("btn-primary", saved);
+    resetBtn.classList.toggle("btn-gradient", saved);
+    resetBtn.classList.toggle("btn-secondary", !saved);
+  }
+}
+
+async function saveTournamentFromScoreboard() {
+  const link = activeTournamentLink();
+  if (!link || tournamentState.busy) return;
+  if (scoreState.setScores.length !== 1) {
+    showToast("Trận giải chỉ tính 1 ván — hãy nhập tỷ số trong Giải mini.");
+    return;
+  }
+  const [a, b] = scoreState.setScores[0];
+  tournamentState.busy = true;
+  try {
+    const res = await api(`/api/tournaments/${link.tid}/matches/${link.no}`, {
+      method: "PUT",
+      body: JSON.stringify({ score_a: a, score_b: b }),
+    });
+    link.saved = true;
+    scoreState.savedSignature = JSON.stringify(scoreState.setScores);
+    if (tournamentState.data && tournamentState.groupId === state.group?.id) tournamentState.data.active = res.status === "open" ? res : null;
+    renderTournamentBanner();
+    renderTournamentSaveButtons();
+    if (res.save_elo) loadRanking();
+    const left = res.progress.total - res.progress.done;
+    showToast(
+      res.champion
+        ? `🏆 ${res.champion.name} vô địch ${res.title}!`
+        : `Đã lưu vào giải: ${scoreState.teamA.name} ${a}–${b} ${scoreState.teamB.name}${left ? ` · còn ${left} trận` : ""}`
+    );
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    tournamentState.busy = false;
+  }
+}
+
 function bindTournamentEvents() {
   document.getElementById("btn-open-tournament")?.addEventListener("click", openTournamentModal);
+  document.getElementById("btn-sb-tour-open")?.addEventListener("click", () => {
+    if (scoreState.isFullscreen) toggleScoreboardFullscreen();
+    openTournamentModal();
+  });
+  document.getElementById("btn-sb-tour-unlink")?.addEventListener("click", () => {
+    unlinkTournamentMatch(true);
+    showToast("Đã bỏ liên kết. Bảng điểm quay về trận thường.");
+  });
   const body = document.getElementById("tournament-body");
   if (!body) return;
   body.addEventListener("input", (e) => {
@@ -1798,6 +1934,10 @@ function bindTournamentEvents() {
       return;
     }
     if (!t) return;
+    if ((el = pick("data-tour-play"))) {
+      playTournamentMatch(Number(el.dataset.tourPlay));
+      return;
+    }
     if ((el = pick("data-tour-edit"))) {
       tournamentState.editing.add(Number(el.dataset.tourEdit));
       renderTournament();
@@ -4796,6 +4936,7 @@ const scoreState = {
   isMatchOver: false,
   setScores: [], // finished games of this match: [[scoreA, scoreB], ...] (saved to the group ranking)
   savedSignature: "", // setScores JSON last saved to the group, so one result is not saved twice
+  tournamentLink: null, // { tid, no, groupId, label, saved, prev:{maxPoints,targetSets,a,b} } while a Giải mini match is played here
 };
 
 function scoreSnapshot() {
@@ -4938,6 +5079,7 @@ function renderScoreboard() {
   if (setsBEl) setsBEl.innerHTML = `Ván thắng: <strong>${scoreState.teamB.sets}</strong>`;
   if (setsRatioEl) setsRatioEl.textContent = `${scoreState.teamA.sets} - ${scoreState.teamB.sets}`;
   if (setBadgeEl) setBadgeEl.textContent = `Ván ${scoreState.currentSet}`;
+  renderTournamentBanner();
 
   // Serving side styling
   const isAServing = scoreState.serving === "A";
@@ -5151,6 +5293,7 @@ function resetMatch() {
   scoreState.trackedStart = false;
   scoreState.setScores = [];
   scoreState.savedSignature = "";
+  if (scoreState.tournamentLink?.saved) unlinkTournamentMatch(false);
   syncBoardOrder();
   renderScoreboard();
   hideMatchWin();
@@ -5657,7 +5800,12 @@ function showMatchWin(winnerName, setsA, setsB) {
   const title = document.getElementById("sb-win-title");
   const detail = document.getElementById("sb-win-detail");
   if (title) title.textContent = `🏆 Chúc mừng ${winnerName}`;
-  if (detail) detail.textContent = `${winnerName} thắng chung cuộc! Tỷ số ván ${setsA} - ${setsB}.`;
+  const single = scoreState.targetSets === 1 && scoreState.setScores.length === 1 ? scoreState.setScores[0] : null;
+  if (detail) {
+    detail.textContent = single
+      ? `${winnerName} thắng ${Math.max(...single)} - ${Math.min(...single)}.`
+      : `${winnerName} thắng chung cuộc! Tỷ số ván ${setsA} - ${setsB}.`;
+  }
   if (overlay) overlay.classList.remove("hidden");
   renderMatchSaveButtons();
   playMatchWinCelebration(winnerName, setsA, setsB);
@@ -5696,6 +5844,7 @@ function currentMatchSaved() {
 }
 
 function renderMatchSaveButtons() {
+  if (activeTournamentLink()) return renderTournamentSaveButtons();
   const hasGroup = Boolean(state.group);
   const canSave = hasGroup && currentMatchSummary().winner !== "";
   const saved = currentMatchSaved();
@@ -6024,6 +6173,12 @@ function renderRanking() {
 
 function bindRankingEvents() {
   document.getElementById("btn-sb-win-save")?.addEventListener("click", () => {
+    if (activeTournamentLink()) {
+      if (!currentMatchSaved()) return saveTournamentFromScoreboard();
+      if (scoreState.isFullscreen) toggleScoreboardFullscreen();
+      openTournamentModal();
+      return;
+    }
     if (currentMatchSaved()) goToRanking();
     else openSaveMatchModal("match");
   });
@@ -6338,6 +6493,7 @@ function bindPairingEvents() {
 // Group entered, switched or left: drop the other group's table and refresh what is on screen.
 function onRankingGroupChange() {
   rankingState.historyOpen = false;
+  if (scoreState.tournamentLink && scoreState.tournamentLink.groupId !== state.group?.id) unlinkTournamentMatch(false);
   renderMatchSaveButtons();
   if (state.group && currentActiveTab === "scoreboard") loadRanking();
   else {
