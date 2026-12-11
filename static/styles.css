@@ -248,6 +248,11 @@ body {
   transition: all 0.25s ease;
 }
 
+/* The logo badge only shows for groups with an active PRO plan (body.is-pro-group, set by applyProGroupUi). */
+body:not(.is-pro-group) .brand-badge-pro {
+  display: none;
+}
+
 .brand-badge-pro:hover {
   background: linear-gradient(135deg, rgba(16, 185, 129, 0.22) 0%, rgba(6, 182, 212, 0.2) 100%);
   border-color: rgba(16, 185, 129, 0.48);

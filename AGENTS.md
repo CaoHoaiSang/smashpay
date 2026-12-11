@@ -28,7 +28,7 @@
 | `referrals.py` | Mã giới thiệu nhóm `?ref=` (`ensure_ref_code`, `resolve_referrer`, `collect_referral_stats`) | Mã giới thiệu tách riêng khỏi mã mời/mã chủ. |
 | `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Chỉ đúng khi chạy **1 tiến trình** (1 worker uvicorn). |
 | `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ (có `active_until`), `bank_offer` (link mở tài khoản ngân hàng), Affiliate, `advertise` (gói bán quảng cáo), `social` (TikTok/Facebook/YouTube) và `pro` (gói PRO nhóm: 29.000đ/tháng, 249.000đ/năm) | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
-| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.17`). `admin.js` tự dùng cùng version với `app.js`. |
+| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.18`). `admin.js` tự dùng cùng version với `app.js`. |
 | `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
 | `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, tip/affiliate shelf) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
 | `static/admin.js` | Trang quản trị `/#admin-stats` (thống kê + trình sửa cấu hình kiếm tiền) | **Chỉ tải khi mở `#admin-stats`** (`loadAdminScript()` trong app.js). Dùng biến/hàm toàn cục của app.js; bọc trong IIFE, xuất `window.SmashAdmin.open()`. Kiểm tra bằng `node -c static/admin.js`. |
@@ -157,7 +157,7 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
   - **Chia cặp / Xoay tua sân đánh công bằng** (có thể dùng điểm Elo để chia cặp cân sức). ✅ Lưu lịch sử Bảng điểm + Elo nhóm đã xong (mục 2.8). Còn có thể thêm: nhập kết quả tay không cần Bảng điểm, biểu đồ điểm theo thời gian (ứng viên quyền lợi PRO), hoàn tác cho máy vừa lưu nhầm.
   - **Đa môn thể thao:** Thêm lựa chọn môn khi tạo nhóm (**Pickleball**, **Tennis**, **Bóng đá phủi**) để nhân rộng tệp người dùng.
   - ✅ ĐÃ XONG (2026-12-12, đã deploy): **Cổng mở khóa PRO theo nhóm** (`plan` / `pro_until`, VietQR + duyệt kích hoạt từ `/#admin-stats`) với 2 quyền lợi đầu: ẩn khu vực quảng cáo + báo cáo tháng CSV — xem mục 2.7. Các ý tưởng ở trên (quỹ CLB, Elo, đa môn) có thể gắn sau `require_pro_owner` / `groupIsPro()`.
-  - **Cần chủ web quyết định:** logo đầu trang đang có nhãn trang trí "PRO" (`.brand-badge-pro` trong `static/index.html`) hiện cho mọi người, dễ làm nhóm miễn phí tưởng đã có PRO. Cân nhắc bỏ nhãn này hoặc chỉ hiện khi nhóm là PRO.
+  - ✅ ĐÃ XONG (2026-12-12, chủ web chọn): nhãn "PRO" cạnh logo đầu trang (`#brand-pro-badge`) **chỉ hiện khi nhóm đang có PRO** (`body:not(.is-pro-group) .brand-badge-pro { display: none }`); màn hình vào nhóm không còn nhãn PRO.
 
 ---
 
