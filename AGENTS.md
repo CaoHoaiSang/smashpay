@@ -34,7 +34,7 @@
 
 ---
 
-## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (`commit 05a5927`)
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 03d52f4`, deploy 2026-12-11)
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
@@ -119,6 +119,9 @@ python -m unittest -v test_calculator.py
 
 ### Triển khai lên Botkeep (`https://smashpay.bot-keep.xyz`)
 - Botkeep bot ID: `656d37d2-f83b-4e4b-a1e7-1085d4338df1`
+- Bảng điều khiển: `https://botkeep.cloud/app/bots/656d37d2-f83b-4e4b-a1e7-1085d4338df1/github` (chủ web tự đăng nhập; AI không nhập mật khẩu/OAuth). `git push` **không** tự deploy.
+- Trình tự đã kiểm chứng: tab **GitHub** → bấm **Check repository** (nút Sync mới mở khóa, hiện commit sẽ kéo về) → xác nhận radio **Merge files** → **Sync repository** → gõ `SmashPay` → Confirm (để tick "Start the server after the import"). Mất khoảng 1 phút; bấm Refresh tới khi thấy commit mới + Running.
+- Kiểm tra sau deploy: `fetch('/', {cache:'no-store'})` phải chứa `app.js?v=<bản mới>`; `index.html` được phục vụ với `Cache-Control: no-cache` nên điện thoại nhận bản mới ngay.
 - **QUY TẮC SỐNG CÒN:** Khi bấm **Synchronize** trên tab **GitHub** của Botkeep, **BẮT BUỘC chọn chế độ `"Merge files"`** (tuyệt đối KHÔNG chọn Overwrite/Delete) để không làm mất cơ sở dữ liệu thật `data/badminton.db` và file `.env` đang nằm trên server. Nhập xác nhận `"SmashPay"` nếu có hộp thoại hỏi.
 - Nếu Botkeep trả về HTTP 503 ("service is busy") khi đồng bộ lúc bot đang chạy: sang tab **Overview** bấm **Stop** chờ chuyển Offline, thực hiện sync **Merge files**, rồi bấm **Start** lại.
 - Biến môi trường cấu hình trên Botkeep tab **Environment** được ghi ra file `.env` trong container; ứng dụng đọc bằng `load_dotenv()` trong `monetization.py`.
