@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.7" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.9" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -81,24 +81,30 @@
           <p class="brand-sub">Chia tiền cầu lông · VietQR tức thì</p>
         </div>
       </div>
-      <nav class="nav-tabs nav-tabs-desktop" role="tablist">
-        <button class="nav-tab active" data-tab="session" role="tab" aria-label="Buổi chơi">
-          <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-          <span class="nav-tab-text">Buổi chơi</span>
+      <div class="topbar-actions">
+        <nav class="nav-tabs nav-tabs-desktop" role="tablist">
+          <button class="nav-tab active" data-tab="session" role="tab" aria-label="Buổi chơi">
+            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span class="nav-tab-text">Buổi chơi</span>
+          </button>
+          <button class="nav-tab" data-tab="history" role="tab" aria-label="Lịch sử">
+            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span class="nav-tab-text">Lịch sử</span>
+          </button>
+          <button class="nav-tab" data-tab="members" role="tab" aria-label="Thành viên">
+            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span class="nav-tab-text">Thành viên</span>
+          </button>
+          <button class="nav-tab" data-tab="scoreboard" role="tab" aria-label="Bảng điểm">
+            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H7"/><path d="M14 14.66V17c0 .55.45 1 1 1h2"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+            <span class="nav-tab-text">Bảng điểm</span>
+          </button>
+        </nav>
+        <button type="button" id="btn-tip-coffee" class="btn-tip-coffee hidden" title="Mời tác giả ly cà phê ủng hộ duy trì SmashPay">
+          <span class="btn-tip-emoji" aria-hidden="true">☕</span>
+          <span class="btn-tip-text">Mời cà phê</span>
         </button>
-        <button class="nav-tab" data-tab="history" role="tab" aria-label="Lịch sử">
-          <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          <span class="nav-tab-text">Lịch sử</span>
-        </button>
-        <button class="nav-tab" data-tab="members" role="tab" aria-label="Thành viên">
-          <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          <span class="nav-tab-text">Thành viên</span>
-        </button>
-        <button class="nav-tab" data-tab="scoreboard" role="tab" aria-label="Bảng điểm">
-          <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H7"/><path d="M14 14.66V17c0 .55.45 1 1 1h2"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
-          <span class="nav-tab-text">Bảng điểm</span>
-        </button>
-      </nav>
+      </div>
     </div>
   </header>
 
@@ -662,6 +668,28 @@
         </details>
       </div>
     </section>
+
+    <!-- AFFILIATE GEAR & PARTNER SPONSOR SHELF (hidden unless configured) -->
+    <section id="monetization-shelf" class="card monetization-shelf hidden" aria-label="Gợi ý đồ cầu lông và ưu đãi">
+      <div class="monetization-head">
+        <div class="monetization-title-wrap">
+          <span aria-hidden="true">🏸</span>
+          <div>
+            <h3>Góc cầu lông &amp; Ưu đãi</h3>
+            <p class="muted small">Đồ tiêu hao &amp; ưu đãi chọn lọc dành riêng cho nhóm đánh cầu</p>
+          </div>
+        </div>
+        <span class="monetization-disclosure">Đối tác</span>
+      </div>
+      <div id="monetization-sponsor-wrap" class="hidden"></div>
+      <div id="monetization-affiliates-grid" class="affiliate-grid hidden"></div>
+    </section>
+
+    <!-- SUBTLE COFFEE TIP FOOTER (hidden unless tip is configured) -->
+    <div id="app-support-footer" class="app-support-footer hidden">
+      <span>SmashPay miễn phí cho cộng đồng cầu lông · </span>
+      <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip">☕ Mời tác giả ly cà phê</button>
+    </div>
   </main>
 
   <!-- MODAL: CREATE / EDIT SESSION -->
@@ -930,6 +958,54 @@
     </div>
   </div>
 
+  <!-- MODAL: COFFEE TIP VIETQR -->
+  <div id="modal-tip-coffee" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Mời tác giả ly cà phê">
+    <div class="modal-card modal-qr-card">
+      <div class="modal-head">
+        <h3 id="tip-modal-title">☕ Mời tác giả ly cà phê</h3>
+        <button class="icon-close" data-close-modal="modal-tip-coffee" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body qr-body">
+        <p id="tip-modal-subtitle" class="qr-subtitle"></p>
+        <div id="tip-amount-chips" class="tip-amount-chips"></div>
+        <div class="tip-custom-row">
+          <label for="input-tip-custom-amount" class="muted small">Hoặc nhập số tiền khác (đ):</label>
+          <input type="number" id="input-tip-custom-amount" min="1000" step="5000" placeholder="VD: 20000" />
+        </div>
+        <div id="tip-qr-image-wrap" class="qr-image-wrap"></div>
+        <div id="tip-qr-details" class="qr-details"></div>
+        <div class="qr-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-tip-stk">
+            <span class="btn-copy-icon">
+              <svg class="icon-copy-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            </span>
+            <span>Copy STK</span>
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" data-close-modal="modal-tip-coffee">Đóng</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADMIN USAGE & MONETIZATION STATS (#admin-stats) -->
+  <div id="modal-admin-stats" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Thống kê hệ thống SmashPay">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <h3>📊 Thống kê sử dụng &amp; Kiếm tiền</h3>
+        <button class="icon-close" data-close-modal="modal-admin-stats" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-admin-stats-auth" class="admin-auth-row">
+          <input type="password" id="input-admin-key" placeholder="Nhập SMASHPAY_ADMIN_KEY..." required />
+          <button type="submit" class="btn btn-primary btn-sm">Xem thống kê</button>
+          <button type="button" id="btn-admin-logout" class="btn btn-secondary btn-sm hidden">Thoát</button>
+        </form>
+        <p id="admin-stats-error" class="warning-banner hidden"></p>
+        <div id="admin-stats-content" class="hidden"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: SET COUPLE LINK -->
   <div id="modal-couple-link" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
@@ -1170,6 +1246,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=5.8"></script>
+  <script src="/static/app.js?v=5.9"></script>
 </body>
 </html>

@@ -1,0 +1,53 @@
+{
+  "tip": {
+    "enabled": true,
+    "bank_id": "",
+    "account_no": "",
+    "account_name": "",
+    "title": "Mời tác giả ly cà phê",
+    "subtitle": "SmashPay miễn phí cho mọi nhóm cầu lông. Nếu app giúp bạn tính tiền nhàn hơn, mời mình ly cà phê duy trì server nhé!",
+    "amounts": [15000, 30000, 50000],
+    "note_prefix": "Ung ho SmashPay"
+  },
+  "sponsor": {
+    "enabled": true,
+    "badge": "Tài trợ",
+    "title": "",
+    "description": "",
+    "cta_text": "Xem ưu đãi",
+    "url": "",
+    "promo_code": ""
+  },
+  "affiliates": [
+    {
+      "id": "shuttle",
+      "category_tag": "Tiêu hao mỗi buổi",
+      "title": "Ống cầu lông chuẩn thi đấu",
+      "subtitle": "Hải Yến / Thành Công / Yonex chính hãng",
+      "badge": "Bán chạy",
+      "price_hint": "",
+      "cta_text": "Xem giá tốt",
+      "url": ""
+    },
+    {
+      "id": "grip",
+      "category_tag": "Phụ kiện vợt",
+      "title": "Quấn cán chống trượt thấm mồ hôi",
+      "subtitle": "Combo 5–10 cuộn dùng cả tháng",
+      "badge": "Tiết kiệm",
+      "price_hint": "",
+      "cta_text": "Xem mẫu",
+      "url": ""
+    },
+    {
+      "id": "drink",
+      "category_tag": "Bù nước trên sân",
+      "title": "Bột / Viên sủi điện giải thể thao",
+      "subtitle": "Chống chuột rút khi đánh 2–3 tiếng",
+      "badge": "Gợi ý",
+      "price_hint": "",
+      "cta_text": "Xem ưu đãi",
+      "url": ""
+    }
+  ]
+}

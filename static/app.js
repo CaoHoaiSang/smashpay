@@ -267,6 +267,8 @@ const state = {
   sessions: [],
   current: null, // full session payload
   qrTarget: null,
+  monetization: null,
+  tipAmount: 30000,
   expenseDraft: {
     equalIds: new Set(),
     parkingIds: new Set(),
@@ -1319,6 +1321,7 @@ function switchTab(tabName) {
   });
 
   // Scoreboard, History, and Members have dedicated tabs/views even without a group
+  document.body.classList.toggle("on-scoreboard", tabName === "scoreboard");
   if (!state.group) {
     if (tabName === "scoreboard" || tabName === "history" || tabName === "members") {
       closeGroupGate();
@@ -1406,8 +1409,11 @@ async function initApp() {
   setupCustomSelectEvents();
   bindEvents();
   bindGroupEvents();
+  bindMonetizationEvents();
   initScoreboard();
   renderTabPlaceholders();
+  loadMonetizationConfig();
+  checkAdminStatsHash();
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -2657,6 +2663,24 @@ window.toggleSettlementPaid = async function (settlementId, isPaid) {
   }
 };
 
+const VIETQR_BANK_CODES = {
+  MOMO: "971025",
+  ZALOPAY: "971101",
+  VTLMONEY: "971005",
+};
+
+function buildVietQrUrl({ bankId, accountNo, accountName, amount, addInfo }) {
+  const code = VIETQR_BANK_CODES[String(bankId || "").toUpperCase()] || bankId;
+  const params = new URLSearchParams({
+    amount: String(Math.max(0, Math.round(Number(amount) || 0))),
+    addInfo: String(addInfo || ""),
+    accountName: String(accountName || ""),
+  });
+  return `https://img.vietqr.io/image/${encodeURIComponent(code)}-${encodeURIComponent(
+    accountNo
+  )}-compact2.svg?${params.toString()}`;
+}
+
 window.openQrModal = function (settlementId) {
   if (!state.current) return;
   const s = state.current.settlements.find((x) => x.id === settlementId);
@@ -2670,15 +2694,13 @@ window.openQrModal = function (settlementId) {
 
   const wrap = document.getElementById("qr-image-wrap");
   if (s.to_bank_id && s.to_account_no) {
-    const params = new URLSearchParams({
-      amount: String(s.amount),
-      addInfo,
+    const qrUrl = buildVietQrUrl({
+      bankId: s.to_bank_id,
+      accountNo: s.to_account_no,
       accountName: s.to_account_name || removeVietnameseTones(s.to_name).toUpperCase(),
+      amount: s.amount,
+      addInfo,
     });
-    const qrBankId = s.to_bank_id === "MOMO" ? "971025" : s.to_bank_id;
-    const qrUrl = `https://img.vietqr.io/image/${encodeURIComponent(qrBankId)}-${encodeURIComponent(
-      s.to_account_no
-    )}-compact2.svg?${params.toString()}`;
     wrap.innerHTML = `<img src="${qrUrl}" alt="Mã VietQR chuyển khoản" />`;
   } else {
     wrap.innerHTML = `<p class="muted small" style="padding:18px 8px;">Thành viên <strong>${escapeHtml(
@@ -3323,6 +3345,17 @@ function addScore(side) {
     return;
   }
 
+  if (
+    scoreState.teamA.score === 0 &&
+    scoreState.teamB.score === 0 &&
+    scoreState.teamA.sets === 0 &&
+    scoreState.teamB.sets === 0 &&
+    !scoreState.trackedStart
+  ) {
+    scoreState.trackedStart = true;
+    trackMonetizationEvent("scoreboard_start", "match");
+  }
+
   // Push state to history for undo
   scoreState.history.push({
     teamA: { ...scoreState.teamA },
@@ -3444,6 +3477,7 @@ function resetMatch() {
   scoreState.serving = "A";
   scoreState.isSwapped = false;
   scoreState.isMatchOver = false;
+  scoreState.trackedStart = false;
   syncBoardOrder();
   renderScoreboard();
   hideMatchWin();
@@ -4553,6 +4587,319 @@ function stopVoiceListening() {
   scoreVoiceState.isListening = false;
   stopVoiceEngine();
   markVoiceListening(false);
+}
+
+// ---------- Monetization: Coffee Tip, Affiliate/Sponsor & Admin Stats ----------
+
+const ADMIN_KEY_STORAGE = "smashpay.adminKey";
+
+function trackMonetizationEvent(eventType, targetId = "") {
+  try {
+    fetch("/api/monetization/events", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ event_type: eventType, target_id: String(targetId || "") }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch (_) {}
+}
+
+async function loadMonetizationConfig() {
+  try {
+    const res = await fetch("/api/monetization/config");
+    if (!res.ok) return;
+    state.monetization = await res.json();
+    renderMonetizationUi();
+  } catch (_) {}
+}
+
+function renderMonetizationUi() {
+  const cfg = state.monetization || {};
+  const tipBtn = document.getElementById("btn-tip-coffee");
+  const footerTip = document.getElementById("app-support-footer");
+  const hasTip = Boolean(cfg.tip && cfg.tip.bank_id && cfg.tip.account_no);
+
+  if (tipBtn) tipBtn.classList.toggle("hidden", !hasTip);
+  if (footerTip) footerTip.classList.toggle("hidden", !hasTip);
+
+  const shelf = document.getElementById("monetization-shelf");
+  const sponsorWrap = document.getElementById("monetization-sponsor-wrap");
+  const affGrid = document.getElementById("monetization-affiliates-grid");
+  if (!shelf || !sponsorWrap || !affGrid) return;
+
+  const hasSponsor = Boolean(cfg.sponsor && cfg.sponsor.url && cfg.sponsor.title);
+  const affiliates = Array.isArray(cfg.affiliates) ? cfg.affiliates : [];
+
+  if (hasSponsor) {
+    const sp = cfg.sponsor;
+    sponsorWrap.classList.remove("hidden");
+    sponsorWrap.innerHTML = `
+      <div class="sponsor-banner-card">
+        <div class="sponsor-banner-main">
+          <div class="sponsor-banner-top">
+            <span class="sponsor-badge">${escapeHtml(sp.badge || "Tài trợ")}</span>
+            ${
+              sp.promo_code
+                ? `<button type="button" class="sponsor-promo-code" data-promo-code="${escapeHtml(sp.promo_code)}" title="Bấm để sao chép mã">Mã: ${escapeHtml(sp.promo_code)} 📋</button>`
+                : ""
+            }
+          </div>
+          <h4 class="sponsor-title">${escapeHtml(sp.title)}</h4>
+          ${sp.description ? `<p class="sponsor-desc">${escapeHtml(sp.description)}</p>` : ""}
+        </div>
+        <a class="btn btn-primary btn-sm" href="${escapeHtml(sp.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="sponsor_click" data-monetize-target="sponsor">
+          ${escapeHtml(sp.cta_text || "Xem ưu đãi")} →
+        </a>
+      </div>
+    `;
+  } else {
+    sponsorWrap.classList.add("hidden");
+    sponsorWrap.innerHTML = "";
+  }
+
+  if (affiliates.length > 0) {
+    affGrid.classList.remove("hidden");
+    affGrid.innerHTML = affiliates
+      .map(
+        (item) => `
+          <a class="affiliate-card" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="${escapeHtml(item.id)}">
+            <div>
+              <div class="affiliate-card-top">
+                <span class="affiliate-cat">${escapeHtml(item.category_tag || "Gợi ý")}</span>
+                ${item.badge ? `<span class="affiliate-badge">${escapeHtml(item.badge)}</span>` : ""}
+              </div>
+              <h4 class="affiliate-title">${escapeHtml(item.title)}</h4>
+              ${item.subtitle ? `<p class="affiliate-sub">${escapeHtml(item.subtitle)}</p>` : ""}
+            </div>
+            <div class="affiliate-card-foot">
+              ${item.price_hint ? `<span class="affiliate-price">${escapeHtml(item.price_hint)}</span>` : ""}
+              <span class="affiliate-cta">${escapeHtml(item.cta_text || "Xem ngay")} →</span>
+            </div>
+          </a>
+        `
+      )
+      .join("");
+  } else {
+    affGrid.classList.add("hidden");
+    affGrid.innerHTML = "";
+  }
+
+  shelf.classList.toggle("hidden", !hasSponsor && affiliates.length === 0);
+}
+
+function openTipCoffeeModal() {
+  const tip = state.monetization?.tip;
+  if (!tip) return;
+  const amounts = Array.isArray(tip.amounts) && tip.amounts.length ? tip.amounts : [15000, 30000, 50000];
+  state.tipAmount = amounts.includes(state.tipAmount) ? state.tipAmount : amounts[Math.min(1, amounts.length - 1)];
+
+  document.getElementById("tip-modal-title").textContent = `☕ ${tip.title || "Mời tác giả ly cà phê"}`;
+  document.getElementById("tip-modal-subtitle").textContent = tip.subtitle || "";
+  const customInput = document.getElementById("input-tip-custom-amount");
+  if (customInput) customInput.value = "";
+
+  renderTipModalQr(amounts);
+  openModal("modal-tip-coffee");
+  trackMonetizationEvent("tip_open", String(state.tipAmount));
+}
+
+function renderTipModalQr(amountsOverride = null) {
+  const tip = state.monetization?.tip;
+  if (!tip) return;
+  const amounts = amountsOverride || (Array.isArray(tip.amounts) && tip.amounts.length ? tip.amounts : [15000, 30000, 50000]);
+  const chipsWrap = document.getElementById("tip-amount-chips");
+  if (chipsWrap) {
+    chipsWrap.innerHTML = amounts
+      .map(
+        (amt) =>
+          `<button type="button" class="tip-chip ${Number(state.tipAmount) === amt ? "active" : ""}" data-tip-amount="${amt}">${vnd(amt)}</button>`
+      )
+      .join("");
+  }
+
+  const amount = Math.max(0, Math.round(Number(state.tipAmount) || 0));
+  const addInfo = removeVietnameseTones(tip.note_prefix || "Ung ho SmashPay").slice(0, 50);
+  const qrUrl = buildVietQrUrl({
+    bankId: tip.bank_id,
+    accountNo: tip.account_no,
+    accountName: tip.account_name || "",
+    amount,
+    addInfo,
+  });
+
+  const qrWrap = document.getElementById("tip-qr-image-wrap");
+  if (qrWrap) {
+    qrWrap.innerHTML = `<img src="${qrUrl}" alt="Mã VietQR ủng hộ SmashPay" />`;
+  }
+
+  const detailsWrap = document.getElementById("tip-qr-details");
+  if (detailsWrap) {
+    detailsWrap.innerHTML = `
+      <div><span>Ngân hàng:</span><strong>${escapeHtml(tip.bank_id)}</strong></div>
+      <div><span>Số tài khoản:</span><strong>${escapeHtml(tip.account_no)}</strong></div>
+      ${tip.account_name ? `<div><span>Chủ tài khoản:</span><strong>${escapeHtml(tip.account_name)}</strong></div>` : ""}
+      <div><span>Số tiền:</span><strong style="color:var(--primary-dark);">${amount > 0 ? vnd(amount) : "Tùy tâm"}</strong></div>
+      <div><span>Nội dung:</span><strong>${escapeHtml(addInfo)}</strong></div>
+    `;
+  }
+}
+
+function copyTipStk() {
+  const stk = state.monetization?.tip?.account_no;
+  if (!stk) return;
+  const btn = document.getElementById("btn-copy-tip-stk");
+  trackMonetizationEvent("tip_copy_stk", stk);
+  copyGroupText(stk, `Đã copy STK ủng hộ: ${stk}`, btn);
+}
+
+async function fetchAndRenderAdminStats(adminKey) {
+  const errEl = document.getElementById("admin-stats-error");
+  const contentEl = document.getElementById("admin-stats-content");
+  const logoutBtn = document.getElementById("btn-admin-logout");
+  if (!errEl || !contentEl) return;
+
+  errEl.classList.add("hidden");
+  try {
+    const res = await fetch("/api/admin/stats", {
+      headers: { "X-Admin-Key": adminKey },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(errorDetail(data, "Không tải được thống kê."));
+    }
+    sessionStorage.setItem(ADMIN_KEY_STORAGE, adminKey);
+    if (logoutBtn) logoutBtn.classList.remove("hidden");
+
+    const u = data.usage || {};
+    const byType = data.monetization?.by_type || {};
+    const targets = data.monetization?.top_targets || [];
+    const cfg = data.config_status || {};
+    const labels = {
+      tip_open: "Mở QR Mời cà phê",
+      tip_amount: "Chọn mức ủng hộ",
+      tip_copy_stk: "Copy STK ủng hộ",
+      sponsor_click: "Bấm banner Tài trợ",
+      affiliate_click: "Bấm link Đồ cầu lông",
+      scoreboard_start: "Bắt đầu trận Bảng điểm",
+    };
+
+    const eventRows = Object.keys(byType).length
+      ? Object.entries(byType)
+          .map(
+            ([k, v]) => `
+              <div class="admin-event-row">
+                <span>${escapeHtml(labels[k] || k)}</span>
+                <strong>${v.total} tổng · ${v.last_7d} (7 ngày)</strong>
+              </div>
+            `
+          )
+          .join("")
+      : `<p class="muted small">Chưa có sự kiện nào được ghi nhận.</p>`;
+
+    const targetRows = targets.length
+      ? targets
+          .map(
+            (t) => `
+              <div class="admin-event-row">
+                <span>${escapeHtml(labels[t.event_type] || t.event_type)} (${escapeHtml(t.target_id)})</span>
+                <strong>${t.total} tổng · ${t.last_7d} (7 ngày)</strong>
+              </div>
+            `
+          )
+          .join("")
+      : `<p class="muted small">Chưa có dữ liệu chi tiết theo mục.</p>`;
+
+    contentEl.classList.remove("hidden");
+    contentEl.innerHTML = `
+      <p class="muted small" style="margin:0 0 10px;">
+        Trạng thái cấu hình:
+        <strong>${cfg.tip_active ? "☕ Tip Bật" : "☕ Tip Chưa điền"}</strong> ·
+        <strong>${cfg.sponsor_active ? "🏷️ Tài trợ Bật" : "🏷️ Tài trợ Tắt"}</strong> ·
+        <strong>🛒 ${cfg.affiliates_count || 0} link Affiliate</strong>
+      </p>
+      <div class="admin-stats-grid">
+        <div class="admin-stat-box"><span>Tổng số nhóm</span><strong>${u.groups_total || 0}</strong></div>
+        <div class="admin-stat-box"><span>Nhóm hoạt động (7 ngày)</span><strong>${u.groups_active_7d || 0}</strong></div>
+        <div class="admin-stat-box"><span>Nhóm hoạt động (30 ngày)</span><strong>${u.groups_active_30d || 0}</strong></div>
+        <div class="admin-stat-box"><span>Thiết bị đang vào</span><strong>${u.devices_active || 0}</strong></div>
+        <div class="admin-stat-box"><span>Tổng thành viên</span><strong>${u.members_active || 0}</strong></div>
+        <div class="admin-stat-box"><span>Tổng buổi chơi (7 ngày)</span><strong>${u.sessions_total || 0} (${u.sessions_7d || 0})</strong></div>
+        <div class="admin-stat-box"><span>Giao dịch đã trả</span><strong>${u.paid_settlements_count || 0}</strong></div>
+        <div class="admin-stat-box"><span>Tiền đã tất toán qua app</span><strong>${vnd(u.paid_settlements_amount || 0)}</strong></div>
+      </div>
+      <h4 style="margin:12px 0 6px;">Sự kiện kiếm tiền &amp; tương tác</h4>
+      <div class="admin-events-list">${eventRows}</div>
+      <h4 style="margin:12px 0 6px;">Chi tiết theo mục / mức ủng hộ</h4>
+      <div class="admin-events-list">${targetRows}</div>
+    `;
+  } catch (err) {
+    contentEl.classList.add("hidden");
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  }
+}
+
+function checkAdminStatsHash() {
+  if (window.location.hash !== "#admin-stats") return;
+  openModal("modal-admin-stats");
+  const saved = sessionStorage.getItem(ADMIN_KEY_STORAGE);
+  const keyInput = document.getElementById("input-admin-key");
+  if (saved && keyInput) {
+    keyInput.value = saved;
+    fetchAndRenderAdminStats(saved);
+  }
+}
+
+function bindMonetizationEvents() {
+  document.getElementById("btn-tip-coffee")?.addEventListener("click", openTipCoffeeModal);
+  document.getElementById("btn-footer-tip-coffee")?.addEventListener("click", openTipCoffeeModal);
+  document.getElementById("btn-copy-tip-stk")?.addEventListener("click", copyTipStk);
+
+  document.getElementById("tip-amount-chips")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tip-amount]");
+    if (!btn) return;
+    state.tipAmount = Number(btn.dataset.tipAmount) || 0;
+    const customInput = document.getElementById("input-tip-custom-amount");
+    if (customInput) customInput.value = "";
+    renderTipModalQr();
+    trackMonetizationEvent("tip_amount", String(state.tipAmount));
+  });
+
+  document.getElementById("input-tip-custom-amount")?.addEventListener("input", (e) => {
+    const raw = Number(e.target.value);
+    if (Number.isFinite(raw) && raw > 0) {
+      state.tipAmount = Math.round(raw);
+      renderTipModalQr();
+    }
+  });
+
+  document.getElementById("monetization-shelf")?.addEventListener("click", (e) => {
+    const promo = e.target.closest("[data-promo-code]");
+    if (promo) {
+      copyGroupText(promo.dataset.promoCode, `Đã copy mã ưu đãi: ${promo.dataset.promoCode}`);
+      return;
+    }
+    const link = e.target.closest("[data-monetize-event]");
+    if (link) {
+      trackMonetizationEvent(link.dataset.monetizeEvent, link.dataset.monetizeTarget || "");
+    }
+  });
+
+  document.getElementById("form-admin-stats-auth")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const key = document.getElementById("input-admin-key")?.value.trim();
+    if (key) fetchAndRenderAdminStats(key);
+  });
+
+  document.getElementById("btn-admin-logout")?.addEventListener("click", () => {
+    sessionStorage.removeItem(ADMIN_KEY_STORAGE);
+    const keyInput = document.getElementById("input-admin-key");
+    if (keyInput) keyInput.value = "";
+    document.getElementById("admin-stats-content")?.classList.add("hidden");
+    document.getElementById("btn-admin-logout")?.classList.add("hidden");
+  });
+
+  window.addEventListener("hashchange", checkAdminStatsHash);
 }
 
 document.addEventListener("DOMContentLoaded", initApp);

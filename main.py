@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import sqlite3
@@ -16,6 +17,12 @@ from pydantic import BaseModel, Field
 
 from calculator import calculate_session_summary, session_is_settled
 from database import DB_PATH, backup_db_daily, db_cursor, init_db, make_code
+from monetization import (
+    ALLOWED_EVENT_TYPES,
+    collect_admin_stats,
+    load_monetization_config,
+    record_monetization_event,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -119,6 +126,11 @@ class GroupRequestIn(BaseModel):
     display_name: str = Field(..., min_length=1, max_length=40)
 
 
+class MonetizationEventIn(BaseModel):
+    event_type: str = Field(..., min_length=1, max_length=40)
+    target_id: str = Field(default="", max_length=80)
+
+
 # ---------- Group access ----------
 
 
@@ -141,6 +153,21 @@ def require_access(authorization: Optional[str] = Header(default=None)) -> Dict[
     if not row:
         raise HTTPException(status_code=401, detail="Phiên nhóm không còn. Hãy vào lại bằng mã nhóm.")
     return dict(row)
+
+
+def _optional_group_id(authorization: Optional[str]) -> Optional[int]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        return None
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT group_id FROM access_tokens WHERE token = ? AND status = 'active'",
+            (token,),
+        )
+        row = cur.fetchone()
+    return int(row["group_id"]) if row else None
 
 
 def require_owner(access: Dict[str, Any] = Depends(require_access)) -> Dict[str, Any]:
@@ -1383,6 +1410,42 @@ def download_group_backup(access: Dict[str, Any] = Depends(require_owner)):
         media_type="application/octet-stream",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ---------- Monetization & Usage Stats ----------
+
+
+@app.get("/api/monetization/config")
+def get_monetization_config():
+    return load_monetization_config()
+
+
+@app.post("/api/monetization/events")
+def track_monetization_event(
+    payload: MonetizationEventIn,
+    authorization: Optional[str] = Header(default=None),
+):
+    event_type = payload.event_type.strip()
+    if event_type not in ALLOWED_EVENT_TYPES:
+        raise HTTPException(status_code=400, detail="Loại sự kiện không hợp lệ.")
+    group_id = _optional_group_id(authorization)
+    with db_cursor() as cur:
+        record_monetization_event(cur, event_type, payload.target_id, group_id=group_id)
+    return {"ok": True}
+
+
+@app.get("/api/admin/stats")
+def get_admin_stats(x_admin_key: Optional[str] = Header(default=None)):
+    expected = os.environ.get("SMASHPAY_ADMIN_KEY", "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="Chưa cấu hình biến môi trường SMASHPAY_ADMIN_KEY trên máy chủ.",
+        )
+    if not x_admin_key or not hmac.compare_digest(x_admin_key.strip(), expected):
+        raise HTTPException(status_code=403, detail="Mã quản trị không đúng.")
+    with db_cursor() as cur:
+        return collect_admin_stats(cur)
 
 
 # ---------- Health & Static Frontend ----------

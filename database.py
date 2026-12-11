@@ -179,7 +179,24 @@ def init_db() -> None:
         except sqlite3.OperationalError:
             pass
         _ensure_access_extras(cur)
+        _ensure_monetization_tables(cur)
         _attach_legacy_rows(cur)
+
+
+def _ensure_monetization_tables(cur) -> None:
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS monetization_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_type TEXT NOT NULL,
+            target_id TEXT NOT NULL DEFAULT '',
+            group_id INTEGER DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_monetization_events_created ON monetization_events(created_at);
+        """
+    )
 
 
 def _ensure_access_extras(cur) -> None:
