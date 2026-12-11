@@ -2305,7 +2305,13 @@ function bindSignupEvents() {
   });
   pub?.addEventListener("click", (e) => {
     const cancel = e.target.closest("[data-signup-cancel]");
-    if (cancel) cancelPublicSignup(Number(cancel.dataset.signupCancel));
+    if (cancel) return cancelPublicSignup(Number(cancel.dataset.signupCancel));
+    const cta = e.target.closest("[data-signup-cta]");
+    if (!cta) return;
+    trackMonetizationEvent("signup_view", `cta_${cta.dataset.signupCta}`);
+    closeModal("modal-signup-public");
+    if (cta.dataset.signupCta === "advisor") openAdvisor("signup");
+    else openGroupGate();
   });
 }
 
@@ -2368,7 +2374,13 @@ function renderPublicSignup(highlightId = 0) {
     <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
     ${s.going.length ? `<ol class="signup-people">${s.going.map((e, i) => row(e, i, false)).join("")}</ol>` : `<p class="muted small">Chưa có ai — bạn là người đầu tiên!</p>`}
     ${s.waitlist.length ? `<h4 class="signup-sub">Danh sách chờ (${s.waitlist.length})</h4><ol class="signup-people">${s.waitlist.map((e, i) => row(e, i, true)).join("")}</ol>` : ""}
-    <p class="signup-brand">Chia tiền sân, cầu sau buổi trong 1 phút bằng <strong>SmashPay</strong> — miễn phí.</p>`;
+    <div class="signup-cta">
+      <p>Chia tiền sân, cầu sau buổi trong 1 phút bằng <strong>SmashPay</strong> — miễn phí.</p>
+      <div class="signup-cta-actions">
+        ${state.group ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-signup-cta="group">Tạo nhóm của bạn</button>`}
+        ${advisorEnabled() ? `<button type="button" class="btn btn-ghost btn-sm" data-signup-cta="advisor">${iconImg("racket")} Tư vấn chọn vợt</button>` : ""}
+      </div>
+    </div>`;
 }
 
 async function submitPublicSignup(input) {

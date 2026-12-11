@@ -7264,11 +7264,29 @@ body.is-pro-group .tip-nudge {
   padding: 12px 14px;
 }
 
-.signup-brand {
-  margin: 16px 0 0;
+.signup-cta {
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: 16px;
+  background: #f0fdf4;
   text-align: center;
-  color: var(--text-muted);
-  font-size: 0.8rem;
+}
+
+.signup-cta p {
+  margin: 0;
+  color: #065f46;
+  font-size: 0.84rem;
+}
+
+.signup-cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.signup-cta-actions:not(:empty) {
+  margin-top: 8px;
 }
 
 @media (max-width: 480px) {
