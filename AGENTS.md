@@ -15,20 +15,24 @@
 | `api/deps.py` | Dependency xác thực: `require_access` (token nhóm, kèm `plan`/`pro_until` của nhóm), `require_owner`, `require_pro_owner` (chủ nhóm PRO còn hạn, nếu không → **402**), `require_admin`, `require_admin_write` (key ≥ 12 ký tự); `_client_ip`; các limiter theo IP | `reset_limiters()` dùng trong test. |
 | `api/ledger.py` | Helper sổ sách dùng chung: `_load_session_full` (tính tiền + đồng bộ settlements/status), `_history_cards`, `_copy_session_expenses`, prune/validate thành viên | `_load_session_full` **có ghi DB** (settlements/status) dù được gọi từ GET. |
 | `api/routes_members.py` | `/api/members*` | |
-| `api/routes_sessions.py` | `/api/sessions*`, `/api/expenses*`, `/api/settlements*` | Mọi sửa đổi kiểm tra `base_updated_at` (409 khi máy khác vừa sửa). |
+| `api/routes_sessions.py` | `/api/sessions*`, `/api/expenses*`, `/api/settlements*`, `GET /api/debts` (công nợ chưa trả qua nhiều buổi, gộp theo cặp người), `POST /api/settlements/mark-paid` (đánh dấu nhiều khoản đã trả) | Mọi sửa đổi kiểm tra `base_updated_at` (409 khi máy khác vừa sửa). |
 | `api/routes_groups.py` | `/api/groups*` (tạo, tra mã, vào nhóm, yêu cầu vào), `/api/group*` (duyệt, thiết bị, mã mời, backup) | Giới hạn theo IP: tạo nhóm 20/giờ, gửi yêu cầu vào nhóm 20/giờ, tra/nhập sai mã 30 lần/10 phút → 429. |
-| `api/routes_pro.py` | Gói PRO theo nhóm: `/api/group/pro` (thẻ PRO của chủ nhóm), `/api/group/pro-requests` (tạo yêu cầu + VietQR), `/api/group/report.csv?month=YYYY-MM` (báo cáo tháng, chỉ chủ nhóm PRO), `/api/admin/pro`, `/api/admin/pro/activate`, `/api/admin/pro-requests/{id}` | Tạo yêu cầu: chỉ chủ nhóm, 10 yêu cầu mới/giờ/IP, bấm lại cùng gói trong 7 ngày trả về yêu cầu cũ. Kích hoạt/sửa cần `require_admin_write`. |
+| `api/routes_pro.py` | Gói PRO theo nhóm: `/api/group/pro` (thẻ PRO của chủ nhóm, kèm `trial`), `POST /api/group/pro-trial` (dùng thử 1 lần/nhóm), `/api/group/pro-requests` (tạo yêu cầu + VietQR), `/api/group/report.csv?month=YYYY-MM` (báo cáo tháng, chỉ chủ nhóm PRO), `/api/admin/pro`, `/api/admin/pro/activate`, `/api/admin/pro-requests/{id}` | Tạo yêu cầu: chỉ chủ nhóm, 10 yêu cầu mới/giờ/IP, bấm lại cùng gói trong 7 ngày trả về yêu cầu cũ. Kích hoạt/sửa cần `require_admin_write`. |
 | `api/routes_monetization.py` | `/api/monetization/*` (public: config, events, `ad-requests`) và `/api/admin/*` (stats, cấu hình, `ad-requests`) | `POST /api/monetization/ad-requests` giới hạn 5/giờ/IP + ô honeypot `website`. |
-| `api/routes_matches.py` | `/api/matches` (GET bảng xếp hạng + lịch sử trận, POST lưu trận — mọi máy trong nhóm), `DELETE /api/matches/{id}` (chỉ chủ nhóm) | Điểm Elo **không lưu trong DB**: mỗi lần GET dựng lại từ toàn bộ trận của nhóm (xóa trận = tự tính lại). Cờ `FULL_MATCH_HISTORY_FREE` (đang `True`) — đặt `False` thì lịch sử trận cũ hơn 30 ngày chỉ hiện cho nhóm PRO (điểm vẫn tính đủ). Lưu trùng cùng người + cùng tỷ số trong 120 giây trả về trận cũ (`duplicate: true`). |
+| `api/routes_matches.py` | `/api/matches` (GET bảng xếp hạng + lịch sử trận, POST lưu trận — mọi máy trong nhóm), `POST /api/matches/pairing` (chia cặp cân sức theo Elo), `DELETE /api/matches/{id}` (chỉ chủ nhóm) | Điểm Elo **không lưu trong DB**: mỗi lần GET dựng lại từ toàn bộ trận của nhóm (xóa trận = tự tính lại). Cờ `FULL_MATCH_HISTORY_FREE` (đang `True`) — đặt `False` thì lịch sử trận cũ hơn 30 ngày chỉ hiện cho nhóm PRO (điểm vẫn tính đủ). Lưu trùng cùng người + cùng tỷ số trong 120 giây trả về trận cũ (`duplicate: true`). |
 | `api/routes_voice.py` | `/api/voice/transcribe`, `/api/health` | |
-| `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. `groups.plan` (`free`/`pro`) + `groups.pro_until` (ngày cuối, giờ VN) thêm bằng `_ensure_group_plan_columns` (idempotent); bảng `pro_requests`. Bảng `matches` (`_ensure_match_tables`): `group_id`, `played_at` (giờ VN), `a1_id/a2_id/b1_id/b2_id` (a2/b2 NULL khi đánh đơn), `sets_a/sets_b`, `set_scores` (JSON), `winner`. |
+| `api/routes_advisor.py` | `/api/advisor/racket`, `/api/advisor/gear` (Tư vấn cầu lông, **public**, không cần nhóm) | 240 lượt/10 phút/IP; 403 khi chủ web tắt mục tư vấn. Link shop bọc qua `advisor.link_template` (chỉ ở server). |
+| `api/routes_signups.py` | Đăng ký buổi tới: `/api/signups*` (nhóm: tạo, đóng/mở, thêm/xóa tên, xóa lịch, `POST /api/signups/{id}/session` tạo buổi) và `/api/public/signups/{token}*` (link công khai `/?dk=<token>`: xem, ghi tên, tự hủy bằng `device_key`) | Ghi tên công khai 20 lần/giờ/IP; token 10 ký tự **khác** mã mời; tối đa 10 lịch đang mở/nhóm, 200 tên/lịch. |
+| `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. `groups.plan` (`free`/`pro`) + `groups.pro_until` (ngày cuối, giờ VN) thêm bằng `_ensure_group_plan_columns` (idempotent); bảng `pro_requests`. Bảng `matches` (`_ensure_match_tables`): `group_id`, `played_at` (giờ VN), `a1_id/a2_id/b1_id/b2_id` (a2/b2 NULL khi đánh đơn), `sets_a/sets_b`, `set_scores` (JSON), `winner`. `sessions.guest_fee` + `session_participants.is_guest` (`_ensure_guest_fee_columns`, chụp trạng thái khách lúc vào buổi). `groups.pro_trial_until` + `groups.referral_rewarded`. Bảng `signups` + `signup_entries` (`_ensure_signup_tables`). |
 | `rating.py` | Elo thuần (pure functions) cho Xếp hạng nhóm: `expected_score`, `match_points`, `summarize_sets` (kiểm tỷ số ván), `compute_ratings` (phát lại các trận theo thứ tự), `leaderboard` | Mọi người bắt đầu 1000, K = 24, điểm nguyên, đội thắng +d / đội thua −d (tổng không đổi). Đánh đôi dùng điểm trung bình của cặp, 2 người cùng lên/xuống như nhau. < 5 trận = "Mới". |
-| `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. |
+| `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. **Giá khách vãng lai** `calculate_session_summary(..., guest_fee)`: khách trả đúng giá (chỉ trên tiền sân + cầu `GUEST_FEE_CATEGORIES`), thành viên cố định chia phần còn lại theo tỷ lệ. |
+| `advisor.py` + `advisor_catalog.json` | Tư vấn cầu lông thuần (pure functions): `recommend` (vợt + cước + độ căng), `recommend_gear` (giày / cước / quả cầu), `validate_catalog` | Catalog đã kiểm chứng 2026-12-12: 31 vợt, 10 cước, 8 giày, 6 loại cầu; giá là **khoảng tham khảo**. Sửa catalog xong chạy `test_advisor.py` (có kiểm tra `validate_catalog`). |
+| `pairing.py` | Chia cặp cân sức thuần: `plan_round` (ưu tiên người vừa ngồi chờ, tránh lặp đồng đội), `best_doubles_split` | Người chưa có điểm tính 1000. Phạt lặp đồng đội 60, `seed` để "Xếp lại" ra phương án khác. |
 | `monetization.py` | Nạp `.env`, đọc/lưu cấu hình kiếm tiền (gồm mục `pro`: giá tháng/năm), ghi nhận sự kiện & thống kê admin; `pro_is_active`, `group_pro_status`, `extend_pro_until` | Thứ tự ưu tiên: **cấu hình đã lưu trong bảng `app_settings`** → biến môi trường `SMASHPAY_*` → `monetization.json`. Chặn URL không phải `http/https`. |
 | `referrals.py` | Mã giới thiệu nhóm `?ref=` (`ensure_ref_code`, `resolve_referrer`, `collect_referral_stats`) | Mã giới thiệu tách riêng khỏi mã mời/mã chủ. |
 | `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Chỉ đúng khi chạy **1 tiến trình** (1 worker uvicorn). |
 | `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ (có `active_until`), `bank_offer` (link mở tài khoản ngân hàng), Affiliate, `advertise` (gói bán quảng cáo), `social` (TikTok/Facebook/YouTube) và `pro` (gói PRO nhóm: 29.000đ/tháng, 249.000đ/năm) | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
-| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.18`). `admin.js` tự dùng cùng version với `app.js`. |
+| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.19`). `admin.js` tự dùng cùng version với `app.js`. |
 | `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
 | `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, tip/affiliate shelf) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
 | `static/admin.js` | Trang quản trị `/#admin-stats` (thống kê + trình sửa cấu hình kiếm tiền) | **Chỉ tải khi mở `#admin-stats`** (`loadAdminScript()` trong app.js). Dùng biến/hàm toàn cục của app.js; bọc trong IIFE, xuất `window.SmashAdmin.open()`. Kiểm tra bằng `node -c static/admin.js`. |
@@ -36,11 +40,15 @@
 | `test_rating.py` | Unit test cho `rating.py` (11 tests: công thức Elo, đánh đôi, tổng không đổi, phong độ, kiểm tỷ số ván) | Chạy qua `unittest` hoặc `pytest`. |
 | `test_matches.py` | Integration test `/api/matches`: tách nhóm, chặn id thành viên nhóm khác, kiểm dữ liệu, chống lưu trùng, chỉ chủ nhóm xóa + tính lại điểm, cờ lịch sử 30 ngày | Dùng `TestClient(app)`. |
 | `test_groups.py` | Integration test phân tách nhóm, backup, mẫu buổi, lọc thành viên & migration cột PRO | Dùng `TestClient(app)` với `DATA_DIR` tạm. |
-| `test_monetization.py` | Integration test config kiếm tiền, chặn XSS URL, `.env`, tracking, `#admin-stats`, gói PRO (yêu cầu, kích hoạt, hết hạn, báo cáo CSV 401/402/403) | Chạy qua `pytest`. |
+| `test_monetization.py` | Integration test config kiếm tiền, chặn XSS URL, `.env`, tracking, `#admin-stats`, gói PRO (yêu cầu, kích hoạt, hết hạn, báo cáo CSV 401/402/403, dùng thử, thưởng giới thiệu) | Chạy qua `pytest`. |
+| `static/advisor.js` | Popup Tư vấn cầu lông (3 tab: Chọn vợt · Giày/Cước/Cầu · Luật cầu lông) | **Chỉ tải khi mở lần đầu** (`openAdvisor()` trong app.js). Mở thẳng bằng `/#tu-van`, `/#tu-van-vot`, `/#luat`, `/#luat-cau-long`. Câu trả lời lưu `localStorage["smashpay.advisor"]`. Kiểm tra `node -c static/advisor.js`. |
+| `test_advisor.py`, `test_pairing.py`, `test_guest_fee.py`, `test_debts.py`, `test_signups.py` | Test cho tư vấn, chia cặp, giá khách vãng lai, công nợ, đăng ký buổi | `test_pairing.py` chạy được cả bằng `unittest`. |
 
 ---
 
 ## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 8a89bf6`, deploy 2026-12-12 — gồm PRO, Elo, thẻ sản phẩm có hình, link Cake, bộ icon, tiêu đề mới, nhãn PRO chỉ cho nhóm PRO; `v=5.18`)
+
+> **Đêm 2026-12-12 (nhánh `feat/night-upgrades`, `v=5.19`, CHƯA deploy — chờ chủ web đồng ý):** mục 12–19 bên dưới.
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
@@ -110,6 +118,30 @@
 11. **Ảnh tổng kết buổi chơi gửi Zalo (thêm 2026-12-12)** — vòng lan truyền miễn phí: mỗi ảnh có chân "Chia tiền cầu lông trong 1 phút · miễn phí" + link `?ref=` của nhóm.
    - Nút "🖼️ Ảnh gửi nhóm" cạnh "Copy gửi Zalo" → vẽ canvas 1080px (`drawSessionSummary` trong app.js: tổng chi, chi theo mục, tối đa 12 lượt chuyển + STK) → popup `#modal-share-image` với "Chia sẻ ảnh" (Web Share files, chỉ hiện khi máy hỗ trợ) và "Tải ảnh". Sự kiện `share_image` (`open`/`native`/`download`).
 
+12. **Thanh cuộn "kẹo bạc hà" (2026-12-12)** — `::-webkit-scrollbar*` + `scrollbar-color` cuối `styles.css` (trước khối tiêu đề): viên thuốc gradient mint→teal có chấm trắng, không mũi tên. Dải cuộn cố ý ẩn (`scrollbar-width: none`: carousel affiliate, hàng chip) vẫn ẩn.
+
+13. **Tư vấn cầu lông `/#tu-van` (2026-12-12, miễn phí, public)** — `static/advisor.js` + `advisor.py` + `/api/advisor/*`.
+   - **Chọn vợt:** trình độ, lối đánh, đánh đơn/đôi, sức tay, ngân sách, hãng ưa thích, đau tay/khuỷu → hồ sơ (điểm cân bằng / độ cứng / trọng lượng) → 4 vợt hợp nhất (ưu tiên đúng hãng, đa dạng hãng), lý do bằng lời, nhãn "nâng cấp"/"rẻ hơn", + cước & độ căng gợi ý. Cập nhật ngay mỗi lần chạm.
+   - **Giày · Cước · Cầu:** giày (bàn chân thường/bè/mu cao, ưu tiên bám/êm/nhẹ, ngân sách — có bản Wide), cước (cảm giác, trình độ, hay đứt, đau tay → độ căng), quả cầu (tập/phong trào/thi đấu, ngân sách).
+   - **Luật cầu lông:** hỏi-đáp tìm kiếm được (giao cầu, sân, lỗi, let, ứng xử), sơ đồ ô giao cầu, so sánh **3×21 và 3×15**. Nguồn: BWF thông qua thể thức 3×15 tại AGM 25/4/2026, áp dụng từ **4/1/2027** (15 điểm, 14-14 phải hơn 2, chạm 21 thắng, nghỉ giữa ván ở 8).
+   - Link shop: `shop_search_url` → bọc `advisor.link_template` (VD deep link ACCESSTRADE `https://go.isclix.com/deep_link/<id>?url={url}`) nếu chủ web điền ở tab Cấu hình → mục "Tư vấn". Sự kiện `advisor_open`, `advisor_click`. Lối vào: nút ở màn hình vào nhóm, thẻ trong `#monetization-shelf`, chân trang.
+   - **Bảng điểm:** ván 15 điểm chạm trần 21 (`GAME_CAPS`), nhắc nghỉ giữa ván/đổi sân ở điểm 8 (`GAME_INTERVALS`).
+
+14. **Giá khách vãng lai cố định (2026-12-12)** — ô "Giá khách vãng lai" khi tạo/sửa buổi (`sessions.guest_fee`). Khách (thành viên `is_regular = 0`, chụp vào `session_participants.is_guest` lúc thêm vào buổi) trả đúng giá đó cho phần sân + cầu; thành viên cố định chia phần còn lại theo tỷ lệ, nước/bánh/gửi xe vẫn tính riêng. Giá vượt tổng → chặn ở tổng + cảnh báo. Nhãn "khách" trong bảng, ghi chú `#session-guest-note`, dòng trong tin nhắn Zalo.
+
+15. **Chia cặp cân sức theo Elo (2026-12-12, miễn phí)** — nút "Chia cặp" ở thẻ Xếp hạng (`#modal-pairing`): chọn người có mặt, đánh đôi/đơn, số sân (≤ 8) → `POST /api/matches/pairing` xếp sân chênh lệch điểm ít nhất, cho người ngồi chờ vào trước, tránh lặp đồng đội trong tối. "Chốt lượt này" → lượt tiếp theo; "Đánh trận này trên Bảng điểm" đặt tên đội + đội hình vào Bảng điểm; "Copy" gửi Zalo. Trạng thái tối nay lưu `localStorage["smashpay.pairing"]` (tự xóa qua ngày mới). Sự kiện `pairing_open`, `pairing_plan` (server).
+
+16. **Gói PRO: dùng thử + thưởng giới thiệu + ghi rõ quảng cáo (2026-12-12)**
+   - Dùng thử `pro.trial_days` (mặc định 14, 0 = tắt) — chủ nhóm bấm 1 lần/nhóm (chưa từng có `pro_until`) → `POST /api/group/pro-trial` (403 khi tắt, 409 khi đã dùng). Admin thấy nhãn "🎁 Dùng thử".
+   - Thưởng giới thiệu `pro.referral_days` (mặc định 30): khi chủ web kích hoạt PRO **trả tiền** (≥ 30 ngày) lần đầu cho nhóm được giới thiệu (`?ref=`), nhóm giới thiệu được cộng ngày PRO 1 lần (`groups.referral_rewarded`). Thẻ PRO có nút "Gửi link" giới thiệu.
+   - Dòng "Liên kết tiếp thị" (`#aff-disclosure`) dưới thẻ affiliate (minh bạch quảng cáo theo luật).
+
+17. **Công nợ chưa trả qua nhiều buổi (2026-12-12)** — thẻ `#debts-card` đầu tab **Lịch sử**: tổng còn nợ, mỗi cặp "A → B: số tiền (n buổi)" (4 dòng đầu + "Xem thêm"), bấm để xem từng buổi, gợi ý bù trừ khi B cũng nợ A. Nút **Nhắc qua Zalo** (copy lời nhắc + STK + link ảnh VietQR `.png` đúng tổng), **Mã QR** (popup QR dùng chung `renderQrModal`), **Đã trả hết** (`POST /api/settlements/mark-paid`, buổi đủ tiền tự chuyển `settled`). Chỉ quét tối đa 60 buổi chưa xong gần nhất (`MAX_DEBT_SESSIONS`).
+
+18. **Đăng ký buổi tới (2026-12-12, miễn phí — kéo người mới vào app)** — thẻ `#signups-card` đầu tab **Buổi chơi**: "+ Tạo lịch" (tên, ngày, giờ, sân, số chỗ, giá khách, ghi chú) → copy/chia sẻ lời mời Zalo kèm `/?dk=<token>`. Người nhận link (không cần vào nhóm) thấy giờ/sân/ai đi, gõ tên để giữ chỗ; hết chỗ vào **danh sách chờ**, tự hủy được trên chính máy đó (`localStorage["smashpay.signupDevice"]`). Trưởng nhóm thêm/xóa tên, đóng/mở, xóa lịch, và **"Tạo buổi chơi từ danh sách"** (khớp tên với thành viên không dấu/không hoa thường, tên mới thêm vào nhóm dạng khách vãng lai, mang theo giá khách). Trang công khai có chân "Chia tiền sân, cầu … bằng SmashPay". Sự kiện `signup_create` (server), `signup_share`, `signup_view`.
+
+19. **Icon mới cùng phong cách** `static/img/icons/`: `racket`, `rulebook`, `shoe`, `ticket`, `pairs`, `calendar`.
+
 ---
 
 ## 3. Lộ trình việc cần làm tiếp (Cho AI kế tiếp thực hiện)
@@ -144,6 +176,12 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
      - Nút **Lưu cấu hình** -> gọi `loadMonetizationConfig()` để cập nhật giao diện ngay lập tức.
   5. Viết test trong `test_monetization.py` kiểm tra từ chối 403/503 khi sai/thiếu key, lưu cấu hình vào DB, override `monetization.json`, và chặn URL `javascript:`.
 
+### Việc tiếp theo đề xuất (từ nghiên cứu nhu cầu đêm 2026-12-12)
+- **Quỹ CLB theo tháng** (thành viên nộp quỹ, mỗi buổi tự trừ) — ứng viên quyền lợi PRO số 1; nối với Công nợ (mục 2.17).
+- **Giải đấu mini trong nhóm** (vòng tròn / loại trực tiếp từ danh sách có mặt, dùng Chia cặp + Bảng điểm, ảnh kết quả gửi Zalo).
+- **Đăng ký buổi định kỳ** (lịch lặp hằng tuần, tự mở link mới) và nhắc người trong danh sách chờ khi có chỗ.
+- **Kiếm tiền:** chủ web điền `advisor.link_template` (ACCESSTRADE/Shopee deep link) để mọi link trong Tư vấn có hoa hồng; đăng ký CPA mở tài khoản ngân hàng qua mạng tiếp thị (VD Ecomobi); bán quảng cáo theo khu vực sân; đa môn (pickleball).
+
 ### Việc 2: Thay 4 link search Shopee bằng Link Affiliate thật (cần phối hợp với chủ web)
 - Chủ web cần đăng ký bằng tài khoản chính chủ tại `https://affiliate.shopee.vn` (hoặc trên app Shopee: *Tôi → Shopee Tiếp Thị Liên Kết*), `https://accesstrade.vn`, hoặc TikTok Shop Affiliate, rồi **tự dán link rút gọn (`https://s.shopee.vn/...`) vào tab "Cấu hình kiếm tiền" trên `/#admin-stats`** (Việc 1 đã xong). Trong lúc chờ duyệt có thể bỏ tick "Hiển thị" từng thẻ.
 - Nếu chủ web muốn tránh hiển thị các link search không sinh lời trong thời gian chờ Shopee duyệt (1–5 ngày làm việc), có thể thêm cờ `"enabled": true/false` cho từng affiliate item hoặc tạm xóa `url` trong config.
@@ -154,7 +192,7 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
 - **Tính năng Gói PRO thu phí từ các Trưởng nhóm / CLB khác** (nếu chủ web muốn thương mại hóa app như một SaaS):
   - **Quỹ CLB theo tháng:** Thành viên nộp quỹ đầu tháng, app tự trừ tiền mỗi buổi đi đánh thay vì chuyển khoản từng buổi.
   - **Xuất báo cáo tổng kết tháng (CSV / Excel / Ảnh thẻ chia tiền đẹp gửi Zalo).**
-  - **Chia cặp / Xoay tua sân đánh công bằng** (có thể dùng điểm Elo để chia cặp cân sức). ✅ Lưu lịch sử Bảng điểm + Elo nhóm đã xong (mục 2.8). Còn có thể thêm: nhập kết quả tay không cần Bảng điểm, biểu đồ điểm theo thời gian (ứng viên quyền lợi PRO), hoàn tác cho máy vừa lưu nhầm.
+  - ✅ **Chia cặp / Xoay tua sân đánh công bằng** theo Elo — đã xong (mục 2.15). ✅ Lưu lịch sử Bảng điểm + Elo nhóm đã xong (mục 2.8). Còn có thể thêm: nhập kết quả tay không cần Bảng điểm, biểu đồ điểm theo thời gian (ứng viên quyền lợi PRO), hoàn tác cho máy vừa lưu nhầm.
   - **Đa môn thể thao:** Thêm lựa chọn môn khi tạo nhóm (**Pickleball**, **Tennis**, **Bóng đá phủi**) để nhân rộng tệp người dùng.
   - ✅ ĐÃ XONG (2026-12-12, đã deploy): **Cổng mở khóa PRO theo nhóm** (`plan` / `pro_until`, VietQR + duyệt kích hoạt từ `/#admin-stats`) với 2 quyền lợi đầu: ẩn khu vực quảng cáo + báo cáo tháng CSV — xem mục 2.7. Các ý tưởng ở trên (quỹ CLB, Elo, đa môn) có thể gắn sau `require_pro_owner` / `groupIsPro()`.
   - ✅ ĐÃ XONG (2026-12-12, chủ web chọn): nhãn "PRO" cạnh logo đầu trang (`#brand-pro-badge`) **chỉ hiện khi nhóm đang có PRO** (`body:not(.is-pro-group) .brand-badge-pro { display: none }`); màn hình vào nhóm không còn nhãn PRO.
@@ -170,6 +208,8 @@ node -c static/admin.js
 python -m pytest -v
 python -m unittest -v test_calculator.py
 python -m unittest -v test_rating.py
+python -m unittest -v test_pairing.py
+node -c static/advisor.js
 ```
 
 ### Triển khai lên Botkeep (`https://smashpay.bot-keep.xyz`)
@@ -192,3 +232,6 @@ python -m unittest -v test_rating.py
 5. **Khoảng trống dưới tab ngắn (sửa 2026-12-12):** đừng đặt `min-height` theo chiều cao màn hình cho `.tab-panel.active` — tab ngắn (Lịch sử ít buổi) sẽ đẩy `#monetization-shelf` xuống tạo khoảng trắng lớn. Chiều cao tối thiểu đặt ở `.container` (thanh dưới không nhảy), riêng `#tab-scoreboard` giữ `min-height` của nó.
 6. **Tiêu đề dễ thương (2026-12-12):** `.section-head h2/h3`, `.monetization-title-wrap h3`, `.session-title` = chữ xanh đậm `#065f46` + vệt dạ quang pastel (`::after`, `z-index: -1`) + sao hồng nhỏ (ảnh nền). Khối CSS này để **cuối** `styles.css`; đừng đổi sang chữ gradient (`background-clip: text`) vì vệt màu sẽ đè lên chữ. Modal & empty-state chỉ đổi màu chữ.
 7. **Gộp CSS giữa các nhánh:** khi hai nhánh cùng thêm CSS ở cuối `styles.css`, git có thể cắt xen hai khối làm thiếu `}` (toàn bộ CSS phía sau hỏng: icon phóng to, mất kiểu). Sau khi gộp phải kiểm tra cân bằng ngoặc và ghép nguyên từng khối.
+8. **`cur.lastrowid` sau `record_monetization_event`:** hàm ghi sự kiện cũng INSERT, nên `lastrowid` khi đó là id của sự kiện. Luôn lưu id vừa tạo vào biến **trước** khi ghi sự kiện (lỗi này chỉ lộ khi chạy cả bộ test vì id tình cờ trùng khi chạy riêng).
+9. **pytest dùng chung một `DATA_DIR`** cho mọi file test (biến môi trường đặt ở file nạp đầu tiên). Test nào cần DB trống (VD nhận sổ cũ trong `test_groups.py`) phải tự xóa dữ liệu (`_wipe_db`); test mới nên tạo nhóm riêng thay vì giả định DB rỗng.
+10. **Popup dùng chung:** `renderQrModal(s, addInfo, subtitle)` phục vụ cả 1 khoản chuyển của buổi lẫn tổng công nợ nhiều buổi (`state.qrTarget.debtIds`); nút "Đánh dấu đã chuyển" rẽ nhánh theo `debtIds`.
