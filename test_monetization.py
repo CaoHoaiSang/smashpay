@@ -878,6 +878,7 @@ def test_pro_config_is_admin_editable_and_free_groups_are_unchanged(monkeypatch)
             "note_prefix": "PRO",
             "trial_days": 14,
             "referral_days": 30,
+            "fund_pro_only": False,
         }
 
         cfg = _full_config(

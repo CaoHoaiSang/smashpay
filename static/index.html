@@ -337,6 +337,7 @@
               </button>
             </div>
           </div>
+          <div id="session-fund-box" class="session-fund-box hidden" aria-live="polite"></div>
           <div id="settlements-list" class="settlements-list"></div>
         </div>
 
@@ -437,6 +438,9 @@
         </div>
         <div id="members-list" class="members-list"></div>
       </div>
+
+      <!-- Quỹ nhóm (nội dung do app.js vẽ) -->
+      <div id="fund-card" class="card fund-card hidden" aria-live="polite"></div>
 
       <!-- THẺ QUẢN LÝ NHÓM & CÀI ĐẶT (Nằm trong Trang Thành viên, bên dưới Danh sách) -->
       <div id="group-bar" class="card group-card-box hidden">
@@ -1169,6 +1173,7 @@
         <ul id="pro-modal-perks" class="pro-perks">
           <li>🚫 Ẩn khu vực gợi ý mua sắm &amp; quảng cáo trên máy của mọi người trong nhóm</li>
           <li>📊 Xuất báo cáo từng tháng (file CSV mở bằng Excel / Google Sheets): buổi chơi, khoản chi, chuyển khoản, tổng kết từng người</li>
+          <li id="pro-perk-fund" class="hidden">💰 Quỹ nhóm: ghi nộp quỹ, mỗi buổi tự trừ phần từng người, nhắc ai âm quỹ</li>
           <li>☕ Góp phần duy trì máy chủ để SmashPay tiếp tục miễn phí cho cộng đồng</li>
         </ul>
         <div id="pro-trial-box" class="pro-trial-box hidden"></div>
@@ -1372,6 +1377,69 @@
   </div>
 
   <!-- MODAL: SAVE A FINISHED MATCH TO THE GROUP RANKING -->
+  <div id="modal-fund-entry" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Nộp hoặc rút quỹ">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/piggy.svg" alt="" aria-hidden="true" /> <span id="fund-entry-title">Nộp quỹ</span></h3>
+        <button class="icon-close" data-close-modal="modal-fund-entry" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-fund-entry" class="modal-body">
+        <div class="fund-kind-switch" role="group" aria-label="Loại">
+          <button type="button" class="advisor-chip" data-fund-kind="deposit">Nộp vào quỹ</button>
+          <button type="button" class="advisor-chip" data-fund-kind="withdraw">Rút / trả lại</button>
+        </div>
+        <div class="form-group">
+          <label for="input-fund-member">Thành viên</label>
+          <select id="input-fund-member" class="form-select"></select>
+        </div>
+        <div class="form-group">
+          <label for="input-fund-amount">Số tiền (đ)</label>
+          <input type="number" id="input-fund-amount" min="1000" step="1000" inputmode="numeric" required />
+          <div class="fund-quick" id="fund-quick-amounts"></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="input-fund-date">Ngày</label>
+            <input type="date" id="input-fund-date" />
+          </div>
+          <div class="form-group">
+            <label for="input-fund-note">Ghi chú</label>
+            <input type="text" id="input-fund-note" maxlength="120" placeholder="VD: Quỹ tháng 12" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-fund-entry">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="btn-fund-entry-save">Lưu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-fund-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Cài đặt quỹ nhóm">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/piggy.svg" alt="" aria-hidden="true" /> Cài đặt quỹ</h3>
+        <button class="icon-close" data-close-modal="modal-fund-settings" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-fund-settings" class="modal-body">
+        <div class="form-group">
+          <label for="input-fund-holder">Thủ quỹ (người giữ tiền quỹ)</label>
+          <select id="input-fund-holder" class="form-select"></select>
+          <small class="muted">Thủ quỹ trả tiền sân, cầu bằng tiền quỹ — nên khi trừ quỹ, khoản thủ quỹ trả không được cộng thành tiền riêng của họ. Người khác tự ứng tiền thì được cộng vào số dư quỹ của mình.</small>
+        </div>
+        <div class="form-group">
+          <label for="input-fund-monthly">Mức nộp mỗi lần gợi ý (đ)</label>
+          <input type="number" id="input-fund-monthly" min="0" step="10000" inputmode="numeric" placeholder="VD: 200000" />
+          <small class="muted">Hiện thành nút chọn nhanh khi nộp quỹ và trong lời nhắc gửi Zalo.</small>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-fund-settings">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="modal-signup-new" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tạo lịch đăng ký buổi tới">
     <div class="modal-card">
       <div class="modal-head">

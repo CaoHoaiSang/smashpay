@@ -1,0 +1,435 @@
+"""Group fund (Quỹ nhóm): members pay into a fund, each session is taken out of it.
+
+Bookkeeping (see database._ensure_fund_tables): every row is a signed amount.
+- deposit / withdraw: a member hands money to / gets money back from the fund holder.
+- a session paid through the fund: each member's balance moves by what the session's
+  split says (paid - share, after pay chains). The holder (thủ quỹ) is assumed to pay
+  out of the fund's cash, so their own payments are not credited to them; instead one
+  cash row (member_id NULL) records that the cash went down by that much.
+The cash therefore always equals the sum of all member balances.
+"""
+
+import json
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from api.deps import require_access
+from api.ledger import _load_session_full
+from api.routes_pro import _selling
+from api.schemas import FundEntryIn, FundSettingsIn
+from database import db_cursor
+from monetization import pro_is_active, pro_settings, record_monetization_event, today_vn
+
+router = APIRouter()
+
+HISTORY_LIMIT = 60
+
+
+# ---------- Access ----------
+
+
+def _fund_access(access: Dict[str, Any]) -> Dict[str, bool]:
+    pro = pro_settings()
+    pro_only = bool(pro.get("fund_pro_only")) and _selling(pro)
+    can_edit = (not pro_only) or pro_is_active(access.get("plan"), access.get("pro_until"))
+    return {"pro_only": pro_only, "can_edit": can_edit}
+
+
+def _require_edit(access: Dict[str, Any]) -> None:
+    if not _fund_access(access)["can_edit"]:
+        raise HTTPException(
+            status_code=402,
+            detail="Quỹ nhóm dành cho nhóm PRO. Trưởng nhóm nâng cấp ở thẻ ⭐ PRO trong tab Thành viên (có dùng thử).",
+        )
+
+
+def _member(cur, member_id: int, group_id: int):
+    cur.execute(
+        "SELECT id, name, is_active, bank_id, account_no, account_name FROM members WHERE id = ? AND group_id = ?",
+        (member_id, group_id),
+    )
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=400, detail="Thành viên không thuộc nhóm này.")
+    return row
+
+
+def _settings(cur, group_id: int) -> Dict[str, Any]:
+    cur.execute("SELECT holder_member_id, monthly_amount FROM fund_settings WHERE group_id = ?", (group_id,))
+    row = cur.fetchone()
+    if not row:
+        return {"holder_member_id": None, "monthly_amount": 0}
+    return {"holder_member_id": row["holder_member_id"], "monthly_amount": int(row["monthly_amount"] or 0)}
+
+
+# ---------- Session plan ----------
+
+
+def _chain_root(by_id: Dict[int, Dict[str, Any]], member_id: int) -> int:
+    """Whose balance absorbed this member's (calculator._resolve_joint_payments)."""
+    links: Dict[int, int] = {}
+    for mid, info in by_id.items():
+        payer = info.get("payer_member_id")
+        if payer is None or info.get("couple_cycle"):
+            continue
+        payer = int(payer)
+        if payer in by_id and payer != mid and not by_id[payer].get("couple_cycle"):
+            links[mid] = payer
+    seen = set()
+    cur = member_id
+    while cur in links and cur not in seen:
+        seen.add(cur)
+        cur = links[cur]
+    return cur
+
+
+def session_fund_plan(full: Dict[str, Any], holder_id: Optional[int]) -> Tuple[Dict[int, int], int, bool]:
+    """(balance change per member, cash change, balanced) for paying this session from the fund."""
+    by_id = {int(m["member_id"]): m for m in full["summary"]["member_summaries"]}
+    changes = {mid: int(m["net"]) for mid, m in by_id.items()}
+    balanced = sum(changes.values()) == 0
+    cash = 0
+    if holder_id is not None and int(holder_id) in by_id:
+        paid = int(by_id[int(holder_id)]["paid"] or 0)
+        if paid:
+            changes[_chain_root(by_id, int(holder_id))] -= paid
+            cash = -paid
+    return {mid: c for mid, c in changes.items() if c}, cash, balanced
+
+
+def _stored_session_rows(cur, session_id: int) -> Tuple[Dict[int, int], int]:
+    cur.execute("SELECT member_id, amount FROM fund_entries WHERE session_id = ?", (session_id,))
+    members: Dict[int, int] = {}
+    cash = 0
+    for row in cur.fetchall():
+        if row["member_id"] is None:
+            cash += int(row["amount"])
+        else:
+            members[int(row["member_id"])] = members.get(int(row["member_id"]), 0) + int(row["amount"])
+    return members, cash
+
+
+def _group_has_fund(cur, group_id: int) -> bool:
+    cur.execute("SELECT 1 FROM fund_entries WHERE group_id = ? LIMIT 1", (group_id,))
+    if cur.fetchone():
+        return True
+    return _settings(cur, group_id)["holder_member_id"] is not None
+
+
+def _session_status(cur, full: Dict[str, Any], access: Dict[str, Any]) -> Dict[str, Any]:
+    group_id = access["group_id"]
+    session = full["session"]
+    settings = _settings(cur, group_id)
+    holder_id = settings["holder_member_id"]
+    changes, cash, balanced = session_fund_plan(full, holder_id)
+    stored, stored_cash = _stored_session_rows(cur, int(session["id"]))
+    applied = bool(session.get("fund_applied_at"))
+    names = {int(m["member_id"]): m["name"] for m in full["summary"]["member_summaries"]}
+    holder = None
+    if holder_id is not None:
+        cur.execute("SELECT id, name FROM members WHERE id = ?", (holder_id,))
+        row = cur.fetchone()
+        holder = {"member_id": int(row["id"]), "name": row["name"]} if row else None
+    return {
+        "session_id": int(session["id"]),
+        "has_fund": _group_has_fund(cur, group_id),
+        "applied": applied,
+        "applied_at": session.get("fund_applied_at"),
+        "outdated": applied and (stored != changes or stored_cash != cash),
+        "balanced": balanced,
+        "holder": holder,
+        "cash_change": cash,
+        "changes": [
+            {"member_id": mid, "name": names.get(mid, ""), "change": change}
+            for mid, change in sorted(changes.items(), key=lambda kv: (kv[1], names.get(kv[0], "")))
+        ],
+        **_fund_access(access),
+    }
+
+
+# ---------- Overview ----------
+
+
+def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
+    group_id = access["group_id"]
+    settings = _settings(cur, group_id)
+    cur.execute(
+        "SELECT id, name, is_active, bank_id, account_no, account_name FROM members WHERE group_id = ? ORDER BY name COLLATE NOCASE",
+        (group_id,),
+    )
+    members = {int(r["id"]): dict(r) for r in cur.fetchall()}
+    cur.execute(
+        """
+        SELECT member_id, SUM(amount) AS balance,
+               MAX(CASE WHEN kind = 'deposit' THEN entry_date END) AS last_deposit,
+               SUM(CASE WHEN kind = 'deposit' THEN amount ELSE 0 END) AS deposited
+        FROM fund_entries
+        WHERE group_id = ? AND member_id IS NOT NULL
+        GROUP BY member_id
+        """,
+        (group_id,),
+    )
+    sums = {int(r["member_id"]): dict(r) for r in cur.fetchall()}
+    cur.execute(
+        "SELECT COALESCE(SUM(amount), 0) AS cash, COUNT(*) AS n FROM fund_entries WHERE group_id = ? AND (member_id IS NULL OR kind IN ('deposit', 'withdraw'))",
+        (group_id,),
+    )
+    cash_row = cur.fetchone()
+
+    rows: List[Dict[str, Any]] = []
+    for mid, m in members.items():
+        info = sums.get(mid, {})
+        balance = int(info.get("balance") or 0)
+        if not int(m["is_active"]) and not balance and mid not in sums:
+            continue
+        rows.append(
+            {
+                "member_id": mid,
+                "name": m["name"],
+                "is_active": int(m["is_active"]),
+                "balance": balance,
+                "deposited": int(info.get("deposited") or 0),
+                "last_deposit": info.get("last_deposit"),
+            }
+        )
+    rows.sort(key=lambda r: (r["balance"], r["name"].casefold()))
+
+    cur.execute(
+        """
+        SELECT f.id, f.kind, f.member_id, f.amount, f.note, f.entry_date, f.created_at, m.name AS member_name
+        FROM fund_entries f
+        LEFT JOIN members m ON m.id = f.member_id
+        WHERE f.group_id = ? AND f.kind IN ('deposit', 'withdraw')
+        ORDER BY f.entry_date DESC, f.id DESC
+        LIMIT ?
+        """,
+        (group_id, HISTORY_LIMIT),
+    )
+    history = [
+        {
+            "type": r["kind"],
+            "id": int(r["id"]),
+            "member_id": r["member_id"],
+            "member_name": r["member_name"] or "",
+            "amount": abs(int(r["amount"])),
+            "note": r["note"],
+            "entry_date": r["entry_date"],
+            "sort": f"{r['entry_date']} {r['created_at']}",
+        }
+        for r in cur.fetchall()
+    ]
+    cur.execute(
+        """
+        SELECT f.session_id, s.title, MIN(f.entry_date) AS entry_date, MAX(f.created_at) AS created_at,
+               SUM(CASE WHEN f.member_id IS NULL THEN f.amount ELSE 0 END) AS cash,
+               SUM(CASE WHEN f.member_id IS NOT NULL AND f.amount < 0 THEN -f.amount ELSE 0 END) AS charged,
+               SUM(CASE WHEN f.member_id IS NOT NULL AND f.amount > 0 THEN f.amount ELSE 0 END) AS credited,
+               SUM(CASE WHEN f.member_id IS NOT NULL THEN 1 ELSE 0 END) AS people
+        FROM fund_entries f
+        JOIN sessions s ON s.id = f.session_id
+        WHERE f.group_id = ? AND f.session_id IS NOT NULL
+        GROUP BY f.session_id
+        ORDER BY entry_date DESC, f.session_id DESC
+        LIMIT ?
+        """,
+        (group_id, HISTORY_LIMIT),
+    )
+    history += [
+        {
+            "type": "session",
+            "session_id": int(r["session_id"]),
+            "title": r["title"],
+            "entry_date": r["entry_date"],
+            "cash": int(r["cash"] or 0),
+            "charged": int(r["charged"] or 0),
+            "credited": int(r["credited"] or 0),
+            "people": int(r["people"] or 0),
+            "sort": f"{r['entry_date']} {r['created_at']}",
+        }
+        for r in cur.fetchall()
+    ]
+    history.sort(key=lambda h: h["sort"], reverse=True)
+    for item in history:
+        item.pop("sort", None)
+
+    holder = None
+    if settings["holder_member_id"] is not None and int(settings["holder_member_id"]) in members:
+        h = members[int(settings["holder_member_id"])]
+        holder = {
+            "member_id": int(h["id"]),
+            "name": h["name"],
+            "bank_id": h["bank_id"] or "",
+            "account_no": h["account_no"] or "",
+            "account_name": h["account_name"] or "",
+        }
+    return {
+        "has_fund": int(cash_row["n"] or 0) > 0 or holder is not None or bool(sums),
+        "cash": int(cash_row["cash"] or 0),
+        "holder": holder,
+        "monthly_amount": settings["monthly_amount"],
+        "members": rows,
+        "owing": sum(1 for r in rows if r["balance"] < 0),
+        "history": history[:HISTORY_LIMIT],
+        **_fund_access(access),
+    }
+
+
+@router.get("/api/fund")
+def get_fund(access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        return _overview(cur, access)
+
+
+@router.put("/api/fund/settings")
+def update_fund_settings(payload: FundSettingsIn, access: Dict[str, Any] = Depends(require_access)):
+    _require_edit(access)
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        if payload.holder_member_id is not None:
+            _member(cur, payload.holder_member_id, group_id)
+        cur.execute(
+            """
+            INSERT INTO fund_settings (group_id, holder_member_id, monthly_amount, updated_at)
+            VALUES (?, ?, ?, datetime('now', 'localtime'))
+            ON CONFLICT(group_id) DO UPDATE SET
+                holder_member_id = excluded.holder_member_id,
+                monthly_amount = excluded.monthly_amount,
+                updated_at = excluded.updated_at
+            """,
+            (group_id, payload.holder_member_id, payload.monthly_amount),
+        )
+        return _overview(cur, access)
+
+
+@router.post("/api/fund/entries", status_code=201)
+def add_fund_entry(payload: FundEntryIn, access: Dict[str, Any] = Depends(require_access)):
+    _require_edit(access)
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        _member(cur, payload.member_id, group_id)
+        amount = payload.amount if payload.kind == "deposit" else -payload.amount
+        cur.execute(
+            """
+            INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                group_id,
+                payload.member_id,
+                payload.kind,
+                amount,
+                payload.note.strip(),
+                payload.entry_date or today_vn().isoformat(),
+            ),
+        )
+        record_monetization_event(cur, "fund_entry", payload.kind, group_id=group_id)
+        return _overview(cur, access)
+
+
+@router.delete("/api/fund/entries/{entry_id}")
+def delete_fund_entry(entry_id: int, access: Dict[str, Any] = Depends(require_access)):
+    _require_edit(access)
+    with db_cursor() as cur:
+        cur.execute(
+            "DELETE FROM fund_entries WHERE id = ? AND group_id = ? AND kind IN ('deposit', 'withdraw')",
+            (entry_id, access["group_id"]),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Không tìm thấy khoản nộp/rút này.")
+        return _overview(cur, access)
+
+
+# ---------- One session through the fund ----------
+
+
+@router.get("/api/sessions/{session_id}/fund")
+def session_fund_status(session_id: int, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        full = _load_session_full(cur, session_id, access["group_id"])
+        return _session_status(cur, full, access)
+
+
+@router.post("/api/sessions/{session_id}/fund")
+def apply_session_fund(session_id: int, access: Dict[str, Any] = Depends(require_access)):
+    """Pay this session from the fund (again, if its costs changed since)."""
+    _require_edit(access)
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        full = _load_session_full(cur, session_id, group_id)
+        changes, cash, balanced = session_fund_plan(full, _settings(cur, group_id)["holder_member_id"])
+        if not balanced:
+            raise HTTPException(
+                status_code=400,
+                detail="Số tiền buổi này chưa cân (tổng đã trả khác tổng phải chịu). Xem cảnh báo trong buổi rồi thử lại.",
+            )
+        if not changes and not cash:
+            raise HTTPException(status_code=400, detail="Buổi này chưa có khoản chi nào để trừ quỹ.")
+        session = full["session"]
+        day = str(session.get("played_at") or today_vn().isoformat())[:10]
+        title = str(session.get("title") or "")[:120]
+        cur.execute("DELETE FROM fund_entries WHERE session_id = ? AND group_id = ?", (session_id, group_id))
+        for member_id, change in changes.items():
+            cur.execute(
+                """
+                INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date, session_id)
+                VALUES (?, ?, 'session', ?, ?, ?, ?)
+                """,
+                (group_id, member_id, change, title, day, session_id),
+            )
+        if cash:
+            cur.execute(
+                """
+                INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date, session_id)
+                VALUES (?, NULL, 'session_cash', ?, ?, ?, ?)
+                """,
+                (group_id, cash, title, day, session_id),
+            )
+        # Nobody transfers to anybody: everything went through the fund.
+        try:
+            before = set(int(i) for i in json.loads(session.get("fund_marked_ids") or "[]"))
+        except (TypeError, ValueError):
+            before = set()
+        cur.execute("SELECT id, is_paid FROM settlements WHERE session_id = ?", (session_id,))
+        rows = cur.fetchall()
+        existing = {int(r["id"]) for r in rows}
+        unpaid = [int(r["id"]) for r in rows if not int(r["is_paid"])]
+        if unpaid:
+            paid_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            cur.execute(
+                f"UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id IN ({','.join('?' for _ in unpaid)})",
+                (paid_at, *unpaid),
+            )
+        marked = sorted((before & existing) | set(unpaid))
+        cur.execute(
+            "UPDATE sessions SET fund_applied_at = datetime('now', 'localtime'), fund_marked_ids = ? WHERE id = ?",
+            (json.dumps(marked), session_id),
+        )
+        record_monetization_event(cur, "fund_session", "", group_id=group_id)
+        full = _load_session_full(cur, session_id, group_id)
+        return {"fund": _session_status(cur, full, access), "session": full}
+
+
+@router.delete("/api/sessions/{session_id}/fund")
+def undo_session_fund(session_id: int, access: Dict[str, Any] = Depends(require_access)):
+    """Take a session back out of the fund; transfers it had marked paid are unpaid again."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        full = _load_session_full(cur, session_id, group_id)
+        try:
+            marked = [int(i) for i in json.loads(full["session"].get("fund_marked_ids") or "[]")]
+        except (TypeError, ValueError):
+            marked = []
+        cur.execute("DELETE FROM fund_entries WHERE session_id = ? AND group_id = ?", (session_id, group_id))
+        if marked:
+            cur.execute(
+                f"UPDATE settlements SET is_paid = 0, paid_at = NULL WHERE session_id = ? AND id IN ({','.join('?' for _ in marked)})",
+                (session_id, *marked),
+            )
+        cur.execute(
+            "UPDATE sessions SET fund_applied_at = NULL, fund_marked_ids = '[]' WHERE id = ?",
+            (session_id,),
+        )
+        full = _load_session_full(cur, session_id, group_id)
+        return {"fund": _session_status(cur, full, access), "session": full}

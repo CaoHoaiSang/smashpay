@@ -148,6 +148,7 @@ class ProConfigIn(BaseModel):
     note_prefix: str = Field(default="", max_length=20)
     trial_days: int = Field(default=14, ge=0, le=60)
     referral_days: int = Field(default=30, ge=0, le=365)
+    fund_pro_only: bool = False
 
 
 class ProRequestIn(BaseModel):
@@ -295,3 +296,16 @@ class SignupEntryIn(BaseModel):
 
 class SignupCancelIn(BaseModel):
     device_key: str = Field(..., min_length=8, max_length=64)
+
+
+class FundEntryIn(BaseModel):
+    member_id: int
+    kind: Literal["deposit", "withdraw"] = "deposit"
+    amount: int = Field(..., gt=0, le=100_000_000)
+    entry_date: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    note: str = Field(default="", max_length=120)
+
+
+class FundSettingsIn(BaseModel):
+    holder_member_id: Optional[int] = None
+    monthly_amount: int = Field(default=0, ge=0, le=100_000_000)

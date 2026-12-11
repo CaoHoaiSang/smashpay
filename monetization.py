@@ -15,8 +15,8 @@ from referrals import collect_referral_stats
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
 # Events the browser may report. "ads_request", "pro_request", "pro_export", "pro_trial",
-# "pro_referral_reward", "match_save", "pairing_plan" and "signup_create" are recorded by the
-# server itself.
+# "pro_referral_reward", "match_save", "pairing_plan", "signup_create", "fund_entry" and
+# "fund_session" are recorded by the server itself.
 ALLOWED_EVENT_TYPES = frozenset(
     {
         "tip_open",
@@ -41,6 +41,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "pairing_open",
         "signup_share",
         "signup_view",
+        "fund_open",
+        "fund_remind",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -420,6 +422,8 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "note_prefix": ascii_note(_text(pro_raw.get("note_prefix"), 20), 20) or DEFAULT_PRO_NOTE,
         "trial_days": days_of("trial_days", DEFAULT_PRO_TRIAL_DAYS, MAX_PRO_TRIAL_DAYS, "số ngày dùng thử"),
         "referral_days": days_of("referral_days", DEFAULT_PRO_REFERRAL_DAYS, MAX_PRO_REFERRAL_DAYS, "số ngày tặng khi giới thiệu"),
+        # When on, only PRO groups can add to the group fund (everyone can still read it).
+        "fund_pro_only": _as_bool(pro_raw.get("fund_pro_only"), False),
     }
 
     social_raw = raw.get("social") if isinstance(raw.get("social"), dict) else {}
@@ -649,6 +653,7 @@ def _public_pro(pro: Dict[str, Any], tip: Dict[str, Any]) -> Optional[Dict[str, 
         "plans": plans,
         "trial_days": pro["trial_days"],
         "referral_days": pro["referral_days"],
+        "fund_pro_only": pro["fund_pro_only"],
         # Paid to the same account as coffee tips, even if the tip button is off.
         "payment": (
             {key: tip[key] for key in ("bank_id", "account_no", "account_name")}

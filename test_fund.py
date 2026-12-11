@@ -1,0 +1,191 @@
+"""Group fund (quỹ nhóm): deposits, paying a session from the fund, undo, PRO gate."""
+
+import os
+import tempfile
+
+if "DATA_DIR" not in os.environ:
+    os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="smashpay-fund-")
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.deps import reset_limiters
+from database import db_cursor, init_db
+from main import app
+from monetization import load_monetization_config, reset_monetization_config, save_monetization_config
+
+
+@pytest.fixture(autouse=True)
+def _fresh_state():
+    init_db()
+    reset_limiters()
+    yield
+    reset_limiters()
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _group(client, names=("Hoàng", "Lan", "Minh", "Tú")):
+    token = client.post("/api/groups", json={"name": "CLB Quỹ"}).json()["token"]
+    ids = {n: client.post("/api/members", headers=_auth(token), json={"name": n}).json()["id"] for n in names}
+    return token, ids
+
+
+def _session(client, token, ids, payer, amount=400000, title="Cầu thứ 6"):
+    people = list(ids.values())
+    sid = client.post(
+        "/api/sessions", headers=_auth(token), json={"title": title, "played_at": "2026-12-11", "participant_ids": people}
+    ).json()["session"]["id"]
+    res = client.post(
+        f"/api/sessions/{sid}/expenses",
+        headers=_auth(token),
+        json={"category": "court", "title": "Tiền sân", "split_type": "equal_split", "payer_id": ids[payer], "total_amount": amount, "participant_ids": people},
+    )
+    assert res.status_code == 201, res.text
+    return sid
+
+
+def _balances(fund):
+    return {m["name"]: m["balance"] for m in fund["members"]}
+
+
+def _assert_books_balance(fund):
+    assert fund["cash"] == sum(m["balance"] for m in fund["members"])
+
+
+def test_deposits_holder_pays_session_and_undo():
+    with TestClient(app) as client:
+        token, ids = _group(client)
+        empty = client.get("/api/fund", headers=_auth(token)).json()
+        assert empty["has_fund"] is False and empty["cash"] == 0 and empty["can_edit"] is True
+
+        for name in ("Hoàng", "Lan", "Minh", "Tú"):
+            r = client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids[name], "amount": 200000, "note": "Quỹ tháng 12"})
+            assert r.status_code == 201, r.text
+        fund = client.put("/api/fund/settings", headers=_auth(token), json={"holder_member_id": ids["Hoàng"], "monthly_amount": 200000}).json()
+        assert fund["cash"] == 800000 and fund["holder"]["name"] == "Hoàng" and fund["monthly_amount"] == 200000
+        _assert_books_balance(fund)
+
+        # Hoàng (the holder) paid the court out of the fund; Lan bought drinks herself.
+        sid = _session(client, token, ids, "Hoàng", 400000)
+        client.post(
+            f"/api/sessions/{sid}/expenses",
+            headers=_auth(token),
+            json={"category": "drink", "title": "Nước", "split_type": "equal_split", "payer_id": ids["Lan"], "total_amount": 40000, "participant_ids": list(ids.values())},
+        )
+        status = client.get(f"/api/sessions/{sid}/fund", headers=_auth(token)).json()
+        assert status["applied"] is False and status["balanced"] is True and status["cash_change"] == -400000
+        preview = {c["name"]: c["change"] for c in status["changes"]}
+        assert preview == {"Hoàng": -110000, "Lan": -70000, "Minh": -110000, "Tú": -110000}
+
+        applied = client.post(f"/api/sessions/{sid}/fund", headers=_auth(token))
+        assert applied.status_code == 200, applied.text
+        body = applied.json()
+        assert body["fund"]["applied"] is True and body["fund"]["outdated"] is False
+        assert body["session"]["session"]["status"] == "settled"
+        assert all(s["is_paid"] for s in body["session"]["settlements"])
+
+        fund = client.get("/api/fund", headers=_auth(token)).json()
+        assert fund["cash"] == 400000
+        assert _balances(fund) == {"Hoàng": 90000, "Lan": 130000, "Minh": 90000, "Tú": 90000}
+        _assert_books_balance(fund)
+        session_row = next(h for h in fund["history"] if h["type"] == "session")
+        assert session_row["cash"] == -400000 and session_row["people"] == 4
+
+        # Re-applying is idempotent.
+        client.post(f"/api/sessions/{sid}/fund", headers=_auth(token))
+        assert client.get("/api/fund", headers=_auth(token)).json()["cash"] == 400000
+
+        # Costs change afterwards: the status says so, and re-applying follows the new split.
+        client.post(
+            f"/api/sessions/{sid}/expenses",
+            headers=_auth(token),
+            json={"category": "shuttle", "title": "Cầu", "split_type": "equal_split", "payer_id": ids["Hoàng"], "total_amount": 80000, "participant_ids": list(ids.values())},
+        )
+        assert client.get(f"/api/sessions/{sid}/fund", headers=_auth(token)).json()["outdated"] is True
+        client.post(f"/api/sessions/{sid}/fund", headers=_auth(token))
+        fund = client.get("/api/fund", headers=_auth(token)).json()
+        assert fund["cash"] == 320000 and _balances(fund)["Minh"] == 70000
+        _assert_books_balance(fund)
+
+        # Undo: balances back to the deposits and the transfers are open again.
+        undone = client.delete(f"/api/sessions/{sid}/fund", headers=_auth(token)).json()
+        assert undone["fund"]["applied"] is False
+        assert undone["session"]["session"]["status"] == "open"
+        assert not any(s["is_paid"] for s in undone["session"]["settlements"])
+        fund = client.get("/api/fund", headers=_auth(token)).json()
+        assert fund["cash"] == 800000 and set(_balances(fund).values()) == {200000}
+
+
+def test_without_holder_payers_get_credit_and_cash_is_unchanged():
+    with TestClient(app) as client:
+        token, ids = _group(client, names=("An", "Bình"))
+        client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["An"], "amount": 100000})
+        sid = _session(client, token, ids, "Bình", 100000)
+        client.post(f"/api/sessions/{sid}/fund", headers=_auth(token))
+        fund = client.get("/api/fund", headers=_auth(token)).json()
+        assert fund["cash"] == 100000
+        assert _balances(fund) == {"An": 50000, "Bình": 50000}
+        _assert_books_balance(fund)
+
+        # Withdraw (give money back) and delete a wrong entry.
+        fund = client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["Bình"], "kind": "withdraw", "amount": 50000}).json()
+        assert fund["cash"] == 50000 and _balances(fund)["Bình"] == 0
+        wrong = next(h for h in fund["history"] if h["type"] == "withdraw")
+        fund = client.delete(f"/api/fund/entries/{wrong['id']}", headers=_auth(token)).json()
+        assert fund["cash"] == 100000
+        session_rows = [h for h in fund["history"] if h["type"] == "session"]
+        assert session_rows and client.delete("/api/fund/entries/999999", headers=_auth(token)).status_code == 404
+
+        # Deleting the session takes its fund rows with it.
+        client.delete(f"/api/sessions/{sid}", headers=_auth(token))
+        fund = client.get("/api/fund", headers=_auth(token)).json()
+        assert fund["cash"] == 100000 and _balances(fund) == {"An": 100000, "Bình": 0}
+
+
+def test_fund_is_per_group_and_validated():
+    with TestClient(app) as client:
+        token, ids = _group(client)
+        other, other_ids = _group(client, names=("Khác",))
+        assert client.post("/api/fund/entries", headers=_auth(other), json={"member_id": ids["Hoàng"], "amount": 1000}).status_code == 400
+        assert client.put("/api/fund/settings", headers=_auth(other), json={"holder_member_id": ids["Lan"]}).status_code == 400
+        assert client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["Lan"], "amount": 0}).status_code == 422
+        assert client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["Lan"], "amount": 5, "kind": "gift"}).status_code == 422
+        assert client.get("/api/fund").status_code == 401
+        client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["Lan"], "amount": 1000})
+        assert client.get("/api/fund", headers=_auth(other)).json()["cash"] == 0
+        sid = _session(client, token, ids, "Hoàng")
+        assert client.post(f"/api/sessions/{sid}/fund", headers=_auth(other)).status_code == 404
+        empty_sid = client.post(
+            "/api/sessions", headers=_auth(token), json={"title": "Trống", "played_at": "2026-12-11", "participant_ids": list(ids.values())}
+        ).json()["session"]["id"]
+        assert client.post(f"/api/sessions/{empty_sid}/fund", headers=_auth(token)).status_code == 400
+
+
+def test_owner_can_make_the_fund_a_pro_benefit():
+    with TestClient(app) as client:
+        token, ids = _group(client)
+        with db_cursor() as cur:
+            cur.execute("SELECT value FROM app_settings WHERE key = 'monetization_config'")
+            stored = cur.fetchone()
+        cfg = load_monetization_config()
+        try:
+            pro = dict(cfg["pro"], enabled=True, fund_pro_only=True)
+            save_monetization_config({**cfg, "pro": pro})
+            fund = client.get("/api/fund", headers=_auth(token)).json()
+            assert fund["pro_only"] is True and fund["can_edit"] is False
+            blocked = client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["Lan"], "amount": 1000})
+            assert blocked.status_code == 402
+            # A PRO group (trial included) can use it.
+            with db_cursor() as cur:
+                cur.execute("UPDATE groups SET plan = 'pro', pro_until = '2099-01-01' WHERE invite_code IS NOT NULL")
+            assert client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["Lan"], "amount": 1000}).status_code == 201
+        finally:
+            with db_cursor() as cur:
+                cur.execute("UPDATE groups SET plan = 'free', pro_until = NULL")
+                if stored:
+                    cur.execute("UPDATE app_settings SET value = ? WHERE key = 'monetization_config'", (stored["value"],))
+            if not stored:
+                reset_monetization_config()

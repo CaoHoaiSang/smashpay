@@ -421,6 +421,10 @@
         signup_create: "Tạo lịch đăng ký buổi tới",
         signup_share: "Chia sẻ link đăng ký buổi",
         signup_view: "Người chơi mở link đăng ký",
+        fund_open: "Mở Quỹ nhóm",
+        fund_entry: "Ghi nộp/rút quỹ",
+        fund_session: "Trừ quỹ cho 1 buổi",
+        fund_remind: "Nhắc nộp quỹ qua Zalo",
         pairing_plan: "Chia cặp cân sức (lượt được xếp)",
         pro_open: "Mở bảng giá PRO",
         pro_plan: "Chọn gói PRO",
@@ -834,6 +838,8 @@
           ${adminInput("pro.referral_days", pro.referral_days ?? 30, { label: "Tặng nhóm giới thiệu khi nhóm được mời trả PRO (ngày, 0 = tắt)", type: "number", extra: 'min="0" max="365" step="1" inputmode="numeric"' })}
         </div>
         <p class="muted small" style="margin:0;">Mỗi nhóm chỉ dùng thử 1 lần (nhóm từng có PRO thì không). Ngày tặng giới thiệu chỉ cộng 1 lần khi bạn bật PRO trả phí từ 30 ngày trở lên cho nhóm được mời.</p>
+        <div style="margin-top:10px;">${adminSwitch("pro.fund_pro_only", pro.fund_pro_only, "Quỹ nhóm chỉ dành cho nhóm PRO")}</div>
+        <p class="muted small" style="margin:4px 0 0;">Bật: nhóm miễn phí vẫn xem được quỹ nhưng muốn ghi nộp quỹ / trừ quỹ phải nâng cấp (hoặc dùng thử). Tắt: miễn phí cho mọi nhóm. Chỉ có hiệu lực khi đang bật bán PRO.</p>
       </section>`
           : ""
       }

@@ -6692,6 +6692,338 @@ body.is-pro-group .tip-nudge {
   white-space: nowrap;
 }
 
+/* Group fund (quỹ nhóm) */
+.fund-card {
+  border: 1px solid #fbcfe8;
+  background: linear-gradient(135deg, #fdf2f8 0%, #ffffff 55%);
+}
+
+.fund-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fund-head .ico-lg {
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
+
+.fund-head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.fund-head-text h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: #065f46;
+}
+
+.fund-head-text p {
+  margin: 2px 0 0;
+}
+
+.fund-cash {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid #fbcfe8;
+}
+
+.fund-cash small {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.fund-cash strong {
+  color: #be185d;
+  font-size: 1.05rem;
+}
+
+.fund-cash strong.is-neg,
+.fund-bal,
+.fund-h-amt.is-neg,
+.fund-plan-list .is-neg {
+  color: #dc2626;
+}
+
+.fund-steps {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.fund-alert {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.fund-members {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fund-members li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.fund-members li.is-neg {
+  background: #fff1f2;
+}
+
+.fund-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fund-name small {
+  color: var(--text-muted);
+}
+
+.fund-bal {
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.fund-members li:not(.is-neg) .fund-bal {
+  color: #059669;
+}
+
+.fund-members li.is-zero .fund-bal {
+  color: var(--text-muted);
+}
+
+.fund-more {
+  display: block;
+  margin: 6px auto 0;
+}
+
+.fund-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.fund-history {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.86rem;
+}
+
+.fund-history li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-bottom: 1px dashed #f1f5f9;
+}
+
+.fund-h-date {
+  flex: none;
+  width: 42px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.fund-h-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.fund-h-main small {
+  color: var(--text-muted);
+}
+
+.fund-h-amt {
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.fund-h-amt.is-pos,
+.fund-plan-list .is-pos {
+  color: #059669;
+}
+
+.fund-history-empty {
+  margin: 10px 0 0;
+}
+
+.fund-lock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.84rem;
+}
+
+.fund-kind-switch,
+.fund-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fund-kind-switch {
+  margin-bottom: 12px;
+}
+
+.fund-quick {
+  margin-top: 8px;
+}
+
+.session-fund-box {
+  margin-bottom: 12px;
+}
+
+.fund-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px dashed #f9a8d4;
+  border-radius: 14px;
+  background: #fdf2f8;
+  color: #9d174d;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fund-hint span:nth-child(2) {
+  flex: 1;
+}
+
+.fund-plan,
+.fund-applied {
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid #fbcfe8;
+  background: linear-gradient(135deg, #fdf2f8 0%, #ffffff 70%);
+}
+
+.fund-plan-head,
+.fund-applied {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fund-plan-head .ico-lg,
+.fund-applied .ico-lg {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+
+.fund-plan-head div,
+.fund-applied-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fund-plan-head small,
+.fund-applied-text small {
+  color: var(--text-muted);
+}
+
+.fund-applied-text {
+  flex: 1;
+}
+
+.fund-applied.is-outdated {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
+.fund-applied-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+
+.fund-plan-list {
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 4px 12px;
+  font-size: 0.88rem;
+}
+
+.fund-plan-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.fund-plan-list li span:last-child {
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .fund-head {
+    flex-wrap: wrap;
+  }
+
+  .fund-cash {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .fund-applied {
+    flex-wrap: wrap;
+  }
+}
+
 /* Sign-up sheets for the next session (đăng ký buổi tới) */
 .signups-card {
   padding: 14px 16px;

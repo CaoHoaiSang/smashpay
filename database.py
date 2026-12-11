@@ -188,6 +188,7 @@ def init_db() -> None:
         _ensure_monetization_tables(cur)
         _ensure_match_tables(cur)
         _ensure_signup_tables(cur)
+        _ensure_fund_tables(cur)
         _ensure_scale_indexes(cur)
         _ensure_referrals(cur)
         _attach_legacy_rows(cur)
@@ -296,6 +297,51 @@ def _ensure_match_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_matches_group ON matches(group_id, played_at, id);
         """
     )
+
+
+def _ensure_fund_tables(cur) -> None:
+    """Group fund (quỹ nhóm). Every row is a signed amount:
+    - deposit (member_id set, > 0) and withdraw (member_id set, < 0) move the member's
+      balance and the cash the holder keeps;
+    - session rows (session_id set) record a session paid through the fund: member rows
+      change only that member's balance, the row with member_id NULL changes only the cash
+      (what the holder paid out of the fund).
+    So the cash always equals the sum of the member balances."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS fund_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            member_id INTEGER DEFAULT NULL,
+            kind TEXT NOT NULL,
+            amount INTEGER NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            entry_date TEXT NOT NULL,
+            session_id INTEGER DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_fund_group ON fund_entries(group_id, entry_date, id);
+        CREATE INDEX IF NOT EXISTS idx_fund_session ON fund_entries(session_id);
+        CREATE TABLE IF NOT EXISTS fund_settings (
+            group_id INTEGER PRIMARY KEY,
+            holder_member_id INTEGER DEFAULT NULL,
+            monthly_amount INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (holder_member_id) REFERENCES members(id) ON DELETE SET NULL
+        );
+        """
+    )
+    for column, ddl in (
+        ("fund_applied_at", "ALTER TABLE sessions ADD COLUMN fund_applied_at TEXT DEFAULT NULL"),
+        ("fund_marked_ids", "ALTER TABLE sessions ADD COLUMN fund_marked_ids TEXT NOT NULL DEFAULT '[]'"),
+    ):
+        cur.execute("PRAGMA table_info(sessions)")
+        if column not in {row[1] for row in cur.fetchall()}:
+            cur.execute(ddl)
 
 
 def _ensure_signup_tables(cur) -> None:
