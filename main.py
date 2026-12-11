@@ -19,12 +19,17 @@ from calculator import calculate_session_summary, session_is_settled
 from database import DB_PATH, backup_db_daily, db_cursor, init_db, make_code
 from monetization import (
     ALLOWED_EVENT_TYPES,
+    MAX_AFFILIATES,
+    admin_monetization_view,
     collect_admin_stats,
     get_admin_key,
     load_dotenv,
     load_monetization_config,
     record_monetization_event,
+    reset_monetization_config,
+    save_monetization_config,
 )
+from rate_limit import SlidingWindowLimiter
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -132,6 +137,45 @@ class GroupRequestIn(BaseModel):
 class MonetizationEventIn(BaseModel):
     event_type: str = Field(..., min_length=1, max_length=40)
     target_id: str = Field(default="", max_length=80)
+
+
+class TipConfigIn(BaseModel):
+    enabled: bool = True
+    bank_id: str = Field(default="", max_length=20)
+    account_no: str = Field(default="", max_length=30)
+    account_name: str = Field(default="", max_length=80)
+    title: str = Field(default="", max_length=80)
+    subtitle: str = Field(default="", max_length=300)
+    amounts: List[int] = Field(default_factory=list, max_length=6)
+    note_prefix: str = Field(default="", max_length=50)
+
+
+class SponsorConfigIn(BaseModel):
+    enabled: bool = True
+    badge: str = Field(default="", max_length=24)
+    title: str = Field(default="", max_length=80)
+    description: str = Field(default="", max_length=200)
+    cta_text: str = Field(default="", max_length=30)
+    url: str = Field(default="", max_length=500)
+    promo_code: str = Field(default="", max_length=30)
+
+
+class AffiliateItemIn(BaseModel):
+    id: str = Field(default="", max_length=40)
+    enabled: bool = True
+    category_tag: str = Field(default="", max_length=40)
+    title: str = Field(default="", max_length=80)
+    subtitle: str = Field(default="", max_length=120)
+    badge: str = Field(default="", max_length=24)
+    price_hint: str = Field(default="", max_length=30)
+    cta_text: str = Field(default="", max_length=30)
+    url: str = Field(default="", max_length=500)
+
+
+class MonetizationConfigIn(BaseModel):
+    tip: TipConfigIn = Field(default_factory=TipConfigIn)
+    sponsor: SponsorConfigIn = Field(default_factory=SponsorConfigIn)
+    affiliates: List[AffiliateItemIn] = Field(default_factory=list, max_length=MAX_AFFILIATES)
 
 
 # ---------- Group access ----------
@@ -1423,14 +1467,62 @@ def get_monetization_config():
     return load_monetization_config()
 
 
+# One process serves every group, so throttle the anonymous endpoints per client IP.
+_event_limiter = SlidingWindowLimiter(limit=120, window_seconds=60)
+_admin_failures = SlidingWindowLimiter(limit=10, window_seconds=600)
+MIN_ADMIN_KEY_LEN_FOR_WRITE = 12
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first[:64]
+    return request.client.host if request.client else "unknown"
+
+
+def require_admin(request: Request, x_admin_key: Optional[str] = Header(default=None)) -> str:
+    expected = get_admin_key()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="Chưa cấu hình biến môi trường SMASHPAY_ADMIN_KEY trên máy chủ.",
+        )
+    ip = _client_ip(request)
+    if _admin_failures.blocked(ip):
+        raise HTTPException(status_code=429, detail="Nhập sai mã quản trị quá nhiều lần. Thử lại sau 10 phút.")
+    if not x_admin_key or not hmac.compare_digest(x_admin_key.strip().encode(), expected.encode()):
+        _admin_failures.record(ip)
+        raise HTTPException(status_code=403, detail="Mã quản trị không đúng.")
+    return expected
+
+
+def require_admin_write(expected: str = Depends(require_admin)) -> str:
+    # Saving can redirect the coffee-tip bank account, so a guessable key must not unlock it.
+    if len(expected) < MIN_ADMIN_KEY_LEN_FOR_WRITE:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"SMASHPAY_ADMIN_KEY trên máy chủ đang ngắn hơn {MIN_ADMIN_KEY_LEN_FOR_WRITE} ký tự. "
+                "Hãy đặt mã dài hơn (tab Environment trên Botkeep) để mở khóa chức năng lưu cấu hình."
+            ),
+        )
+    return expected
+
+
 @app.post("/api/monetization/events")
 def track_monetization_event(
     payload: MonetizationEventIn,
+    request: Request,
     authorization: Optional[str] = Header(default=None),
 ):
     event_type = payload.event_type.strip()
     if event_type not in ALLOWED_EVENT_TYPES:
         raise HTTPException(status_code=400, detail="Loại sự kiện không hợp lệ.")
+    if not _event_limiter.hit(_client_ip(request)):
+        # Silently drop floods so stats stay meaningful; the UI never waits on this call.
+        return {"ok": True, "throttled": True}
     group_id = _optional_group_id(authorization)
     with db_cursor() as cur:
         record_monetization_event(cur, event_type, payload.target_id, group_id=group_id)
@@ -1438,17 +1530,29 @@ def track_monetization_event(
 
 
 @app.get("/api/admin/stats")
-def get_admin_stats(x_admin_key: Optional[str] = Header(default=None)):
-    expected = get_admin_key()
-    if not expected:
-        raise HTTPException(
-            status_code=503,
-            detail="Chưa cấu hình biến môi trường SMASHPAY_ADMIN_KEY trên máy chủ.",
-        )
-    if not x_admin_key or not hmac.compare_digest(x_admin_key.strip(), expected):
-        raise HTTPException(status_code=403, detail="Mã quản trị không đúng.")
+def get_admin_stats(_: str = Depends(require_admin)):
     with db_cursor() as cur:
         return collect_admin_stats(cur)
+
+
+@app.get("/api/admin/monetization")
+def get_admin_monetization(_: str = Depends(require_admin)):
+    return admin_monetization_view()
+
+
+@app.put("/api/admin/monetization")
+def put_admin_monetization(payload: MonetizationConfigIn, _: str = Depends(require_admin_write)):
+    try:
+        save_monetization_config(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**admin_monetization_view(), "public": load_monetization_config()}
+
+
+@app.delete("/api/admin/monetization")
+def delete_admin_monetization(_: str = Depends(require_admin_write)):
+    reset_monetization_config()
+    return {**admin_monetization_view(), "public": load_monetization_config()}
 
 
 # ---------- Health & Static Frontend ----------

@@ -180,6 +180,7 @@ def init_db() -> None:
             pass
         _ensure_access_extras(cur)
         _ensure_monetization_tables(cur)
+        _ensure_scale_indexes(cur)
         _attach_legacy_rows(cur)
 
 
@@ -195,6 +196,31 @@ def _ensure_monetization_tables(cur) -> None:
             FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL
         );
         CREATE INDEX IF NOT EXISTS idx_monetization_events_created ON monetization_events(created_at);
+        CREATE INDEX IF NOT EXISTS idx_monetization_events_type ON monetization_events(event_type, target_id);
+
+        -- Owner-editable settings (e.g. monetization config) kept in the DB so a
+        -- Botkeep "Merge files" sync never overwrites what the admin saved.
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        );
+        """
+    )
+
+
+def _ensure_scale_indexes(cur) -> None:
+    """Indexes for per-group lookups so many groups can share one SQLite file."""
+    cur.executescript(
+        """
+        CREATE INDEX IF NOT EXISTS idx_members_group ON members(group_id, is_active);
+        CREATE INDEX IF NOT EXISTS idx_sessions_group ON sessions(group_id, played_at);
+        CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at);
+        CREATE INDEX IF NOT EXISTS idx_access_tokens_group ON access_tokens(group_id, status);
+        CREATE INDEX IF NOT EXISTS idx_expenses_session ON expenses(session_id);
+        CREATE INDEX IF NOT EXISTS idx_expense_items_expense ON expense_items(expense_id);
+        CREATE INDEX IF NOT EXISTS idx_settlements_session ON settlements(session_id);
+        CREATE INDEX IF NOT EXISTS idx_join_requests_group ON join_requests(group_id, status);
         """
     )
 

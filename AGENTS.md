@@ -13,9 +13,10 @@
 | `main.py` | API server FastAPI, GZipMiddleware, startup hooks | Khi khởi động gọi `load_dotenv()`, `init_db()`, `_prune_all_orphaned_expense_participants()`, `backup_db_daily()`. |
 | `database.py` | Kết nối SQLite WAL (`PRAGMA foreign_keys=ON`), schema & migrations | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). |
 | `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. |
-| `monetization.py` | Nạp `.env`, đọc cấu hình kiếm tiền, ghi nhận sự kiện & thống kê admin | Cho phép biến môi trường ghi đè `monetization.json`; chặn URL không phải `http/https`. |
+| `monetization.py` | Nạp `.env`, đọc/lưu cấu hình kiếm tiền, ghi nhận sự kiện & thống kê admin | Thứ tự ưu tiên: **cấu hình đã lưu trong bảng `app_settings`** → biến môi trường `SMASHPAY_*` → `monetization.json`. Chặn URL không phải `http/https`. |
+| `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Dùng cho `/api/monetization/events` (120 lượt/phút/IP) và chống dò `X-Admin-Key` (10 lần sai/10 phút/IP → 429). Chỉ đúng khi chạy **1 tiến trình**. |
 | `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ và Affiliate | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
-| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.10`). |
+| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.11`). |
 | `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
 | `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, kiếm tiền) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
 | `test_calculator.py` | Unit test cho `calculator.py` (12 tests) | Chạy qua `unittest` hoặc `pytest`. |
@@ -54,7 +55,20 @@
 
 Xếp theo thứ tự ưu tiên từ cao xuống thấp:
 
-### Việc 1 (Ưu tiên cao nhất): Cho phép Chủ web tự sửa Link Affiliate & Banner Tài trợ trực tiếp trên `/#admin-stats`
+### ✅ ĐÃ XONG — Việc 1: Chủ web tự sửa Link Affiliate, Banner Tài trợ & tài khoản Tip trên `/#admin-stats`
+- Bảng `app_settings` (key `monetization_config`) trong `data/badminton.db` → sync Botkeep "Merge files" không ghi đè.
+- API: `GET/PUT/DELETE /api/admin/monetization` (dependency `require_admin` dùng chung với `/api/admin/stats`). `DELETE` = quay về `monetization.json`.
+- **Ghi (PUT/DELETE) yêu cầu `SMASHPAY_ADMIN_KEY` dài ≥ 12 ký tự** (vì có thể đổi STK nhận tiền); key ngắn hơn chỉ xem được thống kê.
+- Mỗi affiliate có cờ `enabled`; tối đa 12 thẻ; `id` tự slug & chống trùng; URL không phải http(s) → 400.
+- UI: tab "⚙️ Cấu hình kiếm tiền" trong `#modal-admin-stats`, có nhận diện link (s.shopee.vn ✅ / shopee.vn/search ⚠️ chưa hoa hồng), lượt bấm theo từng thẻ, sắp xếp ↑↓, xác nhận khi đổi STK nhận tiền.
+- Test: `test_monetization.py` (403/503, lưu DB ghi đè file+env, chặn `javascript:`/`data:`, key ngắn, chống dò key, chống spam sự kiện).
+
+### Ghi chú khả năng mở rộng (đã đánh giá 2026-12-11)
+- Kiến trúc FastAPI 1 tiến trình + SQLite WAL, cô lập dữ liệu theo `group_id`, đủ cho vài nghìn nhóm trên 1 slot. Đã thêm index theo `group_id`/`session_id` (`_ensure_scale_indexes`).
+- Khi nào cần tái cấu trúc: chạy nhiều worker/instance (rate limit in-memory sẽ không còn đúng → cần Redis; SQLite nên chuyển Postgres), hoặc khi ghi đồng thời nhiều gây lỗi `database is locked`. Lưu ý `_load_session_full` có ghi DB ngay trong request GET (đồng bộ settlements/status).
+- Còn mở: chưa giới hạn tần suất tạo nhóm (`POST /api/groups`) và tra mã (`/api/groups/lookup`).
+
+### (Lưu trữ) Mô tả gốc của Việc 1
 - **Vấn đề hiện tại:** Muốn thay link `s.shopee.vn/...`, bật Banner Tài trợ hay đổi thông tin nhận cà phê đều phải sửa file `monetization.json` rồi push Git và đồng bộ Botkeep. Chủ web cần thao tác hoàn toàn bằng điện thoại.
 - **Hướng triển khai đề xuất:**
   1. Thêm bảng `app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT)` vào `database.py` (nằm trong `data/badminton.db` nên không bị ghi đè khi sync Botkeep).
@@ -69,7 +83,7 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
   5. Viết test trong `test_monetization.py` kiểm tra từ chối 403/503 khi sai/thiếu key, lưu cấu hình vào DB, override `monetization.json`, và chặn URL `javascript:`.
 
 ### Việc 2: Thay 4 link search Shopee bằng Link Affiliate thật (cần phối hợp với chủ web)
-- Chủ web cần đăng ký bằng tài khoản chính chủ tại `https://affiliate.shopee.vn` (hoặc trên app Shopee: *Tôi → Shopee Tiếp Thị Liên Kết*), `https://accesstrade.vn`, hoặc TikTok Shop Affiliate, sau đó gửi 4 link rút gọn (`https://s.shopee.vn/...`) hoặc tự dán vào trang `/#admin-stats` sau khi **Việc 1** hoàn tất.
+- Chủ web cần đăng ký bằng tài khoản chính chủ tại `https://affiliate.shopee.vn` (hoặc trên app Shopee: *Tôi → Shopee Tiếp Thị Liên Kết*), `https://accesstrade.vn`, hoặc TikTok Shop Affiliate, rồi **tự dán link rút gọn (`https://s.shopee.vn/...`) vào tab "Cấu hình kiếm tiền" trên `/#admin-stats`** (Việc 1 đã xong). Trong lúc chờ duyệt có thể bỏ tick "Hiển thị" từng thẻ.
 - Nếu chủ web muốn tránh hiển thị các link search không sinh lời trong thời gian chờ Shopee duyệt (1–5 ngày làm việc), có thể thêm cờ `"enabled": true/false` cho từng affiliate item hoặc tạm xóa `url` trong config.
 
 ### Việc 3: Mở rộng kênh thu tiền trực tiếp không phụ thuộc sàn (tùy chọn với chủ web)

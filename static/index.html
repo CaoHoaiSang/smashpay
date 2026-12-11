@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.10" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.11" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -999,11 +999,26 @@
       <div class="modal-body">
         <form id="form-admin-stats-auth" class="admin-auth-row">
           <input type="password" id="input-admin-key" placeholder="Nhập SMASHPAY_ADMIN_KEY..." required />
-          <button type="submit" class="btn btn-primary btn-sm">Xem thống kê</button>
+          <button type="submit" class="btn btn-primary btn-sm">Đăng nhập</button>
           <button type="button" id="btn-admin-logout" class="btn btn-secondary btn-sm hidden">Thoát</button>
         </form>
+        <div id="admin-tabs" class="admin-tabs hidden" role="tablist" aria-label="Khu vực quản trị">
+          <button type="button" class="admin-tab active" role="tab" data-admin-tab="stats" aria-selected="true">📊 Thống kê</button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="config" aria-selected="false">⚙️ Cấu hình kiếm tiền</button>
+        </div>
         <p id="admin-stats-error" class="warning-banner hidden"></p>
         <div id="admin-stats-content" class="hidden"></div>
+        <div id="admin-config-panel" class="hidden">
+          <p id="admin-config-status" class="admin-config-status"></p>
+          <form id="form-admin-config" novalidate>
+            <div id="admin-config-fields"></div>
+            <div class="admin-config-actions">
+              <button type="button" id="btn-admin-config-reset" class="btn btn-ghost-danger btn-sm">↺ Về mặc định</button>
+              <span id="admin-config-dirty" class="admin-config-dirty hidden">● Chưa lưu</span>
+              <button type="submit" id="btn-admin-config-save" class="btn btn-primary btn-sm">💾 Lưu cấu hình</button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   </div>
@@ -1248,6 +1263,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=5.10"></script>
+  <script src="/static/app.js?v=5.11"></script>
 </body>
 </html>

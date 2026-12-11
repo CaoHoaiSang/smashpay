@@ -2,8 +2,11 @@
 
 import json
 import os
+import sqlite3
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+from database import db_cursor
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
 ALLOWED_EVENT_TYPES = frozenset(
@@ -74,7 +77,7 @@ def _parse_amounts(raw: Any) -> List[int]:
             val = int(item)
         except (TypeError, ValueError):
             continue
-        if val > 0 and val not in parsed:
+        if 0 < val <= 100_000_000 and val not in parsed:
             parsed.append(val)
     return parsed[:6] if parsed else list(DEFAULT_TIP_AMOUNTS)
 
@@ -90,96 +93,229 @@ def _read_raw_file() -> Dict[str, Any]:
         return {}
 
 
-def _env_str(name: str, fallback: Any = "") -> str:
+def _env_value(name: str) -> Optional[str]:
     val = os.environ.get(name)
     if val is not None and val.strip():
         return val.strip()
-    return str(fallback or "").strip()
+    return None
+
+
+def _text(raw: Any, limit: int) -> str:
+    return str(raw if raw is not None else "").strip()[:limit]
+
+
+def _as_bool(raw: Any, default: bool = True) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, str):
+        return raw.strip().lower() not in ("0", "false", "no", "off", "")
+    return bool(raw)
+
+
+# Environment variable → (section, field). Only used when no admin-saved config exists.
+_ENV_OVERRIDES = {
+    "SMASHPAY_TIP_BANK_ID": ("tip", "bank_id"),
+    "SMASHPAY_TIP_ACCOUNT_NO": ("tip", "account_no"),
+    "SMASHPAY_TIP_ACCOUNT_NAME": ("tip", "account_name"),
+    "SMASHPAY_TIP_TITLE": ("tip", "title"),
+    "SMASHPAY_TIP_SUBTITLE": ("tip", "subtitle"),
+    "SMASHPAY_TIP_AMOUNTS": ("tip", "amounts"),
+    "SMASHPAY_TIP_NOTE_PREFIX": ("tip", "note_prefix"),
+    "SMASHPAY_SPONSOR_BADGE": ("sponsor", "badge"),
+    "SMASHPAY_SPONSOR_TITLE": ("sponsor", "title"),
+    "SMASHPAY_SPONSOR_DESC": ("sponsor", "description"),
+    "SMASHPAY_SPONSOR_CTA": ("sponsor", "cta_text"),
+    "SMASHPAY_SPONSOR_URL": ("sponsor", "url"),
+    "SMASHPAY_SPONSOR_CODE": ("sponsor", "promo_code"),
+}
+
+SETTINGS_KEY = "monetization_config"
+MAX_AFFILIATES = 12
+DEFAULT_TIP_TITLE = "Mời tác giả ly cà phê"
+DEFAULT_TIP_SUBTITLE = "SmashPay miễn phí cho mọi nhóm cầu lông. Mời mình ly cà phê để duy trì server nhé!"
+DEFAULT_TIP_NOTE = "Ung ho SmashPay"
+
+
+def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
+    tip = dict(raw.get("tip")) if isinstance(raw.get("tip"), dict) else {}
+    sponsor = dict(raw.get("sponsor")) if isinstance(raw.get("sponsor"), dict) else {}
+    sections = {"tip": tip, "sponsor": sponsor}
+    for env_name, (section, field) in _ENV_OVERRIDES.items():
+        val = _env_value(env_name)
+        if val is not None:
+            sections[section][field] = val
+    affiliates = raw.get("affiliates")
+    env_aff = _env_value("SMASHPAY_AFFILIATES_JSON")
+    if env_aff:
+        try:
+            parsed = json.loads(env_aff)
+            if isinstance(parsed, list):
+                affiliates = parsed
+        except json.JSONDecodeError:
+            pass
+    return {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
+
+
+def _slug(raw: Any) -> str:
+    cleaned = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in str(raw or "").strip().lower())
+    cleaned = "-".join(part for part in cleaned.split("-") if part)
+    return cleaned[:40]
+
+
+def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict[str, Any]:
+    """Full, editable shape (keeps disabled items and empty URLs so the admin can fill them).
+
+    With strict=True a non-empty URL that is not http(s) raises ValueError instead of being
+    silently cleared, so the admin form can tell the owner which link is wrong.
+    """
+    raw = raw if isinstance(raw, dict) else {}
+
+    def url_of(value: Any, label: str) -> str:
+        text = _text(value, 500)
+        if not text:
+            return ""
+        safe = _safe_http_url(text)
+        if not safe:
+            if strict:
+                raise ValueError(f"{label}: link phải bắt đầu bằng https:// hoặc http://")
+            return ""
+        return safe
+
+    tip_raw = raw.get("tip") if isinstance(raw.get("tip"), dict) else {}
+    bank_id = "".join(ch for ch in _text(tip_raw.get("bank_id"), 20).upper() if ch.isalnum())
+    account_no = "".join(ch for ch in _text(tip_raw.get("account_no"), 30) if ch.isalnum())
+    tip = {
+        "enabled": _as_bool(tip_raw.get("enabled"), True),
+        "bank_id": bank_id,
+        "account_no": account_no,
+        "account_name": _text(tip_raw.get("account_name"), 80).upper(),
+        "title": _text(tip_raw.get("title"), 80) or DEFAULT_TIP_TITLE,
+        "subtitle": _text(tip_raw.get("subtitle"), 300) or DEFAULT_TIP_SUBTITLE,
+        "amounts": _parse_amounts(tip_raw.get("amounts")),
+        "note_prefix": _text(tip_raw.get("note_prefix"), 50) or DEFAULT_TIP_NOTE,
+    }
+
+    sponsor_raw = raw.get("sponsor") if isinstance(raw.get("sponsor"), dict) else {}
+    sponsor = {
+        "enabled": _as_bool(sponsor_raw.get("enabled"), True),
+        "badge": _text(sponsor_raw.get("badge"), 24) or "Tài trợ",
+        "title": _text(sponsor_raw.get("title"), 80),
+        "description": _text(sponsor_raw.get("description"), 200),
+        "cta_text": _text(sponsor_raw.get("cta_text"), 30) or "Xem ưu đãi",
+        "url": url_of(sponsor_raw.get("url"), "Banner tài trợ"),
+        "promo_code": _text(sponsor_raw.get("promo_code"), 30),
+    }
+
+    affiliates: List[Dict[str, Any]] = []
+    seen_ids = set()
+    aff_raw = raw.get("affiliates") if isinstance(raw.get("affiliates"), list) else []
+    for idx, item in enumerate(aff_raw):
+        if not isinstance(item, dict):
+            continue
+        title = _text(item.get("title"), 80)
+        url_text = _text(item.get("url"), 500)
+        if not title and not url_text:
+            continue  # blank row from the form
+        base_id = _slug(item.get("id")) or f"item-{idx + 1}"
+        item_id = base_id
+        suffix = 2
+        while item_id in seen_ids:
+            item_id = f"{base_id[:36]}-{suffix}"
+            suffix += 1
+        seen_ids.add(item_id)
+        affiliates.append(
+            {
+                "id": item_id,
+                "enabled": _as_bool(item.get("enabled"), True),
+                "category_tag": _text(item.get("category_tag"), 40) or "Đề xuất",
+                "title": title,
+                "subtitle": _text(item.get("subtitle"), 120),
+                "badge": _text(item.get("badge"), 24),
+                "price_hint": _text(item.get("price_hint"), 30),
+                "cta_text": _text(item.get("cta_text"), 30) or "Xem ngay",
+                "url": url_of(url_text, f"Sản phẩm “{title or item_id}”"),
+            }
+        )
+        if len(affiliates) >= MAX_AFFILIATES:
+            break
+
+    return {"tip": tip, "sponsor": sponsor, "affiliates": affiliates}
+
+
+def read_saved_config() -> Tuple[Optional[Dict[str, Any]], str]:
+    """Return (config, updated_at) saved from /#admin-stats, or (None, '') when not saved yet."""
+    try:
+        with db_cursor() as cur:
+            cur.execute("SELECT value, updated_at FROM app_settings WHERE key = ?", (SETTINGS_KEY,))
+            row = cur.fetchone()
+    except sqlite3.OperationalError:
+        return None, ""
+    if not row:
+        return None, ""
+    try:
+        data = json.loads(row["value"])
+    except (TypeError, json.JSONDecodeError):
+        return None, ""
+    return (data if isinstance(data, dict) else None), str(row["updated_at"] or "")
+
+
+def save_monetization_config(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate (strict URLs) and persist the admin config; returns the stored editable shape."""
+    cfg = normalize_editable_config(raw, strict=True)
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (?, ?, datetime('now', 'localtime'))
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (SETTINGS_KEY, json.dumps(cfg, ensure_ascii=False)),
+        )
+    return cfg
+
+
+def reset_monetization_config() -> None:
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM app_settings WHERE key = ?", (SETTINGS_KEY,))
+
+
+def _effective_editable() -> Tuple[Dict[str, Any], str, str]:
+    """Saved admin config wins; otherwise monetization.json with SMASHPAY_* env overrides."""
+    load_dotenv()
+    saved, updated_at = read_saved_config()
+    if saved is not None:
+        return normalize_editable_config(saved), "saved", updated_at
+    return normalize_editable_config(_apply_env_overlay(_read_raw_file())), "default", ""
+
+
+def admin_monetization_view() -> Dict[str, Any]:
+    cfg, source, updated_at = _effective_editable()
+    return {"source": source, "updated_at": updated_at, "config": cfg}
+
+
+def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    tip = cfg["tip"]
+    tip_config = None
+    if tip["enabled"] and tip["bank_id"] and tip["account_no"]:
+        tip_config = {key: tip[key] for key in tip if key != "enabled"}
+
+    sponsor = cfg["sponsor"]
+    sponsor_config = None
+    if sponsor["enabled"] and sponsor["title"] and sponsor["url"]:
+        sponsor_config = {key: sponsor[key] for key in sponsor if key != "enabled"}
+
+    affiliates = [
+        {key: item[key] for key in item if key != "enabled"}
+        for item in cfg["affiliates"]
+        if item["enabled"] and item["title"] and item["url"]
+    ]
+    return {"tip": tip_config, "sponsor": sponsor_config, "affiliates": affiliates}
 
 
 def load_monetization_config() -> Dict[str, Any]:
-    """Return public monetization settings; unconfigured slots are omitted."""
-    load_dotenv()
-    raw = _read_raw_file()
-
-    tip_raw = raw.get("tip") if isinstance(raw.get("tip"), dict) else {}
-    bank_id = _env_str("SMASHPAY_TIP_BANK_ID", tip_raw.get("bank_id")).upper()
-    account_no = _env_str("SMASHPAY_TIP_ACCOUNT_NO", tip_raw.get("account_no"))
-    account_name = _env_str("SMASHPAY_TIP_ACCOUNT_NAME", tip_raw.get("account_name")).upper()
-    amounts_raw = os.environ.get("SMASHPAY_TIP_AMOUNTS") or tip_raw.get("amounts")
-    tip_enabled = bool(tip_raw.get("enabled", True)) and bool(bank_id and account_no)
-    tip_config = (
-        {
-            "bank_id": bank_id,
-            "account_no": account_no,
-            "account_name": account_name,
-            "title": _env_str("SMASHPAY_TIP_TITLE", tip_raw.get("title") or "Mời tác giả ly cà phê"),
-            "subtitle": _env_str(
-                "SMASHPAY_TIP_SUBTITLE",
-                tip_raw.get("subtitle")
-                or "SmashPay miễn phí cho mọi nhóm cầu lông. Mời mình ly cà phê để duy trì server nhé!",
-            ),
-            "amounts": _parse_amounts(amounts_raw),
-            "note_prefix": _env_str("SMASHPAY_TIP_NOTE_PREFIX", tip_raw.get("note_prefix") or "Ung ho SmashPay"),
-        }
-        if tip_enabled
-        else None
-    )
-
-    sponsor_raw = raw.get("sponsor") if isinstance(raw.get("sponsor"), dict) else {}
-    sponsor_title = _env_str("SMASHPAY_SPONSOR_TITLE", sponsor_raw.get("title"))
-    sponsor_url = _safe_http_url(_env_str("SMASHPAY_SPONSOR_URL", sponsor_raw.get("url")))
-    sponsor_enabled = bool(sponsor_raw.get("enabled", True)) and bool(sponsor_title and sponsor_url)
-    sponsor_config = (
-        {
-            "badge": _env_str("SMASHPAY_SPONSOR_BADGE", sponsor_raw.get("badge") or "Tài trợ"),
-            "title": sponsor_title,
-            "description": _env_str("SMASHPAY_SPONSOR_DESC", sponsor_raw.get("description")),
-            "cta_text": _env_str("SMASHPAY_SPONSOR_CTA", sponsor_raw.get("cta_text") or "Xem ưu đãi"),
-            "url": sponsor_url,
-            "promo_code": _env_str("SMASHPAY_SPONSOR_CODE", sponsor_raw.get("promo_code")),
-        }
-        if sponsor_enabled
-        else None
-    )
-
-    aff_raw = raw.get("affiliates")
-    env_aff = os.environ.get("SMASHPAY_AFFILIATES_JSON", "").strip()
-    if env_aff:
-        try:
-            parsed_aff = json.loads(env_aff)
-            if isinstance(parsed_aff, list):
-                aff_raw = parsed_aff
-        except json.JSONDecodeError:
-            pass
-
-    affiliates: List[Dict[str, str]] = []
-    if isinstance(aff_raw, list):
-        for idx, item in enumerate(aff_raw):
-            if not isinstance(item, dict):
-                continue
-            title = str(item.get("title") or "").strip()
-            url = _safe_http_url(item.get("url"))
-            if not title or not url:
-                continue
-            affiliates.append(
-                {
-                    "id": str(item.get("id") or f"item-{idx + 1}").strip()[:40],
-                    "category_tag": str(item.get("category_tag") or "Đề xuất").strip()[:40],
-                    "title": title[:80],
-                    "subtitle": str(item.get("subtitle") or "").strip()[:120],
-                    "badge": str(item.get("badge") or "").strip()[:24],
-                    "price_hint": str(item.get("price_hint") or "").strip()[:30],
-                    "cta_text": str(item.get("cta_text") or "Xem ngay").strip()[:30],
-                    "url": url,
-                }
-            )
-
-    return {
-        "tip": tip_config,
-        "sponsor": sponsor_config,
-        "affiliates": affiliates,
-    }
+    """Return public monetization settings; unconfigured or disabled slots are omitted."""
+    cfg, _, _ = _effective_editable()
+    return _public_from_editable(cfg)
 
 
 def record_monetization_event(
@@ -279,7 +415,8 @@ def collect_admin_stats(cur) -> Dict[str, Any]:
         for row in cur.fetchall()
     ]
 
-    cfg = load_monetization_config()
+    editable, source, updated_at = _effective_editable()
+    cfg = _public_from_editable(editable)
     return {
         "usage": usage,
         "monetization": {
@@ -290,5 +427,7 @@ def collect_admin_stats(cur) -> Dict[str, Any]:
             "tip_active": cfg["tip"] is not None,
             "sponsor_active": cfg["sponsor"] is not None,
             "affiliates_count": len(cfg["affiliates"]),
+            "source": source,
+            "updated_at": updated_at,
         },
     }
