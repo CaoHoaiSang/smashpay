@@ -14,6 +14,7 @@ from advisor import (
     normalize_answers,
     player_profile,
     recommend,
+    recommend_gear,
     validate_catalog,
     wrap_link,
 )
@@ -261,3 +262,67 @@ def test_chosen_brand_goes_first_but_a_poor_fit_does_not():
     none_here = recommend({"level": "new", "style": "allround", "budget": "u700", "brand": "victor"}, CATALOG)
     assert none_here["rackets"], "fall back to other brands rather than showing nothing"
     assert "Victor" in none_here["brand_note"]
+
+
+# ---------- shoes / strings / shuttles ----------
+
+GEAR = {
+    "shoes": [
+        {"id": "cheap", "brand": "Yonex", "model": "Cheap", "price_vnd": [900_000, 990_000], "traits": ["cushion"]},
+        {"id": "wide", "brand": "Yonex", "model": "Wide", "price_vnd": [1_450_000, 1_700_000], "traits": ["cushion", "wide_fit"]},
+        {"id": "light", "brand": "Victor", "model": "Light", "price_vnd": [1_500_000, 1_900_000], "traits": ["light"]},
+        {"id": "luxury", "brand": "Yonex", "model": "Lux", "price_vnd": [5_000_000, 6_000_000], "traits": ["cushion", "light"]},
+    ],
+    "strings": [
+        {"id": "thick", "brand": "Yonex", "model": "BG65", "gauge_mm": 0.70, "price_vnd_per_set": [100_000, 120_000], "traits": ["durable"]},
+        {"id": "thin", "brand": "Yonex", "model": "Exbolt 63", "gauge_mm": 0.63, "price_vnd_per_set": [190_000, 230_000], "traits": ["repulsion", "sound"]},
+        {"id": "mid", "brand": "Yonex", "model": "BG80", "gauge_mm": 0.68, "price_vnd_per_set": [180_000, 200_000], "traits": ["repulsion", "control"]},
+    ],
+    "shuttles": [
+        {"id": "club", "brand": "Hải Yến", "model": "S90", "price_vnd_per_tube": [300_000, 310_000], "grade": "club"},
+        {"id": "train", "brand": "Vina Star", "model": "Xanh", "price_vnd_per_tube": [250_000, 250_000], "grade": "training"},
+        {"id": "pro", "brand": "Yonex", "model": "AS-40", "price_vnd_per_tube": [1_600_000, 1_700_000], "grade": "tournament"},
+    ],
+}
+
+
+def test_wide_feet_get_wide_shoes_and_budget_is_respected():
+    result = recommend_gear("shoes", {"foot": "wide", "priority": "cushion", "budget": "1000_2000"}, GEAR)
+    ids = [p["id"] for p in result["picks"]]
+    assert ids[0] == "wide"
+    assert "luxury" not in ids
+    assert result["tips"]
+
+
+def test_players_who_break_strings_get_thick_strings_first():
+    result = recommend_gear("strings", {"feel": "repulsion", "breaks": True, "level": "intermediate"}, GEAR)
+    assert result["picks"][0]["id"] == "mid"
+    assert result["picks"][-1]["id"] != "mid"
+    assert result["tension"][0] < result["tension"][1]
+    assert any("mm" in tag for tag in result["picks"][0]["tags"])
+
+
+def test_shuttles_match_use_and_drop_weak_matches():
+    club = recommend_gear("shuttles", {"use": "club", "budget": "any"}, GEAR)
+    assert club["picks"][0]["id"] == "club"
+    tournament = recommend_gear("shuttles", {"use": "tournament", "budget": "any"}, GEAR)
+    assert tournament["picks"][0]["id"] == "pro"
+    assert len(tournament["picks"]) >= 2  # never nearly empty
+
+
+def test_gear_endpoint_validates_kind_and_returns_links(client):
+    res = client.post("/api/advisor/gear", json={"kind": "shoes", "foot": "wide"})
+    assert res.status_code == 200, res.text
+    assert res.json()["picks"][0]["buy_url"].startswith("https://shopee.vn/search?keyword=")
+    assert client.post("/api/advisor/gear", json={"kind": "rackets"}).status_code == 422
+    for kind in ("strings", "shuttles"):
+        assert client.post("/api/advisor/gear", json={"kind": kind}).json()["picks"]
+
+
+def test_shipped_catalog_has_gear_for_every_question():
+    catalog = load_catalog()
+    for budget in ("u1000", "1000_2000", "2000p"):
+        assert recommend_gear("shoes", {"budget": budget}, catalog)["picks"], budget
+    for use in ("training", "club", "tournament"):
+        assert recommend_gear("shuttles", {"use": use, "budget": "any"}, catalog)["picks"], use
+    assert recommend_gear("strings", {}, catalog)["picks"]

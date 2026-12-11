@@ -178,6 +178,20 @@ class AdvisorRacketIn(BaseModel):
     brand: str = Field(default="", max_length=20)
 
 
+class AdvisorGearIn(BaseModel):
+    """Answers for the shoes / strings / shuttles advisor; unknown values use defaults."""
+
+    kind: Literal["shoes", "strings", "shuttles"]
+    foot: str = Field(default="", max_length=20)
+    priority: str = Field(default="", max_length=20)
+    budget: str = Field(default="", max_length=20)
+    feel: str = Field(default="", max_length=20)
+    level: str = Field(default="", max_length=20)
+    breaks: bool = False
+    pain: bool = False
+    use: str = Field(default="", max_length=20)
+
+
 class BankOfferConfigIn(BaseModel):
     enabled: bool = True
     bank_name: str = Field(default="", max_length=40)

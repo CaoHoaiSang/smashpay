@@ -477,3 +477,222 @@ def load_catalog(path: Path = CATALOG_PATH) -> Dict[str, Any]:
         _CACHE["data"] = json.loads(path.read_text(encoding="utf-8"))
         _CACHE["mtime"] = mtime
     return _CACHE["data"]
+
+
+# ---------- shoes, strings, shuttles ----------
+
+GEAR_KINDS = ("shoes", "strings", "shuttles")
+SHOE_BUDGETS: Dict[str, Tuple[int, Optional[int]]] = {
+    "u1000": (0, 1_000_000),
+    "1000_2000": (1_000_000, 2_000_000),
+    "2000p": (2_000_000, None),
+}
+SHUTTLE_BUDGETS: Dict[str, Tuple[int, Optional[int]]] = {
+    "u260": (0, 260_000),
+    "260_320": (240_000, 320_000),
+    "any": (0, None),
+}
+SHOE_TRAIT_TEXT = {
+    "cushion": "Đệm êm",
+    "stability": "Chống lật cổ chân",
+    "light": "Nhẹ",
+    "durable": "Đế bền",
+    "wide_fit": "Form rộng cho chân bè",
+}
+STRING_TRAIT_TEXT = {
+    "durable": "Bền",
+    "repulsion": "Nảy",
+    "sound": "Tiếng nổ to",
+    "control": "Kiểm soát",
+    "hold": "Bám cầu",
+}
+SHUTTLE_GRADE_TEXT = {"training": "Tập luyện", "club": "Phong trào", "tournament": "Thi đấu"}
+
+
+def _choice(raw: Dict[str, Any], key: str, allowed, default: str) -> str:
+    value = str(raw.get(key) or "").strip().lower()
+    return value if value in allowed else default
+
+
+def _fit_budget(price: List[int], bounds: Tuple[int, Optional[int]]) -> str:
+    low, high = bounds
+    pmin, pmax = int(price[0]), int(price[1])
+    if high is not None and pmin > high:
+        return "upgrade" if pmin <= high * 1.25 else "over"
+    if low and pmax < low:
+        return "below"
+    return "in"
+
+
+def _good_first(picks: List[Dict[str, Any]], limit: int = 4, floor: int = 45) -> List[Dict[str, Any]]:
+    """Drop weak matches, but never leave the list nearly empty."""
+    good = [p for p in picks if p["score"] >= floor]
+    return (good if len(good) >= 2 else picks[: max(2, len(good))])[:limit]
+
+
+def _gear_entry(item: Dict[str, Any], price_key: str, words: List[str], link_template: str, **extra) -> Dict[str, Any]:
+    return {
+        "id": item.get("id"),
+        "brand": item.get("brand"),
+        "model": item.get("model"),
+        "price_vnd": item.get(price_key) or [0, 0],
+        "note": item.get("note_vi", ""),
+        "buy_url": wrap_link(shop_search_url(*words, item.get("brand", ""), item.get("model", "")), link_template),
+        **extra,
+    }
+
+
+def _recommend_shoes(raw: Dict[str, Any], catalog: Dict[str, Any], link_template: str) -> Dict[str, Any]:
+    foot = _choice(raw, "foot", ("normal", "wide"), "normal")
+    priority = _choice(raw, "priority", ("cushion", "stability", "light", "durable"), "cushion")
+    budget = _choice(raw, "budget", tuple(SHOE_BUDGETS), "1000_2000")
+    picks = []
+    for shoe in catalog.get("shoes") or []:
+        price = shoe.get("price_vnd") or [0, 0]
+        fit = _fit_budget(price, SHOE_BUDGETS[budget])
+        if fit == "over":
+            continue
+        traits = set(shoe.get("traits") or [])
+        score = 40
+        reasons = []
+        if priority in traits:
+            score += 30
+            reasons.append(f"{SHOE_TRAIT_TEXT[priority]} — đúng điều bạn cần")
+        if foot == "wide":
+            if "wide_fit" in traits:
+                score += 25
+                reasons.append("Form rộng cho bàn chân bè")
+            elif "wide" in str(shoe.get("note_vi", "")).lower():
+                score += 15
+                reasons.append("Có bản Wide cho chân bè — hỏi shop đúng bản")
+            else:
+                score -= 10
+        if "stability" in traits and priority != "stability":
+            score += 5
+        score -= {"in": 0, "below": 6, "upgrade": 4}[fit]
+        picks.append(
+            _gear_entry(
+                shoe,
+                "price_vnd",
+                ["giày cầu lông"],
+                link_template,
+                score=int(_clamp(score, 0, 100)),
+                tags=[SHOE_TRAIT_TEXT[t] for t in shoe.get("traits") or [] if t in SHOE_TRAIT_TEXT],
+                reasons=reasons[:2],
+                upgrade=fit == "upgrade",
+                cheaper=fit == "below",
+            )
+        )
+    picks.sort(key=lambda r: (not r["upgrade"], r["score"]), reverse=True)
+    tips = [
+        "Dùng giày cầu lông (đế cao su bám sân trong nhà), đừng dùng giày chạy bộ — đế cao và mềm dễ lật cổ chân khi đổi hướng.",
+        "Thử giày vào buổi chiều (chân hơi nở) và mang tất thể thao; mũi giày nên dư khoảng một đầu ngón tay.",
+        "Đế mòn trơn hoặc đệm xẹp thì nên thay — giày cũ là nguyên nhân hay gặp của trượt ngã, đau gối.",
+    ]
+    return {"kind": "shoes", "answers": {"foot": foot, "priority": priority, "budget": budget}, "picks": _good_first(picks), "tips": tips}
+
+
+def _recommend_strings(raw: Dict[str, Any], catalog: Dict[str, Any], link_template: str) -> Dict[str, Any]:
+    feel = _choice(raw, "feel", ("durable", "repulsion", "control"), "durable")
+    level = _choice(raw, "level", LEVELS, "casual")
+    breaks = bool(raw.get("breaks"))
+    pain = bool(raw.get("pain"))
+    profile = player_profile(normalize_answers({"level": level, "pain": pain}))
+    want = {feel}
+    if feel == "repulsion":
+        want.add("sound")
+    if feel == "control":
+        want.add("hold")
+    picks = []
+    for item in catalog.get("strings") or []:
+        traits = set(item.get("traits") or [])
+        gauge = float(item.get("gauge_mm") or 0)
+        score = 40 + 25 * len(traits & want)
+        reasons = []
+        if feel in traits:
+            reasons.append(f"{STRING_TRAIT_TEXT[feel]} — đúng cảm giác bạn thích")
+        if breaks:
+            if "durable" in traits or gauge >= 0.68:
+                score += 20
+                reasons.append("Sợi dày, ít đứt")
+            elif gauge and gauge <= 0.65:
+                score -= 20
+        if pain and gauge and gauge <= 0.65:
+            score -= 5
+        price = item.get("price_vnd_per_set") or [0, 0]
+        picks.append(
+            _gear_entry(
+                item,
+                "price_vnd_per_set",
+                ["cước"],
+                link_template,
+                score=int(_clamp(score, 0, 100)),
+                tags=([f"{str(gauge).replace('.', ',')} mm"] if gauge else [])
+                + [STRING_TRAIT_TEXT[t] for t in item.get("traits") or [] if t in STRING_TRAIT_TEXT],
+                reasons=reasons[:2],
+                upgrade=False,
+                cheaper=False,
+                _price=price[0],
+            )
+        )
+    picks.sort(key=lambda r: (r["score"], -r["_price"]), reverse=True)
+    for p in picks:
+        p.pop("_price", None)
+    low, high = profile["tension"]
+    tips = [
+        f"Độ căng gợi ý cho bạn: {low}–{high} lbs. Căng thấp cầu nảy hơn, đỡ đau tay; căng cao kiểm soát tốt nhưng cần lực và kỹ thuật.",
+        "Không đan vượt mức căng tối đa ghi trên thân vợt. Công đan thường thêm khoảng 50k mỗi lần.",
+        "Cước mảnh (≤0,65 mm) nảy và kêu hơn nhưng nhanh đứt; hay đứt cước thì chọn sợi 0,68–0,70 mm.",
+    ]
+    return {
+        "kind": "strings",
+        "answers": {"feel": feel, "level": level, "breaks": breaks, "pain": pain},
+        "tension": [low, high],
+        "picks": _good_first(picks),
+        "tips": tips,
+    }
+
+
+def _recommend_shuttles(raw: Dict[str, Any], catalog: Dict[str, Any], link_template: str) -> Dict[str, Any]:
+    use = _choice(raw, "use", ("training", "club", "tournament"), "club")
+    budget = _choice(raw, "budget", tuple(SHUTTLE_BUDGETS), "260_320")
+    picks = []
+    for item in catalog.get("shuttles") or []:
+        price = item.get("price_vnd_per_tube") or [0, 0]
+        fit = _fit_budget(price, SHUTTLE_BUDGETS[budget])
+        if fit == "over":
+            continue
+        grade = item.get("grade", "")
+        score = 50 + (35 if grade == use else (10 if {grade, use} == {"training", "club"} else -30))
+        score -= {"in": 0, "below": 4, "upgrade": 6}[fit]
+        picks.append(
+            _gear_entry(
+                item,
+                "price_vnd_per_tube",
+                ["ống cầu lông"],
+                link_template,
+                score=int(_clamp(score, 0, 100)),
+                tags=[SHUTTLE_GRADE_TEXT.get(grade, "")] if grade in SHUTTLE_GRADE_TEXT else [],
+                reasons=[f"Đúng nhu cầu {SHUTTLE_GRADE_TEXT[use].lower()}"] if grade == use else [],
+                upgrade=fit == "upgrade",
+                cheaper=fit == "below",
+            )
+        )
+    picks.sort(key=lambda r: (r["score"], -r["price_vnd"][0]), reverse=True)
+    tips = [
+        "Chọn tốc độ cầu theo thời tiết: trời nóng, sân kín cầu bay nhanh hơn → chọn số tốc thấp hơn; trời lạnh chọn số tốc cao hơn.",
+        "Thử tốc: đứng ở vạch cuối sân đánh một cú thấp tay hết lực, cầu rơi cách vạch cuối bên kia khoảng nửa mét đến một mét là vừa.",
+        "Cất ống cầu nơi thoáng mát, tránh nắng; trời hanh khô lông cầu giòn và dễ gãy hơn.",
+    ]
+    return {"kind": "shuttles", "answers": {"use": use, "budget": budget}, "picks": _good_first(picks), "tips": tips}
+
+
+def recommend_gear(kind: str, raw: Optional[Dict[str, Any]], catalog: Dict[str, Any], link_template: str = "") -> Dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    if kind == "shoes":
+        return _recommend_shoes(raw, catalog, link_template)
+    if kind == "strings":
+        return _recommend_strings(raw, catalog, link_template)
+    if kind == "shuttles":
+        return _recommend_shuttles(raw, catalog, link_template)
+    raise ValueError("unknown gear kind")

@@ -1,7 +1,7 @@
 /* SmashPay badminton advisor (#tu-van): racket picker today, more topics as tabs.
  * Lazy-loaded by app.js (loadAdvisorScript) the first time someone opens the advisor.
  * Uses app.js globals: escapeHtml, vnd, showToast, trackMonetizationEvent, iconImg.
- * Tabs: racket picker (API-scored) and a rules explainer (static, searchable, court diagram).
+ * Tabs: racket picker and shoes/strings/shuttles (API-scored), rules explainer (static, searchable).
  * Exposes window.SmashAdvisor.open(tab). */
 (function () {
   "use strict";
@@ -81,6 +81,7 @@
   // Topics shown as tabs. Each one renders itself into its own panel the first time it opens.
   const TABS = [
     { id: "racket", label: "Chọn vợt", icon: "racket", render: renderRacketPanel },
+    { id: "gear", label: "Giày · Cước · Cầu", icon: "shoe", render: renderGearPanel },
     { id: "rules", label: "Luật cầu lông", icon: "rulebook", render: renderRulesPanel },
   ];
 
@@ -104,7 +105,7 @@
 
   function saveAnswers() {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ racket: adv.answers }));
+      localStorage.setItem(STORE_KEY, JSON.stringify({ racket: adv.answers, gear: gear.answers }));
     } catch (_) {}
   }
 
@@ -313,7 +314,7 @@
     return `
       <article class="advisor-string">
         <div>
-          <strong>${escapeHtml(`${s.brand || ""} ${s.model || ""}`.trim())}</strong>
+          <strong>${escapeHtml(displayName(s.brand, s.model))}</strong>
           ${s.gauge_mm ? `<small>${escapeHtml(String(s.gauge_mm).replace(".", ","))} mm</small>` : ""}
           ${s.note ? `<p>${escapeHtml(s.note)}</p>` : ""}
         </div>
@@ -815,6 +816,259 @@
     return false;
   }
 
+
+  // ---------- shoes, strings, shuttles ----------
+
+  const GEAR_FORMS = {
+    shoes: {
+      label: "Giày",
+      intro: "Giày đúng loại giúp bám sân, đỡ lật cổ chân và đỡ đau gối.",
+      questions: [
+        { key: "foot", label: "Bàn chân của bạn", options: [["normal", "Bình thường"], ["wide", "Bè / mu cao"]] },
+        {
+          key: "priority",
+          label: "Bạn cần nhất",
+          options: [
+            ["cushion", "Êm, đỡ đau gối"],
+            ["stability", "Chắc cổ chân"],
+            ["light", "Nhẹ, di chuyển nhanh"],
+            ["durable", "Đế bền"],
+          ],
+        },
+        { key: "budget", label: "Ngân sách", options: [["u1000", "Dưới 1 triệu"], ["1000_2000", "1 – 2 triệu"], ["2000p", "Trên 2 triệu"]] },
+      ],
+      toggles: [],
+      defaults: { foot: "normal", priority: "cushion", budget: "1000_2000" },
+    },
+    strings: {
+      label: "Cước",
+      intro: "Cước quyết định độ nảy và cảm giác cầu không kém gì cây vợt.",
+      questions: [
+        {
+          key: "feel",
+          label: "Bạn thích cảm giác",
+          options: [["durable", "Bền, ít đứt"], ["repulsion", "Nảy, tiếng nổ to"], ["control", "Kiểm soát, bám cầu"]],
+        },
+        {
+          key: "level",
+          label: "Trình độ",
+          options: [["new", "Mới tập"], ["casual", "Phong trào"], ["intermediate", "Khá"], ["advanced", "Thi đấu"]],
+        },
+      ],
+      toggles: [
+        ["breaks", "Hay bị đứt cước"],
+        ["pain", "Hay đau cổ tay / khuỷu tay"],
+      ],
+      defaults: { feel: "durable", level: "casual", breaks: false, pain: false },
+    },
+    shuttles: {
+      label: "Cầu",
+      intro: "Chọn cầu cho nhóm: đúng tốc, đủ bền, giá hợp lý mỗi buổi.",
+      questions: [
+        { key: "use", label: "Dùng để", options: [["training", "Tập luyện"], ["club", "Đánh phong trào"], ["tournament", "Thi đấu / giải"]] },
+        { key: "budget", label: "Giá mỗi ống", options: [["u260", "Dưới 260k"], ["260_320", "260k – 320k"], ["any", "Không giới hạn"]] },
+      ],
+      toggles: [],
+      defaults: { use: "club", budget: "260_320" },
+    },
+  };
+
+  const gear = { kind: "shoes", answers: loadGearAnswers(), seq: 0, timer: null };
+
+  function loadGearAnswers() {
+    const out = {};
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(STORE_KEY) || "{}").gear || {};
+    } catch (_) {}
+    Object.keys(GEAR_FORMS).forEach((kind) => {
+      out[kind] = { ...GEAR_FORMS[kind].defaults, ...(saved && typeof saved[kind] === "object" ? saved[kind] : {}) };
+    });
+    return out;
+  }
+
+  function displayName(brand, model) {
+    const b = String(brand || "").trim();
+    const m = String(model || "").trim();
+    return m.toLowerCase().startsWith(b.toLowerCase()) ? m : `${b} ${m}`.trim();
+  }
+
+  function renderGearPanel(panel) {
+    if (!panel) return;
+    panel.innerHTML = `
+      <div class="gear-switch" role="group" aria-label="Chọn đồ cần tư vấn">
+        ${Object.entries(GEAR_FORMS)
+          .map(([kind, f]) => `<button type="button" class="advisor-chip" data-gear-kind="${kind}">${escapeHtml(f.label)}</button>`)
+          .join("")}
+      </div>
+      <div id="gear-form"></div>
+      <div id="gear-result" class="advisor-result" aria-live="polite"></div>
+    `;
+    renderGearForm();
+  }
+
+  function renderGearForm() {
+    const form = document.getElementById("gear-form");
+    if (!form) return;
+    const f = GEAR_FORMS[gear.kind];
+    const a = gear.answers[gear.kind];
+    document.querySelectorAll("[data-gear-kind]").forEach((btn) => {
+      const on = btn.dataset.gearKind === gear.kind;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    form.innerHTML = `
+      <p class="gear-intro">${escapeHtml(f.intro)}</p>
+      <div class="advisor-questions">
+        ${f.questions
+          .map(
+            (q) => `
+          <fieldset class="advisor-q">
+            <legend>${escapeHtml(q.label)}</legend>
+            <div class="advisor-chips">
+              ${q.options
+                .map(
+                  ([value, label]) =>
+                    `<button type="button" class="advisor-chip${a[q.key] === value ? " active" : ""}" data-gear-q="${q.key}" data-v="${value}" aria-pressed="${
+                      a[q.key] === value ? "true" : "false"
+                    }"><span>${escapeHtml(label)}</span></button>`
+                )
+                .join("")}
+            </div>
+          </fieldset>`
+          )
+          .join("")}
+        ${f.toggles
+          .map(
+            ([key, label]) => `
+          <label class="advisor-pain gear-toggle">
+            <input type="checkbox" data-gear-toggle="${key}" ${a[key] ? "checked" : ""} />
+            <span><strong>${escapeHtml(label)}</strong></span>
+          </label>`
+          )
+          .join("")}
+      </div>`;
+    requestGear();
+  }
+
+  function requestGear() {
+    clearTimeout(gear.timer);
+    gear.timer = setTimeout(fetchGear, 120);
+  }
+
+  async function fetchGear() {
+    const seq = ++gear.seq;
+    const box = document.getElementById("gear-result");
+    box?.classList.add("is-busy");
+    try {
+      const res = await fetch("/api/advisor/gear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: gear.kind, ...gear.answers[gear.kind] }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (seq !== gear.seq) return;
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Chưa lấy được gợi ý, thử lại sau.");
+      renderGearResult(data);
+    } catch (err) {
+      if (seq !== gear.seq) return;
+      if (box) box.innerHTML = `<p class="advisor-error">${escapeHtml(err.message || "Mất kết nối, thử lại nhé.")}</p>`;
+    } finally {
+      if (seq === gear.seq) box?.classList.remove("is-busy");
+    }
+  }
+
+  function gearCard(p, index) {
+    const badge = p.upgrade
+      ? `<span class="advisor-badge is-upgrade">Nhỉnh hơn ngân sách</span>`
+      : p.cheaper
+      ? `<span class="advisor-badge is-saver">Tiết kiệm hơn</span>`
+      : "";
+    return `
+      <article class="advisor-racket gear-card${index === 0 ? " is-top" : ""}">
+        <div class="advisor-rank" aria-label="Hạng ${index + 1}">${index + 1}</div>
+        <div class="advisor-racket-main">
+          <div class="advisor-racket-head">
+            <strong>${escapeHtml(displayName(p.brand, p.model))}</strong>
+            ${badge}
+          </div>
+          ${(p.tags || []).length ? `<div class="advisor-tags">${p.tags.map((t) => `<span>${escapeHtml(t)}</span>`).join("")}</div>` : ""}
+          ${p.note ? `<p class="advisor-note">${escapeHtml(p.note)}</p>` : ""}
+          ${(p.reasons || []).length ? `<ul class="advisor-reasons">${p.reasons.map((t) => `<li class="is-ok">${escapeHtml(t)}</li>`).join("")}</ul>` : ""}
+          <div class="advisor-racket-foot">
+            <span class="advisor-price">${escapeHtml(priceRange(p.price_vnd))}</span>
+            <a class="btn btn-primary btn-sm" href="${escapeHtml(p.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(
+              p.id || ""
+            )}">Xem giá trên Shopee</a>
+          </div>
+        </div>
+      </article>`;
+  }
+
+  function renderGearResult(data) {
+    const box = document.getElementById("gear-result");
+    if (!box) return;
+    const picks = data.picks || [];
+    const unit = { shoes: "", strings: " / vỉ", shuttles: " / ống" }[data.kind] || "";
+    box.innerHTML = `
+      ${
+        data.tension
+          ? `<div class="gear-tension"><small>Độ căng hợp với bạn</small><strong>${data.tension[0]}–${data.tension[1]} lbs</strong></div>`
+          : ""
+      }
+      <section class="advisor-section">
+        <h4>Gợi ý cho bạn${unit ? ` <small class="muted">(giá${escapeHtml(unit)})</small>` : ""}</h4>
+        ${
+          picks.length
+            ? picks.map(gearCard).join("")
+            : `<p class="muted small">Chưa có mẫu nào trong tầm giá này — thử nới ngân sách nhé.</p>`
+        }
+        ${picks.length === 1 ? `<p class="muted small">Tầm giá này mới có 1 mẫu trong danh mục — nới ngân sách để xem thêm.</p>` : ""}
+      </section>
+      ${
+        (data.tips || []).length
+          ? `<section class="advisor-tips"><h4>Mẹo nhỏ</h4><ul>${data.tips.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul></section>`
+          : ""
+      }
+      <p class="advisor-disclaimer">Giá tham khảo tháng 12/2026, thay đổi theo shop. SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua link — giá bạn trả không đổi.</p>
+    `;
+  }
+
+  function onGearClick(e) {
+    const kindBtn = e.target.closest("[data-gear-kind]");
+    if (kindBtn) {
+      if (gear.kind !== kindBtn.dataset.gearKind) {
+        gear.kind = kindBtn.dataset.gearKind;
+        renderGearForm();
+      }
+      return true;
+    }
+    const chip = e.target.closest("[data-gear-q]");
+    if (chip) {
+      const answers = gear.answers[gear.kind];
+      if (answers[chip.dataset.gearQ] === chip.dataset.v) return true;
+      answers[chip.dataset.gearQ] = chip.dataset.v;
+      chip.parentElement.querySelectorAll(".advisor-chip").forEach((el) => {
+        const on = el === chip;
+        el.classList.toggle("active", on);
+        el.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      saveAnswers();
+      requestGear();
+      return true;
+    }
+    return false;
+  }
+
+  function onGearChange(e) {
+    const key = e.target && e.target.dataset ? e.target.dataset.gearToggle : "";
+    if (!key) return false;
+    gear.answers[gear.kind][key] = Boolean(e.target.checked);
+    saveAnswers();
+    requestGear();
+    return true;
+  }
+
   // ---------- events ----------
 
   function onClick(e) {
@@ -823,7 +1077,7 @@
       switchTab(tabBtn.dataset.advisorTab);
       return;
     }
-    if (onRulesClick(e)) return;
+    if (onRulesClick(e) || onGearClick(e)) return;
     const chip = e.target.closest(".advisor-chip[data-q]");
     if (chip) {
       const { q, v } = chip.dataset;
@@ -858,6 +1112,7 @@
   }
 
   function onChange(e) {
+    if (onGearChange(e)) return;
     if (e.target && e.target.id === "advisor-pain") {
       adv.answers.pain = Boolean(e.target.checked);
       saveAnswers();

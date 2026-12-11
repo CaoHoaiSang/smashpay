@@ -6691,6 +6691,81 @@ body.is-pro-group .tip-nudge {
   white-space: nowrap;
 }
 
+/* Gear tab (shoes / strings / shuttles) */
+.gear-switch {
+  display: flex;
+  margin-bottom: 10px;
+  padding: 4px;
+  border-radius: 999px;
+  background: #fdf2f8;
+}
+
+.gear-switch .advisor-chip {
+  flex: 1;
+  min-height: 34px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 0.9rem;
+}
+
+.gear-switch .advisor-chip.active {
+  border-color: #f9a8d4;
+  background: #ffffff;
+  color: #9d174d;
+  box-shadow: 0 2px 8px -4px rgba(219, 39, 119, 0.5);
+}
+
+.gear-intro {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #fdf2f8 0%, #f0fdf4 100%);
+  color: #475569;
+  font-size: 0.86rem;
+}
+
+.gear-toggle {
+  align-items: center;
+  background: #f8fafc;
+  border-color: var(--border);
+}
+
+.gear-toggle input {
+  accent-color: #059669;
+  margin-top: 0;
+}
+
+.gear-toggle strong {
+  color: var(--text);
+}
+
+.gear-tension {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #ecfdf5 0%, #ecfeff 100%);
+  border: 1px solid #d1fae5;
+}
+
+.gear-tension small {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.gear-tension strong {
+  color: #065f46;
+  font-size: 1.15rem;
+}
+
+.advisor-section h4 small {
+  font-weight: 500;
+  font-size: 0.76rem;
+}
+
 /* Rules tab */
 .rules-search {
   padding: 12px;
@@ -7588,6 +7663,23 @@ body.is-pro-group .tip-nudge {
 }
 
 @media (max-width: 640px) {
+  .advisor-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-radius: 18px;
+  }
+
+  .advisor-tab {
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 4px;
+    border-radius: 14px;
+    font-size: 0.76rem;
+    white-space: normal;
+    line-height: 1.2;
+    text-align: center;
+  }
+
   .advisor-chips.has-hints,
   .advisor-specs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
