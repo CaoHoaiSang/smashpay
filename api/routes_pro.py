@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -18,6 +19,7 @@ from api.deps import (
     require_pro_owner,
 )
 from api.ledger import _load_session_full
+from api.fund_report import fund_month_summary
 from api.schemas import AdRequestStatusIn, ProActivateIn, ProRequestIn
 from database import db_cursor
 from monetization import (
@@ -213,7 +215,9 @@ def _csv_text(value: Any) -> str:
     return text
 
 
-def build_month_report_csv(group_name: str, month: str, fulls: List[Dict[str, Any]]) -> str:
+def build_month_report_csv(
+    group_name: str, month: str, fulls: List[Dict[str, Any]], fund: Optional[Dict[str, Any]] = None
+) -> str:
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\r\n")
     year, mon = month.split("-")
@@ -263,7 +267,12 @@ def build_month_report_csv(group_name: str, month: str, fulls: List[Dict[str, An
     w.writerow(["Ngày", "Buổi", "Người chuyển", "Người nhận", "Số tiền", "Đã trả", "Lúc trả"])
     for full in fulls:
         sess = full["session"]
+        try:
+            via_fund = {int(i) for i in json.loads(sess.get("fund_marked_ids") or "[]")}
+        except (TypeError, ValueError):
+            via_fund = set()
         for st in full["settlements"]:
+            paid = ("Trừ quỹ nhóm" if int(st["id"]) in via_fund else "Đã trả") if st["is_paid"] else "Chưa"
             w.writerow(
                 [
                     sess["played_at"],
@@ -271,7 +280,7 @@ def build_month_report_csv(group_name: str, month: str, fulls: List[Dict[str, An
                     _csv_text(st["from_name"]),
                     _csv_text(st["to_name"]),
                     int(st["amount"] or 0),
-                    "Đã trả" if st["is_paid"] else "Chưa",
+                    paid,
                     st.get("paid_at") or "",
                 ]
             )
@@ -305,6 +314,37 @@ def build_month_report_csv(group_name: str, month: str, fulls: List[Dict[str, An
         w.writerow(
             [_csv_text(row["name"]), row["sessions"], row["paid"], row["consumed"], row["owe"], row["receive"]]
         )
+
+    if fund:
+        w.writerow([])
+        w.writerow(["QUỸ NHÓM"])
+        w.writerow(["Tiền quỹ đầu tháng", fund["opening_cash"]])
+        w.writerow(["Tiền quỹ cuối tháng", fund["closing_cash"]])
+        w.writerow([])
+        w.writerow(["NỘP / RÚT QUỸ"])
+        w.writerow(["Ngày", "Thành viên", "Loại", "Số tiền", "Ghi chú"])
+        for move in fund["moves"]:
+            w.writerow(
+                [
+                    move["date"],
+                    _csv_text(move["name"]),
+                    "Nộp quỹ" if move["kind"] == "deposit" else "Rút quỹ",
+                    move["amount"],
+                    _csv_text(move["note"]),
+                ]
+            )
+        w.writerow([])
+        w.writerow(["TRỪ QUỸ THEO BUỔI"])
+        w.writerow(["Ngày", "Buổi", "Tiền quỹ chi ra", "Trừ vào số dư thành viên"])
+        for sess in fund["sessions"]:
+            w.writerow([sess["date"], _csv_text(sess["title"]), -sess["cash_change"], sess["charged"]])
+        w.writerow([])
+        w.writerow(["SỐ DƯ QUỸ THEO THÀNH VIÊN (âm = còn phải nộp)"])
+        w.writerow(["Thành viên", "Đầu tháng", "Nộp trong tháng", "Rút trong tháng", "Cộng/trừ theo buổi", "Cuối tháng"])
+        for p in fund["members"]:
+            w.writerow(
+                [_csv_text(p["name"]), p["opening"], p["deposits"], p["withdrawals"], p["sessions"], p["closing"]]
+            )
     return out.getvalue()
 
 
@@ -328,8 +368,9 @@ def download_month_report(
         )
         session_ids = [int(row["id"]) for row in cur.fetchall()]
         fulls = [_load_session_full(cur, sid, group_id) for sid in session_ids]
+        fund = fund_month_summary(cur, group_id, month)
         record_monetization_event(cur, "pro_export", month, group_id=group_id)
-    body = build_month_report_csv(access["name"], month, fulls)
+    body = build_month_report_csv(access["name"], month, fulls, fund)
     slug = "-".join(ascii_note(access["name"], 40).lower().split())
     slug = "".join(ch for ch in slug if ch.isalnum() or ch == "-")[:40] or "nhom"
     return Response(

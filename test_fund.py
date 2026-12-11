@@ -189,3 +189,43 @@ def test_owner_can_make_the_fund_a_pro_benefit():
                     cur.execute("UPDATE app_settings SET value = ? WHERE key = 'monetization_config'", (stored["value"],))
             if not stored:
                 reset_monetization_config()
+
+
+def test_monthly_report_has_the_fund_section():
+    with TestClient(app) as client:
+        token, ids = _group(client)
+        client.put("/api/fund/settings", headers=_auth(token), json={"holder_member_id": ids["Hoàng"]})
+        # November: Hoàng and Lan put money in before the month of the report.
+        for name in ("Hoàng", "Lan"):
+            client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids[name], "amount": 100000, "entry_date": "2026-11-20"})
+        # December: two more deposits, one withdrawal, one session paid by the holder from the fund.
+        for name in ("Minh", "Tú"):
+            client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids[name], "amount": 200000, "entry_date": "2026-12-01", "note": "Quỹ T12"})
+        client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["Lan"], "kind": "withdraw", "amount": 50000, "entry_date": "2026-12-05"})
+        sid = _session(client, token, ids, "Hoàng", 400000)
+        assert client.post(f"/api/sessions/{sid}/fund", headers=_auth(token)).status_code == 200
+        # A deposit next month is not part of December.
+        client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["Tú"], "amount": 999000, "entry_date": "2027-01-02"})
+
+        with db_cursor() as cur:
+            cur.execute("SELECT id FROM groups WHERE name = 'CLB Quỹ' ORDER BY id DESC LIMIT 1")
+            group_id = cur.fetchone()["id"]
+            cur.execute("UPDATE groups SET plan = 'pro', pro_until = '2099-12-31' WHERE id = ?", (group_id,))
+        res = client.get("/api/group/report.csv", headers=_auth(token), params={"month": "2026-12"})
+        assert res.status_code == 200, res.text
+        lines = res.content.decode("utf-8-sig").splitlines()
+        assert "QUỸ NHÓM" in lines
+        assert "Tiền quỹ đầu tháng,200000" in lines
+        # 200k + 400k deposits - 50k withdrawal - 400k court paid from the fund.
+        assert "Tiền quỹ cuối tháng,150000" in lines
+        assert "2026-12-01,Minh,Nộp quỹ,200000,Quỹ T12" in lines
+        assert "2026-12-05,Lan,Rút quỹ,-50000," in lines
+        # The holder's own share is charged too, so the four balances drop by 400k in all.
+        assert "2026-12-11,Cầu thứ 6,400000,400000" in lines, "\n".join(lines)
+        assert "2026-12-11,Cầu thứ 6,Lan,Hoàng,100000,Trừ quỹ nhóm,2026-12-11" in [l[: l.rfind(",") + 11] for l in lines]
+        # Each pays 100k of the court; Hoàng's 400k went out of the fund, not his pocket.
+        assert "Lan,100000,0,50000,-100000,-50000" in lines
+        assert "Tú,0,200000,0,-100000,100000" in lines
+        assert not any("999000" in line for line in lines)
+        members = [l for l in lines[lines.index("SỐ DƯ QUỸ THEO THÀNH VIÊN (âm = còn phải nộp)") + 2:] if l]
+        assert sum(int(l.split(",")[-1]) for l in members) == 150000

@@ -7725,7 +7725,7 @@ function renderProCard() {
         ? ""
         : `<ul class="pro-perks pro-perks-compact">
             <li>🚫 Ẩn khu vực gợi ý mua sắm &amp; quảng cáo cho cả nhóm</li>
-            <li>📊 Xuất báo cáo chi tiêu từng tháng (CSV / Excel)</li>
+            <li>📊 Xuất báo cáo chi tiêu từng tháng (CSV / Excel), kèm sổ quỹ nhóm</li>
             ${state.monetization?.pro?.fund_pro_only ? "<li>💰 Quỹ nhóm: nộp quỹ, mỗi buổi tự trừ</li>" : ""}
           </ul>`
     }
