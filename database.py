@@ -189,6 +189,7 @@ def init_db() -> None:
         _ensure_match_tables(cur)
         _ensure_signup_tables(cur)
         _ensure_fund_tables(cur)
+        _ensure_tournament_tables(cur)
         _ensure_scale_indexes(cur)
         _ensure_referrals(cur)
         _attach_legacy_rows(cur)
@@ -295,6 +296,30 @@ def _ensure_match_tables(cur) -> None:
             FOREIGN KEY (b2_id) REFERENCES members(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_matches_group ON matches(group_id, played_at, id);
+        """
+    )
+
+
+def _ensure_tournament_tables(cur) -> None:
+    """Mini tournaments (Giải mini). Teams and matches live in `data` (JSON, see
+    tournament.py); results saved to the group's Elo keep their matches.id there."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS tournaments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'doubles',
+            points INTEGER NOT NULL DEFAULT 21,
+            with_final INTEGER NOT NULL DEFAULT 1,
+            save_elo INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'open',
+            data TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_tournaments_group ON tournaments(group_id, status, id);
         """
     )
 

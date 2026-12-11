@@ -22,9 +22,10 @@
 | `api/routes_matches.py` | `/api/matches` (GET bảng xếp hạng + lịch sử trận, POST lưu trận — mọi máy trong nhóm), `POST /api/matches/pairing` (chia cặp cân sức theo Elo), `DELETE /api/matches/{id}` (chỉ chủ nhóm) | Điểm Elo **không lưu trong DB**: mỗi lần GET dựng lại từ toàn bộ trận của nhóm (xóa trận = tự tính lại). Cờ `FULL_MATCH_HISTORY_FREE` (đang `True`) — đặt `False` thì lịch sử trận cũ hơn 30 ngày chỉ hiện cho nhóm PRO (điểm vẫn tính đủ). Lưu trùng cùng người + cùng tỷ số trong 120 giây trả về trận cũ (`duplicate: true`). |
 | `api/routes_voice.py` | `/api/voice/transcribe`, `/api/health` | |
 | `api/routes_advisor.py` | `/api/advisor/racket`, `/api/advisor/gear` (Tư vấn cầu lông, **public**, không cần nhóm) | 240 lượt/10 phút/IP; 403 khi chủ web tắt mục tư vấn. Link shop bọc qua `advisor.link_template` (chỉ ở server). |
+| `api/routes_tournaments.py` + `tournament.py` | Giải mini: `GET/POST /api/tournaments`, `PUT/DELETE /api/tournaments/{id}/matches/{no}` (nhập / xóa tỷ số), `POST .../finish`, `DELETE /api/tournaments/{id}`. `tournament.py` thuần: `make_teams` (đôi: mạnh nhất + yếu nhất), `round_robin` (xoay vòng), `standings` (thắng → hiệu số → điểm ghi), `sync_final`, `champion` | 1 giải đang mở/nhóm (409); 3–10 đội; đội + trận lưu JSON trong `tournaments.data`; trận tính Elo giữ `elo_match_id` để sửa/xóa không bị nhân đôi. |
 | `api/routes_fund.py` | Quỹ nhóm: `GET /api/fund` (tiền quỹ, số dư từng người, lịch sử), `PUT /api/fund/settings` (thủ quỹ, mức nộp gợi ý), `POST/DELETE /api/fund/entries` (nộp / rút), `GET/POST/DELETE /api/sessions/{id}/fund` (xem trước / trừ quỹ cho buổi / hoàn tác) | Ghi cần PRO khi chủ web bật `pro.fund_pro_only` (402); đọc và hoàn tác luôn được. |
 | `api/routes_signups.py` | Đăng ký buổi tới: `/api/signups*` (nhóm: tạo, đóng/mở, thêm/xóa tên, xóa lịch, `POST /api/signups/{id}/session` tạo buổi) và `/api/public/signups/{token}*` (link công khai `/?dk=<token>`: xem, ghi tên, tự hủy bằng `device_key`) | Ghi tên công khai 20 lần/giờ/IP; token 10 ký tự **khác** mã mời; tối đa 10 lịch đang mở/nhóm, 200 tên/lịch. |
-| `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. `groups.plan` (`free`/`pro`) + `groups.pro_until` (ngày cuối, giờ VN) thêm bằng `_ensure_group_plan_columns` (idempotent); bảng `pro_requests`. Bảng `matches` (`_ensure_match_tables`): `group_id`, `played_at` (giờ VN), `a1_id/a2_id/b1_id/b2_id` (a2/b2 NULL khi đánh đơn), `sets_a/sets_b`, `set_scores` (JSON), `winner`. `sessions.guest_fee` + `session_participants.is_guest` (`_ensure_guest_fee_columns`, chụp trạng thái khách lúc vào buổi). `groups.pro_trial_until` + `groups.referral_rewarded`. Bảng `signups` + `signup_entries` (`_ensure_signup_tables`). Bảng `fund_entries` (số tiền có dấu) + `fund_settings`, cột `sessions.fund_applied_at` / `fund_marked_ids` (`_ensure_fund_tables`). |
+| `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. `groups.plan` (`free`/`pro`) + `groups.pro_until` (ngày cuối, giờ VN) thêm bằng `_ensure_group_plan_columns` (idempotent); bảng `pro_requests`. Bảng `matches` (`_ensure_match_tables`): `group_id`, `played_at` (giờ VN), `a1_id/a2_id/b1_id/b2_id` (a2/b2 NULL khi đánh đơn), `sets_a/sets_b`, `set_scores` (JSON), `winner`. `sessions.guest_fee` + `session_participants.is_guest` (`_ensure_guest_fee_columns`, chụp trạng thái khách lúc vào buổi). `groups.pro_trial_until` + `groups.referral_rewarded`. Bảng `signups` + `signup_entries` (`_ensure_signup_tables`). Bảng `fund_entries` (số tiền có dấu) + `fund_settings`, cột `sessions.fund_applied_at` / `fund_marked_ids` (`_ensure_fund_tables`). Bảng `tournaments` (`_ensure_tournament_tables`). |
 | `rating.py` | Elo thuần (pure functions) cho Xếp hạng nhóm: `expected_score`, `match_points`, `summarize_sets` (kiểm tỷ số ván), `compute_ratings` (phát lại các trận theo thứ tự), `leaderboard` | Mọi người bắt đầu 1000, K = 24, điểm nguyên, đội thắng +d / đội thua −d (tổng không đổi). Đánh đôi dùng điểm trung bình của cặp, 2 người cùng lên/xuống như nhau. < 5 trận = "Mới". |
 | `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. **Giá khách vãng lai** `calculate_session_summary(..., guest_fee)`: khách trả đúng giá (chỉ trên tiền sân + cầu `GUEST_FEE_CATEGORIES`), thành viên cố định chia phần còn lại theo tỷ lệ. |
 | `advisor.py` + `advisor_catalog.json` | Tư vấn cầu lông thuần (pure functions): `recommend` (vợt + cước + độ căng), `recommend_gear` (giày / cước / quả cầu), `validate_catalog` | Catalog đã kiểm chứng 2026-12-12: 31 vợt, 10 cước, 8 giày, 6 loại cầu; giá là **khoảng tham khảo**. Sửa catalog xong chạy `test_advisor.py` (có kiểm tra `validate_catalog`). |
@@ -43,13 +44,13 @@
 | `test_groups.py` | Integration test phân tách nhóm, backup, mẫu buổi, lọc thành viên & migration cột PRO | Dùng `TestClient(app)` với `DATA_DIR` tạm. |
 | `test_monetization.py` | Integration test config kiếm tiền, chặn XSS URL, `.env`, tracking, `#admin-stats`, gói PRO (yêu cầu, kích hoạt, hết hạn, báo cáo CSV 401/402/403, dùng thử, thưởng giới thiệu) | Chạy qua `pytest`. |
 | `static/advisor.js` | Popup Tư vấn cầu lông (3 tab: Chọn vợt · Giày/Cước/Cầu · Luật cầu lông) | **Chỉ tải khi mở lần đầu** (`openAdvisor()` trong app.js). Mở thẳng bằng `/#tu-van`, `/#tu-van-vot`, `/#luat`, `/#luat-cau-long`. Câu trả lời lưu `localStorage["smashpay.advisor"]`. Kiểm tra `node -c static/advisor.js`. |
-| `test_advisor.py`, `test_pairing.py`, `test_guest_fee.py`, `test_debts.py`, `test_signups.py`, `test_fund.py` | Test cho tư vấn, chia cặp, giá khách vãng lai, công nợ, đăng ký buổi, quỹ nhóm (tiền quỹ luôn bằng tổng số dư) | `test_pairing.py` chạy được cả bằng `unittest`. |
+| `test_advisor.py`, `test_pairing.py`, `test_guest_fee.py`, `test_debts.py`, `test_signups.py`, `test_fund.py`, `test_tournament.py`, `test_tournaments_api.py` | Test cho tư vấn, chia cặp, giá khách vãng lai, công nợ, đăng ký buổi, quỹ nhóm (tiền quỹ luôn bằng tổng số dư), giải mini | `test_pairing.py`, `test_tournament.py` chạy được cả bằng `unittest`. |
 
 ---
 
 ## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 8a89bf6`, deploy 2026-12-12 — gồm PRO, Elo, thẻ sản phẩm có hình, link Cake, bộ icon, tiêu đề mới, nhãn PRO chỉ cho nhóm PRO; `v=5.18`)
 
-> **Đêm 2026-12-12 (nhánh `feat/night-upgrades`, `v=5.19`, CHƯA deploy — chờ chủ web đồng ý):** mục 12–20 bên dưới.
+> **Đêm 2026-12-12 (nhánh `feat/night-upgrades`, `v=5.19`, CHƯA deploy — chờ chủ web đồng ý):** mục 12–22 bên dưới.
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
@@ -148,7 +149,14 @@
    - **Ứng viên quyền lợi PRO:** công tắc `pro.fund_pro_only` (tab Cấu hình → Gói PRO, mặc định tắt). Bật thì nhóm miễn phí chỉ xem, ghi cần PRO (dùng thử tính); popup PRO tự thêm dòng "💰 Quỹ nhóm". Chỉ có hiệu lực khi đang bật bán PRO.
    - Sự kiện `fund_open`, `fund_remind` (trình duyệt), `fund_entry`, `fund_session` (server).
 
-20. **Icon mới cùng phong cách** `static/img/icons/`: `racket`, `rulebook`, `shoe`, `ticket`, `pairs`, `calendar`, `piggy`.
+20. **Giải mini trong nhóm (2026-12-12, miễn phí)** — nút "Giải mini" ở thẻ Xếp hạng (tab Bảng điểm) → `#modal-tournament`.
+   - Tạo: tên, đánh đôi/đơn, 11/15/21 điểm, chọn người (mặc định người có mặt ở Chia cặp hôm nay, không thì thành viên cố định), "Có trận chung kết", "Tính vào Elo". Xem trước "6 người → 3 đội, 3 trận…" và báo lỗi số người lẻ / < 3 đội / > 10 đội.
+   - Đang diễn ra: thanh tiến độ, bảng xếp hạng (Tr/T/B/HS), lịch theo lượt, ô nhập tỷ số từng trận (Enter để lưu, "Sửa", "Xóa tỷ số"); xong vòng tròn thì trận **Chung kết** (nhất – nhì) tự hiện, chưa đánh thì tự đổi theo bảng. Có nhà vô địch → khung cúp. "Copy kết quả gửi Zalo", "Kết thúc giải" (khóa tỷ số), "Xóa giải" (trận đã tính Elo vẫn giữ).
+   - Sự kiện `tournament_open`, `tournament_share` (trình duyệt), `tournament_create` (server).
+
+21. **Trang đăng ký công khai mời người lạ** dùng app: khung cuối trang có "Tạo nhóm của bạn" (mở màn hình vào nhóm) và "Tư vấn chọn vợt" (sự kiện `signup_view` với `cta_group` / `cta_advisor`).
+
+22. **Icon mới cùng phong cách** `static/img/icons/`: `racket`, `rulebook`, `shoe`, `ticket`, `pairs`, `calendar`, `piggy`, `cup`.
 
 ---
 
@@ -186,7 +194,7 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
 
 ### Việc tiếp theo đề xuất (từ nghiên cứu nhu cầu đêm 2026-12-12)
 - ✅ **Quỹ nhóm** — đã xong (mục 2.19). Có thể thêm: nhắc tự động khi số dư dưới mức, báo cáo quỹ trong CSV tháng.
-- **Giải đấu mini trong nhóm** (vòng tròn / loại trực tiếp từ danh sách có mặt, dùng Chia cặp + Bảng điểm, ảnh kết quả gửi Zalo).
+- ✅ **Giải đấu mini** — đã xong (mục 2.20). Có thể thêm: thể thức loại trực tiếp, ảnh kết quả gửi Zalo, "Đánh trận này trên Bảng điểm" tự điền tỷ số vào giải.
 - **Đăng ký buổi định kỳ** (lịch lặp hằng tuần, tự mở link mới) và nhắc người trong danh sách chờ khi có chỗ.
 - **Kiếm tiền:** chủ web điền `advisor.link_template` (ACCESSTRADE/Shopee deep link) để mọi link trong Tư vấn có hoa hồng; đăng ký CPA mở tài khoản ngân hàng qua mạng tiếp thị (VD Ecomobi); bán quảng cáo theo khu vực sân; đa môn (pickleball).
 
@@ -217,6 +225,7 @@ python -m pytest -v
 python -m unittest -v test_calculator.py
 python -m unittest -v test_rating.py
 python -m unittest -v test_pairing.py
+python -m unittest -v test_tournament.py
 node -c static/advisor.js
 ```
 

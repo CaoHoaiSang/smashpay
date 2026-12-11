@@ -1482,6 +1482,388 @@ async function openSession(sessionId) {
   switchTab("session");
 }
 
+// ---------- Mini tournament (Giải mini) ----------
+
+const tournamentState = {
+  data: null,
+  groupId: null,
+  loading: false,
+  busy: false,
+  editing: new Set(),
+  showFinishedId: null, // a just-finished tournament stays on screen until "Tạo giải mới"
+  form: null, // { title, mode, members:Set, points, with_final, save_elo }
+};
+
+function tournamentForm() {
+  if (!tournamentState.form) {
+    const pairing = typeof readPairing === "function" ? readPairing() : { present: [] };
+    const present = (pairing.present || []).length
+      ? pairing.present
+      : (state.members || []).filter((m) => m.is_regular).map((m) => Number(m.id));
+    tournamentState.form = {
+      title: "",
+      mode: "doubles",
+      members: new Set(present.map(Number)),
+      points: 21,
+      with_final: true,
+      save_elo: true,
+    };
+  }
+  const known = new Set((state.members || []).map((m) => Number(m.id)));
+  tournamentState.form.members = new Set([...tournamentState.form.members].filter((id) => known.has(id)));
+  return tournamentState.form;
+}
+
+async function openTournamentModal() {
+  if (!state.group) return openGroupGate(true);
+  tournamentState.editing.clear();
+  document.getElementById("tournament-body").innerHTML = `<p class="muted small">Đang tải giải…</p>`;
+  openModal("modal-tournament");
+  trackMonetizationEvent("tournament_open", "scoreboard");
+  await loadTournament();
+}
+
+async function loadTournament() {
+  if (!state.group) return;
+  const groupId = state.group.id;
+  try {
+    const data = await api("/api/tournaments");
+    if (!state.group || state.group.id !== groupId) return;
+    tournamentState.data = data;
+    tournamentState.groupId = groupId;
+  } catch (err) {
+    document.getElementById("tournament-body").innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderTournament();
+}
+
+function tournamentPreview(form) {
+  const count = form.members.size;
+  const perTeam = form.mode === "doubles" ? 2 : 1;
+  if (form.mode === "doubles" && count % 2) return { ok: false, text: `Đang chọn ${count} người — đánh đôi cần số người chẵn.` };
+  const teams = Math.floor(count / perTeam);
+  if (teams < 3) return { ok: false, text: `Cần ít nhất 3 đội (${3 * perTeam} người).` };
+  if (teams > 10) return { ok: false, text: `Tối đa 10 đội — đang ${teams} đội.` };
+  const games = (teams * (teams - 1)) / 2;
+  return {
+    ok: true,
+    text: `${count} người → ${teams} đội, ${games} trận vòng tròn${form.with_final ? " + chung kết" : ""}. ${
+      form.mode === "doubles" ? "Đội được ghép cân sức theo điểm Elo (mạnh + yếu)." : ""
+    }`,
+  };
+}
+
+function renderTournamentSetup() {
+  const form = tournamentForm();
+  const preview = tournamentPreview(form);
+  const recent = tournamentState.data?.recent || [];
+  const chip = (attr, value, label, on) =>
+    `<button type="button" class="advisor-chip ${on ? "active" : ""}" ${attr}="${value}" aria-pressed="${on}">${label}</button>`;
+  return `
+    <p class="muted small tournament-intro">Chọn người chơi — app ghép đội cân sức, xếp lịch vòng tròn (ai cũng gặp nhau), tính bảng xếp hạng và trận chung kết. Mọi máy trong nhóm cùng nhập tỷ số được.</p>
+    <div class="form-group">
+      <label for="input-tournament-title">Tên giải</label>
+      <input type="text" id="input-tournament-title" maxlength="80" placeholder="VD: Giải mini cuối năm" value="${escapeHtml(form.title)}" />
+    </div>
+    <div class="tournament-options">
+      <div role="group" aria-label="Kiểu đánh">${chip("data-tour-mode", "doubles", "Đánh đôi", form.mode === "doubles")}${chip("data-tour-mode", "singles", "Đánh đơn", form.mode === "singles")}</div>
+      <div role="group" aria-label="Số điểm mỗi trận">${[11, 15, 21].map((p) => chip("data-tour-points", p, `${p} điểm`, form.points === p)).join("")}</div>
+    </div>
+    <div class="label-row"><label>Người tham gia (${form.members.size})</label></div>
+    <div class="chip-container tournament-chips">${
+      (state.members || [])
+        .map((m) => {
+          const on = form.members.has(Number(m.id));
+          return `<button type="button" class="chip ${on ? "selected" : ""}" data-tour-member="${m.id}" aria-pressed="${on}">${escapeHtml(m.name)}</button>`;
+        })
+        .join("") || `<span class="muted small">Nhóm chưa có thành viên.</span>`
+    }</div>
+    <label class="checkbox-inline"><input type="checkbox" data-tour-flag="with_final" ${form.with_final ? "checked" : ""} /> <span>Có trận chung kết (nhất bảng gặp nhì bảng)</span></label>
+    <label class="checkbox-inline"><input type="checkbox" data-tour-flag="save_elo" ${form.save_elo ? "checked" : ""} /> <span>Tính kết quả vào điểm Elo của nhóm</span></label>
+    <p class="tournament-preview ${preview.ok ? "" : "is-warn"}">${escapeHtml(preview.text)}</p>
+    <button type="button" class="btn btn-primary" data-tour-create ${preview.ok ? "" : "disabled"}>Tạo lịch thi đấu</button>
+    ${
+      recent.length
+        ? `<h4 class="tournament-sub">Giải đã xong</h4><ul class="tournament-recent">${recent
+            .map(
+              (t) =>
+                `<li><strong>${escapeHtml(t.title)}</strong><span>${t.champion ? `🏆 ${escapeHtml(t.champion.name)}` : "Chưa có vô địch"}</span></li>`
+            )
+            .join("")}</ul>`
+        : ""
+    }`;
+}
+
+function tournamentMatchHtml(t, m) {
+  const scored = m.score_a !== null && m.score_b !== null;
+  const editing = t.status === "open" && (!scored || tournamentState.editing.has(m.no));
+  const aWin = scored && m.score_a > m.score_b;
+  const bWin = scored && m.score_b > m.score_a;
+  if (editing) {
+    return `
+      <li class="tour-match is-editing" data-tour-match="${m.no}">
+        <span class="tour-team">${escapeHtml(m.a_name)}</span>
+        <span class="tour-score-inputs">
+          <input type="number" min="0" max="60" inputmode="numeric" aria-label="Điểm ${escapeHtml(m.a_name)}" value="${scored ? m.score_a : ""}" data-tour-score="a" />
+          <span>–</span>
+          <input type="number" min="0" max="60" inputmode="numeric" aria-label="Điểm ${escapeHtml(m.b_name)}" value="${scored ? m.score_b : ""}" data-tour-score="b" />
+        </span>
+        <span class="tour-team tour-team-b">${escapeHtml(m.b_name)}</span>
+        <span class="tour-actions">
+          <button type="button" class="btn btn-primary btn-xs" data-tour-save="${m.no}">Lưu</button>
+          ${scored ? `<button type="button" class="btn btn-ghost btn-xs" data-tour-clear="${m.no}">Xóa tỷ số</button>` : ""}
+        </span>
+      </li>`;
+  }
+  return `
+    <li class="tour-match ${scored ? "is-done" : ""}">
+      <span class="tour-team ${aWin ? "is-win" : ""}">${escapeHtml(m.a_name)}</span>
+      <span class="tour-score">${scored ? `${m.score_a} – ${m.score_b}` : "–"}</span>
+      <span class="tour-team tour-team-b ${bWin ? "is-win" : ""}">${escapeHtml(m.b_name)}</span>
+      <span class="tour-actions">${t.status === "open" ? `<button type="button" class="btn btn-ghost btn-xs" data-tour-edit="${m.no}">Sửa</button>` : ""}</span>
+    </li>`;
+}
+
+function renderTournamentActive(t) {
+  const rounds = new Map();
+  t.matches.forEach((m) => {
+    const key = m.stage === "final" ? "final" : m.round;
+    if (!rounds.has(key)) rounds.set(key, []);
+    rounds.get(key).push(m);
+  });
+  const pct = t.progress.total ? Math.round((t.progress.done / t.progress.total) * 100) : 0;
+  const nextFinalNote =
+    t.with_final && !t.group_done ? `<p class="muted small">Xong vòng tròn, trận chung kết (nhất – nhì) tự hiện ra.</p>` : "";
+  return `
+    <div class="tour-head">
+      <div>
+        <strong>${escapeHtml(t.title)}</strong>
+        <small>${t.mode === "doubles" ? "Đánh đôi" : "Đánh đơn"} · ${t.points} điểm · ${t.teams.length} đội${t.save_elo ? " · tính Elo" : ""}${
+          t.status === "finished" ? " · đã kết thúc" : ""
+        }</small>
+      </div>
+      <span class="tour-progress"><span style="width:${pct}%"></span></span>
+      <small class="tour-progress-text">${t.progress.done}/${t.progress.total} trận</small>
+    </div>
+    ${
+      t.champion
+        ? `<div class="tour-champion">${iconImg("cup", "ico-lg")}<div><small>Vô địch</small><strong>${escapeHtml(t.champion.name)}</strong></div></div>`
+        : ""
+    }
+    <h4 class="tournament-sub">Bảng xếp hạng</h4>
+    <div class="tour-table-wrap">
+      <table class="tour-table">
+        <thead><tr><th>#</th><th>Đội</th><th title="Số trận">Tr</th><th title="Thắng">T</th><th title="Thua">B</th><th title="Hiệu số điểm">HS</th></tr></thead>
+        <tbody>${t.standings
+          .map(
+            (r) =>
+              `<tr class="${r.rank === 1 && r.played ? "is-top" : ""}"><td>${r.rank}</td><td class="tour-table-name">${escapeHtml(r.name)}</td><td>${r.played}</td><td><strong>${r.won}</strong></td><td>${r.lost}</td><td>${
+                r.diff > 0 ? "+" : ""
+              }${r.diff}</td></tr>`
+          )
+          .join("")}</tbody>
+      </table>
+    </div>
+    <p class="muted small">Xếp theo số trận thắng, rồi hiệu số điểm, rồi tổng điểm ghi được.</p>
+    <h4 class="tournament-sub">Lịch thi đấu</h4>
+    ${nextFinalNote}
+    ${[...rounds.entries()]
+      .map(
+        ([key, list]) =>
+          `<div class="tour-round"><span class="tour-round-label ${key === "final" ? "is-final" : ""}">${key === "final" ? "Chung kết" : `Lượt ${key}`}</span><ul class="tour-matches">${list
+            .map((m) => tournamentMatchHtml(t, m))
+            .join("")}</ul></div>`
+      )
+      .join("")}
+    <div class="tour-footer">
+      <button type="button" class="btn btn-secondary btn-sm" data-tour-share>Copy kết quả gửi Zalo</button>
+      ${
+        t.status === "open"
+          ? `<button type="button" class="btn btn-primary btn-sm" data-tour-finish>Kết thúc giải</button>`
+          : `<button type="button" class="btn btn-primary btn-sm" data-tour-new>Tạo giải mới</button>`
+      }
+      <button type="button" class="btn btn-ghost-danger btn-xs" data-tour-delete>Xóa giải</button>
+    </div>`;
+}
+
+function currentTournament() {
+  const d = tournamentState.groupId === state.group?.id ? tournamentState.data : null;
+  if (!d) return null;
+  return d.active || (tournamentState.showFinishedId ? d.recent.find((t) => t.id === tournamentState.showFinishedId) : null) || null;
+}
+
+function renderTournament() {
+  const body = document.getElementById("tournament-body");
+  if (!body) return;
+  const t = currentTournament();
+  document.getElementById("tournament-modal-title").textContent = t ? "Giải mini" : "Tạo giải mini trong nhóm";
+  body.innerHTML = t ? renderTournamentActive(t) : renderTournamentSetup();
+}
+
+function tournamentShareText(t) {
+  const lines = [`🏆 ${t.title} — ${state.group?.name || ""} (${t.mode === "doubles" ? "đánh đôi" : "đánh đơn"} · ${t.points} điểm)`];
+  if (t.champion) lines.push(`🥇 Vô địch: ${t.champion.name}`);
+  lines.push("", "Bảng xếp hạng:");
+  t.standings.forEach((r) => lines.push(`${r.rank}. ${r.name} — ${r.won} thắng, HS ${r.diff > 0 ? "+" : ""}${r.diff}`));
+  const played = t.matches.filter((m) => m.score_a !== null && m.score_b !== null);
+  if (played.length) {
+    lines.push("", "Kết quả:");
+    played.forEach((m) => lines.push(`• ${m.stage === "final" ? "[CK] " : ""}${m.a_name} ${m.score_a}–${m.score_b} ${m.b_name}`));
+  }
+  lines.push("", `Xếp lịch & tính điểm bằng SmashPay: ${window.location.origin}`);
+  return lines.join("\n");
+}
+
+async function tournamentCall(fn, okText) {
+  if (tournamentState.busy) return;
+  tournamentState.busy = true;
+  try {
+    const result = await fn();
+    if (result && result.id) {
+      const d = tournamentState.data || { active: null, recent: [] };
+      if (result.status === "open") d.active = result;
+      tournamentState.data = d;
+    }
+    if (okText) showToast(okText);
+    return result;
+  } catch (err) {
+    showToast(err.message);
+    return null;
+  } finally {
+    tournamentState.busy = false;
+  }
+}
+
+function bindTournamentEvents() {
+  document.getElementById("btn-open-tournament")?.addEventListener("click", openTournamentModal);
+  const body = document.getElementById("tournament-body");
+  if (!body) return;
+  body.addEventListener("input", (e) => {
+    if (e.target.id === "input-tournament-title") tournamentForm().title = e.target.value;
+  });
+  body.addEventListener("change", (e) => {
+    const flag = e.target.closest("[data-tour-flag]");
+    if (flag) {
+      tournamentForm()[flag.dataset.tourFlag] = flag.checked;
+      renderTournament();
+    }
+  });
+  body.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const row = e.target.closest("[data-tour-match]");
+    if (row) {
+      e.preventDefault();
+      row.querySelector("[data-tour-save]")?.click();
+    }
+  });
+  body.addEventListener("click", async (e) => {
+    const form = tournamentForm();
+    const t = currentTournament();
+    const pick = (attr) => e.target.closest(`[${attr}]`);
+    let el;
+    if ((el = pick("data-tour-mode"))) {
+      form.mode = el.dataset.tourMode;
+      return renderTournament();
+    }
+    if ((el = pick("data-tour-points"))) {
+      form.points = Number(el.dataset.tourPoints);
+      return renderTournament();
+    }
+    if ((el = pick("data-tour-member"))) {
+      const id = Number(el.dataset.tourMember);
+      if (form.members.has(id)) form.members.delete(id);
+      else form.members.add(id);
+      return renderTournament();
+    }
+    if (pick("data-tour-create")) {
+      const res = await tournamentCall(() =>
+        api("/api/tournaments", {
+          method: "POST",
+          body: JSON.stringify({
+            title: form.title.trim(),
+            mode: form.mode,
+            member_ids: [...form.members],
+            points: form.points,
+            with_final: form.with_final,
+            save_elo: form.save_elo,
+          }),
+        })
+      );
+      if (res) {
+        tournamentState.showFinishedId = null;
+        renderTournament();
+        showToast(`Đã tạo ${res.matches.length} trận. Chúc cả nhà đánh vui! 🏸`);
+      }
+      return;
+    }
+    if (!t) return;
+    if ((el = pick("data-tour-edit"))) {
+      tournamentState.editing.add(Number(el.dataset.tourEdit));
+      renderTournament();
+      body.querySelector(`[data-tour-match="${el.dataset.tourEdit}"] input`)?.focus();
+      return;
+    }
+    if ((el = pick("data-tour-save"))) {
+      const no = Number(el.dataset.tourSave);
+      const row = body.querySelector(`[data-tour-match="${no}"]`);
+      const a = row?.querySelector('[data-tour-score="a"]').value;
+      const b = row?.querySelector('[data-tour-score="b"]').value;
+      if (a === "" || b === "") return showToast("Nhập điểm của cả hai đội.");
+      const res = await tournamentCall(() =>
+        api(`/api/tournaments/${t.id}/matches/${no}`, { method: "PUT", body: JSON.stringify({ score_a: Number(a), score_b: Number(b) }) })
+      );
+      if (res) {
+        tournamentState.editing.delete(no);
+        renderTournament();
+        if (res.save_elo) loadRanking();
+        if (res.champion && !t.champion) showToast(`🏆 ${res.champion.name} vô địch!`);
+      }
+      return;
+    }
+    if ((el = pick("data-tour-clear"))) {
+      const no = Number(el.dataset.tourClear);
+      const res = await tournamentCall(() => api(`/api/tournaments/${t.id}/matches/${no}`, { method: "DELETE" }));
+      if (res) {
+        tournamentState.editing.delete(no);
+        renderTournament();
+        if (res.save_elo) loadRanking();
+      }
+      return;
+    }
+    if (pick("data-tour-share")) {
+      const text = tournamentShareText(t);
+      trackMonetizationEvent("tournament_share", "copy");
+      (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+        .then(() => showToast("Đã copy kết quả giải. Dán vào nhóm Zalo nhé!"))
+        .catch(() => window.prompt("Copy kết quả giải:", text));
+      return;
+    }
+    if (pick("data-tour-finish")) {
+      const left = t.progress.total - t.progress.done;
+      if (!confirm(left ? `Còn ${left} trận chưa có tỷ số. Vẫn kết thúc giải?` : "Kết thúc giải? Sau đó không sửa tỷ số được nữa.")) return;
+      const res = await tournamentCall(() => api(`/api/tournaments/${t.id}/finish`, { method: "POST" }), "Đã kết thúc giải.");
+      if (res) {
+        tournamentState.showFinishedId = res.id;
+        await loadTournament();
+      }
+      return;
+    }
+    if (pick("data-tour-new")) {
+      tournamentState.showFinishedId = null;
+      return renderTournament();
+    }
+    if (pick("data-tour-delete")) {
+      if (!confirm("Xóa giải này? Các trận đã tính vào Elo vẫn được giữ.")) return;
+      const res = await tournamentCall(() => api(`/api/tournaments/${t.id}`, { method: "DELETE" }), "Đã xóa giải.");
+      if (res) {
+        tournamentState.showFinishedId = null;
+        await loadTournament();
+      }
+    }
+  });
+}
+
 // ---------- Group fund (Quỹ nhóm) ----------
 
 const fundState = {
@@ -7943,6 +8325,7 @@ function bindGrowthEvents() {
   bindDebtEvents();
   bindSignupEvents();
   bindFundEvents();
+  bindTournamentEvents();
   bindAffiliateCarousel();
   document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-open-advisor]");

@@ -309,3 +309,19 @@ class FundEntryIn(BaseModel):
 class FundSettingsIn(BaseModel):
     holder_member_id: Optional[int] = None
     monthly_amount: int = Field(default=0, ge=0, le=100_000_000)
+
+
+class TournamentIn(BaseModel):
+    title: str = Field(default="", max_length=80)
+    mode: Literal["doubles", "singles"] = "doubles"
+    member_ids: List[int] = Field(..., min_length=3, max_length=20)
+    # Optional hand-made teams (lists of member ids); otherwise balanced from the Elo.
+    teams: Optional[List[List[int]]] = Field(default=None, max_length=10)
+    points: Literal[11, 15, 21] = 21
+    with_final: bool = True
+    save_elo: bool = True
+
+
+class TournamentScoreIn(BaseModel):
+    score_a: int = Field(..., ge=0, le=60)
+    score_b: int = Field(..., ge=0, le=60)

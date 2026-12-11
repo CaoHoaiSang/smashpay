@@ -20,6 +20,7 @@ from api import (
     routes_pro,
     routes_sessions,
     routes_signups,
+    routes_tournaments,
     routes_voice,
 )
 from api.ledger import _prune_all_orphaned_expense_participants
@@ -64,6 +65,7 @@ for module in (
     routes_advisor,
     routes_signups,
     routes_fund,
+    routes_tournaments,
     routes_voice,
 ):
     app.include_router(module.router)

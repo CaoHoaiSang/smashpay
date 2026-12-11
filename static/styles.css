@@ -6692,6 +6692,286 @@ body.is-pro-group .tip-nudge {
   white-space: nowrap;
 }
 
+/* Mini tournament (giải mini) */
+.tournament-intro {
+  margin: 0 0 12px;
+}
+
+.tournament-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.tournament-options > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tournament-chips {
+  margin-bottom: 10px;
+}
+
+.tournament-card .checkbox-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  font-size: 0.9rem;
+}
+
+.tournament-preview {
+  margin: 10px 0 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 0.86rem;
+}
+
+.tournament-preview.is-warn {
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.tournament-sub {
+  margin: 16px 0 8px;
+  font-size: 0.92rem;
+}
+
+.tournament-recent {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.86rem;
+}
+
+.tournament-recent li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.tour-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.tour-head > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tour-head strong {
+  font-size: 1.05rem;
+  color: #065f46;
+}
+
+.tour-head small {
+  color: var(--text-muted);
+}
+
+.tour-progress {
+  grid-column: 1 / -1;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.tour-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #34d399, #14b8a6);
+  transition: width 0.3s ease;
+}
+
+.tour-progress-text {
+  grid-row: 1;
+  grid-column: 2;
+  white-space: nowrap;
+}
+
+.tour-champion {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #fef3c7 0%, #fdf2f8 100%);
+  border: 1px solid #fcd34d;
+}
+
+.tour-champion .ico-lg {
+  width: 48px;
+  height: 48px;
+}
+
+.tour-champion div {
+  display: flex;
+  flex-direction: column;
+}
+
+.tour-champion small {
+  color: #b45309;
+  font-weight: 700;
+}
+
+.tour-champion strong {
+  font-size: 1.1rem;
+  color: #78350f;
+}
+
+.tour-table-wrap {
+  overflow-x: auto;
+}
+
+.tour-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.tour-table th,
+.tour-table td {
+  padding: 6px 8px;
+  text-align: center;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.tour-table th {
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: 0.78rem;
+}
+
+.tour-table .tour-table-name,
+.tour-table th:nth-child(2) {
+  text-align: left;
+}
+
+.tour-table tbody tr.is-top td {
+  background: #fefce8;
+}
+
+.tour-round {
+  margin-bottom: 10px;
+}
+
+.tour-round-label {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.tour-round-label.is-final {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.tour-matches {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tour-match {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  font-size: 0.88rem;
+}
+
+.tour-match.is-done {
+  background: #f8fafc;
+}
+
+.tour-match.is-editing {
+  border-color: #6ee7b7;
+}
+
+.tour-team {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tour-team-b {
+  text-align: right;
+}
+
+.tour-team.is-win {
+  font-weight: 800;
+  color: #047857;
+}
+
+.tour-score {
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.tour-score-inputs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tour-score-inputs input[type="number"] {
+  width: 54px;
+  padding: 6px;
+  text-align: center;
+}
+
+.tour-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+.tour-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+@media (max-width: 520px) {
+  .tour-match {
+    grid-template-columns: 1fr auto 1fr;
+  }
+
+  .tour-actions {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+}
+
 /* Group fund (quỹ nhóm) */
 .fund-card {
   border: 1px solid #fbcfe8;
