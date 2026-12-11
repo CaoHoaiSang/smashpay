@@ -15,8 +15,18 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _wipe_db():
+    """pytest shares one DATA_DIR across modules; the legacy-claim test needs an empty book."""
+    with db_cursor() as cur:
+        cur.execute("PRAGMA foreign_keys = OFF")
+        cur.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        for (table,) in [tuple(row) for row in cur.fetchall()]:
+            cur.execute(f'DELETE FROM "{table}"')
+
+
 def test_groups_isolate_ledgers_and_backup():
     init_db()
+    _wipe_db()
     with db_cursor() as cur:
         cur.execute("INSERT INTO members (name) VALUES ('Sổ cũ')")
         cur.execute(
