@@ -20,6 +20,7 @@ from api.deps import (
 )
 from api.schemas import GroupCreate, GroupJoin, GroupRequestIn
 from database import DB_PATH, db_cursor, make_code
+from monetization import group_pro_status
 
 router = APIRouter()
 
@@ -30,6 +31,7 @@ def _public_group(access: Dict[str, Any]) -> Dict[str, Any]:
         "name": access["name"],
         "invite_code": access["invite_code"],
         "role": access["role"],
+        **group_pro_status(access.get("plan"), access.get("pro_until")),
     }
     if access["role"] == "owner":
         group["owner_code"] = access["owner_code"]
@@ -88,6 +90,7 @@ def _group_login(cur, group_row, role: str) -> Dict[str, Any]:
         "name": group_row["name"],
         "invite_code": group_row["invite_code"],
         "role": role,
+        **group_pro_status(group_row["plan"], group_row["pro_until"]),
     }
     if role == "owner":
         group["owner_code"] = group_row["owner_code"]

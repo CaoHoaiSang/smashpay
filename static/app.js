@@ -270,6 +270,9 @@ const state = {
   monetization: null,
   tipAmount: 30000,
   adsPackageId: "",
+  pro: null, // owner's PRO card data: { is_pro, pro_until, today, pending }
+  proPlanId: "",
+  proMonth: "",
   expenseDraft: {
     equalIds: new Set(),
     parkingIds: new Set(),
@@ -450,6 +453,8 @@ function renderGroupBar() {
   if (!group) {
     bar.classList.add("hidden");
     document.body.classList.remove("is-owner");
+    state.pro = null;
+    applyProGroupUi();
     return;
   }
   bar.classList.remove("hidden");
@@ -460,7 +465,12 @@ function renderGroupBar() {
   if (inviteCode) inviteCode.textContent = group.invite_code || "";
   const ownerCode = document.getElementById("group-owner-code");
   if (ownerCode) ownerCode.textContent = group.role === "owner" ? (group.owner_code || "") : "";
-  if (group.role === "owner") refreshOwnerQueue();
+  if (state.pro && state.pro.groupId !== group.id) state.pro = null;
+  applyProGroupUi();
+  if (group.role === "owner") {
+    refreshOwnerQueue();
+    refreshProCard();
+  }
 }
 
 function renderTabPlaceholders() {
@@ -4659,10 +4669,17 @@ function renderMonetizationUi() {
   if (tipBtn) tipBtn.classList.toggle("hidden", !hasTip);
   renderSupportFooter(cfg, hasTip);
 
+  renderProCard();
+
   const shelf = document.getElementById("monetization-shelf");
   const sponsorWrap = document.getElementById("monetization-sponsor-wrap");
   const affGrid = document.getElementById("monetization-affiliates-grid");
   if (!shelf || !sponsorWrap || !affGrid) return;
+  if (groupIsPro()) {
+    // PRO perk: no shopping/sponsor shelf for anyone in the group.
+    shelf.classList.add("hidden");
+    return;
+  }
 
   const hasSponsor = Boolean(cfg.sponsor && cfg.sponsor.url && cfg.sponsor.title);
   const hasAds = hasAdvertiseSlot(cfg);
@@ -4875,6 +4892,298 @@ function renderAdRequestDone(data) {
   `;
 }
 
+// ---------- PRO plan per group: owner card, VietQR payment, monthly CSV report ----------
+
+function groupIsPro() {
+  return Boolean(state.group && state.group.is_pro);
+}
+
+function applyProGroupUi() {
+  const isPro = groupIsPro();
+  document.body.classList.toggle("is-pro-group", isPro);
+  document.getElementById("group-bar-pro")?.classList.toggle("hidden", !isPro);
+  renderMonetizationUi();
+}
+
+function formatDateVi(iso) {
+  const [y, m, d] = String(iso || "").split("-");
+  return y && m && d ? `${d}/${m}/${y}` : String(iso || "");
+}
+
+function daysFromTo(fromIso, toIso) {
+  const a = Date.parse(`${fromIso}T00:00:00Z`);
+  const b = Date.parse(`${toIso}T00:00:00Z`);
+  return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86400000) : 0;
+}
+
+function proMonthOptions(count = 12) {
+  // Calendar months in Vietnam time (UTC+7), newest first.
+  const now = new Date(Date.now() + 7 * 3600 * 1000);
+  let y = now.getUTCFullYear();
+  let m = now.getUTCMonth() + 1;
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push({ value: `${y}-${String(m).padStart(2, "0")}`, label: `Tháng ${m}/${y}` });
+    m -= 1;
+    if (m === 0) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  return out;
+}
+
+async function refreshProCard() {
+  const group = state.group;
+  if (!group || group.role !== "owner") {
+    state.pro = null;
+    renderProCard();
+    return;
+  }
+  try {
+    const data = await api("/api/group/pro");
+    if (!state.group || state.group.id !== group.id) return; // switched group meanwhile
+    state.pro = { ...data, groupId: group.id };
+    if (Boolean(data.is_pro) !== groupIsPro() || (data.pro_until || "") !== (state.group.pro_until || "")) {
+      state.group.is_pro = Boolean(data.is_pro);
+      state.group.pro_until = data.pro_until || "";
+      applyProGroupUi();
+      return; // applyProGroupUi → renderMonetizationUi → renderProCard
+    }
+  } catch (_) {
+    if (!state.group || state.group.id !== group.id) return;
+  }
+  renderProCard();
+}
+
+function renderProCard() {
+  const card = document.getElementById("group-pro-card");
+  if (!card) return;
+  const owner = Boolean(state.group && state.group.role === "owner");
+  const cfgPro = state.monetization?.pro || null;
+  const isPro = groupIsPro();
+  if (!owner || (!isPro && !cfgPro)) {
+    card.classList.add("hidden");
+    card.innerHTML = "";
+    return;
+  }
+  const plans = Array.isArray(cfgPro?.plans) ? cfgPro.plans : [];
+  const entry = plans.find((p) => p.id === "month") || plans[0] || null;
+  const pending = state.pro?.pending || null;
+  const months = proMonthOptions();
+  if (!months.some((mo) => mo.value === state.proMonth)) state.proMonth = months[0].value;
+
+  let statusHtml;
+  if (isPro) {
+    const until = state.group.pro_until || "";
+    const left = state.pro?.today && until ? daysFromTo(state.pro.today, until) + 1 : null;
+    const soon = left !== null && left <= 7;
+    statusHtml = `<p class="group-pro-status ${soon ? "is-warn" : "is-on"}">${
+      soon ? "⏳" : "✅"
+    } Nhóm đang dùng PRO tới hết <strong>${escapeHtml(formatDateVi(until))}</strong>${
+      left !== null ? ` (còn ${left} ngày)` : ""
+    }.${soon && cfgPro ? " Gia hạn để không bị gián đoạn." : ""}</p>`;
+  } else {
+    statusHtml = `<p class="group-pro-status">${escapeHtml(cfgPro.description || "")}</p>`;
+  }
+  const actionBtn = cfgPro && entry
+    ? `<button type="button" class="btn ${isPro ? "btn-secondary" : "btn-primary btn-gradient"} btn-sm" data-open-pro="card">${
+        isPro ? "Gia hạn" : `Nâng cấp · ${vnd(entry.price)}/${entry.id === "year" ? "năm" : "tháng"}`
+      }</button>`
+    : "";
+  const pendingHtml = pending
+    ? `<p class="group-pro-pending">⏳ Đã gửi yêu cầu <strong>#${pending.id}</strong> (${escapeHtml(pending.plan_label || "")} · ${vnd(
+        pending.price
+      )}). PRO bật sau khi chủ web nhận được chuyển khoản. <button type="button" class="btn-link-tip" data-pro-show-qr>Xem lại mã QR</button></p>`
+    : "";
+
+  card.innerHTML = `
+    <div class="group-pro-head">
+      <div class="group-action-info">
+        <span class="group-action-label">Gói của nhóm</span>
+        <strong class="group-pro-title">${isPro ? "⭐ Nhóm PRO" : "⭐ Nâng cấp PRO"}</strong>
+      </div>
+      ${actionBtn}
+    </div>
+    ${statusHtml}
+    ${
+      isPro
+        ? ""
+        : `<ul class="pro-perks pro-perks-compact">
+            <li>🚫 Ẩn khu vực gợi ý mua sắm &amp; quảng cáo cho cả nhóm</li>
+            <li>📊 Xuất báo cáo chi tiêu từng tháng (CSV / Excel)</li>
+          </ul>`
+    }
+    ${pendingHtml}
+    <div class="group-pro-export">
+      <label for="select-pro-month" class="group-action-label">📊 Báo cáo tháng (CSV)</label>
+      <div class="group-pro-export-row">
+        <select id="select-pro-month" aria-label="Chọn tháng báo cáo">${months
+          .map((mo) => `<option value="${mo.value}" ${mo.value === state.proMonth ? "selected" : ""}>${mo.label}</option>`)
+          .join("")}</select>
+        <button type="button" id="btn-pro-export" class="btn btn-secondary btn-sm">${isPro ? "⬇️ Tải báo cáo" : "🔒 Tải báo cáo"}</button>
+      </div>
+      ${isPro ? "" : `<p class="muted small group-pro-lock-hint">Mở khóa khi nhóm lên PRO.</p>`}
+    </div>`;
+  card.classList.remove("hidden");
+}
+
+function renderProPlans() {
+  const wrap = document.getElementById("pro-plans");
+  const plans = state.monetization?.pro?.plans || [];
+  if (!wrap) return;
+  const month = plans.find((p) => p.id === "month");
+  wrap.classList.toggle("hidden", plans.length === 0);
+  wrap.innerHTML = plans
+    .map((p) => {
+      const active = p.id === state.proPlanId;
+      const perMonth = p.id === "year" ? `~${vnd(Math.round(p.price / 12 / 1000) * 1000)}/tháng` : "Trả theo tháng";
+      const saving =
+        p.id === "year" && month && month.price * 12 > p.price
+          ? `Tiết kiệm ${Math.round((1 - p.price / (month.price * 12)) * 100)}%`
+          : "";
+      return `
+        <button type="button" class="ads-package ${active ? "active" : ""}" role="radio" aria-checked="${active}" data-pro-plan="${escapeHtml(p.id)}">
+          <span class="ads-package-name">${escapeHtml(p.name)}</span>
+          <strong class="ads-package-price">${vnd(p.price)}</strong>
+          <span class="ads-package-meta">${p.days} ngày · ${perMonth}</span>
+          ${saving ? `<span class="ads-package-desc">${saving}</span>` : ""}
+        </button>`;
+    })
+    .join("");
+}
+
+function openProModal(source = "") {
+  const pro = state.monetization?.pro;
+  if (!pro || !state.group || state.group.role !== "owner") return;
+  const plans = Array.isArray(pro.plans) ? pro.plans : [];
+  if (!plans.some((p) => p.id === state.proPlanId)) {
+    state.proPlanId = (plans.find((p) => p.id === "month") || plans[0] || {}).id || "";
+  }
+  document.getElementById("pro-modal-title").textContent = `⭐ ${pro.title || "SmashPay PRO cho nhóm"}`;
+  const desc = document.getElementById("pro-modal-desc");
+  desc.textContent = pro.description || "";
+  desc.classList.remove("hidden");
+  document.getElementById("pro-modal-perks")?.classList.remove("hidden");
+  document.getElementById("form-pro")?.classList.remove("hidden");
+  document.getElementById("pro-done")?.classList.add("hidden");
+  renderProPlans();
+  openModal("modal-pro");
+  trackMonetizationEvent("pro_open", source);
+}
+
+function showPendingProPayment() {
+  const pending = state.pro?.pending;
+  if (!pending) return;
+  document.getElementById("pro-modal-title").textContent = `⭐ ${state.monetization?.pro?.title || "SmashPay PRO cho nhóm"}`;
+  renderProPayment(pending, state.monetization?.pro?.payment || null);
+  openModal("modal-pro");
+}
+
+async function submitProRequest(e) {
+  e.preventDefault();
+  if (!state.monetization?.pro) return;
+  if (!state.proPlanId) return showToast("Chọn gói PRO trước.");
+  const btn = document.getElementById("btn-pro-submit");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/api/group/pro-requests", {
+      method: "POST",
+      body: JSON.stringify({
+        plan_id: state.proPlanId,
+        contact: document.getElementById("input-pro-contact")?.value.trim() || "",
+      }),
+    });
+    state.pro = { ...(state.pro || {}), groupId: state.group?.id, pending: data.request };
+    renderProPayment(data.request, data.payment);
+    renderProCard();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderProPayment(req, pay) {
+  // Keep the QR above the fold on phones: the pitch is no longer needed here.
+  document.getElementById("pro-modal-desc")?.classList.add("hidden");
+  document.getElementById("pro-modal-perks")?.classList.add("hidden");
+  document.getElementById("form-pro")?.classList.add("hidden");
+  document.getElementById("pro-plans")?.classList.add("hidden");
+  document.getElementById("pro-done")?.classList.remove("hidden");
+  document.getElementById("pro-done-id").textContent = req?.id ? `#${req.id}` : "";
+  const qrWrap = document.getElementById("pro-qr-image-wrap");
+  const details = document.getElementById("pro-qr-details");
+  const hint = document.getElementById("pro-done-hint");
+  const rows = `
+    <div><span>Gói:</span><strong>${escapeHtml(req.plan_label || "")}</strong></div>
+    ${pay ? `<div><span>Ngân hàng:</span><strong>${escapeHtml(pay.bank_id)}</strong></div>` : ""}
+    ${pay ? `<div><span>Số tài khoản:</span><strong>${escapeHtml(pay.account_no)}</strong></div>` : ""}
+    ${pay?.account_name ? `<div><span>Chủ tài khoản:</span><strong>${escapeHtml(pay.account_name)}</strong></div>` : ""}
+    <div><span>Số tiền:</span><strong style="color:var(--primary-dark);">${vnd(req.price)}</strong></div>
+    <div><span>Nội dung:</span><strong>${escapeHtml(req.transfer_note || "")}</strong></div>`;
+  details.innerHTML = rows;
+  if (!pay) {
+    hint.textContent = "Chủ web sẽ liên hệ bạn để hướng dẫn thanh toán và bật PRO cho nhóm.";
+    qrWrap.innerHTML = "";
+    return;
+  }
+  hint.textContent =
+    "Quét mã để chuyển khoản và giữ nguyên nội dung chuyển khoản. PRO bật cho cả nhóm khi chủ web nhận được tiền (thường trong ngày).";
+  const qrUrl = buildVietQrUrl({
+    bankId: pay.bank_id,
+    accountNo: pay.account_no,
+    accountName: pay.account_name || "",
+    amount: req.price,
+    addInfo: req.transfer_note || "",
+  });
+  qrWrap.innerHTML = `<img src="${qrUrl}" alt="Mã VietQR thanh toán gói PRO" />`;
+}
+
+async function downloadMonthReport() {
+  if (!groupIsPro()) {
+    if (state.monetization?.pro) openProModal("export");
+    else showToast("Báo cáo tháng dành cho nhóm PRO.");
+    return;
+  }
+  const month = document.getElementById("select-pro-month")?.value || state.proMonth || "";
+  const [y, m] = month.split("-");
+  const label = y && m ? `tháng ${Number(m)}/${y}` : "tháng này";
+  if (Array.isArray(state.sessions) && !state.sessions.some((s) => String(s.played_at || "").startsWith(month))) {
+    showToast(`Nhóm chưa có buổi chơi nào trong ${label}.`);
+    return;
+  }
+  const btn = document.getElementById("btn-pro-export");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`/api/group/report.csv?month=${encodeURIComponent(month)}`, { headers: authHeaders() });
+    if (res.status === 401) {
+      dropGroupAccess();
+      return;
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 402) refreshProCard();
+      showToast(errorDetail(data, "Không tải được báo cáo."));
+      return;
+    }
+    const blob = await res.blob();
+    const link = document.createElement("a");
+    const named = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+    link.href = URL.createObjectURL(blob);
+    link.download = named ? named[1] : `smashpay-${month}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+    showToast(`Đã tải báo cáo ${label}.`);
+  } catch (_) {
+    showToast("Không tải được báo cáo. Kiểm tra mạng rồi thử lại.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 // ---------- Coffee nudge right after a session is fully paid (moment of value) ----------
 
 const TIP_NUDGE_KEY = "smashpay.tipNudgeAt";
@@ -4894,7 +5203,7 @@ function hideTipNudge() {
 
 function maybeShowTipNudge() {
   try {
-    if (!state.monetization?.tip) return;
+    if (!state.monetization?.tip || groupIsPro()) return;
     if (msSinceStored(TIP_NUDGE_KEY) < TIP_NUDGE_EVERY_MS) return;
     if (msSinceStored(TIP_OPENED_KEY) < TIP_OPENED_QUIET_MS) return;
     const el = document.getElementById("tip-nudge");
@@ -5072,6 +5381,31 @@ function bindMonetizationEvents() {
     openTipCoffeeModal();
   });
   document.getElementById("btn-tip-nudge-close")?.addEventListener("click", hideTipNudge);
+
+  const proCard = document.getElementById("group-pro-card");
+  proCard?.addEventListener("click", (e) => {
+    const openBtn = e.target.closest("[data-open-pro]");
+    if (openBtn) {
+      openProModal(openBtn.dataset.openPro || "card");
+      return;
+    }
+    if (e.target.closest("[data-pro-show-qr]")) {
+      showPendingProPayment();
+      return;
+    }
+    if (e.target.closest("#btn-pro-export")) downloadMonthReport();
+  });
+  proCard?.addEventListener("change", (e) => {
+    if (e.target.id === "select-pro-month") state.proMonth = e.target.value;
+  });
+  document.getElementById("pro-plans")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-pro-plan]");
+    if (!btn) return;
+    state.proPlanId = btn.dataset.proPlan;
+    renderProPlans();
+    trackMonetizationEvent("pro_plan", state.proPlanId);
+  });
+  document.getElementById("form-pro")?.addEventListener("submit", submitProRequest);
 
   window.addEventListener("hashchange", checkAdminStatsHash);
 }

@@ -25,6 +25,8 @@ def _clean_admin_state():
     reset_limiters()
     with db_cursor() as cur:
         cur.execute("DELETE FROM ad_requests")
+        cur.execute("DELETE FROM pro_requests")
+        cur.execute("UPDATE groups SET plan = 'free', pro_until = NULL")
     yield
     reset_monetization_config()
     reset_limiters()
@@ -528,3 +530,271 @@ def test_affiliate_platforms_social_links_and_section_validation(monkeypatch):
             assert client.put("/api/admin/monetization", headers=ADMIN, json=broken).status_code == 400
         too_many = _full_config(advertise={"packages": [{"name": f"G{i}", "price": 1000, "days": 1} for i in range(5)]})
         assert client.put("/api/admin/monetization", headers=ADMIN, json=too_many).status_code == 422
+
+
+# ---------- PRO plan per group ----------
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _new_group(client, name):
+    body = client.post("/api/groups", json={"name": name}).json()
+    return body["token"], body["group"]
+
+
+def _member_token(client, owner_token, invite_code, display_name="Bạn chơi"):
+    sent = client.post("/api/groups/requests", json={"code": invite_code, "display_name": display_name}).json()
+    pending = client.get("/api/group/requests", headers=_auth(owner_token)).json()
+    req = next(r for r in pending if r["display_name"] == display_name)
+    assert client.post(f"/api/group/requests/{req['id']}/approve", headers=_auth(owner_token)).status_code == 200
+    return client.get("/api/groups/requests/status", params={"claim": sent["claim_code"]}).json()["token"]
+
+
+def _set_pro_until(group_id, until):
+    with db_cursor() as cur:
+        cur.execute("UPDATE groups SET plan = 'pro', pro_until = ? WHERE id = ?", (until, group_id))
+
+
+def test_pro_upgrade_request_admin_activation_and_expiry(monkeypatch):
+    monkeypatch.delenv("SMASHPAY_MONETIZATION_FILE", raising=False)
+    for name in ("SMASHPAY_TIP_BANK_ID", "SMASHPAY_TIP_ACCOUNT_NO", "SMASHPAY_TIP_ACCOUNT_NAME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    today = today_vn()
+    with TestClient(app) as client:
+        pro_cfg = client.get("/api/monetization/config").json()["pro"]
+        assert [(p["id"], p["price"], p["days"]) for p in pro_cfg["plans"]] == [("month", 29000, 30), ("year", 249000, 365)]
+        assert pro_cfg["payment"] == {"bank_id": "CAKE", "account_no": "0366866248", "account_name": "CAO HOAI SANG"}
+
+        owner, group = _new_group(client, "CLB Cầu Lông Sáng")
+        assert group["is_pro"] is False
+        member = _member_token(client, owner, group["invite_code"])
+        me = client.get("/api/group", headers=_auth(member)).json()
+        assert me["is_pro"] is False and me["pro_until"] == ""
+
+        # Only the owner can see the PRO card data or ask to upgrade.
+        assert client.get("/api/group/pro", headers=_auth(member)).status_code == 403
+        assert client.post("/api/group/pro-requests", headers=_auth(member), json={"plan_id": "month"}).status_code == 403
+        assert client.post("/api/group/pro-requests", headers=_auth(owner), json={"plan_id": "week"}).status_code == 422
+
+        first = client.post(
+            "/api/group/pro-requests", headers=_auth(owner), json={"plan_id": "month", "contact": "0909 123 456"}
+        )
+        assert first.status_code == 200, first.text
+        month_req = first.json()["request"]
+        assert month_req["transfer_note"] == f"PRO {group['invite_code']}"
+        assert (month_req["price"], month_req["days"], month_req["status"]) == (29000, 30, "new")
+        assert first.json()["payment"]["account_no"] == "0366866248"
+        # Pressing pay again shows the same request instead of piling up duplicates.
+        again = client.post("/api/group/pro-requests", headers=_auth(owner), json={"plan_id": "month"}).json()
+        assert again["request"]["id"] == month_req["id"]
+        assert again["request"]["contact"] == "0909 123 456"
+        year_req = client.post("/api/group/pro-requests", headers=_auth(owner), json={"plan_id": "year"}).json()["request"]
+        assert year_req["id"] != month_req["id"] and year_req["price"] == 249000
+
+        card = client.get("/api/group/pro", headers=_auth(owner)).json()
+        assert card["is_pro"] is False and card["pending"]["id"] == year_req["id"]
+
+        # Admin side: listing needs the key, writes need the strong key.
+        assert client.get("/api/admin/pro").status_code == 403
+        listing = client.get("/api/admin/pro", headers=ADMIN).json()
+        assert listing["counts"]["new"] == 2
+        assert [r["id"] for r in listing["requests"]] == [year_req["id"], month_req["id"]]
+        assert listing["requests"][0]["group_name"] == "CLB Cầu Lông Sáng"
+        assert listing["groups"] == []
+        stats = client.get("/api/admin/stats", headers=ADMIN).json()
+        assert stats["monetization"]["pro_requests_new"] == 2
+        assert stats["monetization"]["by_type"]["pro_request"]["total"] >= 2
+        assert stats["config_status"]["pro_active"] is True
+
+        monkeypatch.setenv("SMASHPAY_ADMIN_KEY", "short")
+        weak = client.post(
+            "/api/admin/pro/activate", headers={"X-Admin-Key": "short"}, json={"group_id": group["id"], "days": 30}
+        )
+        assert weak.status_code == 403
+        monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+
+        # Activation from the request card: +30 days counts today as day 1 and closes the request.
+        act = client.post(
+            "/api/admin/pro/activate",
+            headers=ADMIN,
+            json={"group_id": group["id"], "days": 30, "request_id": month_req["id"]},
+        )
+        assert act.status_code == 200, act.text
+        until_30 = (today + timedelta(days=29)).isoformat()
+        assert act.json()["group"]["pro_until"] == until_30 and act.json()["group"]["is_pro"] is True
+        for token in (owner, member):
+            me = client.get("/api/group", headers=_auth(token)).json()
+            assert me["is_pro"] is True and me["pro_until"] == until_30
+        statuses = {r["id"]: r["status"] for r in client.get("/api/admin/pro", headers=ADMIN).json()["requests"]}
+        assert statuses == {month_req["id"]: "done", year_req["id"]: "new"}
+
+        # +365 by invite code extends from the running end date, not from today.
+        extended = client.post(
+            "/api/admin/pro/activate", headers=ADMIN, json={"invite_code": group["invite_code"].lower(), "days": 365}
+        ).json()
+        assert extended["group"]["pro_until"] == (today + timedelta(days=29 + 365)).isoformat()
+        assert client.get("/api/admin/stats", headers=ADMIN).json()["monetization"]["pro_groups_active"] == 1
+
+        other_owner, other_group = _new_group(client, "Nhóm khác")
+        mismatch = client.post(
+            "/api/admin/pro/activate",
+            headers=ADMIN,
+            json={"group_id": other_group["id"], "days": 30, "request_id": year_req["id"]},
+        )
+        assert mismatch.status_code == 404
+        assert client.get("/api/group", headers=_auth(other_owner)).json()["is_pro"] is False
+        assert client.post("/api/admin/pro/activate", headers=ADMIN, json={"invite_code": "ZZZZZZ", "days": 30}).status_code == 404
+        assert client.post("/api/admin/pro/activate", headers=ADMIN, json={"days": 30}).status_code == 400
+        assert client.patch(f"/api/admin/pro-requests/{year_req['id']}", headers=ADMIN, json={"status": "rejected"}).json()["status"] == "rejected"
+
+        # Expiry: the last paid day still counts, the day after it does not.
+        _set_pro_until(group["id"], today.isoformat())
+        assert client.get("/api/group", headers=_auth(owner)).json()["is_pro"] is True
+        _set_pro_until(group["id"], (today - timedelta(days=1)).isoformat())
+        expired = client.get("/api/group", headers=_auth(owner)).json()
+        assert expired["is_pro"] is False and expired["pro_until"] == ""
+        assert client.get("/api/group/report.csv", headers=_auth(owner)).status_code == 402
+        assert client.get("/api/admin/pro", headers=ADMIN).json()["groups"][0]["is_pro"] is False
+        # Renewing after expiry starts again from today.
+        renewed = client.post("/api/admin/pro/activate", headers=ADMIN, json={"group_id": group["id"], "days": 30}).json()
+        assert renewed["group"]["pro_until"] == until_30
+
+        # days = 0 turns PRO off.
+        off = client.post("/api/admin/pro/activate", headers=ADMIN, json={"group_id": group["id"], "days": 0}).json()
+        assert off["group"]["plan"] == "free" and off["group"]["pro_until"] == ""
+        assert client.get("/api/group", headers=_auth(owner)).json()["is_pro"] is False
+
+
+def test_pro_month_report_csv_is_owner_and_pro_only(monkeypatch):
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    month = today_vn().strftime("%Y-%m")
+    with TestClient(app) as client:
+        owner, group = _new_group(client, "Nhóm Báo Cáo")
+        headers = _auth(owner)
+        an = client.post("/api/members", headers=headers, json={"name": "An"}).json()
+        binh = client.post("/api/members", headers=headers, json={"name": "Bình"}).json()
+        sneaky = client.post("/api/members", headers=headers, json={"name": "=HYPERLINK(\"http://x\")"}).json()
+        ids = [an["id"], binh["id"], sneaky["id"]]
+        sess = client.post(
+            "/api/sessions",
+            headers=headers,
+            json={"title": "Buổi tối thứ Ba", "played_at": f"{month}-01", "participant_ids": ids},
+        ).json()["session"]
+        exp = client.post(
+            f"/api/sessions/{sess['id']}/expenses",
+            headers=headers,
+            json={
+                "category": "court",
+                "title": "Tiền sân 2 tiếng",
+                "split_type": "equal_split",
+                "payer_id": an["id"],
+                "total_amount": 150000,
+                "participant_ids": ids,
+            },
+        ).json()
+        paid = next(s for s in exp["settlements"] if s["from_member_id"] == binh["id"])
+        client.patch(f"/api/settlements/{paid['id']}", headers=headers, json={"is_paid": True})
+        client.post(
+            "/api/sessions",
+            headers=headers,
+            json={"title": "Buổi tháng trước", "played_at": "2020-01-15", "participant_ids": ids},
+        )
+        other_owner, _ = _new_group(client, "Nhóm Người Khác")
+        other_member = client.post("/api/members", headers=_auth(other_owner), json={"name": "Lạ"}).json()
+        client.post(
+            "/api/sessions",
+            headers=_auth(other_owner),
+            json={"title": "Buổi của nhóm khác", "played_at": f"{month}-02", "participant_ids": [other_member["id"]]},
+        )
+        member = _member_token(client, owner, group["invite_code"])
+
+        assert client.get("/api/group/report.csv").status_code == 401
+        free = client.get("/api/group/report.csv", headers=headers, params={"month": month})
+        assert free.status_code == 402
+        assert "PRO" in free.json()["detail"]
+
+        assert client.post("/api/admin/pro/activate", headers=ADMIN, json={"group_id": group["id"], "days": 30}).status_code == 200
+        # Still owner-only once the group is PRO.
+        assert client.get("/api/group/report.csv", headers=_auth(member), params={"month": month}).status_code == 403
+        for bad in ("2026-13", "12-2026", "abc"):
+            assert client.get("/api/group/report.csv", headers=headers, params={"month": bad}).status_code == 400
+
+        res = client.get("/api/group/report.csv", headers=headers, params={"month": month})
+        assert res.status_code == 200
+        assert res.headers["content-type"].startswith("text/csv")
+        assert f"-{month}.csv" in res.headers["content-disposition"]
+        assert res.content.startswith(b"\xef\xbb\xbf")
+        text = res.content.decode("utf-8-sig")
+        assert "Buổi tối thứ Ba" in text and "Tiền sân 2 tiếng" in text and "Tiền sân" in text
+        assert "Buổi tháng trước" not in text
+        assert "Buổi của nhóm khác" not in text and "Lạ" not in text
+        lines = text.splitlines()
+        assert any(line.startswith("An,1,150000,50000,0,50000") for line in lines), text
+        assert any(line.startswith("Bình,1,0,50000,0,0") for line in lines), text
+        assert any(line.startswith("\"'=HYPERLINK") for line in lines), text
+        assert any("Bình,An,50000,Đã trả" in line for line in lines), text
+
+        default_month = client.get("/api/group/report.csv", headers=headers)
+        assert default_month.status_code == 200 and "Buổi tối thứ Ba" in default_month.content.decode("utf-8-sig")
+        stats = client.get("/api/admin/stats", headers=ADMIN).json()
+        assert stats["monetization"]["by_type"]["pro_export"]["total"] >= 2
+
+
+def test_pro_config_is_admin_editable_and_free_groups_are_unchanged(monkeypatch):
+    monkeypatch.delenv("SMASHPAY_MONETIZATION_FILE", raising=False)
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    with TestClient(app) as client:
+        # A free group keeps today's experience: same public shelf config, ledger works, not PRO.
+        owner, group = _new_group(client, "Nhóm Miễn Phí")
+        assert group["is_pro"] is False
+        public = client.get("/api/monetization/config").json()
+        assert len(public["affiliates"]) == 4 and public["advertise"] is not None and public["tip"] is not None
+        m = client.post("/api/members", headers=_auth(owner), json={"name": "Chi"}).json()
+        assert client.post(
+            "/api/sessions",
+            headers=_auth(owner),
+            json={"title": "Buổi thường", "played_at": "2026-12-01", "participant_ids": [m["id"]]},
+        ).status_code == 201
+        assert client.get("/api/sessions", headers=_auth(owner)).status_code == 200
+
+        before = client.get("/api/admin/monetization", headers=ADMIN).json()["config"]["pro"]
+        assert before == {
+            "enabled": True,
+            "title": "SmashPay PRO cho nhóm",
+            "description": before["description"],
+            "price_month": 29000,
+            "price_year": 249000,
+            "note_prefix": "PRO",
+        }
+
+        cfg = _full_config(
+            pro={"enabled": True, "title": "", "price_month": 39000, "price_year": 0, "note_prefix": "Nâng cấp PRO"}
+        )
+        saved = client.put("/api/admin/monetization", headers=ADMIN, json=cfg)
+        assert saved.status_code == 200, saved.text
+        pro = saved.json()["public"]["pro"]
+        assert [(p["id"], p["price"]) for p in pro["plans"]] == [("month", 39000)]
+        assert pro["title"] == "SmashPay PRO cho nhóm"
+        assert pro["payment"]["bank_id"] == "MB"
+        req = client.post("/api/group/pro-requests", headers=_auth(owner), json={"plan_id": "month"}).json()["request"]
+        assert req["transfer_note"] == f"Nang cap PRO {group['invite_code']}" and req["price"] == 39000
+        # A hidden option cannot be bought.
+        assert client.post("/api/group/pro-requests", headers=_auth(owner), json={"plan_id": "year"}).status_code == 400
+
+        # An admin page that does not send the pro section keeps it.
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=_full_config()).status_code == 200
+        assert client.get("/api/monetization/config").json()["pro"]["plans"][0]["price"] == 39000
+
+        assert client.put(
+            "/api/admin/monetization", headers=ADMIN, json=_full_config(pro={"price_month": -5})
+        ).status_code == 422
+
+        off = client.put("/api/admin/monetization", headers=ADMIN, json=_full_config(pro={"enabled": False}))
+        assert off.json()["public"]["pro"] is None
+        assert client.post("/api/group/pro-requests", headers=_auth(owner), json={"plan_id": "month"}).status_code == 403
+        # Selling is off, but the owner card still loads (a PRO group keeps its perks).
+        assert client.get("/api/group/pro", headers=_auth(owner)).status_code == 200
+        assert client.get("/api/monetization/config").json()["affiliates"]  # shelf data untouched

@@ -12,25 +12,26 @@
 |---|---|---|
 | `main.py` | **Entrypoint** (giữ `uvicorn main:app` cho Botkeep/Docker): tạo app, middleware, `lifespan` startup, gắn các router, phục vụ `static/` + SPA fallback | Startup: `load_dotenv()`, `init_db()`, `_prune_all_orphaned_expense_participants()`, `backup_db_daily()`. Route `/{full_path:path}` **phải đăng ký sau cùng**. Không viết endpoint mới ở đây. |
 | `api/schemas.py` | Toàn bộ Pydantic model (request body) | |
-| `api/deps.py` | Dependency xác thực: `require_access` (token nhóm), `require_owner`, `require_admin`, `require_admin_write` (key ≥ 12 ký tự); `_client_ip`; các limiter theo IP | `reset_limiters()` dùng trong test. |
+| `api/deps.py` | Dependency xác thực: `require_access` (token nhóm, kèm `plan`/`pro_until` của nhóm), `require_owner`, `require_pro_owner` (chủ nhóm PRO còn hạn, nếu không → **402**), `require_admin`, `require_admin_write` (key ≥ 12 ký tự); `_client_ip`; các limiter theo IP | `reset_limiters()` dùng trong test. |
 | `api/ledger.py` | Helper sổ sách dùng chung: `_load_session_full` (tính tiền + đồng bộ settlements/status), `_history_cards`, `_copy_session_expenses`, prune/validate thành viên | `_load_session_full` **có ghi DB** (settlements/status) dù được gọi từ GET. |
 | `api/routes_members.py` | `/api/members*` | |
 | `api/routes_sessions.py` | `/api/sessions*`, `/api/expenses*`, `/api/settlements*` | Mọi sửa đổi kiểm tra `base_updated_at` (409 khi máy khác vừa sửa). |
 | `api/routes_groups.py` | `/api/groups*` (tạo, tra mã, vào nhóm, yêu cầu vào), `/api/group*` (duyệt, thiết bị, mã mời, backup) | Giới hạn theo IP: tạo nhóm 20/giờ, gửi yêu cầu vào nhóm 20/giờ, tra/nhập sai mã 30 lần/10 phút → 429. |
+| `api/routes_pro.py` | Gói PRO theo nhóm: `/api/group/pro` (thẻ PRO của chủ nhóm), `/api/group/pro-requests` (tạo yêu cầu + VietQR), `/api/group/report.csv?month=YYYY-MM` (báo cáo tháng, chỉ chủ nhóm PRO), `/api/admin/pro`, `/api/admin/pro/activate`, `/api/admin/pro-requests/{id}` | Tạo yêu cầu: chỉ chủ nhóm, 10 yêu cầu mới/giờ/IP, bấm lại cùng gói trong 7 ngày trả về yêu cầu cũ. Kích hoạt/sửa cần `require_admin_write`. |
 | `api/routes_monetization.py` | `/api/monetization/*` (public: config, events, `ad-requests`) và `/api/admin/*` (stats, cấu hình, `ad-requests`) | `POST /api/monetization/ad-requests` giới hạn 5/giờ/IP + ô honeypot `website`. |
 | `api/routes_voice.py` | `/api/voice/transcribe`, `/api/health` | |
-| `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. |
+| `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. `groups.plan` (`free`/`pro`) + `groups.pro_until` (ngày cuối, giờ VN) thêm bằng `_ensure_group_plan_columns` (idempotent); bảng `pro_requests`. |
 | `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. |
-| `monetization.py` | Nạp `.env`, đọc/lưu cấu hình kiếm tiền, ghi nhận sự kiện & thống kê admin | Thứ tự ưu tiên: **cấu hình đã lưu trong bảng `app_settings`** → biến môi trường `SMASHPAY_*` → `monetization.json`. Chặn URL không phải `http/https`. |
+| `monetization.py` | Nạp `.env`, đọc/lưu cấu hình kiếm tiền (gồm mục `pro`: giá tháng/năm), ghi nhận sự kiện & thống kê admin; `pro_is_active`, `group_pro_status`, `extend_pro_until` | Thứ tự ưu tiên: **cấu hình đã lưu trong bảng `app_settings`** → biến môi trường `SMASHPAY_*` → `monetization.json`. Chặn URL không phải `http/https`. |
 | `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Chỉ đúng khi chạy **1 tiến trình** (1 worker uvicorn). |
-| `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ (có `active_until`), Affiliate, `advertise` (gói bán quảng cáo) và `social` (TikTok/Facebook/YouTube) | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
-| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.13`). `admin.js` tự dùng cùng version với `app.js`. |
+| `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ (có `active_until`), Affiliate, `advertise` (gói bán quảng cáo), `social` (TikTok/Facebook/YouTube) và `pro` (gói PRO nhóm: 29.000đ/tháng, 249.000đ/năm) | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
+| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.14`). `admin.js` tự dùng cùng version với `app.js`. |
 | `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
 | `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, tip/affiliate shelf) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
 | `static/admin.js` | Trang quản trị `/#admin-stats` (thống kê + trình sửa cấu hình kiếm tiền) | **Chỉ tải khi mở `#admin-stats`** (`loadAdminScript()` trong app.js). Dùng biến/hàm toàn cục của app.js; bọc trong IIFE, xuất `window.SmashAdmin.open()`. Kiểm tra bằng `node -c static/admin.js`. |
 | `test_calculator.py` | Unit test cho `calculator.py` (12 tests) | Chạy qua `unittest` hoặc `pytest`. |
-| `test_groups.py` | Integration test phân tách nhóm, backup, mẫu buổi & lọc thành viên | Dùng `TestClient(app)` với `DATA_DIR` tạm. |
-| `test_monetization.py` | Integration test config kiếm tiền, chặn XSS URL, `.env`, tracking & `#admin-stats` | Chạy qua `pytest`. |
+| `test_groups.py` | Integration test phân tách nhóm, backup, mẫu buổi, lọc thành viên & migration cột PRO | Dùng `TestClient(app)` với `DATA_DIR` tạm. |
+| `test_monetization.py` | Integration test config kiếm tiền, chặn XSS URL, `.env`, tracking, `#admin-stats`, gói PRO (yêu cầu, kích hoạt, hết hạn, báo cáo CSV 401/402/403) | Chạy qua `pytest`. |
 
 ---
 
@@ -71,6 +72,13 @@
 
 6. **Lời nhắc mời cà phê sau khi buổi chơi trả đủ (`#tip-nudge`)**
    - Khi bấm "đã trả" làm buổi chuyển sang `settled` → hiện thẻ nhỏ (không phải modal) mời cà phê, tự ẩn sau 15 giây; mỗi máy tối đa 1 lần/14 ngày và không hiện nếu máy đó đã mở popup cà phê trong 30 ngày (`localStorage`). Sự kiện `tip_nudge_show`, `tip_nudge_open`.
+
+7. **Gói PRO theo nhóm (thêm 2026-12-12, CHƯA deploy — có trong code sau commit `2eb635b`)**
+   - Chủ nhóm thấy thẻ **"⭐ Nâng cấp PRO"** cuối thẻ Nhóm ở tab **Thành viên** (`#group-pro-card`, chỉ chủ nhóm) → popup `#modal-pro` chọn gói tháng/năm (+ SĐT/Zalo tùy chọn) → `POST /api/group/pro-requests` lưu bảng `pro_requests` và hiện VietQR vào **tài khoản Tip** với nội dung `PRO <mã mời nhóm>` (tiền tố sửa được, mã mời được chụp lại trong yêu cầu vì chủ nhóm có thể đổi mã mời).
+   - Chủ web: tab **"⭐ Nhóm PRO"** trong `/#admin-stats` → thấy yêu cầu, bấm **"✅ Đã nhận tiền · bật +30/+365 ngày"** (đánh dấu yêu cầu `done`), hoặc nhập mã mời để bật tay; danh sách nhóm PRO có +30/+365/Tắt PRO. Hạn cộng nối tiếp nếu còn hạn, nếu hết hạn thì tính hôm nay là ngày 1 (giống Banner Tài trợ). Hết ngày `pro_until` (giờ VN) thì tự về miễn phí.
+   - Giá: tab Cấu hình → mục "⭐ Gói PRO cho nhóm" (`pro.price_month` / `pro.price_year`, 0 = ẩn gói đó; số ngày cố định 30/365). Tắt "Bật bán" thì không nhận yêu cầu mới nhưng nhóm đang PRO vẫn giữ quyền lợi.
+   - Quyền lợi PRO hiện có: (a) ẩn `#monetization-shelf` (affiliate + tài trợ + ô "Vị trí còn trống") và lời nhắc cà phê sau khi trả đủ cho **mọi máy** trong nhóm (`body.is-pro-group`); chân trang Mời cà phê/Quảng cáo vẫn giữ; (b) **Báo cáo tháng CSV** (UTF-8 BOM, mở bằng Excel): buổi chơi, khoản chi, chuyển khoản, tổng kết từng thành viên (đã ứng, phần phải chịu, còn phải chuyển, còn chờ nhận). Nhóm miễn phí thấy nút "🔒 Tải báo cáo" mở popup nâng cấp; API trả **402** cho nhóm miễn phí/hết hạn, **403** cho máy không phải chủ nhóm.
+   - `/api/group` và phản hồi vào nhóm có thêm `is_pro`, `pro_until`. Sự kiện: `pro_open`, `pro_plan` (trình duyệt), `pro_request`, `pro_export` (chỉ server ghi). Thống kê admin: `pro_requests_new`, `pro_groups_active`, `config_status.pro_active`.
 
 ---
 
@@ -118,7 +126,8 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
   - **Xuất báo cáo tổng kết tháng (CSV / Excel / Ảnh thẻ chia tiền đẹp gửi Zalo).**
   - **Chia cặp / Xoay tua sân đánh công bằng & lưu lịch sử Bảng điểm / Elo nhóm.**
   - **Đa môn thể thao:** Thêm lựa chọn môn khi tạo nhóm (**Pickleball**, **Tennis**, **Bóng đá phủi**) để nhân rộng tệp người dùng.
-  - **Cổng mở khóa PRO theo nhóm:** Thêm cột `plan` / `pro_until` trong bảng `groups` + luồng quét VietQR mở gói (hoặc duyệt kích hoạt từ `/#admin-stats`).
+  - ✅ ĐÃ XONG (2026-12-12, chưa deploy): **Cổng mở khóa PRO theo nhóm** (`plan` / `pro_until`, VietQR + duyệt kích hoạt từ `/#admin-stats`) với 2 quyền lợi đầu: ẩn khu vực quảng cáo + báo cáo tháng CSV — xem mục 2.7. Các ý tưởng ở trên (quỹ CLB, Elo, đa môn) có thể gắn sau `require_pro_owner` / `groupIsPro()`.
+  - **Cần chủ web quyết định:** logo đầu trang đang có nhãn trang trí "PRO" (`.brand-badge-pro` trong `static/index.html`) hiện cho mọi người, dễ làm nhóm miễn phí tưởng đã có PRO. Cân nhắc bỏ nhãn này hoặc chỉ hiện khi nhóm là PRO.
 
 ---
 

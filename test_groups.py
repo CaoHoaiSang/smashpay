@@ -366,3 +366,49 @@ def test_spa_shell_is_revalidated_but_api_404s():
         assert deep.status_code == 200 and deep.headers["cache-control"] == "no-cache"
         assert client.get("/api/does-not-exist").status_code == 404
         assert client.get("/static/admin.js").status_code == 200
+
+
+def test_pro_plan_columns_migrate_old_groups_table_idempotently():
+    import sqlite3
+
+    from database import _ensure_group_plan_columns
+
+    # A groups table as it was before PRO existed, with a live group in it.
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute(
+        """
+        CREATE TABLE groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            invite_code TEXT NOT NULL UNIQUE,
+            owner_code TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        )
+        """
+    )
+    cur.execute("INSERT INTO groups (name, invite_code, owner_code) VALUES ('Nhóm cũ', 'ABC234', 'OWNERCODE2')")
+    _ensure_group_plan_columns(cur)
+    _ensure_group_plan_columns(cur)  # second startup must not fail
+    columns = {row["name"] for row in cur.execute("PRAGMA table_info(groups)")}
+    assert {"plan", "pro_until"} <= columns
+    old = cur.execute("SELECT plan, pro_until FROM groups WHERE invite_code = 'ABC234'").fetchone()
+    assert old["plan"] == "free" and old["pro_until"] is None
+    conn.close()
+
+    # The real startup path runs twice cleanly and leaves every existing group on the free plan.
+    init_db()
+    init_db()
+    with db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS n FROM groups WHERE plan IS NULL OR plan NOT IN ('free', 'pro')")
+        assert cur.fetchone()["n"] == 0
+        cur.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pro_requests'")
+        assert cur.fetchone() is not None
+
+    with TestClient(app) as client:
+        created = client.post("/api/groups", json={"name": "Nhóm mới"}).json()
+        assert created["group"]["is_pro"] is False
+        assert created["group"]["pro_until"] == ""
+        me = client.get("/api/group", headers=_auth(created["token"])).json()
+        assert me["is_pro"] is False and me["pro_until"] == ""

@@ -10,7 +10,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from api import routes_groups, routes_members, routes_monetization, routes_sessions, routes_voice
+from api import routes_groups, routes_members, routes_monetization, routes_pro, routes_sessions, routes_voice
 from api.ledger import _prune_all_orphaned_expense_participants
 from database import backup_db_daily, db_cursor, init_db
 from monetization import load_dotenv
@@ -43,7 +43,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for module in (routes_members, routes_sessions, routes_groups, routes_monetization, routes_voice):
+for module in (routes_members, routes_sessions, routes_groups, routes_pro, routes_monetization, routes_voice):
     app.include_router(module.router)
 
 

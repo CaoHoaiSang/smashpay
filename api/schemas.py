@@ -129,6 +129,30 @@ class AdvertiseConfigIn(BaseModel):
     packages: List[AdPackageIn] = Field(default_factory=list, max_length=MAX_AD_PACKAGES)
 
 
+class ProConfigIn(BaseModel):
+    enabled: bool = True
+    title: str = Field(default="", max_length=80)
+    description: str = Field(default="", max_length=300)
+    price_month: int = Field(default=0, ge=0, le=100_000_000)
+    price_year: int = Field(default=0, ge=0, le=100_000_000)
+    note_prefix: str = Field(default="", max_length=20)
+
+
+class ProRequestIn(BaseModel):
+    plan_id: Literal["month", "year"]
+    contact: str = Field(default="", max_length=80)
+
+
+class ProActivateIn(BaseModel):
+    # Which group: from a PRO request card (group_id) or typed by the admin (invite_code).
+    group_id: Optional[int] = None
+    invite_code: str = Field(default="", max_length=20)
+    # Days to add (30 / 365 ...); 0 turns PRO off for the group.
+    days: int = Field(..., ge=0, le=800)
+    # When activating from a request card, that request is marked done.
+    request_id: Optional[int] = None
+
+
 class SocialConfigIn(BaseModel):
     tiktok_url: str = Field(default="", max_length=500)
     facebook_url: str = Field(default="", max_length=500)
@@ -166,3 +190,4 @@ class MonetizationConfigIn(BaseModel):
     # Optional so an older admin page that does not send these keeps the stored values.
     advertise: Optional[AdvertiseConfigIn] = None
     social: Optional[SocialConfigIn] = None
+    pro: Optional[ProConfigIn] = None

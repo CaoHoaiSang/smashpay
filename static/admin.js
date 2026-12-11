@@ -1,4 +1,4 @@
-/* SmashPay admin (/#admin-stats): usage stats + monetization config editor.
+/* SmashPay admin (/#admin-stats): usage stats, monetization config editor, ad + PRO requests.
  * Lazy-loaded by app.js (loadAdminScript) only when the owner opens #admin-stats.
  * Uses app.js globals: state, escapeHtml, errorDetail, showToast, vnd,
  * renderMonetizationUi, loadMonetizationConfig. Exposes window.SmashAdmin.open(). */
@@ -8,7 +8,7 @@
   const ADMIN_KEY_STORAGE = "smashpay.adminKey";
   const MAX_ADMIN_AFFILIATES = 12;
   const MAX_ADMIN_AD_PACKAGES = 4;
-  const ADMIN_TABS = ["stats", "config", "ads"];
+  const ADMIN_TABS = ["stats", "config", "ads", "pro"];
   const AD_STATUS_LABELS = { new: "🆕 Mới", contacted: "📞 Đã liên hệ", done: "✅ Đã chốt", rejected: "✖ Bỏ qua" };
   const adminState = {
     key: "",
@@ -22,6 +22,7 @@
     dirty: false,
     saving: false,
     adRequests: null,
+    pro: null,
   };
 
   function adminErrorDetail(data, fallback) {
@@ -72,7 +73,9 @@
     document.getElementById("admin-stats-content")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "stats");
     document.getElementById("admin-config-panel")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "config");
     document.getElementById("admin-ads-panel")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "ads");
+    document.getElementById("admin-pro-panel")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "pro");
     if (loggedIn && adminState.tab === "ads") loadAdRequests();
+    if (loggedIn && adminState.tab === "pro") loadProOverview();
   }
 
   // ---------- Admin: ad-slot requests from courts / shops ----------
@@ -158,6 +161,201 @@
     }
   }
 
+  // ---------- Admin: PRO plan per group (upgrade requests + activation) ----------
+
+  function viDate(iso) {
+    const [y, m, d] = String(iso || "").split("-");
+    return y && m && d ? `${d}/${m}/${y}` : String(iso || "");
+  }
+
+  function renderProBadge() {
+    const badge = document.getElementById("admin-pro-badge");
+    const n = adminState.pro?.counts?.new ?? adminState.stats?.monetization?.pro_requests_new ?? 0;
+    if (!badge) return;
+    badge.textContent = String(n);
+    badge.classList.toggle("hidden", !n);
+  }
+
+  async function loadProOverview() {
+    const panel = document.getElementById("admin-pro-panel");
+    if (!panel) return;
+    if (!adminState.pro) panel.innerHTML = `<p class="muted small">Đang tải…</p>`;
+    try {
+      adminState.pro = await adminFetch("/api/admin/pro");
+      renderProOverview();
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  function contactLinks(contact) {
+    const digits = String(contact || "").replace(/[^\d+]/g, "");
+    const zalo = /^(\+?84|0)\d{8,10}$/.test(digits) ? `https://zalo.me/${digits.replace(/^\+?84/, "0")}` : "";
+    return `${zalo ? ` · <a href="${zalo}" target="_blank" rel="noopener noreferrer">Mở Zalo</a>` : ""}${
+      digits.length >= 9 ? ` · <a href="tel:${escapeHtml(digits)}">Gọi</a>` : ""
+    }`;
+  }
+
+  function proUntilText(g, today) {
+    if (!g.pro_until) return "Miễn phí";
+    const left = daysBetweenIso(today, g.pro_until) + 1;
+    if (left <= 0) return `⛔ Hết hạn ${viDate(g.pro_until)}`;
+    return `⭐ PRO tới hết ${viDate(g.pro_until)} (còn ${left} ngày)`;
+  }
+
+  function renderProOverview() {
+    const panel = document.getElementById("admin-pro-panel");
+    const data = adminState.pro;
+    if (!panel || !data) return;
+    renderProBadge();
+    const today = data.today || adminState.today;
+    const c = data.counts || {};
+    const requests = Array.isArray(data.requests) ? data.requests : [];
+    const groups = Array.isArray(data.groups) ? data.groups : [];
+
+    const requestCards = requests
+      .map((r) => {
+        const open = r.status === "new" || r.status === "contacted";
+        const statusButtons = Object.keys(AD_STATUS_LABELS)
+          .filter((st) => st !== r.status)
+          .map((st) => `<button type="button" class="btn btn-ghost btn-xs" data-pro-status="${st}" data-pro-request="${r.id}">${AD_STATUS_LABELS[st]}</button>`)
+          .join("");
+        const groupNow = r.group_is_pro
+          ? `⭐ đang PRO tới hết ${escapeHtml(viDate(r.group_pro_until))}`
+          : "đang dùng miễn phí";
+        const rotated =
+          r.current_invite_code && r.transfer_note && !r.transfer_note.endsWith(r.current_invite_code)
+            ? ` · mã mời hiện tại: <strong>${escapeHtml(r.current_invite_code)}</strong>`
+            : "";
+        return `
+          <div class="admin-ads-card is-${escapeHtml(r.status)}">
+            <div class="admin-ads-head">
+              <strong>#${r.id} · ${escapeHtml(r.group_name || "(nhóm)")}</strong>
+              <span>${AD_STATUS_LABELS[r.status] || escapeHtml(r.status)}</span>
+            </div>
+            <p class="admin-ads-meta">📦 ${escapeHtml(r.plan_label || "")} · <strong>${vnd(r.price || 0)}</strong> · 🕒 ${escapeHtml(r.created_at || "")}</p>
+            <p class="admin-ads-meta">💬 Nội dung CK: <strong>${escapeHtml(r.transfer_note || "")}</strong>${rotated}</p>
+            ${r.contact ? `<p class="admin-ads-meta">📞 <strong>${escapeHtml(r.contact)}</strong>${contactLinks(r.contact)}</p>` : ""}
+            <p class="admin-ads-meta muted">Nhóm ${groupNow}</p>
+            <div class="admin-ads-actions">
+              ${
+                open && r.group_id
+                  ? `<button type="button" class="btn btn-primary btn-xs" data-pro-activate="${Number(r.days) || 30}" data-group-id="${r.group_id}" data-request-id="${r.id}" data-group-name="${escapeHtml(r.group_name || "")}" data-price="${Number(r.price) || 0}" data-note="${escapeHtml(r.transfer_note || "")}">✅ Đã nhận tiền · bật +${Number(r.days) || 30} ngày</button>`
+                  : ""
+              }
+              ${statusButtons}
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    const groupCards = groups
+      .map(
+        (g) => `
+          <div class="admin-ads-card ${g.is_pro ? "is-pro-on" : "is-done"}">
+            <div class="admin-ads-head">
+              <strong>#${g.id} · ${escapeHtml(g.name)}</strong>
+              <span>${escapeHtml(proUntilText(g, today))}</span>
+            </div>
+            <p class="admin-ads-meta">Mã mời: <strong>${escapeHtml(g.invite_code)}</strong></p>
+            <div class="admin-ads-actions">
+              <button type="button" class="btn btn-secondary btn-xs" data-pro-activate="30" data-group-id="${g.id}" data-group-name="${escapeHtml(g.name)}">+30 ngày</button>
+              <button type="button" class="btn btn-secondary btn-xs" data-pro-activate="365" data-group-id="${g.id}" data-group-name="${escapeHtml(g.name)}">+365 ngày</button>
+              ${g.is_pro ? `<button type="button" class="btn btn-ghost-danger btn-xs" data-pro-activate="0" data-group-id="${g.id}" data-group-name="${escapeHtml(g.name)}">Tắt PRO</button>` : ""}
+            </div>
+          </div>`
+      )
+      .join("");
+
+    panel.innerHTML = `
+      <p class="muted small" style="margin:0 0 10px;">
+        ${c.new || 0} yêu cầu mới · ${c.contacted || 0} đã liên hệ · ${c.done || 0} đã kích hoạt.
+        Khi tài khoản nhận được tiền với nội dung <strong>PRO &lt;mã mời&gt;</strong>, bấm <strong>✅ Đã nhận tiền</strong> trên yêu cầu khớp số tiền.
+        Còn hạn thì cộng nối tiếp; hạn tính theo giờ Việt Nam (hết ngày cuối mới tắt).
+      </p>
+      <form id="form-admin-pro-manual" class="admin-pro-manual" novalidate>
+        <div class="form-group">
+          <label for="input-admin-pro-code">Bật PRO theo mã mời nhóm (khách trả qua Zalo, tặng...)</label>
+          <input type="text" id="input-admin-pro-code" maxlength="20" placeholder="VD: ABC234" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+        </div>
+        <button type="button" class="btn btn-secondary btn-xs" data-pro-manual="30">+30 ngày</button>
+        <button type="button" class="btn btn-secondary btn-xs" data-pro-manual="365">+365 ngày</button>
+      </form>
+      <h4 style="margin:12px 0 6px;">Yêu cầu nâng cấp</h4>
+      <div class="admin-ads-list">${requestCards || `<p class="muted small">Chưa có chủ nhóm nào gửi yêu cầu PRO.</p>`}</div>
+      <h4 style="margin:14px 0 6px;">Nhóm PRO (${groups.filter((g) => g.is_pro).length} đang chạy)</h4>
+      <div class="admin-pro-groups">${groupCards || `<p class="muted small">Chưa có nhóm nào dùng PRO.</p>`}</div>`;
+  }
+
+  async function activateGroupPro(body, label) {
+    showAdminError("");
+    const res = await adminFetch("/api/admin/pro/activate", { method: "POST", body: JSON.stringify(body) });
+    const g = res.group || {};
+    showToast(
+      body.days > 0
+        ? `Đã bật PRO cho "${g.name || label}" tới hết ${viDate(g.pro_until)} ✓`
+        : `Đã tắt PRO cho "${g.name || label}"`
+    );
+    await loadProOverview();
+    adminFetch("/api/admin/stats")
+      .then((data) => {
+        adminState.stats = data;
+        renderAdminStats(data);
+      })
+      .catch(() => {});
+  }
+
+  async function onProPanelClick(e) {
+    const statusBtn = e.target.closest("[data-pro-status]");
+    const activateBtn = e.target.closest("[data-pro-activate]");
+    const manualBtn = e.target.closest("[data-pro-manual]");
+    const btn = statusBtn || activateBtn || manualBtn;
+    if (!btn) return;
+    let action;
+    if (statusBtn) {
+      action = () =>
+        adminFetch(`/api/admin/pro-requests/${statusBtn.dataset.proRequest}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: statusBtn.dataset.proStatus }),
+        }).then(loadProOverview);
+    } else if (activateBtn) {
+      const days = Number(activateBtn.dataset.proActivate) || 0;
+      const name = activateBtn.dataset.groupName || "nhóm";
+      const price = Number(activateBtn.dataset.price) || 0;
+      const question =
+        days === 0
+          ? `Tắt PRO cho nhóm "${name}" ngay bây giờ? Số ngày còn lại sẽ mất.`
+          : price
+            ? `Bật PRO +${days} ngày cho nhóm "${name}"?\n\nChỉ bấm khi đã nhận đủ ${vnd(price)} với nội dung "${activateBtn.dataset.note || ""}".`
+            : `Bật PRO +${days} ngày cho nhóm "${name}"?`;
+      if (!confirm(question)) return;
+      const body = { group_id: Number(activateBtn.dataset.groupId), days };
+      if (activateBtn.dataset.requestId) body.request_id = Number(activateBtn.dataset.requestId);
+      action = () => activateGroupPro(body, name);
+    } else {
+      const input = document.getElementById("input-admin-pro-code");
+      const code = String(input?.value || "").trim().toUpperCase();
+      if (code.length < 4) {
+        showAdminError("Nhập mã mời của nhóm (6 ký tự, xem trong tab Thành viên của nhóm đó).");
+        return;
+      }
+      const days = Number(manualBtn.dataset.proManual) || 30;
+      if (!confirm(`Bật PRO +${days} ngày cho nhóm có mã mời ${code}?`)) return;
+      action = () => activateGroupPro({ invite_code: code, days }, code).then(() => {
+        const fresh = document.getElementById("input-admin-pro-code");
+        if (fresh) fresh.value = "";
+      });
+    }
+    btn.disabled = true;
+    showAdminError("");
+    try {
+      await action();
+    } catch (err) {
+      btn.disabled = false;
+      showAdminError(err.message);
+    }
+  }
+
   async function fetchAndRenderAdminStats(adminKey) {
     const contentEl = document.getElementById("admin-stats-content");
     const logoutBtn = document.getElementById("btn-admin-logout");
@@ -176,6 +374,7 @@
       adminState.stats = data;
       renderAdminStats(data);
       renderAdBadge();
+      renderProBadge();
       if (!adminState.dirty) applyAdminConfigView(cfg);
       else renderAdminConfigForm();
       setAdminTab(adminState.tab);
@@ -209,6 +408,10 @@
         ads_contact: "Bấm nhắn Zalo đặt QC",
         social_click: "Bấm kênh TikTok/Facebook/YouTube",
         scoreboard_start: "Bắt đầu trận Bảng điểm",
+        pro_open: "Mở bảng giá PRO",
+        pro_plan: "Chọn gói PRO",
+        pro_request: "Chủ nhóm gửi yêu cầu PRO",
+        pro_export: "Tải báo cáo tháng (PRO)",
       };
       const platformNames = { shopee: "Shopee", tiktok: "TikTok Shop", lazada: "Lazada", tiki: "Tiki", other: "Khác" };
       const platformText = Object.entries(cfg.affiliate_platforms || {})
@@ -220,6 +423,7 @@
           ? `🏷️ Tài trợ hết hạn ${escapeHtml(cfg.sponsor_until)}`
           : "🏷️ Tài trợ Tắt";
       const adNew = data.monetization?.ad_requests_new || 0;
+      const proNew = data.monetization?.pro_requests_new || 0;
 
       const eventRows = Object.keys(byType).length
         ? Object.entries(byType)
@@ -253,12 +457,18 @@
           <strong>${cfg.tip_active ? "☕ Tip Bật" : "☕ Tip Chưa điền"}</strong> ·
           <strong>${sponsorText}</strong> ·
           <strong>📣 Bán QC ${cfg.advertise_active ? "Bật" : "Tắt"}</strong> ·
+          <strong>⭐ Bán PRO ${cfg.pro_active ? "Bật" : "Tắt"}</strong> ·
           <strong>🛒 ${cfg.affiliates_count || 0} link Affiliate${platformText ? ` (${escapeHtml(platformText)})` : ""}</strong> ·
           <span>${cfg.source === "saved" ? "Nguồn: đã lưu từ trang quản trị" : "Nguồn: file mặc định"}</span>
         </p>
         ${
           adNew
             ? `<p class="admin-link-hint is-warn">📣 Có <strong>${adNew}</strong> sân/shop mới gửi yêu cầu đặt quảng cáo — xem tab <strong>Khách đặt QC</strong>.</p>`
+            : ""
+        }
+        ${
+          proNew
+            ? `<p class="admin-link-hint is-warn">⭐ Có <strong>${proNew}</strong> chủ nhóm mới gửi yêu cầu nâng cấp PRO — xem tab <strong>Nhóm PRO</strong>.</p>`
             : ""
         }
         <div class="admin-stats-grid">
@@ -270,6 +480,7 @@
           <div class="admin-stat-box"><span>Tổng buổi chơi (7 ngày)</span><strong>${u.sessions_total || 0} (${u.sessions_7d || 0})</strong></div>
           <div class="admin-stat-box"><span>Giao dịch đã trả</span><strong>${u.paid_settlements_count || 0}</strong></div>
           <div class="admin-stat-box"><span>Tiền đã tất toán qua app</span><strong>${vnd(u.paid_settlements_amount || 0)}</strong></div>
+          <div class="admin-stat-box"><span>Nhóm PRO đang chạy</span><strong>${data.monetization?.pro_groups_active || 0}</strong></div>
         </div>
         <h4 style="margin:12px 0 6px;">Sự kiện kiếm tiền &amp; tương tác</h4>
         <div class="admin-events-list">${eventRows}</div>
@@ -436,6 +647,7 @@
     const sp = cfg.sponsor || {};
     const ad = cfg.advertise || {};
     const social = cfg.social || {};
+    const pro = cfg.pro || null;
     const untilHint = sponsorUntilText(sp);
     const affs = Array.isArray(cfg.affiliates) ? cfg.affiliates : [];
     const clicks = affiliateClickCounts();
@@ -547,6 +759,25 @@
         ${renderAdPackages(ad)}
       </section>
 
+      ${
+        pro
+          ? `<section class="admin-config-section">
+        <div class="admin-section-head">
+          <h4>⭐ Gói PRO cho nhóm (trưởng nhóm / CLB)</h4>
+          ${adminSwitch("pro.enabled", pro.enabled, "Bật bán")}
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">Chủ nhóm thấy thẻ "Nâng cấp PRO" trong tab Thành viên, chọn gói và quét VietQR vào tài khoản "Mời cà phê" bên dưới (nội dung CK: tiền tố + mã mời nhóm). Kích hoạt ở tab <strong>⭐ Nhóm PRO</strong>. Đặt giá 0 để ẩn gói đó. PRO đang có: ẩn khu vực quảng cáo cho cả nhóm + xuất báo cáo tháng (CSV).</p>
+        ${adminInput("pro.title", pro.title, { label: "Tiêu đề", maxlength: 80 })}
+        ${adminInput("pro.description", pro.description, { label: "Mô tả cho chủ nhóm", type: "textarea", maxlength: 300 })}
+        <div class="form-row admin-row-3">
+          ${adminInput("pro.price_month", pro.price_month || 0, { label: "Giá gói 1 tháng (đ)", type: "number", extra: 'min="0" step="1000" inputmode="numeric"' })}
+          ${adminInput("pro.price_year", pro.price_year || 0, { label: "Giá gói 1 năm (đ)", type: "number", extra: 'min="0" step="1000" inputmode="numeric"' })}
+          ${adminInput("pro.note_prefix", pro.note_prefix, { label: "Tiền tố nội dung CK", maxlength: 20 })}
+        </div>
+      </section>`
+          : ""
+      }
+
       <section class="admin-config-section">
         <div class="admin-section-head">
           <h4>🎵 Kênh TikTok / Facebook / YouTube</h4>
@@ -625,6 +856,7 @@
     if (el.type === "checkbox") value = el.checked;
     else if (path === "tip.amounts") value = parseTipAmounts(el.value);
     else if (/^advertise\.packages\.\d+\.(price|days)$/.test(path)) value = Math.max(0, Math.round(Number(el.value) || 0));
+    else if (/^pro\.price_(month|year)$/.test(path)) value = Math.max(0, Math.round(Number(el.value) || 0));
     else value = el.value;
     setAdminConfigValue(path, value);
     setAdminDirty(true);
@@ -751,6 +983,13 @@
           .map((p) => ({ ...p, price: Math.round(Number(p.price) || 0), days: Math.round(Number(p.days) || 0) })),
       },
       social: { ...(cfg.social || {}) },
+      pro: cfg.pro
+        ? {
+            ...cfg.pro,
+            price_month: Math.max(0, Math.round(Number(cfg.pro.price_month) || 0)),
+            price_year: Math.max(0, Math.round(Number(cfg.pro.price_year) || 0)),
+          }
+        : undefined,
     };
   }
 
@@ -823,11 +1062,14 @@
   function adminLogout() {
     if (adminState.dirty && !confirm("Cấu hình còn thay đổi chưa lưu. Vẫn thoát?")) return;
     sessionStorage.removeItem(ADMIN_KEY_STORAGE);
-    Object.assign(adminState, { key: "", stats: null, config: null, loadedTip: null, tab: "stats", adRequests: null });
+    Object.assign(adminState, { key: "", stats: null, config: null, loadedTip: null, tab: "stats", adRequests: null, pro: null });
     setAdminDirty(false);
     const adsPanel = document.getElementById("admin-ads-panel");
     if (adsPanel) adsPanel.innerHTML = "";
+    const proPanel = document.getElementById("admin-pro-panel");
+    if (proPanel) proPanel.innerHTML = "";
     renderAdBadge();
+    renderProBadge();
     const keyInput = document.getElementById("input-admin-key");
     if (keyInput) keyInput.value = "";
     document.getElementById("admin-tabs")?.classList.add("hidden");
@@ -867,6 +1109,13 @@
     configForm?.addEventListener("submit", saveAdminConfig);
     document.getElementById("btn-admin-config-reset")?.addEventListener("click", resetAdminConfig);
     document.getElementById("admin-ads-panel")?.addEventListener("click", onAdRequestsClick);
+    const proPanel = document.getElementById("admin-pro-panel");
+    proPanel?.addEventListener("click", onProPanelClick);
+    proPanel?.addEventListener("submit", (e) => {
+      // Enter in the invite-code box = +30 days.
+      e.preventDefault();
+      proPanel.querySelector('[data-pro-manual="30"]')?.click();
+    });
   }
 
   bindAdminEvents();
