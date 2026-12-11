@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+from datetime import timedelta
 
 if "DATA_DIR" not in os.environ:
     os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="smashpay-monetize-")
@@ -8,10 +9,10 @@ if "DATA_DIR" not in os.environ:
 import pytest
 from fastapi.testclient import TestClient
 
-from database import init_db
+from database import db_cursor, init_db
 from api.deps import reset_limiters
 from main import app
-from monetization import get_admin_key, load_dotenv, reset_monetization_config
+from monetization import get_admin_key, load_dotenv, reset_monetization_config, today_vn
 
 ADMIN_KEY = "strong-admin-key-2026"
 ADMIN = {"X-Admin-Key": ADMIN_KEY}
@@ -22,6 +23,8 @@ def _clean_admin_state():
     init_db()
     reset_monetization_config()
     reset_limiters()
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM ad_requests")
     yield
     reset_monetization_config()
     reset_limiters()
@@ -80,7 +83,11 @@ def test_monetization_hides_unconfigured_slots_and_blocks_unsafe_urls(tmp_path, 
     with TestClient(app) as client:
         res = client.get("/api/monetization/config")
         assert res.status_code == 200
-        assert res.json() == {"tip": None, "sponsor": None, "affiliates": []}
+        body = res.json()
+        assert body["tip"] is None and body["sponsor"] is None and body["affiliates"] == []
+        assert body["social"] is None
+        # No bank account configured, so the ad slot cannot show a payment QR.
+        assert body["advertise"]["payment"] is None
 
 
 def test_monetization_config_env_tracking_and_admin_stats(tmp_path, monkeypatch):
@@ -335,3 +342,189 @@ def test_dotenv_populates_admin_key_without_overriding_env(tmp_path, monkeypatch
     monkeypatch.setenv("SMASHPAY_ADMIN_KEY", "override-key")
     load_dotenv(env_file)
     assert get_admin_key() == "override-key"
+
+
+def test_default_config_offers_ad_slot_paid_to_tip_account(monkeypatch):
+    monkeypatch.delenv("SMASHPAY_MONETIZATION_FILE", raising=False)
+    for name in ("SMASHPAY_TIP_BANK_ID", "SMASHPAY_TIP_ACCOUNT_NO", "SMASHPAY_TIP_ACCOUNT_NAME"):
+        monkeypatch.delenv(name, raising=False)
+    with TestClient(app) as client:
+        data = client.get("/api/monetization/config").json()
+        ad = data["advertise"]
+        assert [p["id"] for p in ad["packages"]] == ["week", "month", "quarter"]
+        assert all(p["price"] > 0 and p["days"] > 0 for p in ad["packages"])
+        assert ad["payment"] == {"bank_id": "CAKE", "account_no": "0366866248", "account_name": "CAO HOAI SANG"}
+        assert "enabled" not in ad
+        assert {item["platform"] for item in data["affiliates"]} == {"shopee"}
+
+
+def test_ad_requests_flow_throttle_and_admin_review(monkeypatch):
+    monkeypatch.delenv("SMASHPAY_MONETIZATION_FILE", raising=False)
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    with TestClient(app) as client:
+        ip = {"X-Forwarded-For": "192.0.2.10"}
+        res = client.post(
+            "/api/monetization/ad-requests",
+            headers=ip,
+            json={"shop_name": "Sân Cầu Lông Đức Anh", "contact": "0909 123 456", "package_id": "month", "message": "Giảm 10%"},
+        )
+        assert res.status_code == 200, res.text
+        first = res.json()
+        assert first["id"] > 0
+        assert first["package"]["id"] == "month"
+        assert first["transfer_note"] == f"QC SmashPay {first['id']}"
+
+        # Validation and the bot honeypot.
+        bad = client.post("/api/monetization/ad-requests", headers=ip, json={"shop_name": "A", "contact": "1"})
+        assert bad.status_code == 422
+        bot = client.post(
+            "/api/monetization/ad-requests",
+            headers=ip,
+            json={"shop_name": "Spam shop", "contact": "spam@example.com", "website": "http://spam.example"},
+        ).json()
+        assert bot["id"] == 0
+
+        # 5 requests per IP per hour; the honeypot and invalid bodies did not count.
+        for i in range(4):
+            ok = client.post(
+                "/api/monetization/ad-requests",
+                headers=ip,
+                json={"shop_name": f"Shop {i}", "contact": "0912345678", "package_id": "nope"},
+            )
+            assert ok.status_code == 200
+            assert ok.json()["package"] is None
+        limited = client.post(
+            "/api/monetization/ad-requests", headers=ip, json={"shop_name": "Shop X", "contact": "0912345678"}
+        )
+        assert limited.status_code == 429
+        other_ip = client.post(
+            "/api/monetization/ad-requests",
+            headers={"X-Forwarded-For": "192.0.2.99"},
+            json={"shop_name": "Shop Y", "contact": "0912345678"},
+        )
+        assert other_ip.status_code == 200
+
+        # Only the owner can read and update them.
+        assert client.get("/api/admin/ad-requests").status_code == 403
+        listing = client.get("/api/admin/ad-requests", headers=ADMIN).json()
+        assert listing["counts"]["new"] == 6
+        assert listing["items"][-1]["shop_name"] == "Sân Cầu Lông Đức Anh"
+        assert listing["items"][-1]["package_label"] == "Gói 1 tháng (30 ngày)"
+        assert listing["items"][-1]["price"] == 150000
+        assert "Spam shop" not in [item["shop_name"] for item in listing["items"]]
+
+        url = f"/api/admin/ad-requests/{first['id']}"
+        assert client.patch(url, headers=ADMIN, json={"status": "paid"}).status_code == 422
+        assert client.patch("/api/admin/ad-requests/999999", headers=ADMIN, json={"status": "done"}).status_code == 404
+        done = client.patch(url, headers=ADMIN, json={"status": "done"})
+        assert done.status_code == 200 and done.json()["status"] == "done"
+
+        stats = client.get("/api/admin/stats", headers=ADMIN).json()
+        assert stats["monetization"]["ad_requests_new"] == 5
+        assert stats["monetization"]["ad_requests_total"] == 6
+        assert stats["monetization"]["by_type"]["ads_request"]["total"] == 6
+        assert stats["config_status"]["advertise_active"] is True
+
+        # A client cannot fake the server-side "ads_request" event; the new UI events are allowed.
+        assert client.post("/api/monetization/events", json={"event_type": "ads_request"}).status_code == 400
+        for event in ("ads_open", "ads_package", "ads_contact", "social_click", "tip_nudge_show", "tip_nudge_open"):
+            assert client.post("/api/monetization/events", json={"event_type": event}).status_code == 200
+
+        # Turning the slot off stops new requests.
+        cfg = _full_config(advertise={"enabled": False, "packages": []})
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=cfg).status_code == 200
+        assert client.get("/api/monetization/config").json()["advertise"] is None
+        closed = client.post(
+            "/api/monetization/ad-requests",
+            headers={"X-Forwarded-For": "192.0.2.50"},
+            json={"shop_name": "Late shop", "contact": "0912345678"},
+        )
+        assert closed.status_code == 403
+
+        # Status changes need the strong (write) key.
+        monkeypatch.setenv("SMASHPAY_ADMIN_KEY", "short")
+        assert client.patch(url, headers={"X-Admin-Key": "short"}, json={"status": "new"}).status_code == 403
+
+
+def test_sponsor_banner_runs_only_until_paid_date(monkeypatch):
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    today = today_vn()
+    with TestClient(app) as client:
+        def save_until(value):
+            cfg = _full_config()
+            cfg["sponsor"]["active_until"] = value
+            return client.put("/api/admin/monetization", headers=ADMIN, json=cfg)
+
+        assert save_until((today - timedelta(days=1)).isoformat()).status_code == 200
+        assert client.get("/api/monetization/config").json()["sponsor"] is None
+        stats = client.get("/api/admin/stats", headers=ADMIN).json()["config_status"]
+        assert stats["sponsor_active"] is False
+        assert stats["sponsor_until"] == (today - timedelta(days=1)).isoformat()
+
+        # The last paid day is still shown (inclusive), and the date itself stays private.
+        saved = save_until(today.isoformat())
+        assert saved.json()["config"]["sponsor"]["active_until"] == today.isoformat()
+        assert saved.json()["today"] == today.isoformat()
+        sponsor = client.get("/api/monetization/config").json()["sponsor"]
+        assert sponsor["title"] == "Sân Cầu Lông ABC"
+        assert "active_until" not in sponsor
+
+        assert save_until("").status_code == 200
+        assert client.get("/api/monetization/config").json()["sponsor"] is not None
+
+        bad = save_until("31/12/2026")
+        assert bad.status_code == 400
+        assert "YYYY-MM-DD" in bad.json()["detail"]
+
+
+def test_affiliate_platforms_social_links_and_section_validation(monkeypatch):
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    with TestClient(app) as client:
+        cfg = _full_config(
+            affiliates=[
+                {"id": "tt", "title": "Cầu TikTok", "url": "https://vt.tiktok.com/ZSabc123/"},
+                {"id": "sp", "title": "Cầu Shopee", "url": "https://s.shopee.vn/abc"},
+                {"id": "lz", "title": "Vợt Lazada", "url": "https://c.lazada.vn/t/abc"},
+                {"id": "fake", "title": "Giả mạo", "url": "https://evil.example/shopee.vn"},
+            ],
+            social={"tiktok_url": "https://www.tiktok.com/@smashpay", "facebook_url": "", "youtube_url": ""},
+            advertise={
+                "enabled": True,
+                "contact_url": "https://zalo.me/0900000000",
+                "note_prefix": "Quảng cáo SmashPay",
+                "packages": [
+                    {"name": "Gói tuần", "price": 70000, "days": 7},
+                    {"id": "", "name": "", "price": 0},
+                    {"name": "Gói tuần", "price": 200000, "days": 0},
+                ],
+            },
+        )
+        saved = client.put("/api/admin/monetization", headers=ADMIN, json=cfg)
+        assert saved.status_code == 200, saved.text
+        public = saved.json()["public"]
+        assert [a["platform"] for a in public["affiliates"]] == ["tiktok", "shopee", "lazada", "other"]
+        assert public["social"] == {"tiktok_url": "https://www.tiktok.com/@smashpay"}
+        ad = public["advertise"]
+        assert ad["contact_url"] == "https://zalo.me/0900000000"
+        assert ad["note_prefix"] == "Quang cao SmashPay"  # bank transfer content must be ASCII
+        assert [(p["id"], p["days"]) for p in ad["packages"]] == [("goi-1", 7), ("goi-3", 1)]
+
+        stats = client.get("/api/admin/stats", headers=ADMIN).json()["config_status"]
+        assert stats["affiliate_platforms"] == {"tiktok": 1, "shopee": 1, "lazada": 1, "other": 1}
+        assert stats["social_count"] == 1
+
+        # Sections the admin page did not send keep their stored values.
+        partial = _full_config()
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=partial).status_code == 200
+        kept = client.get("/api/monetization/config").json()
+        assert kept["social"] == {"tiktok_url": "https://www.tiktok.com/@smashpay"}
+        assert kept["advertise"]["contact_url"] == "https://zalo.me/0900000000"
+
+        for broken in (
+            _full_config(social={"tiktok_url": "javascript:alert(1)"}),
+            _full_config(advertise={"contact_url": "data:text/html,x"}),
+            _full_config(advertise={"packages": [{"name": "Miễn phí", "price": 0, "days": 7}]}),
+        ):
+            assert client.put("/api/admin/monetization", headers=ADMIN, json=broken).status_code == 400
+        too_many = _full_config(advertise={"packages": [{"name": f"G{i}", "price": 1000, "days": 1} for i in range(5)]})
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=too_many).status_code == 422

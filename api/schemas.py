@@ -1,10 +1,10 @@
 """Request bodies validated by Pydantic."""
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from monetization import MAX_AFFILIATES
+from monetization import MAX_AD_PACKAGES, MAX_AFFILIATES
 
 
 class MemberIn(BaseModel):
@@ -108,6 +108,43 @@ class SponsorConfigIn(BaseModel):
     cta_text: str = Field(default="", max_length=30)
     url: str = Field(default="", max_length=500)
     promo_code: str = Field(default="", max_length=30)
+    active_until: str = Field(default="", max_length=10)
+
+
+class AdPackageIn(BaseModel):
+    id: str = Field(default="", max_length=40)
+    name: str = Field(default="", max_length=40)
+    price: int = Field(default=0, ge=0, le=100_000_000)
+    days: int = Field(default=30, ge=0, le=366)
+    description: str = Field(default="", max_length=100)
+
+
+class AdvertiseConfigIn(BaseModel):
+    enabled: bool = True
+    title: str = Field(default="", max_length=80)
+    description: str = Field(default="", max_length=300)
+    contact_url: str = Field(default="", max_length=500)
+    contact_label: str = Field(default="", max_length=30)
+    note_prefix: str = Field(default="", max_length=30)
+    packages: List[AdPackageIn] = Field(default_factory=list, max_length=MAX_AD_PACKAGES)
+
+
+class SocialConfigIn(BaseModel):
+    tiktok_url: str = Field(default="", max_length=500)
+    facebook_url: str = Field(default="", max_length=500)
+    youtube_url: str = Field(default="", max_length=500)
+
+
+class AdRequestIn(BaseModel):
+    shop_name: str = Field(..., min_length=2, max_length=80)
+    contact: str = Field(..., min_length=6, max_length=80)
+    package_id: str = Field(default="", max_length=40)
+    message: str = Field(default="", max_length=300)
+    website: str = Field(default="", max_length=200)  # honeypot: humans never see this field
+
+
+class AdRequestStatusIn(BaseModel):
+    status: Literal["new", "contacted", "done", "rejected"]
 
 
 class AffiliateItemIn(BaseModel):
@@ -126,3 +163,6 @@ class MonetizationConfigIn(BaseModel):
     tip: TipConfigIn = Field(default_factory=TipConfigIn)
     sponsor: SponsorConfigIn = Field(default_factory=SponsorConfigIn)
     affiliates: List[AffiliateItemIn] = Field(default_factory=list, max_length=MAX_AFFILIATES)
+    # Optional so an older admin page that does not send these keeps the stored values.
+    advertise: Optional[AdvertiseConfigIn] = None
+    social: Optional[SocialConfigIn] = None

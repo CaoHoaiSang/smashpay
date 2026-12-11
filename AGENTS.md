@@ -17,14 +17,14 @@
 | `api/routes_members.py` | `/api/members*` | |
 | `api/routes_sessions.py` | `/api/sessions*`, `/api/expenses*`, `/api/settlements*` | Mọi sửa đổi kiểm tra `base_updated_at` (409 khi máy khác vừa sửa). |
 | `api/routes_groups.py` | `/api/groups*` (tạo, tra mã, vào nhóm, yêu cầu vào), `/api/group*` (duyệt, thiết bị, mã mời, backup) | Giới hạn theo IP: tạo nhóm 20/giờ, gửi yêu cầu vào nhóm 20/giờ, tra/nhập sai mã 30 lần/10 phút → 429. |
-| `api/routes_monetization.py` | `/api/monetization/*` (public) và `/api/admin/*` (stats + cấu hình) | |
+| `api/routes_monetization.py` | `/api/monetization/*` (public: config, events, `ad-requests`) và `/api/admin/*` (stats, cấu hình, `ad-requests`) | `POST /api/monetization/ad-requests` giới hạn 5/giờ/IP + ô honeypot `website`. |
 | `api/routes_voice.py` | `/api/voice/transcribe`, `/api/health` | |
 | `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. |
 | `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. |
 | `monetization.py` | Nạp `.env`, đọc/lưu cấu hình kiếm tiền, ghi nhận sự kiện & thống kê admin | Thứ tự ưu tiên: **cấu hình đã lưu trong bảng `app_settings`** → biến môi trường `SMASHPAY_*` → `monetization.json`. Chặn URL không phải `http/https`. |
 | `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Chỉ đúng khi chạy **1 tiến trình** (1 worker uvicorn). |
-| `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ và Affiliate | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
-| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.12`). `admin.js` tự dùng cùng version với `app.js`. |
+| `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ (có `active_until`), Affiliate, `advertise` (gói bán quảng cáo) và `social` (TikTok/Facebook/YouTube) | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
+| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.13`). `admin.js` tự dùng cùng version với `app.js`. |
 | `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
 | `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, tip/affiliate shelf) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
 | `static/admin.js` | Trang quản trị `/#admin-stats` (thống kê + trình sửa cấu hình kiếm tiền) | **Chỉ tải khi mở `#admin-stats`** (`loadAdminScript()` trong app.js). Dùng biến/hàm toàn cục của app.js; bọc trong IIFE, xuất `window.SmashAdmin.open()`. Kiểm tra bằng `node -c static/admin.js`. |
@@ -57,6 +57,20 @@
    - Endpoint `GET /api/admin/stats` yêu cầu header `X-Admin-Key` khớp với `SMASHPAY_ADMIN_KEY` (đọc từ biến môi trường hoặc file `.env` trên server).
    - Trả về: số nhóm tổng / hoạt động 7 ngày & 30 ngày, thiết bị đang dùng, thành viên, buổi chơi, tổng giao dịch & tổng VND đã tất toán qua app, cùng bảng tổng hợp sự kiện kiếm tiền và lượt bắt đầu bảng điểm (`scoreboard_start`).
    - **Ghi chú bảo mật:** Tuyệt đối **KHÔNG** ghi giá trị `SMASHPAY_ADMIN_KEY` thật hay mã chủ nhóm vào mã nguồn GitHub. Hiện biến này được lưu trong phần **Environment** (`.env`) trên Botkeep.
+
+4. **Bán vị trí quảng cáo trực tiếp cho sân / shop (`advertise`, thêm 2026-12-11)**
+   - Khi không có banner tài trợ đang chạy, `#monetization-shelf` hiện ô **"Vị trí còn trống"** + link "📣 Quảng cáo sân/shop" ở chân trang → popup `#modal-advertise` (chọn gói, điền tên sân/shop + SĐT/Zalo).
+   - Gửi form → bảng `ad_requests` (không lưu IP) → trả về `transfer_note` = `"<note_prefix> <id>"` và hiện VietQR đúng giá gói vào **tài khoản Tip** (`advertise.payment` lấy từ `tip.bank_id/account_no`, kể cả khi tắt nút cà phê).
+   - Chủ web xem ở tab **"📣 Khách đặt QC"** trong `/#admin-stats` (đổi trạng thái new/contacted/done/rejected, có link Zalo/Gọi). Khách trả tiền xong → tab Cấu hình → Banner Tài trợ → bấm **+7/+30/+90 ngày** (`sponsor.active_until`, tính theo giờ Việt Nam, hết hạn tự ẩn và ô "còn trống" hiện lại).
+   - Gói mặc định: 50k/7 ngày, 150k/30 ngày, 400k/90 ngày (sửa được, tối đa 4 gói). `contact_url` mặc định để trống (không công khai SĐT chủ web trên GitHub).
+   - Sự kiện: `ads_open`, `ads_package`, `ads_contact`, `ads_request` (chỉ server ghi).
+
+5. **TikTok / mạng xã hội & nhãn sàn**
+   - Mỗi thẻ affiliate có `platform` (shopee/tiktok/lazada/tiki/other) suy ra từ URL → nhãn "Shopee"/"TikTok Shop"... trên thẻ. Link `vt.tiktok.com`/`vm.tiktok.com` được admin coi là link TikTok Shop Affiliate ✅.
+   - `social.tiktok_url/facebook_url/youtube_url` hiện ở chân trang ("Mẹo & video cầu lông") để kéo người theo dõi kênh của chủ web (điều kiện mở TikTok Shop Affiliate cho nhà sáng tạo, nhận booking nhãn hàng qua các nền tảng như Tiktoday). Sự kiện `social_click`.
+
+6. **Lời nhắc mời cà phê sau khi buổi chơi trả đủ (`#tip-nudge`)**
+   - Khi bấm "đã trả" làm buổi chuyển sang `settled` → hiện thẻ nhỏ (không phải modal) mời cà phê, tự ẩn sau 15 giây; mỗi máy tối đa 1 lần/14 ngày và không hiện nếu máy đó đã mở popup cà phê trong 30 ngày (`localStorage`). Sự kiện `tip_nudge_show`, `tip_nudge_open`.
 
 ---
 
@@ -97,7 +111,8 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
 - Nếu chủ web muốn tránh hiển thị các link search không sinh lời trong thời gian chờ Shopee duyệt (1–5 ngày làm việc), có thể thêm cờ `"enabled": true/false` cho từng affiliate item hoặc tạm xóa `url` trong config.
 
 ### Việc 3: Mở rộng kênh thu tiền trực tiếp không phụ thuộc sàn (tùy chọn với chủ web)
-- **Slot "Liên hệ đặt quảng cáo sân / tiệm căng cước"**: Nếu chưa có nhà tài trợ cố định, có thể hiển thị nút nhỏ mời chủ sân/shop đặt quảng cáo (mở popup Zalo/SĐT + hướng dẫn chuyển khoản VietQR theo gói tháng).
+- ✅ ĐÃ XONG (2026-12-11): **Bán vị trí quảng cáo cho sân / shop** — xem mục 2.4 ở trên.
+- Còn lại: chủ web tự đi mời 3–5 sân/tiệm đan vợt quen (gửi link app + ảnh ô "Vị trí còn trống"); điền `advertise.contact_url` (Zalo) trong trang quản trị nếu muốn khách nhắn trực tiếp.
 - **Tính năng Gói PRO thu phí từ các Trưởng nhóm / CLB khác** (nếu chủ web muốn thương mại hóa app như một SaaS):
   - **Quỹ CLB theo tháng:** Thành viên nộp quỹ đầu tháng, app tự trừ tiền mỗi buổi đi đánh thay vì chuyển khoản từng buổi.
   - **Xuất báo cáo tổng kết tháng (CSV / Excel / Ảnh thẻ chia tiền đẹp gửi Zalo).**

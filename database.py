@@ -209,6 +209,22 @@ def _ensure_monetization_tables(cur) -> None:
             value TEXT NOT NULL,
             updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
         );
+
+        -- Courts/shops asking to buy the in-app ad slot ("Đặt quảng cáo"). Only the
+        -- site owner reads these from /#admin-stats; no IP or device data is stored.
+        CREATE TABLE IF NOT EXISTS ad_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            shop_name TEXT NOT NULL,
+            contact TEXT NOT NULL,
+            package_id TEXT NOT NULL DEFAULT '',
+            package_label TEXT NOT NULL DEFAULT '',
+            price INTEGER NOT NULL DEFAULT 0,
+            message TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'new',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_ad_requests_status ON ad_requests(status, created_at);
         """
     )
 

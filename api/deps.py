@@ -15,12 +15,20 @@ _admin_failures = SlidingWindowLimiter(limit=10, window_seconds=600)
 _group_create_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 _join_request_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 _code_failures = SlidingWindowLimiter(limit=30, window_seconds=600)
+_ad_request_limiter = SlidingWindowLimiter(limit=5, window_seconds=3600)
 MIN_ADMIN_KEY_LEN_FOR_WRITE = 12
 
 
 def reset_limiters() -> None:
     """Forget all throttle state (tests)."""
-    for limiter in (_event_limiter, _admin_failures, _group_create_limiter, _join_request_limiter, _code_failures):
+    for limiter in (
+        _event_limiter,
+        _admin_failures,
+        _group_create_limiter,
+        _join_request_limiter,
+        _code_failures,
+        _ad_request_limiter,
+    ):
         limiter.clear()
 
 

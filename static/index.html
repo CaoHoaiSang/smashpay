@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.12" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.13" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -687,10 +687,19 @@
       <div id="monetization-affiliates-grid" class="affiliate-grid hidden"></div>
     </section>
 
-    <!-- SUBTLE COFFEE TIP FOOTER (hidden unless tip is configured) -->
+    <!-- SUBTLE SUPPORT FOOTER: coffee tip, ad slot, social channels (each hidden unless configured) -->
     <div id="app-support-footer" class="app-support-footer hidden">
-      <span>SmashPay miễn phí cho cộng đồng cầu lông · </span>
-      <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip">☕ Mời tác giả ly cà phê</button>
+      <span>SmashPay miễn phí cho cộng đồng cầu lông</span>
+      <span id="footer-tip-wrap" class="hidden"> · <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip">☕ Mời tác giả ly cà phê</button></span>
+      <span id="footer-ads-wrap" class="hidden"> · <button type="button" id="btn-footer-advertise" class="btn-link-tip btn-link-ads">📣 Quảng cáo sân/shop</button></span>
+      <div id="footer-social" class="footer-social hidden"></div>
+    </div>
+
+    <!-- AFTER-SETTLE COFFEE NUDGE (shown at most once per 14 days per device) -->
+    <div id="tip-nudge" class="tip-nudge hidden" role="status" aria-live="polite">
+      <span class="tip-nudge-text">🎉 Buổi này đã trả đủ! SmashPay giúp nhóm đỡ việc thì mời tác giả ly cà phê nhé.</span>
+      <button type="button" id="btn-tip-nudge-open" class="btn btn-primary btn-sm">☕ Mời cà phê</button>
+      <button type="button" id="btn-tip-nudge-close" class="icon-close" aria-label="Đóng">&times;</button>
     </div>
   </main>
 
@@ -989,6 +998,52 @@
     </div>
   </div>
 
+  <!-- MODAL: BUY THE AD SLOT (courts / racket shops) -->
+  <div id="modal-advertise" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Đặt quảng cáo trên SmashPay">
+    <div class="modal-card modal-qr-card">
+      <div class="modal-head">
+        <h3 id="ads-modal-title">📣 Quảng cáo trên SmashPay</h3>
+        <button class="icon-close" data-close-modal="modal-advertise" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="ads-modal-desc" class="qr-subtitle"></p>
+        <div id="ads-packages" class="ads-packages" role="radiogroup" aria-label="Chọn gói quảng cáo"></div>
+        <form id="form-advertise" class="ads-form" novalidate>
+          <div class="form-group">
+            <label for="input-ads-shop">Tên sân / shop *</label>
+            <input type="text" id="input-ads-shop" maxlength="80" required placeholder="VD: Sân cầu lông ABC – Q.7" />
+          </div>
+          <div class="form-group">
+            <label for="input-ads-contact">SĐT / Zalo để liên hệ *</label>
+            <input type="text" id="input-ads-contact" maxlength="80" required inputmode="tel" autocomplete="tel" placeholder="VD: 0909 123 456" />
+          </div>
+          <div class="form-group">
+            <label for="input-ads-message">Nội dung muốn quảng cáo (tùy chọn)</label>
+            <textarea id="input-ads-message" rows="2" maxlength="300" placeholder="VD: Giảm 10% giờ vàng cho nhóm dùng SmashPay"></textarea>
+          </div>
+          <div class="ads-hp" aria-hidden="true">
+            <label for="input-ads-website">Website</label>
+            <input type="text" id="input-ads-website" tabindex="-1" autocomplete="off" />
+          </div>
+          <p class="muted small" style="margin:0 0 10px;">Chủ web sẽ liên hệ xác nhận nội dung banner. Banner chạy đủ số ngày của gói kể từ lúc lên sóng.</p>
+          <div class="qr-actions">
+            <a id="btn-ads-contact" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer">💬 Nhắn Zalo</a>
+            <button type="submit" id="btn-ads-submit" class="btn btn-primary btn-sm">Gửi yêu cầu</button>
+          </div>
+        </form>
+        <div id="ads-done" class="ads-done hidden">
+          <p class="ads-done-title">✅ Đã nhận yêu cầu <strong id="ads-done-id"></strong></p>
+          <p class="muted small" id="ads-done-hint">Chủ web sẽ liên hệ bạn sớm. Muốn giữ chỗ ngay, bạn có thể chuyển khoản theo mã QR dưới đây (ghi đúng nội dung).</p>
+          <div id="ads-qr-image-wrap" class="qr-image-wrap"></div>
+          <div id="ads-qr-details" class="qr-details"></div>
+          <div class="qr-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-close-modal="modal-advertise">Xong</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: ADMIN USAGE & MONETIZATION STATS (#admin-stats) -->
   <div id="modal-admin-stats" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Thống kê hệ thống SmashPay">
     <div class="modal-card modal-lg">
@@ -1005,6 +1060,7 @@
         <div id="admin-tabs" class="admin-tabs hidden" role="tablist" aria-label="Khu vực quản trị">
           <button type="button" class="admin-tab active" role="tab" data-admin-tab="stats" aria-selected="true">📊 Thống kê</button>
           <button type="button" class="admin-tab" role="tab" data-admin-tab="config" aria-selected="false">⚙️ Cấu hình kiếm tiền</button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="ads" aria-selected="false">📣 Khách đặt QC <span id="admin-ads-badge" class="admin-tab-badge hidden"></span></button>
         </div>
         <p id="admin-stats-error" class="warning-banner hidden"></p>
         <div id="admin-stats-content" class="hidden"></div>
@@ -1019,6 +1075,7 @@
             </div>
           </form>
         </div>
+        <div id="admin-ads-panel" class="hidden"></div>
       </div>
     </div>
   </div>
@@ -1263,6 +1320,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=5.12"></script>
+  <script src="/static/app.js?v=5.13"></script>
 </body>
 </html>

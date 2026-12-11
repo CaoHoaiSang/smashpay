@@ -16,7 +16,26 @@
     "description": "",
     "cta_text": "Xem ưu đãi",
     "url": "",
-    "promo_code": ""
+    "promo_code": "",
+    "active_until": ""
+  },
+  "advertise": {
+    "enabled": true,
+    "title": "Quảng cáo sân / shop của bạn tại đây",
+    "description": "Banner hiện cho các nhóm cầu lông đang dùng SmashPay để chia tiền sau mỗi buổi. Hợp với sân cầu, tiệm đan vợt, shop đồ cầu lông.",
+    "contact_url": "",
+    "contact_label": "Nhắn Zalo",
+    "note_prefix": "QC SmashPay",
+    "packages": [
+      {"id": "week", "name": "Gói 1 tuần", "price": 50000, "days": 7, "description": "Chạy thử xem hiệu quả"},
+      {"id": "month", "name": "Gói 1 tháng", "price": 150000, "days": 30, "description": "Phổ biến nhất"},
+      {"id": "quarter", "name": "Gói 3 tháng", "price": 400000, "days": 90, "description": "Rẻ hơn ~10%"}
+    ]
+  },
+  "social": {
+    "tiktok_url": "",
+    "facebook_url": "",
+    "youtube_url": ""
   },
   "affiliates": [
     {

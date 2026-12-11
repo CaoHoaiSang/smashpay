@@ -7,6 +7,9 @@
 
   const ADMIN_KEY_STORAGE = "smashpay.adminKey";
   const MAX_ADMIN_AFFILIATES = 12;
+  const MAX_ADMIN_AD_PACKAGES = 4;
+  const ADMIN_TABS = ["stats", "config", "ads"];
+  const AD_STATUS_LABELS = { new: "🆕 Mới", contacted: "📞 Đã liên hệ", done: "✅ Đã chốt", rejected: "✖ Bỏ qua" };
   const adminState = {
     key: "",
     tab: "stats",
@@ -15,8 +18,10 @@
     loadedTip: null,
     source: "default",
     updatedAt: "",
+    today: "",
     dirty: false,
     saving: false,
+    adRequests: null,
   };
 
   function adminErrorDetail(data, fallback) {
@@ -57,7 +62,7 @@
   }
 
   function setAdminTab(tab) {
-    adminState.tab = tab === "config" ? "config" : "stats";
+    adminState.tab = ADMIN_TABS.includes(tab) ? tab : "stats";
     document.querySelectorAll("#admin-tabs [data-admin-tab]").forEach((btn) => {
       const active = btn.dataset.adminTab === adminState.tab;
       btn.classList.toggle("active", active);
@@ -66,6 +71,91 @@
     const loggedIn = Boolean(adminState.stats);
     document.getElementById("admin-stats-content")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "stats");
     document.getElementById("admin-config-panel")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "config");
+    document.getElementById("admin-ads-panel")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "ads");
+    if (loggedIn && adminState.tab === "ads") loadAdRequests();
+  }
+
+  // ---------- Admin: ad-slot requests from courts / shops ----------
+
+  function renderAdBadge() {
+    const badge = document.getElementById("admin-ads-badge");
+    const n = adminState.adRequests?.counts?.new ?? adminState.stats?.monetization?.ad_requests_new ?? 0;
+    if (!badge) return;
+    badge.textContent = String(n);
+    badge.classList.toggle("hidden", !n);
+  }
+
+  async function loadAdRequests() {
+    const panel = document.getElementById("admin-ads-panel");
+    if (!panel) return;
+    if (!adminState.adRequests) panel.innerHTML = `<p class="muted small">Đang tải…</p>`;
+    try {
+      adminState.adRequests = await adminFetch("/api/admin/ad-requests");
+      renderAdRequests();
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  function renderAdRequests() {
+    const panel = document.getElementById("admin-ads-panel");
+    const data = adminState.adRequests;
+    if (!panel || !data) return;
+    renderAdBadge();
+    const items = Array.isArray(data.items) ? data.items : [];
+    const c = data.counts || {};
+    const cards = items
+      .map((r) => {
+        const contact = String(r.contact || "");
+        const digits = contact.replace(/[^\d+]/g, "");
+        const zalo = /^(\+?84|0)\d{8,10}$/.test(digits) ? `https://zalo.me/${digits.replace(/^\+?84/, "0")}` : "";
+        const buttons = Object.keys(AD_STATUS_LABELS)
+          .filter((s) => s !== r.status)
+          .map((s) => `<button type="button" class="btn btn-ghost btn-xs" data-ad-status="${s}" data-ad-id="${r.id}">${AD_STATUS_LABELS[s]}</button>`)
+          .join("");
+        return `
+          <div class="admin-ads-card is-${escapeHtml(r.status)}">
+            <div class="admin-ads-head">
+              <strong>#${r.id} · ${escapeHtml(r.shop_name)}</strong>
+              <span>${AD_STATUS_LABELS[r.status] || escapeHtml(r.status)}</span>
+            </div>
+            <p class="admin-ads-meta">
+              📞 <strong>${escapeHtml(contact)}</strong>
+              ${zalo ? ` · <a href="${zalo}" target="_blank" rel="noopener noreferrer">Mở Zalo</a>` : ""}
+              ${digits.length >= 9 ? ` · <a href="tel:${escapeHtml(digits)}">Gọi</a>` : ""}
+            </p>
+            <p class="admin-ads-meta">📦 ${r.package_label ? `${escapeHtml(r.package_label)} · ${vnd(r.price || 0)}` : "Chưa chọn gói"} · 🕒 ${escapeHtml(r.created_at || "")}</p>
+            ${r.message ? `<p class="admin-ads-meta">💬 ${escapeHtml(r.message)}</p>` : ""}
+            <p class="admin-ads-meta muted">Nội dung CK nếu khách chuyển trước: <strong>${escapeHtml(
+              (adminState.config?.advertise?.note_prefix || "QC SmashPay") + " " + r.id
+            )}</strong></p>
+            <div class="admin-ads-actions">${buttons}</div>
+          </div>`;
+      })
+      .join("");
+    panel.innerHTML = `
+      <p class="muted small" style="margin:0 0 10px;">
+        ${c.new || 0} mới · ${c.contacted || 0} đã liên hệ · ${c.done || 0} đã chốt.
+        Khi khách đã chuyển khoản: sang tab <strong>⚙️ Cấu hình</strong> → Banner Tài trợ → điền nội dung, bấm <strong>+ số ngày</strong> của gói rồi Lưu.
+      </p>
+      <div class="admin-ads-list">${cards || `<p class="muted small">Chưa có sân/shop nào gửi yêu cầu. Vị trí "Còn trống" đang hiện trong app để mời họ.</p>`}</div>`;
+  }
+
+  async function onAdRequestsClick(e) {
+    const btn = e.target.closest("[data-ad-status]");
+    if (!btn) return;
+    btn.disabled = true;
+    showAdminError("");
+    try {
+      await adminFetch(`/api/admin/ad-requests/${btn.dataset.adId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: btn.dataset.adStatus }),
+      });
+      await loadAdRequests();
+    } catch (err) {
+      btn.disabled = false;
+      showAdminError(err.message);
+    }
   }
 
   async function fetchAndRenderAdminStats(adminKey) {
@@ -85,6 +175,7 @@
       document.getElementById("admin-tabs")?.classList.remove("hidden");
       adminState.stats = data;
       renderAdminStats(data);
+      renderAdBadge();
       if (!adminState.dirty) applyAdminConfigView(cfg);
       else renderAdminConfigForm();
       setAdminTab(adminState.tab);
@@ -108,10 +199,27 @@
         tip_open: "Mở QR Mời cà phê",
         tip_amount: "Chọn mức ủng hộ",
         tip_copy_stk: "Copy STK ủng hộ",
+        tip_nudge_show: "Hiện lời nhắc cà phê (sau khi trả đủ)",
+        tip_nudge_open: "Bấm lời nhắc cà phê",
         sponsor_click: "Bấm banner Tài trợ",
         affiliate_click: "Bấm link Đồ cầu lông",
+        ads_open: "Mở bảng giá Quảng cáo",
+        ads_package: "Chọn gói Quảng cáo",
+        ads_request: "Gửi yêu cầu đặt Quảng cáo",
+        ads_contact: "Bấm nhắn Zalo đặt QC",
+        social_click: "Bấm kênh TikTok/Facebook/YouTube",
         scoreboard_start: "Bắt đầu trận Bảng điểm",
       };
+      const platformNames = { shopee: "Shopee", tiktok: "TikTok Shop", lazada: "Lazada", tiki: "Tiki", other: "Khác" };
+      const platformText = Object.entries(cfg.affiliate_platforms || {})
+        .map(([k, n]) => `${platformNames[k] || k}: ${n}`)
+        .join(", ");
+      const sponsorText = cfg.sponsor_active
+        ? `🏷️ Tài trợ Bật${cfg.sponsor_until ? ` (đến ${escapeHtml(cfg.sponsor_until)})` : ""}`
+        : cfg.sponsor_until
+          ? `🏷️ Tài trợ hết hạn ${escapeHtml(cfg.sponsor_until)}`
+          : "🏷️ Tài trợ Tắt";
+      const adNew = data.monetization?.ad_requests_new || 0;
 
       const eventRows = Object.keys(byType).length
         ? Object.entries(byType)
@@ -143,10 +251,16 @@
         <p class="muted small" style="margin:0 0 10px;">
           Trạng thái cấu hình:
           <strong>${cfg.tip_active ? "☕ Tip Bật" : "☕ Tip Chưa điền"}</strong> ·
-          <strong>${cfg.sponsor_active ? "🏷️ Tài trợ Bật" : "🏷️ Tài trợ Tắt"}</strong> ·
-          <strong>🛒 ${cfg.affiliates_count || 0} link Affiliate</strong> ·
+          <strong>${sponsorText}</strong> ·
+          <strong>📣 Bán QC ${cfg.advertise_active ? "Bật" : "Tắt"}</strong> ·
+          <strong>🛒 ${cfg.affiliates_count || 0} link Affiliate${platformText ? ` (${escapeHtml(platformText)})` : ""}</strong> ·
           <span>${cfg.source === "saved" ? "Nguồn: đã lưu từ trang quản trị" : "Nguồn: file mặc định"}</span>
         </p>
+        ${
+          adNew
+            ? `<p class="admin-link-hint is-warn">📣 Có <strong>${adNew}</strong> sân/shop mới gửi yêu cầu đặt quảng cáo — xem tab <strong>Khách đặt QC</strong>.</p>`
+            : ""
+        }
         <div class="admin-stats-grid">
           <div class="admin-stat-box"><span>Tổng số nhóm</span><strong>${u.groups_total || 0}</strong></div>
           <div class="admin-stat-box"><span>Nhóm hoạt động (7 ngày)</span><strong>${u.groups_active_7d || 0}</strong></div>
@@ -175,6 +289,7 @@
     };
     adminState.source = view.source || "default";
     adminState.updatedAt = view.updated_at || "";
+    adminState.today = view.today || new Date().toISOString().slice(0, 10);
     setAdminDirty(false);
     renderAdminConfigForm();
   }
@@ -224,8 +339,17 @@
     if (host === "c.lazada.vn") {
       return { level: "good", text: "✅ Link rút gọn Lazada Affiliate." };
     }
-    if (host.endsWith("tiktok.com")) {
-      return { level: "info", text: "ℹ️ Link TikTok — hãy chắc đây là link lấy từ TikTok Shop Affiliate." };
+    if (host === "vt.tiktok.com" || host === "vm.tiktok.com") {
+      return {
+        level: "good",
+        text: "✅ Link rút gọn TikTok — có hoa hồng nếu bạn lấy từ nút Chia sẻ của sản phẩm trong mục TikTok Shop Affiliate (Sản phẩm hoa hồng).",
+      };
+    }
+    if (host === "tiktok.com" || host.endsWith(".tiktok.com")) {
+      return {
+        level: "info",
+        text: "ℹ️ Link TikTok thường — vào TikTok Shop Affiliate, thêm sản phẩm vào Showcase rồi bấm Chia sẻ để lấy link vt.tiktok.com có hoa hồng.",
+      };
     }
     return { level: "info", text: "ℹ️ Link ngoài — kiểm tra lại link đã gắn mã Affiliate/đối tác chưa." };
   }
@@ -247,6 +371,54 @@
       </label>`;
   }
 
+  function addDaysIso(iso, days) {
+    const [y, m, d] = String(iso).split("-").map(Number);
+    const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+    dt.setUTCDate(dt.getUTCDate() + days);
+    return dt.toISOString().slice(0, 10);
+  }
+
+  function daysBetweenIso(fromIso, toIso) {
+    const a = Date.parse(`${fromIso}T00:00:00Z`);
+    const b = Date.parse(`${toIso}T00:00:00Z`);
+    return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86400000) : 0;
+  }
+
+  function sponsorUntilText(sp) {
+    const until = sp.active_until || "";
+    const today = adminState.today;
+    if (!until) return { level: "muted", text: "Không giới hạn ngày — banner hiện tới khi bạn tắt." };
+    const left = daysBetweenIso(today, until);
+    if (left < 0) return { level: "bad", text: `⛔ Đã hết hạn từ ${until} — banner đang ẨN. Bấm + số ngày để gia hạn.` };
+    if (left <= 3) return { level: "warn", text: `⏳ Còn ${left + 1} ngày (tới hết ${until}). Nhắc khách gia hạn nhé.` };
+    return { level: "good", text: `✅ Đang chạy, còn ${left + 1} ngày (tới hết ${until}).` };
+  }
+
+  function renderAdPackages(ad) {
+    const pkgs = Array.isArray(ad.packages) ? ad.packages : [];
+    const cards = pkgs
+      .map((p, i) => {
+        const base = `advertise.packages.${i}`;
+        return `
+          <div class="admin-pkg-card">
+            <div class="admin-section-head">
+              <strong>Gói ${i + 1}</strong>
+              <button type="button" class="btn btn-ghost-danger btn-xs" data-pkg-remove="${i}" aria-label="Xóa gói">🗑</button>
+            </div>
+            <div class="form-row admin-row-3">
+              ${adminInput(`${base}.name`, p.name, { label: "Tên gói", maxlength: 40, placeholder: "Gói 1 tháng" })}
+              ${adminInput(`${base}.price`, p.price || "", { label: "Giá (đ)", type: "number", extra: 'min="1000" step="1000" inputmode="numeric"' })}
+              ${adminInput(`${base}.days`, p.days || "", { label: "Số ngày", type: "number", extra: 'min="1" max="366" inputmode="numeric"' })}
+            </div>
+            ${adminInput(`${base}.description`, p.description, { label: "Ghi chú ngắn", maxlength: 100, placeholder: "Phổ biến nhất" })}
+          </div>`;
+      })
+      .join("");
+    return `
+      ${cards || `<p class="muted small">Chưa có gói nào — người xem chỉ thấy nút liên hệ.</p>`}
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-admin-pkg-add" ${pkgs.length >= MAX_ADMIN_AD_PACKAGES ? "disabled" : ""}>＋ Thêm gói</button>`;
+  }
+
   function renderAdminConfigForm() {
     const wrap = document.getElementById("admin-config-fields");
     const statusEl = document.getElementById("admin-config-status");
@@ -262,6 +434,9 @@
 
     const tip = cfg.tip || {};
     const sp = cfg.sponsor || {};
+    const ad = cfg.advertise || {};
+    const social = cfg.social || {};
+    const untilHint = sponsorUntilText(sp);
     const affs = Array.isArray(cfg.affiliates) ? cfg.affiliates : [];
     const clicks = affiliateClickCounts();
     const notAffiliate = affs.filter((a) => a.enabled && a.url && affiliateLinkHint(a.url).level === "warn").length;
@@ -342,6 +517,64 @@
           ${adminInput("sponsor.promo_code", sp.promo_code, { label: "Mã giảm giá (tùy chọn)", maxlength: 30 })}
           ${adminInput("sponsor.cta_text", sp.cta_text, { label: "Chữ nút", maxlength: 30 })}
         </div>
+        <div class="admin-until-row">
+          ${adminInput("sponsor.active_until", sp.active_until, { label: "Hiện tới hết ngày (để trống = không giới hạn)", type: "date" })}
+          ${[7, 30, 90].map((d) => `<button type="button" class="btn btn-secondary btn-xs" data-until-add="${d}">+${d} ngày</button>`).join("")}
+          <button type="button" class="btn btn-ghost btn-xs" data-until-add="0">Bỏ hạn</button>
+        </div>
+        <p class="admin-link-hint is-${untilHint.level}" id="admin-until-hint">${escapeHtml(untilHint.text)}</p>
+      </section>
+
+      <section class="admin-config-section">
+        <div class="admin-section-head">
+          <h4>📣 Bán vị trí quảng cáo (sân / shop tự đặt)</h4>
+          ${adminSwitch("advertise.enabled", ad.enabled, "Bật")}
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">Khi chưa có banner tài trợ đang chạy, app hiện ô "Vị trí còn trống" để sân/shop xem giá và gửi yêu cầu. Yêu cầu nằm ở tab <strong>Khách đặt QC</strong>; tiền chuyển vào tài khoản "Mời cà phê" bên dưới.</p>
+        ${adminInput("advertise.title", ad.title, { label: "Tiêu đề", maxlength: 80 })}
+        ${adminInput("advertise.description", ad.description, { label: "Mô tả cho chủ sân/shop", type: "textarea", maxlength: 300 })}
+        <div class="form-row admin-row-3">
+          ${adminInput("advertise.contact_url", ad.contact_url, {
+            label: "Link liên hệ (tùy chọn)",
+            type: "url",
+            placeholder: "https://zalo.me/09xxxxxxxx",
+            maxlength: 500,
+            extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
+          })}
+          ${adminInput("advertise.contact_label", ad.contact_label, { label: "Chữ nút liên hệ", maxlength: 30 })}
+          ${adminInput("advertise.note_prefix", ad.note_prefix, { label: "Nội dung CK (không dấu)", maxlength: 30 })}
+        </div>
+        ${renderAdPackages(ad)}
+      </section>
+
+      <section class="admin-config-section">
+        <div class="admin-section-head">
+          <h4>🎵 Kênh TikTok / Facebook / YouTube</h4>
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">Hiện ở chân trang để người chơi theo dõi kênh của bạn. Kênh TikTok đủ người theo dõi sẽ mở được TikTok Shop Affiliate (gắn giỏ hàng vào video) và nhận booking từ nhãn hàng.</p>
+        ${adminInput("social.tiktok_url", social.tiktok_url, {
+          label: "Kênh TikTok",
+          type: "url",
+          placeholder: "https://www.tiktok.com/@ten_kenh",
+          maxlength: 500,
+          extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
+        })}
+        <div class="form-row">
+          ${adminInput("social.facebook_url", social.facebook_url, {
+            label: "Trang / nhóm Facebook",
+            type: "url",
+            placeholder: "https://facebook.com/...",
+            maxlength: 500,
+            extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
+          })}
+          ${adminInput("social.youtube_url", social.youtube_url, {
+            label: "Kênh YouTube",
+            type: "url",
+            placeholder: "https://youtube.com/@...",
+            maxlength: 500,
+            extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
+          })}
+        </div>
       </section>
 
       <section class="admin-config-section">
@@ -391,9 +624,11 @@
     let value;
     if (el.type === "checkbox") value = el.checked;
     else if (path === "tip.amounts") value = parseTipAmounts(el.value);
+    else if (/^advertise\.packages\.\d+\.(price|days)$/.test(path)) value = Math.max(0, Math.round(Number(el.value) || 0));
     else value = el.value;
     setAdminConfigValue(path, value);
     setAdminDirty(true);
+    if (path === "sponsor.active_until") refreshUntilHint();
 
     const affMatch = path.match(/^affiliates\.(\d+)\.(url|enabled|title)$/);
     if (affMatch) {
@@ -416,9 +651,45 @@
     }
   }
 
+  function refreshUntilHint() {
+    const hintEl = document.getElementById("admin-until-hint");
+    if (!hintEl || !adminState.config) return;
+    const hint = sponsorUntilText(adminState.config.sponsor || {});
+    hintEl.className = `admin-link-hint is-${hint.level}`;
+    hintEl.textContent = hint.text;
+  }
+
   function onAdminConfigClick(e) {
     const cfg = adminState.config;
     if (!cfg) return;
+    const untilBtn = e.target.closest("[data-until-add]");
+    if (untilBtn) {
+      const days = Number(untilBtn.dataset.untilAdd);
+      const current = cfg.sponsor.active_until || "";
+      // Extend from the current end date if it is still running, otherwise from today.
+      const start = current && current >= adminState.today ? current : addDaysIso(adminState.today, -1);
+      cfg.sponsor.active_until = days > 0 ? addDaysIso(start, days) : "";
+      const input = document.getElementById("admin-f-sponsor-active_until");
+      if (input) input.value = cfg.sponsor.active_until;
+      setAdminDirty(true);
+      refreshUntilHint();
+      return;
+    }
+    if (e.target.closest("#btn-admin-pkg-add")) {
+      cfg.advertise.packages = Array.isArray(cfg.advertise.packages) ? cfg.advertise.packages : [];
+      if (cfg.advertise.packages.length >= MAX_ADMIN_AD_PACKAGES) return;
+      cfg.advertise.packages.push({ id: `goi-${Date.now().toString(36)}`, name: "", price: 0, days: 30, description: "" });
+      setAdminDirty(true);
+      renderAdminConfigForm();
+      return;
+    }
+    const pkgRemove = e.target.closest("[data-pkg-remove]");
+    if (pkgRemove) {
+      cfg.advertise.packages.splice(Number(pkgRemove.dataset.pkgRemove), 1);
+      setAdminDirty(true);
+      renderAdminConfigForm();
+      return;
+    }
     if (e.target.closest("#btn-admin-aff-add")) {
       if (cfg.affiliates.length >= MAX_ADMIN_AFFILIATES) return;
       cfg.affiliates.push({
@@ -466,12 +737,20 @@
   function adminConfigPayload() {
     const cfg = adminState.config;
     const tip = { ...cfg.tip, amounts: Array.isArray(cfg.tip.amounts) ? cfg.tip.amounts : [] };
+    const ad = cfg.advertise || {};
     return {
       tip,
       sponsor: { ...cfg.sponsor },
       affiliates: cfg.affiliates
         .filter((a) => String(a.title || "").trim() || String(a.url || "").trim())
         .map((a) => ({ ...a })),
+      advertise: {
+        ...ad,
+        packages: (Array.isArray(ad.packages) ? ad.packages : [])
+          .filter((p) => String(p.name || "").trim() || Number(p.price) > 0)
+          .map((p) => ({ ...p, price: Math.round(Number(p.price) || 0), days: Math.round(Number(p.days) || 0) })),
+      },
+      social: { ...(cfg.social || {}) },
     };
   }
 
@@ -544,8 +823,11 @@
   function adminLogout() {
     if (adminState.dirty && !confirm("Cấu hình còn thay đổi chưa lưu. Vẫn thoát?")) return;
     sessionStorage.removeItem(ADMIN_KEY_STORAGE);
-    Object.assign(adminState, { key: "", stats: null, config: null, loadedTip: null, tab: "stats" });
+    Object.assign(adminState, { key: "", stats: null, config: null, loadedTip: null, tab: "stats", adRequests: null });
     setAdminDirty(false);
+    const adsPanel = document.getElementById("admin-ads-panel");
+    if (adsPanel) adsPanel.innerHTML = "";
+    renderAdBadge();
     const keyInput = document.getElementById("input-admin-key");
     if (keyInput) keyInput.value = "";
     document.getElementById("admin-tabs")?.classList.add("hidden");
@@ -584,6 +866,7 @@
     configForm?.addEventListener("click", onAdminConfigClick);
     configForm?.addEventListener("submit", saveAdminConfig);
     document.getElementById("btn-admin-config-reset")?.addEventListener("click", resetAdminConfig);
+    document.getElementById("admin-ads-panel")?.addEventListener("click", onAdRequestsClick);
   }
 
   bindAdminEvents();

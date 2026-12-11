@@ -3,23 +3,37 @@
 import json
 import os
 import sqlite3
+import unicodedata
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from database import db_cursor
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
+# Events the browser may report. "ads_request" is recorded by the server itself.
 ALLOWED_EVENT_TYPES = frozenset(
     {
         "tip_open",
         "tip_amount",
         "tip_copy_stk",
+        "tip_nudge_show",
+        "tip_nudge_open",
         "affiliate_click",
         "sponsor_click",
+        "ads_open",
+        "ads_package",
+        "ads_contact",
+        "social_click",
         "scoreboard_start",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
+VN_TZ = timezone(timedelta(hours=7))
+AD_REQUEST_STATUSES = ("new", "contacted", "done", "rejected")
+MAX_AD_PACKAGES = 4
+SOCIAL_FIELDS = ("tiktok_url", "facebook_url", "youtube_url")
 
 
 def load_dotenv(env_path: Optional[Path] = None) -> None:
@@ -62,6 +76,39 @@ def _safe_http_url(raw: Any) -> str:
     if lower.startswith("https://") or lower.startswith("http://"):
         return url
     return ""
+
+
+def today_vn() -> date:
+    """Calendar date in Vietnam: paid ad periods end at local midnight, not server (UTC) midnight."""
+    return datetime.now(VN_TZ).date()
+
+
+def affiliate_platform(url: str) -> str:
+    """Which marketplace a product link opens, shown as a small badge on the card."""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return "other"
+
+    def on(domain: str) -> bool:
+        return host == domain or host.endswith("." + domain)
+
+    if on("shopee.vn") or host == "shope.ee":
+        return "shopee"
+    if on("tiktok.com"):
+        return "tiktok"
+    if on("lazada.vn"):
+        return "lazada"
+    if on("tiki.vn"):
+        return "tiki"
+    return "other"
+
+
+def ascii_note(text: str, limit: int = 50) -> str:
+    """Bank-transfer content must be plain ASCII (VietQR strips/garbles Vietnamese marks)."""
+    text = str(text or "").replace("đ", "d").replace("Đ", "D")
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return " ".join(plain.split())[:limit]
 
 
 def _parse_amounts(raw: Any) -> List[int]:
@@ -134,6 +181,17 @@ MAX_AFFILIATES = 12
 DEFAULT_TIP_TITLE = "Mời tác giả ly cà phê"
 DEFAULT_TIP_SUBTITLE = "SmashPay miễn phí cho mọi nhóm cầu lông. Mời mình ly cà phê để duy trì server nhé!"
 DEFAULT_TIP_NOTE = "Ung ho SmashPay"
+DEFAULT_AD_TITLE = "Quảng cáo sân / shop của bạn tại đây"
+DEFAULT_AD_DESCRIPTION = (
+    "Banner hiện cho các nhóm cầu lông đang dùng SmashPay để chia tiền sau mỗi buổi. "
+    "Hợp với sân cầu, tiệm đan vợt, shop đồ cầu lông."
+)
+DEFAULT_AD_NOTE = "QC SmashPay"
+DEFAULT_AD_PACKAGES = [
+    {"id": "week", "name": "Gói 1 tuần", "price": 50000, "days": 7, "description": "Chạy thử xem hiệu quả"},
+    {"id": "month", "name": "Gói 1 tháng", "price": 150000, "days": 30, "description": "Phổ biến nhất"},
+    {"id": "quarter", "name": "Gói 3 tháng", "price": 400000, "days": 90, "description": "Rẻ hơn ~10%"},
+]
 
 
 def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -153,7 +211,11 @@ def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
                 affiliates = parsed
         except json.JSONDecodeError:
             pass
-    return {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
+    overlaid = {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
+    for section in ("advertise", "social"):
+        if isinstance(raw.get(section), dict):
+            overlaid[section] = raw[section]
+    return overlaid
 
 
 def _slug(raw: Any) -> str:
@@ -195,6 +257,17 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "note_prefix": _text(tip_raw.get("note_prefix"), 50) or DEFAULT_TIP_NOTE,
     }
 
+    def date_of(value: Any, label: str) -> str:
+        text = _text(value, 10)
+        if not text:
+            return ""
+        try:
+            return date.fromisoformat(text).isoformat()
+        except ValueError:
+            if strict:
+                raise ValueError(f"{label}: ngày không hợp lệ (định dạng YYYY-MM-DD)") from None
+            return ""
+
     sponsor_raw = raw.get("sponsor") if isinstance(raw.get("sponsor"), dict) else {}
     sponsor = {
         "enabled": _as_bool(sponsor_raw.get("enabled"), True),
@@ -204,7 +277,60 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "cta_text": _text(sponsor_raw.get("cta_text"), 30) or "Xem ưu đãi",
         "url": url_of(sponsor_raw.get("url"), "Banner tài trợ"),
         "promo_code": _text(sponsor_raw.get("promo_code"), 30),
+        # Last day (inclusive, Vietnam time) of the paid period; empty = no end date.
+        "active_until": date_of(sponsor_raw.get("active_until"), "Banner tài trợ - hạn hiển thị"),
     }
+
+    ad_raw = raw.get("advertise") if isinstance(raw.get("advertise"), dict) else {}
+    pkg_source = ad_raw.get("packages") if "packages" in ad_raw else DEFAULT_AD_PACKAGES
+    packages: List[Dict[str, Any]] = []
+    seen_pkg = set()
+    for idx, pkg in enumerate(pkg_source if isinstance(pkg_source, list) else []):
+        if not isinstance(pkg, dict):
+            continue
+        name = _text(pkg.get("name"), 40)
+        try:
+            price = int(pkg.get("price") or 0)
+            days = int(pkg.get("days") or 0)
+        except (TypeError, ValueError):
+            price, days = 0, 0
+        if not name and price <= 0:
+            continue  # blank row from the form
+        if not name or not 0 < price <= 100_000_000:
+            if strict:
+                raise ValueError(f"Gói quảng cáo “{name or idx + 1}”: cần có tên và giá lớn hơn 0")
+            continue
+        base_pkg_id = _slug(pkg.get("id")) or f"goi-{idx + 1}"
+        pkg_id = base_pkg_id
+        suffix = 2
+        while pkg_id in seen_pkg:
+            pkg_id = f"{base_pkg_id[:36]}-{suffix}"
+            suffix += 1
+        seen_pkg.add(pkg_id)
+        packages.append(
+            {
+                "id": pkg_id,
+                "name": name,
+                "price": price,
+                "days": min(max(days, 1), 366),
+                "description": _text(pkg.get("description"), 100),
+            }
+        )
+        if len(packages) >= MAX_AD_PACKAGES:
+            break
+    advertise = {
+        "enabled": _as_bool(ad_raw.get("enabled"), True),
+        "title": _text(ad_raw.get("title"), 80) or DEFAULT_AD_TITLE,
+        "description": _text(ad_raw.get("description"), 300) or DEFAULT_AD_DESCRIPTION,
+        "contact_url": url_of(ad_raw.get("contact_url"), "Đặt quảng cáo - link liên hệ"),
+        "contact_label": _text(ad_raw.get("contact_label"), 30) or "Nhắn Zalo",
+        "note_prefix": ascii_note(_text(ad_raw.get("note_prefix"), 30), 30) or DEFAULT_AD_NOTE,
+        "packages": packages,
+    }
+
+    social_raw = raw.get("social") if isinstance(raw.get("social"), dict) else {}
+    social_labels = {"tiktok_url": "Kênh TikTok", "facebook_url": "Trang Facebook", "youtube_url": "Kênh YouTube"}
+    social = {field: url_of(social_raw.get(field), social_labels[field]) for field in SOCIAL_FIELDS}
 
     affiliates: List[Dict[str, Any]] = []
     seen_ids = set()
@@ -239,7 +365,13 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         if len(affiliates) >= MAX_AFFILIATES:
             break
 
-    return {"tip": tip, "sponsor": sponsor, "affiliates": affiliates}
+    return {
+        "tip": tip,
+        "sponsor": sponsor,
+        "affiliates": affiliates,
+        "advertise": advertise,
+        "social": social,
+    }
 
 
 def read_saved_config() -> Tuple[Optional[Dict[str, Any]], str]:
@@ -290,7 +422,14 @@ def _effective_editable() -> Tuple[Dict[str, Any], str, str]:
 
 def admin_monetization_view() -> Dict[str, Any]:
     cfg, source, updated_at = _effective_editable()
-    return {"source": source, "updated_at": updated_at, "config": cfg}
+    return {"source": source, "updated_at": updated_at, "today": today_vn().isoformat(), "config": cfg}
+
+
+def sponsor_is_live(sponsor: Dict[str, Any], today: Optional[date] = None) -> bool:
+    if not (sponsor["enabled"] and sponsor["title"] and sponsor["url"]):
+        return False
+    until = sponsor.get("active_until") or ""
+    return not until or (today or today_vn()).isoformat() <= until
 
 
 def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
@@ -301,15 +440,34 @@ def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
     sponsor = cfg["sponsor"]
     sponsor_config = None
-    if sponsor["enabled"] and sponsor["title"] and sponsor["url"]:
-        sponsor_config = {key: sponsor[key] for key in sponsor if key != "enabled"}
+    if sponsor_is_live(sponsor):
+        sponsor_config = {key: sponsor[key] for key in sponsor if key not in ("enabled", "active_until")}
 
     affiliates = [
-        {key: item[key] for key in item if key != "enabled"}
+        {**{key: item[key] for key in item if key != "enabled"}, "platform": affiliate_platform(item["url"])}
         for item in cfg["affiliates"]
         if item["enabled"] and item["title"] and item["url"]
     ]
-    return {"tip": tip_config, "sponsor": sponsor_config, "affiliates": affiliates}
+
+    ad = cfg["advertise"]
+    advertise_config = None
+    if ad["enabled"] and (ad["packages"] or ad["contact_url"]):
+        advertise_config = {key: ad[key] for key in ad if key != "enabled"}
+        # Ad slots are paid to the same account as coffee tips, even if the tip button is off.
+        advertise_config["payment"] = (
+            {key: tip[key] for key in ("bank_id", "account_no", "account_name")}
+            if tip["bank_id"] and tip["account_no"]
+            else None
+        )
+
+    social = {field: url for field, url in cfg["social"].items() if url} or None
+    return {
+        "tip": tip_config,
+        "sponsor": sponsor_config,
+        "affiliates": affiliates,
+        "advertise": advertise_config,
+        "social": social,
+    }
 
 
 def load_monetization_config() -> Dict[str, Any]:
@@ -331,6 +489,65 @@ def record_monetization_event(
         """,
         (event_type, (target_id or "").strip()[:80], group_id),
     )
+
+
+def _ad_request_dict(row) -> Dict[str, Any]:
+    return {key: row[key] for key in row.keys()}
+
+
+def create_ad_request(
+    cur,
+    shop_name: str,
+    contact: str,
+    package_id: str,
+    message: str,
+    advertise: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Store a court/shop's ad-slot request; the package name/price are snapshotted."""
+    package = next((p for p in advertise.get("packages") or [] if p["id"] == package_id), None)
+    cur.execute(
+        """
+        INSERT INTO ad_requests (shop_name, contact, package_id, package_label, price, message)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            shop_name.strip()[:80],
+            contact.strip()[:80],
+            package["id"] if package else "",
+            f"{package['name']} ({package['days']} ngày)" if package else "",
+            int(package["price"]) if package else 0,
+            message.strip()[:300],
+        ),
+    )
+    request_id = int(cur.lastrowid)
+    note_prefix = advertise.get("note_prefix") or DEFAULT_AD_NOTE
+    return {
+        "id": request_id,
+        "package": package,
+        "transfer_note": ascii_note(f"{note_prefix} {request_id}", 50),
+    }
+
+
+def list_ad_requests(cur, limit: int = 100) -> Dict[str, Any]:
+    cur.execute("SELECT * FROM ad_requests ORDER BY id DESC LIMIT ?", (int(limit),))
+    items = [_ad_request_dict(row) for row in cur.fetchall()]
+    cur.execute("SELECT status, COUNT(*) AS n FROM ad_requests GROUP BY status")
+    counts = {status: 0 for status in AD_REQUEST_STATUSES}
+    for row in cur.fetchall():
+        counts[row["status"]] = int(row["n"] or 0)
+    return {"items": items, "counts": counts}
+
+
+def update_ad_request_status(cur, request_id: int, status: str) -> Optional[Dict[str, Any]]:
+    cur.execute(
+        "UPDATE ad_requests SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+        (status, int(request_id)),
+    )
+    if cur.rowcount == 0:
+        return None
+    cur.execute("SELECT * FROM ad_requests WHERE id = ?", (int(request_id),))
+    row = cur.fetchone()
+    return _ad_request_dict(row) if row else None
 
 
 def collect_admin_stats(cur) -> Dict[str, Any]:
@@ -417,16 +634,25 @@ def collect_admin_stats(cur) -> Dict[str, Any]:
 
     editable, source, updated_at = _effective_editable()
     cfg = _public_from_editable(editable)
+    platforms: Dict[str, int] = {}
+    for item in cfg["affiliates"]:
+        platforms[item["platform"]] = platforms.get(item["platform"], 0) + 1
     return {
         "usage": usage,
         "monetization": {
             "by_type": by_type,
             "top_targets": top_targets,
+            "ad_requests_new": scalar("SELECT COUNT(*) FROM ad_requests WHERE status = 'new'"),
+            "ad_requests_total": scalar("SELECT COUNT(*) FROM ad_requests"),
         },
         "config_status": {
             "tip_active": cfg["tip"] is not None,
             "sponsor_active": cfg["sponsor"] is not None,
+            "sponsor_until": editable["sponsor"]["active_until"],
+            "advertise_active": cfg["advertise"] is not None,
+            "social_count": len(cfg["social"] or {}),
             "affiliates_count": len(cfg["affiliates"]),
+            "affiliate_platforms": platforms,
             "source": source,
             "updated_at": updated_at,
         },

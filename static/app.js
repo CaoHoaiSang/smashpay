@@ -269,6 +269,7 @@ const state = {
   qrTarget: null,
   monetization: null,
   tipAmount: 30000,
+  adsPackageId: "",
   expenseDraft: {
     equalIds: new Set(),
     parkingIds: new Set(),
@@ -2650,6 +2651,7 @@ window.deleteExpense = async function (expenseId) {
 
 window.toggleSettlementPaid = async function (settlementId, isPaid) {
   try {
+    const wasSettled = state.current?.session?.status === "settled";
     const clientTime = isPaid ? new Date().toISOString() : null;
     state.current = await api(`/api/settlements/${settlementId}`, {
       method: "PATCH",
@@ -2658,6 +2660,7 @@ window.toggleSettlementPaid = async function (settlementId, isPaid) {
     renderCurrentSession();
     await loadSessions();
     showToast(isPaid ? "Đã đánh dấu hoàn tất chuyển khoản." : "Đã bỏ đánh dấu chuyển khoản.");
+    if (isPaid && !wasSettled && state.current?.session?.status === "settled") maybeShowTipNudge();
   } catch (err) {
     showToast(err.message);
   }
@@ -4612,14 +4615,49 @@ async function loadMonetizationConfig() {
   } catch (_) {}
 }
 
+const AFFILIATE_PLATFORM_LABELS = { shopee: "Shopee", tiktok: "TikTok Shop", lazada: "Lazada", tiki: "Tiki" };
+const SOCIAL_LINKS = [
+  { field: "tiktok_url", id: "tiktok", label: "🎵 TikTok" },
+  { field: "facebook_url", id: "facebook", label: "📘 Facebook" },
+  { field: "youtube_url", id: "youtube", label: "▶️ YouTube" },
+];
+
+function hasAdvertiseSlot(cfg) {
+  const ad = cfg?.advertise;
+  return Boolean(ad && ((Array.isArray(ad.packages) && ad.packages.length) || ad.contact_url));
+}
+
+function renderSupportFooter(cfg, hasTip) {
+  const footer = document.getElementById("app-support-footer");
+  if (!footer) return;
+  const hasAds = hasAdvertiseSlot(cfg);
+  const social = cfg.social || {};
+  const socialLinks = SOCIAL_LINKS.filter((s) => social[s.field]);
+
+  document.getElementById("footer-tip-wrap")?.classList.toggle("hidden", !hasTip);
+  document.getElementById("footer-ads-wrap")?.classList.toggle("hidden", !hasAds);
+  const socialEl = document.getElementById("footer-social");
+  if (socialEl) {
+    socialEl.classList.toggle("hidden", socialLinks.length === 0);
+    socialEl.innerHTML = socialLinks.length
+      ? `<span>Mẹo &amp; video cầu lông:</span> ${socialLinks
+          .map(
+            (s) =>
+              `<a href="${escapeHtml(social[s.field])}" target="_blank" rel="noopener noreferrer" data-social="${s.id}">${s.label}</a>`
+          )
+          .join(" · ")}`
+      : "";
+  }
+  footer.classList.toggle("hidden", !hasTip && !hasAds && socialLinks.length === 0);
+}
+
 function renderMonetizationUi() {
   const cfg = state.monetization || {};
   const tipBtn = document.getElementById("btn-tip-coffee");
-  const footerTip = document.getElementById("app-support-footer");
   const hasTip = Boolean(cfg.tip && cfg.tip.bank_id && cfg.tip.account_no);
 
   if (tipBtn) tipBtn.classList.toggle("hidden", !hasTip);
-  if (footerTip) footerTip.classList.toggle("hidden", !hasTip);
+  renderSupportFooter(cfg, hasTip);
 
   const shelf = document.getElementById("monetization-shelf");
   const sponsorWrap = document.getElementById("monetization-sponsor-wrap");
@@ -4627,6 +4665,7 @@ function renderMonetizationUi() {
   if (!shelf || !sponsorWrap || !affGrid) return;
 
   const hasSponsor = Boolean(cfg.sponsor && cfg.sponsor.url && cfg.sponsor.title);
+  const hasAds = hasAdvertiseSlot(cfg);
   const affiliates = Array.isArray(cfg.affiliates) ? cfg.affiliates : [];
 
   if (hasSponsor) {
@@ -4651,6 +4690,28 @@ function renderMonetizationUi() {
         </a>
       </div>
     `;
+  } else if (hasAds) {
+    // Empty sponsor slot doubles as an ad for itself: courts/shops can buy it from the app.
+    const ad = cfg.advertise;
+    const pkgs = Array.isArray(ad.packages) ? ad.packages : [];
+    const cheapest = pkgs.reduce((min, p) => (!min || p.price < min.price ? p : min), null);
+    sponsorWrap.classList.remove("hidden");
+    sponsorWrap.innerHTML = `
+      <div class="sponsor-banner-card ad-slot-card">
+        <div class="sponsor-banner-main">
+          <div class="sponsor-banner-top">
+            <span class="sponsor-badge ad-slot-badge">Vị trí còn trống</span>
+          </div>
+          <h4 class="sponsor-title">📣 ${escapeHtml(ad.title || "Quảng cáo sân / shop của bạn tại đây")}</h4>
+          <p class="sponsor-desc">${
+            cheapest
+              ? `Chỉ từ <strong>${vnd(cheapest.price)}</strong> / ${cheapest.days} ngày · hiện cho mọi nhóm đang chia tiền bằng SmashPay`
+              : "Hiện cho mọi nhóm đang chia tiền bằng SmashPay"
+          }</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-open-advertise="shelf">Xem gói →</button>
+      </div>
+    `;
   } else {
     sponsorWrap.classList.add("hidden");
     sponsorWrap.innerHTML = "";
@@ -4665,7 +4726,14 @@ function renderMonetizationUi() {
             <div>
               <div class="affiliate-card-top">
                 <span class="affiliate-cat">${escapeHtml(item.category_tag || "Gợi ý")}</span>
-                ${item.badge ? `<span class="affiliate-badge">${escapeHtml(item.badge)}</span>` : ""}
+                <span class="affiliate-tags">
+                  ${
+                    AFFILIATE_PLATFORM_LABELS[item.platform]
+                      ? `<span class="affiliate-platform is-${escapeHtml(item.platform)}">${AFFILIATE_PLATFORM_LABELS[item.platform]}</span>`
+                      : ""
+                  }
+                  ${item.badge ? `<span class="affiliate-badge">${escapeHtml(item.badge)}</span>` : ""}
+                </span>
               </div>
               <h4 class="affiliate-title">${escapeHtml(item.title)}</h4>
               ${item.subtitle ? `<p class="affiliate-sub">${escapeHtml(item.subtitle)}</p>` : ""}
@@ -4683,7 +4751,160 @@ function renderMonetizationUi() {
     affGrid.innerHTML = "";
   }
 
-  shelf.classList.toggle("hidden", !hasSponsor && affiliates.length === 0);
+  shelf.classList.toggle("hidden", !hasSponsor && !hasAds && affiliates.length === 0);
+}
+
+// ---------- Ad slot sales: courts / racket shops buy the sponsor banner ----------
+
+function selectedAdsPackage() {
+  const pkgs = state.monetization?.advertise?.packages || [];
+  return pkgs.find((p) => p.id === state.adsPackageId) || null;
+}
+
+function renderAdsPackages() {
+  const wrap = document.getElementById("ads-packages");
+  const pkgs = state.monetization?.advertise?.packages || [];
+  if (!wrap) return;
+  wrap.classList.toggle("hidden", pkgs.length === 0);
+  wrap.innerHTML = pkgs
+    .map((p) => {
+      const active = p.id === state.adsPackageId;
+      const perDay = p.days > 0 ? Math.round(p.price / p.days / 1000) : 0;
+      return `
+        <button type="button" class="ads-package ${active ? "active" : ""}" role="radio" aria-checked="${active}" data-ads-package="${escapeHtml(p.id)}">
+          <span class="ads-package-name">${escapeHtml(p.name)}</span>
+          <strong class="ads-package-price">${vnd(p.price)}</strong>
+          <span class="ads-package-meta">${p.days} ngày${perDay ? ` · ~${perDay}k/ngày` : ""}</span>
+          ${p.description ? `<span class="ads-package-desc">${escapeHtml(p.description)}</span>` : ""}
+        </button>`;
+    })
+    .join("");
+}
+
+function openAdvertiseModal(source = "") {
+  const ad = state.monetization?.advertise;
+  if (!ad) return;
+  const pkgs = Array.isArray(ad.packages) ? ad.packages : [];
+  if (!pkgs.some((p) => p.id === state.adsPackageId)) {
+    // Preselect the middle package (usually the monthly one) as the natural default.
+    state.adsPackageId = pkgs.length ? pkgs[Math.min(1, pkgs.length - 1)].id : "";
+  }
+  document.getElementById("ads-modal-title").textContent = `📣 ${ad.title || "Quảng cáo trên SmashPay"}`;
+  document.getElementById("ads-modal-desc").textContent = ad.description || "";
+  const contactBtn = document.getElementById("btn-ads-contact");
+  if (contactBtn) {
+    contactBtn.classList.toggle("hidden", !ad.contact_url);
+    contactBtn.href = ad.contact_url || "#";
+    contactBtn.textContent = `💬 ${ad.contact_label || "Nhắn Zalo"}`;
+  }
+  document.getElementById("form-advertise")?.classList.remove("hidden");
+  document.getElementById("ads-done")?.classList.add("hidden");
+  renderAdsPackages();
+  openModal("modal-advertise");
+  trackMonetizationEvent("ads_open", source);
+}
+
+async function submitAdRequest(e) {
+  e.preventDefault();
+  const ad = state.monetization?.advertise;
+  if (!ad) return;
+  const shop = document.getElementById("input-ads-shop").value.trim();
+  const contact = document.getElementById("input-ads-contact").value.trim();
+  if (shop.length < 2) return showToast("Nhập tên sân / shop.");
+  if (contact.length < 6) return showToast("Nhập SĐT hoặc Zalo để chủ web liên hệ.");
+  const btn = document.getElementById("btn-ads-submit");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch("/api/monetization/ad-requests", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        shop_name: shop,
+        contact,
+        package_id: state.adsPackageId || "",
+        message: document.getElementById("input-ads-message").value.trim(),
+        website: document.getElementById("input-ads-website").value,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(errorDetail(data, "Chưa gửi được yêu cầu. Thử lại sau."));
+    document.getElementById("form-advertise").reset();
+    renderAdRequestDone(data);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderAdRequestDone(data) {
+  const ad = state.monetization?.advertise || {};
+  const pay = ad.payment;
+  const pkg = data.package || null;
+  document.getElementById("form-advertise")?.classList.add("hidden");
+  document.getElementById("ads-packages")?.classList.add("hidden");
+  document.getElementById("ads-done")?.classList.remove("hidden");
+  document.getElementById("ads-done-id").textContent = data.id ? `#${data.id}` : "";
+
+  const qrWrap = document.getElementById("ads-qr-image-wrap");
+  const details = document.getElementById("ads-qr-details");
+  const hint = document.getElementById("ads-done-hint");
+  if (!pay || !pkg || !data.transfer_note) {
+    hint.textContent = "Chủ web sẽ liên hệ bạn sớm để chốt gói và nội dung banner.";
+    qrWrap.innerHTML = "";
+    details.innerHTML = "";
+    return;
+  }
+  hint.textContent =
+    "Chủ web sẽ liên hệ bạn sớm. Muốn giữ chỗ ngay, chuyển khoản theo mã QR dưới đây và giữ nguyên nội dung chuyển khoản.";
+  const qrUrl = buildVietQrUrl({
+    bankId: pay.bank_id,
+    accountNo: pay.account_no,
+    accountName: pay.account_name || "",
+    amount: pkg.price,
+    addInfo: data.transfer_note,
+  });
+  qrWrap.innerHTML = `<img src="${qrUrl}" alt="Mã VietQR thanh toán gói quảng cáo" />`;
+  details.innerHTML = `
+    <div><span>Gói:</span><strong>${escapeHtml(pkg.name)} (${pkg.days} ngày)</strong></div>
+    <div><span>Ngân hàng:</span><strong>${escapeHtml(pay.bank_id)}</strong></div>
+    <div><span>Số tài khoản:</span><strong>${escapeHtml(pay.account_no)}</strong></div>
+    ${pay.account_name ? `<div><span>Chủ tài khoản:</span><strong>${escapeHtml(pay.account_name)}</strong></div>` : ""}
+    <div><span>Số tiền:</span><strong style="color:var(--primary-dark);">${vnd(pkg.price)}</strong></div>
+    <div><span>Nội dung:</span><strong>${escapeHtml(data.transfer_note)}</strong></div>
+  `;
+}
+
+// ---------- Coffee nudge right after a session is fully paid (moment of value) ----------
+
+const TIP_NUDGE_KEY = "smashpay.tipNudgeAt";
+const TIP_OPENED_KEY = "smashpay.tipOpenedAt";
+const TIP_NUDGE_EVERY_MS = 14 * 24 * 60 * 60 * 1000;
+const TIP_OPENED_QUIET_MS = 30 * 24 * 60 * 60 * 1000;
+
+function msSinceStored(key) {
+  const at = Number(localStorage.getItem(key) || 0);
+  return at > 0 ? Date.now() - at : Infinity;
+}
+
+function hideTipNudge() {
+  clearTimeout(hideTipNudge._t);
+  document.getElementById("tip-nudge")?.classList.add("hidden");
+}
+
+function maybeShowTipNudge() {
+  try {
+    if (!state.monetization?.tip) return;
+    if (msSinceStored(TIP_NUDGE_KEY) < TIP_NUDGE_EVERY_MS) return;
+    if (msSinceStored(TIP_OPENED_KEY) < TIP_OPENED_QUIET_MS) return;
+    const el = document.getElementById("tip-nudge");
+    if (!el) return;
+    localStorage.setItem(TIP_NUDGE_KEY, String(Date.now()));
+    el.classList.remove("hidden");
+    trackMonetizationEvent("tip_nudge_show", "settled");
+    clearTimeout(hideTipNudge._t);
+    hideTipNudge._t = setTimeout(hideTipNudge, 15000);
+  } catch (_) {}
 }
 
 function openTipCoffeeModal() {
@@ -4698,8 +4919,12 @@ function openTipCoffeeModal() {
   if (customInput) customInput.value = "";
 
   renderTipModalQr(amounts);
+  hideTipNudge();
   openModal("modal-tip-coffee");
   trackMonetizationEvent("tip_open", String(state.tipAmount));
+  try {
+    localStorage.setItem(TIP_OPENED_KEY, String(Date.now()));
+  } catch (_) {}
 }
 
 function renderTipModalQr(amountsOverride = null) {
@@ -4816,11 +5041,37 @@ function bindMonetizationEvents() {
       copyGroupText(promo.dataset.promoCode, `Đã copy mã ưu đãi: ${promo.dataset.promoCode}`);
       return;
     }
+    const adsBtn = e.target.closest("[data-open-advertise]");
+    if (adsBtn) {
+      openAdvertiseModal(adsBtn.dataset.openAdvertise || "shelf");
+      return;
+    }
     const link = e.target.closest("[data-monetize-event]");
     if (link) {
       trackMonetizationEvent(link.dataset.monetizeEvent, link.dataset.monetizeTarget || "");
     }
   });
+
+  document.getElementById("btn-footer-advertise")?.addEventListener("click", () => openAdvertiseModal("footer"));
+  document.getElementById("footer-social")?.addEventListener("click", (e) => {
+    const link = e.target.closest("[data-social]");
+    if (link) trackMonetizationEvent("social_click", link.dataset.social);
+  });
+  document.getElementById("ads-packages")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ads-package]");
+    if (!btn) return;
+    state.adsPackageId = btn.dataset.adsPackage;
+    renderAdsPackages();
+    trackMonetizationEvent("ads_package", state.adsPackageId);
+  });
+  document.getElementById("form-advertise")?.addEventListener("submit", submitAdRequest);
+  document.getElementById("btn-ads-contact")?.addEventListener("click", () => trackMonetizationEvent("ads_contact", "zalo"));
+
+  document.getElementById("btn-tip-nudge-open")?.addEventListener("click", () => {
+    trackMonetizationEvent("tip_nudge_open", "settled");
+    openTipCoffeeModal();
+  });
+  document.getElementById("btn-tip-nudge-close")?.addEventListener("click", hideTipNudge);
 
   window.addEventListener("hashchange", checkAdminStatsHash);
 }
