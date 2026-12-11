@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.16" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.17" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -423,6 +423,7 @@
               <div class="group-title-row">
                 <strong id="group-bar-name" class="group-title">Nhóm của tôi</strong>
                 <span id="group-bar-role" class="badge group-role-badge">Chủ nhóm</span>
+                <span id="group-bar-pro" class="badge group-pro-badge hidden" title="Nhóm đang dùng gói PRO">⭐ PRO</span>
               </div>
               <p class="group-sub-text">Mã mời thành viên, phân quyền thiết bị &amp; sao lưu</p>
             </div>
@@ -489,6 +490,9 @@
             </button>
           </div>
         </div>
+
+        <!-- 4. Gói PRO của nhóm (chỉ chủ nhóm; nội dung do app.js vẽ) -->
+        <div id="group-pro-card" class="group-pro-card owner-only hidden" aria-live="polite"></div>
       </div>
     </section>
 
@@ -533,6 +537,7 @@
             <div class="sb-win-actions">
               <button type="button" class="btn btn-primary btn-gradient" id="btn-sb-set-swap">🏸 Ván mới & Đổi sân</button>
               <button type="button" class="btn btn-secondary" id="btn-sb-set-stay">Tiếp tục (Không đổi sân)</button>
+              <button type="button" class="btn btn-secondary sb-save-match-btn hidden" id="btn-sb-set-save" title="Kết thúc trận ở đây và lưu kết quả vào Xếp hạng nhóm">💾 Dừng trận &amp; lưu kết quả</button>
             </div>
           </div>
         </div>
@@ -543,7 +548,10 @@
             <p class="sb-win-kicker">Chiến thắng chung cuộc</p>
             <h3 id="sb-win-title">🏆 Vô địch</h3>
             <p id="sb-win-detail"></p>
-            <button type="button" class="btn btn-primary btn-gradient" id="btn-sb-win-reset">Làm mới trận đấu</button>
+            <div class="sb-win-actions">
+              <button type="button" class="btn btn-primary btn-gradient sb-save-match-btn hidden" id="btn-sb-win-save">💾 Lưu kết quả cho nhóm</button>
+              <button type="button" class="btn btn-secondary" id="btn-sb-win-reset">Làm mới trận đấu</button>
+            </div>
           </div>
         </div>
 
@@ -629,6 +637,18 @@
             <span>Trận mới</span>
           </button>
         </div>
+      </div>
+
+      <!-- Xếp hạng Elo của nhóm, dựng từ các trận đã lưu (nội dung do app.js vẽ) -->
+      <div class="card ranking-card" id="ranking-card">
+        <div class="section-head ranking-head">
+          <div>
+            <h2>🏆 Xếp hạng nhóm</h2>
+            <p class="muted small">Kết thúc trận trên Bảng điểm rồi bấm <strong>💾 Lưu kết quả cho nhóm</strong> — điểm Elo của mọi người tự cập nhật.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-ranking-refresh" title="Tải lại xếp hạng">↻ Tải lại</button>
+        </div>
+        <div id="ranking-body" aria-live="polite"></div>
       </div>
 
       <!-- Hướng dẫn dùng Micro nằm bên ngoài thẻ bảng điểm thi đấu -->
@@ -1078,6 +1098,44 @@
     </div>
   </div>
 
+  <!-- MODAL: UPGRADE THE GROUP TO PRO (owner only) -->
+  <div id="modal-pro" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Nâng cấp nhóm lên PRO">
+    <div class="modal-card modal-qr-card">
+      <div class="modal-head">
+        <h3 id="pro-modal-title">⭐ SmashPay PRO cho nhóm</h3>
+        <button class="icon-close" data-close-modal="modal-pro" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="pro-modal-desc" class="qr-subtitle"></p>
+        <ul id="pro-modal-perks" class="pro-perks">
+          <li>🚫 Ẩn khu vực gợi ý mua sắm &amp; quảng cáo trên máy của mọi người trong nhóm</li>
+          <li>📊 Xuất báo cáo từng tháng (file CSV mở bằng Excel / Google Sheets): buổi chơi, khoản chi, chuyển khoản, tổng kết từng người</li>
+          <li>☕ Góp phần duy trì máy chủ để SmashPay tiếp tục miễn phí cho cộng đồng</li>
+        </ul>
+        <div id="pro-plans" class="ads-packages" role="radiogroup" aria-label="Chọn gói PRO"></div>
+        <form id="form-pro" class="ads-form" novalidate>
+          <div class="form-group">
+            <label for="input-pro-contact">SĐT / Zalo (tùy chọn, để báo khi đã kích hoạt)</label>
+            <input type="text" id="input-pro-contact" maxlength="80" inputmode="tel" autocomplete="tel" placeholder="VD: 0909 123 456" />
+          </div>
+          <p class="muted small" style="margin:0 0 10px;">Bấm nút dưới để lấy mã VietQR. PRO được bật cho cả nhóm sau khi chủ web nhận được chuyển khoản (thường trong ngày).</p>
+          <div class="qr-actions">
+            <button type="submit" id="btn-pro-submit" class="btn btn-primary btn-sm">Lấy mã thanh toán</button>
+          </div>
+        </form>
+        <div id="pro-done" class="ads-done hidden">
+          <p class="ads-done-title">✅ Đã ghi nhận yêu cầu <strong id="pro-done-id"></strong></p>
+          <p class="muted small" id="pro-done-hint"></p>
+          <div id="pro-qr-image-wrap" class="qr-image-wrap"></div>
+          <div id="pro-qr-details" class="qr-details"></div>
+          <div class="qr-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-close-modal="modal-pro">Xong</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: ADMIN USAGE & MONETIZATION STATS (#admin-stats) -->
   <div id="modal-admin-stats" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Thống kê hệ thống SmashPay">
     <div class="modal-card modal-lg">
@@ -1095,6 +1153,7 @@
           <button type="button" class="admin-tab active" role="tab" data-admin-tab="stats" aria-selected="true">📊 Thống kê</button>
           <button type="button" class="admin-tab" role="tab" data-admin-tab="config" aria-selected="false">⚙️ Cấu hình kiếm tiền</button>
           <button type="button" class="admin-tab" role="tab" data-admin-tab="ads" aria-selected="false">📣 Khách đặt QC <span id="admin-ads-badge" class="admin-tab-badge hidden"></span></button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="pro" aria-selected="false">⭐ Nhóm PRO <span id="admin-pro-badge" class="admin-tab-badge hidden"></span></button>
         </div>
         <p id="admin-stats-error" class="warning-banner hidden"></p>
         <div id="admin-stats-content" class="hidden"></div>
@@ -1110,6 +1169,7 @@
           </form>
         </div>
         <div id="admin-ads-panel" class="hidden"></div>
+        <div id="admin-pro-panel" class="hidden"></div>
       </div>
     </div>
   </div>
@@ -1251,6 +1311,39 @@
     </div>
   </div>
 
+  <!-- MODAL: SAVE A FINISHED MATCH TO THE GROUP RANKING -->
+  <div id="modal-save-match" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Lưu kết quả trận cho nhóm">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>💾 Lưu kết quả cho nhóm</h3>
+        <button class="icon-close" data-close-modal="modal-save-match" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-save-match" class="modal-body" novalidate>
+        <div id="save-match-summary" class="save-match-summary"></div>
+        <div class="form-group">
+          <label>Kiểu trận</label>
+          <div class="sb-radio-group" role="radiogroup" aria-label="Đánh đơn hay đánh đôi">
+            <label class="sb-radio-pill" id="label-match-mode-1">
+              <input type="radio" name="match_mode" value="1" />
+              <span>👤 Đánh đơn (1–1)</span>
+            </label>
+            <label class="sb-radio-pill active" id="label-match-mode-2">
+              <input type="radio" name="match_mode" value="2" checked />
+              <span>👥 Đánh đôi (2–2)</span>
+            </label>
+          </div>
+        </div>
+        <div id="save-match-sides" class="save-match-sides"></div>
+        <div id="save-match-error" class="warning-banner hidden"></div>
+        <p class="muted small save-match-note">Ai cũng bắt đầu 1000 điểm. Thắng đội mạnh hơn được cộng nhiều hơn. Chủ nhóm có thể xóa trận lưu nhầm.</p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-save-match">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-match-submit">Lưu kết quả</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Mobile Bottom Navigation Bar (Direct child of body, 100% fixed bottom viewport) -->
   <nav class="nav-tabs nav-tabs-mobile" role="tablist" aria-label="Thanh điều hướng di động">
     <button class="nav-tab active" data-tab="session" role="tab" aria-label="Buổi chơi">
@@ -1354,6 +1447,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=5.16"></script>
+  <script src="/static/app.js?v=5.17"></script>
 </body>
 </html>

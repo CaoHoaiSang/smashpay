@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from fastapi import Depends, Header, HTTPException, Request
 
 from database import db_cursor
-from monetization import get_admin_key
+from monetization import get_admin_key, pro_is_active
 from rate_limit import SlidingWindowLimiter
 
 # One process serves every group, so throttle the anonymous endpoints per client IP.
@@ -16,6 +16,7 @@ _group_create_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 _join_request_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 _code_failures = SlidingWindowLimiter(limit=30, window_seconds=600)
 _ad_request_limiter = SlidingWindowLimiter(limit=5, window_seconds=3600)
+_pro_request_limiter = SlidingWindowLimiter(limit=10, window_seconds=3600)
 MIN_ADMIN_KEY_LEN_FOR_WRITE = 12
 
 
@@ -28,6 +29,7 @@ def reset_limiters() -> None:
         _join_request_limiter,
         _code_failures,
         _ad_request_limiter,
+        _pro_request_limiter,
     ):
         limiter.clear()
 
@@ -40,7 +42,7 @@ def require_access(authorization: Optional[str] = Header(default=None)) -> Dict[
         cur.execute(
             """
             SELECT t.token, t.role, t.group_id, t.label, t.device_key, t.status,
-                   g.name, g.invite_code, g.owner_code
+                   g.name, g.invite_code, g.owner_code, g.plan, g.pro_until
             FROM access_tokens t
             JOIN groups g ON g.id = t.group_id
             WHERE t.token = ? AND t.status = 'active'
@@ -71,6 +73,16 @@ def _optional_group_id(authorization: Optional[str]) -> Optional[int]:
 def require_owner(access: Dict[str, Any] = Depends(require_access)) -> Dict[str, Any]:
     if access["role"] != "owner":
         raise HTTPException(status_code=403, detail="Chỉ chủ nhóm làm được việc này.")
+    return access
+
+
+def require_pro_owner(access: Dict[str, Any] = Depends(require_owner)) -> Dict[str, Any]:
+    """Owner of a group whose PRO plan is running (402 for free / expired groups)."""
+    if not pro_is_active(access.get("plan"), access.get("pro_until")):
+        raise HTTPException(
+            status_code=402,
+            detail="Tính năng này dành cho nhóm PRO. Nâng cấp ở thẻ ⭐ PRO trong tab Thành viên.",
+        )
     return access
 
 

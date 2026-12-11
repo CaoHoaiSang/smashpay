@@ -183,7 +183,9 @@ def init_db() -> None:
         except sqlite3.OperationalError:
             pass
         _ensure_access_extras(cur)
+        _ensure_group_plan_columns(cur)
         _ensure_monetization_tables(cur)
+        _ensure_match_tables(cur)
         _ensure_scale_indexes(cur)
         _ensure_referrals(cur)
         _attach_legacy_rows(cur)
@@ -240,8 +242,72 @@ def _ensure_monetization_tables(cur) -> None:
             updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
         );
         CREATE INDEX IF NOT EXISTS idx_ad_requests_status ON ad_requests(status, created_at);
+
+        -- Group owners asking to upgrade their group to PRO. The admin matches the bank
+        -- transfer by transfer_note (snapshotted, since invite codes can be rotated).
+        CREATE TABLE IF NOT EXISTS pro_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            group_name TEXT NOT NULL DEFAULT '',
+            plan_id TEXT NOT NULL DEFAULT '',
+            plan_label TEXT NOT NULL DEFAULT '',
+            price INTEGER NOT NULL DEFAULT 0,
+            days INTEGER NOT NULL DEFAULT 0,
+            contact TEXT NOT NULL DEFAULT '',
+            transfer_note TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'new',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_pro_requests_status ON pro_requests(status, created_at);
+        CREATE INDEX IF NOT EXISTS idx_pro_requests_group ON pro_requests(group_id, status);
         """
     )
+
+
+def _ensure_match_tables(cur) -> None:
+    """Match results saved from the scoreboard; player ratings (Elo) are rebuilt from
+    these rows on every read, so deleting a match re-rates everyone automatically.
+    played_at is Vietnam local time 'YYYY-MM-DD HH:MM:SS'. a2/b2 are NULL in singles."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS matches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            played_at TEXT NOT NULL,
+            a1_id INTEGER NOT NULL,
+            a2_id INTEGER DEFAULT NULL,
+            b1_id INTEGER NOT NULL,
+            b2_id INTEGER DEFAULT NULL,
+            sets_a INTEGER NOT NULL DEFAULT 0,
+            sets_b INTEGER NOT NULL DEFAULT 0,
+            set_scores TEXT NOT NULL DEFAULT '[]',
+            winner TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (a1_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (a2_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (b1_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (b2_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_matches_group ON matches(group_id, played_at, id);
+        """
+    )
+
+
+def _ensure_group_plan_columns(cur) -> None:
+    """PRO plan per group: plan is 'free' or 'pro'; pro_until is the last paid day
+    (YYYY-MM-DD, inclusive, Vietnam time). Safe to run on every startup."""
+    for stmt in (
+        "ALTER TABLE groups ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'",
+        "ALTER TABLE groups ADD COLUMN pro_until TEXT DEFAULT NULL",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_groups_plan ON groups(plan, pro_until)")
 
 
 def _ensure_scale_indexes(cur) -> None:

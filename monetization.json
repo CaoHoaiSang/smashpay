@@ -69,6 +69,14 @@
     "facebook_url": "",
     "youtube_url": ""
   },
+  "pro": {
+    "enabled": true,
+    "title": "SmashPay PRO cho nhóm",
+    "description": "Dành cho trưởng nhóm / CLB: cả nhóm dùng SmashPay không còn khu vực quảng cáo, và bạn xuất được báo cáo chi tiêu từng tháng để gửi nhóm.",
+    "price_month": 29000,
+    "price_year": 249000,
+    "note_prefix": "PRO"
+  },
   "affiliates": [
     {
       "id": "shuttle",

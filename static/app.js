@@ -270,6 +270,9 @@ const state = {
   monetization: null,
   tipAmount: 30000,
   adsPackageId: "",
+  pro: null, // owner's PRO card data: { is_pro, pro_until, today, pending }
+  proPlanId: "",
+  proMonth: "",
   expenseDraft: {
     equalIds: new Set(),
     parkingIds: new Set(),
@@ -450,6 +453,8 @@ function renderGroupBar() {
   if (!group) {
     bar.classList.add("hidden");
     document.body.classList.remove("is-owner");
+    state.pro = null;
+    applyProGroupUi();
     return;
   }
   bar.classList.remove("hidden");
@@ -460,7 +465,12 @@ function renderGroupBar() {
   if (inviteCode) inviteCode.textContent = group.invite_code || "";
   const ownerCode = document.getElementById("group-owner-code");
   if (ownerCode) ownerCode.textContent = group.role === "owner" ? (group.owner_code || "") : "";
-  if (group.role === "owner") refreshOwnerQueue();
+  if (state.pro && state.pro.groupId !== group.id) state.pro = null;
+  applyProGroupUi();
+  if (group.role === "owner") {
+    refreshOwnerQueue();
+    refreshProCard();
+  }
 }
 
 function renderTabPlaceholders() {
@@ -554,6 +564,7 @@ function dropGroupAccess() {
   renderGroupBar();
   renderGroupSwitcherBadge();
   renderTabPlaceholders();
+  onRankingGroupChange();
   const url = new URL(window.location.href);
   if (url.searchParams.has("session")) {
     url.searchParams.delete("session");
@@ -573,6 +584,7 @@ async function enterGroup() {
   renderTabPlaceholders();
   closeGroupGate();
   showGroupError("");
+  onRankingGroupChange();
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
     ? openSession(requestedId).catch(() => null)
@@ -1325,6 +1337,7 @@ function switchTab(tabName) {
 
   // Scoreboard, History, and Members have dedicated tabs/views even without a group
   document.body.classList.toggle("on-scoreboard", tabName === "scoreboard");
+  if (tabName === "scoreboard" && state.group) loadRanking();
   if (!state.group) {
     if (tabName === "scoreboard" || tabName === "history" || tabName === "members") {
       closeGroupGate();
@@ -1442,6 +1455,7 @@ async function loadMembers() {
   state.members = all.filter((m) => Number(m.is_active) === 1);
   state.hiddenMembers = all.filter((m) => Number(m.is_active) !== 1);
   renderMembers();
+  if (rankingState.data) renderRanking();
 }
 
 async function loadSessions() {
@@ -3162,7 +3176,21 @@ const scoreState = {
   isSwapped: false,
   isFullscreen: false,
   isMatchOver: false,
+  setScores: [], // finished games of this match: [[scoreA, scoreB], ...] (saved to the group ranking)
+  savedSignature: "", // setScores JSON last saved to the group, so one result is not saved twice
 };
+
+function scoreSnapshot() {
+  return {
+    teamA: { ...scoreState.teamA },
+    teamB: { ...scoreState.teamB },
+    currentSet: scoreState.currentSet,
+    serving: scoreState.serving,
+    isSwapped: scoreState.isSwapped,
+    isMatchOver: scoreState.isMatchOver,
+    setScores: scoreState.setScores.map((pair) => pair.slice()),
+  };
+}
 
 function syncBoardOrder() {
   const sideA = document.getElementById("sb-side-a");
@@ -3263,6 +3291,7 @@ function initScoreboard() {
 
   syncBoardOrder();
   renderScoreboard();
+  bindRankingEvents();
 }
 
 function renderScoreboard() {
@@ -3367,14 +3396,7 @@ function addScore(side) {
   }
 
   // Push state to history for undo
-  scoreState.history.push({
-    teamA: { ...scoreState.teamA },
-    teamB: { ...scoreState.teamB },
-    currentSet: scoreState.currentSet,
-    serving: scoreState.serving,
-    isSwapped: scoreState.isSwapped,
-    isMatchOver: scoreState.isMatchOver,
-  });
+  scoreState.history.push(scoreSnapshot());
 
   if (side === "A") {
     scoreState.teamA.score++;
@@ -3412,6 +3434,7 @@ function checkSetWinner() {
   if (winner) {
     const winningName = winner === "A" ? scoreState.teamA.name : scoreState.teamB.name;
     const finalScore = `${sA} - ${sB}`;
+    scoreState.setScores.push([sA, sB]);
     if (winner === "A") scoreState.teamA.sets++;
     else scoreState.teamB.sets++;
 
@@ -3447,6 +3470,7 @@ function undoScore() {
   scoreState.serving = prev.serving;
   if (prev.isSwapped !== undefined) scoreState.isSwapped = prev.isSwapped;
   scoreState.isMatchOver = prev.isMatchOver || false;
+  scoreState.setScores = Array.isArray(prev.setScores) ? prev.setScores : [];
   syncBoardOrder();
   renderScoreboard();
   showToast("Đã hoàn tác 1 điểm.");
@@ -3463,14 +3487,7 @@ function resetSet() {
     resetMatch();
     return;
   }
-  scoreState.history.push({
-    teamA: { ...scoreState.teamA },
-    teamB: { ...scoreState.teamB },
-    currentSet: scoreState.currentSet,
-    serving: scoreState.serving,
-    isSwapped: scoreState.isSwapped,
-    isMatchOver: scoreState.isMatchOver,
-  });
+  scoreState.history.push(scoreSnapshot());
   scoreState.teamA.score = 0;
   scoreState.teamB.score = 0;
   renderScoreboard();
@@ -3488,6 +3505,8 @@ function resetMatch() {
   scoreState.isSwapped = false;
   scoreState.isMatchOver = false;
   scoreState.trackedStart = false;
+  scoreState.setScores = [];
+  scoreState.savedSignature = "";
   syncBoardOrder();
   renderScoreboard();
   hideMatchWin();
@@ -3963,6 +3982,7 @@ function showSetWin(winningName, setNum, finalScore, winnerSide) {
   if (title) title.textContent = `🎉 Chúc mừng ${winningName}!`;
   if (detail) detail.textContent = `${winningName} thắng Ván ${setNum} với tỷ số ${finalScore}.`;
   if (overlay) overlay.classList.remove("hidden");
+  renderMatchSaveButtons();
 
   // Play celebration sound for set win!
   playWinSound(winningName, scoreState.teamA.sets, scoreState.teamB.sets, false);
@@ -3995,12 +4015,398 @@ function showMatchWin(winnerName, setsA, setsB) {
   if (title) title.textContent = `🏆 Chúc mừng ${winnerName}`;
   if (detail) detail.textContent = `${winnerName} thắng chung cuộc! Tỷ số ván ${setsA} - ${setsB}.`;
   if (overlay) overlay.classList.remove("hidden");
+  renderMatchSaveButtons();
   playMatchWinCelebration(winnerName, setsA, setsB);
 }
 
 function hideMatchWin() {
   document.getElementById("sb-win-overlay")?.classList.add("hidden");
   document.getElementById("sb-set-win-overlay")?.classList.add("hidden");
+}
+
+// =========================================
+// GROUP MATCH RESULTS & ELO RANKING (LƯU KẾT QUẢ & XẾP HẠNG NHÓM)
+// =========================================
+
+const MATCH_LINEUP_KEY = "smashpay.matchLineup"; // last saved line-up per group: { [groupId]: { mode, a, b } }
+const rankingState = {
+  data: null, // GET /api/matches payload for rankingState.groupId
+  groupId: null,
+  loading: false,
+  error: "",
+  limit: 30,
+  historyOpen: false,
+  saveContext: "match", // "match" (match-win overlay) or "set" (stop after a game)
+  mode: 2,
+};
+
+function currentMatchSummary() {
+  const pairs = scoreState.setScores;
+  const setsA = pairs.filter(([a, b]) => a > b).length;
+  const setsB = pairs.length - setsA;
+  return { pairs, setsA, setsB, winner: setsA > setsB ? "A" : setsB > setsA ? "B" : "" };
+}
+
+function currentMatchSaved() {
+  return scoreState.savedSignature !== "" && scoreState.savedSignature === JSON.stringify(scoreState.setScores);
+}
+
+function renderMatchSaveButtons() {
+  const hasGroup = Boolean(state.group);
+  const canSave = hasGroup && currentMatchSummary().winner !== "";
+  const saved = currentMatchSaved();
+  const winBtn = document.getElementById("btn-sb-win-save");
+  const setBtn = document.getElementById("btn-sb-set-save");
+  const resetBtn = document.getElementById("btn-sb-win-reset");
+  const showWinBtn = hasGroup && (canSave || saved);
+  if (winBtn) {
+    winBtn.classList.toggle("hidden", !showWinBtn);
+    winBtn.textContent = saved ? "🏆 Xem xếp hạng nhóm" : "💾 Lưu kết quả cho nhóm";
+    winBtn.classList.toggle("btn-primary", !saved);
+    winBtn.classList.toggle("btn-gradient", !saved);
+    winBtn.classList.toggle("btn-secondary", saved);
+  }
+  if (setBtn) setBtn.classList.toggle("hidden", !canSave || saved);
+  if (resetBtn) {
+    // The save step is the main action until it is done; otherwise "new match" is.
+    const resetIsMain = !showWinBtn || saved;
+    resetBtn.classList.toggle("btn-primary", resetIsMain);
+    resetBtn.classList.toggle("btn-gradient", resetIsMain);
+    resetBtn.classList.toggle("btn-secondary", !resetIsMain);
+  }
+}
+
+function readMatchLineup() {
+  if (!state.group) return null;
+  try {
+    const all = JSON.parse(localStorage.getItem(MATCH_LINEUP_KEY) || "{}");
+    return all && typeof all === "object" ? all[state.group.id] || null : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeMatchLineup(lineup) {
+  if (!state.group) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(MATCH_LINEUP_KEY) || "{}") || {};
+    all[state.group.id] = lineup;
+    localStorage.setItem(MATCH_LINEUP_KEY, JSON.stringify(all));
+  } catch (_) {}
+}
+
+function showSaveMatchError(message) {
+  const el = document.getElementById("save-match-error");
+  if (!el) return;
+  el.textContent = message || "";
+  el.classList.toggle("hidden", !message);
+}
+
+function saveMatchPicks() {
+  const pick = (id) => Number(document.getElementById(id)?.value) || 0;
+  return {
+    a: [pick("select-match-a1"), pick("select-match-a2")],
+    b: [pick("select-match-b1"), pick("select-match-b2")],
+  };
+}
+
+function renderSaveMatchSides(picks) {
+  const box = document.getElementById("save-match-sides");
+  if (!box) return;
+  const mode = rankingState.mode;
+  const members = state.members || [];
+  const summary = currentMatchSummary();
+  const options = (selectedId) =>
+    `<option value="">— Chọn người —</option>` +
+    members
+      .map((m) => `<option value="${m.id}"${Number(selectedId) === Number(m.id) ? " selected" : ""}>${escapeHtml(m.name)}</option>`)
+      .join("");
+  const side = (key, team, ids) => {
+    const won = summary.winner === key.toUpperCase();
+    const selects = [0, 1]
+      .slice(0, mode)
+      .map(
+        (i) =>
+          `<select id="select-match-${key}${i + 1}" aria-label="${escapeHtml(team.name)} – người ${i + 1}">${options(ids[i])}</select>`
+      )
+      .join("");
+    return `
+      <fieldset class="save-match-side save-match-side-${key}${won ? " is-winner" : ""}">
+        <legend>${won ? "🏆 " : ""}${escapeHtml(team.name)}${won ? " (thắng)" : ""}</legend>
+        ${selects}
+      </fieldset>`;
+  };
+  box.innerHTML = side("a", scoreState.teamA, picks.a) + side("b", scoreState.teamB, picks.b);
+  document.getElementById("label-match-mode-1")?.classList.toggle("active", mode === 1);
+  document.getElementById("label-match-mode-2")?.classList.toggle("active", mode === 2);
+  const radio = document.querySelector(`input[name="match_mode"][value="${mode}"]`);
+  if (radio) radio.checked = true;
+}
+
+function openSaveMatchModal(context = "match") {
+  if (!state.group) {
+    openGroupGate(true);
+    return;
+  }
+  const summary = currentMatchSummary();
+  if (!summary.winner) {
+    showToast("Trận chưa có đội thắng để lưu.");
+    return;
+  }
+  const members = state.members || [];
+  if (members.length < 2) {
+    showToast("Nhóm cần ít nhất 2 thành viên. Thêm người ở tab Thành viên trước.");
+    return;
+  }
+  rankingState.saveContext = context;
+  const lineup = readMatchLineup();
+  const known = new Set(members.map((m) => Number(m.id)));
+  const keep = (ids) => (Array.isArray(ids) ? ids : []).map((id) => (known.has(Number(id)) ? Number(id) : 0));
+  rankingState.mode = members.length >= 4 && (!lineup || Number(lineup.mode) !== 1) ? 2 : 1;
+  const teams = (pairs) => pairs.map(([a, b]) => `${a}–${b}`).join(" · ");
+  const summaryEl = document.getElementById("save-match-summary");
+  if (summaryEl) {
+    summaryEl.innerHTML = `
+      <div class="save-match-score">
+        <span class="${summary.winner === "A" ? "is-winner" : ""}">${escapeHtml(scoreState.teamA.name)}</span>
+        <strong>${summary.setsA} – ${summary.setsB}</strong>
+        <span class="${summary.winner === "B" ? "is-winner" : ""}">${escapeHtml(scoreState.teamB.name)}</span>
+      </div>
+      <div class="save-match-sets">Tỷ số từng ván: ${teams(summary.pairs)}</div>`;
+  }
+  showSaveMatchError("");
+  renderSaveMatchSides({ a: keep(lineup?.a), b: keep(lineup?.b) });
+  openModal("modal-save-match");
+}
+
+async function submitSaveMatch(e) {
+  e.preventDefault();
+  const mode = rankingState.mode;
+  const picks = saveMatchPicks();
+  const sideA = picks.a.slice(0, mode);
+  const sideB = picks.b.slice(0, mode);
+  const everyone = [...sideA, ...sideB];
+  if (everyone.some((id) => !id)) return showSaveMatchError("Hãy chọn đủ người cho cả hai đội.");
+  if (new Set(everyone).size !== everyone.length) return showSaveMatchError("Mỗi người chỉ được chọn một lần.");
+  const setScores = scoreState.setScores.map((pair) => pair.slice());
+  const btn = document.getElementById("btn-save-match-submit");
+  if (btn) btn.disabled = true;
+  showSaveMatchError("");
+  try {
+    const data = await api("/api/matches", {
+      method: "POST",
+      body: JSON.stringify({ side_a: sideA, side_b: sideB, set_scores: setScores }),
+    });
+    writeMatchLineup({ mode, a: sideA, b: sideB });
+    closeModal("modal-save-match");
+    if (rankingState.saveContext === "set") {
+      // Stopped after a game: clear the board for the next match.
+      document.getElementById("sb-set-win-overlay")?.classList.add("hidden");
+      resetMatch();
+    } else {
+      scoreState.savedSignature = JSON.stringify(setScores);
+    }
+    renderMatchSaveButtons();
+    const moves = (data.players || [])
+      .map((p) => `${p.name} ${p.points >= 0 ? "+" : "−"}${Math.abs(p.points)}`)
+      .join(" · ");
+    showToast(data.duplicate ? "Trận này đã được lưu rồi." : `✅ Đã lưu! ${moves}`);
+    loadRanking();
+  } catch (err) {
+    showSaveMatchError(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function goToRanking() {
+  if (scoreState.isFullscreen) toggleScoreboardFullscreen();
+  const card = document.getElementById("ranking-card");
+  if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function loadRanking() {
+  if (!state.group) {
+    rankingState.data = null;
+    rankingState.groupId = null;
+    renderRanking();
+    return;
+  }
+  const groupId = state.group.id;
+  if (rankingState.groupId !== groupId) {
+    rankingState.data = null;
+    rankingState.groupId = groupId;
+    rankingState.limit = 30;
+  }
+  rankingState.loading = true;
+  rankingState.error = "";
+  renderRanking();
+  try {
+    const data = await api(`/api/matches?limit=${rankingState.limit}`);
+    if (state.group && state.group.id === groupId) rankingState.data = data;
+  } catch (err) {
+    if (state.group && state.group.id === groupId) rankingState.error = err.message;
+  } finally {
+    rankingState.loading = false;
+    renderRanking();
+  }
+}
+
+function loadMoreMatches() {
+  rankingState.limit = Math.min(500, rankingState.limit * 2);
+  rankingState.historyOpen = true;
+  loadRanking();
+}
+
+async function deleteMatch(matchId) {
+  if (!confirm("Xóa trận này khỏi lịch sử? Điểm xếp hạng của cả nhóm sẽ được tính lại từ đầu.")) return;
+  try {
+    await api(`/api/matches/${matchId}`, { method: "DELETE" });
+    showToast("Đã xóa trận và tính lại xếp hạng.");
+    loadRanking();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function formatMatchTime(playedAt) {
+  const [day, time] = String(playedAt || "").split(" ");
+  const [y, m, d] = (day || "").split("-");
+  if (!y || !m || !d) return escapeHtml(playedAt || "");
+  const thisYear = String(new Date().getFullYear()) === y;
+  return `${(time || "").slice(0, 5)} · ${d}/${m}${thisYear ? "" : `/${y}`}`;
+}
+
+function rankingPointsHtml(points) {
+  const n = Number(points) || 0;
+  const cls = n > 0 ? "pts-up" : n < 0 ? "pts-down" : "pts-even";
+  const sign = n > 0 ? "+" : n < 0 ? "−" : "±";
+  return `<b class="match-pts ${cls}">${sign}${Math.abs(n)}</b>`;
+}
+
+function renderRanking() {
+  const body = document.getElementById("ranking-body");
+  const refreshBtn = document.getElementById("btn-ranking-refresh");
+  if (!body) return;
+  if (refreshBtn) refreshBtn.classList.toggle("hidden", !state.group);
+  if (!state.group) {
+    body.innerHTML = `
+      <div class="ranking-empty">
+        <p>Vào nhóm để lưu kết quả các trận và xem bảng xếp hạng Elo của cả nhóm: ai đang lên phong độ, ai thắng nhiều nhất.</p>
+        <button type="button" class="btn btn-primary btn-sm btn-gradient" onclick="openGroupGate(true)">🔑 Vào hoặc tạo nhóm</button>
+      </div>`;
+    return;
+  }
+  const data = rankingState.groupId === state.group.id ? rankingState.data : null;
+  if (!data) {
+    body.innerHTML = rankingState.error
+      ? `<div class="ranking-empty"><p>${escapeHtml(rankingState.error)}</p><button type="button" class="btn btn-secondary btn-sm" onclick="loadRanking()">Thử lại</button></div>`
+      : `<p class="muted small">Đang tải xếp hạng…</p>`;
+    return;
+  }
+  if (!data.total_matches) {
+    body.innerHTML = `
+      <div class="ranking-empty">
+        <div class="ranking-empty-icon">🏸</div>
+        <p><strong>Chưa có trận nào được lưu.</strong></p>
+        <p class="muted small">Đánh xong một trận trên Bảng điểm ở trên → bấm <strong>💾 Lưu kết quả cho nhóm</strong> → chọn ai đánh cho mỗi đội. Mọi người bắt đầu từ ${data.base_rating} điểm.</p>
+      </div>`;
+    return;
+  }
+  const medals = ["🥇", "🥈", "🥉"];
+  const rows = (data.ratings || [])
+    .map((r) => {
+      const form = (r.form || [])
+        .map((f) => `<i class="form-dot ${f === "W" ? "form-win" : "form-loss"}" title="${f === "W" ? "Thắng" : "Thua"}"></i>`)
+        .join("");
+      return `
+        <li class="rank-row${r.rank <= 3 ? ` rank-top rank-top-${r.rank}` : ""}">
+          <span class="rank-pos">${r.rank <= 3 ? medals[r.rank - 1] : `#${r.rank}`}</span>
+          <span class="avatar-circle rank-avatar" style="${getAvatarStyle(r.name, r.member_id)}">${escapeHtml(getInitials(r.name))}</span>
+          <span class="rank-main">
+            <span class="rank-name">${escapeHtml(r.name)}${
+              r.provisional ? ` <span class="badge badge-neutral rank-new" title="Chưa đủ ${data.provisional_matches} trận, điểm còn dao động">Mới</span>` : ""
+            }</span>
+            <span class="rank-meta">${r.matches} trận · ${r.win_rate}% thắng <span class="rank-form" title="Phong độ ${(r.form || []).length} trận gần nhất (mới nhất bên phải)">${form}</span></span>
+          </span>
+          <strong class="rank-rating" title="Điểm cao nhất: ${r.peak}">${r.rating}</strong>
+        </li>`;
+    })
+    .join("");
+  const names = (side) => side.map((p) => escapeHtml(p.name)).join(" & ");
+  const matchRows = (data.matches || [])
+    .map(
+      (m) => `
+        <li class="match-row">
+          <div class="match-line">
+            <span class="match-side${m.winner === "A" ? " is-winner" : ""}">${m.winner === "A" ? "🏆 " : ""}${names(m.side_a)} ${rankingPointsHtml(m.points_a)}</span>
+            <span class="match-score">${m.sets_a}–${m.sets_b}</span>
+            <span class="match-side match-side-b${m.winner === "B" ? " is-winner" : ""}">${rankingPointsHtml(m.points_b)} ${names(m.side_b)}${m.winner === "B" ? " 🏆" : ""}</span>
+          </div>
+          <div class="match-sub">
+            <span>${formatMatchTime(m.played_at)} · ${(m.set_scores || []).map(([a, b]) => `${a}–${b}`).join(", ")}</span>
+            <button type="button" class="btn btn-ghost-danger btn-xs owner-only" onclick="deleteMatch(${Number(m.id)})">Xóa</button>
+          </div>
+        </li>`
+    )
+    .join("");
+  const more =
+    data.visible_matches > (data.matches || []).length
+      ? `<button type="button" class="btn btn-secondary btn-xs ranking-more" onclick="loadMoreMatches()">Xem thêm trận cũ</button>`
+      : "";
+  const isOwner = state.group.role === "owner";
+  const locked = data.older_hidden
+    ? `<div class="ranking-locked">🔒 ${data.older_hidden} trận cũ hơn ${data.history_days} ngày chỉ hiện với nhóm PRO. Điểm xếp hạng vẫn tính đủ mọi trận.${
+        isOwner && typeof openProModal === "function"
+          ? ` <button type="button" class="btn btn-secondary btn-xs" onclick="openProModal('ranking')">⭐ Xem gói PRO</button>`
+          : ""
+      }</div>`
+    : "";
+  const unranked = (state.members || []).length - (data.ratings || []).length;
+  body.innerHTML = `
+    <ol class="rank-list">${rows}</ol>
+    ${unranked > 0 ? `<p class="muted small ranking-unranked">${unranked} thành viên chưa có trận nào được lưu.</p>` : ""}
+    <details class="ranking-history"${rankingState.historyOpen ? " open" : ""} ontoggle="rankingState.historyOpen = this.open">
+      <summary>📜 Lịch sử trận (${data.visible_matches})</summary>
+      <ol class="match-list">${matchRows}</ol>
+      ${more}
+      ${locked}
+    </details>
+    <details class="ranking-help">
+      <summary>ⓘ Điểm Elo tính thế nào?</summary>
+      <p>Ai cũng bắt đầu ${data.base_rating} điểm. Sau mỗi trận, đội thắng được cộng và đội thua bị trừ cùng số điểm (tối đa ${data.k_factor}). Thắng đội mạnh hơn mình được cộng nhiều, thắng đội yếu hơn chỉ được ít. Đánh đôi tính theo điểm trung bình của cặp, hai người cùng lên/xuống như nhau. “Mới” = chưa đủ ${data.provisional_matches} trận nên điểm còn dao động. Xóa một trận thì cả bảng được tính lại từ đầu.</p>
+    </details>`;
+}
+
+function bindRankingEvents() {
+  document.getElementById("btn-sb-win-save")?.addEventListener("click", () => {
+    if (currentMatchSaved()) goToRanking();
+    else openSaveMatchModal("match");
+  });
+  document.getElementById("btn-sb-set-save")?.addEventListener("click", () => openSaveMatchModal("set"));
+  document.getElementById("form-save-match")?.addEventListener("submit", submitSaveMatch);
+  document.getElementById("btn-ranking-refresh")?.addEventListener("click", () => loadRanking());
+  document.querySelectorAll('input[name="match_mode"]').forEach((radio) => {
+    radio.addEventListener("change", (e) => {
+      const picks = saveMatchPicks();
+      rankingState.mode = Number(e.target.value) === 1 ? 1 : 2;
+      renderSaveMatchSides(picks);
+    });
+  });
+  renderMatchSaveButtons();
+  renderRanking();
+}
+
+// Group entered, switched or left: drop the other group's table and refresh what is on screen.
+function onRankingGroupChange() {
+  rankingState.historyOpen = false;
+  renderMatchSaveButtons();
+  if (state.group && currentActiveTab === "scoreboard") loadRanking();
+  else {
+    rankingState.data = null;
+    rankingState.groupId = null;
+    renderRanking();
+  }
 }
 
 function foldVi(str) {
@@ -4288,14 +4694,7 @@ function handleVoiceTranscript(rawText) {
 
   if (parsed.action === "set_score") {
     // Push state to history for undo
-    scoreState.history.push({
-      teamA: { ...scoreState.teamA },
-      teamB: { ...scoreState.teamB },
-      currentSet: scoreState.currentSet,
-      serving: scoreState.serving,
-      isSwapped: scoreState.isSwapped,
-      isMatchOver: scoreState.isMatchOver,
-    });
+    scoreState.history.push(scoreSnapshot());
 
     scoreState.teamA.score = parsed.scoreA;
     scoreState.teamB.score = parsed.scoreB;
@@ -4667,10 +5066,17 @@ function renderMonetizationUi() {
   if (tipBtn) tipBtn.classList.toggle("hidden", !hasTip);
   renderSupportFooter(cfg, hasTip);
 
+  renderProCard();
+
   const shelf = document.getElementById("monetization-shelf");
   const sponsorWrap = document.getElementById("monetization-sponsor-wrap");
   const affGrid = document.getElementById("monetization-affiliates-grid");
   if (!shelf || !sponsorWrap || !affGrid) return;
+  if (groupIsPro()) {
+    // PRO perk: no shopping/sponsor shelf for anyone in the group.
+    shelf.classList.add("hidden");
+    return;
+  }
 
   const hasSponsor = Boolean(cfg.sponsor && cfg.sponsor.url && cfg.sponsor.title);
   const hasAds = hasAdvertiseSlot(cfg);
@@ -5045,6 +5451,298 @@ function renderAdRequestDone(data) {
   `;
 }
 
+// ---------- PRO plan per group: owner card, VietQR payment, monthly CSV report ----------
+
+function groupIsPro() {
+  return Boolean(state.group && state.group.is_pro);
+}
+
+function applyProGroupUi() {
+  const isPro = groupIsPro();
+  document.body.classList.toggle("is-pro-group", isPro);
+  document.getElementById("group-bar-pro")?.classList.toggle("hidden", !isPro);
+  renderMonetizationUi();
+}
+
+function formatDateVi(iso) {
+  const [y, m, d] = String(iso || "").split("-");
+  return y && m && d ? `${d}/${m}/${y}` : String(iso || "");
+}
+
+function daysFromTo(fromIso, toIso) {
+  const a = Date.parse(`${fromIso}T00:00:00Z`);
+  const b = Date.parse(`${toIso}T00:00:00Z`);
+  return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86400000) : 0;
+}
+
+function proMonthOptions(count = 12) {
+  // Calendar months in Vietnam time (UTC+7), newest first.
+  const now = new Date(Date.now() + 7 * 3600 * 1000);
+  let y = now.getUTCFullYear();
+  let m = now.getUTCMonth() + 1;
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push({ value: `${y}-${String(m).padStart(2, "0")}`, label: `Tháng ${m}/${y}` });
+    m -= 1;
+    if (m === 0) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  return out;
+}
+
+async function refreshProCard() {
+  const group = state.group;
+  if (!group || group.role !== "owner") {
+    state.pro = null;
+    renderProCard();
+    return;
+  }
+  try {
+    const data = await api("/api/group/pro");
+    if (!state.group || state.group.id !== group.id) return; // switched group meanwhile
+    state.pro = { ...data, groupId: group.id };
+    if (Boolean(data.is_pro) !== groupIsPro() || (data.pro_until || "") !== (state.group.pro_until || "")) {
+      state.group.is_pro = Boolean(data.is_pro);
+      state.group.pro_until = data.pro_until || "";
+      applyProGroupUi();
+      return; // applyProGroupUi → renderMonetizationUi → renderProCard
+    }
+  } catch (_) {
+    if (!state.group || state.group.id !== group.id) return;
+  }
+  renderProCard();
+}
+
+function renderProCard() {
+  const card = document.getElementById("group-pro-card");
+  if (!card) return;
+  const owner = Boolean(state.group && state.group.role === "owner");
+  const cfgPro = state.monetization?.pro || null;
+  const isPro = groupIsPro();
+  if (!owner || (!isPro && !cfgPro)) {
+    card.classList.add("hidden");
+    card.innerHTML = "";
+    return;
+  }
+  const plans = Array.isArray(cfgPro?.plans) ? cfgPro.plans : [];
+  const entry = plans.find((p) => p.id === "month") || plans[0] || null;
+  const pending = state.pro?.pending || null;
+  const months = proMonthOptions();
+  if (!months.some((mo) => mo.value === state.proMonth)) state.proMonth = months[0].value;
+
+  let statusHtml;
+  if (isPro) {
+    const until = state.group.pro_until || "";
+    const left = state.pro?.today && until ? daysFromTo(state.pro.today, until) + 1 : null;
+    const soon = left !== null && left <= 7;
+    statusHtml = `<p class="group-pro-status ${soon ? "is-warn" : "is-on"}">${
+      soon ? "⏳" : "✅"
+    } Nhóm đang dùng PRO tới hết <strong>${escapeHtml(formatDateVi(until))}</strong>${
+      left !== null ? ` (còn ${left} ngày)` : ""
+    }.${soon && cfgPro ? " Gia hạn để không bị gián đoạn." : ""}</p>`;
+  } else {
+    statusHtml = `<p class="group-pro-status">${escapeHtml(cfgPro.description || "")}</p>`;
+  }
+  const actionBtn = cfgPro && entry
+    ? `<button type="button" class="btn ${isPro ? "btn-secondary" : "btn-primary btn-gradient"} btn-sm" data-open-pro="card">${
+        isPro ? "Gia hạn" : `Nâng cấp · ${vnd(entry.price)}/${entry.id === "year" ? "năm" : "tháng"}`
+      }</button>`
+    : "";
+  const pendingHtml = pending
+    ? `<p class="group-pro-pending">⏳ Đã gửi yêu cầu <strong>#${pending.id}</strong> (${escapeHtml(pending.plan_label || "")} · ${vnd(
+        pending.price
+      )}). PRO bật sau khi chủ web nhận được chuyển khoản. <button type="button" class="btn-link-tip" data-pro-show-qr>Xem lại mã QR</button></p>`
+    : "";
+
+  card.innerHTML = `
+    <div class="group-pro-head">
+      <div class="group-action-info">
+        <span class="group-action-label">Gói của nhóm</span>
+        <strong class="group-pro-title">${isPro ? "⭐ Nhóm PRO" : "⭐ Nâng cấp PRO"}</strong>
+      </div>
+      ${actionBtn}
+    </div>
+    ${statusHtml}
+    ${
+      isPro
+        ? ""
+        : `<ul class="pro-perks pro-perks-compact">
+            <li>🚫 Ẩn khu vực gợi ý mua sắm &amp; quảng cáo cho cả nhóm</li>
+            <li>📊 Xuất báo cáo chi tiêu từng tháng (CSV / Excel)</li>
+          </ul>`
+    }
+    ${pendingHtml}
+    <div class="group-pro-export">
+      <label for="select-pro-month" class="group-action-label">📊 Báo cáo tháng (CSV)</label>
+      <div class="group-pro-export-row">
+        <select id="select-pro-month" aria-label="Chọn tháng báo cáo">${months
+          .map((mo) => `<option value="${mo.value}" ${mo.value === state.proMonth ? "selected" : ""}>${mo.label}</option>`)
+          .join("")}</select>
+        <button type="button" id="btn-pro-export" class="btn btn-secondary btn-sm">${isPro ? "⬇️ Tải báo cáo" : "🔒 Tải báo cáo"}</button>
+      </div>
+      ${isPro ? "" : `<p class="muted small group-pro-lock-hint">Mở khóa khi nhóm lên PRO.</p>`}
+    </div>`;
+  card.classList.remove("hidden");
+}
+
+function renderProPlans() {
+  const wrap = document.getElementById("pro-plans");
+  const plans = state.monetization?.pro?.plans || [];
+  if (!wrap) return;
+  const month = plans.find((p) => p.id === "month");
+  wrap.classList.toggle("hidden", plans.length === 0);
+  wrap.innerHTML = plans
+    .map((p) => {
+      const active = p.id === state.proPlanId;
+      const perMonth = p.id === "year" ? `~${vnd(Math.round(p.price / 12 / 1000) * 1000)}/tháng` : "Trả theo tháng";
+      const saving =
+        p.id === "year" && month && month.price * 12 > p.price
+          ? `Tiết kiệm ${Math.round((1 - p.price / (month.price * 12)) * 100)}%`
+          : "";
+      return `
+        <button type="button" class="ads-package ${active ? "active" : ""}" role="radio" aria-checked="${active}" data-pro-plan="${escapeHtml(p.id)}">
+          <span class="ads-package-name">${escapeHtml(p.name)}</span>
+          <strong class="ads-package-price">${vnd(p.price)}</strong>
+          <span class="ads-package-meta">${p.days} ngày · ${perMonth}</span>
+          ${saving ? `<span class="ads-package-desc">${saving}</span>` : ""}
+        </button>`;
+    })
+    .join("");
+}
+
+function openProModal(source = "") {
+  const pro = state.monetization?.pro;
+  if (!pro || !state.group || state.group.role !== "owner") return;
+  const plans = Array.isArray(pro.plans) ? pro.plans : [];
+  if (!plans.some((p) => p.id === state.proPlanId)) {
+    state.proPlanId = (plans.find((p) => p.id === "month") || plans[0] || {}).id || "";
+  }
+  document.getElementById("pro-modal-title").textContent = `⭐ ${pro.title || "SmashPay PRO cho nhóm"}`;
+  const desc = document.getElementById("pro-modal-desc");
+  desc.textContent = pro.description || "";
+  desc.classList.remove("hidden");
+  document.getElementById("pro-modal-perks")?.classList.remove("hidden");
+  document.getElementById("form-pro")?.classList.remove("hidden");
+  document.getElementById("pro-done")?.classList.add("hidden");
+  renderProPlans();
+  openModal("modal-pro");
+  trackMonetizationEvent("pro_open", source);
+}
+
+function showPendingProPayment() {
+  const pending = state.pro?.pending;
+  if (!pending) return;
+  document.getElementById("pro-modal-title").textContent = `⭐ ${state.monetization?.pro?.title || "SmashPay PRO cho nhóm"}`;
+  renderProPayment(pending, state.monetization?.pro?.payment || null);
+  openModal("modal-pro");
+}
+
+async function submitProRequest(e) {
+  e.preventDefault();
+  if (!state.monetization?.pro) return;
+  if (!state.proPlanId) return showToast("Chọn gói PRO trước.");
+  const btn = document.getElementById("btn-pro-submit");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/api/group/pro-requests", {
+      method: "POST",
+      body: JSON.stringify({
+        plan_id: state.proPlanId,
+        contact: document.getElementById("input-pro-contact")?.value.trim() || "",
+      }),
+    });
+    state.pro = { ...(state.pro || {}), groupId: state.group?.id, pending: data.request };
+    renderProPayment(data.request, data.payment);
+    renderProCard();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderProPayment(req, pay) {
+  // Keep the QR above the fold on phones: the pitch is no longer needed here.
+  document.getElementById("pro-modal-desc")?.classList.add("hidden");
+  document.getElementById("pro-modal-perks")?.classList.add("hidden");
+  document.getElementById("form-pro")?.classList.add("hidden");
+  document.getElementById("pro-plans")?.classList.add("hidden");
+  document.getElementById("pro-done")?.classList.remove("hidden");
+  document.getElementById("pro-done-id").textContent = req?.id ? `#${req.id}` : "";
+  const qrWrap = document.getElementById("pro-qr-image-wrap");
+  const details = document.getElementById("pro-qr-details");
+  const hint = document.getElementById("pro-done-hint");
+  const rows = `
+    <div><span>Gói:</span><strong>${escapeHtml(req.plan_label || "")}</strong></div>
+    ${pay ? `<div><span>Ngân hàng:</span><strong>${escapeHtml(pay.bank_id)}</strong></div>` : ""}
+    ${pay ? `<div><span>Số tài khoản:</span><strong>${escapeHtml(pay.account_no)}</strong></div>` : ""}
+    ${pay?.account_name ? `<div><span>Chủ tài khoản:</span><strong>${escapeHtml(pay.account_name)}</strong></div>` : ""}
+    <div><span>Số tiền:</span><strong style="color:var(--primary-dark);">${vnd(req.price)}</strong></div>
+    <div><span>Nội dung:</span><strong>${escapeHtml(req.transfer_note || "")}</strong></div>`;
+  details.innerHTML = rows;
+  if (!pay) {
+    hint.textContent = "Chủ web sẽ liên hệ bạn để hướng dẫn thanh toán và bật PRO cho nhóm.";
+    qrWrap.innerHTML = "";
+    return;
+  }
+  hint.textContent =
+    "Quét mã để chuyển khoản và giữ nguyên nội dung chuyển khoản. PRO bật cho cả nhóm khi chủ web nhận được tiền (thường trong ngày).";
+  const qrUrl = buildVietQrUrl({
+    bankId: pay.bank_id,
+    accountNo: pay.account_no,
+    accountName: pay.account_name || "",
+    amount: req.price,
+    addInfo: req.transfer_note || "",
+  });
+  qrWrap.innerHTML = `<img src="${qrUrl}" alt="Mã VietQR thanh toán gói PRO" />`;
+}
+
+async function downloadMonthReport() {
+  if (!groupIsPro()) {
+    if (state.monetization?.pro) openProModal("export");
+    else showToast("Báo cáo tháng dành cho nhóm PRO.");
+    return;
+  }
+  const month = document.getElementById("select-pro-month")?.value || state.proMonth || "";
+  const [y, m] = month.split("-");
+  const label = y && m ? `tháng ${Number(m)}/${y}` : "tháng này";
+  if (Array.isArray(state.sessions) && !state.sessions.some((s) => String(s.played_at || "").startsWith(month))) {
+    showToast(`Nhóm chưa có buổi chơi nào trong ${label}.`);
+    return;
+  }
+  const btn = document.getElementById("btn-pro-export");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`/api/group/report.csv?month=${encodeURIComponent(month)}`, { headers: authHeaders() });
+    if (res.status === 401) {
+      dropGroupAccess();
+      return;
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 402) refreshProCard();
+      showToast(errorDetail(data, "Không tải được báo cáo."));
+      return;
+    }
+    const blob = await res.blob();
+    const link = document.createElement("a");
+    const named = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+    link.href = URL.createObjectURL(blob);
+    link.download = named ? named[1] : `smashpay-${month}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+    showToast(`Đã tải báo cáo ${label}.`);
+  } catch (_) {
+    showToast("Không tải được báo cáo. Kiểm tra mạng rồi thử lại.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 // ---------- Coffee nudge right after a session is fully paid (moment of value) ----------
 
 const TIP_NUDGE_KEY = "smashpay.tipNudgeAt";
@@ -5064,7 +5762,7 @@ function hideTipNudge() {
 
 function maybeShowTipNudge() {
   try {
-    if (!state.monetization?.tip) return;
+    if (!state.monetization?.tip || groupIsPro()) return;
     if (msSinceStored(TIP_NUDGE_KEY) < TIP_NUDGE_EVERY_MS) return;
     if (msSinceStored(TIP_OPENED_KEY) < TIP_OPENED_QUIET_MS) return;
     const el = document.getElementById("tip-nudge");
@@ -5242,6 +5940,31 @@ function bindMonetizationEvents() {
     openTipCoffeeModal();
   });
   document.getElementById("btn-tip-nudge-close")?.addEventListener("click", hideTipNudge);
+
+  const proCard = document.getElementById("group-pro-card");
+  proCard?.addEventListener("click", (e) => {
+    const openBtn = e.target.closest("[data-open-pro]");
+    if (openBtn) {
+      openProModal(openBtn.dataset.openPro || "card");
+      return;
+    }
+    if (e.target.closest("[data-pro-show-qr]")) {
+      showPendingProPayment();
+      return;
+    }
+    if (e.target.closest("#btn-pro-export")) downloadMonthReport();
+  });
+  proCard?.addEventListener("change", (e) => {
+    if (e.target.id === "select-pro-month") state.proMonth = e.target.value;
+  });
+  document.getElementById("pro-plans")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-pro-plan]");
+    if (!btn) return;
+    state.proPlanId = btn.dataset.proPlan;
+    renderProPlans();
+    trackMonetizationEvent("pro_plan", state.proPlanId);
+  });
+  document.getElementById("form-pro")?.addEventListener("submit", submitProRequest);
 
   window.addEventListener("hashchange", checkAdminStatsHash);
   bindGrowthEvents();

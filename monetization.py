@@ -14,7 +14,8 @@ from database import db_cursor
 from referrals import collect_referral_stats
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
-# Events the browser may report. "ads_request" is recorded by the server itself.
+# Events the browser may report. "ads_request", "pro_request", "pro_export" and "match_save"
+# are recorded by the server itself.
 ALLOWED_EVENT_TYPES = frozenset(
     {
         "tip_open",
@@ -32,6 +33,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "bank_offer_click",
         "referral_share",
         "share_image",
+        "pro_open",
+        "pro_plan",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -39,6 +42,9 @@ VN_TZ = timezone(timedelta(hours=7))
 AD_REQUEST_STATUSES = ("new", "contacted", "done", "rejected")
 MAX_AD_PACKAGES = 4
 SOCIAL_FIELDS = ("tiktok_url", "facebook_url", "youtube_url")
+# PRO plan per group: fixed lengths so "+30 / +365 days" in the admin tab matches what was sold.
+PRO_PLAN_DAYS = {"month": 30, "year": 365}
+PRO_PLAN_NAMES = {"month": "Gói 1 tháng", "year": "Gói 1 năm"}
 
 
 def load_dotenv(env_path: Optional[Path] = None) -> None:
@@ -203,6 +209,14 @@ DEFAULT_AD_DESCRIPTION = (
     "Hợp với sân cầu, tiệm đan vợt, shop đồ cầu lông."
 )
 DEFAULT_AD_NOTE = "QC SmashPay"
+DEFAULT_PRO_TITLE = "SmashPay PRO cho nhóm"
+DEFAULT_PRO_DESCRIPTION = (
+    "Dành cho trưởng nhóm / CLB: cả nhóm dùng SmashPay không còn khu vực quảng cáo, "
+    "và bạn xuất được báo cáo chi tiêu từng tháng để gửi nhóm."
+)
+DEFAULT_PRO_NOTE = "PRO"
+DEFAULT_PRO_PRICE_MONTH = 29000
+DEFAULT_PRO_PRICE_YEAR = 249000
 DEFAULT_AD_PACKAGES = [
     {"id": "week", "name": "Gói 1 tuần", "price": 50000, "days": 7, "description": "Chạy thử xem hiệu quả"},
     {"id": "month", "name": "Gói 1 tháng", "price": 150000, "days": 30, "description": "Phổ biến nhất"},
@@ -233,7 +247,7 @@ def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
         except json.JSONDecodeError:
             pass
     overlaid = {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
-    for section in ("advertise", "social", "bank_offer"):
+    for section in ("advertise", "social", "bank_offer", "pro"):
         if isinstance(raw.get(section), dict):
             overlaid[section] = raw[section]
     return overlaid
@@ -358,6 +372,30 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "packages": packages,
     }
 
+    pro_raw = raw.get("pro") if isinstance(raw.get("pro"), dict) else {}
+
+    def price_of(key: str, default: int, label: str) -> int:
+        value = pro_raw.get(key, default)
+        try:
+            price = int(value if value not in (None, "") else 0)
+        except (TypeError, ValueError):
+            price = -1
+        if not 0 <= price <= 100_000_000:
+            if strict:
+                raise ValueError(f"Gói PRO - {label}: giá phải từ 0 (ẩn gói) tới 100.000.000đ")
+            return default
+        return price
+
+    pro = {
+        "enabled": _as_bool(pro_raw.get("enabled"), True),
+        "title": _text(pro_raw.get("title"), 80) or DEFAULT_PRO_TITLE,
+        "description": _text(pro_raw.get("description"), 300) or DEFAULT_PRO_DESCRIPTION,
+        # 0 hides that option; the month/year lengths are fixed (PRO_PLAN_DAYS).
+        "price_month": price_of("price_month", DEFAULT_PRO_PRICE_MONTH, "giá 1 tháng"),
+        "price_year": price_of("price_year", DEFAULT_PRO_PRICE_YEAR, "giá 1 năm"),
+        "note_prefix": ascii_note(_text(pro_raw.get("note_prefix"), 20), 20) or DEFAULT_PRO_NOTE,
+    }
+
     social_raw = raw.get("social") if isinstance(raw.get("social"), dict) else {}
     social_labels = {"tiktok_url": "Kênh TikTok", "facebook_url": "Trang Facebook", "youtube_url": "Kênh YouTube"}
     social = {field: url_of(social_raw.get(field), social_labels[field]) for field in SOCIAL_FIELDS}
@@ -403,6 +441,7 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "advertise": advertise,
         "social": social,
         "bank_offer": _normalize_bank_offer(raw.get("bank_offer"), url_of),
+        "pro": pro,
     }
 
 
@@ -528,7 +567,65 @@ def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "advertise": advertise_config,
         "social": social,
         "bank_offer": bank_offer,
+        "pro": _public_pro(cfg["pro"], tip),
     }
+
+
+def pro_plans(pro: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The month/year options the owner can buy (a price of 0 hides that option)."""
+    plans = []
+    for plan_id in ("month", "year"):
+        price = int(pro.get(f"price_{plan_id}") or 0)
+        if price > 0:
+            plans.append(
+                {"id": plan_id, "name": PRO_PLAN_NAMES[plan_id], "price": price, "days": PRO_PLAN_DAYS[plan_id]}
+            )
+    return plans
+
+
+def _public_pro(pro: Dict[str, Any], tip: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    plans = pro_plans(pro)
+    if not (pro["enabled"] and plans):
+        return None
+    return {
+        "title": pro["title"],
+        "description": pro["description"],
+        "note_prefix": pro["note_prefix"],
+        "plans": plans,
+        # Paid to the same account as coffee tips, even if the tip button is off.
+        "payment": (
+            {key: tip[key] for key in ("bank_id", "account_no", "account_name")}
+            if tip["bank_id"] and tip["account_no"]
+            else None
+        ),
+    }
+
+
+def pro_is_active(plan: Any, pro_until: Any, today: Optional[date] = None) -> bool:
+    """A group is PRO while plan == 'pro' and today (Vietnam) is on or before pro_until."""
+    until = str(pro_until or "").strip()
+    if str(plan or "") != "pro" or not until:
+        return False
+    return (today or today_vn()).isoformat() <= until
+
+
+def group_pro_status(plan: Any, pro_until: Any) -> Dict[str, Any]:
+    active = pro_is_active(plan, pro_until)
+    return {"is_pro": active, "pro_until": str(pro_until or "") if active else ""}
+
+
+def extend_pro_until(current_until: Any, days: int, today: Optional[date] = None) -> str:
+    """New last paid day after adding `days`: from the current end if it is still running,
+    otherwise counting today as day 1 (same rule as the sponsor banner's +N days)."""
+    today = today or today_vn()
+    start = today - timedelta(days=1)
+    try:
+        current = date.fromisoformat(str(current_until or "").strip())
+    except ValueError:
+        current = None
+    if current and current >= today:
+        start = current
+    return (start + timedelta(days=int(days))).isoformat()
 
 
 def load_monetization_config() -> Dict[str, Any]:
@@ -609,6 +706,15 @@ def update_ad_request_status(cur, request_id: int, status: str) -> Optional[Dict
     cur.execute("SELECT * FROM ad_requests WHERE id = ?", (int(request_id),))
     row = cur.fetchone()
     return _ad_request_dict(row) if row else None
+
+
+def _count_pro_groups(cur) -> int:
+    cur.execute(
+        "SELECT COUNT(*) FROM groups WHERE plan = 'pro' AND pro_until >= ?",
+        (today_vn().isoformat(),),
+    )
+    row = cur.fetchone()
+    return int(row[0] or 0) if row else 0
 
 
 def collect_admin_stats(cur) -> Dict[str, Any]:
@@ -705,6 +811,8 @@ def collect_admin_stats(cur) -> Dict[str, Any]:
             "top_targets": top_targets,
             "ad_requests_new": scalar("SELECT COUNT(*) FROM ad_requests WHERE status = 'new'"),
             "ad_requests_total": scalar("SELECT COUNT(*) FROM ad_requests"),
+            "pro_requests_new": scalar("SELECT COUNT(*) FROM pro_requests WHERE status = 'new'"),
+            "pro_groups_active": _count_pro_groups(cur),
         },
         "referrals": collect_referral_stats(cur),
         "config_status": {
@@ -713,6 +821,7 @@ def collect_admin_stats(cur) -> Dict[str, Any]:
             "sponsor_until": editable["sponsor"]["active_until"],
             "advertise_active": cfg["advertise"] is not None,
             "bank_offer_active": cfg["bank_offer"] is not None,
+            "pro_active": cfg["pro"] is not None,
             "social_count": len(cfg["social"] or {}),
             "affiliates_count": len(cfg["affiliates"]),
             "affiliate_platforms": platforms,
