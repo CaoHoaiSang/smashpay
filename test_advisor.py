@@ -251,3 +251,13 @@ def test_advisor_events_are_accepted(client):
     for event in ("advisor_open", "advisor_click"):
         res = client.post("/api/monetization/events", json={"event_type": event, "target_id": "racket"})
         assert res.status_code == 200
+
+
+def test_chosen_brand_goes_first_but_a_poor_fit_does_not():
+    result = recommend({"level": "advanced", "style": "control", "budget": "3000p", "brand": "yonex"}, CATALOG)
+    assert result["rackets"][0]["brand"] == "Yonex"
+    assert "Đúng hãng bạn thích" in result["rackets"][0]["reasons"]
+
+    none_here = recommend({"level": "new", "style": "allround", "budget": "u700", "brand": "victor"}, CATALOG)
+    assert none_here["rackets"], "fall back to other brands rather than showing nothing"
+    assert "Victor" in none_here["brand_note"]

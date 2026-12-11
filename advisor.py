@@ -247,8 +247,11 @@ def score_racket(racket: Dict[str, Any], answers: Dict[str, Any], profile: Dict[
             cautions.append("Không phải loại êm tay — cân nhắc nếu đang đau tay")
 
     brand_pref = answers["brand"]
-    if brand_pref == "any" or _brand_key(racket.get("brand", "")) == brand_pref:
+    if brand_pref == "any":
         score += 5
+    elif _brand_key(racket.get("brand", "")) == brand_pref:
+        score += 5
+        reasons.insert(0, "Đúng hãng bạn thích")
 
     return {
         "score": int(round(_clamp(score, 0, 100))),
@@ -270,6 +273,8 @@ def _price_fit(price: List[int], budget_key: str) -> str:
     return "in"
 
 
+BRAND_MIN_SCORE = 55
+BRAND_NAMES = {"yonex": "Yonex", "lining": "Li-Ning", "victor": "Victor", "budget": "hãng giá tốt"}
 PRICE_PENALTY = {"in": 0, "below": 6, "far_below": 15, "upgrade": 0}
 
 
@@ -383,12 +388,27 @@ def recommend(raw_answers: Optional[Dict[str, Any]], catalog: Dict[str, Any], li
         }
         (upgrades if fit == "upgrade" else fitting).append(entry)
 
-    fitting.sort(key=lambda r: (r["score"], -r["price_vnd"][0]), reverse=True)
-    upgrades.sort(key=lambda r: r["score"], reverse=True)
+    brand_pref = answers["brand"]
+
+    def brand_first(r: Dict[str, Any]) -> int:
+        # Only a decent fit jumps the queue: a poor fit of the right brand is not a good pick.
+        if brand_pref == "any":
+            return 1
+        return 1 if _brand_key(r.get("brand", "")) == brand_pref and r["score"] >= BRAND_MIN_SCORE else 0
+
+    # A chosen brand goes first; other brands only fill the list when that brand runs short.
+    fitting.sort(key=lambda r: (brand_first(r), r["score"], -r["price_vnd"][0]), reverse=True)
+    upgrades.sort(key=lambda r: (brand_first(r), r["score"]), reverse=True)
     picks = _diverse(fitting, limit, same_brand_cap=limit if answers["brand"] != "any" else 2)
     best_now = picks[0]["score"] if picks else 0
     if upgrades and (not picks or upgrades[0]["score"] >= best_now + 5):
         picks.append(upgrades[0])
+
+    brand_note = ""
+    if brand_pref != "any" and not any(_brand_key(r.get("brand", "")) == brand_pref for r in picks):
+        brand_note = f"Chưa có mẫu {BRAND_NAMES[brand_pref]} nào hợp trong tầm giá này — đây là lựa chọn hợp nhất của hãng khác."
+    elif brand_pref != "any" and any(_brand_key(r.get("brand", "")) != brand_pref for r in picks):
+        brand_note = f"Ưu tiên {BRAND_NAMES[brand_pref]}; thêm vài mẫu hãng khác hợp với bạn để so sánh."
 
     strings = _string_pick(catalog.get("strings") or [], answers, profile)
     for item in strings:
@@ -396,7 +416,7 @@ def recommend(raw_answers: Optional[Dict[str, Any]], catalog: Dict[str, Any], li
 
     tips = [
         "Mua ở Shopee Mall, cửa hàng chính hãng hoặc đại lý có tem bảo hành — giá rẻ bất thường thường là hàng nhái.",
-        "Vợt mới thường bán không kèm cước: nhớ tính thêm tiền cước + công đan (thường 100–250k).",
+        "Khung vợt thường bán chưa kèm cước: tính thêm tiền cước + công đan (khoảng 150–300k).",
     ]
     if answers["pain"]:
         tips.insert(0, "Đang đau tay: ưu tiên vợt nhẹ, thân dẻo, căng thấp và khởi động kỹ; đau kéo dài nên đi khám.")
@@ -404,7 +424,14 @@ def recommend(raw_answers: Optional[Dict[str, Any]], catalog: Dict[str, Any], li
         tips.insert(0, "Dưới 700k, vợt hãng lớn chính hãng rất ít mẫu — cẩn thận hàng nhái; vợt Kumpoo/Apacs chính hãng thường đáng tiền hơn.")
 
     public_profile = {k: v for k, v in profile.items() if not k.startswith("_")}
-    return {"answers": answers, "profile": public_profile, "rackets": picks, "strings": strings, "tips": tips[:3]}
+    return {
+        "answers": answers,
+        "profile": public_profile,
+        "rackets": picks,
+        "brand_note": brand_note,
+        "strings": strings,
+        "tips": tips[:3],
+    }
 
 
 # ---------- catalog ----------

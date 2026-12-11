@@ -7265,6 +7265,15 @@ body.is-pro-group .tip-nudge {
   scroll-margin-top: 12px;
 }
 
+.advisor-brand-note {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f0f9ff;
+  color: #075985;
+  font-size: 0.82rem;
+}
+
 .advisor-racket {
   position: relative;
   display: flex;

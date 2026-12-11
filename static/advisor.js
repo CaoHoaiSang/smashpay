@@ -340,6 +340,7 @@
       </section>
       <section class="advisor-section">
         <h4>Gợi ý cho bạn</h4>
+        ${data.brand_note ? `<p class="advisor-brand-note">${escapeHtml(data.brand_note)}</p>` : ""}
         ${
           rackets.length
             ? rackets.map(racketCard).join("")

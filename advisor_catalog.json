@@ -1,36 +1,1550 @@
 {
-  "version": "provisional-2026-12-12",
-  "note": "Giá tham khảo (VND) theo các shop lớn ở VN; balance/flex theo thông số hãng. Sửa file này để cập nhật danh mục.",
-  "rackets": [
-    {"id": "kumpoo-k520-pro", "brand": "Kumpoo", "model": "Power Control K520 Pro", "price_vnd": [350000, 550000], "weights": ["4U"], "balance": "slightly_head_heavy", "flex": "medium", "max_tension_lbs": 28, "levels": ["new", "casual"], "styles": ["allround", "attack"], "formats": ["doubles", "singles"], "arm_friendly": true, "note_vi": "Vợt giá rẻ quốc dân, bền, dễ đánh — hợp người mới tập."},
-    {"id": "yonex-nanoflare-001-ability", "brand": "Yonex", "model": "Nanoflare 001 Ability", "price_vnd": [900000, 1200000], "weights": ["4U", "5U"], "balance": "head_light", "flex": "medium", "max_tension_lbs": 26, "levels": ["new", "casual"], "styles": ["defense", "allround"], "formats": ["doubles"], "arm_friendly": true, "note_vi": "Nhẹ đầu, vung nhanh, êm tay — vợt Yonex chính hãng dễ tiếp cận."},
-    {"id": "yonex-astrox-01-ability", "brand": "Yonex", "model": "Astrox 01 Ability", "price_vnd": [900000, 1200000], "weights": ["4U"], "balance": "head_heavy", "flex": "medium", "max_tension_lbs": 26, "levels": ["new", "casual"], "styles": ["attack", "allround"], "formats": ["doubles", "singles"], "arm_friendly": true, "note_vi": "Nặng đầu nhẹ nhàng cho người mới thích đập cầu."},
-    {"id": "lining-windstorm-72", "brand": "Li-Ning", "model": "Windstorm 72", "price_vnd": [1500000, 2100000], "weights": ["6U"], "balance": "even", "flex": "medium", "max_tension_lbs": 28, "levels": ["casual", "intermediate"], "styles": ["allround", "control", "defense"], "formats": ["doubles", "singles"], "arm_friendly": true, "note_vi": "Siêu nhẹ 6U, vung cực nhanh, ít mỏi tay — hợp nữ và người tay yếu."},
-    {"id": "yonex-astrox-77-play", "brand": "Yonex", "model": "Astrox 77 Play", "price_vnd": [1200000, 1600000], "weights": ["4U"], "balance": "head_heavy", "flex": "medium", "max_tension_lbs": 27, "levels": ["casual", "intermediate"], "styles": ["attack", "allround"], "formats": ["doubles", "singles"], "arm_friendly": true, "note_vi": "Bản phổ thông của dòng 77: nặng đầu, thân trung bình, đập có lực mà không quá nặng tay."},
-    {"id": "yonex-nanoflare-370-speed", "brand": "Yonex", "model": "Nanoflare 370 Speed", "price_vnd": [1000000, 1400000], "weights": ["4U"], "balance": "head_light", "flex": "medium", "max_tension_lbs": 27, "levels": ["casual", "intermediate"], "styles": ["defense", "allround"], "formats": ["doubles"], "arm_friendly": true, "note_vi": "Nhẹ đầu, phản tạt nhanh, giá dễ chịu."},
-    {"id": "victor-brave-sword-12", "brand": "Victor", "model": "Brave Sword 12", "price_vnd": [2200000, 2900000], "weights": ["3U", "4U"], "balance": "even", "flex": "medium", "max_tension_lbs": 30, "levels": ["intermediate", "advanced"], "styles": ["allround", "control", "defense"], "formats": ["doubles", "singles"], "arm_friendly": false, "note_vi": "Khung kiếm cắt gió, cân bằng, điều cầu và phản tạt đều tốt."},
-    {"id": "lining-axforce-70", "brand": "Li-Ning", "model": "Axforce 70", "price_vnd": [2300000, 3000000], "weights": ["4U", "5U"], "balance": "head_heavy", "flex": "medium", "max_tension_lbs": 30, "levels": ["intermediate"], "styles": ["attack", "allround"], "formats": ["doubles", "singles"], "arm_friendly": false, "note_vi": "Nặng đầu, đập uy lực, thân không quá cứng — bước đệm trước khi lên dòng cao cấp."},
-    {"id": "yonex-arcsaber-7-pro", "brand": "Yonex", "model": "Arcsaber 7 Pro", "price_vnd": [3000000, 3700000], "weights": ["4U"], "balance": "even", "flex": "medium", "max_tension_lbs": 28, "levels": ["intermediate", "advanced"], "styles": ["control", "allround"], "formats": ["doubles", "singles"], "arm_friendly": true, "note_vi": "Giữ cầu lâu trên mặt lưới, điều cầu chính xác, thân trung bình dễ chịu."},
-    {"id": "yonex-astrox-77-pro", "brand": "Yonex", "model": "Astrox 77 Pro", "price_vnd": [3000000, 3800000], "weights": ["4U"], "balance": "head_heavy", "flex": "medium", "max_tension_lbs": 28, "levels": ["intermediate", "advanced"], "styles": ["attack", "allround"], "formats": ["doubles", "singles"], "arm_friendly": false, "note_vi": "Nặng đầu nhưng thân trung bình — đập mạnh mà không cần cổ tay quá khỏe."},
-    {"id": "yonex-nanoflare-700-pro", "brand": "Yonex", "model": "Nanoflare 700 Pro", "price_vnd": [3200000, 3900000], "weights": ["4U"], "balance": "head_light", "flex": "medium", "max_tension_lbs": 28, "levels": ["intermediate", "advanced"], "styles": ["defense", "allround", "control"], "formats": ["doubles", "singles"], "arm_friendly": true, "note_vi": "Nhẹ đầu, thân trung bình — phòng thủ và phản tạt nhanh mà vẫn đỡ mỏi."},
-    {"id": "victor-thruster-ryuga-2", "brand": "Victor", "model": "Thruster Ryuga II", "price_vnd": [3200000, 4000000], "weights": ["3U", "4U"], "balance": "head_heavy", "flex": "stiff", "max_tension_lbs": 31, "levels": ["advanced"], "styles": ["attack"], "formats": ["doubles", "singles"], "arm_friendly": false, "note_vi": "Vợt tấn công nặng đầu, cú đập dốc và nặng."},
-    {"id": "victor-auraspeed-90k-2", "brand": "Victor", "model": "Auraspeed 90K II", "price_vnd": [3200000, 4000000], "weights": ["3U", "4U"], "balance": "even", "flex": "stiff", "max_tension_lbs": 31, "levels": ["advanced"], "styles": ["allround", "attack", "defense"], "formats": ["doubles"], "arm_friendly": false, "note_vi": "Tốc độ cao, công thủ toàn diện cho đánh đôi nhịp nhanh."},
-    {"id": "lining-axforce-80", "brand": "Li-Ning", "model": "Axforce 80", "price_vnd": [3300000, 4000000], "weights": ["3U", "4U"], "balance": "head_heavy", "flex": "stiff", "max_tension_lbs": 31, "levels": ["advanced"], "styles": ["attack"], "formats": ["doubles", "singles"], "arm_friendly": false, "note_vi": "Đập uy lực, khung chắc — dành cho người có lực tay tốt."},
-    {"id": "lining-halbertec-8000", "brand": "Li-Ning", "model": "Halbertec 8000", "price_vnd": [3400000, 4200000], "weights": ["3U", "4U"], "balance": "slightly_head_heavy", "flex": "stiff", "max_tension_lbs": 31, "levels": ["advanced"], "styles": ["allround", "control"], "formats": ["doubles", "singles"], "arm_friendly": false, "note_vi": "Toàn diện, kiểm soát tốt cả lưới lẫn cuối sân."},
-    {"id": "yonex-astrox-88s-pro", "brand": "Yonex", "model": "Astrox 88S Pro", "price_vnd": [3600000, 4400000], "weights": ["3U", "4U"], "balance": "slightly_head_heavy", "flex": "stiff", "max_tension_lbs": 28, "levels": ["advanced"], "styles": ["control", "allround"], "formats": ["doubles"], "arm_friendly": false, "note_vi": "Cho người đứng trên lưới đánh đôi: chặn, đẩy, bỏ nhỏ chính xác."},
-    {"id": "yonex-astrox-88d-pro", "brand": "Yonex", "model": "Astrox 88D Pro", "price_vnd": [3600000, 4400000], "weights": ["3U", "4U"], "balance": "head_heavy", "flex": "stiff", "max_tension_lbs": 28, "levels": ["advanced"], "styles": ["attack"], "formats": ["doubles"], "arm_friendly": false, "note_vi": "Cho người đánh cuối sân đánh đôi: đập liên tục, cầu nặng."},
-    {"id": "yonex-nanoflare-800-pro", "brand": "Yonex", "model": "Nanoflare 800 Pro", "price_vnd": [3700000, 4500000], "weights": ["3U", "4U"], "balance": "head_light", "flex": "stiff", "max_tension_lbs": 28, "levels": ["advanced"], "styles": ["defense", "attack"], "formats": ["doubles", "singles"], "arm_friendly": false, "note_vi": "Nhẹ đầu, thân cứng: tốc độ vung cực nhanh, đập nhanh dồn dập."},
-    {"id": "yonex-arcsaber-11-pro", "brand": "Yonex", "model": "Arcsaber 11 Pro", "price_vnd": [3700000, 4500000], "weights": ["3U", "4U"], "balance": "even", "flex": "stiff", "max_tension_lbs": 28, "levels": ["advanced"], "styles": ["control", "allround"], "formats": ["singles", "doubles"], "arm_friendly": false, "note_vi": "Huyền thoại điều cầu: cảm giác cầu rõ, đặt cầu chuẩn."},
-    {"id": "yonex-astrox-99-pro", "brand": "Yonex", "model": "Astrox 99 Pro", "price_vnd": [3800000, 4600000], "weights": ["3U", "4U"], "balance": "head_heavy", "flex": "stiff", "max_tension_lbs": 28, "levels": ["advanced"], "styles": ["attack"], "formats": ["singles", "doubles"], "arm_friendly": false, "note_vi": "Vợt đập mạnh nhất nhà Yonex — cần lực tay và kỹ thuật tốt."}
-  ],
-  "strings": [
-    {"id": "yonex-bg65", "brand": "Yonex", "model": "BG65", "gauge_mm": 0.70, "price_vnd_per_set": [80000, 130000], "traits": ["durable", "hold"], "note_vi": "Bền nhất, giữ căng tốt, rẻ — cước 'quốc dân' cho người mới."},
-    {"id": "yonex-bg65-ti", "brand": "Yonex", "model": "BG65 Titanium", "gauge_mm": 0.70, "price_vnd_per_set": [100000, 150000], "traits": ["durable", "repulsion"], "note_vi": "Bền như BG65, tiếng nổ và độ nảy tốt hơn."},
-    {"id": "yonex-nanogy-95", "brand": "Yonex", "model": "Nanogy 95", "gauge_mm": 0.69, "price_vnd_per_set": [150000, 200000], "traits": ["durable", "control"], "note_vi": "Cân bằng giữa độ bền và cảm giác cầu."},
-    {"id": "yonex-bg80", "brand": "Yonex", "model": "BG80", "gauge_mm": 0.68, "price_vnd_per_set": [150000, 210000], "traits": ["repulsion", "sound", "control"], "note_vi": "Cước cứng, đập nảy và tiếng giòn — hợp người thích tấn công."},
-    {"id": "victor-vbs-66n", "brand": "Victor", "model": "VBS-66 Nano", "gauge_mm": 0.66, "price_vnd_per_set": [120000, 170000], "traits": ["repulsion", "sound"], "note_vi": "Nảy tốt, tiếng hay, giá mềm."},
-    {"id": "lining-no1", "brand": "Li-Ning", "model": "No.1", "gauge_mm": 0.65, "price_vnd_per_set": [120000, 180000], "traits": ["repulsion", "sound", "control"], "note_vi": "Cước mảnh, nảy và giòn, cảm giác cầu tốt."},
-    {"id": "yonex-exbolt-65", "brand": "Yonex", "model": "Exbolt 65", "gauge_mm": 0.65, "price_vnd_per_set": [200000, 260000], "traits": ["repulsion", "control", "hold"], "note_vi": "Cước cao cấp, nảy mạnh và giữ căng lâu."},
-    {"id": "yonex-aerobite", "brand": "Yonex", "model": "Aerobite", "gauge_mm": 0.67, "price_vnd_per_set": [220000, 290000], "traits": ["control", "repulsion"], "note_vi": "Đan lai (dọc dày, ngang mảnh) — xoáy và cắt cầu cực tốt."}
-  ]
+ "version": "2026-12-12",
+ "note": "Danh mục cho mục Tư vấn cầu lông. Giá thực tế (đã giảm) tại ShopVNB tháng 12/2026, làm tròn 10.000đ, khung vợt chưa gồm cước. Sửa file này để cập nhật; chạy test_advisor.py để kiểm tra.",
+ "meta": {
+  "researched_on": "2026-12-12",
+  "price_basis": "Giá bán thực tế (đã giảm) tại ShopVNB tháng 12/2026, làm tròn 10.000đ; khung vợt chưa gồm cước. Giá niêm yết gạch ngang không dùng.",
+  "max_tension_basis": "Lấy mức tối đa của bản 4U (bản phổ biến nhất); bản 3U thường cao hơn 1 lbs, bản 5U thấp hơn 1 lbs.",
+  "balance_basis": "Yonex chỉ công bố độ cân bằng dạng hình vẽ trên yonex.com, nên balance lấy từ bảng thông số ShopVNB (mm nếu có). Flex của Yonex lấy từ yonex.com (Hi-Flex=flexible, Medium=medium, Stiff=stiff, Extra Stiff=extra_stiff).",
+  "string_price_basis": "Giá 1 vỉ cước 10 m, chưa gồm công đan (ShopVNB trả lời khách: cộng thêm khoảng 50.000đ)."
+ },
+ "rackets": [
+  {
+   "id": "yonex-astrox-01-ability",
+   "brand": "Yonex",
+   "model": "Astrox 01 Ability",
+   "price_vnd": [
+    900000,
+    1010000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "flexible",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": true,
+   "note_vi": "Vợt nhập môn của Yonex, thân dẻo, nhẹ tay, dễ đánh cho người mới tập.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/astrox-01-ability",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-01a-2024.html"
+   ],
+   "uncertain": [
+    "balance"
+   ]
+  },
+  {
+   "id": "yonex-astrox-77-play",
+   "brand": "Yonex",
+   "model": "Astrox 77 Play",
+   "price_vnd": [
+    1040000,
+    1190000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "slightly_head_heavy",
+   "flex": "flexible",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "attack",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": true,
+   "note_vi": "Bản giá mềm của dòng Astrox 77, thân dẻo trợ lực, hợp người mới thích đập cầu.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/astrox-77-play",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-77-play-limited-light-beige-chinh-hang.html"
+   ],
+   "uncertain": [
+    "balance"
+   ]
+  },
+  {
+   "id": "yonex-arcsaber-7-play",
+   "brand": "Yonex",
+   "model": "Arcsaber 7 Play",
+   "price_vnd": [
+    1150000,
+    1410000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "flexible",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "control",
+    "defense",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 27,
+   "arm_friendly": true,
+   "note_vi": "Thân dẻo, dễ điều cầu và phản tạt, hợp người mới thiên về phòng thủ và kiểm soát.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/arcsaber/arc7-pl",
+    "https://shopvnb.com/vot-cau-long-yonex-arcsaber-7-play-limited-light-beige-chinh-hang.html"
+   ],
+   "uncertain": [
+    "balance"
+   ]
+  },
+  {
+   "id": "yonex-astrox-99-play",
+   "brand": "Yonex",
+   "model": "Astrox 99 Play",
+   "price_vnd": [
+    1650000,
+    1770000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "slightly_head_heavy",
+   "flex": "medium",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "attack"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Bản phổ thông của Astrox 99, hơi nặng đầu, hợp người thích đập cầu (hay hết hàng).",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/astrox-99-play-3ax99-pl",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-99-play-2025.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-astrox-88d-game",
+   "brand": "Yonex",
+   "model": "Astrox 88D Game (2024)",
+   "price_vnd": [
+    2010000,
+    2090000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "head_heavy",
+   "flex": "medium",
+   "levels": [
+    "casual",
+    "intermediate"
+   ],
+   "styles": [
+    "attack"
+   ],
+   "formats": [
+    "doubles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Nặng đầu, đũa trung bình, cho người đánh đôi đứng cuối sân thích đập mạnh.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/3ax88d-g",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-88d-game-2024.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-astrox-77-tour",
+   "brand": "Yonex",
+   "model": "Astrox 77 Tour",
+   "price_vnd": [
+    2940000,
+    2940000
+   ],
+   "weights": [
+    "4U",
+    "3U"
+   ],
+   "balance": "slightly_head_heavy",
+   "flex": "medium",
+   "levels": [
+    "casual",
+    "intermediate"
+   ],
+   "styles": [
+    "attack",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Bản trung cấp của dòng 77, trợ lực tốt, đập cầu nhẹ nhàng, dễ làm quen.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/astrox-77-tour",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-77-tour-limited-light-beige-chinh-hang.html"
+   ],
+   "uncertain": [
+    "price_vnd"
+   ]
+  },
+  {
+   "id": "yonex-astrox-77-pro",
+   "brand": "Yonex",
+   "model": "Astrox 77 Pro",
+   "price_vnd": [
+    3720000,
+    4350000
+   ],
+   "weights": [
+    "4U",
+    "3U"
+   ],
+   "balance": "slightly_head_heavy",
+   "flex": "medium",
+   "levels": [
+    "casual",
+    "intermediate"
+   ],
+   "styles": [
+    "attack",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 27,
+   "arm_friendly": false,
+   "note_vi": "Vợt cao cấp thiên công nhưng đũa trung bình, dễ đánh với người trình độ khá.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/astrox-77-pro",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-77-pro-chinh-hang.html"
+   ],
+   "uncertain": [
+    "max_tension_lbs"
+   ]
+  },
+  {
+   "id": "yonex-astrox-88s-pro",
+   "brand": "Yonex",
+   "model": "Astrox 88S Pro (2024)",
+   "price_vnd": [
+    4560000,
+    5040000
+   ],
+   "weights": [
+    "4U",
+    "3U"
+   ],
+   "balance": "slightly_head_heavy",
+   "flex": "stiff",
+   "levels": [
+    "intermediate",
+    "advanced"
+   ],
+   "styles": [
+    "control",
+    "allround"
+   ],
+   "formats": [
+    "doubles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Cho người đánh đôi đứng lưới: điều cầu, chặn và tạt nhanh; cần cổ tay khá.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/3ax88s-p",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-88s-pro-2024.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-astrox-88d-pro",
+   "brand": "Yonex",
+   "model": "Astrox 88D Pro (2024)",
+   "price_vnd": [
+    4790000,
+    5040000
+   ],
+   "weights": [
+    "4U",
+    "3U"
+   ],
+   "balance": "head_heavy",
+   "flex": "stiff",
+   "levels": [
+    "intermediate",
+    "advanced"
+   ],
+   "styles": [
+    "attack"
+   ],
+   "formats": [
+    "doubles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Cho người đánh đôi đứng cuối sân, đập cầu uy lực; cần lực tay tốt.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/3ax88d-p",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-88d-pro-2024.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-astrox-99-pro",
+   "brand": "Yonex",
+   "model": "Astrox 99 Pro (2025)",
+   "price_vnd": [
+    4510000,
+    5210000
+   ],
+   "weights": [
+    "4U",
+    "3U"
+   ],
+   "balance": "head_heavy",
+   "flex": "stiff",
+   "levels": [
+    "intermediate",
+    "advanced"
+   ],
+   "styles": [
+    "attack"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Vợt tấn công rất nặng đầu, cú đập cắm sâu; khó điều khiển với người mới.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/astrox-99-pro-3ax99-p",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-99-pro-2025.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-astrox-100zz",
+   "brand": "Yonex",
+   "model": "Astrox 100ZZ",
+   "price_vnd": [
+    4500000,
+    5600000
+   ],
+   "weights": [
+    "4U",
+    "3U"
+   ],
+   "balance": "head_heavy",
+   "flex": "extra_stiff",
+   "levels": [
+    "advanced"
+   ],
+   "styles": [
+    "attack"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Đũa siêu cứng, nặng đầu, dành cho người có kỹ thuật và lực cổ tay tốt.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/astrox/ax100zz",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-100zz-kurenai-do-new-2021.html",
+    "https://shopvnb.com/vot-cau-long-yonex-astrox-100zz-va.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-nanoflare-700-pro",
+   "brand": "Yonex",
+   "model": "Nanoflare 700 Pro (2024)",
+   "price_vnd": [
+    3850000,
+    4710000
+   ],
+   "weights": [
+    "5U",
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "medium",
+   "levels": [
+    "casual",
+    "intermediate"
+   ],
+   "styles": [
+    "allround",
+    "defense"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Nhẹ (có bản 5U), đũa trung bình, phản tạt nhanh, hợp đánh đôi thiên tốc độ.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/nanoflare/nanoflare-700-pro",
+    "https://shopvnb.com/vot-cau-long-yonex-nanoflare-700-pro-2024.html"
+   ],
+   "uncertain": [
+    "balance"
+   ]
+  },
+  {
+   "id": "yonex-nanoflare-800-pro",
+   "brand": "Yonex",
+   "model": "Nanoflare 800 Pro",
+   "price_vnd": [
+    4890000,
+    5040000
+   ],
+   "weights": [
+    "4U",
+    "3U"
+   ],
+   "balance": "head_light",
+   "flex": "stiff",
+   "levels": [
+    "intermediate",
+    "advanced"
+   ],
+   "styles": [
+    "defense",
+    "allround"
+   ],
+   "formats": [
+    "doubles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Nhẹ đầu, đũa cứng, vung nhanh, cho người đánh đôi thích tạt cầu và phản công.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/nanoflare/nf-800pr",
+    "https://shopvnb.com/vot-cau-long-yonex-nanoflare-800-pro.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-nanoflare-1000z",
+   "brand": "Yonex",
+   "model": "Nanoflare 1000Z",
+   "price_vnd": [
+    4500000,
+    4850000
+   ],
+   "weights": [
+    "4U",
+    "3U"
+   ],
+   "balance": "head_light",
+   "flex": "extra_stiff",
+   "levels": [
+    "advanced"
+   ],
+   "styles": [
+    "defense",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Nhẹ đầu nhưng đũa siêu cứng: vung cực nhanh, phản tạt mạnh, dành cho trình độ cao.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/nanoflare/nf-1000z",
+    "https://shopvnb.com/vot-cau-long-yonex-nanoflare-1000z.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-arcsaber-11-pro",
+   "brand": "Yonex",
+   "model": "Arcsaber 11 Pro",
+   "price_vnd": [
+    3910000,
+    5100000
+   ],
+   "weights": [
+    "4U",
+    "3U"
+   ],
+   "balance": "even",
+   "flex": "stiff",
+   "levels": [
+    "intermediate",
+    "advanced"
+   ],
+   "styles": [
+    "control",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 27,
+   "arm_friendly": false,
+   "note_vi": "Cân bằng, giữ cầu lâu trên mặt lưới, điều cầu chính xác, hợp lối đánh toàn diện.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/arcsaber/arc11-p",
+    "https://shopvnb.com/vot-cau-long-yonex-arcsaber-11-pro-chinh-hang.html"
+   ],
+   "uncertain": [
+    "balance"
+   ]
+  },
+  {
+   "id": "yonex-arcsaber-7-pro",
+   "brand": "Yonex",
+   "model": "Arcsaber 7 Pro",
+   "price_vnd": [
+    3560000,
+    4710000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "medium",
+   "levels": [
+    "casual",
+    "intermediate"
+   ],
+   "styles": [
+    "control",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 27,
+   "arm_friendly": false,
+   "note_vi": "Cân bằng, đũa trung bình, dễ kiểm soát; lựa chọn cao cấp dễ đánh cho người phong trào.",
+   "sources": [
+    "https://www.yonex.com/badminton/racquets/arcsaber/arc7-p",
+    "https://shopvnb.com/vot-cau-long-yonex-arcsaber-7-pro-chinh-hang.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "lining-axforce-10",
+   "brand": "Li-Ning",
+   "model": "Axforce 10",
+   "price_vnd": [
+    750000,
+    950000
+   ],
+   "weights": [
+    "4U",
+    "5U"
+   ],
+   "balance": "slightly_head_heavy",
+   "flex": "medium",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "allround",
+    "attack"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 29,
+   "arm_friendly": false,
+   "note_vi": "Vợt Li-Ning giá rẻ, hơi nặng đầu, hợp người mới muốn tập đập cầu.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-lining-axforce-10.html",
+    "https://badmintonhq.co.uk/products/li-ning-axforce-10-4u-badminton-racket-pearl-white"
+   ],
+   "uncertain": [
+    "flex",
+    "weights"
+   ]
+  },
+  {
+   "id": "lining-halbertec-1000",
+   "brand": "Li-Ning",
+   "model": "Halbertec 1000",
+   "price_vnd": [
+    730000,
+    880000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "slightly_head_heavy",
+   "flex": "medium",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 25,
+   "arm_friendly": false,
+   "note_vi": "Vợt nhập môn dòng Halbertec, cân bằng công thủ, giá dễ chịu.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-lining-halbertec-1000-chinh-hang.html"
+   ],
+   "uncertain": [
+    "max_tension_lbs",
+    "weights"
+   ]
+  },
+  {
+   "id": "lining-halbertec-4000",
+   "brand": "Li-Ning",
+   "model": "Halbertec 4000",
+   "price_vnd": [
+    1690000,
+    2070000
+   ],
+   "weights": [
+    "3U",
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "medium",
+   "levels": [
+    "casual",
+    "intermediate"
+   ],
+   "styles": [
+    "allround",
+    "attack"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Cân bằng, đũa trung bình, hợp lối đánh toàn diện hơi thiên công ở tầm giá trung.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-lining-halbertec-4000.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "lining-aeronaut-6000",
+   "brand": "Li-Ning",
+   "model": "Aeronaut 6000",
+   "price_vnd": [
+    1650000,
+    2300000
+   ],
+   "weights": [
+    "3U"
+   ],
+   "balance": "even",
+   "flex": "medium",
+   "levels": [
+    "casual",
+    "intermediate"
+   ],
+   "styles": [
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Khung khí động học, cân bằng, đũa trung bình, dễ đánh cho người chơi phong trào.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-lining-aeronaut-6000.html"
+   ],
+   "uncertain": [
+    "balance",
+    "weights",
+    "max_tension_lbs"
+   ]
+  },
+  {
+   "id": "lining-windstorm-72",
+   "brand": "Li-Ning",
+   "model": "Windstorm 72",
+   "price_vnd": [
+    2200000,
+    2400000
+   ],
+   "weights": [
+    "6U"
+   ],
+   "balance": "head_heavy",
+   "flex": "flexible",
+   "levels": [
+    "new",
+    "casual",
+    "intermediate"
+   ],
+   "styles": [
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 30,
+   "arm_friendly": true,
+   "note_vi": "Siêu nhẹ khoảng 72 g, nặng đầu để bù lực; hợp nữ, người lớn tuổi hoặc cổ tay yếu.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-lining-windstorm-72.html",
+    "https://badmintonhq.co.uk/products/li-ning-windstorm-72-badminton-racket-light-blue"
+   ],
+   "uncertain": [
+    "flex",
+    "weights"
+   ]
+  },
+  {
+   "id": "lining-axforce-80",
+   "brand": "Li-Ning",
+   "model": "Axforce 80",
+   "price_vnd": [
+    3390000,
+    4320000
+   ],
+   "weights": [
+    "3U",
+    "4U",
+    "5U"
+   ],
+   "balance": "head_heavy",
+   "flex": "stiff",
+   "levels": [
+    "intermediate",
+    "advanced"
+   ],
+   "styles": [
+    "attack"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 30,
+   "arm_friendly": false,
+   "note_vi": "Nặng đầu, đũa cứng, vợt tấn công cao cấp cho người có lực tay tốt.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-lining-axforce-80.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "lining-axforce-100-gen-2",
+   "brand": "Li-Ning",
+   "model": "Axforce 100 Gen 2",
+   "price_vnd": [
+    4300000,
+    5650000
+   ],
+   "weights": [
+    "3U",
+    "4U"
+   ],
+   "balance": "head_heavy",
+   "flex": "stiff",
+   "levels": [
+    "intermediate",
+    "advanced"
+   ],
+   "styles": [
+    "attack"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 30,
+   "arm_friendly": false,
+   "note_vi": "Vợt tấn công đầu bảng của Li-Ning, rất nặng đầu, đập cầu mạnh; cần kỹ thuật tốt.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-lining-axforce-100-gen-2-chinh-hang.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "victor-thruster-ryuga-ii-pro",
+   "brand": "Victor",
+   "model": "Thruster Ryuga II Pro",
+   "price_vnd": [
+    3940000,
+    4350000
+   ],
+   "weights": [
+    "3U",
+    "4U"
+   ],
+   "balance": "head_heavy",
+   "flex": "stiff",
+   "levels": [
+    "intermediate",
+    "advanced"
+   ],
+   "styles": [
+    "attack"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 31,
+   "arm_friendly": false,
+   "note_vi": "Vợt tấn công nặng đầu của Victor, cú đập nặng; hợp người lực tay khá trở lên.",
+   "sources": [
+    "https://www.victorsport.com/product/thruster-ryuga-ii-pro-b",
+    "https://www.badmintonwarehouse.com/pages/product-spotlight-thruster-tk-ryuga-ii-pro",
+    "https://shopvnb.com/vot-cau-long-victor-thruster-ryuga-ii-pro-co26-victor-china-open-2026.html"
+   ],
+   "uncertain": [
+    "price_vnd"
+   ]
+  },
+  {
+   "id": "victor-jetspeed-s-12-ii",
+   "brand": "Victor",
+   "model": "Jetspeed S 12 II",
+   "price_vnd": [
+    3120000,
+    3900000
+   ],
+   "weights": [
+    "3U",
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "stiff",
+   "levels": [
+    "intermediate",
+    "advanced"
+   ],
+   "styles": [
+    "defense",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 29,
+   "arm_friendly": false,
+   "note_vi": "Dòng tốc độ của Victor: cân bằng, vung nhanh, mạnh ở phản tạt khi đánh đôi.",
+   "sources": [
+    "https://www.victorsport.com/product/jetspeed-s-12-ii-r",
+    "https://shopvnb.com/vot-cau-long-victor-jetspeed-s12-ii-r-chinh-hang.html"
+   ],
+   "uncertain": [
+    "flex"
+   ]
+  },
+  {
+   "id": "victor-thruster-hammer-light",
+   "brand": "Victor",
+   "model": "Thruster Hammer Light",
+   "price_vnd": [
+    990000,
+    1250000
+   ],
+   "weights": [
+    "5U"
+   ],
+   "balance": "head_heavy",
+   "flex": "flexible",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "allround",
+    "attack"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": true,
+   "note_vi": "Vợt nhẹ thân dẻo nhưng nặng đầu, giúp người mới đập cầu đỡ tốn sức.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-victor-thruster-hammer-light.html",
+    "https://www.badmintonwarehouse.com/collections/light-weight-badminton-rackets/products/victor-thruster-tk-hammer-light-hmr-l-badminton-racket-pre-strung-chocolate",
+    "https://badminton-shop.com/product/victor-thruster-hammer-light-extra-grey"
+   ],
+   "uncertain": [
+    "weights"
+   ]
+  },
+  {
+   "id": "kumpoo-power-control-k520-pro",
+   "brand": "Kumpoo",
+   "model": "Power Control K520 Pro",
+   "price_vnd": [
+    470000,
+    690000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "medium",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": false,
+   "note_vi": "Vợt giá rẻ phổ biến, cân bằng, dễ đánh, hợp người mới tập.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-kumpoo-power-control-k520-pro-trang-chinh-hang.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "kumpoo-flower-dance-pro",
+   "brand": "Kumpoo",
+   "model": "Flower Dance Pro",
+   "price_vnd": [
+    590000,
+    690000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "flexible",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "defense",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 28,
+   "arm_friendly": true,
+   "note_vi": "Thân dẻo, cân bằng, nhẹ tay, hợp người mới, nữ hoặc cổ tay yếu.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-kumpoo-flower-dance-pro-chinh-hang.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "kumpoo-nebula",
+   "brand": "Kumpoo",
+   "model": "Nebula",
+   "price_vnd": [
+    680000,
+    720000
+   ],
+   "weights": [
+    "5U"
+   ],
+   "balance": "slightly_head_heavy",
+   "flex": "medium",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 30,
+   "arm_friendly": false,
+   "note_vi": "Bản 5U nhẹ, hơi nặng đầu, giá dưới 1 triệu cho người mới.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-kumpoo-nebula.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "apacs-edge-saber-10",
+   "brand": "Apacs",
+   "model": "Edge Saber 10",
+   "price_vnd": [
+    620000,
+    730000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "medium",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "defense",
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 38,
+   "arm_friendly": false,
+   "note_vi": "Vợt Apacs giá rẻ, khung chịu căng cao, thiên phòng thủ và phản tạt.",
+   "sources": [
+    "https://shopvnb.com/vot-cau-long-apacs-edge-saber-10.html"
+   ],
+   "uncertain": [
+    "balance"
+   ]
+  },
+  {
+   "id": "venson-vs-blade-7100",
+   "brand": "Venson (VS)",
+   "model": "VS Blade 7100",
+   "price_vnd": [
+    690000,
+    770000
+   ],
+   "weights": [
+    "4U"
+   ],
+   "balance": "even",
+   "flex": "medium",
+   "levels": [
+    "new",
+    "casual"
+   ],
+   "styles": [
+    "allround"
+   ],
+   "formats": [
+    "doubles",
+    "singles"
+   ],
+   "max_tension_lbs": 30,
+   "arm_friendly": false,
+   "note_vi": "Vợt VS giá rẻ, cân bằng, dễ đánh cho người chơi phong trào.",
+   "sources": [
+    "https://chiaki.vn/vot-cau-long-venson-vs-blade-7100"
+   ],
+   "uncertain": [
+    "price_vnd",
+    "balance",
+    "flex"
+   ]
+  }
+ ],
+ "strings": [
+  {
+   "id": "yonex-bg65",
+   "brand": "Yonex",
+   "model": "BG65",
+   "gauge_mm": 0.7,
+   "traits": [
+    "durable"
+   ],
+   "price_vnd_per_set": [
+    100000,
+    120000
+   ],
+   "note_vi": "Cước bền, giá rẻ, phổ biến nhất; hợp người mới hoặc hay đứt cước.",
+   "sources": [
+    "https://www.yonex.com/badminton/strings/bg65",
+    "https://shopvnb.com/day-cuoc-cang-vot-yonex-bg-65.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-bg65-titanium",
+   "brand": "Yonex",
+   "model": "BG65 Titanium",
+   "gauge_mm": 0.7,
+   "traits": [
+    "durable",
+    "sound"
+   ],
+   "price_vnd_per_set": [
+    120000,
+    160000
+   ],
+   "note_vi": "Bền như BG65 nhưng cảm giác đanh và tiếng nổ rõ hơn nhờ lớp phủ titan.",
+   "sources": [
+    "https://www.yonex.com/badminton/strings/bg65ti",
+    "https://shopvnb.com/day-cuoc-cang-vot-yonex-bg-65-titanium.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-bg66-ultimax",
+   "brand": "Yonex",
+   "model": "BG66 Ultimax",
+   "gauge_mm": 0.65,
+   "traits": [
+    "repulsion",
+    "sound"
+   ],
+   "price_vnd_per_set": [
+    180000,
+    210000
+   ],
+   "note_vi": "Sợi mảnh, nảy và tiếng nổ to; kém bền hơn cước dày.",
+   "sources": [
+    "https://www.yonex.com/badminton/strings/bg66um",
+    "https://shopvnb.com/day-cuoc-cang-vot-yonex-bg-66-ultimax.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-bg80",
+   "brand": "Yonex",
+   "model": "BG80",
+   "gauge_mm": 0.68,
+   "traits": [
+    "repulsion",
+    "control",
+    "sound"
+   ],
+   "price_vnd_per_set": [
+    180000,
+    200000
+   ],
+   "note_vi": "Cảm giác cứng, đanh, trợ lực đập cầu và kiểm soát tốt.",
+   "sources": [
+    "https://www.yonex.com/badminton/strings/bg80",
+    "https://shopvnb.com/day-cuoc-cang-vot-yonex-bg-80.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-exbolt-63",
+   "brand": "Yonex",
+   "model": "Exbolt 63",
+   "gauge_mm": 0.63,
+   "traits": [
+    "repulsion",
+    "sound"
+   ],
+   "price_vnd_per_set": [
+    190000,
+    230000
+   ],
+   "note_vi": "Rất mảnh, nảy nhanh, tiếng nổ lớn; độ bền thấp hơn cước dày.",
+   "sources": [
+    "https://www.yonex.com/badminton/strings/bgxb63",
+    "https://shopvnb.com/day-cuoc-cang-vot-yonex-bg-exbolt-63.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-exbolt-65",
+   "brand": "Yonex",
+   "model": "Exbolt 65",
+   "gauge_mm": 0.65,
+   "traits": [
+    "repulsion",
+    "control",
+    "hold"
+   ],
+   "price_vnd_per_set": [
+    180000,
+    240000
+   ],
+   "note_vi": "Cân bằng giữa độ nảy và kiểm soát, bám cầu tốt.",
+   "sources": [
+    "https://www.yonex.com/badminton/strings/bgxb65",
+    "https://shopvnb.com/day-cuoc-cang-vot-yonex-bg-exbolt-65.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-exbolt-68",
+   "brand": "Yonex",
+   "model": "Exbolt 68",
+   "gauge_mm": 0.68,
+   "traits": [
+    "durable",
+    "repulsion"
+   ],
+   "price_vnd_per_set": [
+    200000,
+    220000
+   ],
+   "note_vi": "Dày và bền hơn nhưng vẫn giữ lực đập tốt, hợp người hay đứt cước.",
+   "sources": [
+    "https://www.yonex.com/badminton/strings/bgxb68",
+    "https://shopvnb.com/day-cuoc-cang-vot-yonex-bg-exbolt-68.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-aerobite",
+   "brand": "Yonex",
+   "model": "Aerobite",
+   "gauge_mm": 0.67,
+   "traits": [
+    "hold",
+    "control",
+    "repulsion"
+   ],
+   "price_vnd_per_set": [
+    200000,
+    230000
+   ],
+   "note_vi": "Cước lai (dọc 0.67 mm, ngang 0.61 mm), bám và cắt cầu tốt, hợp lối đánh kỹ thuật.",
+   "sources": [
+    "https://www.yonex.com/badminton/strings/bgab",
+    "https://shopvnb.com/day-cuoc-cang-vot-yonex-bg-aerobite.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "lining-no-1",
+   "brand": "Li-Ning",
+   "model": "No.1",
+   "gauge_mm": 0.65,
+   "traits": [
+    "repulsion",
+    "sound"
+   ],
+   "price_vnd_per_set": [
+    120000,
+    150000
+   ],
+   "note_vi": "Cước Li-Ning mảnh, nảy và tiếng nổ to, giá mềm hơn cước Yonex cùng loại.",
+   "sources": [
+    "https://shopvnb.com/day-cuoc-cang-vot-lining-no-1.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "lining-no-5",
+   "brand": "Li-Ning",
+   "model": "No.5",
+   "gauge_mm": 0.69,
+   "traits": [
+    "durable",
+    "control"
+   ],
+   "price_vnd_per_set": [
+    140000,
+    140000
+   ],
+   "note_vi": "Cước dày, bền, ít tụt căng, hợp người đánh mạnh hay đứt cước.",
+   "sources": [
+    "https://shopvnb.com/day-cuoc-cang-vot-lining-no-5.html"
+   ],
+   "uncertain": [
+    "gauge_mm"
+   ]
+  }
+ ],
+ "shoes": [
+  {
+   "id": "yonex-dominant-7",
+   "brand": "Yonex",
+   "model": "Dominant 7",
+   "price_vnd": [
+    900000,
+    990000
+   ],
+   "traits": [
+    "cushion",
+    "stability"
+   ],
+   "note_vi": "Giày Yonex dưới 1 triệu, có đệm và thanh carbon chống xoắn, hợp người mới.",
+   "sources": [
+    "https://shopvnb.com/giay-cau-long-yonex-dominant-7.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-shb101cex",
+   "brand": "Yonex",
+   "model": "SHB101CEX",
+   "price_vnd": [
+    1450000,
+    1740000
+   ],
+   "traits": [
+    "cushion",
+    "wide_fit"
+   ],
+   "note_vi": "Giày Yonex tầm trung, form rộng 3E hợp bàn chân bè, có đệm Power Cushion.",
+   "sources": [
+    "https://shopvnb.com/giay-cau-long-yonex-shb101cex.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "yonex-power-cushion-65z",
+   "brand": "Yonex",
+   "model": "Power Cushion 65Z (SHB 65Z VA)",
+   "price_vnd": [
+    2440000,
+    3190000
+   ],
+   "traits": [
+    "cushion",
+    "stability",
+    "durable"
+   ],
+   "note_vi": "Giày Yonex cao cấp toàn diện, đệm Power Cushion+ êm; có bản Wide riêng cho bàn chân bè.",
+   "sources": [
+    "https://shopvnb.com/giay-cau-long-yonex-shb-65z-va-men.html",
+    "https://shopvnb.com/giay-cau-long-yonex-shb-65z-va-wide.html"
+   ],
+   "uncertain": [
+    "model"
+   ]
+  },
+  {
+   "id": "yonex-aerus-z2-wide",
+   "brand": "Yonex",
+   "model": "Aerus Z2 Wide",
+   "price_vnd": [
+    2690000,
+    2950000
+   ],
+   "traits": [
+    "light",
+    "cushion",
+    "wide_fit"
+   ],
+   "note_vi": "Giày nhẹ của Yonex, bản Wide cho bàn chân bè, hợp người thích di chuyển nhanh.",
+   "sources": [
+    "https://shopvnb.com/giay-cau-long-yonex-aerus-z2-wide-xanh-sang-chinh-hang.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "victor-p9200",
+   "brand": "Victor",
+   "model": "P9200 (cHP / NTD)",
+   "price_vnd": [
+    1550000,
+    2000000
+   ],
+   "traits": [
+    "cushion",
+    "stability"
+   ],
+   "note_vi": "Dòng giày Victor nhiều phiên bản, đệm HYPEREVA êm, tấm chống xoắn giữ ổn định.",
+   "sources": [
+    "https://shopvnb.com/giay-cau-long-victor-p9200-chp-a-trang-chinh-hang.html",
+    "https://shopvnb.com/giay-cau-long-victor-p9200ntd-f-at-trang-chinh-hang.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "lining-blade-2-se",
+   "brand": "Li-Ning",
+   "model": "Blade 2 SE (AYTW001)",
+   "price_vnd": [
+    1330000,
+    1490000
+   ],
+   "traits": [
+    "cushion",
+    "stability"
+   ],
+   "note_vi": "Giày Li-Ning tầm trung, đệm Cloud êm, ổn định khi đổi hướng.",
+   "sources": [
+    "https://shopvnb.com/giay-cau-long-lining-blade-2-se-unisex-p-aytw001-3v.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "mizuno-wave-fang-el-2",
+   "brand": "Mizuno",
+   "model": "Wave Fang EL 2",
+   "price_vnd": [
+    1850000,
+    2500000
+   ],
+   "traits": [
+    "cushion",
+    "stability",
+    "durable"
+   ],
+   "note_vi": "Đế Wave êm và ổn định, đế XG bền, bám sân tốt.",
+   "sources": [
+    "https://shopvnb.com/giay-cau-long-mizuno-wave-fang-el-2.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "asics-gel-rocket-12",
+   "brand": "Asics",
+   "model": "Gel-Rocket 12",
+   "price_vnd": [
+    1450000,
+    1900000
+   ],
+   "traits": [
+    "cushion",
+    "stability"
+   ],
+   "note_vi": "Giày Asics tầm trung, đệm GEL, có thêm bản Wide; dùng cho sân trong nhà.",
+   "sources": [
+    "https://shopvnb.com/giay-cau-long-asics-gel-rocket-12-men.html"
+   ],
+   "uncertain": []
+  }
+ ],
+ "shuttles": [
+  {
+   "id": "vina-star-xanh",
+   "brand": "Vina Star",
+   "model": "Vina Star Xanh (tập luyện)",
+   "price_vnd_per_tube": [
+    250000,
+    250000
+   ],
+   "grade": "training",
+   "note_vi": "Cầu tập luyện lông tự nhiên, bay chậm, khá bền cho người mới.",
+   "sources": [
+    "https://shopvnb.com/ong-cau-long-vina-star-xanh-tap-luyen-12-qua.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "ba-sao-pro2",
+   "brand": "Ba Sao",
+   "model": "Ba Sao Pro2",
+   "price_vnd_per_tube": [
+    240000,
+    240000
+   ],
+   "grade": "club",
+   "note_vi": "Cầu Ba Sao giá mềm, có nhiều tốc độ (74 đến 79); nên hỏi số quả mỗi ống khi mua.",
+   "sources": [
+    "https://shopvnb.com/ong-cau-long-ba-sao-pro2.html"
+   ],
+   "uncertain": [
+    "price_vnd_per_tube"
+   ]
+  },
+  {
+   "id": "le-quang-gold-g8",
+   "brand": "Lê Quang",
+   "model": "Gold G8",
+   "price_vnd_per_tube": [
+    260000,
+    260000
+   ],
+   "grade": "club",
+   "note_vi": "Lông vịt, tốc 74 và 75, độ bền khá, hợp đánh đôi phong trào.",
+   "sources": [
+    "https://shopvnb.com/ong-cau-long-le-quang-vang.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "vbcs",
+   "brand": "VBCS",
+   "model": "VBCS",
+   "price_vnd_per_tube": [
+    260000,
+    290000
+   ],
+   "grade": "club",
+   "note_vi": "Lông ngỗng tự nhiên, bay ổn định, dùng được cả đánh đơn lẫn đánh đôi.",
+   "sources": [
+    "https://shopvnb.com/ong-cau-long-vbcs.html"
+   ],
+   "uncertain": []
+  },
+  {
+   "id": "hai-yen-s90",
+   "brand": "Hải Yến",
+   "model": "S90",
+   "price_vnd_per_tube": [
+    310000,
+    310000
+   ],
+   "grade": "club",
+   "note_vi": "Cầu phổ thông nhiều nhóm phong trào dùng; tốc 74 bay chậm, 75 bay nhanh hơn.",
+   "sources": [
+    "https://shopvnb.com/ong-cau-long-hai-yen-s90.html"
+   ],
+   "uncertain": [
+    "grade"
+   ]
+  },
+  {
+   "id": "yonex-aerosensa-40",
+   "brand": "Yonex",
+   "model": "Aerosensa 40 (AS-40)",
+   "price_vnd_per_tube": [
+    1660000,
+    1660000
+   ],
+   "grade": "tournament",
+   "note_vi": "Cầu lông ngỗng thi đấu của Yonex, bay ổn định nhưng giá cao, hợp dùng cho giải.",
+   "sources": [
+    "https://shopvnb.com/ong-cau-long-yonex-as40.html"
+   ],
+   "uncertain": []
+  }
+ ]
 }
