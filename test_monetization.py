@@ -124,3 +124,21 @@ def test_monetization_config_env_tracking_and_admin_stats(tmp_path, monkeypatch)
         assert body["monetization"]["by_type"]["tip_open"]["total"] >= 1
         assert body["monetization"]["by_type"]["affiliate_click"]["total"] >= 1
         assert body["config_status"] == {"tip_active": True, "sponsor_active": True, "affiliates_count": 1}
+
+
+def test_default_monetization_json_is_valid(monkeypatch):
+    monkeypatch.delenv("SMASHPAY_MONETIZATION_FILE", raising=False)
+    monkeypatch.delenv("SMASHPAY_TIP_BANK_ID", raising=False)
+    monkeypatch.delenv("SMASHPAY_TIP_ACCOUNT_NO", raising=False)
+    monkeypatch.delenv("SMASHPAY_TIP_ACCOUNT_NAME", raising=False)
+    monkeypatch.delenv("SMASHPAY_AFFILIATES_JSON", raising=False)
+
+    with TestClient(app) as client:
+        res = client.get("/api/monetization/config")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["tip"]["bank_id"] == "CAKE"
+        assert data["tip"]["account_no"] == "0366866248"
+        assert data["tip"]["account_name"] == "CAO HOAI SANG"
+        assert len(data["affiliates"]) == 4
+        assert all(item["url"].startswith("https://") for item in data["affiliates"])

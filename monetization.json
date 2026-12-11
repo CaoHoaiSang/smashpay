@@ -1,9 +1,9 @@
 {
   "tip": {
     "enabled": true,
-    "bank_id": "",
-    "account_no": "",
-    "account_name": "",
+    "bank_id": "CAKE",
+    "account_no": "0366866248",
+    "account_name": "CAO HOAI SANG",
     "title": "Mời tác giả ly cà phê",
     "subtitle": "SmashPay miễn phí cho mọi nhóm cầu lông. Nếu app giúp bạn tính tiền nhàn hơn, mời mình ly cà phê duy trì server nhé!",
     "amounts": [15000, 30000, 50000],
@@ -22,32 +22,42 @@
     {
       "id": "shuttle",
       "category_tag": "Tiêu hao mỗi buổi",
-      "title": "Ống cầu lông chuẩn thi đấu",
-      "subtitle": "Hải Yến / Thành Công / Yonex chính hãng",
+      "title": "Ống cầu lông Hải Yến / Thành Công",
+      "subtitle": "Cầu bay đầm, bền lông, giá tốt cho nhóm đánh thường xuyên",
       "badge": "Bán chạy",
-      "price_hint": "",
-      "cta_text": "Xem giá tốt",
-      "url": ""
+      "price_hint": "Từ ~240k/ống",
+      "cta_text": "Tìm trên Shopee",
+      "url": "https://shopee.vn/search?keyword=%E1%BB%91ng+c%E1%BA%A7u+l%C3%B4ng+h%E1%BA%A3i+y%E1%BA%BFn+ch%C3%ADnh+h%C3%A3ng"
     },
     {
       "id": "grip",
       "category_tag": "Phụ kiện vợt",
-      "title": "Quấn cán chống trượt thấm mồ hôi",
-      "subtitle": "Combo 5–10 cuộn dùng cả tháng",
+      "title": "Quấn cán vợt VS / Yonex chống trượt",
+      "subtitle": "Cao su non thấm hút mồ hôi tốt, mua combo tiết kiệm hơn",
       "badge": "Tiết kiệm",
-      "price_hint": "",
-      "cta_text": "Xem mẫu",
-      "url": ""
+      "price_hint": "Combo 5–10 cái",
+      "cta_text": "Tìm trên Shopee",
+      "url": "https://shopee.vn/search?keyword=qu%E1%BA%A5n+c%C3%A1n+v%E1%BB%A3t+c%E1%BA%A7u+l%C3%B4ng+vs+yonex"
+    },
+    {
+      "id": "string",
+      "category_tag": "Đan cước vợt",
+      "title": "Cước đan vợt Yonex BG65 / BG80 / Exbolt",
+      "subtitle": "Đủ độ nảy và bền cho phong trào, mua sẵn mang ra tiệm đan",
+      "badge": "Phổ biến",
+      "price_hint": "Từ ~130k/vỉ",
+      "cta_text": "Tìm trên Shopee",
+      "url": "https://shopee.vn/search?keyword=c%C6%B0%E1%BB%9Bc+%C4%91an+v%E1%BB%A3t+c%E1%BA%A7u+l%C3%B4ng+yonex"
     },
     {
       "id": "drink",
       "category_tag": "Bù nước trên sân",
-      "title": "Bột / Viên sủi điện giải thể thao",
-      "subtitle": "Chống chuột rút khi đánh 2–3 tiếng",
+      "title": "Viên sủi / Bột điện giải thể thao",
+      "subtitle": "Bù khoáng chống chuột rút khi đánh kéo dài 2–3 tiếng",
       "badge": "Gợi ý",
-      "price_hint": "",
-      "cta_text": "Xem ưu đãi",
-      "url": ""
+      "price_hint": "Từ ~45k/tuýp",
+      "cta_text": "Tìm trên Shopee",
+      "url": "https://shopee.vn/search?keyword=vi%C3%AAn+s%E1%BB%A7i+%C4%91i%E1%BB%87n+gi%E1%BA%A3i+th%E1%BB%83+thao"
     }
   ]
 }
