@@ -142,3 +142,57 @@ def test_signup_validation():
         assert client.post(f"/api/public/signups/{link}/entries", json={"name": "x" * 41}).status_code == 422
         empty = _sheet(client, token, title="Trống")
         assert client.post(f"/api/signups/{empty['id']}/session", headers=_auth(token)).status_code == 400
+
+
+def test_weekly_sheet_rolls_forward_and_old_link_follows(monkeypatch):
+    import api.routes_signups as routes
+    from datetime import date
+
+    with TestClient(app) as client:
+        token, _ = _group(client, name="CLB Hằng Tuần")
+        monkeypatch.setattr(routes, "today_vn", lambda: date(2026, 12, 12))
+        sheet = _sheet(client, token, title="Cầu lông Thứ 6, 18/12", repeat_weekly=True)
+        assert sheet["repeat_weekly"] is True and sheet["next"] is None
+        link = sheet["token"]
+        client.post(f"/api/public/signups/{link}/entries", json={"name": "Tú", "device_key": "device-tu-0001"})
+
+        # Before the evening the link shows this week's sheet, and nothing new is made.
+        assert client.get(f"/api/public/signups/{link}").json()["starts_at"] == "2026-12-18 19:00"
+        assert len(client.get("/api/signups", headers=_auth(token)).json()) == 1
+
+        # Two weeks later: the old link opens the nearest evening still to come, with an
+        # empty list, the same weekday and time, and the date in the title moved along.
+        monkeypatch.setattr(routes, "today_vn", lambda: date(2026, 12, 28))
+        public = client.get(f"/api/public/signups/{link}").json()
+        assert public["starts_at"] == "2027-01-01 19:00" and public["title"] == "Cầu lông Thứ 6, 01/01"
+        assert public["token"] != link and public["going"] == [] and public["repeat_weekly"] is True
+        added = client.post(f"/api/public/signups/{link}/entries", json={"name": "Vy", "device_key": "device-vy-0001"}).json()
+        assert added["token"] == public["token"] and [e["name"] for e in added["going"]] == ["Vy"]
+        # Asking again does not open another week.
+        assert client.get(f"/api/public/signups/{link}").json()["token"] == public["token"]
+        listed = client.get("/api/signups", headers=_auth(token)).json()
+        assert [s["starts_at"][:10] for s in listed] == ["2027-01-01"]
+
+
+def test_converting_a_weekly_sheet_opens_next_week_and_manual_copy():
+    with TestClient(app) as client:
+        token, _ = _group(client, name="CLB Tuần Sau")
+        sheet = _sheet(client, token, repeat_weekly=True)
+        client.post(f"/api/signups/{sheet['id']}/entries", headers=_auth(token), json={"name": "Hoàng"})
+        res = client.post(f"/api/signups/{sheet['id']}/session", headers=_auth(token))
+        assert res.status_code == 200, res.text
+        nxt = res.json()["next"]
+        assert nxt["starts_at"] == "2026-12-25 19:00" and nxt["repeat_weekly"] is True and nxt["going"] == []
+        listed = {s["id"]: s for s in client.get("/api/signups", headers=_auth(token)).json()}
+        assert listed[sheet["id"]]["next"]["id"] == nxt["id"]
+
+        # A one-off sheet can be copied to next week by hand; asking twice gives the same copy.
+        one_off = _sheet(client, token, date="2026-12-20")
+        first = client.post(f"/api/signups/{one_off['id']}/next", headers=_auth(token))
+        again = client.post(f"/api/signups/{one_off['id']}/next", headers=_auth(token))
+        assert first.status_code == 201 and first.json()["id"] == again.json()["id"]
+        assert first.json()["starts_at"] == "2026-12-27 19:00" and first.json()["repeat_weekly"] is False
+
+        # Turning the repeat off is a plain update.
+        off = client.patch(f"/api/signups/{nxt['id']}", headers=_auth(token), json={"repeat_weekly": False}).json()
+        assert off["repeat_weekly"] is False

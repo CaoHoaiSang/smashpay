@@ -404,6 +404,14 @@ def _ensure_signup_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_signup_entries ON signup_entries(signup_id, id);
         """
     )
+    # Weekly sheets: repeat_weekly opens next week's sheet by itself (next_id points to it),
+    # and an old link follows the chain to the nearest evening that has not passed yet.
+    cur.execute("PRAGMA table_info(signups)")
+    columns = {row[1] for row in cur.fetchall()}
+    if "repeat_weekly" not in columns:
+        cur.execute("ALTER TABLE signups ADD COLUMN repeat_weekly INTEGER NOT NULL DEFAULT 0")
+    if "next_id" not in columns:
+        cur.execute("ALTER TABLE signups ADD COLUMN next_id INTEGER DEFAULT NULL")
 
 
 def _ensure_guest_fee_columns(cur) -> None:

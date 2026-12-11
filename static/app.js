@@ -2605,7 +2605,7 @@ function renderSignupsCard() {
       (s) => `
       <button type="button" class="signup-row ${s.status !== "open" ? "is-closed" : ""}" data-signup-manage="${s.id}">
         <span class="signup-row-main">
-          <strong>${escapeHtml(s.title)}</strong>
+          <strong>${escapeHtml(s.title)}${s.repeat_weekly ? ` <span class="signup-weekly-pill">Hằng tuần</span>` : ""}</strong>
           <small>${escapeHtml(signupWhen(s.starts_at))}${s.venue ? ` · ${escapeHtml(s.venue)}` : ""}</small>
         </span>
         <span class="signup-row-seats">${escapeHtml(signupSeatsText(s))}${s.session_id ? " · đã tạo buổi" : s.status !== "open" ? " · đã đóng" : ""}</span>
@@ -2628,6 +2628,7 @@ function openSignupCreate() {
   document.getElementById("input-signup-slots").value = last?.slots || 12;
   document.getElementById("input-signup-fee").value = last?.guest_fee || "";
   document.getElementById("input-signup-note").value = "";
+  document.getElementById("input-signup-repeat").checked = Boolean(last?.repeat_weekly);
   openModal("modal-signup-new");
 }
 
@@ -2648,6 +2649,7 @@ async function submitSignupCreate(e) {
         slots: readMoneyInput("input-signup-slots", 0),
         guest_fee: readMoneyInput("input-signup-fee", 0),
         note: document.getElementById("input-signup-note").value.trim(),
+        repeat_weekly: document.getElementById("input-signup-repeat").checked,
       }),
     });
     closeModal("modal-signup-new");
@@ -2670,6 +2672,7 @@ function signupShareText(s) {
   if (s.guest_fee) lines.push(`🎟️ Khách vãng lai: ${vnd(s.guest_fee)}/người`);
   if (s.note) lines.push(`📝 ${s.note}`);
   lines.push(`👉 ${signupLink(s.token)}`);
+  if (s.repeat_weekly) lines.push("🔁 Lịch hằng tuần — link này dùng được mọi tuần, ghim lại nhé!");
   return lines.join("\n");
 }
 
@@ -2728,6 +2731,17 @@ function renderSignupManage() {
       }
       <button type="button" class="btn btn-ghost btn-sm" data-signup-toggle>${s.status === "open" ? "Đóng đăng ký" : "Mở lại đăng ký"}</button>
     </div>
+    <div class="signup-weekly">
+      <label class="checkbox-inline">
+        <input type="checkbox" data-signup-repeat ${s.repeat_weekly ? "checked" : ""} />
+        <span>Lặp lại hằng tuần <small class="muted">— qua buổi tự mở lịch tuần sau, link cũ vẫn dùng được</small></span>
+      </label>
+      ${
+        s.next
+          ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-open="${s.next.id}">Lịch tuần sau: ${escapeHtml(signupWhen(s.next.starts_at))} ›</button>`
+          : `<button type="button" class="btn btn-ghost btn-xs" data-signup-next>+ Tạo lịch tuần sau</button>`
+      }
+    </div>
     <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
     ${s.going.length ? `<ol class="signup-people">${s.going.map((e, i) => person(e, i, false)).join("")}</ol>` : `<p class="muted small">Chưa có ai. Gửi link để mọi người tự ghi tên.</p>`}
     ${
@@ -2769,6 +2783,18 @@ function bindSignupEvents() {
     const s = currentSignup();
     if (!s) return;
     if (e.target.closest("[data-signup-share]")) return shareSignup(s);
+    const openOther = e.target.closest("[data-signup-open]");
+    if (openOther) {
+      signupState.manageId = Number(openOther.dataset.signupOpen);
+      return renderSignupManage();
+    }
+    if (e.target.closest("[data-signup-next]")) {
+      return signupAction(async () => {
+        const nxt = await api(`/api/signups/${s.id}/next`, { method: "POST" });
+        signupState.manageId = nxt.id;
+        showToast(`Đã tạo lịch ${signupWhen(nxt.starts_at)}. Bấm "Gửi link vào Zalo" để mời mọi người.`);
+      });
+    }
     const remove = e.target.closest("[data-signup-remove]");
     if (remove) {
       return signupAction(() => api(`/api/signups/${s.id}/entries/${remove.dataset.signupRemove}`, { method: "DELETE" }));
@@ -2797,13 +2823,23 @@ function bindSignupEvents() {
         state.current = res.session;
         renderCurrentSession();
         switchTab("session");
+        const nextNote = res.next ? ` Lịch tuần sau (${signupWhen(res.next.starts_at)}) đã mở sẵn, link cũ vẫn dùng được.` : "";
         showToast(
-          res.new_members.length
+          (res.new_members.length
             ? `Đã tạo buổi. Thêm ${res.new_members.length} khách mới: ${res.new_members.join(", ")}. Giờ nhập tiền sân, cầu nhé!`
-            : "Đã tạo buổi từ danh sách đăng ký. Giờ nhập tiền sân, cầu nhé!"
+            : "Đã tạo buổi từ danh sách đăng ký. Giờ nhập tiền sân, cầu nhé!") + nextNote
         );
       });
     }
+  });
+  manage?.addEventListener("change", (e) => {
+    const box = e.target.closest("[data-signup-repeat]");
+    const s = currentSignup();
+    if (!box || !s) return;
+    signupAction(
+      () => api(`/api/signups/${s.id}`, { method: "PATCH", body: JSON.stringify({ repeat_weekly: box.checked }) }),
+      box.checked ? "Đã bật lặp hằng tuần — link này dùng được mọi tuần." : "Đã tắt lặp hằng tuần."
+    );
   });
   manage?.addEventListener("submit", (e) => {
     const form = e.target.closest("[data-signup-add]");
@@ -2885,6 +2921,7 @@ function renderPublicSignup(highlightId = 0) {
       ${s.guest_fee ? `<span class="signup-fee-pill">Khách vãng lai: ${vnd(s.guest_fee)}/người</span>` : ""}
     </div>
     ${s.note ? `<p class="signup-note">${escapeHtml(s.note)}</p>` : ""}
+    ${s.repeat_weekly ? `<p class="muted small signup-weekly-note">Lịch hằng tuần — link này luôn mở buổi gần nhất, lưu lại để tuần sau đăng ký tiếp.</p>` : ""}
     ${
       s.status === "open"
         ? `<form class="signup-add signup-add-public" data-signup-public-add>

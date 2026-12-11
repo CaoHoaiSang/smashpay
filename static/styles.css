@@ -6705,6 +6705,56 @@ body.is-pro-group .tip-nudge {
   text-underline-offset: 3px;
 }
 
+/* Weekly sign-up sheets */
+.signup-weekly-pill {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #ede9fe;
+  color: #6d28d9;
+  font-size: 0.7rem;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
+.signup-weekly {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin: 10px 0 4px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f5f3ff;
+  font-size: 0.86rem;
+}
+
+.signup-weekly .checkbox-inline,
+.signup-repeat-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.signup-repeat-toggle {
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f5f3ff;
+  font-size: 0.86rem;
+}
+
+.signup-repeat-toggle input,
+.signup-weekly input {
+  margin-top: 3px;
+}
+
+.signup-weekly-note {
+  margin: 4px 0 8px;
+}
+
 /* Scoreboard playing a Giải mini match */
 .sb-tour-banner {
   display: flex;

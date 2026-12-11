@@ -4,14 +4,18 @@ The group creates a sheet and shares /?dk=<token> in its Zalo chat. Anyone with 
 sees the time, place and who is coming, and adds a name; past the slot count names go to
 the waiting list. When the evening comes, the group turns the confirmed names into a
 session (matching existing members by name, adding the rest as drop-in players).
+
+Weekly sheets (repeat_weekly) open next week's sheet once the evening has passed or the
+sheet became a session, so the group pins one link in its chat: an old link follows
+next_id to the nearest evening still to come.
 """
 
 import re
 import secrets
 import string
 import unicodedata
-from datetime import timedelta
-from typing import Any, Dict, List
+from datetime import date, timedelta
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -28,6 +32,7 @@ TOKEN_ALPHABET = string.ascii_uppercase + string.digits
 TOKEN_RE = re.compile(r"^[A-Z0-9]{6,16}$")
 # Sheets stay in the group's list until two days after the evening.
 KEEP_DAYS = 2
+MAX_OPEN = 10
 
 
 def name_key(name: str) -> str:
@@ -79,6 +84,7 @@ def _public_view(cur, signup) -> Dict[str, Any]:
         "guest_fee": int(signup["guest_fee"] or 0),
         "note": signup["note"],
         "status": signup["status"],
+        "repeat_weekly": bool(signup.get("repeat_weekly")),
         "group_name": group["name"] if group else "",
         "going": [{"id": e["id"], "name": e["name"]} for e in lists["going"]],
         "waitlist": [{"id": e["id"], "name": e["name"]} for e in lists["waitlist"]],
@@ -90,6 +96,8 @@ def _group_view(cur, signup) -> Dict[str, Any]:
     view["id"] = int(signup["id"])
     view["session_id"] = signup["session_id"]
     view["created_at"] = signup["created_at"]
+    nxt = _existing_next(cur, signup)
+    view["next"] = {"id": int(nxt["id"]), "starts_at": nxt["starts_at"]} if nxt else None
     return view
 
 
@@ -99,6 +107,83 @@ def _signup_for_group(cur, signup_id: int, group_id: int):
     if not row:
         raise HTTPException(status_code=404, detail="Không tìm thấy lịch đăng ký.")
     return row
+
+
+def _sheet_date(signup) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(signup["starts_at"])[:10])
+    except ValueError:
+        return None
+
+
+def _existing_next(cur, signup):
+    next_id = signup["next_id"] if "next_id" in signup.keys() else None
+    if not next_id:
+        return None
+    cur.execute("SELECT * FROM signups WHERE id = ? AND group_id = ?", (next_id, signup["group_id"]))
+    return cur.fetchone()
+
+
+def _open_count(cur, group_id: int) -> int:
+    cur.execute(
+        "SELECT COUNT(*) AS n FROM signups WHERE group_id = ? AND status = 'open' AND session_id IS NULL",
+        (group_id,),
+    )
+    return int(cur.fetchone()["n"])
+
+
+def _create_next(cur, signup):
+    """Next week's copy of a sheet (same weekday, time, place, slots, price), or the one
+    made before. Never in the past: weeks are skipped up to today. None at the open limit."""
+    existing = _existing_next(cur, signup)
+    if existing:
+        return existing
+    start = _sheet_date(signup)
+    if start is None or _open_count(cur, signup["group_id"]) >= MAX_OPEN:
+        return None
+    today = today_vn()
+    new_day = start + timedelta(days=7)
+    while new_day < today:
+        new_day += timedelta(days=7)
+    time_part = str(signup["starts_at"])[10:]
+    old_dm, new_dm = start.strftime("%d/%m"), new_day.strftime("%d/%m")
+    title = str(signup["title"]).replace(old_dm, new_dm)[:120]
+    cur.execute(
+        """
+        INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            signup["group_id"],
+            _new_token(cur),
+            title,
+            new_day.isoformat() + time_part,
+            signup["venue"],
+            signup["slots"],
+            signup["guest_fee"],
+            signup["note"],
+            int(bool(signup["repeat_weekly"])),
+        ),
+    )
+    next_id = int(cur.lastrowid)
+    cur.execute("UPDATE signups SET next_id = ? WHERE id = ?", (next_id, signup["id"]))
+    cur.execute("SELECT * FROM signups WHERE id = ?", (next_id,))
+    return cur.fetchone()
+
+
+def _roll_weekly(cur, signup):
+    """For a weekly sheet whose evening has passed: the sheet people should see now."""
+    for _ in range(60):
+        start = _sheet_date(signup)
+        if not signup["repeat_weekly"] or start is None or start >= today_vn():
+            return signup
+        nxt = _create_next(cur, signup)
+        if nxt is None:
+            return signup
+        # The evening is over: the old sheet stops taking names and leaves the open count.
+        cur.execute("UPDATE signups SET status = 'closed' WHERE id = ? AND status = 'open'", (signup["id"],))
+        signup = nxt
+    return signup
 
 
 def _add_entry(cur, signup, name: str, device_key: str) -> Dict[str, Any]:
@@ -128,7 +213,16 @@ def list_signups(access: Dict[str, Any] = Depends(require_access)):
         cur.execute(
             """
             SELECT * FROM signups
-            WHERE group_id = ? AND (substr(starts_at, 1, 10) >= ? OR (status = 'open' AND session_id IS NULL))
+            WHERE group_id = ? AND repeat_weekly = 1 AND next_id IS NULL AND substr(starts_at, 1, 10) < ?
+            """,
+            (access["group_id"], today_vn().isoformat()),
+        )
+        for row in cur.fetchall():
+            _roll_weekly(cur, row)
+        cur.execute(
+            """
+            SELECT * FROM signups
+            WHERE group_id = ? AND (substr(starts_at, 1, 10) >= ? OR (status = 'open' AND session_id IS NULL AND next_id IS NULL))
             ORDER BY starts_at ASC, id ASC
             LIMIT 10
             """,
@@ -141,16 +235,12 @@ def list_signups(access: Dict[str, Any] = Depends(require_access)):
 def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_access)):
     starts_at = f"{payload.date} {payload.time}".strip()
     with db_cursor() as cur:
-        cur.execute(
-            "SELECT COUNT(*) AS n FROM signups WHERE group_id = ? AND status = 'open' AND session_id IS NULL",
-            (access["group_id"],),
-        )
-        if int(cur.fetchone()["n"]) >= 10:
+        if _open_count(cur, access["group_id"]) >= MAX_OPEN:
             raise HTTPException(status_code=409, detail="Nhóm đang mở 10 lịch đăng ký. Đóng bớt lịch cũ trước nhé.")
         cur.execute(
             """
-            INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 access["group_id"],
@@ -161,6 +251,7 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
                 payload.slots,
                 payload.guest_fee,
                 payload.note.strip(),
+                int(payload.repeat_weekly),
             ),
         )
         signup_id = int(cur.lastrowid)
@@ -174,8 +265,23 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
         row = _signup_for_group(cur, signup_id, access["group_id"])
         status = payload.status or row["status"]
         slots = payload.slots if payload.slots is not None else row["slots"]
-        cur.execute("UPDATE signups SET status = ?, slots = ? WHERE id = ?", (status, slots, signup_id))
+        repeat = int(payload.repeat_weekly) if payload.repeat_weekly is not None else int(row["repeat_weekly"])
+        cur.execute(
+            "UPDATE signups SET status = ?, slots = ?, repeat_weekly = ? WHERE id = ?",
+            (status, slots, repeat, signup_id),
+        )
         return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
+
+
+@router.post("/api/signups/{signup_id}/next", status_code=201)
+def next_week_signup(signup_id: int, access: Dict[str, Any] = Depends(require_access)):
+    """Copy a sheet to the same weekday next week (or return the copy made before)."""
+    with db_cursor() as cur:
+        row = _signup_for_group(cur, signup_id, access["group_id"])
+        nxt = _create_next(cur, row)
+        if nxt is None:
+            raise HTTPException(status_code=409, detail="Nhóm đang mở 10 lịch đăng ký. Đóng bớt lịch cũ trước nhé.")
+        return _group_view(cur, nxt)
 
 
 @router.delete("/api/signups/{signup_id}")
@@ -246,12 +352,18 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
         ),
         access,
     )
+    next_view = None
     with db_cursor() as cur:
         cur.execute(
             "UPDATE signups SET session_id = ?, status = 'closed' WHERE id = ?",
             (full["session"]["id"], signup_id),
         )
-    return {"session": full, "new_members": added}
+        if signup.get("repeat_weekly"):
+            row = _signup_for_group(cur, signup_id, group_id)
+            nxt = _create_next(cur, row)
+            if nxt is not None:
+                next_view = _group_view(cur, nxt)
+    return {"session": full, "new_members": added, "next": next_view}
 
 
 # ---------- Public link ----------
@@ -265,7 +377,7 @@ def _public_signup(cur, token: str):
     row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Link đăng ký không đúng hoặc đã bị xóa.")
-    return row
+    return _roll_weekly(cur, row)
 
 
 @router.get("/api/public/signups/{token}")

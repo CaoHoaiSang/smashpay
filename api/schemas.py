@@ -281,11 +281,13 @@ class SignupIn(BaseModel):
     slots: int = Field(default=0, ge=0, le=200)
     guest_fee: int = Field(default=0, ge=0, le=10_000_000)
     note: str = Field(default="", max_length=300)
+    repeat_weekly: bool = False
 
 
 class SignupUpdate(BaseModel):
     status: Optional[Literal["open", "closed"]] = None
     slots: Optional[int] = Field(default=None, ge=0, le=200)
+    repeat_weekly: Optional[bool] = None
 
 
 class SignupEntryIn(BaseModel):
