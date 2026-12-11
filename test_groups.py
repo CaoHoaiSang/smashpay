@@ -5,8 +5,10 @@ os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="smashpay-groups-")
 
 from fastapi.testclient import TestClient
 
+from api.deps import reset_limiters
+from api.ledger import _prune_all_orphaned_expense_participants
 from database import DATA_DIR, db_cursor, init_db
-from main import _prune_all_orphaned_expense_participants, app
+from main import app
 
 
 def _auth(token: str) -> dict:
@@ -312,3 +314,43 @@ def test_removing_session_participant_prunes_expense_splits_and_template_clone()
         parking = next(e for e in non_session_exp.json()["expenses"] if e["category"] == "parking")
         assert parking["computed_total"] == 25000
         assert parking["participant_ids"] == sorted(five_ids)
+
+
+def test_group_endpoints_throttle_abuse_per_ip():
+    init_db()
+    reset_limiters()
+    try:
+        with TestClient(app) as client:
+            real = client.post("/api/groups", json={"name": "Nhóm thật"}).json()["group"]
+
+            guesser = {"X-Forwarded-For": "192.0.2.50"}
+            for i in range(30):
+                miss = client.get("/api/groups/lookup", params={"code": f"ZZZZ{i:02d}"}, headers=guesser)
+                assert miss.status_code == 404
+            # Locked out after 30 misses, even for a correct code, on lookup and join alike.
+            assert client.get("/api/groups/lookup", params={"code": real["invite_code"]}, headers=guesser).status_code == 429
+            assert client.post("/api/groups/join", headers=guesser, json={"code": real["owner_code"]}).status_code == 429
+            # Other devices are unaffected.
+            assert client.get("/api/groups/lookup", params={"code": real["invite_code"]}).status_code == 200
+
+            creator = {"X-Forwarded-For": "192.0.2.60"}
+            for i in range(20):
+                assert client.post("/api/groups", headers=creator, json={"name": f"Nhóm {i}"}).status_code == 201
+            assert client.post("/api/groups", headers=creator, json={"name": "Nhóm thừa"}).status_code == 429
+
+            requester = {"X-Forwarded-For": "192.0.2.70"}
+            for i in range(20):
+                sent = client.post(
+                    "/api/groups/requests",
+                    headers=requester,
+                    json={"code": real["invite_code"], "display_name": f"Máy {i}"},
+                )
+                assert sent.status_code == 202
+            spam = client.post(
+                "/api/groups/requests",
+                headers=requester,
+                json={"code": real["invite_code"], "display_name": "Máy spam"},
+            )
+            assert spam.status_code == 429
+    finally:
+        reset_limiters()

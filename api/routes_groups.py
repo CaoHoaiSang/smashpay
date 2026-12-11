@@ -1,0 +1,389 @@
+"""Groups: create/join, join requests, devices, invite codes and backups."""
+
+import os
+import sqlite3
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
+
+from api.deps import (
+    _client_ip,
+    _code_failures,
+    _group_create_limiter,
+    _join_request_limiter,
+    require_access,
+    require_owner,
+)
+from api.schemas import GroupCreate, GroupJoin, GroupRequestIn
+from database import DB_PATH, db_cursor, make_code
+
+router = APIRouter()
+
+
+def _public_group(access: Dict[str, Any]) -> Dict[str, Any]:
+    group = {
+        "id": access["group_id"],
+        "name": access["name"],
+        "invite_code": access["invite_code"],
+        "role": access["role"],
+    }
+    if access["role"] == "owner":
+        group["owner_code"] = access["owner_code"]
+    return group
+
+
+def _issue_token(cur, group_id: int, role: str, label: str = "") -> str:
+    token = make_code(24)
+    device_key = _fresh_device_key(cur)
+    cur.execute(
+        """
+        INSERT INTO access_tokens (token, group_id, role, label, device_key, status)
+        VALUES (?, ?, ?, ?, ?, 'active')
+        """,
+        (token, group_id, role, label.strip()[:40], device_key),
+    )
+    return token
+
+
+def _fresh_device_key(cur) -> str:
+    for _ in range(8):
+        key = make_code(12)
+        cur.execute("SELECT 1 FROM access_tokens WHERE device_key = ?", (key,))
+        if not cur.fetchone():
+            return key
+    raise HTTPException(status_code=500, detail="Không tạo được máy vào nhóm. Thử lại.")
+
+
+def _normalize_code(code: str) -> str:
+    return "".join(ch for ch in code.upper() if ch.isalnum())
+
+
+def _fresh_code(cur, column: str, length: int) -> str:
+    if column not in ("invite_code", "owner_code"):
+        raise HTTPException(status_code=500, detail="Không tạo được mã nhóm.")
+    for _ in range(8):
+        code = make_code(length)
+        cur.execute(f"SELECT 1 FROM groups WHERE {column} = ?", (code,))
+        if not cur.fetchone():
+            return code
+    raise HTTPException(status_code=500, detail="Không tạo được mã nhóm. Thử lại.")
+
+
+def _legacy_unclaimed(cur) -> bool:
+    cur.execute("SELECT COUNT(*) AS n FROM groups")
+    groups = cur.fetchone()["n"]
+    cur.execute("SELECT COUNT(*) AS n FROM access_tokens")
+    tokens = cur.fetchone()["n"]
+    return groups == 1 and tokens == 0
+
+
+def _group_login(cur, group_row, role: str) -> Dict[str, Any]:
+    token = _issue_token(cur, group_row["id"], role)
+    group = {
+        "id": group_row["id"],
+        "name": group_row["name"],
+        "invite_code": group_row["invite_code"],
+        "role": role,
+    }
+    if role == "owner":
+        group["owner_code"] = group_row["owner_code"]
+    return {"token": token, "group": group}
+
+
+def _find_group_by_code(cur, raw_code: str, ip: str):
+    if _code_failures.blocked(ip):
+        raise HTTPException(status_code=429, detail="Thử sai mã nhóm quá nhiều lần. Đợi 10 phút rồi thử lại.")
+    code = _normalize_code(raw_code)
+    if len(code) < 4:
+        raise HTTPException(status_code=400, detail="Mã nhóm chưa đúng.")
+    cur.execute(
+        "SELECT * FROM groups WHERE invite_code = ? OR owner_code = ?",
+        (code, code),
+    )
+    row = cur.fetchone()
+    if not row:
+        # Count misses per IP so invite/owner codes cannot be enumerated.
+        _code_failures.record(ip)
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhóm với mã này.")
+    return code, row
+
+
+@router.get("/api/groups/status")
+def groups_status():
+    with db_cursor() as cur:
+        return {"legacy_unclaimed": _legacy_unclaimed(cur)}
+
+
+@router.post("/api/groups", status_code=201)
+def create_group(payload: GroupCreate, request: Request):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Hãy nhập tên nhóm.")
+    if not _group_create_limiter.hit(_client_ip(request)):
+        raise HTTPException(status_code=429, detail="Máy này vừa tạo quá nhiều nhóm. Thử lại sau ít phút.")
+    with db_cursor() as cur:
+        if _legacy_unclaimed(cur):
+            raise HTTPException(status_code=409, detail="Hãy nhận sổ cũ trước khi tạo nhóm mới.")
+        cur.execute(
+            "INSERT INTO groups (name, invite_code, owner_code) VALUES (?, ?, ?)",
+            (name, _fresh_code(cur, "invite_code", 6), _fresh_code(cur, "owner_code", 10)),
+        )
+        cur.execute("SELECT * FROM groups WHERE id = ?", (cur.lastrowid,))
+        return _group_login(cur, cur.fetchone(), "owner")
+
+
+@router.get("/api/groups/lookup")
+def lookup_group(code: str, request: Request):
+    with db_cursor() as cur:
+        normalized, row = _find_group_by_code(cur, code, _client_ip(request))
+        kind = "owner" if row["owner_code"] == normalized else "invite"
+        return {
+            "kind": kind,
+            "name": row["name"],
+            "needs_owner": _legacy_unclaimed(cur),
+        }
+
+
+@router.post("/api/groups/join")
+def join_group(payload: GroupJoin, request: Request):
+    with db_cursor() as cur:
+        code, row = _find_group_by_code(cur, payload.code, _client_ip(request))
+        if row["owner_code"] != code:
+            raise HTTPException(
+                status_code=400,
+                detail="Mã mời cần gõ tên và chờ chủ nhóm duyệt.",
+            )
+        return _group_login(cur, row, "owner")
+
+
+@router.post("/api/groups/requests", status_code=202)
+def create_join_request(payload: GroupRequestIn, request: Request):
+    name = payload.display_name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Hãy nhập tên để chủ nhóm nhận ra máy này.")
+    ip = _client_ip(request)
+    with db_cursor() as cur:
+        code, row = _find_group_by_code(cur, payload.code, ip)
+        if row["owner_code"] == code:
+            raise HTTPException(status_code=400, detail="Mã chủ vào thẳng, không cần chờ duyệt.")
+        if _legacy_unclaimed(cur):
+            raise HTTPException(status_code=409, detail="Nhóm này chưa có chủ để duyệt. Nhờ người giữ sổ nhận nhóm trước.")
+        if not _join_request_limiter.hit(ip):
+            raise HTTPException(status_code=429, detail="Máy này đã gửi quá nhiều yêu cầu vào nhóm. Thử lại sau.")
+        claim = make_code(24)
+        cur.execute(
+            """
+            INSERT INTO join_requests (group_id, display_name, claim_code, status)
+            VALUES (?, ?, ?, 'pending')
+            """,
+            (row["id"], name[:40], claim),
+        )
+        return {
+            "pending": True,
+            "claim_code": claim,
+            "group_name": row["name"],
+            "display_name": name[:40],
+        }
+
+
+@router.get("/api/groups/requests/status")
+def join_request_status(claim: str):
+    code = _normalize_code(claim)
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT r.status, r.access_token, r.display_name, g.name
+            FROM join_requests r
+            JOIN groups g ON g.id = r.group_id
+            WHERE r.claim_code = ?
+            """,
+            (code,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không thấy yêu cầu vào nhóm.")
+        body = {"status": row["status"], "group_name": row["name"], "display_name": row["display_name"]}
+        if row["status"] == "approved" and row["access_token"]:
+            cur.execute(
+                "SELECT 1 FROM access_tokens WHERE token = ? AND status = 'active'",
+                (row["access_token"],),
+            )
+            if cur.fetchone():
+                body["token"] = row["access_token"]
+            else:
+                body["status"] = "revoked"
+        return body
+
+
+@router.post("/api/groups/claim-legacy")
+def claim_legacy():
+    with db_cursor() as cur:
+        if not _legacy_unclaimed(cur):
+            raise HTTPException(status_code=409, detail="Sổ cũ đã có người nhận.")
+        cur.execute("SELECT * FROM groups ORDER BY id ASC LIMIT 1")
+        return _group_login(cur, cur.fetchone(), "owner")
+
+
+@router.get("/api/group")
+def get_current_group(access: Dict[str, Any] = Depends(require_access)):
+    return _public_group(access)
+
+
+@router.get("/api/group/requests")
+def list_join_requests(access: Dict[str, Any] = Depends(require_owner)):
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, display_name, created_at
+            FROM join_requests
+            WHERE group_id = ? AND status = 'pending'
+            ORDER BY id ASC
+            """,
+            (access["group_id"],),
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+
+@router.post("/api/group/requests/{request_id}/approve")
+def approve_join_request(request_id: int, access: Dict[str, Any] = Depends(require_owner)):
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT * FROM join_requests WHERE id = ? AND group_id = ? AND status = 'pending'",
+            (request_id, access["group_id"]),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không còn yêu cầu này.")
+        token = _issue_token(cur, access["group_id"], "member", row["display_name"])
+        cur.execute(
+            """
+            UPDATE join_requests
+            SET status = 'approved', access_token = ?, resolved_at = datetime('now', 'localtime')
+            WHERE id = ?
+            """,
+            (token, request_id),
+        )
+        return {"ok": True}
+
+
+@router.post("/api/group/requests/{request_id}/reject")
+def reject_join_request(request_id: int, access: Dict[str, Any] = Depends(require_owner)):
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE join_requests
+            SET status = 'rejected', resolved_at = datetime('now', 'localtime')
+            WHERE id = ? AND group_id = ? AND status = 'pending'
+            """,
+            (request_id, access["group_id"]),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Không còn yêu cầu này.")
+        return {"ok": True}
+
+
+@router.get("/api/group/devices")
+def list_devices(access: Dict[str, Any] = Depends(require_owner)):
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT device_key, label, role, created_at, token
+            FROM access_tokens
+            WHERE group_id = ? AND status = 'active'
+            ORDER BY created_at ASC, rowid ASC
+            """,
+            (access["group_id"],),
+        )
+        devices = []
+        for row in cur.fetchall():
+            label = (row["label"] or "").strip()
+            if not label:
+                label = "Chủ nhóm" if row["role"] == "owner" else "Máy đã vào"
+            devices.append(
+                {
+                    "device_key": row["device_key"],
+                    "label": label,
+                    "role": row["role"],
+                    "created_at": row["created_at"],
+                    "is_current": row["token"] == access["token"],
+                }
+            )
+        return devices
+
+
+@router.delete("/api/group/devices/{device_key}")
+def revoke_device(device_key: str, access: Dict[str, Any] = Depends(require_owner)):
+    key = _normalize_code(device_key)
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT token, role FROM access_tokens
+            WHERE group_id = ? AND device_key = ? AND status = 'active'
+            """,
+            (access["group_id"], key),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không thấy máy này.")
+        if row["token"] == access["token"]:
+            raise HTTPException(status_code=400, detail="Máy này đang dùng. Hãy bấm Rời nhóm nếu muốn thoát.")
+        if row["role"] == "owner":
+            cur.execute(
+                """
+                SELECT COUNT(*) AS n FROM access_tokens
+                WHERE group_id = ? AND role = 'owner' AND status = 'active'
+                """,
+                (access["group_id"],),
+            )
+            if cur.fetchone()["n"] <= 1:
+                raise HTTPException(status_code=400, detail="Hãy giữ ít nhất một máy chủ nhóm.")
+        cur.execute(
+            "DELETE FROM access_tokens WHERE token = ? AND group_id = ?",
+            (row["token"], access["group_id"]),
+        )
+        return {"ok": True}
+
+
+@router.post("/api/group/invite/rotate")
+def rotate_invite(access: Dict[str, Any] = Depends(require_owner)):
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE groups SET invite_code = ? WHERE id = ?",
+            (_fresh_code(cur, "invite_code", 6), access["group_id"]),
+        )
+        cur.execute("SELECT invite_code, owner_code, name FROM groups WHERE id = ?", (access["group_id"],))
+        row = cur.fetchone()
+    access = dict(access)
+    access["invite_code"] = row["invite_code"]
+    access["name"] = row["name"]
+    access["owner_code"] = row["owner_code"]
+    return _public_group(access)
+
+
+@router.get("/api/group/backup")
+def download_group_backup(access: Dict[str, Any] = Depends(require_owner)):
+    del access
+    fd, name = tempfile.mkstemp(suffix=".db", dir=str(DB_PATH.parent))
+    os.close(fd)
+    path = Path(name)
+    source = sqlite3.connect(DB_PATH)
+    target = sqlite3.connect(path)
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+    try:
+        payload = path.read_bytes()
+    finally:
+        path.unlink(missing_ok=True)
+    filename = f"smashpay-{datetime.now().strftime('%Y%m%d')}.db"
+    return Response(
+        content=payload,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

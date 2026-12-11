@@ -9,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from database import init_db
-from main import _admin_failures, _event_limiter, app
+from api.deps import reset_limiters
+from main import app
 from monetization import get_admin_key, load_dotenv, reset_monetization_config
 
 ADMIN_KEY = "strong-admin-key-2026"
@@ -20,12 +21,10 @@ ADMIN = {"X-Admin-Key": ADMIN_KEY}
 def _clean_admin_state():
     init_db()
     reset_monetization_config()
-    _admin_failures.clear()
-    _event_limiter.clear()
+    reset_limiters()
     yield
     reset_monetization_config()
-    _admin_failures.clear()
-    _event_limiter.clear()
+    reset_limiters()
 
 
 def _full_config(**overrides):

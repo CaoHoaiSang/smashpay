@@ -1,0 +1,459 @@
+"""Session/expense helpers shared by the routers: loading, scoring, copying, pruning."""
+
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import HTTPException
+
+from api.schemas import ExpenseIn
+from calculator import calculate_session_summary, session_is_settled
+
+
+def _guard_fresh(updated_at: Optional[str], base_updated_at: Optional[str]) -> None:
+    if base_updated_at and updated_at and base_updated_at != updated_at:
+        raise HTTPException(
+            status_code=409,
+            detail="Buổi này vừa được sửa trên máy khác. Hãy tải lại.",
+        )
+
+
+def _assert_members_in_group(cur, member_ids: List[int], group_id: int) -> None:
+    ids = list({int(mid) for mid in member_ids})
+    if not ids:
+        return
+    placeholders = ",".join("?" for _ in ids)
+    cur.execute(
+        f"SELECT id FROM members WHERE group_id = ? AND id IN ({placeholders})",
+        (group_id, *ids),
+    )
+    found = {row["id"] for row in cur.fetchall()}
+    if found != set(ids):
+        raise HTTPException(status_code=400, detail="Có thành viên không thuộc nhóm này.")
+
+
+def _expense_member_ids(payload: ExpenseIn) -> List[int]:
+    ids: List[int] = []
+    if payload.payer_id:
+        ids.append(payload.payer_id)
+    ids.extend(payload.participant_ids)
+    for item in payload.items:
+        ids.extend(item.participant_ids)
+    return ids
+
+
+def _session_participant_ids(cur, session_id: int) -> set:
+    cur.execute("SELECT member_id FROM session_participants WHERE session_id = ?", (session_id,))
+    return {row["member_id"] for row in cur.fetchall()}
+
+
+def _prune_all_orphaned_expense_participants(cur, session_id: Optional[int] = None) -> None:
+    """Remove expense/item splits for members not in that session's participants."""
+    scope = "AND e.session_id = ?" if session_id is not None else ""
+    params: Tuple[Any, ...] = (session_id,) if session_id is not None else ()
+    cur.execute(
+        f"""
+        DELETE FROM expense_participants
+        WHERE EXISTS (
+            SELECT 1 FROM expenses e
+            WHERE e.id = expense_participants.expense_id
+              {scope}
+              AND NOT EXISTS (
+                  SELECT 1 FROM session_participants sp
+                  WHERE sp.session_id = e.session_id
+                    AND sp.member_id = expense_participants.member_id
+              )
+        )
+        """,
+        params,
+    )
+    cur.execute(
+        f"""
+        DELETE FROM expense_item_participants
+        WHERE EXISTS (
+            SELECT 1
+            FROM expense_items ei
+            JOIN expenses e ON e.id = ei.expense_id
+            WHERE ei.id = expense_item_participants.item_id
+              {scope}
+              AND NOT EXISTS (
+                  SELECT 1 FROM session_participants sp
+                  WHERE sp.session_id = e.session_id
+                    AND sp.member_id = expense_item_participants.member_id
+              )
+        )
+        """,
+        params,
+    )
+
+
+def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
+    cur.execute("SELECT * FROM sessions WHERE id = ? AND group_id = ?", (session_id, group_id))
+    sess_row = cur.fetchone()
+    if not sess_row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
+    session = dict(sess_row)
+
+    cur.execute(
+        """
+        SELECT m.*, sp.payer_member_id, mp.name AS payer_member_name
+        FROM session_participants sp
+        JOIN members m ON m.id = sp.member_id
+        LEFT JOIN members mp ON mp.id = sp.payer_member_id
+        WHERE sp.session_id = ?
+        ORDER BY m.name COLLATE NOCASE ASC
+        """,
+        (session_id,),
+    )
+    participants = [dict(r) for r in cur.fetchall()]
+    session_pids = {p["id"] for p in participants}
+
+    cur.execute(
+        """
+        SELECT e.*, m.name AS payer_name
+        FROM expenses e
+        LEFT JOIN members m ON m.id = e.payer_id
+        WHERE e.session_id = ?
+        ORDER BY e.id ASC
+        """,
+        (session_id,),
+    )
+    expense_rows = [dict(r) for r in cur.fetchall()]
+
+    expenses: List[Dict[str, Any]] = []
+    for exp in expense_rows:
+        exp_id = exp["id"]
+        cur.execute(
+            "SELECT member_id FROM expense_participants WHERE expense_id = ? ORDER BY member_id ASC",
+            (exp_id,),
+        )
+        exp["participant_ids"] = [r["member_id"] for r in cur.fetchall() if r["member_id"] in session_pids]
+
+        cur.execute(
+            "SELECT * FROM expense_items WHERE expense_id = ? ORDER BY id ASC",
+            (exp_id,),
+        )
+        item_rows = [dict(r) for r in cur.fetchall()]
+        for item in item_rows:
+            cur.execute(
+                "SELECT member_id FROM expense_item_participants WHERE item_id = ? ORDER BY member_id ASC",
+                (item["id"],),
+            )
+            item["participant_ids"] = [r["member_id"] for r in cur.fetchall() if r["member_id"] in session_pids]
+        exp["items"] = item_rows
+        expenses.append(exp)
+
+    summary = calculate_session_summary(participants, expenses)
+
+    # Sync settlements only when transfer set actually changes, preserving stable IDs and is_paid flags
+    cur.execute("SELECT * FROM settlements WHERE session_id = ?", (session_id,))
+    existing_rows = cur.fetchall()
+    existing_map = {
+        (row["from_member_id"], row["to_member_id"], row["amount"]): (row["is_paid"], row["paid_at"])
+        for row in existing_rows
+    }
+    desired_keys = [
+        (tr["from_member_id"], tr["to_member_id"], tr["amount"])
+        for tr in summary["transfers"]
+    ]
+
+    if sorted(existing_map.keys()) != sorted(desired_keys):
+        cur.execute("DELETE FROM settlements WHERE session_id = ?", (session_id,))
+        for tr in summary["transfers"]:
+            key = (tr["from_member_id"], tr["to_member_id"], tr["amount"])
+            is_paid, paid_at = existing_map.get(key, (0, None))
+            cur.execute(
+                """
+                INSERT INTO settlements (session_id, from_member_id, to_member_id, amount, is_paid, paid_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (session_id, tr["from_member_id"], tr["to_member_id"], tr["amount"], is_paid, paid_at),
+            )
+
+    cur.execute(
+        """
+        SELECT
+            s.*,
+            mf.name AS from_name,
+            mt.name AS to_name,
+            mt.bank_id AS to_bank_id,
+            mt.account_no AS to_account_no,
+            mt.account_name AS to_account_name
+        FROM settlements s
+        JOIN members mf ON mf.id = s.from_member_id
+        JOIN members mt ON mt.id = s.to_member_id
+        WHERE s.session_id = ?
+        ORDER BY s.is_paid ASC, s.amount DESC
+        """,
+        (session_id,),
+    )
+    settlements = [dict(r) for r in cur.fetchall()]
+
+    # Attach computed total to each expense for UI convenience
+    computed_map = summary.get("expense_computed_totals", {})
+    meta_map = summary.get("expense_meta", {})
+    for exp in expenses:
+        meta = meta_map.get(exp["id"], {})
+        exp["computed_total"] = computed_map.get(exp["id"], exp["total_amount"])
+        exp["invoice_total"] = meta.get("invoice_total", exp["computed_total"])
+        exp["parking_deducted"] = meta.get("parking_deducted", 0)
+        exp["parking_unfunded"] = meta.get("parking_unfunded", 0)
+        exp["parking_unmatched"] = meta.get("parking_unmatched", 0)
+
+    desired_status = "settled" if session_is_settled(summary["member_summaries"], settlements) else "open"
+    if session.get("status") != desired_status:
+        cur.execute("UPDATE sessions SET status = ? WHERE id = ?", (desired_status, session_id))
+        session["status"] = desired_status
+
+    return {
+        "session": session,
+        "participants": participants,
+        "expenses": expenses,
+        "summary": {
+            "total_spent": summary["total_spent"],
+            "total_paid": summary["total_paid"],
+            "category_totals": summary["category_totals"],
+            "member_summaries": summary["member_summaries"],
+            "warnings": summary["warnings"],
+        },
+        "settlements": settlements,
+    }
+
+
+def _rows_by(cur, query: str, ids: List[int], key: str) -> Dict[int, List[Dict[str, Any]]]:
+    buckets: Dict[int, List[Dict[str, Any]]] = {item_id: [] for item_id in ids}
+    if not ids:
+        return buckets
+    cur.execute(query, ids)
+    for row in cur.fetchall():
+        buckets[row[key]].append(dict(row))
+    return buckets
+
+
+def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
+    """Score every session for the history list without one full reload per buổi."""
+    cur.execute(
+        "SELECT * FROM sessions WHERE group_id = ? ORDER BY played_at DESC, id DESC",
+        (group_id,),
+    )
+    sessions = [dict(row) for row in cur.fetchall()]
+    if not sessions:
+        return []
+    ids = [session["id"] for session in sessions]
+    placeholders = ",".join("?" for _ in ids)
+    participants = _rows_by(
+        cur,
+        f"""
+        SELECT m.*, sp.session_id, sp.payer_member_id, mp.name AS payer_member_name
+        FROM session_participants sp
+        JOIN members m ON m.id = sp.member_id
+        LEFT JOIN members mp ON mp.id = sp.payer_member_id
+        WHERE sp.session_id IN ({placeholders})
+        """,
+        ids,
+        "session_id",
+    )
+    expenses = _rows_by(
+        cur,
+        f"""
+        SELECT e.*, m.name AS payer_name
+        FROM expenses e
+        LEFT JOIN members m ON m.id = e.payer_id
+        WHERE e.session_id IN ({placeholders})
+        ORDER BY e.id ASC
+        """,
+        ids,
+        "session_id",
+    )
+    expense_ids = [exp["id"] for rows in expenses.values() for exp in rows]
+    participants_by_expense: Dict[int, List[int]] = {}
+    items_by_expense: Dict[int, List[Dict[str, Any]]] = {}
+    if expense_ids:
+        exp_placeholders = ",".join("?" for _ in expense_ids)
+        cur.execute(
+            f"SELECT expense_id, member_id FROM expense_participants WHERE expense_id IN ({exp_placeholders}) ORDER BY member_id ASC",
+            expense_ids,
+        )
+        for row in cur.fetchall():
+            participants_by_expense.setdefault(row["expense_id"], []).append(row["member_id"])
+        cur.execute(
+            f"SELECT * FROM expense_items WHERE expense_id IN ({exp_placeholders}) ORDER BY id ASC",
+            expense_ids,
+        )
+        items = [dict(row) for row in cur.fetchall()]
+        item_ids = [item["id"] for item in items]
+        item_participants: Dict[int, List[int]] = {}
+        if item_ids:
+            item_placeholders = ",".join("?" for _ in item_ids)
+            cur.execute(
+                f"SELECT item_id, member_id FROM expense_item_participants WHERE item_id IN ({item_placeholders}) ORDER BY member_id ASC",
+                item_ids,
+            )
+            for row in cur.fetchall():
+                item_participants.setdefault(row["item_id"], []).append(row["member_id"])
+        for item in items:
+            item["participant_ids"] = item_participants.get(item["id"], [])
+            items_by_expense.setdefault(item["expense_id"], []).append(item)
+    cur.execute(
+        f"SELECT * FROM settlements WHERE session_id IN ({placeholders})",
+        ids,
+    )
+    paid_by_session: Dict[int, Dict[tuple, int]] = {}
+    for row in cur.fetchall():
+        paid_by_session.setdefault(row["session_id"], {})[
+            (row["from_member_id"], row["to_member_id"], row["amount"])
+        ] = row["is_paid"]
+
+    cards = []
+    for session in sessions:
+        session_id = session["id"]
+        session_expenses = []
+        for exp in expenses.get(session_id, []):
+            exp["participant_ids"] = participants_by_expense.get(exp["id"], [])
+            exp["items"] = items_by_expense.get(exp["id"], [])
+            session_expenses.append(exp)
+        summary = calculate_session_summary(participants.get(session_id, []), session_expenses)
+        paid_map = paid_by_session.get(session_id, {})
+        settlement_view = [
+            {"is_paid": paid_map.get((tr["from_member_id"], tr["to_member_id"], tr["amount"]), 0)}
+            for tr in summary["transfers"]
+        ]
+        status = "settled" if session_is_settled(summary["member_summaries"], settlement_view) else "open"
+        if session.get("status") != status:
+            cur.execute("UPDATE sessions SET status = ? WHERE id = ?", (status, session_id))
+            session["status"] = status
+        session["participant_count"] = len(participants.get(session_id, []))
+        session["total_spent"] = summary["total_spent"]
+        session["total_transfers"] = len(summary["transfers"])
+        session["paid_transfers"] = sum(1 for item in settlement_view if item["is_paid"])
+        cards.append(session)
+    return cards
+
+
+def _copy_session_expenses(cur, source_id: int, dest_id: int, participant_ids: set) -> None:
+    """Copy the expense form, including amounts, onto a new session.
+
+    People who are not coming this time are dropped from each split. A fixed
+    invoice stays the same amount and is split among whoever remains.
+    """
+    allowed = set(participant_ids) & _session_participant_ids(cur, source_id)
+    cur.execute("SELECT * FROM expenses WHERE session_id = ? ORDER BY id ASC", (source_id,))
+    expenses = [dict(row) for row in cur.fetchall()]
+    for exp in expenses:
+        cur.execute(
+            "SELECT member_id FROM expense_participants WHERE expense_id = ? ORDER BY member_id ASC",
+            (exp["id"],),
+        )
+        kept_ids = [row["member_id"] for row in cur.fetchall() if row["member_id"] in allowed]
+
+        cur.execute("SELECT * FROM expense_items WHERE expense_id = ? ORDER BY id ASC", (exp["id"],))
+        copied_items = []
+        for item in cur.fetchall():
+            item = dict(item)
+            cur.execute(
+                "SELECT member_id FROM expense_item_participants WHERE item_id = ? ORDER BY member_id ASC",
+                (item["id"],),
+            )
+            item_ids = [row["member_id"] for row in cur.fetchall() if row["member_id"] in allowed]
+            if item_ids:
+                copied_items.append((item, item_ids))
+
+        if exp["split_type"] in ("equal_split", "parking") and not kept_ids:
+            continue
+        if exp["split_type"] == "itemized" and not copied_items:
+            continue
+
+        if exp["split_type"] == "parking":
+            stored_total = int(exp["unit_fee"] or 0) * len(kept_ids)
+        elif exp["split_type"] == "itemized":
+            stored_total = 0
+            for item, item_ids in copied_items:
+                if item["pricing_mode"] == "per_person":
+                    stored_total += int(item["amount"] or 0) * len(item_ids)
+                else:
+                    stored_total += int(item["amount"] or 0)
+        else:
+            stored_total = int(exp["total_amount"] or 0)
+
+        cur.execute(
+            """
+            INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount, parking_mode, unit_fee)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                dest_id,
+                exp["category"],
+                exp["title"],
+                exp["split_type"],
+                exp["payer_id"],
+                stored_total,
+                exp["parking_mode"],
+                exp["unit_fee"],
+            ),
+        )
+        new_expense_id = cur.lastrowid
+        if exp["split_type"] in ("equal_split", "parking"):
+            for mid in kept_ids:
+                cur.execute(
+                    "INSERT OR IGNORE INTO expense_participants (expense_id, member_id) VALUES (?, ?)",
+                    (new_expense_id, mid),
+                )
+        else:
+            for item, item_ids in copied_items:
+                cur.execute(
+                    """
+                    INSERT INTO expense_items (expense_id, item_name, amount, pricing_mode)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (new_expense_id, item["item_name"], item["amount"], item["pricing_mode"]),
+                )
+                new_item_id = cur.lastrowid
+                for mid in item_ids:
+                    cur.execute(
+                        "INSERT OR IGNORE INTO expense_item_participants (item_id, member_id) VALUES (?, ?)",
+                        (new_item_id, mid),
+                    )
+
+
+def _write_expense_children(cur, expense_id: int, payload: ExpenseIn, allowed_pids: set) -> None:
+    cur.execute("DELETE FROM expense_participants WHERE expense_id = ?", (expense_id,))
+    cur.execute("DELETE FROM expense_items WHERE expense_id = ?", (expense_id,))
+
+    if payload.split_type in ("equal_split", "parking"):
+        for mid in set(payload.participant_ids) & allowed_pids:
+            cur.execute(
+                "INSERT OR IGNORE INTO expense_participants (expense_id, member_id) VALUES (?, ?)",
+                (expense_id, mid),
+            )
+    elif payload.split_type == "itemized":
+        for item in payload.items:
+            cur.execute(
+                """
+                INSERT INTO expense_items (expense_id, item_name, amount, pricing_mode)
+                VALUES (?, ?, ?, ?)
+                """,
+                (expense_id, item.item_name.strip(), item.amount, item.pricing_mode),
+            )
+            item_id = cur.lastrowid
+            for mid in set(item.participant_ids) & allowed_pids:
+                cur.execute(
+                    "INSERT OR IGNORE INTO expense_item_participants (item_id, member_id) VALUES (?, ?)",
+                    (item_id, mid),
+                )
+
+
+def _compute_stored_total(payload: ExpenseIn, allowed_pids: set) -> int:
+    if payload.split_type == "equal_split":
+        return payload.total_amount
+    if payload.split_type == "parking":
+        return payload.unit_fee * len(set(payload.participant_ids) & allowed_pids)
+    if payload.split_type == "itemized":
+        total = 0
+        for item in payload.items:
+            cnt = len(set(item.participant_ids) & allowed_pids)
+            if cnt == 0:
+                continue
+            if item.pricing_mode == "per_person":
+                total += item.amount * cnt
+            else:
+                total += item.amount
+        return total
+    return payload.total_amount

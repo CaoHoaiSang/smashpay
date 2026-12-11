@@ -10,15 +10,24 @@
 
 | Tệp | Vai trò | Ghi chú quan trọng |
 |---|---|---|
-| `main.py` | API server FastAPI, GZipMiddleware, startup hooks | Khi khởi động gọi `load_dotenv()`, `init_db()`, `_prune_all_orphaned_expense_participants()`, `backup_db_daily()`. |
-| `database.py` | Kết nối SQLite WAL (`PRAGMA foreign_keys=ON`), schema & migrations | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). |
+| `main.py` | **Entrypoint** (giữ `uvicorn main:app` cho Botkeep/Docker): tạo app, middleware, `lifespan` startup, gắn các router, phục vụ `static/` + SPA fallback | Startup: `load_dotenv()`, `init_db()`, `_prune_all_orphaned_expense_participants()`, `backup_db_daily()`. Route `/{full_path:path}` **phải đăng ký sau cùng**. Không viết endpoint mới ở đây. |
+| `api/schemas.py` | Toàn bộ Pydantic model (request body) | |
+| `api/deps.py` | Dependency xác thực: `require_access` (token nhóm), `require_owner`, `require_admin`, `require_admin_write` (key ≥ 12 ký tự); `_client_ip`; các limiter theo IP | `reset_limiters()` dùng trong test. |
+| `api/ledger.py` | Helper sổ sách dùng chung: `_load_session_full` (tính tiền + đồng bộ settlements/status), `_history_cards`, `_copy_session_expenses`, prune/validate thành viên | `_load_session_full` **có ghi DB** (settlements/status) dù được gọi từ GET. |
+| `api/routes_members.py` | `/api/members*` | |
+| `api/routes_sessions.py` | `/api/sessions*`, `/api/expenses*`, `/api/settlements*` | Mọi sửa đổi kiểm tra `base_updated_at` (409 khi máy khác vừa sửa). |
+| `api/routes_groups.py` | `/api/groups*` (tạo, tra mã, vào nhóm, yêu cầu vào), `/api/group*` (duyệt, thiết bị, mã mời, backup) | Giới hạn theo IP: tạo nhóm 20/giờ, gửi yêu cầu vào nhóm 20/giờ, tra/nhập sai mã 30 lần/10 phút → 429. |
+| `api/routes_monetization.py` | `/api/monetization/*` (public) và `/api/admin/*` (stats + cấu hình) | |
+| `api/routes_voice.py` | `/api/voice/transcribe`, `/api/health` | |
+| `database.py` | Kết nối SQLite (WAL, `synchronous=NORMAL`, `foreign_keys=ON`, timeout 15s), schema, migrations, index, backup hằng ngày | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). Bảng `app_settings` giữ cấu hình chủ web. |
 | `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. |
 | `monetization.py` | Nạp `.env`, đọc/lưu cấu hình kiếm tiền, ghi nhận sự kiện & thống kê admin | Thứ tự ưu tiên: **cấu hình đã lưu trong bảng `app_settings`** → biến môi trường `SMASHPAY_*` → `monetization.json`. Chặn URL không phải `http/https`. |
-| `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Dùng cho `/api/monetization/events` (120 lượt/phút/IP) và chống dò `X-Admin-Key` (10 lần sai/10 phút/IP → 429). Chỉ đúng khi chạy **1 tiến trình**. |
+| `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Chỉ đúng khi chạy **1 tiến trình** (1 worker uvicorn). |
 | `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ và Affiliate | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
-| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.11`). |
+| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.12`). `admin.js` tự dùng cùng version với `app.js`. |
 | `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
-| `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, kiếm tiền) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
+| `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, tip/affiliate shelf) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
+| `static/admin.js` | Trang quản trị `/#admin-stats` (thống kê + trình sửa cấu hình kiếm tiền) | **Chỉ tải khi mở `#admin-stats`** (`loadAdminScript()` trong app.js). Dùng biến/hàm toàn cục của app.js; bọc trong IIFE, xuất `window.SmashAdmin.open()`. Kiểm tra bằng `node -c static/admin.js`. |
 | `test_calculator.py` | Unit test cho `calculator.py` (12 tests) | Chạy qua `unittest` hoặc `pytest`. |
 | `test_groups.py` | Integration test phân tách nhóm, backup, mẫu buổi & lọc thành viên | Dùng `TestClient(app)` với `DATA_DIR` tạm. |
 | `test_monetization.py` | Integration test config kiếm tiền, chặn XSS URL, `.env`, tracking & `#admin-stats` | Chạy qua `pytest`. |
@@ -66,7 +75,8 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
 ### Ghi chú khả năng mở rộng (đã đánh giá 2026-12-11)
 - Kiến trúc FastAPI 1 tiến trình + SQLite WAL, cô lập dữ liệu theo `group_id`, đủ cho vài nghìn nhóm trên 1 slot. Đã thêm index theo `group_id`/`session_id` (`_ensure_scale_indexes`).
 - Khi nào cần tái cấu trúc: chạy nhiều worker/instance (rate limit in-memory sẽ không còn đúng → cần Redis; SQLite nên chuyển Postgres), hoặc khi ghi đồng thời nhiều gây lỗi `database is locked`. Lưu ý `_load_session_full` có ghi DB ngay trong request GET (đồng bộ settlements/status).
-- Còn mở: chưa giới hạn tần suất tạo nhóm (`POST /api/groups`) và tra mã (`/api/groups/lookup`).
+- Đã tái cấu trúc (2026-12-11): `main.py` 1.600 dòng → gói `api/` theo miền; startup dùng `lifespan`; admin frontend tách `static/admin.js` tải lười; thêm giới hạn tạo nhóm / yêu cầu vào nhóm / dò mã nhóm.
+- Thêm endpoint mới: viết trong router `api/routes_*.py` phù hợp (hoặc file router mới rồi thêm vào vòng `include_router` trong `main.py`), model vào `api/schemas.py`.
 
 ### (Lưu trữ) Mô tả gốc của Việc 1
 - **Vấn đề hiện tại:** Muốn thay link `s.shopee.vn/...`, bật Banner Tài trợ hay đổi thông tin nhận cà phê đều phải sửa file `monetization.json` rồi push Git và đồng bộ Botkeep. Chủ web cần thao tác hoàn toàn bằng điện thoại.
@@ -102,6 +112,7 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
 ### Kiểm thử trước khi commit
 ```bash
 node -c static/app.js
+node -c static/admin.js
 python -m pytest -v
 python -m unittest -v test_calculator.py
 ```

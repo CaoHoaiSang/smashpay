@@ -39,6 +39,6 @@ Sau đó mở trình duyệt tại `http://localhost:8000`.
 - Xem chi tiết kiến trúc, trạng thái tính năng kiếm tiền (VietQR Tip, Affiliate, `/#admin-stats`), quy tắc triển khai **Merge files** trên Botkeep và các việc cần làm tiếp theo tại [AGENTS.md](./AGENTS.md).
 - Chạy kiểm thử toàn bộ dự án:
   ```bash
-  node -c static/app.js
+  node -c static/app.js && node -c static/admin.js
   python -m pytest -v
   ```

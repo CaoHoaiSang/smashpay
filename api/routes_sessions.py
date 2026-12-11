@@ -1,0 +1,349 @@
+"""Play sessions, their expenses and settlements."""
+
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from api.deps import require_access, require_owner
+from api.ledger import (
+    _assert_members_in_group,
+    _compute_stored_total,
+    _copy_session_expenses,
+    _expense_member_ids,
+    _guard_fresh,
+    _history_cards,
+    _load_session_full,
+    _prune_all_orphaned_expense_participants,
+    _session_participant_ids,
+    _write_expense_children,
+)
+from api.schemas import (
+    ExpenseIn,
+    ParticipantPayerUpdate,
+    SessionCreate,
+    SessionUpdate,
+    SettlementToggle,
+    TemplateFlag,
+)
+from database import db_cursor
+
+router = APIRouter()
+
+
+@router.get("/api/sessions")
+def list_sessions(access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        return _history_cards(cur, access["group_id"])
+
+
+@router.post("/api/sessions", status_code=201)
+def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        pids = set(payload.participant_ids)
+        _assert_members_in_group(cur, list(pids), access["group_id"])
+        cur.execute(
+            """
+            INSERT INTO sessions (title, played_at, parking_fee, notes, group_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (payload.title.strip(), payload.played_at.strip(), payload.parking_fee, payload.notes.strip(), access["group_id"]),
+        )
+        session_id = cur.lastrowid
+        for mid in pids:
+            payer = payload.participant_payers.get(mid)
+            if payer is None:
+                cur.execute("SELECT default_payer_id FROM members WHERE id = ?", (mid,))
+                d_row = cur.fetchone()
+                if d_row and d_row["default_payer_id"] and d_row["default_payer_id"] in pids:
+                    payer = d_row["default_payer_id"]
+            if payer == mid or (payer and payer not in pids):
+                payer = None
+            cur.execute(
+                "INSERT OR IGNORE INTO session_participants (session_id, member_id, payer_member_id) VALUES (?, ?, ?)",
+                (session_id, mid, payer),
+            )
+        if payload.template_session_id:
+            cur.execute(
+                "SELECT id FROM sessions WHERE id = ? AND group_id = ?",
+                (payload.template_session_id, access["group_id"]),
+            )
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="Không tìm thấy buổi dùng làm mẫu.")
+            _copy_session_expenses(cur, payload.template_session_id, session_id, pids)
+        return _load_session_full(cur, session_id, access["group_id"])
+
+
+@router.put("/api/sessions/{session_id}/template")
+def set_session_template(session_id: int, payload: TemplateFlag, access: Dict[str, Any] = Depends(require_owner)):
+    with db_cursor() as cur:
+        cur.execute("SELECT id FROM sessions WHERE id = ? AND group_id = ?", (session_id, access["group_id"]))
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
+        if payload.is_template:
+            cur.execute("UPDATE sessions SET is_template = 0 WHERE group_id = ?", (access["group_id"],))
+            cur.execute(
+                "UPDATE sessions SET is_template = 1 WHERE id = ? AND group_id = ?",
+                (session_id, access["group_id"]),
+            )
+        else:
+            cur.execute(
+                "UPDATE sessions SET is_template = 0 WHERE id = ? AND group_id = ?",
+                (session_id, access["group_id"]),
+            )
+        return _load_session_full(cur, session_id, access["group_id"])
+
+
+@router.get("/api/sessions/{session_id}")
+def get_session(session_id: int, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        return _load_session_full(cur, session_id, access["group_id"])
+
+
+@router.put("/api/sessions/{session_id}")
+def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM sessions WHERE id = ? AND group_id = ?", (session_id, access["group_id"]))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
+        _guard_fresh(row["updated_at"], payload.base_updated_at)
+
+        title = payload.title.strip() if payload.title is not None else row["title"]
+        played_at = payload.played_at.strip() if payload.played_at is not None else row["played_at"]
+        parking_fee = payload.parking_fee if payload.parking_fee is not None else row["parking_fee"]
+        notes = payload.notes.strip() if payload.notes is not None else row["notes"]
+        status = payload.status if payload.status is not None else row["status"]
+
+        cur.execute(
+            """
+            UPDATE sessions
+            SET title = ?, played_at = ?, parking_fee = ?, notes = ?, status = ?,
+                updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')
+            WHERE id = ? AND group_id = ?
+            """,
+            (title, played_at, parking_fee, notes, status, session_id, access["group_id"]),
+        )
+
+        if payload.participant_ids is not None:
+            pids = set(payload.participant_ids)
+            _assert_members_in_group(cur, list(pids), access["group_id"])
+            if payload.participant_payers:
+                _assert_members_in_group(
+                    cur,
+                    [pid for pid in payload.participant_payers.values() if pid],
+                    access["group_id"],
+                )
+            cur.execute("SELECT member_id, payer_member_id FROM session_participants WHERE session_id = ?", (session_id,))
+            existing_payers = {r["member_id"]: r["payer_member_id"] for r in cur.fetchall()}
+
+            cur.execute("DELETE FROM session_participants WHERE session_id = ?", (session_id,))
+            for mid in pids:
+                if payload.participant_payers is not None and mid in payload.participant_payers:
+                    payer = payload.participant_payers[mid]
+                else:
+                    payer = existing_payers.get(mid)
+                    if payer is None:
+                        cur.execute("SELECT default_payer_id FROM members WHERE id = ?", (mid,))
+                        d_row = cur.fetchone()
+                        if d_row and d_row["default_payer_id"] and d_row["default_payer_id"] in pids:
+                            payer = d_row["default_payer_id"]
+                if payer == mid or (payer and payer not in pids):
+                    payer = None
+                cur.execute(
+                    "INSERT OR IGNORE INTO session_participants (session_id, member_id, payer_member_id) VALUES (?, ?, ?)",
+                    (session_id, mid, payer),
+                )
+            _prune_all_orphaned_expense_participants(cur, session_id=session_id)
+
+        return _load_session_full(cur, session_id, access["group_id"])
+
+
+@router.put("/api/sessions/{session_id}/participants/{member_id}/payer")
+def set_participant_payer(session_id: int, member_id: int, payload: ParticipantPayerUpdate, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT s.updated_at
+            FROM session_participants sp
+            JOIN sessions s ON s.id = sp.session_id
+            WHERE sp.session_id = ? AND sp.member_id = ? AND s.group_id = ?
+            """,
+            (session_id, member_id, access["group_id"]),
+        )
+        found = cur.fetchone()
+        if not found:
+            raise HTTPException(status_code=404, detail="Thành viên không nằm trong buổi đánh.")
+        _guard_fresh(found["updated_at"], payload.base_updated_at)
+
+        payer = payload.payer_member_id
+        if payer == member_id:
+            payer = None
+        if payer is not None:
+            cur.execute("SELECT 1 FROM session_participants WHERE session_id = ? AND member_id = ?", (session_id, payer))
+            if not cur.fetchone():
+                raise HTTPException(status_code=400, detail="Người trả thay phải cùng tham gia buổi đánh này.")
+
+        cur.execute(
+            "UPDATE session_participants SET payer_member_id = ? WHERE session_id = ? AND member_id = ?",
+            (payer, session_id, member_id),
+        )
+        cur.execute(
+            "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ? AND group_id = ?",
+            (session_id, access["group_id"]),
+        )
+        return _load_session_full(cur, session_id, access["group_id"])
+
+
+@router.delete("/api/sessions/{session_id}")
+def delete_session(session_id: int, base_updated_at: Optional[str] = None, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        cur.execute("SELECT updated_at FROM sessions WHERE id = ? AND group_id = ?", (session_id, access["group_id"]))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
+        _guard_fresh(row["updated_at"], base_updated_at)
+        cur.execute("DELETE FROM sessions WHERE id = ? AND group_id = ?", (session_id, access["group_id"]))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
+        return {"ok": True}
+
+
+@router.post("/api/sessions/{session_id}/expenses", status_code=201)
+def create_expense(session_id: int, payload: ExpenseIn, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT updated_at FROM sessions WHERE id = ? AND group_id = ?",
+            (session_id, access["group_id"]),
+        )
+        session_row = cur.fetchone()
+        if not session_row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
+        _guard_fresh(session_row["updated_at"], payload.base_updated_at)
+        _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
+
+        allowed_pids = _session_participant_ids(cur, session_id)
+        stored_total = _compute_stored_total(payload, allowed_pids)
+        cur.execute(
+            """
+            INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount, parking_mode, unit_fee)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                payload.category,
+                payload.title.strip(),
+                payload.split_type,
+                payload.payer_id,
+                stored_total,
+                payload.parking_mode,
+                payload.unit_fee,
+            ),
+        )
+        expense_id = cur.lastrowid
+        _write_expense_children(cur, expense_id, payload, allowed_pids)
+        cur.execute(
+            "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
+            (session_id,),
+        )
+        return _load_session_full(cur, session_id, access["group_id"])
+
+
+@router.put("/api/expenses/{expense_id}")
+def update_expense(expense_id: int, payload: ExpenseIn, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT e.session_id, s.updated_at
+            FROM expenses e
+            JOIN sessions s ON s.id = e.session_id
+            WHERE e.id = ? AND s.group_id = ?
+            """,
+            (expense_id, access["group_id"]),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy khoản chi.")
+        session_id = row["session_id"]
+        _guard_fresh(row["updated_at"], payload.base_updated_at)
+        _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
+
+        allowed_pids = _session_participant_ids(cur, session_id)
+        stored_total = _compute_stored_total(payload, allowed_pids)
+        cur.execute(
+            """
+            UPDATE expenses
+            SET category = ?, title = ?, split_type = ?, payer_id = ?,
+                total_amount = ?, parking_mode = ?, unit_fee = ?
+            WHERE id = ?
+            """,
+            (
+                payload.category,
+                payload.title.strip(),
+                payload.split_type,
+                payload.payer_id,
+                stored_total,
+                payload.parking_mode,
+                payload.unit_fee,
+                expense_id,
+            ),
+        )
+        _write_expense_children(cur, expense_id, payload, allowed_pids)
+        cur.execute(
+            "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
+            (session_id,),
+        )
+        return _load_session_full(cur, session_id, access["group_id"])
+
+
+@router.delete("/api/expenses/{expense_id}")
+def delete_expense(expense_id: int, base_updated_at: Optional[str] = None, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT e.session_id, s.updated_at
+            FROM expenses e
+            JOIN sessions s ON s.id = e.session_id
+            WHERE e.id = ? AND s.group_id = ?
+            """,
+            (expense_id, access["group_id"]),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy khoản chi.")
+        session_id = row["session_id"]
+        _guard_fresh(row["updated_at"], base_updated_at)
+        cur.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
+        cur.execute(
+            "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
+            (session_id,),
+        )
+        return _load_session_full(cur, session_id, access["group_id"])
+
+
+@router.patch("/api/settlements/{settlement_id}")
+def toggle_settlement(settlement_id: int, payload: SettlementToggle, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT st.session_id
+            FROM settlements st
+            JOIN sessions s ON s.id = st.session_id
+            WHERE st.id = ? AND s.group_id = ?
+            """,
+            (settlement_id, access["group_id"]),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy giao dịch.")
+        session_id = row["session_id"]
+        if payload.is_paid:
+            paid_at = payload.paid_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        else:
+            paid_at = None
+        cur.execute(
+            "UPDATE settlements SET is_paid = ?, paid_at = ? WHERE id = ?",
+            (1 if payload.is_paid else 0, paid_at, settlement_id),
+        )
+
+        return _load_session_full(cur, session_id, access["group_id"])

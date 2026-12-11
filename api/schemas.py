@@ -1,0 +1,128 @@
+"""Request bodies validated by Pydantic."""
+
+from typing import Dict, List, Optional
+
+from pydantic import BaseModel, Field
+
+from monetization import MAX_AFFILIATES
+
+
+class MemberIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    bank_id: str = Field(default="", max_length=30)
+    account_no: str = Field(default="", max_length=30)
+    account_name: str = Field(default="", max_length=80)
+    is_regular: bool = True
+    default_payer_id: Optional[int] = None
+
+
+class SessionCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    played_at: str = Field(..., min_length=4, max_length=30)
+    parking_fee: int = Field(default=5000, ge=0)
+    notes: str = Field(default="", max_length=500)
+    participant_ids: List[int] = Field(default_factory=list)
+    participant_payers: Dict[int, Optional[int]] = Field(default_factory=dict)
+    template_session_id: Optional[int] = None
+
+
+class TemplateFlag(BaseModel):
+    is_template: bool
+
+
+class SessionUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    played_at: Optional[str] = Field(default=None, min_length=4, max_length=30)
+    parking_fee: Optional[int] = Field(default=None, ge=0)
+    notes: Optional[str] = Field(default=None, max_length=500)
+    status: Optional[str] = Field(default=None, pattern="^(open|settled)$")
+    participant_ids: Optional[List[int]] = None
+    participant_payers: Optional[Dict[int, Optional[int]]] = None
+    base_updated_at: Optional[str] = None
+
+
+class ParticipantPayerUpdate(BaseModel):
+    payer_member_id: Optional[int] = None
+    base_updated_at: Optional[str] = None
+
+
+class ExpenseItemIn(BaseModel):
+    item_name: str = Field(default="", max_length=120)
+    amount: int = Field(default=0, ge=0)
+    pricing_mode: str = Field(default="per_person", pattern="^(per_person|split_total)$")
+    participant_ids: List[int] = Field(default_factory=list)
+
+
+class ExpenseIn(BaseModel):
+    category: str = Field(..., pattern="^(court|shuttle|parking|snack|drink|other)$")
+    title: str = Field(..., min_length=1, max_length=120)
+    split_type: str = Field(..., pattern="^(equal_split|parking|itemized)$")
+    payer_id: Optional[int] = None
+    total_amount: int = Field(default=0, ge=0)
+    parking_mode: Optional[str] = Field(default=None, pattern="^(separate_payer|included_in_court)$")
+    unit_fee: int = Field(default=5000, ge=0)
+    participant_ids: List[int] = Field(default_factory=list)
+    items: List[ExpenseItemIn] = Field(default_factory=list)
+    base_updated_at: Optional[str] = None
+
+
+class SettlementToggle(BaseModel):
+    is_paid: bool
+    paid_at: Optional[str] = None
+
+
+class GroupCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+
+
+class GroupJoin(BaseModel):
+    code: str = Field(..., min_length=4, max_length=20)
+
+
+class GroupRequestIn(BaseModel):
+    code: str = Field(..., min_length=4, max_length=20)
+    display_name: str = Field(..., min_length=1, max_length=40)
+
+
+class MonetizationEventIn(BaseModel):
+    event_type: str = Field(..., min_length=1, max_length=40)
+    target_id: str = Field(default="", max_length=80)
+
+
+class TipConfigIn(BaseModel):
+    enabled: bool = True
+    bank_id: str = Field(default="", max_length=20)
+    account_no: str = Field(default="", max_length=30)
+    account_name: str = Field(default="", max_length=80)
+    title: str = Field(default="", max_length=80)
+    subtitle: str = Field(default="", max_length=300)
+    amounts: List[int] = Field(default_factory=list, max_length=6)
+    note_prefix: str = Field(default="", max_length=50)
+
+
+class SponsorConfigIn(BaseModel):
+    enabled: bool = True
+    badge: str = Field(default="", max_length=24)
+    title: str = Field(default="", max_length=80)
+    description: str = Field(default="", max_length=200)
+    cta_text: str = Field(default="", max_length=30)
+    url: str = Field(default="", max_length=500)
+    promo_code: str = Field(default="", max_length=30)
+
+
+class AffiliateItemIn(BaseModel):
+    id: str = Field(default="", max_length=40)
+    enabled: bool = True
+    category_tag: str = Field(default="", max_length=40)
+    title: str = Field(default="", max_length=80)
+    subtitle: str = Field(default="", max_length=120)
+    badge: str = Field(default="", max_length=24)
+    price_hint: str = Field(default="", max_length=30)
+    cta_text: str = Field(default="", max_length=30)
+    url: str = Field(default="", max_length=500)
+
+
+class MonetizationConfigIn(BaseModel):
+    tip: TipConfigIn = Field(default_factory=TipConfigIn)
+    sponsor: SponsorConfigIn = Field(default_factory=SponsorConfigIn)
+    affiliates: List[AffiliateItemIn] = Field(default_factory=list, max_length=MAX_AFFILIATES)

@@ -1,0 +1,104 @@
+"""Auth dependencies (group token, owner, admin key) and per-IP throttles."""
+
+import hmac
+from typing import Any, Dict, Optional
+
+from fastapi import Depends, Header, HTTPException, Request
+
+from database import db_cursor
+from monetization import get_admin_key
+from rate_limit import SlidingWindowLimiter
+
+# One process serves every group, so throttle the anonymous endpoints per client IP.
+_event_limiter = SlidingWindowLimiter(limit=120, window_seconds=60)
+_admin_failures = SlidingWindowLimiter(limit=10, window_seconds=600)
+_group_create_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
+_join_request_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
+_code_failures = SlidingWindowLimiter(limit=30, window_seconds=600)
+MIN_ADMIN_KEY_LEN_FOR_WRITE = 12
+
+
+def reset_limiters() -> None:
+    """Forget all throttle state (tests)."""
+    for limiter in (_event_limiter, _admin_failures, _group_create_limiter, _join_request_limiter, _code_failures):
+        limiter.clear()
+
+
+def require_access(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Hãy vào nhóm trước.")
+    token = authorization.split(" ", 1)[1].strip()
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT t.token, t.role, t.group_id, t.label, t.device_key, t.status,
+                   g.name, g.invite_code, g.owner_code
+            FROM access_tokens t
+            JOIN groups g ON g.id = t.group_id
+            WHERE t.token = ? AND t.status = 'active'
+            """,
+            (token,),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=401, detail="Phiên nhóm không còn. Hãy vào lại bằng mã nhóm.")
+    return dict(row)
+
+
+def _optional_group_id(authorization: Optional[str]) -> Optional[int]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        return None
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT group_id FROM access_tokens WHERE token = ? AND status = 'active'",
+            (token,),
+        )
+        row = cur.fetchone()
+    return int(row["group_id"]) if row else None
+
+
+def require_owner(access: Dict[str, Any] = Depends(require_access)) -> Dict[str, Any]:
+    if access["role"] != "owner":
+        raise HTTPException(status_code=403, detail="Chỉ chủ nhóm làm được việc này.")
+    return access
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first[:64]
+    return request.client.host if request.client else "unknown"
+
+
+def require_admin(request: Request, x_admin_key: Optional[str] = Header(default=None)) -> str:
+    expected = get_admin_key()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="Chưa cấu hình biến môi trường SMASHPAY_ADMIN_KEY trên máy chủ.",
+        )
+    ip = _client_ip(request)
+    if _admin_failures.blocked(ip):
+        raise HTTPException(status_code=429, detail="Nhập sai mã quản trị quá nhiều lần. Thử lại sau 10 phút.")
+    if not x_admin_key or not hmac.compare_digest(x_admin_key.strip().encode(), expected.encode()):
+        _admin_failures.record(ip)
+        raise HTTPException(status_code=403, detail="Mã quản trị không đúng.")
+    return expected
+
+
+def require_admin_write(expected: str = Depends(require_admin)) -> str:
+    # Saving can redirect the coffee-tip bank account, so a guessable key must not unlock it.
+    if len(expected) < MIN_ADMIN_KEY_LEN_FOR_WRITE:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"SMASHPAY_ADMIN_KEY trên máy chủ đang ngắn hơn {MIN_ADMIN_KEY_LEN_FOR_WRITE} ký tự. "
+                "Hãy đặt mã dài hơn (tab Environment trên Botkeep) để mở khóa chức năng lưu cấu hình."
+            ),
+        )
+    return expected
