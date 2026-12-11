@@ -1,0 +1,108 @@
+# SmashPay — Tài liệu bàn giao & Lộ trình phát triển cho AI / Dev
+
+> Tài liệu này tổng hợp kiến trúc hiện tại, trạng thái triển khai tính năng kiếm tiền, các quy tắc kỹ thuật quan trọng và danh sách việc cần làm tiếp theo để bất kỳ AI hoặc lập trình viên nào tiếp quản dự án đều có thể làm tiếp ngay.
+
+---
+
+## 1. Tổng quan hệ thống & Bản đồ mã nguồn
+
+Ứng dụng web chia tiền cầu lông **SmashPay** (FastAPI + SQLite + Vanilla JS/CSS PWA), chạy thực tế tại `https://smashpay.bot-keep.xyz` (repo `CaoHoaiSang/smashpay`, nhánh `main`).
+
+| Tệp | Vai trò | Ghi chú quan trọng |
+|---|---|---|
+| `main.py` | API server FastAPI, GZipMiddleware, startup hooks | Khi khởi động gọi `load_dotenv()`, `init_db()`, `_prune_all_orphaned_expense_participants()`, `backup_db_daily()`. |
+| `database.py` | Kết nối SQLite WAL (`PRAGMA foreign_keys=ON`), schema & migrations | Lưu DB tại `data/badminton.db` (hoặc `DATA_DIR` env). |
+| `calculator.py` | Logic tính tiền thuần (pure functions) | Chia đều, gửi xe (`included_in_court` / `separate_payer`), chia theo món (`per_person` / `split_total`), chuỗi trả chung (phát hiện vòng lặp), tối ưu công nợ. |
+| `monetization.py` | Nạp `.env`, đọc cấu hình kiếm tiền, ghi nhận sự kiện & thống kê admin | Cho phép biến môi trường ghi đè `monetization.json`; chặn URL không phải `http/https`. |
+| `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ và Affiliate | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
+| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.10`). |
+| `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
+| `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, kiếm tiền) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
+| `test_calculator.py` | Unit test cho `calculator.py` (12 tests) | Chạy qua `unittest` hoặc `pytest`. |
+| `test_groups.py` | Integration test phân tách nhóm, backup, mẫu buổi & lọc thành viên | Dùng `TestClient(app)` với `DATA_DIR` tạm. |
+| `test_monetization.py` | Integration test config kiếm tiền, chặn XSS URL, `.env`, tracking & `#admin-stats` | Chạy qua `pytest`. |
+
+---
+
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (`commit 05a5927`)
+
+### Đã hoàn thành & đang chạy thực tế
+1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
+   - Cấu hình trong `monetization.json`:
+     - `bank_id`: `"CAKE"` (Cake by VPBank)
+     - `account_no`: `"0366866248"`
+     - `account_name`: `"CAO HOAI SANG"`
+     - Mức gợi ý: `[15000, 30000, 50000]` + ô nhập số tiền tùy chọn (`note_prefix`: `"Ung ho SmashPay"`).
+   - Ảnh VietQR sinh qua `buildVietQrUrl(...)` (`https://img.vietqr.io/image/...-compact2.svg`), có nút Copy STK kèm hiệu ứng dấu tích.
+   - Ghi nhận các sự kiện `tip_open`, `tip_amount`, `tip_copy_stk` vào bảng `monetization_events`.
+
+2. **Khu vực "Góc cầu lông & Ưu đãi" (`#monetization-shelf`)**
+   - Hỗ trợ **Banner Tài trợ (`sponsor`)** (có nút bấm copy `promo_code` và link CTA) và **lưới thẻ sản phẩm Affiliate (`affiliates`)**.
+   - Quy tắc hiển thị: Tự động **ẩn** từng mục nếu thiếu URL `http/https`; tự ẩn cả khu vực khi nằm trên màn hình khóa nhóm (`group-locked`, `gate-open`), trên tab **Bảng điểm** (`on-scoreboard`) hoặc chế độ toàn màn hình (`in-fullscreen`).
+   - Ghi nhận click qua `sponsor_click`, `affiliate_click`.
+   - **LƯU Ý QUAN TRỌNG VỀ 4 LINK HIỆN TẠI:** 4 thẻ sản phẩm trong `monetization.json` (`shuttle`, `grip`, `string`, `drink`) hiện đang trỏ tới trang tìm kiếm thường `https://shopee.vn/search?keyword=...` để người dùng không gặp lỗi 404. **Các link này CHƯA gắn mã Affiliate cá nhân của chủ web nên chưa tạo hoa hồng.** Cần thay bằng link Affiliate chính chủ (`https://s.shopee.vn/...`, TikTok Shop Affiliate, hoặc ACCESSTRADE) mới kiếm được hoa hồng.
+
+3. **Đo lường sử dụng & Trang thống kê quản trị (`/#admin-stats`)**
+   - Bảng `monetization_events` lưu `event_type`, `target_id`, `group_id`, `created_at`.
+   - Endpoint `GET /api/admin/stats` yêu cầu header `X-Admin-Key` khớp với `SMASHPAY_ADMIN_KEY` (đọc từ biến môi trường hoặc file `.env` trên server).
+   - Trả về: số nhóm tổng / hoạt động 7 ngày & 30 ngày, thiết bị đang dùng, thành viên, buổi chơi, tổng giao dịch & tổng VND đã tất toán qua app, cùng bảng tổng hợp sự kiện kiếm tiền và lượt bắt đầu bảng điểm (`scoreboard_start`).
+   - **Ghi chú bảo mật:** Tuyệt đối **KHÔNG** ghi giá trị `SMASHPAY_ADMIN_KEY` thật hay mã chủ nhóm vào mã nguồn GitHub. Hiện biến này được lưu trong phần **Environment** (`.env`) trên Botkeep.
+
+---
+
+## 3. Lộ trình việc cần làm tiếp (Cho AI kế tiếp thực hiện)
+
+Xếp theo thứ tự ưu tiên từ cao xuống thấp:
+
+### Việc 1 (Ưu tiên cao nhất): Cho phép Chủ web tự sửa Link Affiliate & Banner Tài trợ trực tiếp trên `/#admin-stats`
+- **Vấn đề hiện tại:** Muốn thay link `s.shopee.vn/...`, bật Banner Tài trợ hay đổi thông tin nhận cà phê đều phải sửa file `monetization.json` rồi push Git và đồng bộ Botkeep. Chủ web cần thao tác hoàn toàn bằng điện thoại.
+- **Hướng triển khai đề xuất:**
+  1. Thêm bảng `app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT)` vào `database.py` (nằm trong `data/badminton.db` nên không bị ghi đè khi sync Botkeep).
+  2. Cập nhật `load_monetization_config()` trong `monetization.py`: ưu tiên đọc JSON từ `app_settings` (nếu đã lưu), nếu chưa có mới fallback về `monetization.json`, sau cùng là biến môi trường `SMASHPAY_*`.
+  3. Thêm API `GET /api/admin/monetization` và `PUT /api/admin/monetization` (bảo vệ bằng `X-Admin-Key` dùng chung logic kiểm tra với `/api/admin/stats`) để đọc/lưu cấu hình `tip`, `sponsor`, `affiliates` (nhớ giữ kiểm tra `_safe_http_url` cho mọi URL và validate kiểu dữ liệu bằng Pydantic).
+  4. Bổ sung UI form chỉnh sửa gọn gàng bên trong `#modal-admin-stats` (`static/index.html`, `static/app.js`, `static/styles.css`):
+     - Tab hoặc khối **"Thống kê"** và khối **"Cấu hình kiếm tiền"**:
+       - Sửa nhanh URL + tiêu đề + giá gợi ý cho các thẻ Affiliate (hoặc thêm/xóa/tạm tắt từng thẻ).
+       - Bật/tắt & điền Banner Tài trợ (Tên sân/shop, mô tả, mã giảm giá, link).
+       - Sửa thông tin Cake Bank / ngân hàng nhận Tip VietQR.
+     - Nút **Lưu cấu hình** -> gọi `loadMonetizationConfig()` để cập nhật giao diện ngay lập tức.
+  5. Viết test trong `test_monetization.py` kiểm tra từ chối 403/503 khi sai/thiếu key, lưu cấu hình vào DB, override `monetization.json`, và chặn URL `javascript:`.
+
+### Việc 2: Thay 4 link search Shopee bằng Link Affiliate thật (cần phối hợp với chủ web)
+- Chủ web cần đăng ký bằng tài khoản chính chủ tại `https://affiliate.shopee.vn` (hoặc trên app Shopee: *Tôi → Shopee Tiếp Thị Liên Kết*), `https://accesstrade.vn`, hoặc TikTok Shop Affiliate, sau đó gửi 4 link rút gọn (`https://s.shopee.vn/...`) hoặc tự dán vào trang `/#admin-stats` sau khi **Việc 1** hoàn tất.
+- Nếu chủ web muốn tránh hiển thị các link search không sinh lời trong thời gian chờ Shopee duyệt (1–5 ngày làm việc), có thể thêm cờ `"enabled": true/false` cho từng affiliate item hoặc tạm xóa `url` trong config.
+
+### Việc 3: Mở rộng kênh thu tiền trực tiếp không phụ thuộc sàn (tùy chọn với chủ web)
+- **Slot "Liên hệ đặt quảng cáo sân / tiệm căng cước"**: Nếu chưa có nhà tài trợ cố định, có thể hiển thị nút nhỏ mời chủ sân/shop đặt quảng cáo (mở popup Zalo/SĐT + hướng dẫn chuyển khoản VietQR theo gói tháng).
+- **Tính năng Gói PRO thu phí từ các Trưởng nhóm / CLB khác** (nếu chủ web muốn thương mại hóa app như một SaaS):
+  - **Quỹ CLB theo tháng:** Thành viên nộp quỹ đầu tháng, app tự trừ tiền mỗi buổi đi đánh thay vì chuyển khoản từng buổi.
+  - **Xuất báo cáo tổng kết tháng (CSV / Excel / Ảnh thẻ chia tiền đẹp gửi Zalo).**
+  - **Chia cặp / Xoay tua sân đánh công bằng & lưu lịch sử Bảng điểm / Elo nhóm.**
+  - **Đa môn thể thao:** Thêm lựa chọn môn khi tạo nhóm (**Pickleball**, **Tennis**, **Bóng đá phủi**) để nhân rộng tệp người dùng.
+  - **Cổng mở khóa PRO theo nhóm:** Thêm cột `plan` / `pro_until` trong bảng `groups` + luồng quét VietQR mở gói (hoặc duyệt kích hoạt từ `/#admin-stats`).
+
+---
+
+## 4. Quy trình kiểm thử & Triển khai chuẩn (BẮT BUỘC TUÂN THỦ)
+
+### Kiểm thử trước khi commit
+```bash
+node -c static/app.js
+python -m pytest -v
+python -m unittest -v test_calculator.py
+```
+
+### Triển khai lên Botkeep (`https://smashpay.bot-keep.xyz`)
+- Botkeep bot ID: `656d37d2-f83b-4e4b-a1e7-1085d4338df1`
+- **QUY TẮC SỐNG CÒN:** Khi bấm **Synchronize** trên tab **GitHub** của Botkeep, **BẮT BUỘC chọn chế độ `"Merge files"`** (tuyệt đối KHÔNG chọn Overwrite/Delete) để không làm mất cơ sở dữ liệu thật `data/badminton.db` và file `.env` đang nằm trên server. Nhập xác nhận `"SmashPay"` nếu có hộp thoại hỏi.
+- Nếu Botkeep trả về HTTP 503 ("service is busy") khi đồng bộ lúc bot đang chạy: sang tab **Overview** bấm **Stop** chờ chuyển Offline, thực hiện sync **Merge files**, rồi bấm **Start** lại.
+- Biến môi trường cấu hình trên Botkeep tab **Environment** được ghi ra file `.env` trong container; ứng dụng đọc bằng `load_dotenv()` trong `monetization.py`.
+
+---
+
+## 5. Các quy tắc kỹ thuật đã xử lý (Không làm hỏng lại)
+
+1. **Thanh điều hướng mobile ở chế độ xoay ngang (Landscape):** Dùng `@media (max-width: 768px), ((orientation: landscape) and (max-height: 550px))` để giữ `.nav-tabs-mobile` (`z-index: 99999`) luôn hiện khi điện thoại xoay ngang; `.topbar` ở `z-index: 96000`; `.group-gate` ở `95000`; tất cả modal ở `100010`.
+2. **Đồng bộ danh sách người tham gia khi sửa khoản chi:** Backend (`_prune_all_orphaned_expense_participants` + lọc trong `_load_session_full`, `_copy_session_expenses`, `_write_expense_children`) và frontend (`sessionParticipantIdSet`, `filterToSessionParticipants`, `openEditExpense`) luôn cắt bỏ thành viên đã bị gỡ khỏi buổi để tránh lệch số lượng giữa popup sửa và thẻ hiển thị ngoài.
+3. **Ẩn khu vực kiếm tiền đúng ngữ cảnh:** `#monetization-shelf` và `#app-support-footer` bị ẩn bằng CSS khi có `body.group-locked`, `body.gate-open`, `body.on-scoreboard` hoặc `body.in-fullscreen` (và chỉ hiện trên tab Buổi chơi / Lịch sử / Thành viên sau khi đã vào nhóm).
+4. **Không lộ mật khẩu/bí mật lên Git:** `.gitignore` đã chặn `data/*.db` và `.env`. Mật khẩu quản trị `SMASHPAY_ADMIN_KEY` luôn đặt ở môi trường Botkeep, không hardcode trong code.

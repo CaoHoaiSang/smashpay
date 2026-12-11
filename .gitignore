@@ -11,3 +11,4 @@ data/*.db-shm
 .DS_Store
 Thumbs.db
 smashpay-botkeep.zip
+.env

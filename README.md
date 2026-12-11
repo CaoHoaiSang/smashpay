@@ -33,3 +33,12 @@ Sau đó mở trình duyệt tại `http://localhost:8000`.
    *(Hoặc dùng `python main.py` — file `main.py` đã tự đọc biến môi trường `PORT`.)*
 4. Khởi động server. Cơ sở dữ liệu SQLite sẽ tự động được tạo và lưu bền vững tại `data/badminton.db` trong dung lượng ổ cứng của server.
 5. **Sao lưu dữ liệu:** Nên tải bản sao lưu định kỳ file `data/badminton.db` hoặc dùng tính năng Backup trong bảng điều khiển Botkeep.
+
+## Bàn giao & Lộ trình phát triển (Dành cho AI / Dev tiếp quản)
+
+- Xem chi tiết kiến trúc, trạng thái tính năng kiếm tiền (VietQR Tip, Affiliate, `/#admin-stats`), quy tắc triển khai **Merge files** trên Botkeep và các việc cần làm tiếp theo tại [AGENTS.md](./AGENTS.md).
+- Chạy kiểm thử toàn bộ dự án:
+  ```bash
+  node -c static/app.js
+  python -m pytest -v
+  ```
