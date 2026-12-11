@@ -35,6 +35,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "share_image",
         "pro_open",
         "pro_plan",
+        "advisor_open",
+        "advisor_click",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -247,7 +249,7 @@ def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
         except json.JSONDecodeError:
             pass
     overlaid = {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
-    for section in ("advertise", "social", "bank_offer", "pro"):
+    for section in ("advertise", "social", "bank_offer", "pro", "advisor"):
         if isinstance(raw.get(section), dict):
             overlaid[section] = raw[section]
     return overlaid
@@ -442,7 +444,23 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "social": social,
         "bank_offer": _normalize_bank_offer(raw.get("bank_offer"), url_of),
         "pro": pro,
+        "advisor": _normalize_advisor(raw.get("advisor"), strict),
     }
+
+
+def _normalize_advisor(raw: Any, strict: bool = False) -> Dict[str, Any]:
+    """Badminton advisor (/#tu-van): on/off and the owner's affiliate deep-link template.
+
+    link_template wraps every shop link the advisor shows, e.g. an ACCESSTRADE deep link
+    "https://go.isclix.com/deep_link/<id>?url={url}" ({url} = the URL-encoded Shopee link).
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    template = _text(raw.get("link_template"), 400)
+    if template and not (template.startswith("https://") and "{url}" in template and _safe_http_url(template.replace("{url}", "x"))):
+        if strict:
+            raise ValueError("Tư vấn - mẫu link affiliate phải bắt đầu bằng https:// và chứa {url}")
+        template = ""
+    return {"enabled": _as_bool(raw.get("enabled"), True), "link_template": template}
 
 
 def _normalize_bank_offer(raw: Any, url_of) -> Dict[str, Any]:
@@ -568,7 +586,14 @@ def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "social": social,
         "bank_offer": bank_offer,
         "pro": _public_pro(cfg["pro"], tip),
+        # The template stays server-side: the advisor API returns ready-made links.
+        "advisor": {"enabled": cfg["advisor"]["enabled"]},
     }
+
+
+def advisor_settings() -> Dict[str, Any]:
+    cfg, _, _ = _effective_editable()
+    return cfg["advisor"]
 
 
 def pro_plans(pro: Dict[str, Any]) -> List[Dict[str, Any]]:

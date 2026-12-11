@@ -1430,6 +1430,7 @@ async function initApp() {
   renderTabPlaceholders();
   loadMonetizationConfig();
   checkAdminStatsHash();
+  checkAdvisorHash();
   captureReferralFromUrl();
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
@@ -5041,6 +5042,7 @@ function renderSupportFooter(cfg, hasTip) {
   const socialLinks = SOCIAL_LINKS.filter((s) => social[s.field]);
 
   document.getElementById("footer-tip-wrap")?.classList.toggle("hidden", !hasTip);
+  document.getElementById("footer-advisor-wrap")?.classList.toggle("hidden", !advisorEnabled());
   document.getElementById("footer-ads-wrap")?.classList.toggle("hidden", !hasAds);
   const socialEl = document.getElementById("footer-social");
   if (socialEl) {
@@ -5131,6 +5133,9 @@ function renderMonetizationUi() {
     sponsorWrap.innerHTML = "";
   }
 
+  const hasAdvisor = advisorEnabled();
+  document.getElementById("advisor-promo")?.classList.toggle("hidden", !hasAdvisor);
+
   const carousel = document.getElementById("aff-carousel");
   if (affiliates.length > 0) {
     carousel?.classList.remove("hidden");
@@ -5155,7 +5160,7 @@ function renderMonetizationUi() {
     refreshAffiliateCarousel();
   }
 
-  shelf.classList.toggle("hidden", !hasSponsor && !hasAds && affiliates.length === 0);
+  shelf.classList.toggle("hidden", !hasSponsor && !hasAds && !hasAdvisor && affiliates.length === 0);
 }
 
 // Cute pastel icons (static/img/icons/*.svg) used in place of emoji in the money/growth UI.
@@ -5872,6 +5877,57 @@ function loadAdminScript() {
   return adminScriptPromise;
 }
 
+// The badminton advisor lives in static/advisor.js and is fetched the first time it is opened.
+let advisorScriptPromise = null;
+
+function loadAdvisorScript() {
+  if (window.SmashAdvisor) return Promise.resolve(window.SmashAdvisor);
+  if (!advisorScriptPromise) {
+    advisorScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = `/static/advisor.js?v=${encodeURIComponent(APP_ASSET_VERSION)}`;
+      script.onload = () =>
+        window.SmashAdvisor ? resolve(window.SmashAdvisor) : reject(new Error("Không tải được mục tư vấn."));
+      script.onerror = () => {
+        advisorScriptPromise = null;
+        reject(new Error("Không tải được mục tư vấn. Kiểm tra mạng rồi thử lại."));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return advisorScriptPromise;
+}
+
+function advisorEnabled() {
+  const cfg = state.monetization;
+  // Before the config arrives (or on an old server) keep the advisor available.
+  return !cfg || !cfg.advisor || cfg.advisor.enabled !== false;
+}
+
+function openAdvisor(source = "", tab = "") {
+  if (!advisorEnabled()) {
+    showToast("Mục tư vấn đang tạm tắt.");
+    return;
+  }
+  openModal("modal-advisor");
+  trackMonetizationEvent("advisor_open", source);
+  loadAdvisorScript()
+    .then((advisor) => advisor.open(tab))
+    .catch((err) => showToast(err.message));
+}
+
+const ADVISOR_HASHES = { "#tu-van": "", "#tu-van-vot": "racket" };
+
+function checkAdvisorHash() {
+  const hash = window.location.hash;
+  if (!(hash in ADVISOR_HASHES)) return;
+  // Clear the hash so the same shared link opens the advisor again next time.
+  try {
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  } catch (_) {}
+  openAdvisor("link", ADVISOR_HASHES[hash]);
+}
+
 function checkAdminStatsHash() {
   if (window.location.hash !== "#admin-stats") return;
   openModal("modal-admin-stats");
@@ -5967,6 +6023,7 @@ function bindMonetizationEvents() {
   document.getElementById("form-pro")?.addEventListener("submit", submitProRequest);
 
   window.addEventListener("hashchange", checkAdminStatsHash);
+  window.addEventListener("hashchange", checkAdvisorHash);
   bindGrowthEvents();
 }
 
@@ -6268,6 +6325,10 @@ async function shareImageNative() {
 
 function bindGrowthEvents() {
   bindAffiliateCarousel();
+  document.addEventListener("click", (e) => {
+    const opener = e.target.closest("[data-open-advisor]");
+    if (opener) openAdvisor(opener.dataset.openAdvisor || "", opener.dataset.advisorTab || "");
+  });
   document.getElementById("btn-footer-referral")?.addEventListener("click", shareReferral);
   document.getElementById("btn-share-image")?.addEventListener("click", openShareImage);
   document.getElementById("btn-share-image-native")?.addEventListener("click", shareImageNative);

@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from api import (
+    routes_advisor,
     routes_groups,
     routes_matches,
     routes_members,
@@ -58,6 +59,7 @@ for module in (
     routes_matches,
     routes_pro,
     routes_monetization,
+    routes_advisor,
     routes_voice,
 ):
     app.include_router(module.router)

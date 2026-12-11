@@ -416,6 +416,8 @@
         pro_plan: "Chọn gói PRO",
         pro_request: "Chủ nhóm gửi yêu cầu PRO",
         pro_export: "Tải báo cáo tháng (PRO)",
+        advisor_open: "Mở Tư vấn cầu lông",
+        advisor_click: "Bấm link mua / copy / chia sẻ trong Tư vấn",
       };
       const refs = data.referrals || {};
       const refRows = (refs.top_referrers || [])
@@ -676,6 +678,9 @@
     const ad = cfg.advertise || {};
     const social = cfg.social || {};
     const bankOffer = cfg.bank_offer || {};
+    const advisorCfg = cfg.advisor || { enabled: true, link_template: "" };
+    const advisorOpens = adminState.stats?.monetization?.by_type?.advisor_open?.total || 0;
+    const advisorClicks = adminState.stats?.monetization?.by_type?.advisor_click?.total || 0;
     const bankOfferClicks = adminState.stats?.monetization?.by_type?.bank_offer_click?.total || 0;
     const pro = cfg.pro || null;
     const untilHint = sponsorUntilText(sp);
@@ -876,6 +881,28 @@
 
       <section class="admin-config-section">
         <div class="admin-section-head">
+          <h4>${iconImg("racket")} Tư vấn cầu lông (chọn vợt…)</h4>
+          ${adminSwitch("advisor.enabled", advisorCfg.enabled !== false, "Bật")}
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">Người chơi trả lời vài câu, app gợi ý vợt + cước kèm nút "Xem giá trên Shopee". Mở ở chân trang, ô trong "Góc cầu lông" hoặc link <code>/#tu-van</code>.${
+          advisorOpens ? ` · 👀 ${advisorOpens} lượt mở · 👆 ${advisorClicks} lượt bấm` : ""
+        }</p>
+        ${adminInput("advisor.link_template", advisorCfg.link_template, {
+          label: "Mẫu link affiliate (tùy chọn) — chứa {url}",
+          type: "url",
+          placeholder: "https://go.isclix.com/deep_link/<mã của bạn>?url={url}",
+          maxlength: 400,
+          extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
+        })}
+        <p class="admin-link-hint is-${advisorCfg.link_template ? "good" : "muted"}">${
+          advisorCfg.link_template
+            ? "✅ Mọi link mua trong Tư vấn đi qua mẫu này ({url} = link Shopee đã mã hóa)."
+            : "⚪ Chưa có mẫu — link mua là trang tìm kiếm Shopee thường (chưa có hoa hồng). Lấy mẫu deep link trên ACCESSTRADE (Shopee) rồi dán vào đây."
+        }</p>
+      </section>
+
+      <section class="admin-config-section">
+        <div class="admin-section-head">
           <h4>☕ Nhận tiền "Mời cà phê" (VietQR)</h4>
           ${adminSwitch("tip.enabled", tip.enabled, "Bật")}
         </div>
@@ -1055,6 +1082,7 @@
       },
       social: { ...(cfg.social || {}) },
       bank_offer: { ...(cfg.bank_offer || {}) },
+      advisor: { enabled: true, link_template: "", ...(cfg.advisor || {}) },
       pro: cfg.pro
         ? {
             ...cfg.pro,

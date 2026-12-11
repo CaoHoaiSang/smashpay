@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.18" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.19" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -707,6 +707,14 @@
         </div>
         <span class="monetization-disclosure">Đối tác</span>
       </div>
+      <button type="button" id="advisor-promo" class="advisor-promo hidden" data-open-advisor="shelf">
+        <img class="advisor-promo-art" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" />
+        <span class="advisor-promo-text">
+          <strong>Chưa biết chọn vợt nào?</strong>
+          <span>Trả lời vài câu — SmashPay gợi ý vợt, cước và độ căng hợp tay bạn.</span>
+        </span>
+        <span class="advisor-promo-cta">Tư vấn ngay →</span>
+      </button>
       <div id="monetization-sponsor-wrap" class="hidden"></div>
       <div id="aff-carousel" class="aff-carousel hidden">
         <button type="button" class="aff-nav aff-prev" id="aff-prev" aria-label="Sản phẩm trước">
@@ -725,6 +733,7 @@
       <span>SmashPay miễn phí cho cộng đồng cầu lông</span>
       <span id="footer-tip-wrap" class="hidden"> · <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip"><img class="ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời tác giả ly cà phê</button></span>
       <span id="footer-ads-wrap" class="hidden"> · <button type="button" id="btn-footer-advertise" class="btn-link-tip btn-link-ads"><img class="ico" src="/static/img/icons/megaphone.svg" alt="" aria-hidden="true" /> Quảng cáo sân/shop</button></span>
+      <span id="footer-advisor-wrap" class="hidden"> · <button type="button" class="btn-link-tip btn-link-advisor" data-open-advisor="footer"><img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /> Tư vấn cầu lông</button></span>
       <span id="footer-ref-wrap"> · <button type="button" id="btn-footer-referral" class="btn-link-tip btn-link-ref"><img class="ico" src="/static/img/icons/gift.svg" alt="" aria-hidden="true" /> Giới thiệu cho nhóm khác</button></span>
       <div id="footer-social" class="footer-social hidden"></div>
     </div>
@@ -736,6 +745,19 @@
       <button type="button" id="btn-tip-nudge-close" class="icon-close" aria-label="Đóng">&times;</button>
     </div>
   </main>
+
+  <!-- MODAL: BADMINTON ADVISOR (content rendered by static/advisor.js, loaded on first open) -->
+  <div id="modal-advisor" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tư vấn cầu lông">
+    <div class="modal-card modal-lg advisor-card">
+      <div class="modal-head">
+        <h3><img class="ico ico-title" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /> Tư vấn cầu lông</h3>
+        <button class="icon-close" data-close-modal="modal-advisor" aria-label="Đóng">&times;</button>
+      </div>
+      <div id="advisor-body" class="advisor-body">
+        <p class="muted small">Đang tải…</p>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL: CREATE / EDIT SESSION -->
   <div id="modal-session" class="modal-backdrop hidden" role="dialog" aria-modal="true">
@@ -1446,6 +1468,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=5.18"></script>
+  <script src="/static/app.js?v=5.19"></script>
 </body>
 </html>

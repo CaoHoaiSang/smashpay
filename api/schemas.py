@@ -161,6 +161,23 @@ class SocialConfigIn(BaseModel):
     youtube_url: str = Field(default="", max_length=500)
 
 
+class AdvisorConfigIn(BaseModel):
+    enabled: bool = True
+    link_template: str = Field(default="", max_length=400)
+
+
+class AdvisorRacketIn(BaseModel):
+    """Answers from the racket advisor; unknown values fall back to sensible defaults."""
+
+    level: str = Field(default="", max_length=20)
+    style: str = Field(default="", max_length=20)
+    format: str = Field(default="", max_length=20)
+    budget: str = Field(default="", max_length=20)
+    strength: str = Field(default="", max_length=20)
+    pain: bool = False
+    brand: str = Field(default="", max_length=20)
+
+
 class BankOfferConfigIn(BaseModel):
     enabled: bool = True
     bank_name: str = Field(default="", max_length=40)
@@ -206,6 +223,7 @@ class MonetizationConfigIn(BaseModel):
     social: Optional[SocialConfigIn] = None
     bank_offer: Optional[BankOfferConfigIn] = None
     pro: Optional[ProConfigIn] = None
+    advisor: Optional[AdvisorConfigIn] = None
 
 
 class MatchIn(BaseModel):
