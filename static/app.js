@@ -3367,14 +3367,38 @@ function renderScoreboard() {
   }
 }
 
+// Hard cap per game length: BWF 3x21 caps at 30, the 3x15 system (from 4 Jan 2027) at 21.
+const GAME_CAPS = { 21: 30, 15: 21, 11: 15 };
+// Mid-game interval (and change of ends in the deciding game): 11 for 21-point, 8 for 15-point.
+const GAME_INTERVALS = { 21: 11, 15: 8, 11: 6 };
+
+function gameCap(maxPoints) {
+  return GAME_CAPS[maxPoints] || maxPoints + 9;
+}
+
+function gameInterval(maxPoints) {
+  return GAME_INTERVALS[maxPoints] || Math.ceil(maxPoints / 2);
+}
+
+// True when the next point for the leader would win the game.
 function isPointPotentialWin(leaderScore, followerScore, maxPoints) {
-  if (leaderScore >= maxPoints - 1 && leaderScore > followerScore) {
-    if (leaderScore >= 20 && followerScore >= 20) {
-      return leaderScore - followerScore === 1 || leaderScore === 29;
-    }
-    return true;
-  }
-  return false;
+  if (leaderScore < followerScore) return false;
+  const next = leaderScore + 1;
+  return next >= gameCap(maxPoints) || (next >= maxPoints && next - followerScore >= 2);
+}
+
+function maybeAnnounceInterval() {
+  const at = gameInterval(scoreState.maxPoints);
+  const hi = Math.max(scoreState.teamA.score, scoreState.teamB.score);
+  const lo = Math.min(scoreState.teamA.score, scoreState.teamB.score);
+  if (hi !== at || lo >= at || scoreState.intervalShownSet === scoreState.currentSet) return;
+  scoreState.intervalShownSet = scoreState.currentSet;
+  const decider = scoreState.targetSets > 1 && scoreState.currentSet === scoreState.targetSets;
+  showToast(
+    decider
+      ? `Ván quyết định: một bên đạt ${at} điểm — nghỉ 60 giây và đổi sân (bấm nút đổi sân).`
+      : `Một bên đạt ${at} điểm — được nghỉ tối đa 60 giây.`
+  );
 }
 
 function addScore(side) {
@@ -3415,6 +3439,7 @@ function addScore(side) {
   }
 
   // Check Set Win
+  maybeAnnounceInterval();
   checkSetWinner();
   renderScoreboard();
 }
@@ -3425,10 +3450,11 @@ function checkSetWinner() {
   const max = scoreState.maxPoints;
   let winner = null;
 
-  // Win condition: reach maxPoints and lead by >= 2, or reach hard cap 30
-  if ((sA >= max && sA - sB >= 2) || sA >= 30) {
+  // Win condition: reach maxPoints and lead by >= 2, or reach the hard cap (30 for 21, 21 for 15).
+  const cap = gameCap(max);
+  if ((sA >= max && sA - sB >= 2) || sA >= cap) {
     winner = "A";
-  } else if ((sB >= max && sB - sA >= 2) || sB >= 30) {
+  } else if ((sB >= max && sB - sA >= 2) || sB >= cap) {
     winner = "B";
   }
 
