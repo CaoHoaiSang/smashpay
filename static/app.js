@@ -1921,8 +1921,8 @@ window.setCustomBankValue = function (code) {
       badge.className = "bank-trigger-badge active" + (b.code === "MOMO" ? " badge-momo" : "");
       label.textContent = b.label;
     } else {
-      badge.textContent = "🏦";
-      badge.className = "bank-trigger-badge";
+      badge.innerHTML = iconImg("bank");
+      badge.className = "bank-trigger-badge is-empty";
       label.textContent = "-- Chưa chọn ngân hàng --";
     }
   }
@@ -4710,7 +4710,7 @@ function renderMonetizationUi() {
           <div class="sponsor-banner-top">
             <span class="sponsor-badge ad-slot-badge">Vị trí còn trống</span>
           </div>
-          <h4 class="sponsor-title">📣 ${escapeHtml(ad.title || "Quảng cáo sân / shop của bạn tại đây")}</h4>
+          <h4 class="sponsor-title">${iconImg("megaphone")} ${escapeHtml(ad.title || "Quảng cáo sân / shop của bạn tại đây")}</h4>
           <p class="sponsor-desc">${
             cheapest
               ? `Chỉ từ <strong>${vnd(cheapest.price)}</strong> / ${cheapest.days} ngày · hiện cho mọi nhóm đang chia tiền bằng SmashPay`
@@ -4750,6 +4750,11 @@ function renderMonetizationUi() {
   }
 
   shelf.classList.toggle("hidden", !hasSponsor && !hasAds && affiliates.length === 0);
+}
+
+// Cute pastel icons (static/img/icons/*.svg) used in place of emoji in the money/growth UI.
+function iconImg(name, cls = "ico") {
+  return `<img${cls ? ` class="${cls}"` : ""} src="/static/img/icons/${name}.svg" alt="" aria-hidden="true" />`;
 }
 
 // ---------- Affiliate cards: picture + auto-playing carousel ----------
@@ -4954,7 +4959,7 @@ function openAdvertiseModal(source = "") {
     // Preselect the middle package (usually the monthly one) as the natural default.
     state.adsPackageId = pkgs.length ? pkgs[Math.min(1, pkgs.length - 1)].id : "";
   }
-  document.getElementById("ads-modal-title").textContent = `📣 ${ad.title || "Quảng cáo trên SmashPay"}`;
+  document.getElementById("ads-modal-title").innerHTML = `${iconImg("megaphone", "ico ico-title")} ${escapeHtml(ad.title || "Quảng cáo trên SmashPay")}`;
   document.getElementById("ads-modal-desc").textContent = ad.description || "";
   const contactBtn = document.getElementById("btn-ads-contact");
   if (contactBtn) {
@@ -5078,7 +5083,7 @@ function openTipCoffeeModal() {
   const amounts = Array.isArray(tip.amounts) && tip.amounts.length ? tip.amounts : [15000, 30000, 50000];
   state.tipAmount = amounts.includes(state.tipAmount) ? state.tipAmount : amounts[Math.min(1, amounts.length - 1)];
 
-  document.getElementById("tip-modal-title").textContent = `☕ ${tip.title || "Mời tác giả ly cà phê"}`;
+  document.getElementById("tip-modal-title").innerHTML = `${iconImg("coffee", "ico ico-title")} ${escapeHtml(tip.title || "Mời tác giả ly cà phê")}`;
   document.getElementById("tip-modal-subtitle").textContent = tip.subtitle || "";
   const customInput = document.getElementById("input-tip-custom-amount");
   if (customInput) customInput.value = "";
@@ -5253,15 +5258,16 @@ function bankOfferHtml(placement) {
   const label = `${offer.cta_text || "Mở tài khoản"}${offer.bank_name ? ` ${offer.bank_name}` : ""}`;
   return `
     <div class="bank-offer-card">
+      <span class="bank-offer-icon">${iconImg("bank", "")}</span>
       <div class="bank-offer-text">
-        <strong>🏦 ${escapeHtml(offer.title || "Chưa có tài khoản nhận tiền?")}</strong>
+        <strong>${escapeHtml(offer.title || "Chưa có tài khoản nhận tiền?")}</strong>
         ${offer.description ? `<span>${escapeHtml(offer.description)}</span>` : ""}
-        ${offer.bonus_text ? `<span class="bank-offer-bonus">🎁 ${escapeHtml(offer.bonus_text)}</span>` : ""}
+        ${offer.bonus_text ? `<span class="bank-offer-bonus">${iconImg("gift")} ${escapeHtml(offer.bonus_text)}</span>` : ""}
         ${
           offer.ref_code
             ? `<span class="bank-offer-ref">Nhập mã giới thiệu <button type="button" class="bank-offer-code" data-copy-ref="${escapeHtml(
                 offer.ref_code
-              )}" title="Bấm để sao chép">${escapeHtml(offer.ref_code)} 📋</button> khi mở tài khoản</span>`
+              )}" title="Bấm để sao chép">${escapeHtml(offer.ref_code)} ${COPY_ICON_SVG}</button> khi mở tài khoản</span>`
             : ""
         }
       </div>

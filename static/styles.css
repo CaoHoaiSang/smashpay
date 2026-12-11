@@ -6057,3 +6057,79 @@ body.in-fullscreen .tip-nudge {
   border: 1px solid #e2e8f0;
   margin-bottom: 12px;
 }
+
+/* Cute pastel icons (static/img/icons) that replace emoji in money/growth UI. */
+.ico {
+  display: inline-block;
+  width: 1.35em;
+  height: 1.35em;
+  vertical-align: -0.32em;
+  flex-shrink: 0;
+}
+
+.ico-lg {
+  width: 22px;
+  height: 22px;
+  vertical-align: middle;
+}
+
+.ico-title {
+  width: 30px;
+  height: 30px;
+  vertical-align: -8px;
+  margin-right: 2px;
+}
+
+.bank-trigger-badge.is-empty {
+  min-width: 30px;
+  padding: 0 4px;
+  background: #ecfdf5;
+  border-color: #d1fae5;
+}
+
+.bank-trigger-badge.is-empty .ico {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+}
+
+.bank-offer-card {
+  border-color: #a7f3d0;
+  background: linear-gradient(135deg, #f0fdf4 0%, #eff6ff 100%);
+  border-radius: 16px;
+}
+
+.bank-offer-icon {
+  align-self: flex-start;
+  flex-shrink: 0;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 3px 10px rgba(16, 185, 129, 0.15);
+}
+
+.bank-offer-icon img {
+  width: 42px;
+  height: 42px;
+}
+
+.bank-offer-code .icon-copy-svg {
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+}
+
+@media (max-width: 480px) {
+  .bank-offer-card {
+    display: grid;
+    grid-template-columns: 52px 1fr;
+    align-items: start;
+  }
+
+  .bank-offer-card .btn {
+    grid-column: 1 / -1;
+  }
+}

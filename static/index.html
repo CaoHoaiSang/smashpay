@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.15" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.16" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -101,7 +101,7 @@
           </button>
         </nav>
         <button type="button" id="btn-tip-coffee" class="btn-tip-coffee hidden" title="Mời tác giả ly cà phê ủng hộ duy trì SmashPay">
-          <span class="btn-tip-emoji" aria-hidden="true">☕</span>
+          <span class="btn-tip-emoji" aria-hidden="true"><img class="ico ico-lg" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /></span>
           <span class="btn-tip-text">Mời cà phê</span>
         </button>
       </div>
@@ -312,7 +312,7 @@
             </div>
             <div class="share-buttons">
               <button class="btn btn-secondary btn-sm" id="btn-share-image" type="button" title="Tạo ảnh tổng kết để gửi nhóm">
-                🖼️ <span>Ảnh gửi nhóm</span>
+                <img class="ico" src="/static/img/icons/picture.svg" alt="" aria-hidden="true" /> <span>Ảnh gửi nhóm</span>
               </button>
               <button class="btn btn-zalo btn-sm" id="btn-copy-zalo" type="button" title="Sao chép nội dung gửi Zalo">
                 <span class="btn-copy-icon">
@@ -704,16 +704,16 @@
     <!-- SUBTLE SUPPORT FOOTER: coffee tip, ad slot, social channels (each hidden unless configured) -->
     <div id="app-support-footer" class="app-support-footer hidden">
       <span>SmashPay miễn phí cho cộng đồng cầu lông</span>
-      <span id="footer-tip-wrap" class="hidden"> · <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip">☕ Mời tác giả ly cà phê</button></span>
-      <span id="footer-ads-wrap" class="hidden"> · <button type="button" id="btn-footer-advertise" class="btn-link-tip btn-link-ads">📣 Quảng cáo sân/shop</button></span>
-      <span id="footer-ref-wrap"> · <button type="button" id="btn-footer-referral" class="btn-link-tip btn-link-ref">🎁 Giới thiệu cho nhóm khác</button></span>
+      <span id="footer-tip-wrap" class="hidden"> · <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip"><img class="ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời tác giả ly cà phê</button></span>
+      <span id="footer-ads-wrap" class="hidden"> · <button type="button" id="btn-footer-advertise" class="btn-link-tip btn-link-ads"><img class="ico" src="/static/img/icons/megaphone.svg" alt="" aria-hidden="true" /> Quảng cáo sân/shop</button></span>
+      <span id="footer-ref-wrap"> · <button type="button" id="btn-footer-referral" class="btn-link-tip btn-link-ref"><img class="ico" src="/static/img/icons/gift.svg" alt="" aria-hidden="true" /> Giới thiệu cho nhóm khác</button></span>
       <div id="footer-social" class="footer-social hidden"></div>
     </div>
 
     <!-- AFTER-SETTLE COFFEE NUDGE (shown at most once per 14 days per device) -->
     <div id="tip-nudge" class="tip-nudge hidden" role="status" aria-live="polite">
       <span class="tip-nudge-text">🎉 Buổi này đã trả đủ! SmashPay giúp nhóm đỡ việc thì mời tác giả ly cà phê nhé.</span>
-      <button type="button" id="btn-tip-nudge-open" class="btn btn-primary btn-sm">☕ Mời cà phê</button>
+      <button type="button" id="btn-tip-nudge-open" class="btn btn-primary btn-sm"><img class="ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời cà phê</button>
       <button type="button" id="btn-tip-nudge-close" class="icon-close" aria-label="Đóng">&times;</button>
     </div>
   </main>
@@ -921,7 +921,7 @@
           <div class="custom-select" id="custom-select-bank">
             <button type="button" class="custom-select-trigger" id="custom-select-bank-trigger" aria-haspopup="listbox" aria-expanded="false">
               <span class="custom-select-trigger-content">
-                <span class="bank-trigger-badge" id="bank-badge-preview">🏦</span>
+                <span class="bank-trigger-badge is-empty" id="bank-badge-preview"><img class="ico" src="/static/img/icons/bank.svg" alt="" aria-hidden="true" /></span>
                 <span class="trigger-label" id="bank-label-preview">-- Chưa chọn ngân hàng --</span>
               </span>
               <span class="custom-select-chevron">
@@ -1007,7 +1007,7 @@
   <div id="modal-tip-coffee" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Mời tác giả ly cà phê">
     <div class="modal-card modal-qr-card">
       <div class="modal-head">
-        <h3 id="tip-modal-title">☕ Mời tác giả ly cà phê</h3>
+        <h3 id="tip-modal-title"><img class="ico ico-title" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời tác giả ly cà phê</h3>
         <button class="icon-close" data-close-modal="modal-tip-coffee" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body qr-body">
@@ -1036,7 +1036,7 @@
   <div id="modal-advertise" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Đặt quảng cáo trên SmashPay">
     <div class="modal-card modal-qr-card">
       <div class="modal-head">
-        <h3 id="ads-modal-title">📣 Quảng cáo trên SmashPay</h3>
+        <h3 id="ads-modal-title"><img class="ico ico-title" src="/static/img/icons/megaphone.svg" alt="" aria-hidden="true" /> Quảng cáo trên SmashPay</h3>
         <button class="icon-close" data-close-modal="modal-advertise" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body">
@@ -1354,6 +1354,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=5.15"></script>
+  <script src="/static/app.js?v=5.16"></script>
 </body>
 </html>

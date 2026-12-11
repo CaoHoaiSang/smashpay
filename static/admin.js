@@ -266,7 +266,7 @@
           <strong>${cfg.tip_active ? "☕ Tip Bật" : "☕ Tip Chưa điền"}</strong> ·
           <strong>${sponsorText}</strong> ·
           <strong>📣 Bán QC ${cfg.advertise_active ? "Bật" : "Tắt"}</strong> ·
-          <strong>🏦 Mở TK ${cfg.bank_offer_active ? "Bật" : "Chưa có link"}</strong> ·
+          <strong>${iconImg("bank")} Mở TK ${cfg.bank_offer_active ? "Bật" : "Chưa có link"}</strong> ·
           <strong>🛒 ${cfg.affiliates_count || 0} link Affiliate${platformText ? ` (${escapeHtml(platformText)})` : ""}</strong> ·
           <span>${cfg.source === "saved" ? "Nguồn: đã lưu từ trang quản trị" : "Nguồn: file mặc định"}</span>
         </p>
@@ -618,7 +618,7 @@
 
       <section class="admin-config-section">
         <div class="admin-section-head">
-          <h4>🏦 Giới thiệu mở tài khoản ngân hàng</h4>
+          <h4>${iconImg("bank")} Giới thiệu mở tài khoản ngân hàng</h4>
           ${adminSwitch("bank_offer.enabled", bankOffer.enabled, "Bật")}
         </div>
         <p class="muted small" style="margin:0 0 10px;">Hiện cho người <strong>chưa có số tài khoản</strong>: lúc thêm thành viên và trong mã QR của người chưa có STK. Ngân hàng trả thưởng cho mỗi tài khoản mở qua link của bạn: lấy link "Mời bạn bè" trong app Cake / VPBank NEO / MB..., hoặc link chiến dịch mở tài khoản trên ACCESSTRADE / Ecomobi.</p>
