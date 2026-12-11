@@ -34,7 +34,7 @@
 
 ---
 
-## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 03d52f4`, deploy 2026-12-11)
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit a2ac931`, deploy 2026-12-11)
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
