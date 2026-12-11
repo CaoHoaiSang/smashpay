@@ -25,7 +25,7 @@
 | `referrals.py` | Mã giới thiệu nhóm `?ref=` (`ensure_ref_code`, `resolve_referrer`, `collect_referral_stats`) | Mã giới thiệu tách riêng khỏi mã mời/mã chủ. |
 | `rate_limit.py` | Bộ giới hạn tần suất trong bộ nhớ (sliding window) | Chỉ đúng khi chạy **1 tiến trình** (1 worker uvicorn). |
 | `monetization.json` | Cấu hình mặc định cho Tip VietQR, Tài trợ (có `active_until`), `bank_offer` (link mở tài khoản ngân hàng), Affiliate, `advertise` (gói bán quảng cáo) và `social` (TikTok/Facebook/YouTube) | Giá trị rỗng / URL rỗng sẽ tự động ẩn trên giao diện. |
-| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.13`). `admin.js` tự dùng cùng version với `app.js`. |
+| `static/index.html` | Giao diện HTML SPA + các modal | **Luôn tăng query version `?v=...`** ở `styles.css` và `app.js` mỗi khi sửa frontend (hiện tại `v=5.15`). `admin.js` tự dùng cùng version với `app.js`. |
 | `static/styles.css` | Stylesheet toàn cục (desktop, mobile portrait, mobile landscape, fullscreen) | Giữ quy tắc z-index và media query cho điện thoại xoay ngang. |
 | `static/app.js` | Logic frontend (quản lý nhóm, buổi chơi, hóa đơn, VietQR, bảng điểm giọng nói, tip/affiliate shelf) | Kiểm tra cú pháp bằng `node -c static/app.js`. |
 | `static/admin.js` | Trang quản trị `/#admin-stats` (thống kê + trình sửa cấu hình kiếm tiền) | **Chỉ tải khi mở `#admin-stats`** (`loadAdminScript()` trong app.js). Dùng biến/hàm toàn cục của app.js; bọc trong IIFE, xuất `window.SmashAdmin.open()`. Kiểm tra bằng `node -c static/admin.js`. |
@@ -48,10 +48,12 @@
    - Ghi nhận các sự kiện `tip_open`, `tip_amount`, `tip_copy_stk` vào bảng `monetization_events`.
 
 2. **Khu vực "Góc cầu lông & Ưu đãi" (`#monetization-shelf`)**
-   - Hỗ trợ **Banner Tài trợ (`sponsor`)** (có nút bấm copy `promo_code` và link CTA) và **lưới thẻ sản phẩm Affiliate (`affiliates`)**.
+   - Hỗ trợ **Banner Tài trợ (`sponsor`)** (có nút bấm copy `promo_code` và link CTA) và **dải thẻ sản phẩm Affiliate (`affiliates`)**.
+   - Thẻ affiliate (từ 2026-12-12): có **hình** + nhãn sàn/nhãn phụ + giá nằm trên hình, nút CTA dưới. Hình lấy từ `image_url` (link `https://` ảnh sản phẩm, hoặc file có sẵn `/static/img/...`); để trống → app tự chọn hình minh họa pastel trong `static/img/aff/*.svg` theo tên/nhóm (`affiliateIllustration()` trong app.js: shuttle, grip, string, drink, racket, shoe, bag, socks, gift). Ảnh `https://` lỗi → tự về hình minh họa. Admin: ô "Link hình sản phẩm" + ảnh xem trước. Server chỉ nhận `http(s)` hoặc `/static/img/<tên>.svg|png|jpg|webp` (chặn `javascript:`, `data:`, `..`).
+   - Dải thẻ là **carousel ngang** (`#aff-carousel` > `#monetization-affiliates-grid.affiliate-track`, scroll-snap, vuốt được): desktop ~4 thẻ, ≤900px 3, ≤640px ~2, ≤420px ~1,5 thẻ (thẻ sau ló ra). **Tự chạy mỗi 4,2 giây**, hết thì quay về đầu; dừng khi rê chuột, vừa chạm/bấm (8 giây), tab ẩn, khu vực không nằm trên màn hình, hoặc máy bật "giảm chuyển động". Nút ‹ › chỉ hiện trên máy có chuột; chấm tròn bên dưới. Hình minh họa mới nên giữ phong cách của `static/img/aff/` (viewBox 160×120, nền blob pastel, mặt cười kawaii má hồng, lấp lánh vàng).
    - Quy tắc hiển thị: Tự động **ẩn** từng mục nếu thiếu URL `http/https`; tự ẩn cả khu vực khi nằm trên màn hình khóa nhóm (`group-locked`, `gate-open`), trên tab **Bảng điểm** (`on-scoreboard`) hoặc chế độ toàn màn hình (`in-fullscreen`).
    - Ghi nhận click qua `sponsor_click`, `affiliate_click`.
-   - **LƯU Ý QUAN TRỌNG VỀ 4 LINK HIỆN TẠI:** 4 thẻ sản phẩm trong `monetization.json` (`shuttle`, `grip`, `string`, `drink`) hiện đang trỏ tới trang tìm kiếm thường `https://shopee.vn/search?keyword=...` để người dùng không gặp lỗi 404. **Các link này CHƯA gắn mã Affiliate cá nhân của chủ web nên chưa tạo hoa hồng.** Cần thay bằng link Affiliate chính chủ (`https://s.shopee.vn/...`, TikTok Shop Affiliate, hoặc ACCESSTRADE) mới kiếm được hoa hồng.
+   - **LƯU Ý QUAN TRỌNG VỀ 8 LINK HIỆN TẠI:** 8 thẻ sản phẩm trong `monetization.json` (`shuttle`, `grip`, `string`, `drink`, `racket`, `shoe`, `bag`, `socks`) hiện đang trỏ tới trang tìm kiếm thường `https://shopee.vn/search?keyword=...` để người dùng không gặp lỗi 404. **Các link này CHƯA gắn mã Affiliate cá nhân của chủ web nên chưa tạo hoa hồng.** Cần thay bằng link Affiliate chính chủ (`https://s.shopee.vn/...`, TikTok Shop Affiliate, hoặc ACCESSTRADE) mới kiếm được hoa hồng.
 
 3. **Đo lường sử dụng & Trang thống kê quản trị (`/#admin-stats`)**
    - Bảng `monetization_events` lưu `event_type`, `target_id`, `group_id`, `created_at`.
@@ -75,7 +77,9 @@
 
 7. **Giới thiệu mở tài khoản ngân hàng (`bank_offer`, thêm 2026-12-12)** — kênh CPA: ngân hàng/mạng tiếp thị trả thưởng mỗi tài khoản mở qua link (VD VPBank NEO trên Ecomobi ~64k/tài khoản eKYC; chương trình "Mời bạn bè" trong app ngân hàng).
    - Chỉ hiện cho người **chưa có STK**: trong popup thêm/sửa thành viên (`#bank-offer-member`, ẩn khi ô số tài khoản có chữ) và trong popup QR khi người nhận chưa có STK (`bankOfferHtml("qr")`).
-   - Cấu hình `bank_offer` {enabled, bank_name, title, description, bonus_text, cta_text, url} sửa ở tab Cấu hình; `url` rỗng = ẩn. Sự kiện `bank_offer_click` (target `member`/`qr`).
+   - Cấu hình `bank_offer` {enabled, bank_name, title, description, bonus_text, ref_code, cta_text, url} sửa ở tab Cấu hình; `url` rỗng = ẩn. `ref_code` (mã giới thiệu người mở phải nhập) hiện thành nút bấm-để-copy. Sự kiện `bank_offer_click` (target `member`/`qr`/`copy_code`).
+   - Mặc định trong `monetization.json`: link giới thiệu **Cake by VPBank** của chủ web + mã `0366866248` (cũng là STK nhận Tip, vốn đã công khai).
+   - Cấu hình đã lưu trong DB mà **thiếu cả một mục** (VD lưu trước khi có `bank_offer`/`pro`) thì mục đó lấy từ file/env (`_effective_editable`); mục nào chủ web đã lưu thì giá trị lưu thắng.
 
 8. **Link giới thiệu nhóm `?ref=` (thêm 2026-12-12)** — đo lan truyền giữa các CLB.
    - Cột `groups.ref_code` (6 ký tự, tạo lười qua `GET /api/group/referral`, **khác** mã mời/mã chủ nên chia sẻ không lộ quyền vào nhóm) và `groups.referred_by`. Logic ở `referrals.py`.
@@ -163,3 +167,4 @@ python -m unittest -v test_calculator.py
 2. **Đồng bộ danh sách người tham gia khi sửa khoản chi:** Backend (`_prune_all_orphaned_expense_participants` + lọc trong `_load_session_full`, `_copy_session_expenses`, `_write_expense_children`) và frontend (`sessionParticipantIdSet`, `filterToSessionParticipants`, `openEditExpense`) luôn cắt bỏ thành viên đã bị gỡ khỏi buổi để tránh lệch số lượng giữa popup sửa và thẻ hiển thị ngoài.
 3. **Ẩn khu vực kiếm tiền đúng ngữ cảnh:** `#monetization-shelf` và `#app-support-footer` bị ẩn bằng CSS khi có `body.group-locked`, `body.gate-open`, `body.on-scoreboard` hoặc `body.in-fullscreen` (và chỉ hiện trên tab Buổi chơi / Lịch sử / Thành viên sau khi đã vào nhóm).
 4. **Không lộ mật khẩu/bí mật lên Git:** `.gitignore` đã chặn `data/*.db` và `.env`. Mật khẩu quản trị `SMASHPAY_ADMIN_KEY` luôn đặt ở môi trường Botkeep, không hardcode trong code.
+5. **Khoảng trống dưới tab ngắn (sửa 2026-12-12):** đừng đặt `min-height` theo chiều cao màn hình cho `.tab-panel.active` — tab ngắn (Lịch sử ít buổi) sẽ đẩy `#monetization-shelf` xuống tạo khoảng trắng lớn. Chiều cao tối thiểu đặt ở `.container` (thanh dưới không nhảy), riêng `#tab-scoreboard` giữ `min-height` của nó.

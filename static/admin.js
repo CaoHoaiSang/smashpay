@@ -328,6 +328,12 @@
     return counts;
   }
 
+  function adminAffiliateThumb(item) {
+    const own = String(item?.image_url || "").trim();
+    if (/^https?:\/\//i.test(own) || /^\/static\/img\//.test(own)) return own;
+    return `/static/img/aff/${affiliateIllustration(item || {})}.svg`;
+  }
+
   function affiliateLinkHint(rawUrl) {
     const url = String(rawUrl || "").trim();
     if (!url) return { level: "muted", text: "⚪ Chưa có link — thẻ này đang ẩn với người dùng." };
@@ -489,6 +495,16 @@
               extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
             })}
             <p class="admin-link-hint is-${hint.level}" data-hint-index="${i}">${escapeHtml(hint.text)}</p>
+            <div class="admin-aff-image">
+              <img class="admin-aff-thumb" src="${escapeHtml(adminAffiliateThumb(item))}" alt="" />
+              ${adminInput(`${p}.image_url`, item.image_url, {
+                label: "Link hình sản phẩm (để trống = hình minh họa tự chọn theo tên)",
+                type: "url",
+                placeholder: "https://... ảnh .jpg / .png / .webp",
+                maxlength: 500,
+                extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
+              })}
+            </div>
             <div class="form-row">
               ${adminInput(`${p}.title`, item.title, { label: "Tên sản phẩm", maxlength: 80, placeholder: "VD: Ống cầu Hải Yến" })}
               ${adminInput(`${p}.category_tag`, item.category_tag, { label: "Nhóm", maxlength: 40, placeholder: "VD: Tiêu hao mỗi buổi" })}
@@ -621,6 +637,7 @@
           ${adminInput("bank_offer.cta_text", bankOffer.cta_text, { label: "Chữ nút", maxlength: 30 })}
           ${adminInput("bank_offer.bonus_text", bankOffer.bonus_text, { label: "Quà cho người mở (tùy chọn)", maxlength: 60, placeholder: "VD: Nhận 20k khi mở qua link" })}
         </div>
+        ${adminInput("bank_offer.ref_code", bankOffer.ref_code, { label: "Mã giới thiệu người mở cần nhập (tùy chọn)", maxlength: 30, placeholder: "VD: 0366866248", extra: 'autocomplete="off"' })}
         ${adminInput("bank_offer.title", bankOffer.title, { label: "Tiêu đề", maxlength: 80 })}
         ${adminInput("bank_offer.description", bankOffer.description, { label: "Mô tả", type: "textarea", maxlength: 200 })}
       </section>
@@ -678,11 +695,15 @@
     setAdminDirty(true);
     if (path === "sponsor.active_until") refreshUntilHint();
 
-    const affMatch = path.match(/^affiliates\.(\d+)\.(url|enabled|title)$/);
+    const affMatch = path.match(/^affiliates\.(\d+)\.(url|enabled|title|image_url|category_tag)$/);
     if (affMatch) {
       const idx = Number(affMatch[1]);
       const card = el.closest(".admin-aff-card");
       const item = adminState.config.affiliates[idx];
+      if (["image_url", "title", "category_tag"].includes(affMatch[2])) {
+        const thumb = card?.querySelector(".admin-aff-thumb");
+        if (thumb) thumb.src = adminAffiliateThumb(item);
+      }
       if (affMatch[2] === "url") {
         const hintEl = card?.querySelector(`[data-hint-index="${idx}"]`);
         if (hintEl) {
@@ -750,6 +771,7 @@
         price_hint: "",
         cta_text: "Xem ngay",
         url: "",
+        image_url: "",
       });
       setAdminDirty(true);
       renderAdminConfigForm();

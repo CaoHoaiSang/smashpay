@@ -199,7 +199,7 @@ def test_default_monetization_json_is_valid(monkeypatch):
         assert data["tip"]["bank_id"] == "CAKE"
         assert data["tip"]["account_no"] == "0366866248"
         assert data["tip"]["account_name"] == "CAO HOAI SANG"
-        assert len(data["affiliates"]) == 4
+        assert len(data["affiliates"]) == 8
         assert all(item["url"].startswith("https://") for item in data["affiliates"])
 
 
@@ -533,10 +533,9 @@ def test_affiliate_platforms_social_links_and_section_validation(monkeypatch):
 def test_bank_offer_shows_only_with_safe_link_and_is_kept_on_partial_save(monkeypatch):
     monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
     with TestClient(app) as client:
-        # Default file ships the section without a link, so nothing is shown yet.
-        assert client.get("/api/monetization/config").json()["bank_offer"] is None
-        default_offer = client.get("/api/admin/monetization", headers=ADMIN).json()["config"]["bank_offer"]
-        assert default_offer["url"] == "" and default_offer["title"]
+        # Default file ships the owner's Cake referral link and code.
+        default_offer = client.get("/api/monetization/config").json()["bank_offer"]
+        assert default_offer["url"].startswith("https://cake.go.link") and default_offer["ref_code"] == "0366866248"
 
         offer = {"bank_name": "Cake", "bonus_text": "Nhận 50k", "url": "https://cake.vn/ref/abc"}
         saved = client.put("/api/admin/monetization", headers=ADMIN, json=_full_config(bank_offer=offer))
@@ -591,3 +590,51 @@ def test_referral_link_credits_the_group_that_shared_it(monkeypatch):
         mine = [r for r in refs["top_referrers"] if r["group_id"] == owner["group"]["id"]]
         assert mine == [{"group_id": owner["group"]["id"], "total": 1, "active": 0}]
         assert "name" not in json.dumps(refs)  # admin sees ids and counts, not group names
+
+
+def test_affiliate_images_accept_https_or_own_static_files_only(monkeypatch):
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    with TestClient(app) as client:
+        # Every default product ships one of the app's own illustrations, and the file exists.
+        defaults = client.get("/api/monetization/config").json()["affiliates"]
+        assert len(defaults) == 8
+        for item in defaults:
+            assert item["image_url"].startswith("/static/img/aff/")
+            assert client.get(item["image_url"]).status_code == 200
+
+        good = _full_config(
+            affiliates=[
+                {"id": "a", "title": "Ảnh thật", "url": "https://s.shopee.vn/a", "image_url": "https://down-vn.img.susercontent.com/file/x.jpg"},
+                {"id": "b", "title": "Hình có sẵn", "url": "https://s.shopee.vn/b", "image_url": "/static/img/aff/racket.svg"},
+                {"id": "c", "title": "Không hình", "url": "https://s.shopee.vn/c"},
+            ]
+        )
+        saved = client.put("/api/admin/monetization", headers=ADMIN, json=good)
+        assert saved.status_code == 200, saved.text
+        assert [a["image_url"] for a in saved.json()["public"]["affiliates"]] == [
+            "https://down-vn.img.susercontent.com/file/x.jpg",
+            "/static/img/aff/racket.svg",
+            "",
+        ]
+        for bad in ("javascript:alert(1)", "data:image/svg+xml,<svg>", "/static/img/../../data/badminton.db", "/etc/passwd"):
+            cfg = _full_config(affiliates=[{"id": "x", "title": "X", "url": "https://s.shopee.vn/x", "image_url": bad}])
+            assert client.put("/api/admin/monetization", headers=ADMIN, json=cfg).status_code == 400, bad
+
+
+def test_config_saved_before_a_section_existed_gets_it_from_the_file(monkeypatch):
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    with TestClient(app) as client:
+        # Simulate a config the owner saved before bank_offer existed (no such key at all).
+        legacy = _full_config()
+        with db_cursor() as cur:
+            cur.execute(
+                "INSERT INTO app_settings (key, value) VALUES ('monetization_config', ?)",
+                (json.dumps(legacy, ensure_ascii=False),),
+            )
+        public = client.get("/api/monetization/config").json()
+        assert public["sponsor"]["title"] == "Sân Cầu Lông ABC"  # saved values still win
+        assert public["bank_offer"]["ref_code"] == "0366866248"  # new section comes from the file
+        # Once the owner saves the section, the saved value wins.
+        off = _full_config(bank_offer={"enabled": False, "url": "https://cake.go.link/x"})
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=off).status_code == 200
+        assert client.get("/api/monetization/config").json()["bank_offer"] is None

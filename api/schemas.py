@@ -143,6 +143,7 @@ class BankOfferConfigIn(BaseModel):
     title: str = Field(default="", max_length=80)
     description: str = Field(default="", max_length=200)
     bonus_text: str = Field(default="", max_length=60)
+    ref_code: str = Field(default="", max_length=30)
     cta_text: str = Field(default="", max_length=30)
     url: str = Field(default="", max_length=500)
 
@@ -169,6 +170,7 @@ class AffiliateItemIn(BaseModel):
     price_hint: str = Field(default="", max_length=30)
     cta_text: str = Field(default="", max_length=30)
     url: str = Field(default="", max_length=500)
+    image_url: str = Field(default="", max_length=500)
 
 
 class MonetizationConfigIn(BaseModel):

@@ -401,7 +401,12 @@ body {
     padding: 8px 8px 105px !important;
     max-width: 100% !important;
   }
-  .tab-panel.active {
+  /* Page (not each tab) keeps at least a screen of height so the fixed bottom bar does not
+     jump between tabs, while the shelf/footer sit right under short tabs (no blank gap). */
+  .container {
+    min-height: calc(100dvh - 32px) !important;
+  }
+  #tab-scoreboard.tab-panel.active {
     min-height: calc(100dvh - 145px) !important;
   }
   body.in-fullscreen .nav-tabs-mobile {
@@ -450,6 +455,15 @@ body {
 
 .tab-panel.active {
   display: block;
+}
+
+/* Keep a full screen of height on the page itself (see mobile rule) instead of on each tab,
+   otherwise short tabs leave a big blank gap above the "Góc cầu lông" shelf. */
+.container {
+  min-height: calc(100dvh - 35px);
+}
+
+#tab-scoreboard.tab-panel.active {
   min-height: calc(100dvh - 160px);
 }
 
@@ -5087,90 +5101,271 @@ body.in-fullscreen .tip-nudge {
   color: #475569;
 }
 
-.affiliate-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 10px;
+.aff-carousel {
+  position: relative;
+}
+
+/* Horizontal, swipeable strip; auto-advances (see refreshAffiliateCarousel in app.js). */
+.affiliate-track {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  overscroll-behavior-x: contain;
+  padding: 4px 2px 10px;
+  margin: 0 -2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.affiliate-track::-webkit-scrollbar {
+  display: none;
 }
 
 .affiliate-card {
+  flex: 0 0 calc((100% - 36px) / 4);
+  min-width: 190px;
+  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px;
-  border-radius: 12px;
+  border-radius: 20px;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #eef2f7;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+  overflow: hidden;
   text-decoration: none;
   color: inherit;
-  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease, border-color 0.25s ease;
 }
 
-.affiliate-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--primary);
-  box-shadow: 0 6px 14px rgba(16, 185, 129, 0.1);
+.affiliate-card:hover,
+.affiliate-card:focus-visible {
+  transform: translateY(-3px);
+  border-color: #a7f3d0;
+  box-shadow: 0 10px 22px rgba(16, 185, 129, 0.14);
 }
 
-.affiliate-card-top {
+.affiliate-media {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  margin: 6px 6px 0;
+  border-radius: 15px;
+  background: var(--aff-bg, #f8fafc);
+  overflow: hidden;
+}
+
+.affiliate-media img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 10px 8px 4px;
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  user-select: none;
+}
+
+.affiliate-media.is-photo img {
+  object-fit: cover;
+  padding: 0;
+}
+
+.affiliate-card:hover .affiliate-media img {
+  transform: scale(1.06) rotate(-1.5deg);
+}
+
+.affiliate-media .affiliate-tags {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.affiliate-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  padding: 10px 12px 12px;
 }
 
 .affiliate-cat {
-  font-size: 11px;
-  font-weight: 700;
-  color: #047857;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #059669;
 }
 
 .affiliate-badge {
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 800;
   color: #b45309;
-  background: #fef3c7;
-  padding: 2px 6px;
+  background: rgba(254, 243, 199, 0.95);
+  padding: 3px 8px;
   border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(180, 83, 9, 0.12);
 }
 
 .affiliate-title {
   margin: 0;
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 800;
+  line-height: 1.3;
   color: #0f172a;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .affiliate-sub {
-  margin: 3px 0 0;
+  margin: 0;
   font-size: 12px;
   color: #64748b;
-  line-height: 1.35;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .affiliate-card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px dashed #f1f5f9;
+  margin-top: auto;
+  padding-top: 8px;
 }
 
-.affiliate-price {
-  font-size: 11.5px;
-  font-weight: 700;
+/* Price sits on the picture (bottom-left) so long hints like "Combo 5–10 cái" never get cut. */
+.affiliate-media .affiliate-price {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  font-size: 11px;
+  font-weight: 800;
   color: #0f172a;
+  background: rgba(255, 255, 255, 0.94);
+  padding: 3px 9px;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 
 .affiliate-cta {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--primary-dark);
-  margin-left: auto;
+  display: block;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: #047857;
+  background: #ecfdf5;
+  padding: 7px 10px;
+  border-radius: 12px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.affiliate-card:hover .affiliate-cta {
+  background: #10b981;
+  color: #ffffff;
+}
+
+.aff-nav {
+  position: absolute;
+  top: calc(50% - 22px);
+  z-index: 2;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: rgba(255, 255, 255, 0.95);
+  color: #047857;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
+  cursor: pointer;
+  transition: transform 0.2s ease, background 0.2s ease;
+}
+
+.aff-nav:hover {
+  transform: scale(1.08);
+  background: #ecfdf5;
+}
+
+.aff-prev {
+  left: -10px;
+}
+
+.aff-next {
+  right: -10px;
+}
+
+.aff-carousel.is-static .aff-nav {
+  display: none;
+}
+
+.aff-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.aff-dots button {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: #d1d5db;
+  cursor: pointer;
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.aff-dots button.active {
+  width: 20px;
+  background: #10b981;
+}
+
+@media (hover: none) {
+  .aff-nav {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .affiliate-card {
+    flex-basis: calc((100% - 24px) / 3);
+  }
+}
+
+@media (max-width: 640px) {
+  .affiliate-card {
+    flex-basis: 46%;
+    min-width: 160px;
+  }
+}
+
+@media (max-width: 420px) {
+  .affiliate-card {
+    flex-basis: 64%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .affiliate-track {
+    scroll-behavior: auto;
+  }
 }
 
 .app-support-footer {
@@ -5213,20 +5408,18 @@ body.in-fullscreen .tip-nudge {
 
 /* Marketplace pill on affiliate cards (Shopee / TikTok Shop / Lazada / Tiki) */
 .affiliate-tags {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
-  flex-shrink: 0;
 }
 
 .affiliate-platform {
   font-size: 10px;
   font-weight: 800;
-  padding: 2px 6px;
+  padding: 3px 8px;
   border-radius: 999px;
   color: #475569;
   background: #f1f5f9;
   white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
 }
 
 .affiliate-platform.is-shopee {
@@ -5821,4 +6014,46 @@ body.in-fullscreen .tip-nudge {
     flex-direction: column;
     align-items: stretch;
   }
+}
+
+.bank-offer-ref {
+  color: var(--text);
+}
+
+.bank-offer-code {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px dashed #f59e0b;
+  border-radius: 8px;
+  padding: 1px 7px;
+  cursor: pointer;
+}
+
+.bank-offer-code:hover {
+  background: #fde68a;
+}
+
+.admin-aff-image {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.admin-aff-image .form-group {
+  flex: 1;
+  min-width: 0;
+}
+
+.admin-aff-thumb {
+  width: 72px;
+  height: 54px;
+  flex-shrink: 0;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  margin-bottom: 12px;
 }

@@ -4725,41 +4725,198 @@ function renderMonetizationUi() {
     sponsorWrap.innerHTML = "";
   }
 
+  const carousel = document.getElementById("aff-carousel");
   if (affiliates.length > 0) {
+    carousel?.classList.remove("hidden");
     affGrid.classList.remove("hidden");
-    affGrid.innerHTML = affiliates
-      .map(
-        (item) => `
-          <a class="affiliate-card" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="${escapeHtml(item.id)}">
-            <div>
-              <div class="affiliate-card-top">
-                <span class="affiliate-cat">${escapeHtml(item.category_tag || "Gợi ý")}</span>
-                <span class="affiliate-tags">
-                  ${
-                    AFFILIATE_PLATFORM_LABELS[item.platform]
-                      ? `<span class="affiliate-platform is-${escapeHtml(item.platform)}">${AFFILIATE_PLATFORM_LABELS[item.platform]}</span>`
-                      : ""
-                  }
-                  ${item.badge ? `<span class="affiliate-badge">${escapeHtml(item.badge)}</span>` : ""}
-                </span>
-              </div>
-              <h4 class="affiliate-title">${escapeHtml(item.title)}</h4>
-              ${item.subtitle ? `<p class="affiliate-sub">${escapeHtml(item.subtitle)}</p>` : ""}
-            </div>
-            <div class="affiliate-card-foot">
-              ${item.price_hint ? `<span class="affiliate-price">${escapeHtml(item.price_hint)}</span>` : ""}
-              <span class="affiliate-cta">${escapeHtml(item.cta_text || "Xem ngay")} →</span>
-            </div>
-          </a>
-        `
-      )
-      .join("");
+    affGrid.innerHTML = affiliates.map(affiliateCardHtml).join("");
+    affGrid.querySelectorAll("img[data-fallback]").forEach((img) => {
+      img.addEventListener(
+        "error",
+        () => {
+          img.src = img.dataset.fallback;
+          img.closest(".affiliate-media")?.classList.remove("is-photo");
+        },
+        { once: true }
+      );
+    });
+    affGrid.scrollLeft = 0;
+    requestAnimationFrame(refreshAffiliateCarousel);
   } else {
+    carousel?.classList.add("hidden");
     affGrid.classList.add("hidden");
     affGrid.innerHTML = "";
+    refreshAffiliateCarousel();
   }
 
   shelf.classList.toggle("hidden", !hasSponsor && !hasAds && affiliates.length === 0);
+}
+
+// ---------- Affiliate cards: picture + auto-playing carousel ----------
+
+// Built-in pastel illustrations (static/img/aff/*.svg), picked from the product text when
+// the owner has not pasted a product photo. Order matters: "quấn cán vợt" is a grip, not a racket.
+const AFF_ILLUSTRATIONS = [
+  ["grip", /quấn cán|cuốn cán|grip|quan can/i, "#fdf2f8"],
+  ["string", /cước|đan vợt|string|cuoc/i, "#f0f9ff"],
+  ["bag", /túi|balo|ba lô|bag/i, "#fffbeb"],
+  ["shoe", /giày|giay|shoe/i, "#f0fdf4"],
+  ["socks", /tất|vớ|bó gối|bó cổ|băng|sock/i, "#fff1f2"],
+  ["drink", /nước|điện giải|sủi|drink|nuoc/i, "#ecfeff"],
+  ["shuttle", /ống cầu|quả cầu|cầu lông hải|shuttle|ong cau/i, "#ecfdf5"],
+  ["racket", /vợt|racket|vot/i, "#f5f3ff"],
+];
+const AFF_BG_BY_KEY = Object.fromEntries(AFF_ILLUSTRATIONS.map(([key, , bg]) => [key, bg]));
+
+function affiliateIllustration(item) {
+  const text = `${item.id || ""} ${item.title || ""} ${item.category_tag || ""}`;
+  const hit = AFF_ILLUSTRATIONS.find(([, re]) => re.test(text));
+  return hit ? hit[0] : "gift";
+}
+
+function affiliateCardHtml(item) {
+  const key = affiliateIllustration(item);
+  const fallback = `/static/img/aff/${key}.svg`;
+  const own = String(item.image_url || "");
+  const localArt = own.match(/^\/static\/img\/aff\/([a-z]+)\.svg$/);
+  const isPhoto = Boolean(own) && !localArt;
+  const bg = isPhoto ? "#ffffff" : AFF_BG_BY_KEY[localArt ? localArt[1] : key] || "#faf5ff";
+  const platform = AFFILIATE_PLATFORM_LABELS[item.platform];
+  return `
+    <a class="affiliate-card" role="listitem" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="${escapeHtml(item.id)}">
+      <div class="affiliate-media ${isPhoto ? "is-photo" : ""}" style="--aff-bg:${bg}">
+        <img src="${escapeHtml(own || fallback)}" data-fallback="${fallback}" alt="" loading="lazy" decoding="async" draggable="false" />
+        <span class="affiliate-tags">
+          ${platform ? `<span class="affiliate-platform is-${escapeHtml(item.platform)}">${platform}</span>` : "<span></span>"}
+          ${item.badge ? `<span class="affiliate-badge">${escapeHtml(item.badge)}</span>` : ""}
+        </span>
+        ${item.price_hint ? `<span class="affiliate-price">${escapeHtml(item.price_hint)}</span>` : ""}
+      </div>
+      <div class="affiliate-body">
+        <span class="affiliate-cat">${escapeHtml(item.category_tag || "Gợi ý")}</span>
+        <h4 class="affiliate-title">${escapeHtml(item.title)}</h4>
+        ${item.subtitle ? `<p class="affiliate-sub">${escapeHtml(item.subtitle)}</p>` : ""}
+        <div class="affiliate-card-foot">
+          <span class="affiliate-cta">${escapeHtml(item.cta_text || "Xem ngay")} →</span>
+        </div>
+      </div>
+    </a>`;
+}
+
+const affCarousel = { timer: null, holdUntil: 0, hovering: false, bound: false };
+const AFF_AUTOPLAY_MS = 4200;
+
+function affiliateStep(track) {
+  const card = track.querySelector(".affiliate-card");
+  if (!card) return 0;
+  const gap = parseFloat(getComputedStyle(track).columnGap || getComputedStyle(track).gap) || 0;
+  return card.getBoundingClientRect().width + gap;
+}
+
+function affiliatePositions(track) {
+  const step = affiliateStep(track);
+  if (!step || track.scrollWidth - track.clientWidth < 4) return 1;
+  return Math.round((track.scrollWidth - track.clientWidth) / step) + 1;
+}
+
+function updateAffiliateDots() {
+  const track = document.getElementById("monetization-affiliates-grid");
+  const dots = document.getElementById("aff-dots");
+  if (!track || !dots) return;
+  const step = affiliateStep(track);
+  const count = affiliatePositions(track);
+  const active = step ? Math.min(count - 1, Math.round(track.scrollLeft / step)) : 0;
+  const max = track.scrollWidth - track.clientWidth;
+  const atEnd = track.scrollLeft >= max - 4;
+  dots.classList.toggle("hidden", count <= 1);
+  if (dots.childElementCount !== count) {
+    dots.innerHTML = Array.from({ length: count }, (_, i) => `<button type="button" data-aff-dot="${i}" aria-label="Sản phẩm ${i + 1}"></button>`).join("");
+  }
+  [...dots.children].forEach((dot, i) => dot.classList.toggle("active", i === (atEnd ? count - 1 : active)));
+}
+
+function scrollAffiliates(direction) {
+  const track = document.getElementById("monetization-affiliates-grid");
+  if (!track) return;
+  const step = affiliateStep(track);
+  const max = track.scrollWidth - track.clientWidth;
+  if (!step || max < 4) return;
+  let target = track.scrollLeft + direction * step;
+  if (direction > 0 && track.scrollLeft >= max - 4) target = 0; // loop back to the first card
+  if (direction < 0 && track.scrollLeft <= 4) target = max;
+  track.scrollTo({ left: target, behavior: "smooth" });
+}
+
+function affiliateShelfOnScreen() {
+  const shelf = document.getElementById("monetization-shelf");
+  if (!shelf || shelf.classList.contains("hidden") || !shelf.offsetParent) return false;
+  const rect = shelf.getBoundingClientRect();
+  return rect.bottom > 0 && rect.top < window.innerHeight;
+}
+
+function refreshAffiliateCarousel() {
+  const track = document.getElementById("monetization-affiliates-grid");
+  const carousel = document.getElementById("aff-carousel");
+  if (!track || !carousel) return;
+  const scrollable = affiliatePositions(track) > 1;
+  carousel.classList.toggle("is-static", !scrollable);
+  updateAffiliateDots();
+  clearInterval(affCarousel.timer);
+  affCarousel.timer = null;
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (!scrollable || reduceMotion) return;
+  affCarousel.timer = setInterval(() => {
+    if (document.hidden || affCarousel.hovering || Date.now() < affCarousel.holdUntil) return;
+    if (!affiliateShelfOnScreen()) return;
+    scrollAffiliates(1);
+  }, AFF_AUTOPLAY_MS);
+}
+
+function bindAffiliateCarousel() {
+  if (affCarousel.bound) return;
+  const track = document.getElementById("monetization-affiliates-grid");
+  const carousel = document.getElementById("aff-carousel");
+  if (!track || !carousel) return;
+  affCarousel.bound = true;
+  const hold = (ms) => {
+    affCarousel.holdUntil = Date.now() + ms;
+  };
+  let raf = 0;
+  track.addEventListener(
+    "scroll",
+    () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(updateAffiliateDots);
+    },
+    { passive: true }
+  );
+  carousel.addEventListener("pointerenter", (e) => {
+    if (e.pointerType === "mouse") affCarousel.hovering = true;
+  });
+  carousel.addEventListener("pointerleave", () => {
+    affCarousel.hovering = false;
+  });
+  track.addEventListener("touchstart", () => hold(8000), { passive: true });
+  track.addEventListener("focusin", () => hold(8000));
+  document.getElementById("aff-prev")?.addEventListener("click", () => {
+    hold(8000);
+    scrollAffiliates(-1);
+  });
+  document.getElementById("aff-next")?.addEventListener("click", () => {
+    hold(8000);
+    scrollAffiliates(1);
+  });
+  document.getElementById("aff-dots")?.addEventListener("click", (e) => {
+    const dot = e.target.closest("[data-aff-dot]");
+    if (!dot) return;
+    hold(8000);
+    track.scrollTo({ left: Number(dot.dataset.affDot) * affiliateStep(track), behavior: "smooth" });
+  });
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(refreshAffiliateCarousel, 200);
+  });
 }
 
 // ---------- Ad slot sales: courts / racket shops buy the sponsor banner ----------
@@ -5100,6 +5257,13 @@ function bankOfferHtml(placement) {
         <strong>🏦 ${escapeHtml(offer.title || "Chưa có tài khoản nhận tiền?")}</strong>
         ${offer.description ? `<span>${escapeHtml(offer.description)}</span>` : ""}
         ${offer.bonus_text ? `<span class="bank-offer-bonus">🎁 ${escapeHtml(offer.bonus_text)}</span>` : ""}
+        ${
+          offer.ref_code
+            ? `<span class="bank-offer-ref">Nhập mã giới thiệu <button type="button" class="bank-offer-code" data-copy-ref="${escapeHtml(
+                offer.ref_code
+              )}" title="Bấm để sao chép">${escapeHtml(offer.ref_code)} 📋</button> khi mở tài khoản</span>`
+            : ""
+        }
       </div>
       <a class="btn btn-secondary btn-sm" href="${escapeHtml(offer.url)}" target="_blank" rel="noopener noreferrer sponsored" data-bank-offer="${escapeHtml(placement)}">${escapeHtml(label)} →</a>
     </div>`;
@@ -5374,6 +5538,7 @@ async function shareImageNative() {
 }
 
 function bindGrowthEvents() {
+  bindAffiliateCarousel();
   document.getElementById("btn-footer-referral")?.addEventListener("click", shareReferral);
   document.getElementById("btn-share-image")?.addEventListener("click", openShareImage);
   document.getElementById("btn-share-image-native")?.addEventListener("click", shareImageNative);
@@ -5382,6 +5547,12 @@ function bindGrowthEvents() {
   );
   document.getElementById("input-member-accno")?.addEventListener("input", updateMemberBankOffer);
   document.addEventListener("click", (e) => {
+    const refBtn = e.target.closest("[data-copy-ref]");
+    if (refBtn) {
+      copyGroupText(refBtn.dataset.copyRef, `Đã copy mã giới thiệu ${refBtn.dataset.copyRef}`);
+      trackMonetizationEvent("bank_offer_click", "copy_code");
+      return;
+    }
     const offer = e.target.closest("[data-bank-offer]");
     if (offer) trackMonetizationEvent("bank_offer_click", offer.dataset.bankOffer);
   });

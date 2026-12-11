@@ -6,7 +6,11 @@
     "account_name": "CAO HOAI SANG",
     "title": "Mời tác giả ly cà phê",
     "subtitle": "SmashPay miễn phí cho mọi nhóm cầu lông. Nếu app giúp bạn tính tiền nhàn hơn, mời mình ly cà phê duy trì server nhé!",
-    "amounts": [15000, 30000, 50000],
+    "amounts": [
+      15000,
+      30000,
+      50000
+    ],
     "note_prefix": "Ung ho SmashPay"
   },
   "sponsor": {
@@ -23,10 +27,11 @@
     "enabled": true,
     "bank_name": "Cake by VPBank",
     "title": "Chưa có tài khoản nhận tiền?",
-    "description": "Mở tài khoản ngân hàng số online trong vài phút, miễn phí chuyển khoản, có ngay STK để bạn bè quét VietQR trả tiền sân.",
-    "bonus_text": "",
+    "description": "Mở tài khoản Cake online vài phút, miễn phí chuyển khoản, có ngay STK để bạn bè quét VietQR trả tiền sân.",
+    "bonus_text": "Nhận thưởng khi mở tài khoản mới",
     "cta_text": "Mở tài khoản",
-    "url": ""
+    "url": "https://cake.go.link?adj_t=1bkwh68d&adj_label=16598673232341853031",
+    "ref_code": "0366866248"
   },
   "advertise": {
     "enabled": true,
@@ -36,9 +41,27 @@
     "contact_label": "Nhắn Zalo",
     "note_prefix": "QC SmashPay",
     "packages": [
-      {"id": "week", "name": "Gói 1 tuần", "price": 50000, "days": 7, "description": "Chạy thử xem hiệu quả"},
-      {"id": "month", "name": "Gói 1 tháng", "price": 150000, "days": 30, "description": "Phổ biến nhất"},
-      {"id": "quarter", "name": "Gói 3 tháng", "price": 400000, "days": 90, "description": "Rẻ hơn ~10%"}
+      {
+        "id": "week",
+        "name": "Gói 1 tuần",
+        "price": 50000,
+        "days": 7,
+        "description": "Chạy thử xem hiệu quả"
+      },
+      {
+        "id": "month",
+        "name": "Gói 1 tháng",
+        "price": 150000,
+        "days": 30,
+        "description": "Phổ biến nhất"
+      },
+      {
+        "id": "quarter",
+        "name": "Gói 3 tháng",
+        "price": 400000,
+        "days": 90,
+        "description": "Rẻ hơn ~10%"
+      }
     ]
   },
   "social": {
@@ -55,7 +78,8 @@
       "badge": "Bán chạy",
       "price_hint": "Từ ~240k/ống",
       "cta_text": "Xem Shopee",
-      "url": "https://shopee.vn/search?keyword=%E1%BB%91ng+c%E1%BA%A7u+l%C3%B4ng+h%E1%BA%A3i+y%E1%BA%BFn+ch%C3%ADnh+h%C3%A3ng"
+      "url": "https://shopee.vn/search?keyword=%E1%BB%91ng+c%E1%BA%A7u+l%C3%B4ng+h%E1%BA%A3i+y%E1%BA%BFn+ch%C3%ADnh+h%C3%A3ng",
+      "image_url": "/static/img/aff/shuttle.svg"
     },
     {
       "id": "grip",
@@ -65,7 +89,8 @@
       "badge": "Tiết kiệm",
       "price_hint": "Combo 5–10 cái",
       "cta_text": "Xem Shopee",
-      "url": "https://shopee.vn/search?keyword=qu%E1%BA%A5n+c%C3%A1n+v%E1%BB%A3t+c%E1%BA%A7u+l%C3%B4ng+vs+yonex"
+      "url": "https://shopee.vn/search?keyword=qu%E1%BA%A5n+c%C3%A1n+v%E1%BB%A3t+c%E1%BA%A7u+l%C3%B4ng+vs+yonex",
+      "image_url": "/static/img/aff/grip.svg"
     },
     {
       "id": "string",
@@ -75,7 +100,8 @@
       "badge": "Phổ biến",
       "price_hint": "Từ ~130k/vỉ",
       "cta_text": "Xem Shopee",
-      "url": "https://shopee.vn/search?keyword=c%C6%B0%E1%BB%9Bc+%C4%91an+v%E1%BB%A3t+c%E1%BA%A7u+l%C3%B4ng+yonex"
+      "url": "https://shopee.vn/search?keyword=c%C6%B0%E1%BB%9Bc+%C4%91an+v%E1%BB%A3t+c%E1%BA%A7u+l%C3%B4ng+yonex",
+      "image_url": "/static/img/aff/string.svg"
     },
     {
       "id": "drink",
@@ -85,7 +111,52 @@
       "badge": "Gợi ý",
       "price_hint": "Từ ~45k/tuýp",
       "cta_text": "Xem Shopee",
-      "url": "https://shopee.vn/search?keyword=vi%C3%AAn+s%E1%BB%A7i+%C4%91i%E1%BB%87n+gi%E1%BA%A3i+th%E1%BB%83+thao"
+      "url": "https://shopee.vn/search?keyword=vi%C3%AAn+s%E1%BB%A7i+%C4%91i%E1%BB%87n+gi%E1%BA%A3i+th%E1%BB%83+thao",
+      "image_url": "/static/img/aff/drink.svg"
+    },
+    {
+      "id": "racket",
+      "category_tag": "Vợt cầu lông",
+      "title": "Vợt Yonex / Lining / Victor chính hãng",
+      "subtitle": "Vợt nhẹ dễ đánh cho phong trào, nhiều mẫu đã căng sẵn cước",
+      "badge": "Nổi bật",
+      "price_hint": "Từ ~500k",
+      "cta_text": "Xem Shopee",
+      "url": "https://shopee.vn/search?keyword=v%E1%BB%A3t+c%E1%BA%A7u+l%C3%B4ng+yonex+ch%C3%ADnh+h%C3%A3ng",
+      "image_url": "/static/img/aff/racket.svg"
+    },
+    {
+      "id": "shoe",
+      "category_tag": "Giày thi đấu",
+      "title": "Giày cầu lông đế kếp chống trơn",
+      "subtitle": "Bám sân, êm gót, giảm lật cổ chân khi di chuyển nhanh",
+      "badge": "Nên có",
+      "price_hint": "Từ ~450k",
+      "cta_text": "Xem Shopee",
+      "url": "https://shopee.vn/search?keyword=gi%C3%A0y+c%E1%BA%A7u+l%C3%B4ng+ch%C3%ADnh+h%C3%A3ng",
+      "image_url": "/static/img/aff/shoe.svg"
+    },
+    {
+      "id": "bag",
+      "category_tag": "Túi & balo",
+      "title": "Túi / balo đựng vợt cầu lông",
+      "subtitle": "Có ngăn giày riêng, đựng 2–6 vợt gọn gàng",
+      "badge": "",
+      "price_hint": "Từ ~150k",
+      "cta_text": "Xem Shopee",
+      "url": "https://shopee.vn/search?keyword=t%C3%BAi+%C4%91%E1%BB%B1ng+v%E1%BB%A3t+c%E1%BA%A7u+l%C3%B4ng",
+      "image_url": "/static/img/aff/bag.svg"
+    },
+    {
+      "id": "socks",
+      "category_tag": "Bảo vệ cơ thể",
+      "title": "Tất thể thao dày & bó gối, bó cổ chân",
+      "subtitle": "Đỡ phồng chân, giữ khớp chắc hơn khi đánh nhiều set",
+      "badge": "",
+      "price_hint": "Từ ~30k",
+      "cta_text": "Xem Shopee",
+      "url": "https://shopee.vn/search?keyword=t%E1%BA%A5t+c%E1%BA%A7u+l%C3%B4ng+b%C3%B3+g%E1%BB%91i+th%E1%BB%83+thao",
+      "image_url": "/static/img/aff/socks.svg"
     }
   ]
 }

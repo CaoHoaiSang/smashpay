@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.13" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.15" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -689,7 +689,16 @@
         <span class="monetization-disclosure">Đối tác</span>
       </div>
       <div id="monetization-sponsor-wrap" class="hidden"></div>
-      <div id="monetization-affiliates-grid" class="affiliate-grid hidden"></div>
+      <div id="aff-carousel" class="aff-carousel hidden">
+        <button type="button" class="aff-nav aff-prev" id="aff-prev" aria-label="Sản phẩm trước">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <div id="monetization-affiliates-grid" class="affiliate-track hidden" role="list"></div>
+        <button type="button" class="aff-nav aff-next" id="aff-next" aria-label="Sản phẩm sau">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+      </div>
+      <div id="aff-dots" class="aff-dots hidden"></div>
     </section>
 
     <!-- SUBTLE SUPPORT FOOTER: coffee tip, ad slot, social channels (each hidden unless configured) -->
@@ -1345,6 +1354,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=5.13"></script>
+  <script src="/static/app.js?v=5.15"></script>
 </body>
 </html>

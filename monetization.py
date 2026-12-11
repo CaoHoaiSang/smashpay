@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sqlite3
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
@@ -80,6 +81,17 @@ def _safe_http_url(raw: Any) -> str:
     if lower.startswith("https://") or lower.startswith("http://"):
         return url
     return ""
+
+
+_LOCAL_IMAGE = re.compile(r"^/static/img/[a-z0-9_\-/]+\.(svg|png|jpe?g|webp)$")
+
+
+def _safe_image_url(raw: Any) -> str:
+    """Product picture: an http(s) image link, or one of the app's own /static/img/ files."""
+    url = str(raw or "").strip()
+    if _LOCAL_IMAGE.match(url) and ".." not in url:
+        return url
+    return _safe_http_url(url)
 
 
 def today_vn() -> date:
@@ -252,6 +264,15 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
             return ""
         return safe
 
+    def image_of(value: Any, label: str) -> str:
+        text = _text(value, 500)
+        if not text:
+            return ""  # the app then picks a built-in illustration from the product name
+        safe = _safe_image_url(text)
+        if not safe and strict:
+            raise ValueError(f"{label}: link ảnh phải bắt đầu bằng https://")
+        return safe
+
     tip_raw = raw.get("tip") if isinstance(raw.get("tip"), dict) else {}
     bank_id = "".join(ch for ch in _text(tip_raw.get("bank_id"), 20).upper() if ch.isalnum())
     account_no = "".join(ch for ch in _text(tip_raw.get("account_no"), 30) if ch.isalnum())
@@ -369,6 +390,7 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
                 "price_hint": _text(item.get("price_hint"), 30),
                 "cta_text": _text(item.get("cta_text"), 30) or "Xem ngay",
                 "url": url_of(url_text, f"Sản phẩm “{title or item_id}”"),
+                "image_url": image_of(item.get("image_url"), f"Sản phẩm “{title or item_id}” - hình"),
             }
         )
         if len(affiliates) >= MAX_AFFILIATES:
@@ -397,6 +419,8 @@ def _normalize_bank_offer(raw: Any, url_of) -> Dict[str, Any]:
         "title": _text(raw.get("title"), 80) or DEFAULT_BANK_OFFER_TITLE,
         "description": _text(raw.get("description"), 200) or DEFAULT_BANK_OFFER_DESCRIPTION,
         "bonus_text": _text(raw.get("bonus_text"), 60),
+        # Referral code the new customer types into the bank app ("mã giới thiệu / tham chiếu").
+        "ref_code": "".join(ch for ch in _text(raw.get("ref_code"), 30) if ch.isalnum()),
         "cta_text": _text(raw.get("cta_text"), 30) or "Mở tài khoản",
         "url": url_of(raw.get("url"), "Ưu đãi mở tài khoản - link"),
     }
@@ -443,9 +467,13 @@ def _effective_editable() -> Tuple[Dict[str, Any], str, str]:
     """Saved admin config wins; otherwise monetization.json with SMASHPAY_* env overrides."""
     load_dotenv()
     saved, updated_at = read_saved_config()
+    defaults = _apply_env_overlay(_read_raw_file())
     if saved is not None:
-        return normalize_editable_config(saved), "saved", updated_at
-    return normalize_editable_config(_apply_env_overlay(_read_raw_file())), "default", ""
+        # A config saved before a section existed (e.g. bank_offer) takes that section from
+        # monetization.json, so new features show up without the owner re-saving the form.
+        merged = {**{key: val for key, val in defaults.items() if key not in saved}, **saved}
+        return normalize_editable_config(merged), "saved", updated_at
+    return normalize_editable_config(defaults), "default", ""
 
 
 def admin_monetization_view() -> Dict[str, Any]:
