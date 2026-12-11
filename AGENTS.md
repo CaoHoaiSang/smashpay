@@ -40,7 +40,7 @@
 
 ---
 
-## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit a2ac931`, deploy 2026-12-11)
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 01eaf92`, deploy 2026-12-12 — gồm PRO, Elo, thẻ sản phẩm có hình, link Cake, bộ icon, tiêu đề mới; `v=5.17`)
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
@@ -81,14 +81,14 @@
 6. **Lời nhắc mời cà phê sau khi buổi chơi trả đủ (`#tip-nudge`)**
    - Khi bấm "đã trả" làm buổi chuyển sang `settled` → hiện thẻ nhỏ (không phải modal) mời cà phê, tự ẩn sau 15 giây; mỗi máy tối đa 1 lần/14 ngày và không hiện nếu máy đó đã mở popup cà phê trong 30 ngày (`localStorage`). Sự kiện `tip_nudge_show`, `tip_nudge_open`.
 
-7. **Gói PRO theo nhóm (thêm 2026-12-12, CHƯA deploy — có trong code sau commit `2eb635b`)**
+7. **Gói PRO theo nhóm (thêm 2026-12-12, đã deploy `01eaf92`)**
    - Chủ nhóm thấy thẻ **"⭐ Nâng cấp PRO"** cuối thẻ Nhóm ở tab **Thành viên** (`#group-pro-card`, chỉ chủ nhóm) → popup `#modal-pro` chọn gói tháng/năm (+ SĐT/Zalo tùy chọn) → `POST /api/group/pro-requests` lưu bảng `pro_requests` và hiện VietQR vào **tài khoản Tip** với nội dung `PRO <mã mời nhóm>` (tiền tố sửa được, mã mời được chụp lại trong yêu cầu vì chủ nhóm có thể đổi mã mời).
    - Chủ web: tab **"⭐ Nhóm PRO"** trong `/#admin-stats` → thấy yêu cầu, bấm **"✅ Đã nhận tiền · bật +30/+365 ngày"** (đánh dấu yêu cầu `done`), hoặc nhập mã mời để bật tay; danh sách nhóm PRO có +30/+365/Tắt PRO. Hạn cộng nối tiếp nếu còn hạn, nếu hết hạn thì tính hôm nay là ngày 1 (giống Banner Tài trợ). Hết ngày `pro_until` (giờ VN) thì tự về miễn phí.
    - Giá: tab Cấu hình → mục "⭐ Gói PRO cho nhóm" (`pro.price_month` / `pro.price_year`, 0 = ẩn gói đó; số ngày cố định 30/365). Tắt "Bật bán" thì không nhận yêu cầu mới nhưng nhóm đang PRO vẫn giữ quyền lợi.
    - Quyền lợi PRO hiện có: (a) ẩn `#monetization-shelf` (affiliate + tài trợ + ô "Vị trí còn trống") và lời nhắc cà phê sau khi trả đủ cho **mọi máy** trong nhóm (`body.is-pro-group`); chân trang Mời cà phê/Quảng cáo vẫn giữ; (b) **Báo cáo tháng CSV** (UTF-8 BOM, mở bằng Excel): buổi chơi, khoản chi, chuyển khoản, tổng kết từng thành viên (đã ứng, phần phải chịu, còn phải chuyển, còn chờ nhận). Nhóm miễn phí thấy nút "🔒 Tải báo cáo" mở popup nâng cấp; API trả **402** cho nhóm miễn phí/hết hạn, **403** cho máy không phải chủ nhóm.
    - `/api/group` và phản hồi vào nhóm có thêm `is_pro`, `pro_until`. Sự kiện: `pro_open`, `pro_plan` (trình duyệt), `pro_request`, `pro_export` (chỉ server ghi). Thống kê admin: `pro_requests_new`, `pro_groups_active`, `config_status.pro_active`.
 
-8. **Xếp hạng nhóm (Elo) từ Bảng điểm (thêm 2026-12-12, CHƯA deploy — miễn phí cho mọi nhóm)**
+8. **Xếp hạng nhóm (Elo) từ Bảng điểm (thêm 2026-12-12, đã deploy `01eaf92` — miễn phí cho mọi nhóm)**
    - Bảng điểm giờ nhớ tỷ số từng ván (`scoreState.setScores`, hoàn tác vẫn đúng). Kết thúc trận → overlay chiến thắng có nút **"💾 Lưu kết quả cho nhóm"**; sau mỗi ván có thêm **"💾 Dừng trận & lưu kết quả"** (nhóm chỉ đánh 1 ván; lưu xong bảng điểm về 0-0). Chỉ hiện khi máy đã vào nhóm.
    - Popup `#modal-save-match`: chọn Đánh đơn/Đánh đôi rồi chọn thành viên cho từng đội (nhớ đội hình lần trước theo nhóm trong `localStorage` `smashpay.matchLineup`) → `POST /api/matches`. Toast hiện điểm cộng/trừ của từng người.
    - Thẻ **"🏆 Xếp hạng nhóm"** (`#ranking-card`) nằm dưới bảng điểm ở tab **Bảng điểm**: huy chương top 3, điểm Elo, số trận, % thắng, chấm phong độ 5 trận gần nhất, nhãn "Mới" (< 5 trận); mục "📜 Lịch sử trận" có điểm ± từng trận và nút **Xóa** (chỉ chủ nhóm). Thành viên đã ẩn vẫn tính vào điểm người khác nhưng không hiện trong bảng. Chưa vào nhóm thì thẻ mời vào/tạo nhóm.
@@ -156,7 +156,7 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
   - **Xuất báo cáo tổng kết tháng (CSV / Excel / Ảnh thẻ chia tiền đẹp gửi Zalo).**
   - **Chia cặp / Xoay tua sân đánh công bằng** (có thể dùng điểm Elo để chia cặp cân sức). ✅ Lưu lịch sử Bảng điểm + Elo nhóm đã xong (mục 2.8). Còn có thể thêm: nhập kết quả tay không cần Bảng điểm, biểu đồ điểm theo thời gian (ứng viên quyền lợi PRO), hoàn tác cho máy vừa lưu nhầm.
   - **Đa môn thể thao:** Thêm lựa chọn môn khi tạo nhóm (**Pickleball**, **Tennis**, **Bóng đá phủi**) để nhân rộng tệp người dùng.
-  - ✅ ĐÃ XONG (2026-12-12, chưa deploy): **Cổng mở khóa PRO theo nhóm** (`plan` / `pro_until`, VietQR + duyệt kích hoạt từ `/#admin-stats`) với 2 quyền lợi đầu: ẩn khu vực quảng cáo + báo cáo tháng CSV — xem mục 2.7. Các ý tưởng ở trên (quỹ CLB, Elo, đa môn) có thể gắn sau `require_pro_owner` / `groupIsPro()`.
+  - ✅ ĐÃ XONG (2026-12-12, đã deploy): **Cổng mở khóa PRO theo nhóm** (`plan` / `pro_until`, VietQR + duyệt kích hoạt từ `/#admin-stats`) với 2 quyền lợi đầu: ẩn khu vực quảng cáo + báo cáo tháng CSV — xem mục 2.7. Các ý tưởng ở trên (quỹ CLB, Elo, đa môn) có thể gắn sau `require_pro_owner` / `groupIsPro()`.
   - **Cần chủ web quyết định:** logo đầu trang đang có nhãn trang trí "PRO" (`.brand-badge-pro` trong `static/index.html`) hiện cho mọi người, dễ làm nhóm miễn phí tưởng đã có PRO. Cân nhắc bỏ nhãn này hoặc chỉ hiện khi nhóm là PRO.
 
 ---
