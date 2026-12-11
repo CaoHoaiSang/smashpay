@@ -354,3 +354,15 @@ def test_group_endpoints_throttle_abuse_per_ip():
             assert spam.status_code == 429
     finally:
         reset_limiters()
+
+
+def test_spa_shell_is_revalidated_but_api_404s():
+    with TestClient(app) as client:
+        shell = client.get("/")
+        assert shell.status_code == 200
+        assert shell.headers["cache-control"] == "no-cache"
+        assert "app.js?v=" in shell.text
+        deep = client.get("/some/deep/link")
+        assert deep.status_code == 200 and deep.headers["cache-control"] == "no-cache"
+        assert client.get("/api/does-not-exist").status_code == 404
+        assert client.get("/static/admin.js").status_code == 200

@@ -59,7 +59,9 @@ def serve_spa(full_path: str):
         raise HTTPException(status_code=404, detail="API endpoint not found")
     index_file = STATIC_DIR / "index.html"
     if index_file.exists():
-        return FileResponse(index_file)
+        # Always revalidate the shell (cheap 304 via ETag) so a deploy's new ?v= asset links
+        # reach phones immediately instead of after the browser's heuristic cache expires.
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
     return {"message": "Frontend not found"}
 
 
