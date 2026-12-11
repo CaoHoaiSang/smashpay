@@ -412,6 +412,8 @@
         referral_share: "Chia sẻ link giới thiệu nhóm",
         share_image: "Ảnh tổng kết buổi chơi (tạo / chia sẻ / tải)",
         match_save: "Lưu kết quả trận vào Xếp hạng nhóm",
+        pairing_open: "Mở Chia cặp cân sức",
+        pairing_plan: "Chia cặp cân sức (lượt được xếp)",
         pro_open: "Mở bảng giá PRO",
         pro_plan: "Chọn gói PRO",
         pro_request: "Chủ nhóm gửi yêu cầu PRO",

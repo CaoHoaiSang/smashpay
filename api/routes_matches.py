@@ -9,9 +9,10 @@ from fastapi.responses import JSONResponse
 
 from api.deps import require_access, require_owner
 from api.ledger import _assert_members_in_group
-from api.schemas import MatchIn
+from api.schemas import MatchIn, PairingIn
 from database import db_cursor
 from monetization import VN_TZ, pro_is_active, record_monetization_event
+from pairing import plan_round
 from rating import BASE_RATING, K_FACTOR, PROVISIONAL_MATCHES, compute_ratings, leaderboard, summarize_sets
 
 router = APIRouter()
@@ -200,6 +201,48 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
         match_id = int(cur.lastrowid)
         record_monetization_event(cur, "match_save", "doubles" if len(side_a) == 2 else "singles", group_id=group_id)
         return {**_match_response(cur, group_id, match_id), "duplicate": False}
+
+
+@router.post("/api/matches/pairing")
+def plan_pairing(payload: PairingIn, access: Dict[str, Any] = Depends(require_access)):
+    """Balanced line-up for the next round, from the group's Elo (unrated = BASE_RATING)."""
+    group_id = access["group_id"]
+    player_ids = list(dict.fromkeys(int(pid) for pid in payload.player_ids))
+    with db_cursor() as cur:
+        _assert_members_in_group(cur, player_ids, group_id)
+        matches = _load_matches(cur, group_id)
+        members = _member_names(cur, group_id)
+        if payload.seed is None:
+            record_monetization_event(cur, "pairing_plan", payload.mode, group_id)
+    stats = compute_ratings(matches)["players"]
+    players = []
+    for pid in player_ids:
+        info = stats.get(pid)
+        players.append(
+            {
+                "id": pid,
+                "name": members.get(pid, {}).get("name", ""),
+                "rating": info["rating"] if info else BASE_RATING,
+                "matches": info["matches"] if info else 0,
+                "provisional": (info["matches"] if info else 0) < PROVISIONAL_MATCHES,
+            }
+        )
+    # Bound the counters to people in this plan so a stale browser state cannot grow the work.
+    keep = set(player_ids)
+
+    def counts(raw: Dict[int, int]) -> Dict[int, int]:
+        return {int(k): max(0, min(int(v), 200)) for k, v in raw.items() if int(k) in keep}
+
+    partners = [pair[:2] for pair in payload.partners if len(pair) >= 2 and pair[0] in keep and pair[1] in keep]
+    return plan_round(
+        players,
+        payload.courts,
+        mode=payload.mode,
+        sat_out=counts(payload.sat_out),
+        played=counts(payload.played),
+        partners=partners,
+        seed=payload.seed,
+    )
 
 
 @router.delete("/api/matches/{match_id}")

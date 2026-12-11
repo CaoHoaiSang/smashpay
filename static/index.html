@@ -649,7 +649,12 @@
             <h2>🏆 Xếp hạng nhóm</h2>
             <p class="muted small">Kết thúc trận trên Bảng điểm rồi bấm <strong>💾 Lưu kết quả cho nhóm</strong> — điểm Elo của mọi người tự cập nhật.</p>
           </div>
-          <button type="button" class="btn btn-secondary btn-xs" id="btn-ranking-refresh" title="Tải lại xếp hạng">↻ Tải lại</button>
+          <div class="ranking-head-actions">
+            <button type="button" class="btn btn-primary btn-xs btn-open-pairing" id="btn-open-pairing" title="Chia cặp cân sức theo điểm Elo">
+              <img class="ico" src="/static/img/icons/pairs.svg" alt="" aria-hidden="true" /> Chia cặp
+            </button>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-ranking-refresh" title="Tải lại xếp hạng">↻ Tải lại</button>
+          </div>
         </div>
         <div id="ranking-body" aria-live="polite"></div>
       </div>
@@ -1342,6 +1347,39 @@
   </div>
 
   <!-- MODAL: SAVE A FINISHED MATCH TO THE GROUP RANKING -->
+  <div id="modal-pairing" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Chia cặp cân sức">
+    <div class="modal-card modal-lg pairing-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/pairs.svg" alt="" aria-hidden="true" /> Chia cặp cân sức</h3>
+        <button class="icon-close" data-close-modal="modal-pairing" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted small pairing-intro">Chọn người có mặt — app xếp sân theo điểm Elo của nhóm, cho người ngồi chờ vào trước và tránh lặp lại đồng đội trong tối nay.</p>
+        <div class="pairing-controls">
+          <div class="pairing-mode" role="group" aria-label="Kiểu đánh">
+            <button type="button" class="advisor-chip" data-pairing-mode="doubles">Đánh đôi</button>
+            <button type="button" class="advisor-chip" data-pairing-mode="singles">Đánh đơn</button>
+          </div>
+          <div class="pairing-stepper" role="group" aria-label="Số sân">
+            <button type="button" data-pairing-courts="-1" aria-label="Bớt 1 sân">−</button>
+            <span><strong id="pairing-courts">1</strong> sân</span>
+            <button type="button" data-pairing-courts="1" aria-label="Thêm 1 sân">+</button>
+          </div>
+        </div>
+        <div class="label-row">
+          <label>Có mặt hôm nay · <span id="pairing-count">0 người</span></label>
+          <button type="button" class="pill-btn-action" id="btn-pairing-all">✓ Chọn tất cả</button>
+        </div>
+        <div id="pairing-chips" class="chip-container"></div>
+        <div class="pairing-plan-row">
+          <button type="button" class="btn btn-primary" id="btn-pairing-plan">Xếp lượt đầu</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-pairing-reset">Bắt đầu lại từ lượt 1</button>
+        </div>
+        <div id="pairing-result" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="modal-save-match" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Lưu kết quả trận cho nhóm">
     <div class="modal-card">
       <div class="modal-head">

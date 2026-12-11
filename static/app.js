@@ -4484,6 +4484,300 @@ function bindRankingEvents() {
   });
   renderMatchSaveButtons();
   renderRanking();
+  bindPairingEvents();
+}
+
+// =========================================
+// BALANCED PAIRING & COURT ROTATION (CHIA CẶP CÂN SỨC)
+// =========================================
+
+const PAIRING_KEY = "smashpay.pairing"; // per group: { day, present, courts, mode, round, sat_out, played, partners, plan, locked }
+const pairingState = { busy: false, error: "" };
+
+function pairingDay() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+}
+
+function readPairing() {
+  const blank = { day: pairingDay(), present: [], courts: 1, mode: "doubles", round: 0, sat_out: {}, played: {}, partners: [], plan: null, locked: false };
+  if (!state.group) return blank;
+  let saved = null;
+  try {
+    const all = JSON.parse(localStorage.getItem(PAIRING_KEY) || "{}");
+    saved = all && typeof all === "object" ? all[state.group.id] : null;
+  } catch (_) {}
+  if (!saved || typeof saved !== "object") return blank;
+  const known = new Set((state.members || []).map((m) => Number(m.id)));
+  const out = { ...blank, ...saved };
+  out.present = (Array.isArray(saved.present) ? saved.present : []).map(Number).filter((id) => known.has(id));
+  out.courts = Math.min(8, Math.max(1, Number(saved.courts) || 1));
+  out.mode = saved.mode === "singles" ? "singles" : "doubles";
+  if (saved.day !== blank.day) {
+    // A new evening: keep who usually comes and the court count, clear the rotation.
+    Object.assign(out, { day: blank.day, round: 0, sat_out: {}, played: {}, partners: [], plan: null, locked: false });
+  }
+  return out;
+}
+
+function writePairing(data) {
+  if (!state.group) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(PAIRING_KEY) || "{}") || {};
+    all[state.group.id] = data;
+    localStorage.setItem(PAIRING_KEY, JSON.stringify(all));
+  } catch (_) {}
+}
+
+function openPairingModal() {
+  if (!state.group) {
+    openGroupGate(true);
+    return;
+  }
+  const data = readPairing();
+  if (!data.present.length) {
+    data.present = (state.members || []).filter((m) => m.is_regular).map((m) => Number(m.id));
+    writePairing(data);
+  }
+  pairingState.error = "";
+  renderPairing();
+  openModal("modal-pairing");
+  trackMonetizationEvent("pairing_open", "scoreboard");
+}
+
+function pairingMemberName(id) {
+  return (state.members || []).find((m) => Number(m.id) === Number(id))?.name || `TV #${id}`;
+}
+
+function renderPairing() {
+  const data = readPairing();
+  const chips = document.getElementById("pairing-chips");
+  if (chips) {
+    const present = new Set(data.present);
+    chips.innerHTML = (state.members || [])
+      .map((m) => {
+        const on = present.has(Number(m.id));
+        return `<button type="button" class="chip ${on ? "selected" : ""}" data-pairing-member="${m.id}" aria-pressed="${on}">${escapeHtml(m.name)}</button>`;
+      })
+      .join("") || `<span class="muted small">Nhóm chưa có thành viên. Thêm người ở tab Thành viên trước.</span>`;
+  }
+  const count = document.getElementById("pairing-count");
+  if (count) count.textContent = `${data.present.length} người`;
+  const courts = document.getElementById("pairing-courts");
+  if (courts) courts.textContent = String(data.courts);
+  document.querySelectorAll("[data-pairing-mode]").forEach((btn) => {
+    const on = btn.dataset.pairingMode === data.mode;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  renderPairingResult(data);
+}
+
+function renderPairingResult(data) {
+  const box = document.getElementById("pairing-result");
+  const planBtn = document.getElementById("btn-pairing-plan");
+  if (planBtn) {
+    planBtn.disabled = pairingState.busy;
+    // An unlocked plan is on screen: its own buttons (re-roll / lock) take over.
+    planBtn.classList.toggle("hidden", Boolean(data.plan && !data.locked && !pairingState.error));
+    planBtn.textContent = pairingState.busy ? "Đang xếp…" : data.round ? `Xếp lượt ${data.round + 1}` : "Xếp lượt đầu";
+  }
+  document.getElementById("btn-pairing-reset")?.classList.toggle("hidden", !data.round && !data.plan);
+  if (!box) return;
+  if (pairingState.error) {
+    box.innerHTML = `<p class="warning-banner">${escapeHtml(pairingState.error)}</p>`;
+    return;
+  }
+  const plan = data.plan;
+  if (!plan) {
+    box.innerHTML = `<p class="muted small pairing-empty">Chọn người có mặt, số sân rồi bấm <strong>Xếp lượt đầu</strong>. App dùng điểm Elo của nhóm (người chưa có trận tính 1000 điểm).</p>`;
+    return;
+  }
+  if (!plan.courts.length) {
+    box.innerHTML = `<p class="warning-banner">${escapeHtml(plan.note || "Chưa đủ người để xếp sân.")}</p>`;
+    return;
+  }
+  const name = (p) =>
+    `<span class="pairing-name">${escapeHtml(p.name || pairingMemberName(p.id))}${
+      Number(p.matches) === 0 ? `<small title="Chưa có trận nào, tạm tính 1000 điểm">mới</small>` : ""
+    }</span>`;
+  const label = data.locked ? `Lượt ${data.round}` : `Lượt ${data.round + 1} · chưa chốt`;
+  box.innerHTML = `
+    <div class="pairing-round-head">
+      <strong>${label}</strong>
+      <span class="muted small">${plan.courts_used} sân · ${plan.per_court === 2 ? "đánh đơn" : "đánh đôi"}</span>
+    </div>
+    <div class="pairing-courts">
+      ${plan.courts
+        .map(
+          (c, i) => `
+        <article class="pairing-court">
+          <div class="pairing-court-head"><span>Sân ${c.court}</span><small>${c.win_a}% – ${c.win_b}%</small></div>
+          <div class="pairing-sides">
+            <div class="pairing-side side-a">${c.side_a.map(name).join("")}<em>${c.rating_a}</em></div>
+            <div class="pairing-vs">vs</div>
+            <div class="pairing-side side-b">${c.side_b.map(name).join("")}<em>${c.rating_b}</em></div>
+          </div>
+          <div class="pairing-bar" aria-hidden="true"><span style="width:${c.win_a}%"></span></div>
+          <button type="button" class="btn btn-secondary btn-xs" data-pairing-play="${i}">Đánh trận này trên Bảng điểm</button>
+        </article>`
+        )
+        .join("")}
+    </div>
+    ${
+      plan.bench.length
+        ? `<p class="pairing-bench"><strong>Ngồi chờ:</strong> ${plan.bench.map((p) => escapeHtml(p.name || pairingMemberName(p.id))).join(", ")} <span class="muted">— lượt sau được ưu tiên vào sân.</span></p>`
+        : ""
+    }
+    <div class="pairing-actions">
+      ${
+        data.locked
+          ? `<span class="pairing-locked">Đã chốt lượt ${data.round}</span>`
+          : `<button type="button" class="btn btn-secondary btn-sm" id="btn-pairing-reroll">Xếp kiểu khác</button>
+             <button type="button" class="btn btn-primary btn-sm" id="btn-pairing-lock">Chốt lượt này</button>`
+      }
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-pairing-copy">Copy gửi Zalo</button>
+    </div>`;
+}
+
+async function requestPairing(seed) {
+  const data = readPairing();
+  if (data.present.length < 2) {
+    pairingState.error = "Chọn ít nhất 2 người có mặt.";
+    renderPairingResult(data);
+    return;
+  }
+  pairingState.busy = true;
+  pairingState.error = "";
+  renderPairingResult(data);
+  try {
+    const plan = await api("/api/matches/pairing", {
+      method: "POST",
+      body: JSON.stringify({
+        player_ids: data.present,
+        courts: data.courts,
+        mode: data.mode,
+        sat_out: data.sat_out,
+        played: data.played,
+        partners: data.partners.slice(-300),
+        seed: seed == null ? null : seed,
+      }),
+    });
+    const next = readPairing();
+    next.plan = plan;
+    next.locked = false;
+    writePairing(next);
+  } catch (err) {
+    pairingState.error = err.message || "Chưa xếp được, thử lại nhé.";
+  } finally {
+    pairingState.busy = false;
+    renderPairing();
+  }
+}
+
+function lockPairingRound() {
+  const data = readPairing();
+  if (!data.plan || data.locked) return;
+  data.plan.bench.forEach((p) => (data.sat_out[p.id] = (Number(data.sat_out[p.id]) || 0) + 1));
+  data.plan.courts.forEach((c) => {
+    [c.side_a, c.side_b].forEach((side) => {
+      side.forEach((p) => (data.played[p.id] = (Number(data.played[p.id]) || 0) + 1));
+      if (side.length === 2) data.partners.push([side[0].id, side[1].id]);
+    });
+  });
+  data.round += 1;
+  data.locked = true;
+  writePairing(data);
+  renderPairing();
+  showToast(`Đã chốt lượt ${data.round}. Bấm "Xếp lượt ${data.round + 1}" khi các sân đánh xong.`);
+}
+
+function playPairingCourt(index) {
+  const data = readPairing();
+  const court = data.plan?.courts?.[index];
+  if (!court) return;
+  const label = (side) => side.map((p) => p.name || pairingMemberName(p.id)).join(" & ").slice(0, 30);
+  const hasScore = scoreState.history.length > 0 || scoreState.setScores.length > 0;
+  if (hasScore && !confirm("Bảng điểm đang có tỷ số. Bắt đầu trận mới cho cặp này?")) return;
+  writeMatchLineup({ mode: court.side_a.length, a: court.side_a.map((p) => p.id), b: court.side_b.map((p) => p.id) });
+  scoreState.teamA.name = label(court.side_a);
+  scoreState.teamB.name = label(court.side_b);
+  if (hasScore) resetMatch();
+  else renderScoreboard();
+  closeModal("modal-pairing");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  showToast("Đã đặt tên hai đội. Đánh xong bấm Lưu kết quả — người chơi đã được chọn sẵn.");
+}
+
+function copyPairingText() {
+  const data = readPairing();
+  const plan = data.plan;
+  if (!plan || !plan.courts.length) return;
+  const who = (side) => side.map((p) => p.name || pairingMemberName(p.id)).join(" + ");
+  const lines = [`🏸 ${state.group?.name || "Nhóm"} · Lượt ${data.locked ? data.round : data.round + 1}`];
+  plan.courts.forEach((c) => lines.push(`Sân ${c.court}: ${who(c.side_a)} vs ${who(c.side_b)}`));
+  if (plan.bench.length) lines.push(`Ngồi chờ: ${plan.bench.map((p) => p.name || pairingMemberName(p.id)).join(", ")}`);
+  lines.push("", "Chia cặp cân sức bằng SmashPay");
+  const text = lines.join("\n");
+  (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => showToast("Đã copy danh sách sân, dán vào nhóm Zalo nhé."))
+    .catch(() => window.prompt("Copy danh sách sân:", text));
+}
+
+function bindPairingEvents() {
+  document.getElementById("btn-open-pairing")?.addEventListener("click", openPairingModal);
+  document.getElementById("modal-pairing")?.addEventListener("click", (e) => {
+    const member = e.target.closest("[data-pairing-member]");
+    if (member) {
+      const data = readPairing();
+      const id = Number(member.dataset.pairingMember);
+      data.present = data.present.includes(id) ? data.present.filter((x) => x !== id) : [...data.present, id];
+      if (!data.locked) data.plan = null; // the line-up on screen no longer matches who is here
+      writePairing(data);
+      renderPairing();
+      return;
+    }
+    const mode = e.target.closest("[data-pairing-mode]");
+    if (mode) {
+      const data = readPairing();
+      data.mode = mode.dataset.pairingMode === "singles" ? "singles" : "doubles";
+      if (!data.locked) data.plan = null;
+      writePairing(data);
+      renderPairing();
+      return;
+    }
+    const step = e.target.closest("[data-pairing-courts]");
+    if (step) {
+      const data = readPairing();
+      data.courts = Math.min(8, Math.max(1, data.courts + Number(step.dataset.pairingCourts)));
+      if (!data.locked) data.plan = null;
+      writePairing(data);
+      renderPairing();
+      return;
+    }
+    const play = e.target.closest("[data-pairing-play]");
+    if (play) return playPairingCourt(Number(play.dataset.pairingPlay));
+    if (e.target.closest("#btn-pairing-plan")) return requestPairing(null);
+    if (e.target.closest("#btn-pairing-reroll")) return requestPairing(Math.floor(Math.random() * 2147483647));
+    if (e.target.closest("#btn-pairing-lock")) return lockPairingRound();
+    if (e.target.closest("#btn-pairing-copy")) return copyPairingText();
+    if (e.target.closest("#btn-pairing-all")) {
+      const data = readPairing();
+      data.present = (state.members || []).map((m) => Number(m.id));
+      if (!data.locked) data.plan = null;
+      writePairing(data);
+      renderPairing();
+      return;
+    }
+    if (e.target.closest("#btn-pairing-reset")) {
+      if (!confirm("Bắt đầu lại từ lượt 1? Số lượt đã chơi / ngồi chờ tối nay sẽ được xóa.")) return;
+      const data = readPairing();
+      Object.assign(data, { round: 0, sat_out: {}, played: {}, partners: [], plan: null, locked: false });
+      writePairing(data);
+      renderPairing();
+    }
+  });
 }
 
 // Group entered, switched or left: drop the other group's table and refresh what is on screen.

@@ -248,3 +248,15 @@ class MatchIn(BaseModel):
     side_a: List[int] = Field(..., min_length=1, max_length=2)
     side_b: List[int] = Field(..., min_length=1, max_length=2)
     set_scores: List[List[int]] = Field(..., min_length=1, max_length=5)
+
+
+class PairingIn(BaseModel):
+    """Plan the next round of an evening: who is here, how many courts, what already happened."""
+
+    player_ids: List[int] = Field(..., min_length=2, max_length=40)
+    courts: int = Field(default=1, ge=1, le=8)
+    mode: Literal["doubles", "singles"] = "doubles"
+    sat_out: Dict[int, int] = Field(default_factory=dict, max_length=60)
+    played: Dict[int, int] = Field(default_factory=dict, max_length=60)
+    partners: List[List[int]] = Field(default_factory=list, max_length=400)
+    seed: Optional[int] = Field(default=None, ge=0, le=2_147_483_647)

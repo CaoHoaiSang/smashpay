@@ -14,8 +14,8 @@ from database import db_cursor
 from referrals import collect_referral_stats
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
-# Events the browser may report. "ads_request", "pro_request", "pro_export" and "match_save"
-# are recorded by the server itself.
+# Events the browser may report. "ads_request", "pro_request", "pro_export", "match_save" and
+# "pairing_plan" are recorded by the server itself.
 ALLOWED_EVENT_TYPES = frozenset(
     {
         "tip_open",
@@ -37,6 +37,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "pro_plan",
         "advisor_open",
         "advisor_click",
+        "pairing_open",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]

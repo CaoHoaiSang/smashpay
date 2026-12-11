@@ -224,3 +224,46 @@ def test_history_older_than_30_days_can_become_a_pro_perk(monkeypatch):
             )
         pro = client.get("/api/matches", headers=_auth(token)).json()
         assert pro["full_history"] is True and len(pro["matches"]) == 2
+
+
+def test_pairing_uses_group_ratings_and_stays_inside_the_group():
+    with TestClient(app) as client:
+        token, _, ids = _new_group(client, "CLB Chia Cặp", ["An", "Bình", "Chi", "Dũng", "Em", "Phong"])
+        other_token, _, other_ids = _new_group(client, "CLB Khác", ["Lạ"])
+        # An and Bình win a few times so they rate higher than the rest.
+        for loser_points in (10, 12, 14):
+            assert _save(
+                client, token, [ids["An"], ids["Bình"]], [ids["Chi"], ids["Dũng"]], [[21, loser_points], [21, 12]]
+            ).status_code == 201
+        everyone = list(ids.values())
+        res = client.post("/api/matches/pairing", headers=_auth(token), json={"player_ids": everyone, "courts": 1})
+        assert res.status_code == 200
+        plan = res.json()
+        assert plan["courts_used"] == 1
+        court = plan["courts"][0]
+        sides = [{p["name"] for p in court["side_a"]}, {p["name"] for p in court["side_b"]}]
+        # Two strong players never end up on the same side.
+        assert not any({"An", "Bình"} <= side for side in sides)
+        assert len(plan["bench"]) == 2
+        assert court["win_a"] + court["win_b"] == 100
+        unrated = [p for p in plan["bench"] + court["side_a"] + court["side_b"] if p["name"] in ("Em", "Phong")]
+        assert all(p["rating"] == 1000 and p["provisional"] for p in unrated)
+
+        # People who sat out last round play now.
+        benched = [p["id"] for p in plan["bench"]]
+        again = client.post(
+            "/api/matches/pairing",
+            headers=_auth(token),
+            json={"player_ids": everyone, "courts": 1, "sat_out": {str(b): 1 for b in benched}},
+        ).json()
+        on_court = {p["id"] for side in ("side_a", "side_b") for p in again["courts"][0][side]}
+        assert set(benched) <= on_court
+
+        # Members of another group are refused; bad input is a 422.
+        assert client.post(
+            "/api/matches/pairing", headers=_auth(token), json={"player_ids": [ids["An"], other_ids["Lạ"]]}
+        ).status_code == 400
+        assert client.post("/api/matches/pairing", headers=_auth(token), json={"player_ids": everyone, "courts": 0}).status_code == 422
+        assert client.post("/api/matches/pairing", headers=_auth(token), json={"player_ids": everyone, "mode": "triples"}).status_code == 422
+        assert client.post("/api/matches/pairing", json={"player_ids": everyone}).status_code == 401
+        assert other_token
