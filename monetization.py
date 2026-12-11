@@ -19,6 +19,35 @@ ALLOWED_EVENT_TYPES = frozenset(
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
 
 
+def load_dotenv(env_path: Optional[Path] = None) -> None:
+    """Populate os.environ from a local .env file without overriding set variables."""
+    path = env_path or (Path(__file__).resolve().parent / ".env")
+    if not path.exists():
+        return
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        if key:
+            os.environ.setdefault(key, val)
+
+
+def get_admin_key() -> str:
+    load_dotenv()
+    return os.environ.get("SMASHPAY_ADMIN_KEY", "").strip()
+
+
 def _config_path() -> Path:
     custom = os.environ.get("SMASHPAY_MONETIZATION_FILE", "").strip()
     return Path(custom) if custom else DEFAULT_CONFIG_PATH
@@ -70,6 +99,7 @@ def _env_str(name: str, fallback: Any = "") -> str:
 
 def load_monetization_config() -> Dict[str, Any]:
     """Return public monetization settings; unconfigured slots are omitted."""
+    load_dotenv()
     raw = _read_raw_file()
 
     tip_raw = raw.get("tip") if isinstance(raw.get("tip"), dict) else {}

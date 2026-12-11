@@ -20,6 +20,8 @@ from database import DB_PATH, backup_db_daily, db_cursor, init_db, make_code
 from monetization import (
     ALLOWED_EVENT_TYPES,
     collect_admin_stats,
+    get_admin_key,
+    load_dotenv,
     load_monetization_config,
     record_monetization_event,
 )
@@ -40,6 +42,7 @@ app.add_middleware(
 
 @app.on_event("startup")
 def on_startup() -> None:
+    load_dotenv()
     init_db()
     with db_cursor() as cur:
         _prune_all_orphaned_expense_participants(cur)
@@ -1436,7 +1439,7 @@ def track_monetization_event(
 
 @app.get("/api/admin/stats")
 def get_admin_stats(x_admin_key: Optional[str] = Header(default=None)):
-    expected = os.environ.get("SMASHPAY_ADMIN_KEY", "").strip()
+    expected = get_admin_key()
     if not expected:
         raise HTTPException(
             status_code=503,

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from database import init_db
 from main import app
+from monetization import get_admin_key, load_dotenv
 
 
 def test_monetization_hides_unconfigured_slots_and_blocks_unsafe_urls(tmp_path, monkeypatch):
@@ -142,3 +143,15 @@ def test_default_monetization_json_is_valid(monkeypatch):
         assert data["tip"]["account_name"] == "CAO HOAI SANG"
         assert len(data["affiliates"]) == 4
         assert all(item["url"].startswith("https://") for item in data["affiliates"])
+
+
+def test_dotenv_populates_admin_key_without_overriding_env(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text('# Botkeep generated\nSMASHPAY_ADMIN_KEY="1234"\n', encoding="utf-8")
+    monkeypatch.delenv("SMASHPAY_ADMIN_KEY", raising=False)
+    load_dotenv(env_file)
+    assert get_admin_key() == "1234"
+
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", "override-key")
+    load_dotenv(env_file)
+    assert get_admin_key() == "override-key"

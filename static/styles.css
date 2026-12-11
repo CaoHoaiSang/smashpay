@@ -4989,6 +4989,19 @@ body.in-fullscreen .app-support-footer {
   line-height: 1;
 }
 
+.monetization-icon-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  border: 1px solid #a7f3d0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .monetization-title-wrap h3 {
   margin: 0;
   font-size: 15px;
@@ -5142,16 +5155,18 @@ body.in-fullscreen .app-support-footer {
 }
 
 .affiliate-price {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   color: #0f172a;
+  white-space: nowrap;
 }
 
 .affiliate-cta {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--primary-dark);
   margin-left: auto;
+  white-space: nowrap;
 }
 
 .app-support-footer {
