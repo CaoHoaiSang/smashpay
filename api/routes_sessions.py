@@ -14,6 +14,7 @@ from api.ledger import (
     _guard_fresh,
     _history_cards,
     _load_session_full,
+    _outstanding_debts,
     _prune_all_orphaned_expense_participants,
     _session_participant_ids,
     _write_expense_children,
@@ -23,12 +24,16 @@ from api.schemas import (
     ParticipantPayerUpdate,
     SessionCreate,
     SessionUpdate,
+    SettlementsPaidIn,
     SettlementToggle,
     TemplateFlag,
 )
 from database import db_cursor
 
 router = APIRouter()
+
+# Open sessions looked at for the "still owed" list (newest first); older ones are rare.
+MAX_DEBT_SESSIONS = 60
 
 
 @router.get("/api/sessions")
@@ -342,6 +347,55 @@ def delete_expense(expense_id: int, base_updated_at: Optional[str] = None, acces
             (session_id,),
         )
         return _load_session_full(cur, session_id, access["group_id"])
+
+
+@router.get("/api/debts")
+def outstanding_debts(access: Dict[str, Any] = Depends(require_access)):
+    """Everything still owed in the group, across sessions, one line per payer → receiver."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id FROM sessions
+            WHERE group_id = ? AND status = 'open'
+            ORDER BY played_at DESC, id DESC
+            LIMIT ?
+            """,
+            (group_id, MAX_DEBT_SESSIONS),
+        )
+        session_ids = [int(row["id"]) for row in cur.fetchall()]
+        # Loading a session also re-syncs its transfers and status, so amounts are current.
+        fulls = [_load_session_full(cur, sid, group_id) for sid in session_ids]
+    return _outstanding_debts(fulls)
+
+
+@router.post("/api/settlements/mark-paid")
+def mark_settlements_paid(payload: SettlementsPaidIn, access: Dict[str, Any] = Depends(require_access)):
+    """Mark the given unpaid transfers of this group as paid (stale or foreign ids are skipped)."""
+    group_id = access["group_id"]
+    ids = list(dict.fromkeys(int(i) for i in payload.settlement_ids))
+    marks = ",".join("?" for _ in ids)
+    paid_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with db_cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT st.id, st.session_id
+            FROM settlements st
+            JOIN sessions s ON s.id = st.session_id
+            WHERE st.id IN ({marks}) AND s.group_id = ? AND st.is_paid = 0
+            """,
+            (*ids, group_id),
+        )
+        rows = cur.fetchall()
+        found = [int(row["id"]) for row in rows]
+        if found:
+            cur.execute(
+                f"UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id IN ({','.join('?' for _ in found)})",
+                (paid_at, *found),
+            )
+        for session_id in sorted({int(row["session_id"]) for row in rows}):
+            _load_session_full(cur, session_id, group_id)  # flips the session to "settled" when done
+    return {"updated": len(found), "requested": len(ids)}
 
 
 @router.patch("/api/settlements/{settlement_id}")

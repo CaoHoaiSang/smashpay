@@ -1338,6 +1338,7 @@ function switchTab(tabName) {
   // Scoreboard, History, and Members have dedicated tabs/views even without a group
   document.body.classList.toggle("on-scoreboard", tabName === "scoreboard");
   if (tabName === "scoreboard" && state.group) loadRanking();
+  if (tabName === "history" && state.group) loadDebts();
   if (!state.group) {
     if (tabName === "scoreboard" || tabName === "history" || tabName === "members") {
       closeGroupGate();
@@ -1462,6 +1463,7 @@ async function loadMembers() {
 async function loadSessions() {
   state.sessions = await api("/api/sessions");
   renderHistory();
+  if (currentActiveTab === "history") loadDebts();
 }
 
 async function openSession(sessionId) {
@@ -1471,6 +1473,202 @@ async function openSession(sessionId) {
   window.history.replaceState({}, "", url.pathname + url.search);
   renderCurrentSession();
   switchTab("session");
+}
+
+// ---------- Still owed across sessions (Công nợ chưa trả) ----------
+
+const debtsState = { data: null, groupId: null, open: new Set(), loading: false, showAll: false };
+const DEBTS_PREVIEW = 4;
+
+async function loadDebts() {
+  const card = document.getElementById("debts-card");
+  if (!state.group) {
+    debtsState.data = null;
+    card?.classList.add("hidden");
+    return;
+  }
+  const groupId = state.group.id;
+  debtsState.loading = true;
+  try {
+    const data = await api("/api/debts");
+    if (!state.group || state.group.id !== groupId) return;
+    debtsState.data = data;
+    debtsState.groupId = groupId;
+  } catch (_) {
+    // Keep the last list; the history list below still works.
+  } finally {
+    debtsState.loading = false;
+    renderDebts();
+  }
+}
+
+function shortDateVi(iso) {
+  const [, m, d] = String(iso || "").split("-");
+  return m && d ? `${d}/${m}` : String(iso || "");
+}
+
+function debtPairs() {
+  return debtsState.groupId === state.group?.id ? debtsState.data?.pairs || [] : [];
+}
+
+function renderDebts() {
+  const card = document.getElementById("debts-card");
+  const list = document.getElementById("debts-list");
+  if (!card || !list) return;
+  const data = debtsState.groupId === state.group?.id ? debtsState.data : null;
+  const pairs = debtPairs();
+  if (!data || !pairs.length) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  document.getElementById("debts-total").textContent = vnd(data.total_unpaid);
+  document.getElementById("debts-sub").textContent = `${data.people_owing} người còn phải chuyển · ${data.sessions} buổi chưa xong. Gửi lời nhắc kèm mã QR, hoặc đánh dấu đã trả cho nhiều buổi một lần.`;
+  const shown = debtsState.showAll ? pairs : pairs.slice(0, DEBTS_PREVIEW);
+  const more = pairs.length - shown.length;
+  list.innerHTML = shown
+    .map((p, i) => {
+      const open = debtsState.open.has(`${p.from_member_id}-${p.to_member_id}`);
+      const dates = p.items.map((it) => shortDateVi(it.played_at)).join(" · ");
+      const offset =
+        p.reverse_total > 0
+          ? `<p class="debt-offset">${escapeHtml(p.to_name)} cũng còn nợ ${escapeHtml(p.from_name)} ${vnd(p.reverse_total)}${
+              p.total > p.reverse_total ? ` — bù trừ thì ${escapeHtml(p.from_name)} chỉ cần chuyển ${vnd(p.total - p.reverse_total)}` : ""
+            }.</p>`
+          : "";
+      return `
+        <article class="debt-row">
+          <button type="button" class="debt-main" data-debt-toggle="${i}" aria-expanded="${open}">
+            <span class="debt-people">
+              <span class="avatar-sm" style="${getAvatarStyle(p.from_name, p.from_member_id)}">${getInitials(p.from_name)}</span>
+              <strong>${escapeHtml(p.from_name)}</strong>
+              <span class="debt-arrow" aria-hidden="true">→</span>
+              <strong>${escapeHtml(p.to_name)}</strong>
+            </span>
+            <span class="debt-amount">${vnd(p.total)}</span>
+          </button>
+          <p class="debt-dates">${p.items.length} buổi: ${escapeHtml(dates)}</p>
+          ${
+            open
+              ? `<ul class="debt-items">${p.items
+                  .map(
+                    (it) =>
+                      `<li><button type="button" class="btn-link-tip" onclick="openSession(${it.session_id})">${escapeHtml(it.session_title)}</button><span>${vnd(
+                        it.amount
+                      )}</span></li>`
+                  )
+                  .join("")}</ul>`
+              : ""
+          }
+          ${offset}
+          <div class="debt-actions">
+            <button type="button" class="btn btn-secondary btn-xs" data-debt-remind="${i}">Nhắc qua Zalo</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-debt-qr="${i}">Mã QR ${vnd(p.total)}</button>
+            <button type="button" class="btn btn-primary btn-xs" data-debt-paid="${i}">Đã trả hết</button>
+          </div>
+        </article>`;
+    })
+    .join("") +
+    (more > 0
+      ? `<button type="button" class="btn btn-ghost btn-sm debts-more" data-debts-more>Xem thêm ${more} người còn nợ</button>`
+      : pairs.length > DEBTS_PREVIEW
+      ? `<button type="button" class="btn btn-ghost btn-sm debts-more" data-debts-more>Thu gọn</button>`
+      : "");
+}
+
+function debtQrUrl(p, format = "svg") {
+  if (!p.to_bank_id || !p.to_account_no) return "";
+  const url = buildVietQrUrl({
+    bankId: p.to_bank_id,
+    accountNo: p.to_account_no,
+    accountName: p.to_account_name || removeVietnameseTones(p.to_name).toUpperCase(),
+    amount: p.total,
+    addInfo: debtTransferNote(p),
+  });
+  return format === "png" ? url.replace("-compact2.svg?", "-compact2.png?") : url;
+}
+
+function debtTransferNote(p) {
+  return removeVietnameseTones(`Cau long ${p.items.length} buoi ${p.from_name} chuyen ${p.to_name}`).slice(0, 50);
+}
+
+function remindDebt(p) {
+  const lines = [
+    `Chào ${p.from_name} 👋 Nhắc nhẹ tiền cầu lông còn chuyển cho ${p.to_name}:`,
+    ...p.items.map((it) => `• ${it.session_title} (${shortDateVi(it.played_at)}): ${vnd(it.amount)}`),
+    `Tổng: ${vnd(p.total)}`,
+  ];
+  if (p.to_bank_id && p.to_account_no) {
+    lines.push(`STK: ${p.to_bank_id} ${p.to_account_no}${p.to_account_name ? ` (${p.to_account_name})` : ""}`);
+    lines.push(`Quét mã QR đúng số tiền: ${debtQrUrl(p, "png")}`);
+  }
+  lines.push("Cảm ơn bạn nhé! 🏸");
+  const text = lines.join("\n");
+  (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => showToast(`Đã copy lời nhắc cho ${p.from_name}. Dán vào Zalo nhé.`))
+    .catch(() => window.prompt("Copy lời nhắc:", text));
+}
+
+function showDebtQr(p) {
+  state.qrTarget = {
+    from_name: p.from_name,
+    to_name: p.to_name,
+    to_bank_id: p.to_bank_id,
+    to_account_no: p.to_account_no,
+    to_account_name: p.to_account_name,
+    amount: p.total,
+    is_paid: 0,
+    debtIds: p.items.map((it) => it.settlement_id),
+  };
+  renderQrModal(state.qrTarget, debtTransferNote(p), `${p.from_name} chuyển cho ${p.to_name} · ${p.items.length} buổi`);
+}
+
+async function markDebtPaid(ids, label) {
+  try {
+    const res = await api("/api/settlements/mark-paid", { method: "POST", body: JSON.stringify({ settlement_ids: ids }) });
+    showToast(res.updated ? `Đã đánh dấu ${label} đã trả (${res.updated} khoản).` : "Các khoản này đã được cập nhật trước đó.");
+  } catch (err) {
+    showToast(err.message);
+  }
+  await loadSessions();
+  if (state.current) {
+    try {
+      state.current = await api(`/api/sessions/${state.current.session.id}`);
+      renderCurrentSession();
+    } catch (_) {}
+  }
+}
+
+function bindDebtEvents() {
+  document.getElementById("debts-list")?.addEventListener("click", (e) => {
+    const pairs = debtPairs();
+    const pick = (attr) => {
+      const el = e.target.closest(`[${attr}]`);
+      return el ? pairs[Number(el.getAttribute(attr))] : null;
+    };
+    if (e.target.closest("[data-debts-more]")) {
+      debtsState.showAll = !debtsState.showAll;
+      renderDebts();
+      return;
+    }
+    let p = pick("data-debt-toggle");
+    if (p) {
+      const key = `${p.from_member_id}-${p.to_member_id}`;
+      if (debtsState.open.has(key)) debtsState.open.delete(key);
+      else debtsState.open.add(key);
+      renderDebts();
+      return;
+    }
+    if ((p = pick("data-debt-remind"))) return remindDebt(p);
+    if ((p = pick("data-debt-qr"))) return showDebtQr(p);
+    if ((p = pick("data-debt-paid"))) {
+      if (!confirm(`Xác nhận ${p.from_name} đã chuyển ${vnd(p.total)} cho ${p.to_name} (${p.items.length} buổi)?`)) return;
+      markDebtPaid(
+        p.items.map((it) => it.settlement_id),
+        `${p.from_name} → ${p.to_name}`
+      );
+    }
+  });
 }
 
 // ---------- Rendering: Current Session ----------
@@ -2767,8 +2965,12 @@ window.openQrModal = function (settlementId) {
 
   const sessDate = state.current.session.played_at.split("-").reverse().slice(0, 2).join("/");
   const addInfo = removeVietnameseTones(`Cau long ${sessDate} ${s.from_name} chuyen ${s.to_name}`).slice(0, 50);
+  renderQrModal(s, addInfo, `${s.from_name} chuyển cho ${s.to_name}`);
+};
 
-  document.getElementById("qr-subtitle").textContent = `${s.from_name} chuyển cho ${s.to_name}`;
+// Shared by one session's transfer and by a person's total across sessions (s.debtIds).
+function renderQrModal(s, addInfo, subtitle) {
+  document.getElementById("qr-subtitle").textContent = subtitle;
 
   const wrap = document.getElementById("qr-image-wrap");
   if (s.to_bank_id && s.to_account_no) {
@@ -2801,7 +3003,7 @@ window.openQrModal = function (settlementId) {
   btnPaid.disabled = Boolean(s.is_paid);
 
   openModal("modal-qr");
-};
+}
 
 function copyZaloSummary() {
   if (!state.current) return;
@@ -3219,6 +3421,12 @@ function bindEvents() {
 
   document.getElementById("btn-qr-mark-paid").addEventListener("click", async () => {
     if (!state.qrTarget) return;
+    if (state.qrTarget.debtIds) {
+      const t = state.qrTarget;
+      closeModal("modal-qr");
+      await markDebtPaid(t.debtIds, `${t.from_name} → ${t.to_name}`);
+      return;
+    }
     await toggleSettlementPaid(state.qrTarget.id, true);
     closeModal("modal-qr");
   });
@@ -6765,6 +6973,7 @@ async function shareImageNative() {
 }
 
 function bindGrowthEvents() {
+  bindDebtEvents();
   bindAffiliateCarousel();
   document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-open-advisor]");

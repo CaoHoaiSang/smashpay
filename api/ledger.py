@@ -460,3 +460,55 @@ def _compute_stored_total(payload: ExpenseIn, allowed_pids: set) -> int:
                 total += item.amount
         return total
     return payload.total_amount
+
+
+def _outstanding_debts(fulls: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Unpaid transfers of several sessions grouped per (who pays, who receives).
+
+    Pairs are kept one-way (A→B and B→A stay separate so each can be marked paid on its
+    own); `reverse_total` tells how much the receiver owes back, for an optional offset.
+    """
+    pairs: Dict[tuple, Dict[str, Any]] = {}
+    sessions_with_debt = set()
+    for full in fulls:
+        session = full["session"]
+        for st in full["settlements"]:
+            if st.get("is_paid"):
+                continue
+            key = (int(st["from_member_id"]), int(st["to_member_id"]))
+            pair = pairs.get(key)
+            if pair is None:
+                pair = pairs[key] = {
+                    "from_member_id": key[0],
+                    "from_name": st.get("from_name") or "",
+                    "to_member_id": key[1],
+                    "to_name": st.get("to_name") or "",
+                    "to_bank_id": st.get("to_bank_id") or "",
+                    "to_account_no": st.get("to_account_no") or "",
+                    "to_account_name": st.get("to_account_name") or "",
+                    "total": 0,
+                    "items": [],
+                }
+            pair["total"] += int(st["amount"])
+            pair["items"].append(
+                {
+                    "settlement_id": int(st["id"]),
+                    "session_id": int(session["id"]),
+                    "session_title": session.get("title") or "",
+                    "played_at": session.get("played_at") or "",
+                    "amount": int(st["amount"]),
+                }
+            )
+            sessions_with_debt.add(int(session["id"]))
+    out = []
+    for (frm, to), pair in pairs.items():
+        pair["items"].sort(key=lambda item: (item["played_at"], item["session_id"]))
+        pair["reverse_total"] = pairs[(to, frm)]["total"] if (to, frm) in pairs else 0
+        out.append(pair)
+    out.sort(key=lambda p: (-p["total"], p["from_name"].lower(), p["to_name"].lower()))
+    return {
+        "pairs": out,
+        "total_unpaid": sum(p["total"] for p in out),
+        "people_owing": len({p["from_member_id"] for p in out}),
+        "sessions": len(sessions_with_debt),
+    }

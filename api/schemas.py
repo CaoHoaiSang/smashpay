@@ -73,6 +73,12 @@ class SettlementToggle(BaseModel):
     paid_at: Optional[str] = None
 
 
+class SettlementsPaidIn(BaseModel):
+    """Mark several unpaid transfers (one person to one person, across sessions) as paid."""
+
+    settlement_ids: List[int] = Field(..., min_length=1, max_length=200)
+
+
 class GroupCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
     # Referral code from a ?ref= link shared by another group (optional, never required).
