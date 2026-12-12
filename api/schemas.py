@@ -484,6 +484,28 @@ class OpenTourDrawIn(BaseModel):
     advance: int = Field(default=2, ge=1, le=2)  # teams out of each group into the knockout
 
 
+class OpenTourRefLinkIn(BaseModel):
+    rotate: bool = False  # a new link: the old one stops working
+
+
+class OpenTourCallIn(BaseModel):
+    court: int = Field(..., ge=1, le=20)
+    referee: str = Field(default="", max_length=60)
+    device_key: str = Field(..., min_length=8, max_length=64)
+    move: bool = False  # the match is already on a court: move it (else 409, two referees called it)
+
+
+class OpenTourUncallIn(BaseModel):
+    device_key: str = Field(..., min_length=8, max_length=64)
+
+
+class OpenTourRefScoreIn(BaseModel):
+    score_a: int = Field(..., ge=0, le=60)
+    score_b: int = Field(..., ge=0, le=60)
+    referee: str = Field(default="", max_length=60)
+    device_key: str = Field(..., min_length=8, max_length=64)
+
+
 class OpenTourUnlockIn(BaseModel):
     unlocked: bool = True
     request_id: Optional[int] = None

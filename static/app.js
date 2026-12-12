@@ -425,7 +425,9 @@ async function api(url, options = {}) {
     const message = errorDetail(errBody, "Buổi này vừa được sửa trên máy khác. Hãy tải lại.");
     const conflict = new Error(message);
     conflict.conflict = true;
-    if (state.current && state.current.session) {
+    // Only a stale session reloads it; a 409 from a tournament, a court call... just reports.
+    const sessionRequest = /^\/api\/(sessions|expenses|settlements)\b/.test(String(url));
+    if (sessionRequest && state.current && state.current.session) {
       const sessionId = state.current.session.id;
       document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((el) => closeModal(el.id));
       openSession(sessionId).catch(() => {});
@@ -1461,6 +1463,8 @@ async function initApp() {
   if (signupToken) openPublicSignup(signupToken);
   const tourToken = new URLSearchParams(window.location.search).get("giai");
   if (tourToken) openPublicOpenTour(tourToken);
+  const refToken = new URLSearchParams(window.location.search).get("trongtai");
+  if (refToken) openRefereePage(refToken);
   const fundToken = new URLSearchParams(window.location.search).get("quy");
   if (fundToken) openPublicFund(fundToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
@@ -1712,12 +1716,13 @@ function koCardHtml(t, m, selectedNo) {
     }</span>`;
   };
   const ready = m.a !== null && m.b !== null;
-  return `<button type="button" class="ko-match${scored ? " is-done" : ""}${ready && !scored ? " is-ready" : ""}${
+  const live = ready && !scored && m.called_court;
+  return `<button type="button" class="ko-match${scored ? " is-done" : ""}${ready && !scored ? " is-ready" : ""}${live ? " is-live" : ""}${
     m.no === selectedNo ? " is-selected" : ""
   }" data-ko-select="${m.no}" aria-pressed="${m.no === selectedNo}">
-      <span class="ko-no">Trận ${m.no}${m.court ? ` · ${escapeHtml(m.time || `L${m.turn + 1}`)} · S${m.court}` : ""}${
-        ready && !scored ? ` <i>chưa đánh</i>` : ""
-      }</span>
+      <span class="ko-no">Trận ${m.no}${
+        live ? ` · <b class="ko-live">Đang đánh S${m.called_court}</b>` : m.court ? ` · ${escapeHtml(m.time || `L${m.turn + 1}`)} · S${m.court}` : ""
+      }${ready && !scored && !live ? ` <i>chưa đánh</i>` : ""}</span>
       ${side("a")}${side("b")}
     </button>`;
 }
@@ -5217,6 +5222,9 @@ const openTourState = {
   publicView: null,
   publicMineOnly: false,
   selling: true, // last known: does the site owner sell "Mở khóa giải lớn"?
+  publicTimer: null, // refreshes the public page while matches are being called
+  manageTimer: null, // refreshes the organiser view while referees work
+  seenCalls: null, // "event:match:court" calls this phone was already told about
 };
 const OT_GROUP_MIN = 3;
 const OT_GROUP_MAX = 8;
@@ -5468,6 +5476,111 @@ async function openOpenTourManage(id) {
     return;
   }
   renderOpenTourManage();
+  clearInterval(openTourState.manageTimer);
+  openTourState.manageTimer = setInterval(otManageTick, 20000);
+}
+
+// While referees call matches and enter scores, keep the organiser's view current.
+async function otManageTick() {
+  const modal = document.getElementById("modal-open-tour");
+  const t = openTourState.current;
+  if (!modal || modal.classList.contains("hidden") || !t) {
+    clearInterval(openTourState.manageTimer);
+    openTourState.manageTimer = null;
+    return;
+  }
+  if (!t.ref_token || t.status === "finished" || document.hidden || openTourState.busy) return;
+  if (otTyping(modal) || !document.getElementById("modal-open-tour-edit")?.classList.contains("hidden")) return;
+  try {
+    const fresh = await api(`/api/open-tours/${t.id}`);
+    if (openTourState.current?.id !== fresh.id || otTyping(modal) || openTourState.busy) return;
+    openTourState.current = fresh;
+    renderOpenTourManage();
+  } catch (_) {}
+}
+
+function otTyping(scope) {
+  const el = document.activeElement;
+  return Boolean(el && scope.contains(el) && el.matches("input, select, textarea"));
+}
+
+function refereeLink(token) {
+  return `${window.location.origin}/?trongtai=${encodeURIComponent(token)}`;
+}
+
+function otLiveMatches(t) {
+  return t.events
+    .flatMap((ev) => (ev.bracket ? otAllMatches(ev).map((m) => ({ ...m, event_name: ev.name, event_id: ev.id })) : []))
+    .filter((m) => m.called_court && m.score_a === null)
+    .sort((x, y) => x.called_court - y.called_court);
+}
+
+function otRefBoxHtml(t) {
+  const drawn = t.events.some((e) => e.drawn);
+  if (t.status === "finished" || (!drawn && !t.ref_token)) return "";
+  if (!t.ref_token) {
+    return `<div class="ot-ref-box">
+        ${iconImg("whistle", "ico-lg")}
+        <div class="ot-ref-text">
+          <strong>Trọng tài sân tự nhập tỷ số</strong>
+          <span>Gửi 1 link cho người cầm điện thoại ở mỗi sân: gọi trận vào sân, đếm điểm, lưu tỷ số — không cần vào nhóm. VĐV mở trang giải thấy ngay “Mời bạn vào Sân 2”.</span>
+        </div>
+        <div class="ot-ref-actions"><button type="button" class="btn btn-secondary btn-sm" data-ot-ref="make">Tạo link trọng tài</button></div>
+      </div>`;
+  }
+  const live = otLiveMatches(t);
+  return `<div class="ot-ref-box is-on">
+      ${iconImg("whistle", "ico-lg")}
+      <div class="ot-ref-text">
+        <strong>Link trọng tài${live.length ? ` · <span class="ot-ref-live">${live.length} trận đang đánh</span>` : ""}</strong>
+        <span>Chỉ gửi cho trọng tài / thư ký sân — ai có link đều nhập được tỷ số. Lộ link thì bấm “Đổi link”.</span>
+        ${
+          live.length
+            ? `<ul class="ot-ref-courts">${live
+                .map(
+                  (m) =>
+                    `<li><b>Sân ${m.called_court}</b> <span>${escapeHtml(m.a_name)} – ${escapeHtml(m.b_name)}</span> <small>${escapeHtml(m.event_name)}${
+                      m.called_by ? ` · ${escapeHtml(m.called_by)}` : ""
+                    }</small></li>`
+                )
+                .join("")}</ul>`
+            : ""
+        }
+      </div>
+      <div class="ot-ref-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-ot-ref="share">Gửi cho trọng tài</button>
+        <a class="btn btn-ghost btn-sm" href="${escapeHtml(refereeLink(t.ref_token))}" target="_blank" rel="noopener">Mở trang trọng tài</a>
+        <button type="button" class="btn btn-ghost btn-sm" data-ot-ref="rotate">Đổi link</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-ot-ref="off">Tắt</button>
+      </div>
+    </div>`;
+}
+
+async function otRefAction(t, what) {
+  if (what === "share") {
+    const url = refereeLink(t.ref_token);
+    const text = `Link trọng tài — ${t.title}\n${url}\nMở link → nhập tên → chọn sân bạn phụ trách → gọi trận, đếm điểm, lưu tỷ số. Link chỉ dành cho trọng tài, đừng gửi vào nhóm VĐV nhé.`;
+    trackMonetizationEvent("open_tour_ref", "share");
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `Trọng tài · ${t.title}`, text });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    return otCopy(text, "Đã copy link trọng tài — gửi riêng cho từng trọng tài.", "Copy link trọng tài:");
+  }
+  if (what === "rotate" && !confirm("Đổi link trọng tài? Link cũ ngừng hoạt động ngay — gửi lại link mới cho các trọng tài.")) return;
+  if (what === "off" && !confirm("Tắt link trọng tài? Trọng tài không nhập tỷ số được nữa (bạn vẫn nhập ở đây).")) return;
+  const done = { make: "Đã tạo link trọng tài.", rotate: "Đã đổi link — link cũ không dùng được nữa.", off: "Đã tắt link trọng tài." }[what];
+  await otAction(
+    () =>
+      what === "off"
+        ? api(`/api/open-tours/${t.id}/referee`, { method: "DELETE" })
+        : api(`/api/open-tours/${t.id}/referee`, { method: "POST", body: JSON.stringify({ rotate: what === "rotate" }) }),
+    done
+  );
 }
 
 function currentOtEvent(t = openTourState.current, id = openTourState.eventId) {
@@ -5740,7 +5853,12 @@ function renderOtEntriesPanel(t, ev) {
 function otScoreEditorHtml(t, ev, m) {
   if (!m) return "";
   const ready = m.a !== null && m.b !== null;
-  const head = `<div class="ko-editor-head"><strong>${escapeHtml(m.round_name)} · Trận ${m.no}</strong></div>`;
+  const by = m.score_a !== null && m.scored_by ? ` <small>· ghi bởi ${escapeHtml(m.scored_by)}</small>` : "";
+  const live =
+    m.called_court && m.score_a === null
+      ? ` <small class="ko-live">· đang đánh sân ${m.called_court}${m.called_by ? ` (${escapeHtml(m.called_by)} gọi lúc ${escapeHtml(m.called_at)})` : ""}</small>`
+      : "";
+  const head = `<div class="ko-editor-head"><strong>${escapeHtml(m.round_name)} · Trận ${m.no}</strong>${live}${by}</div>`;
   if (!ready) {
     const waits = [m.a_hint, m.b_hint]
       .filter(Boolean)
@@ -5800,6 +5918,7 @@ function otPickMatch(ev, selectedNo) {
 }
 
 function otWhenText(m) {
+  if (m.called_court && m.score_a === null) return `Đang đánh · Sân ${m.called_court}`;
   if (!m.court) return `Trận ${m.no}`;
   return `${m.time || `Lượt ${m.turn + 1}`} · Sân ${m.court}`;
 }
@@ -5914,10 +6033,11 @@ function otScheduleHtml(t, { mine = null, mineOnly = false, organiser = false } 
             const scored = r.score_a !== null && r.score_b !== null;
             const side = (k) =>
               `<span class="${r[`${k}_name`] ? "" : "is-tbd"}">${escapeHtml(r[`${k}_name`] || r[`${k}_hint`] || "Chờ xác định")}</span>`;
+            const live = !scored && r.called_court;
             return `<${tag}${organiser ? ` type="button" data-ot-goto="${r.event_id}:${r.no}"` : ""} class="ot-sched-m${scored ? " is-done" : ""}${
               isMine(r) ? " is-mine" : ""
-            }">
-                <span class="ot-sched-court">Sân ${r.court}</span>
+            }${live ? " is-live" : ""}">
+                <span class="ot-sched-court">${live ? `Sân ${r.called_court} · đang đánh` : `Sân ${r.court}`}</span>
                 <span class="ot-sched-ev">${escapeHtml(r.event_name)} · ${escapeHtml(r.round_name)} · Trận ${r.no}</span>
                 <span class="ot-sched-teams">${side("a")} <i>${scored ? `${r.score_a}–${r.score_b}` : "gặp"}</i> ${side("b")}</span>
               </${tag}>`;
@@ -6025,6 +6145,7 @@ function renderOpenTourManage() {
         : ""
     }
     ${renderOpenTourCap(t)}
+    ${otRefBoxHtml(t)}
     <div class="ot-tabs" role="tablist">${t.events
       .map((e) => {
         const on = !showSchedule && e.id === ev?.id;
@@ -6121,6 +6242,8 @@ function onOpenTourBodyClick(e) {
   }
   const exp = e.target.closest("[data-ot-export]");
   if (exp) return otDownload(t, exp.dataset.otExport);
+  const refBtn = e.target.closest("[data-ot-ref]");
+  if (refBtn) return otRefAction(t, refBtn.dataset.otRef);
   if (e.target.closest("[data-ot-image]") && ev?.bracket) return openOpenTourImage(t, ev);
   if (e.target.closest("[data-ot-share]")) return shareOpenTour(t);
   if (e.target.closest("[data-ot-copy-link]")) return otCopy(openTourLink(t.token), "Đã copy link đăng ký giải.", "Copy link:");
@@ -6327,6 +6450,11 @@ function bindOpenTourEvents() {
   const pub = document.getElementById("open-tour-public-body");
   pub?.addEventListener("click", onPublicOpenTourClick);
   pub?.addEventListener("submit", onPublicOpenTourSubmit);
+  const refBody = document.getElementById("open-tour-ref-body");
+  refBody?.addEventListener("click", onRefereeClick);
+  refBody?.addEventListener("change", onRefereeChange);
+  refBody?.addEventListener("input", onRefereeInput);
+  refBody?.addEventListener("keydown", onRefereeKeydown);
   pub?.addEventListener("change", (e) => {
     if (e.target.matches("[name=event]")) renderPublicOpenTourForm();
     if (e.target.matches("[data-ot-mine-only]")) {
@@ -6372,7 +6500,73 @@ async function openPublicOpenTour(token) {
     body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
     return;
   }
+  openTourState.seenCalls = new Set(otMyCalls(openTourState.publicData).map((c) => c.key));
   renderPublicOpenTour();
+  clearInterval(openTourState.publicTimer);
+  openTourState.publicTimer = setInterval(otPublicTick, 30000);
+}
+
+// Matches of this phone's registrations that a referee has called to a court.
+function otMyCalls(t) {
+  const mine = new Set(otMine(t.token));
+  const out = [];
+  t.events.forEach((ev) => {
+    if (!ev.bracket) return;
+    otAllMatches(ev).forEach((m) => {
+      if (!m.called_court || m.score_a !== null) return;
+      const id = mine.has(m.a) ? m.a : mine.has(m.b) ? m.b : null;
+      if (id !== null) out.push({ key: `${ev.id}:${m.no}:${m.called_court}`, ev, m, id });
+    });
+  });
+  return out;
+}
+
+function otKeepPublicForm() {
+  const form = document.querySelector("#open-tour-public-body [data-ot-register]");
+  const keep = form ? { event: form.event.value, p1: form.player1.value, p2: form.player2.value, club: form.club.value, contact: form.contact.value } : null;
+  return () => {
+    const fresh = document.querySelector("#open-tour-public-body [data-ot-register]");
+    if (!keep || !fresh) return;
+    if ([...fresh.event.options].some((o) => o.value === keep.event)) fresh.event.value = keep.event;
+    fresh.player1.value = keep.p1;
+    fresh.player2.value = keep.p2;
+    fresh.club.value = keep.club;
+    fresh.contact.value = keep.contact;
+    renderPublicOpenTourForm();
+  };
+}
+
+async function otPublicTick() {
+  const modal = document.getElementById("modal-open-tour-public");
+  if (!modal || modal.classList.contains("hidden")) {
+    clearInterval(openTourState.publicTimer);
+    openTourState.publicTimer = null;
+    return;
+  }
+  const t = openTourState.publicData;
+  if (!t || document.hidden || openTourState.busy || t.status === "finished" || !t.events.some((ev) => ev.drawn) || otTyping(modal)) return;
+  let fresh;
+  try {
+    fresh = await api(`/api/public/open-tours/${openTourState.publicToken}`);
+  } catch (_) {
+    return;
+  }
+  if (fresh.token !== openTourState.publicData?.token || otTyping(modal) || openTourState.busy) return;
+  openTourState.publicData = fresh;
+  const restore = otKeepPublicForm();
+  renderPublicOpenTour();
+  restore();
+  const seen = openTourState.seenCalls || new Set();
+  const news = otMyCalls(fresh).filter((c) => !seen.has(c.key));
+  news.forEach((c) => seen.add(c.key));
+  openTourState.seenCalls = seen;
+  if (news.length) {
+    try {
+      navigator.vibrate?.([250, 120, 250]);
+    } catch (_) {}
+    showToast(`Tới lượt bạn: mời vào Sân ${news[0].m.called_court} ngay!`);
+    document.getElementById("ot-called")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
 }
 
 function otAllEntries(t) {
@@ -6415,6 +6609,22 @@ function otPayBoxHtml(t, entries, id = "") {
 function otMyEntriesHtml(t, mine) {
   const entries = otAllEntries(t).filter((e) => mine.has(e.id));
   if (!entries.length) return "";
+  const calls = otMyCalls(t);
+  const called = new Set(calls.map((c) => c.id));
+  const banner = calls.length
+    ? `<div class="ot-called" id="ot-called" role="status">${calls
+        .map(({ ev, m, id }) => {
+          const me = m.a === id ? m.a_name : m.b_name;
+          const rival = m.a === id ? m.b_name : m.a_name;
+          return `<div class="ot-called-row">
+              ${iconImg("whistle", "ico-lg")}
+              <div><strong>Mời bạn vào Sân ${m.called_court} ngay!</strong>
+                <span>${escapeHtml(me)} gặp ${escapeHtml(rival)}</span>
+                <small>${escapeHtml(ev.name)} · ${escapeHtml(m.round_name)} · trọng tài gọi lúc ${escapeHtml(m.called_at || "")}</small></div>
+            </div>`;
+        })
+        .join("")}</div>`
+    : "";
   const finished = t.status === "finished";
   const unpaid = entries.filter((e) => !e.paid && !e.waiting && e.fee > 0 && !e.event.drawn);
   const rows = entries
@@ -6427,9 +6637,18 @@ function otMyEntriesHtml(t, mine) {
             ? `<span class="ot-due-pill">Chờ đóng ${escapeHtml(vnd(e.fee))}</span>`
             : `<span class="signup-paid-pill">✓ Đã ghi danh</span>`;
       const canWithdraw = !e.paid && !e.event.drawn && !finished;
-      const next = (t.schedule || []).find((r) => (r.a === e.id || r.b === e.id) && r.score_a === null);
+      const sched = t.schedule || [];
+      const next = sched.find((r) => (r.a === e.id || r.b === e.id) && r.score_a === null && !r.called_court);
       const rival = next ? (next.a === e.id ? next.b_name || next.b_hint : next.a_name || next.a_hint) : "";
-      const nextText = next ? `Trận tới: ${next.time || `lượt ${next.turn + 1}`} · Sân ${next.court}${rival ? ` · gặp ${rival}` : ""}` : "";
+      // How many matches still go on court before this one: a known wait feels shorter.
+      const ahead = next ? sched.filter((r) => r.order < next.order && r.score_a === null && !r.called_court).length : 0;
+      const wait = next
+        ? ahead
+          ? ` · còn ${ahead} trận trước bạn${t.courts ? ` (~${Math.ceil(ahead / t.courts) * t.match_minutes} phút)` : ""}`
+          : " · bạn là trận kế tiếp, khởi động nhé!"
+        : "";
+      const nextText =
+        next && !called.has(e.id) ? `Trận tới: ${next.time || `lượt ${next.turn + 1}`} · dự kiến Sân ${next.court}${rival ? ` · gặp ${rival}` : ""}${wait}` : "";
       return `<li>
           <span class="ot-entry-main"><strong>${escapeHtml(e.name)}</strong><small>${escapeHtml(e.event.name)}${e.club ? ` · ${escapeHtml(e.club)}` : ""}</small>${
             nextText ? `<small class="ot-next">${escapeHtml(nextText)}</small>` : ""
@@ -6440,7 +6659,7 @@ function otMyEntriesHtml(t, mine) {
     })
     .join("");
   const pay = unpaid.length && !finished ? otPayBoxHtml(t, unpaid, "ot-fee-pay") : "";
-  return `<div class="ot-mine"><h4 class="signup-sub">Đăng ký của bạn</h4><ul class="ot-mine-list">${rows}</ul>${pay}</div>`;
+  return `<div class="ot-mine">${banner}<h4 class="signup-sub">Đăng ký của bạn</h4><ul class="ot-mine-list">${rows}</ul>${pay}</div>`;
 }
 
 function renderPublicOpenTourForm() {
@@ -6706,6 +6925,475 @@ async function onPublicOpenTourClick(e) {
     closeModal("modal-open-tour-public");
     if (cta.dataset.otCta === "advisor") openAdvisor("open_tour");
     else openGroupGate();
+  }
+}
+
+// ----- Referee page /?trongtai=<ref_token> -----
+// A court referee (no group needed) calls the next match to their court, counts the points
+// and saves the score; players see "Mời bạn vào Sân 2" on the public page.
+
+const REF_NAME_KEY = "smashpay.refName";
+const REF_COURT_KEY = "smashpay.refCourt";
+const REF_COUNTER_KEY = "smashpay.refCounter";
+const REF_REFRESH_MS = 15000;
+const REF_NEXT_SHOWN = 5;
+const refState = { token: "", data: null, court: 0, edit: "", counter: null, timer: null, busy: false, more: false };
+
+function refKey(m) {
+  return `${m.event_id}:${m.no}`;
+}
+
+function refFind(key) {
+  return refState.data?.matches.find((m) => refKey(m) === key) || null;
+}
+
+function refName() {
+  return String(localStorage.getItem(REF_NAME_KEY) || "").trim();
+}
+
+function refStored(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "{}") || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function refStore(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (_) {}
+}
+
+function refSaveCounter() {
+  refStore(REF_COUNTER_KEY, refState.counter ? { ...refState.counter, token: refState.token } : {});
+}
+
+async function openRefereePage(token) {
+  refState.token = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  if (!refState.token) return;
+  refState.court = Number(refStored(REF_COURT_KEY)[refState.token]) || 0;
+  const counter = refStored(REF_COUNTER_KEY);
+  refState.counter = counter.token === refState.token && counter.key ? { key: counter.key, a: counter.a || 0, b: counter.b || 0, log: counter.log || [] } : null;
+  refState.edit = "";
+  refState.more = false;
+  refState.data = null;
+  openModal("modal-open-tour-ref");
+  document.getElementById("open-tour-ref-body").innerHTML = `<p class="muted small">Đang mở trang trọng tài…</p>`;
+  if (await refLoad()) trackMonetizationEvent("open_tour_ref", "open");
+  clearInterval(refState.timer);
+  refState.timer = setInterval(refTick, REF_REFRESH_MS);
+}
+
+async function refLoad(quiet = false) {
+  const body = document.getElementById("open-tour-ref-body");
+  try {
+    refState.data = await api(`/api/ref/open-tours/${refState.token}`, { headers: { "X-Device-Key": signupDeviceKey() } });
+  } catch (err) {
+    if (!quiet || !refState.data) {
+      refState.data = null;
+      body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    }
+    return false;
+  }
+  renderReferee();
+  return true;
+}
+
+function refTick() {
+  const modal = document.getElementById("modal-open-tour-ref");
+  if (!modal || modal.classList.contains("hidden")) {
+    clearInterval(refState.timer);
+    refState.timer = null;
+    return;
+  }
+  if (document.hidden || refState.busy || otTyping(modal)) return;
+  refLoad(true);
+}
+
+function refCourts(d) {
+  const used = d.matches.map((m) => m.called_court || 0);
+  const n = d.courts || Math.max(6, ...used);
+  return Array.from({ length: Math.min(n, 20) }, (_, i) => i + 1);
+}
+
+function refTitle(m) {
+  return `${m.event_name} · ${m.round_name} · Trận ${m.no}`;
+}
+
+function refTeamsHtml(m) {
+  const scored = m.score_a !== null && m.score_b !== null;
+  const name = (k) => {
+    const other = k === "a" ? "b" : "a";
+    const win = scored && m[`score_${k}`] > m[`score_${other}`];
+    return `<span class="ref-team${k === "b" ? " is-b" : ""}${win ? " is-win" : ""}">${escapeHtml(m[`${k}_name`] || m[`${k}_hint`] || "Chờ xác định")}</span>`;
+  };
+  return `<div class="ref-teams">${name("a")}<span class="ref-vs">${scored ? `<b>${m.score_a}–${m.score_b}</b>` : "gặp"}</span>${name("b")}</div>`;
+}
+
+function refScoreFormHtml(m) {
+  const key = refKey(m);
+  const scored = m.score_a !== null && m.score_b !== null;
+  return `<div class="ref-score-form" data-ref-form="${key}">
+      <input type="number" min="0" max="60" inputmode="numeric" data-ref-score="a" aria-label="Điểm ${escapeHtml(m.a_name)}" placeholder="0" value="${scored ? m.score_a : ""}" />
+      <span>–</span>
+      <input type="number" min="0" max="60" inputmode="numeric" data-ref-score="b" aria-label="Điểm ${escapeHtml(m.b_name)}" placeholder="0" value="${scored ? m.score_b : ""}" />
+      <button type="button" class="btn btn-primary btn-sm" data-ref-save="${key}">Lưu tỷ số</button>
+    </div>`;
+}
+
+function refCounterWinner(c, points) {
+  const cap = gameCap(points);
+  for (const k of ["a", "b"]) {
+    const s = c[k];
+    const o = c[k === "a" ? "b" : "a"];
+    if (s >= cap || (s >= points && s - o >= 2)) return k;
+  }
+  return "";
+}
+
+function refCounterHtml(m, c) {
+  const points = refState.data.points;
+  const win = refCounterWinner(c, points);
+  const lead = c.a === c.b ? "" : c.a > c.b ? "a" : "b";
+  const last = c.log[c.log.length - 1];
+  const mid = gameInterval(points);
+  const note = win
+    ? `<strong>${escapeHtml(m[`${win}_name`])} thắng ${c[win]}–${c[win === "a" ? "b" : "a"]}</strong>`
+    : lead && last === lead && c[lead] === mid && c[lead === "a" ? "b" : "a"] < mid
+      ? `Nghỉ giữa ván — ${escapeHtml(m[`${lead}_name`])} chạm ${mid} điểm.`
+      : lead && isPointPotentialWin(c[lead], c[lead === "a" ? "b" : "a"], points)
+        ? `Điểm quyết định cho ${escapeHtml(m[`${lead}_name`])}.`
+        : `Chạm vào bên vừa ghi điểm. ${points} điểm (hơn 2) là thắng, chạm ${gameCap(points)} thắng luôn.`;
+  const side = (k) => `<button type="button" class="ref-tap${win === k ? " is-win" : ""}${last === k && !win ? " is-last" : ""}" data-ref-tap="${k}"${win ? " disabled" : ""}>
+      <span class="ref-tap-name">${escapeHtml(m[`${k}_name`])}</span>
+      <b class="ref-tap-score">${c[k]}</b>
+    </button>`;
+  return `<div class="ref-counter">
+      <div class="ref-taps">${side("a")}${side("b")}</div>
+      <p class="ref-counter-note">${note}</p>
+      <div class="ref-counter-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-ref-undo${c.log.length ? "" : " disabled"}>↶ Hoàn tác</button>
+        ${win ? `<button type="button" class="btn btn-primary btn-sm" data-ref-counter-save>Lưu tỷ số ${c.a}–${c.b}</button>` : ""}
+      </div>
+    </div>`;
+}
+
+function renderReferee() {
+  const d = refState.data;
+  const body = document.getElementById("open-tour-ref-body");
+  if (!d || !body) return;
+  const name = refName();
+  const courts = refCourts(d);
+  if (refState.court && !courts.includes(refState.court)) refState.court = 0;
+  const court = refState.court;
+  const finished = d.status === "finished";
+  const live = d.matches.filter((m) => m.called_court).sort((x, y) => x.called_court - y.called_court);
+  const onCourt = new Map(live.map((m) => [m.called_court, m]));
+  const counted = refState.counter && refFind(refState.counter.key);
+  if (refState.counter && (!counted || counted.scored || !counted.called_court)) {
+    refState.counter = null;
+    refSaveCounter();
+  }
+  const liveShown = court ? live.filter((m) => m.called_court === court) : live;
+  const next = d.matches.filter((m) => m.ready && !m.scored && !m.called_court);
+  const waiting = d.matches.filter((m) => !m.ready && !m.scored).length;
+  const recent = d.matches
+    .filter((m) => m.scored)
+    .sort((x, y) => (y.scored_ts || 0) - (x.scored_ts || 0))
+    .slice(0, 6);
+  const drawn = d.events.some((ev) => ev.drawn);
+  const pickCourt = (m) => {
+    if (court && !onCourt.has(court)) return court;
+    if (m.court && !onCourt.has(m.court)) return m.court;
+    return courts.find((c) => !onCourt.has(c)) || court || m.court || 1;
+  };
+  const liveCard = (m) => {
+    const key = refKey(m);
+    const c = refState.counter?.key === key ? refState.counter : null;
+    const free = courts.filter((x) => !onCourt.has(x));
+    return `<li class="ref-card is-live" data-ref-live="${key}">
+        <div class="ref-card-top"><span class="ref-court-badge">Sân ${m.called_court}</span><small>${escapeHtml(refTitle(m))}<br />gọi lúc ${escapeHtml(m.called_at || "")}${
+          m.called_by ? ` · ${escapeHtml(m.called_by)}` : ""
+        }</small></div>
+        ${c ? refCounterHtml(m, c) : `${refTeamsHtml(m)}${finished ? "" : refScoreFormHtml(m)}`}
+        ${
+          finished
+            ? ""
+            : `<div class="ref-card-actions">
+          ${
+            c
+              ? `<button type="button" class="btn btn-ghost btn-sm" data-ref-counter-close>Nhập tay</button>`
+              : `<button type="button" class="btn btn-secondary btn-sm" data-ref-counter="${key}">${iconImg("scorecard")} Đếm điểm</button>`
+          }
+          <button type="button" class="btn btn-ghost btn-sm" data-ref-copy-call="${key}">Copy lời gọi</button>
+          ${
+            free.length
+              ? `<label class="ref-move"><span>Đổi sân</span><select data-ref-move="${key}"><option value="">—</option>${free
+                  .map((x) => `<option value="${x}">Sân ${x}</option>`)
+                  .join("")}</select></label>`
+              : ""
+          }
+          <button type="button" class="btn btn-ghost btn-sm" data-ref-uncall="${key}">Bỏ gọi</button>
+        </div>`
+        }
+      </li>`;
+  };
+  const nextCard = (m, i) => {
+    const key = refKey(m);
+    const pick = pickCourt(m);
+    const plan = m.court ? `${m.time ? `${m.time} · ` : ""}dự kiến sân ${m.court}` : i === 0 ? "Trận kế tiếp" : `Thứ tự ${i + 1}`;
+    return `<li class="ref-card${i === 0 ? " is-first" : ""}">
+        <div class="ref-card-top"><span class="ref-when">${escapeHtml(plan)}</span><small>${escapeHtml(refTitle(m))}</small></div>
+        ${refTeamsHtml(m)}
+        ${
+          m.busy
+            ? `<p class="ref-busy">${escapeHtml(m.busy.who)} đang đánh ở sân ${m.busy.court} — gọi trận khác trước.</p>`
+            : finished
+              ? ""
+              : `<div class="ref-call-row">
+            <select data-ref-court-pick="${key}" aria-label="Chọn sân cho trận ${m.no}">${courts
+              .map((x) => `<option value="${x}"${x === pick ? " selected" : ""}>Sân ${x}${onCourt.has(x) ? " · đang có trận" : ""}</option>`)
+              .join("")}</select>
+            <button type="button" class="btn btn-primary btn-sm" data-ref-call="${key}">Gọi vào sân</button>
+          </div>`
+        }
+      </li>`;
+  };
+  const recentCard = (m) => {
+    const key = refKey(m);
+    const editing = refState.edit === key && m.edit_seconds && !finished;
+    const mins = Math.max(1, Math.ceil((m.edit_seconds || 0) / 60));
+    return `<li class="ref-card is-done">
+        <div class="ref-card-top"><span class="ref-when">${escapeHtml(refTitle(m))}</span><small>${m.scored_by ? `ghi bởi ${escapeHtml(m.scored_by)}` : ""}</small></div>
+        ${refTeamsHtml(m)}
+        ${editing ? refScoreFormHtml(m) : ""}
+        ${
+          m.edit_seconds && !finished
+            ? `<div class="ref-card-actions"><button type="button" class="btn btn-ghost btn-sm" data-ref-edit="${key}">${editing ? "Thôi sửa" : `Sửa (còn ${mins}′)`}</button></div>`
+            : ""
+        }
+      </li>`;
+  };
+  const shownNext = refState.more ? next : next.slice(0, REF_NEXT_SHOWN);
+  body.innerHTML = `
+    <div class="signup-hero">
+      ${iconImg("whistle", "ico-lg")}
+      <div>
+        <strong>${escapeHtml(d.title)}</strong>
+        <span>${escapeHtml(openTourWhen(d))}${d.venue ? ` · ${escapeHtml(d.venue)}` : ""}</span>
+        <small>Trang trọng tài · ${escapeHtml(d.group_name)} · ${d.points} điểm/trận</small>
+      </div>
+    </div>
+    <div class="ref-me${name ? "" : " is-missing"}">
+      <label class="ot-field"><span>Tên bạn (ban tổ chức thấy ai gọi trận, ai ghi tỷ số)</span>
+        <input type="text" maxlength="30" data-ref-name value="${escapeHtml(name)}" placeholder="VD: Hùng – sân 2" autocomplete="name" /></label>
+    </div>
+    <div class="ref-courts" role="group" aria-label="Sân bạn phụ trách">
+      <button type="button" class="ref-chip${court ? "" : " is-active"}" data-ref-court="0" aria-pressed="${!court}">Tất cả sân</button>
+      ${courts
+        .map(
+          (x) =>
+            `<button type="button" class="ref-chip${court === x ? " is-active" : ""}${onCourt.has(x) ? " is-busy" : ""}" data-ref-court="${x}" aria-pressed="${court === x}">Sân ${x}</button>`
+        )
+        .join("")}
+    </div>
+    ${finished ? `<p class="warning-banner">Giải đã kết thúc — tỷ số đã khóa.</p>` : ""}
+    ${
+      !drawn
+        ? `<p class="muted small">Ban tổ chức chưa bốc thăm — bốc thăm xong, các trận hiện ở đây.</p>`
+        : `<h4 class="signup-sub">${court ? `Đang đánh ở sân ${court}` : `Đang đánh (${live.length})`}</h4>
+    ${
+      liveShown.length
+        ? `<ul class="ref-list">${liveShown.map(liveCard).join("")}</ul>`
+        : `<p class="muted small ref-empty">${court ? `Sân ${court} đang trống — gọi trận tiếp theo bên dưới.` : "Chưa gọi trận nào. Chọn sân rồi bấm “Gọi vào sân” ở trận bên dưới."}</p>`
+    }
+    <h4 class="signup-sub">Trận tiếp theo${next.length ? ` (${next.length})` : ""}</h4>
+    ${
+      next.length
+        ? `<ul class="ref-list">${shownNext.map(nextCard).join("")}</ul>${
+            next.length > shownNext.length ? `<button type="button" class="ot-link" data-ref-more>Xem thêm ${next.length - shownNext.length} trận</button>` : ""
+          }`
+        : `<p class="muted small">${waiting ? "Chưa có trận nào đủ 2 đội — chờ các sân đang đánh xong." : "Hết trận để gọi."}</p>`
+    }
+    ${waiting ? `<p class="muted small">Còn ${waiting} trận chờ kết quả trận trước — vòng sau tự hiện khi đã rõ đội.</p>` : ""}
+    ${recent.length ? `<h4 class="signup-sub">Vừa xong</h4><ul class="ref-list">${recent.map(recentCard).join("")}</ul>` : ""}`
+    }
+    <p class="muted small ref-foot">Link này chỉ dành cho trọng tài / thư ký sân — đừng gửi vào nhóm VĐV. Tỷ số bạn nhập sửa được trong ${Math.round(
+      d.edit_window / 60
+    )} phút, sau đó nhờ ban tổ chức. VĐV mở trang giải thấy ngay mình được gọi vào sân nào. Trang tự cập nhật mỗi ${REF_REFRESH_MS / 1000} giây.</p>`;
+}
+
+function refNeedName() {
+  const name = refName();
+  if (name) return name;
+  showToast("Nhập tên bạn trước — ban tổ chức cần biết ai gọi trận, ai ghi tỷ số.");
+  const input = document.querySelector("#open-tour-ref-body [data-ref-name]");
+  input?.closest(".ref-me")?.classList.add("is-missing");
+  input?.focus();
+  return "";
+}
+
+async function refWrite(path, method, payload, okText) {
+  if (refState.busy) return false;
+  refState.busy = true;
+  try {
+    refState.data = await api(path, { method, body: JSON.stringify({ ...payload, device_key: signupDeviceKey() }) });
+    if (okText) showToast(okText);
+    renderReferee();
+    return true;
+  } catch (err) {
+    showToast(err.message);
+    refState.busy = false;
+    refLoad(true);
+    return false;
+  } finally {
+    refState.busy = false;
+  }
+}
+
+function refMatchPath(m) {
+  return `/api/ref/open-tours/${refState.token}/events/${m.event_id}/matches/${m.no}`;
+}
+
+async function refCall(m, court, move = false) {
+  const name = refNeedName();
+  if (!name || !m || !court) return;
+  const ok = await refWrite(
+    `${refMatchPath(m)}/call`,
+    "POST",
+    { court, referee: name, move },
+    move ? `Đã chuyển sang sân ${court}.` : `Đã gọi vào sân ${court} — VĐV thấy ngay trên trang giải.`
+  );
+  if (ok) document.querySelector(`#open-tour-ref-body [data-ref-live="${refKey(m)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+async function refSaveScore(m, a, b) {
+  const name = refNeedName();
+  if (!name || !m) return;
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0) return showToast("Nhập điểm của cả 2 bên.");
+  if (a === b) return showToast("Một trận không thể hòa — nhập tỷ số có đội thắng.");
+  const points = refState.data.points;
+  if (Math.max(a, b) < points && !confirm(`Tỷ số ${a}–${b} chưa đủ ${points} điểm. Vẫn lưu (VD một bên bỏ cuộc)?`)) return;
+  const court = m.called_court;
+  const ok = await refWrite(refMatchPath(m), "PUT", { score_a: a, score_b: b, referee: name }, court ? `Đã lưu ${a}–${b}. Sân ${court} trống — gọi trận tiếp theo.` : `Đã lưu ${a}–${b}.`);
+  if (!ok) return;
+  if (refState.counter?.key === refKey(m)) {
+    refState.counter = null;
+    refSaveCounter();
+  }
+  refState.edit = "";
+  renderReferee();
+  // The court is free now: bring the empty court / next match into view.
+  if (court) document.querySelector("#open-tour-ref-body .ref-empty, #open-tour-ref-body .ref-card.is-first")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function refCallText(m) {
+  return `📣 Mời ${m.a_name} và ${m.b_name} vào Sân ${m.called_court} — ${m.event_name} · ${m.round_name} (${refState.data?.points || 21} điểm).`;
+}
+
+function onRefereeClick(e) {
+  const d = refState.data;
+  if (!d) return;
+  const chip = e.target.closest("[data-ref-court]");
+  if (chip) {
+    refState.court = Number(chip.dataset.refCourt) || 0;
+    const all = refStored(REF_COURT_KEY);
+    all[refState.token] = refState.court;
+    refStore(REF_COURT_KEY, all);
+    return renderReferee();
+  }
+  if (e.target.closest("[data-ref-more]")) {
+    refState.more = true;
+    return renderReferee();
+  }
+  const call = e.target.closest("[data-ref-call]");
+  if (call) {
+    const pick = document.querySelector(`#open-tour-ref-body [data-ref-court-pick="${call.dataset.refCall}"]`);
+    return refCall(refFind(call.dataset.refCall), Number(pick?.value) || 0);
+  }
+  const uncall = e.target.closest("[data-ref-uncall]");
+  if (uncall) {
+    const m = refFind(uncall.dataset.refUncall);
+    if (!m || !confirm(`Bỏ gọi trận ${m.no} khỏi sân ${m.called_court}? Trận quay lại danh sách chờ gọi.`)) return;
+    return refWrite(`${refMatchPath(m)}/uncall`, "POST", {}, "Đã bỏ gọi trận.");
+  }
+  const counter = e.target.closest("[data-ref-counter]");
+  if (counter) {
+    refState.counter = { key: counter.dataset.refCounter, a: 0, b: 0, log: [] };
+    refSaveCounter();
+    trackMonetizationEvent("open_tour_ref", "counter");
+    return renderReferee();
+  }
+  if (e.target.closest("[data-ref-counter-close]")) {
+    refState.counter = null;
+    refSaveCounter();
+    return renderReferee();
+  }
+  const tap = e.target.closest("[data-ref-tap]");
+  if (tap && refState.counter) {
+    const side = tap.dataset.refTap;
+    refState.counter[side] += 1;
+    refState.counter.log.push(side);
+    refSaveCounter();
+    try {
+      navigator.vibrate?.(20);
+    } catch (_) {}
+    return renderReferee();
+  }
+  if (e.target.closest("[data-ref-undo]") && refState.counter) {
+    const side = refState.counter.log.pop();
+    if (side) refState.counter[side] = Math.max(0, refState.counter[side] - 1);
+    refSaveCounter();
+    return renderReferee();
+  }
+  if (e.target.closest("[data-ref-counter-save]") && refState.counter) {
+    return refSaveScore(refFind(refState.counter.key), refState.counter.a, refState.counter.b);
+  }
+  const save = e.target.closest("[data-ref-save]");
+  if (save) {
+    const form = save.closest("[data-ref-form]");
+    const read = (k) => {
+      const v = form?.querySelector(`[data-ref-score="${k}"]`)?.value;
+      return v === "" || v === undefined ? NaN : Number(v);
+    };
+    return refSaveScore(refFind(save.dataset.refSave), read("a"), read("b"));
+  }
+  const edit = e.target.closest("[data-ref-edit]");
+  if (edit) {
+    refState.edit = refState.edit === edit.dataset.refEdit ? "" : edit.dataset.refEdit;
+    return renderReferee();
+  }
+  const copy = e.target.closest("[data-ref-copy-call]");
+  if (copy) {
+    const m = refFind(copy.dataset.refCopyCall);
+    if (!m) return;
+    trackMonetizationEvent("open_tour_ref", "copy_call");
+    return otCopy(refCallText(m), "Đã copy lời gọi — dán vào nhóm Zalo hoặc đọc qua loa.", "Copy lời gọi:");
+  }
+}
+
+function onRefereeChange(e) {
+  const move = e.target.closest("[data-ref-move]");
+  if (move && move.value) refCall(refFind(move.dataset.refMove), Number(move.value), true);
+}
+
+function onRefereeInput(e) {
+  if (!e.target.matches("[data-ref-name]")) return;
+  try {
+    localStorage.setItem(REF_NAME_KEY, e.target.value.trim().slice(0, 30));
+  } catch (_) {}
+  e.target.closest(".ref-me")?.classList.toggle("is-missing", !e.target.value.trim());
+}
+
+function onRefereeKeydown(e) {
+  if (e.key !== "Enter") return;
+  if (e.target.matches("[data-ref-score]")) {
+    e.preventDefault();
+    e.target.closest("[data-ref-form]")?.querySelector("[data-ref-save]")?.click();
+  } else if (e.target.matches("[data-ref-name]")) {
+    e.preventDefault();
+    e.target.blur();
   }
 }
 

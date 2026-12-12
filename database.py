@@ -407,11 +407,14 @@ def _ensure_open_tour_tables(cur) -> None:
         "ALTER TABLE open_tours ADD COLUMN courts INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE open_tours ADD COLUMN match_minutes INTEGER NOT NULL DEFAULT 20",
         "ALTER TABLE open_tours ADD COLUMN sponsors TEXT NOT NULL DEFAULT '[]'",
+        # Referee link /?trongtai=<ref_token>: call matches to courts and enter scores.
+        "ALTER TABLE open_tours ADD COLUMN ref_token TEXT",
     ):
         try:
             cur.execute(stmt)
         except sqlite3.OperationalError:
             pass
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_open_tours_ref ON open_tours(ref_token)")
 
 
 def _ensure_fund_tables(cur) -> None:

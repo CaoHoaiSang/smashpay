@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.22" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.23" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -1765,6 +1765,16 @@
     </div>
   </div>
 
+  <div id="modal-open-tour-ref" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Trọng tài sân">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/whistle.svg" alt="" aria-hidden="true" /> Trọng tài sân</h3>
+        <button class="icon-close" data-close-modal="modal-open-tour-ref" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="open-tour-ref-body"></div>
+    </div>
+  </div>
+
   <div id="modal-fund-public" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Sổ quỹ của bạn">
     <div class="modal-card">
       <div class="modal-head">
@@ -1978,6 +1988,6 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/app.js?v=5.22"></script>
+  <script src="/static/app.js?v=5.23"></script>
 </body>
 </html>

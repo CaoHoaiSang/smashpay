@@ -9,31 +9,49 @@ With a number of courts the app also plans when and where each match is played. 
 public page shows the lists, then the groups, brackets, court schedule and the winners,
 and the organiser's sponsors (always labelled "Tài trợ").
 
+On the day, a second link /?trongtai=<ref_token> (never shown to players) lets the
+referee of each court call the next match to their court and enter its score; players
+see "Sân 2 · đang đánh" on the public page. A referee may fix a score they entered
+for REF_EDIT_SECONDS, after that only the organiser can.
+
 A tournament takes pro.tour_free_entries registrations for free; past that the organiser
 asks to unlock it (a pro_requests row with plan_id "tour:<id>"), pays the site owner by
 VietQR and the owner unlocks it from /#admin-stats.
 """
 
 import csv
+import hashlib
 import io
 import json
 import re
 import secrets
 import string
+import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 
-from api.deps import _client_ip, _open_tour_entry_limiter, _pro_request_limiter, require_access, require_admin_write
+from api.deps import (
+    _client_ip,
+    _open_tour_entry_limiter,
+    _open_tour_ref_limiter,
+    _pro_request_limiter,
+    require_access,
+    require_admin_write,
+)
 from api.paycodes import entry_fee_codes
 from api.routes_tournaments import _match_view
 from api.schemas import (
+    OpenTourCallIn,
     OpenTourDrawIn,
     OpenTourEntryEdit,
     OpenTourEntryIn,
     OpenTourIn,
+    OpenTourRefLinkIn,
+    OpenTourRefScoreIn,
+    OpenTourUncallIn,
     OpenTourUnlockIn,
     OpenTourUpdate,
     SignupCancelIn,
@@ -79,6 +97,8 @@ LIST_LIMIT = 20
 STATUSES = ("open", "closed", "finished")
 SPONSORS_FREE = 1  # a locked (free) tournament shows one sponsor
 SPONSORS_MAX = 6  # unlocked, or when the site owner does not sell unlocks
+REF_EDIT_SECONDS = 600  # a referee may fix a score they entered for 10 minutes
+REF_MAX_COURTS = 20  # courts a referee may call to when the organiser gave none
 
 
 def _now_vn() -> str:
@@ -92,7 +112,7 @@ def _clean(text: Any, limit: int) -> str:
 def _new_token(cur) -> str:
     for _ in range(20):
         token = "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(10))
-        cur.execute("SELECT 1 FROM open_tours WHERE token = ?", (token,))
+        cur.execute("SELECT 1 FROM open_tours WHERE token = ? OR ref_token = ?", (token, token))
         if not cur.fetchone():
             return token
     raise HTTPException(status_code=500, detail="Không tạo được link giải. Thử lại.")
@@ -156,7 +176,43 @@ def _with_slot(view: Dict[str, Any], slot: Optional[Dict[str, Any]]) -> Dict[str
     return view
 
 
-def _bracket_view(data: Dict[str, Any], names: Dict[int, str], slots: Optional[Dict[int, Dict[str, Any]]] = None) -> Dict[str, Any]:
+def _ready(m: Dict[str, Any]) -> bool:
+    return m.get("a") is not None and m.get("b") is not None
+
+
+def _live_call(m: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The court a match was called to, while it still stands (both teams known, no score)."""
+    call = m.get("call")
+    return call if isinstance(call, dict) and _ready(m) and not is_scored(m) else None
+
+
+def _tidy_calls(data: Dict[str, Any]) -> None:
+    for m in all_matches(data):
+        if m.get("call") and not _live_call(m):
+            m.pop("call", None)
+
+
+def _live_fields(view: Dict[str, Any], m: Dict[str, Any], private: bool) -> Dict[str, Any]:
+    call = _live_call(m)
+    if call:
+        view["called_court"] = int(call["court"])
+        view["called_at"] = str(call.get("at") or "")[11:16]
+        if private:
+            view["called_by"] = call.get("by") or ""
+    rec = m.get("rec")
+    if private and is_scored(m) and isinstance(rec, dict):
+        view["scored_by"] = rec.get("by") or ("Ban tổ chức" if rec.get("via") == "btc" else "")
+    return view
+
+
+def _dev_tag(device_key: str) -> str:
+    """Remembers which phone entered a score without storing the phone's key."""
+    return hashlib.sha256(str(device_key or "").encode("utf-8")).hexdigest()[:16]
+
+
+def _bracket_view(
+    data: Dict[str, Any], names: Dict[int, str], slots: Optional[Dict[int, Dict[str, Any]]] = None, private: bool = False
+) -> Dict[str, Any]:
     slots = slots or {}
     matches = data["matches"]
     rounds = max((int(m["round"]) for m in matches), default=1)
@@ -171,7 +227,7 @@ def _bracket_view(data: Dict[str, Any], names: Dict[int, str], slots: Optional[D
                 view[f"{side}_src"] = code
                 if view[side] is None:
                     view[f"{side}_hint"] = qualifier_label(code)
-        ko_views.append(_with_slot(view, slots.get(int(m["no"]))))
+        ko_views.append(_live_fields(_with_slot(view, slots.get(int(m["no"]))), m, private))
     everything = all_matches(data)
     out = {
         "format": data.get("format") or KNOCKOUT,
@@ -201,8 +257,9 @@ def _bracket_view(data: Dict[str, Any], names: Dict[int, str], slots: Optional[D
                         for row in table["rows"]
                     ],
                     "matches": [
-                        _with_slot(
-                            {
+                        _live_fields(
+                            _with_slot(
+                                {
                                 "no": int(m["no"]),
                                 "round": int(m["round"]),
                                 "stage": "group",
@@ -214,8 +271,11 @@ def _bracket_view(data: Dict[str, Any], names: Dict[int, str], slots: Optional[D
                                 "b_name": names.get(int(m["b"]), ""),
                                 "score_a": m.get("score_a"),
                                 "score_b": m.get("score_b"),
-                            },
-                            slots.get(int(m["no"])),
+                                },
+                                slots.get(int(m["no"])),
+                            ),
+                            m,
+                            private,
                         )
                         for m in table["matches"]
                     ],
@@ -352,7 +412,7 @@ def _view(cur, tour, private: bool) -> Dict[str, Any]:
                 "waiting": len(waiting),
                 "paid": sum(1 for e in going if int(e["paid_amount"] or 0) > 0),
                 "drawn": bool(data),
-                "bracket": _bracket_view(data, names, plan.get(int(ev["id"]))) if data else None,
+                "bracket": _bracket_view(data, names, plan.get(int(ev["id"])), private) if data else None,
             }
         )
     cur.execute("SELECT name FROM groups WHERE id = ?", (group_id,))
@@ -389,6 +449,8 @@ def _view(cur, tour, private: bool) -> Dict[str, Any]:
             unlock=_unlock_info(cur, tour) if cap["selling"] else None,
             sponsor_limit=_sponsor_limit(tour, cap),
             created_at=tour["created_at"],
+            ref_token=tour.get("ref_token") or "",
+            ref_edit_seconds=REF_EDIT_SECONDS,
         )
     return view
 
@@ -408,6 +470,7 @@ def _schedule_rows(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                     key: m.get(key)
                     for key in ("no", "order", "turn", "court", "time", "round_name", "a", "b", "a_name", "b_name", "a_hint", "b_hint", "score_a", "score_b")
                 }
+                | {key: m[key] for key in ("called_court", "called_at", "called_by", "scored_by") if key in m}
                 | {"event_id": ev["id"], "event_name": ev["name"]}
             )
     return sorted(rows, key=lambda r: r["order"])
@@ -958,6 +1021,7 @@ def _score_target(cur, tour, event_id: int, match_no: int):
 
 def _save_bracket(cur, tour, event, data) -> None:
     sync_bracket(data)
+    _tidy_calls(data)
     cur.execute("UPDATE open_tour_events SET bracket = ? WHERE id = ?", (json.dumps(data, separators=(",", ":")), event["id"]))
     _touch(cur, tour)
 
@@ -974,6 +1038,8 @@ def score_open_tour_match(
         if match.get("a") is None or match.get("b") is None:
             raise HTTPException(status_code=409, detail="Trận này chưa đủ 2 đội — chờ kết quả vòng trước.")
         match["score_a"], match["score_b"] = payload.score_a, payload.score_b
+        match["rec"] = {"by": "", "via": "btc", "at": _now_vn(), "ts": int(time.time())}
+        match.pop("call", None)
         _save_bracket(cur, tour, event, data)
         return _view(cur, tour, private=True)
 
@@ -984,6 +1050,7 @@ def clear_open_tour_match(tour_id: int, event_id: int, match_no: int, access: Di
         tour = _tour(cur, tour_id, access["group_id"])
         event, data, match = _score_target(cur, tour, event_id, match_no)
         match["score_a"] = match["score_b"] = None
+        match.pop("rec", None)
         _save_bracket(cur, tour, event, data)
         return _view(cur, tour, private=True)
 
@@ -1016,6 +1083,239 @@ def request_open_tour_unlock(tour_id: int, request: Request, access: Dict[str, A
             )
             record_monetization_event(cur, "open_tour_unlock", "request", group_id=group_id)
         return _view(cur, tour, private=True)
+
+
+# ---------- Referee link /?trongtai=<ref_token> ----------
+
+
+@router.post("/api/open-tours/{tour_id}/referee")
+def make_referee_link(tour_id: int, payload: OpenTourRefLinkIn, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        tour = _tour(cur, tour_id, access["group_id"])
+        if tour["ref_token"] and not payload.rotate:
+            return _view(cur, tour, private=True)
+        first = not tour["ref_token"]
+        cur.execute("UPDATE open_tours SET ref_token = ? WHERE id = ?", (_new_token(cur), tour_id))
+        if first:
+            record_monetization_event(cur, "open_tour_ref", "link", group_id=access["group_id"])
+        return _view(cur, _tour(cur, tour_id, access["group_id"]), private=True)
+
+
+@router.delete("/api/open-tours/{tour_id}/referee")
+def drop_referee_link(tour_id: int, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        _tour(cur, tour_id, access["group_id"])
+        cur.execute("UPDATE open_tours SET ref_token = NULL WHERE id = ?", (tour_id,))
+        return _view(cur, _tour(cur, tour_id, access["group_id"]), private=True)
+
+
+def _ref_tour(cur, ref: str):
+    code = str(ref or "").strip().upper()
+    if TOKEN_RE.match(code):
+        cur.execute("SELECT * FROM open_tours WHERE ref_token = ?", (code,))
+        row = cur.fetchone()
+        if row:
+            return row
+    raise HTTPException(status_code=404, detail="Link trọng tài không đúng, hoặc ban tổ chức đã đổi / tắt link.")
+
+
+def _ref_write(request: Request, tour, referee: Optional[str] = None) -> str:
+    if not _open_tour_ref_limiter.hit(_client_ip(request)):
+        raise HTTPException(status_code=429, detail="Thao tác quá nhanh — chờ một chút rồi thử lại.")
+    if tour["status"] == "finished":
+        raise HTTPException(status_code=409, detail="Giải đã kết thúc — tỷ số đã khóa.")
+    if referee is None:
+        return ""
+    name = _clean(referee, 30)
+    if not name:
+        raise HTTPException(status_code=400, detail="Nhập tên bạn trước — ban tổ chức cần biết ai gọi trận, ai ghi tỷ số.")
+    return name
+
+
+def _people(entries: List[Dict[str, Any]]) -> Dict[int, Dict[str, str]]:
+    """{entry id: {name key: name as typed}} — one person in two events is the same key."""
+    out: Dict[int, Dict[str, str]] = {}
+    for e in entries:
+        out[int(e["id"])] = {name_key(p): str(p).strip() for p in (e["player1"], e["player2"] or "") if name_key(p)}
+    return out
+
+
+def _match_people(m: Dict[str, Any], people: Dict[int, Dict[str, str]]) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for side in ("a", "b"):
+        if m.get(side) is not None:
+            out.update(people.get(int(m[side]), {}))
+    return out
+
+
+def _ref_match(cur, tour, event_id: int, match_no: int):
+    event = _event(cur, tour, event_id)
+    data = _bracket(event)
+    if not data:
+        raise HTTPException(status_code=409, detail="Nội dung này chưa bốc thăm.")
+    match = next((m for m in all_matches(data) if int(m["no"]) == match_no), None)
+    if match is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy trận này.")
+    return event, data, match
+
+
+def _ref_view(cur, tour, device_key: str = "") -> Dict[str, Any]:
+    """What a referee needs: every drawn match in playing order, with who is on which
+    court now. No contacts and no device keys; `edit_seconds` only for this phone's scores."""
+    pub = _view(cur, tour, private=False)
+    raw = {int(ev["id"]): _bracket(ev) for ev in _events(cur, tour["id"])}
+    people = _people(_entries(cur, tour["id"]))
+    tag = _dev_tag(device_key) if device_key else ""
+    now = int(time.time())
+    rows: List[Dict[str, Any]] = []
+    for pos, ev in enumerate(pub["events"]):
+        b, data = ev.get("bracket"), raw.get(ev["id"])
+        if not b or not data:
+            continue
+        by_no = {int(m["no"]): m for m in all_matches(data)}
+        for v in [x for g in b.get("groups") or [] for x in g["matches"]] + b["matches"]:
+            m = by_no.get(int(v["no"]))
+            if m is None:
+                continue
+            row = {
+                key: v.get(key)
+                for key in ("no", "round", "round_name", "stage", "group", "a", "b", "a_name", "b_name", "a_hint", "b_hint",
+                            "score_a", "score_b", "court", "time", "order", "turn", "called_court", "called_at")
+            }
+            row.update(event_id=ev["id"], event_name=ev["name"], event_pos=pos, ready=_ready(m), scored=is_scored(m))
+            call = _live_call(m)
+            if call:
+                row["called_by"] = call.get("by") or ""
+            rec = m.get("rec") if is_scored(m) else None
+            if isinstance(rec, dict):
+                row["scored_by"] = rec.get("by") or ("Ban tổ chức" if rec.get("via") == "btc" else "")
+                row["scored_ts"] = int(rec.get("ts") or 0)
+                left = REF_EDIT_SECONDS - (now - int(rec.get("ts") or 0))
+                if tag and rec.get("via") == "ref" and rec.get("dev") == tag and left > 0:
+                    row["edit_seconds"] = left
+            row["_people"] = _match_people(m, people)
+            rows.append(row)
+    playing = [r for r in rows if r.get("called_court")]
+    for r in rows:
+        if r["ready"] and not r["scored"] and not r.get("called_court"):
+            for other in playing:
+                hit = [k for k in r["_people"] if k in other["_people"]]
+                if hit:
+                    r["busy"] = {"court": other["called_court"], "who": r["_people"][hit[0]]}
+                    break
+    for r in rows:
+        r.pop("_people", None)
+    # Planned order first; without courts: groups, then knockout rounds, event by event.
+    rows.sort(
+        key=lambda r: (
+            r["order"] if r.get("order") is not None else 10**6,
+            0 if r.get("stage") == "group" else 1,
+            int(r.get("round") or 0),
+            r["event_pos"],
+            r["no"],
+        )
+    )
+    return {
+        "title": pub["title"],
+        "starts_on": pub["starts_on"],
+        "start_time": pub["start_time"],
+        "venue": pub["venue"],
+        "status": pub["status"],
+        "points": pub["points"],
+        "courts": pub["courts"],
+        "match_minutes": pub["match_minutes"],
+        "group_name": pub["group_name"],
+        "events": [{"id": ev["id"], "name": ev["name"], "kind": ev["kind"], "drawn": ev["drawn"]} for ev in pub["events"]],
+        "matches": rows,
+        "edit_window": REF_EDIT_SECONDS,
+    }
+
+
+@router.get("/api/ref/open-tours/{ref}")
+def referee_view(ref: str, x_device_key: Optional[str] = Header(default=None)):
+    with db_cursor() as cur:
+        return _ref_view(cur, _ref_tour(cur, ref), str(x_device_key or "")[:64])
+
+
+@router.post("/api/ref/open-tours/{ref}/events/{event_id}/matches/{match_no}/call")
+def referee_call(ref: str, event_id: int, match_no: int, payload: OpenTourCallIn, request: Request):
+    with db_cursor() as cur:
+        tour = _ref_tour(cur, ref)
+        name = _ref_write(request, tour, payload.referee)
+        limit = int(tour["courts"] or 0) or REF_MAX_COURTS
+        if payload.court > limit:
+            raise HTTPException(status_code=400, detail=f"Giải này có {limit} sân.")
+        event, data, match = _ref_match(cur, tour, event_id, match_no)
+        if is_scored(match):
+            raise HTTPException(status_code=409, detail="Trận này đã có tỷ số rồi.")
+        if not _ready(match):
+            raise HTTPException(status_code=409, detail="Trận này chưa đủ 2 đội — chờ kết quả trận trước.")
+        now_on = _live_call(match)
+        if now_on and int(now_on["court"]) != payload.court and not payload.move:
+            who = f" ({now_on['by']})" if now_on.get("by") else ""
+            raise HTTPException(status_code=409, detail=f"Trận này vừa được gọi vào sân {now_on['court']}{who}.")
+        entries = _entries(cur, tour["id"])
+        names = {int(e["id"]): entry_name(e) for e in entries}
+        people = _people(entries)
+        mine = _match_people(match, people)
+        for ev in _events(cur, tour["id"]):
+            other_data = data if int(ev["id"]) == int(event["id"]) else _bracket(ev)
+            for m in all_matches(other_data or {}):
+                call = _live_call(m)
+                if m is match or not call:
+                    continue
+                if int(call["court"]) == payload.court:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Sân {payload.court} đang có trận {m['no']} ({names.get(int(m['a']), '')} – {names.get(int(m['b']), '')}). "
+                        "Nhập tỷ số hoặc bỏ gọi trận đó trước.",
+                    )
+                hit = [k for k in mine if k in _match_people(m, people)]
+                if hit:
+                    raise HTTPException(status_code=409, detail=f"{mine[hit[0]]} đang đánh ở sân {call['court']} — chờ xong trận đó nhé.")
+        match["call"] = {"court": payload.court, "by": name, "via": "ref", "at": _now_vn(), "ts": int(time.time())}
+        _save_bracket(cur, tour, event, data)
+        return _ref_view(cur, tour, payload.device_key)
+
+
+@router.post("/api/ref/open-tours/{ref}/events/{event_id}/matches/{match_no}/uncall")
+def referee_uncall(ref: str, event_id: int, match_no: int, payload: OpenTourUncallIn, request: Request):
+    with db_cursor() as cur:
+        tour = _ref_tour(cur, ref)
+        _ref_write(request, tour)
+        event, data, match = _ref_match(cur, tour, event_id, match_no)
+        match.pop("call", None)
+        _save_bracket(cur, tour, event, data)
+        return _ref_view(cur, tour, payload.device_key)
+
+
+@router.put("/api/ref/open-tours/{ref}/events/{event_id}/matches/{match_no}")
+def referee_score(ref: str, event_id: int, match_no: int, payload: OpenTourRefScoreIn, request: Request):
+    if payload.score_a == payload.score_b:
+        raise HTTPException(status_code=400, detail="Một trận không thể hòa — nhập tỷ số có đội thắng.")
+    with db_cursor() as cur:
+        tour = _ref_tour(cur, ref)
+        name = _ref_write(request, tour, payload.referee)
+        event, data, match = _score_target(cur, tour, event_id, match_no)
+        if not _ready(match):
+            raise HTTPException(status_code=409, detail="Trận này chưa đủ 2 đội — chờ kết quả vòng trước.")
+        tag = _dev_tag(payload.device_key)
+        if is_scored(match):
+            rec = match.get("rec") if isinstance(match.get("rec"), dict) else {}
+            own = rec.get("via") == "ref" and rec.get("dev") == tag and time.time() - int(rec.get("ts") or 0) <= REF_EDIT_SECONDS
+            if not own:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Trận này đã có tỷ số {match['score_a']}–{match['score_b']}. Nếu nhầm, nhờ ban tổ chức sửa.",
+                )
+        first = not is_scored(match)
+        match["score_a"], match["score_b"] = payload.score_a, payload.score_b
+        match["rec"] = {"by": name, "via": "ref", "at": _now_vn(), "ts": int(time.time()), "dev": tag}
+        match.pop("call", None)
+        _save_bracket(cur, tour, event, data)
+        if first:
+            record_monetization_event(cur, "open_tour_ref", "score", group_id=int(tour["group_id"]))
+        return _ref_view(cur, tour, payload.device_key)
 
 
 # ---------- Public link /?giai=<token> ----------

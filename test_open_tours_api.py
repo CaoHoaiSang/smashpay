@@ -459,3 +459,170 @@ def test_sponsors_labelled_and_limited():
         with db_cursor() as cur:
             cur.execute("UPDATE open_tours SET unlocked = 0 WHERE id = ?", (tour["id"],))
         assert len(client.get(f"/api/public/open-tours/{tour['token']}").json()["sponsors"]) == 1
+
+
+# ---------- Referee link /?trongtai= ----------
+
+REF_A = "ref-phone-aaaa-1111"
+REF_B = "ref-phone-bbbb-2222"
+
+
+def _ref_tour(client, courts=3):
+    """Đôi nam (4 pairs, one is Nam 1) and Đôi nam nữ (4 pairs, Nam 1 again), both drawn."""
+    token, ids = _group(client, f"CLB Trọng Tài {courts}")
+    tour = _no_fee_tour(client, token, ids["Tú"], courts=courts)
+    tid, link = tour["id"], tour["token"]
+    men, mixed = tour["events"][0]["id"], tour["events"][1]["id"]
+    _fill(client, link, men, 4, "Nam", "rm")
+    _register(client, link, mixed, "Nam 1", "Chi Mai", device="rx-shared-0000", contact="0909 111 222")
+    _fill(client, link, mixed, 3, "Mix", "rx")
+    for ev in (men, mixed):
+        assert client.post(f"/api/open-tours/{tid}/events/{ev}/draw", headers=_auth(token), json={}).status_code == 200
+    ref = client.post(f"/api/open-tours/{tid}/referee", headers=_auth(token), json={}).json()["ref_token"]
+    return token, tour, men, mixed, ref
+
+
+def _ref_get(client, ref, device=REF_A):
+    return client.get(f"/api/ref/open-tours/{ref}", headers={"X-Device-Key": device})
+
+
+def _ref_call(client, ref, ev, no, court, name="Trọng tài Hùng", device=REF_A):
+    return client.post(f"/api/ref/open-tours/{ref}/events/{ev}/matches/{no}/call", json={"court": court, "referee": name, "device_key": device})
+
+
+def _ref_score(client, ref, ev, no, a, b, name="Trọng tài Hùng", device=REF_A):
+    return client.put(f"/api/ref/open-tours/{ref}/events/{ev}/matches/{no}", json={"score_a": a, "score_b": b, "referee": name, "device_key": device})
+
+
+def _row(view, ev, no):
+    return next(r for r in view["matches"] if r["event_id"] == ev and r["no"] == no)
+
+
+def test_referee_link_is_separate_and_can_be_changed_or_turned_off():
+    with TestClient(app) as client:
+        token, tour, men, _mixed, ref = _ref_tour(client)
+        tid = tour["id"]
+        assert len(ref) == 10 and ref != tour["token"]
+        # Same link again unless asked for a new one.
+        assert client.post(f"/api/open-tours/{tid}/referee", headers=_auth(token), json={}).json()["ref_token"] == ref
+        # Players never see the referee link; the public link is not a referee link.
+        assert "ref_token" not in client.get(f"/api/public/open-tours/{tour['token']}").json()
+        assert client.get(f"/api/ref/open-tours/{tour['token']}").status_code == 404
+        assert client.get("/api/ref/open-tours/bad!token").status_code == 404
+        other, _ = _group(client, "CLB Người Ngoài")
+        assert client.post(f"/api/open-tours/{tid}/referee", headers=_auth(other), json={}).status_code == 404
+        assert client.post(f"/api/open-tours/{tid}/referee", json={}).status_code == 401
+        res = _ref_get(client, ref)
+        assert res.status_code == 200
+        view = res.json()
+        assert view["courts"] == 3 and view["edit_window"] == routes.REF_EDIT_SECONDS
+        assert [m["order"] for m in view["matches"] if m["order"] is not None] == sorted(m["order"] for m in view["matches"] if m["order"] is not None)
+        # No contacts, no device keys, no internal tokens.
+        text = res.text
+        assert "0909 111 222" not in text and "rx-shared" not in text and "rm-0000" not in text and tour["token"] not in text
+        # A new link stops the old one; turning it off stops both.
+        new = client.post(f"/api/open-tours/{tid}/referee", headers=_auth(token), json={"rotate": True}).json()["ref_token"]
+        assert new != ref and _ref_get(client, ref).status_code == 404 and _ref_get(client, new).status_code == 200
+        off = client.delete(f"/api/open-tours/{tid}/referee", headers=_auth(token))
+        assert off.status_code == 200 and off.json()["ref_token"] == ""
+        assert _ref_get(client, new).status_code == 404
+        assert _ref_call(client, new, men, 1, 1).status_code == 404
+
+
+def test_referee_calls_matches_without_double_booking_courts_or_players():
+    with TestClient(app) as client:
+        token, tour, men, mixed, ref = _ref_tour(client, courts=3)
+        view = _ref_get(client, ref).json()
+        semis = [r for r in view["matches"] if r["event_id"] == men and r["stage"] == "ko"]
+        final = next(r for r in view["matches"] if r["event_id"] == men and r["stage"] == "final")
+        nam1 = next(r for r in semis if "Nam 1 &" in r["a_name"] or "Nam 1 &" in r["b_name"])
+        other = next(r for r in semis if r is not nam1)
+        mixed_nam1 = next(r for r in view["matches"] if r["event_id"] == mixed and r["ready"] and ("Nam 1 &" in r["a_name"] or "Nam 1 &" in r["b_name"]))
+        # A name is needed so the organiser knows who called it.
+        assert _ref_call(client, ref, men, nam1["no"], 1, name="  ").status_code == 400
+        res = _ref_call(client, ref, men, nam1["no"], 1)
+        assert res.status_code == 200, res.text
+        row = _row(res.json(), men, nam1["no"])
+        assert row["called_court"] == 1 and row["called_by"] == "Trọng tài Hùng" and row["called_at"]
+        # Court 1 is taken; court 4 does not exist; the final has no teams yet.
+        busy = _ref_call(client, ref, men, other["no"], 1)
+        assert busy.status_code == 409 and f"trận {nam1['no']}" in busy.json()["detail"]
+        assert _ref_call(client, ref, men, other["no"], 4).status_code == 400
+        assert _ref_call(client, ref, men, final["no"], 2).status_code == 409
+        # Nam 1 plays both events: not on two courts at once.
+        clash = _ref_call(client, ref, mixed, mixed_nam1["no"], 2)
+        assert clash.status_code == 409 and "Nam 1 đang đánh ở sân 1" in clash.json()["detail"]
+        assert _row(_ref_get(client, ref).json(), mixed, mixed_nam1["no"])["busy"] == {"court": 1, "who": "Nam 1"}
+        # Two referees calling the same match: the second hears where it went; moving is explicit.
+        twice = _ref_call(client, ref, men, nam1["no"], 3, name="Trọng tài Lan", device=REF_B)
+        assert twice.status_code == 409 and "sân 1 (Trọng tài Hùng)" in twice.json()["detail"]
+        moved = client.post(
+            f"/api/ref/open-tours/{ref}/events/{men}/matches/{nam1['no']}/call",
+            json={"court": 3, "referee": "Trọng tài Hùng", "device_key": REF_A, "move": True},
+        )
+        assert _row(moved.json(), men, nam1["no"])["called_court"] == 3
+        assert _ref_call(client, ref, men, nam1["no"], 3).status_code == 200  # same court again: fine
+        assert _ref_call(client, ref, men, other["no"], 1).status_code == 200
+        # Players see the court on the public page; only the organiser sees who called it.
+        pub = client.get(f"/api/public/open-tours/{tour['token']}").json()
+        pub_match = next(m for m in pub["events"][0]["bracket"]["matches"] if m["no"] == nam1["no"])
+        assert pub_match["called_court"] == 3 and "called_by" not in pub_match
+        assert next(r for r in pub["schedule"] if r["event_id"] == men and r["no"] == nam1["no"])["called_court"] == 3
+        mine = client.get(f"/api/open-tours/{tour['id']}", headers=_auth(token)).json()
+        assert next(m for m in mine["events"][0]["bracket"]["matches"] if m["no"] == nam1["no"])["called_by"] == "Trọng tài Hùng"
+        # Uncall frees the players.
+        un = client.post(f"/api/ref/open-tours/{ref}/events/{men}/matches/{nam1['no']}/uncall", json={"device_key": REF_A})
+        assert un.status_code == 200 and _row(un.json(), men, nam1["no"])["called_court"] is None
+        assert _ref_call(client, ref, mixed, mixed_nam1["no"], 2).status_code == 200
+
+
+def test_referee_scores_and_may_fix_only_their_own_recent_score(monkeypatch):
+    with TestClient(app) as client:
+        token, tour, men, _mixed, ref = _ref_tour(client)
+        tid = tour["id"]
+        view = _ref_get(client, ref).json()
+        s1, s2 = [r for r in view["matches"] if r["event_id"] == men and r["stage"] == "ko"]
+        final = next(r for r in view["matches"] if r["event_id"] == men and r["stage"] == "final")
+        assert _ref_call(client, ref, men, s1["no"], 2).status_code == 200
+        assert _ref_score(client, ref, men, s1["no"], 15, 15).status_code == 400
+        assert _ref_score(client, ref, men, final["no"], 21, 10).status_code == 409  # no teams yet
+        res = _ref_score(client, ref, men, s1["no"], 21, 17)
+        assert res.status_code == 200, res.text
+        row = _row(res.json(), men, s1["no"])
+        assert (row["score_a"], row["score_b"]) == (21, 17) and row["scored_by"] == "Trọng tài Hùng"
+        assert row["called_court"] is None and 0 < row["edit_seconds"] <= routes.REF_EDIT_SECONDS
+        assert "dev" not in json.dumps(row) and REF_A not in res.text
+        # The winner moved on to the final.
+        assert _row(res.json(), men, final["no"])["a_name"] or _row(res.json(), men, final["no"])["b_name"]
+        # Same phone may fix it; another phone may not, and sees no countdown.
+        assert _ref_score(client, ref, men, s1["no"], 21, 18).status_code == 200
+        assert "edit_seconds" not in _row(_ref_get(client, ref, REF_B).json(), men, s1["no"])
+        blocked = _ref_score(client, ref, men, s1["no"], 10, 21, device=REF_B)
+        assert blocked.status_code == 403 and "21–18" in blocked.json()["detail"]
+        # After the window only the organiser can change it.
+        monkeypatch.setattr(routes, "REF_EDIT_SECONDS", -1)
+        assert _ref_score(client, ref, men, s1["no"], 21, 19).status_code == 403
+        assert "edit_seconds" not in _row(_ref_get(client, ref).json(), men, s1["no"])
+        monkeypatch.setattr(routes, "REF_EDIT_SECONDS", 600)
+        # The organiser's score is theirs: a referee cannot overwrite it, and the call ends.
+        assert _ref_call(client, ref, men, s2["no"], 1).status_code == 200
+        assert _score(client, token, tid, men, s2["no"], 21, 9).status_code == 200
+        row2 = _row(_ref_get(client, ref).json(), men, s2["no"])
+        assert row2["scored_by"] == "Ban tổ chức" and row2["called_court"] is None
+        assert _ref_score(client, ref, men, s2["no"], 9, 21).status_code == 403
+        mine = client.get(f"/api/open-tours/{tid}", headers=_auth(token)).json()
+        by = {m["no"]: m.get("scored_by") for m in mine["events"][0]["bracket"]["matches"]}
+        assert by[s1["no"]] == "Trọng tài Hùng" and by[s2["no"]] == "Ban tổ chức"
+        # Clearing a score lets a referee enter it again.
+        assert client.delete(f"/api/open-tours/{tid}/events/{men}/matches/{s2['no']}", headers=_auth(token)).status_code == 200
+        assert _ref_score(client, ref, men, s2["no"], 21, 11, device=REF_B).status_code == 200
+        # A finished tournament is locked for referees.
+        assert client.patch(f"/api/open-tours/{tid}", headers=_auth(token), json={"status": "finished"}).status_code == 200
+        assert _ref_score(client, ref, men, final["no"], 21, 15).status_code == 409
+        assert _ref_call(client, ref, men, final["no"], 1).status_code == 409
+        with db_cursor() as cur:
+            cur.execute(
+                "SELECT target_id, COUNT(*) AS n FROM monetization_events WHERE event_type = 'open_tour_ref' AND group_id = ? GROUP BY target_id",
+                (tour_group(cur, tour["token"]),),
+            )
+            assert {r["target_id"]: r["n"] for r in cur.fetchall()} == {"link": 1, "score": 2}
