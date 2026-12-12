@@ -6791,6 +6791,11 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* The share-image popup can open on top of another popup (Giải mini). */
+#modal-share-image.modal-backdrop {
+  z-index: 100020 !important;
+}
+
 /* Mini tournament (giải mini) */
 .tournament-intro {
   margin: 0 0 12px;

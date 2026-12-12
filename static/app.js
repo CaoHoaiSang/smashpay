@@ -1681,6 +1681,7 @@ function renderTournamentActive(t) {
       )
       .join("")}
     <div class="tour-footer">
+      <button type="button" class="btn btn-secondary btn-sm" data-tour-image>${iconImg("picture")} Ảnh gửi nhóm</button>
       <button type="button" class="btn btn-secondary btn-sm" data-tour-share>Copy kết quả gửi Zalo</button>
       ${
         t.status === "open"
@@ -1971,6 +1972,7 @@ function bindTournamentEvents() {
       }
       return;
     }
+    if (pick("data-tour-image")) return openTournamentImage(t);
     if (pick("data-tour-share")) {
       const text = tournamentShareText(t);
       trackMonetizationEvent("tournament_share", "copy");
@@ -8482,25 +8484,191 @@ async function openShareImage() {
     const link = referralUrl(ref);
     const canvas = document.createElement("canvas");
     drawSessionSummary(canvas, state.current, link);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!blob) throw new Error("Trình duyệt không tạo được ảnh.");
-    const fileName = `smashpay-${state.current.session.played_at || "buoi-choi"}.png`;
-    if (state.shareImageUrl) URL.revokeObjectURL(state.shareImageUrl);
-    state.shareImageUrl = URL.createObjectURL(blob);
-    state.shareImageFile = new File([blob], fileName, { type: "image/png" });
-    state.shareImageText = `🏸 ${state.current.session.title} — chi tiết & mã VietQR: ${window.location.origin}`;
-    document.getElementById("share-image-preview").src = state.shareImageUrl;
-    const download = document.getElementById("btn-share-image-download");
-    download.href = state.shareImageUrl;
-    download.download = fileName;
-    const canShareFile = Boolean(navigator.canShare && navigator.canShare({ files: [state.shareImageFile] }));
-    document.getElementById("btn-share-image-native").classList.toggle("hidden", !canShareFile);
-    trackMonetizationEvent("share_image", "open");
-    openModal("modal-share-image");
+    await presentShareImage(canvas, {
+      fileName: `smashpay-${state.current.session.played_at || "buoi-choi"}.png`,
+      text: `🏸 ${state.current.session.title} — chi tiết & mã VietQR: ${window.location.origin}`,
+      title: "Ảnh tổng kết buổi chơi",
+      hint: "Gửi ảnh vào nhóm Zalo để mọi người thấy ai chuyển cho ai. Trên điện thoại có thể nhấn giữ ảnh để lưu hoặc chuyển tiếp.",
+      source: "open",
+    });
   } catch (err) {
     showToast(err.message || "Không tạo được ảnh.");
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+// Shared by the session summary and the Giải mini result image.
+async function presentShareImage(canvas, { fileName, text, title, hint, source }) {
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("Trình duyệt không tạo được ảnh.");
+  if (state.shareImageUrl) URL.revokeObjectURL(state.shareImageUrl);
+  state.shareImageUrl = URL.createObjectURL(blob);
+  state.shareImageFile = new File([blob], fileName, { type: "image/png" });
+  state.shareImageText = text;
+  document.getElementById("share-image-title").textContent = title;
+  document.getElementById("share-image-hint").textContent = hint;
+  const preview = document.getElementById("share-image-preview");
+  preview.src = state.shareImageUrl;
+  preview.alt = title;
+  const download = document.getElementById("btn-share-image-download");
+  download.href = state.shareImageUrl;
+  download.download = fileName;
+  const canShareFile = Boolean(navigator.canShare && navigator.canShare({ files: [state.shareImageFile] }));
+  document.getElementById("btn-share-image-native").classList.toggle("hidden", !canShareFile);
+  trackMonetizationEvent("share_image", source);
+  openModal("modal-share-image");
+}
+
+function drawTournamentImage(canvas, t, refLink) {
+  const W = 1080;
+  const PAD = 64;
+  const standings = t.standings.slice(0, 10);
+  const played = t.matches.filter((m) => m.score_a !== null && m.score_b !== null);
+  const results = played.slice(-12);
+  const ROW = 64;
+  const champH = t.champion ? 190 : 0;
+  const H = 300 + champH + 110 + ROW * (standings.length + 1) + 110 + (results.length ? results.length * 58 : 70) + 60 + 150;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fffbeb";
+  ctx.fillRect(0, 0, W, H);
+
+  // Header band: warm trophy colours.
+  const grad = ctx.createLinearGradient(0, 0, W, 300);
+  grad.addColorStop(0, "#f59e0b");
+  grad.addColorStop(1, "#db2777");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, 300);
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.font = `700 36px ${SHARE_FONT}`;
+  ctx.fillText("🏆 SmashPay · Giải mini", PAD, 92);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `800 64px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, t.title || "Giải mini", W - PAD * 2), PAD, 182);
+  ctx.font = `500 34px ${SHARE_FONT}`;
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  const sub = [state.group?.name, t.mode === "doubles" ? "Đánh đôi" : "Đánh đơn", `${t.points} điểm`, `${t.teams.length} đội`]
+    .filter(Boolean)
+    .join(" · ");
+  ctx.fillText(fitText(ctx, sub, W - PAD * 2), PAD, 246);
+
+  let y = 300;
+  if (t.champion) {
+    y += 40;
+    roundRect(ctx, PAD, y, W - PAD * 2, 130, 28);
+    const g2 = ctx.createLinearGradient(PAD, y, W - PAD, y + 130);
+    g2.addColorStop(0, "#fef3c7");
+    g2.addColorStop(1, "#fce7f3");
+    ctx.fillStyle = g2;
+    ctx.fill();
+    ctx.strokeStyle = "#fcd34d";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = "#b45309";
+    ctx.font = `700 30px ${SHARE_FONT}`;
+    ctx.fillText("🥇 Vô địch", PAD + 32, y + 50);
+    ctx.fillStyle = "#78350f";
+    ctx.font = `800 48px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, t.champion.name, W - PAD * 2 - 64), PAD + 32, y + 106);
+    y += 150;
+  }
+
+  // Standings
+  y += 70;
+  ctx.fillStyle = "#0f172a";
+  ctx.font = `800 40px ${SHARE_FONT}`;
+  ctx.fillText("Bảng xếp hạng", PAD, y);
+  y += 24;
+  const cols = [W - PAD - 300, W - PAD - 200, W - PAD - 100, W - PAD];
+  ctx.font = `700 26px ${SHARE_FONT}`;
+  ctx.fillStyle = "#64748b";
+  ctx.textAlign = "right";
+  ["Trận", "Thắng", "Thua", "HS"].forEach((label, i) => ctx.fillText(label, cols[i] - 12, y + 42));
+  ctx.textAlign = "left";
+  y += ROW;
+  standings.forEach((r, i) => {
+    if (i === 0 && r.played) {
+      roundRect(ctx, PAD, y - 8, W - PAD * 2, ROW - 4, 16);
+      ctx.fillStyle = "#fef9c3";
+      ctx.fill();
+    }
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `700 32px ${SHARE_FONT}`;
+    ctx.fillText(`${r.rank}.`, PAD + 16, y + 38);
+    ctx.font = `600 32px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, r.name, cols[0] - PAD - 170), PAD + 70, y + 38);
+    ctx.textAlign = "right";
+    [r.played, r.won, r.lost, `${r.diff > 0 ? "+" : ""}${r.diff}`].forEach((v, k) => {
+      ctx.font = `${k === 1 ? 800 : 600} 32px ${SHARE_FONT}`;
+      ctx.fillStyle = k === 1 ? "#047857" : "#0f172a";
+      ctx.fillText(String(v), cols[k] - 12, y + 38);
+    });
+    ctx.textAlign = "left";
+    y += ROW;
+  });
+
+  // Results
+  y += 70;
+  ctx.fillStyle = "#0f172a";
+  ctx.font = `800 40px ${SHARE_FONT}`;
+  ctx.fillText("Kết quả", PAD, y);
+  y += 20;
+  if (!results.length) {
+    ctx.fillStyle = "#64748b";
+    ctx.font = `500 30px ${SHARE_FONT}`;
+    ctx.fillText("Chưa có trận nào kết thúc.", PAD, y + 44);
+    y += 70;
+  }
+  results.forEach((m) => {
+    const score = `${m.score_a} – ${m.score_b}`;
+    ctx.font = `800 32px ${SHARE_FONT}`;
+    const scoreW = ctx.measureText(score).width;
+    const center = W / 2;
+    const half = (W - PAD * 2 - scoreW) / 2 - 24;
+    ctx.fillStyle = "#0f172a";
+    ctx.textAlign = "center";
+    ctx.fillText(score, center, y + 42);
+    ctx.font = `${m.score_a > m.score_b ? 800 : 500} 30px ${SHARE_FONT}`;
+    ctx.fillStyle = m.score_a > m.score_b ? "#047857" : "#334155";
+    ctx.textAlign = "right";
+    const prefix = m.stage === "final" ? "CK · " : "";
+    ctx.fillText(fitText(ctx, prefix + m.a_name, half), center - scoreW / 2 - 24, y + 42);
+    ctx.font = `${m.score_b > m.score_a ? 800 : 500} 30px ${SHARE_FONT}`;
+    ctx.fillStyle = m.score_b > m.score_a ? "#047857" : "#334155";
+    ctx.textAlign = "left";
+    ctx.fillText(fitText(ctx, m.b_name, half), center + scoreW / 2 + 24, y + 42);
+    y += 58;
+  });
+  ctx.textAlign = "left";
+
+  // Footer: the image is also an invite.
+  const footY = H - 150;
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(0, footY, W, 150);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `700 34px ${SHARE_FONT}`;
+  ctx.fillText("Xếp lịch giải & chia tiền cầu lông · miễn phí", PAD, footY + 62);
+  ctx.fillStyle = "#fcd34d";
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, refLink.replace(/^https?:\/\//, ""), W - PAD * 2), PAD, footY + 112);
+}
+
+async function openTournamentImage(t) {
+  try {
+    const ref = await loadReferral();
+    const canvas = document.createElement("canvas");
+    drawTournamentImage(canvas, t, referralUrl(ref));
+    await presentShareImage(canvas, {
+      fileName: `smashpay-giai-mini-${t.id}.png`,
+      text: `🏆 ${t.title}${t.champion ? ` — vô địch: ${t.champion.name}` : ""}. Xếp lịch & tính điểm bằng SmashPay: ${referralUrl(ref)}`,
+      title: "Ảnh kết quả giải",
+      hint: "Gửi ảnh vào nhóm Zalo để cả nhóm xem bảng xếp hạng và kết quả. Trên điện thoại có thể nhấn giữ ảnh để lưu hoặc chuyển tiếp.",
+      source: "tournament",
+    });
+  } catch (err) {
+    showToast(err.message || "Không tạo được ảnh.");
   }
 }
 
