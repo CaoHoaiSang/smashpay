@@ -57,13 +57,13 @@
 
 ---
 
-## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 9a5b2b6`, deploy 2026-12-12 12:20 — mục 1–30 bên dưới; `v=5.20`. Mục 31 `v=5.21` đang chờ deploy)
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 7def4ab`, deploy 2026-12-12 14:12 — mọi mục 1–31 bên dưới; `v=5.21`)
 
 > **Đợt nâng cấp 2026-12-12 (`v=5.19`, đã deploy `35193a7`):** mục 12–25 bên dưới, phần Nhập trận / Hồ sơ người chơi / Hoàn tác trong mục 8, và 3 tính năng từ nghiên cứu tâm lý (Nhắc nộp quỹ 2 tầng — mục 19; Nhường chỗ và Không khí nhóm — mục 18). Bản trước đó: `8a89bf6` (`v=5.18`). 
 
 > **Đợt 2026-12-12 trưa (`v=5.20`, đã deploy `9a5b2b6`):** mục 26–30 (Tối nay có gì, Sổ quỹ 1 link, Bảng tiến bộ + Góc tập luyện có tìm sẵn theo tên kỹ thuật, trang quản trị Việc nên làm + thẻ Google, Tự đánh dấu khi tiền về qua SePay). 
 
-> **Đợt 2026-12-12 chiều (`v=5.21`):** mục 31 (Giải đấu mở có lệ phí). Sửa frontend lần tới nhớ tăng lên `v=5.22`.
+> **Đợt 2026-12-12 chiều (`v=5.21`, đã deploy `7def4ab`):** mục 31 (Giải đấu mở có lệ phí). Sửa frontend lần tới nhớ tăng lên `v=5.22`.
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
@@ -332,6 +332,7 @@ node -c static/advisor.js
 - Trình tự đã kiểm chứng: tab **GitHub** → bấm **Check repository** (nút Sync mới mở khóa, hiện commit sẽ kéo về) → xác nhận radio **Merge files** → **Sync repository** → gõ `SmashPay` → Confirm (để tick "Start the server after the import"). Mất khoảng 1 phút; bấm Refresh tới khi thấy commit mới + Running.
 - Kiểm tra sau deploy: `fetch('/', {cache:'no-store'})` phải chứa `app.js?v=<bản mới>`; `index.html` được phục vụ với `Cache-Control: no-cache` nên điện thoại nhận bản mới ngay.
 - **QUY TẮC SỐNG CÒN:** Khi bấm **Synchronize** trên tab **GitHub** của Botkeep, **BẮT BUỘC chọn chế độ `"Merge files"`** (tuyệt đối KHÔNG chọn Overwrite/Delete) để không làm mất cơ sở dữ liệu thật `data/badminton.db` và file `.env` đang nằm trên server. Nhập xác nhận `"SmashPay"` nếu có hộp thoại hỏi.
+- Nếu sau Confirm, tab GitHub hiện "Preparing source files — Source staging was interrupted. Existing application files were not changed" (máy chủ Offline): bấm **Resume update**, gõ `SmashPay`, Confirm — Botkeep tiếp tục đúng lần nhập Merge files (gặp 2026-12-12 14:00, xong sau ~2 phút). Đừng bấm "Cancel and restore files" nếu không cần.
 - Nếu Botkeep trả về HTTP 503 ("service is busy") khi đồng bộ lúc bot đang chạy: sang tab **Overview** bấm **Stop** chờ chuyển Offline, thực hiện sync **Merge files**, rồi bấm **Start** lại.
 - Biến môi trường cấu hình trên Botkeep tab **Environment** được ghi ra file `.env` trong container; ứng dụng đọc bằng `load_dotenv()` trong `monetization.py`.
 
