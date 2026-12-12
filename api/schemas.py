@@ -150,6 +150,7 @@ class ProConfigIn(BaseModel):
     referral_days: int = Field(default=30, ge=0, le=365)
     fund_pro_only: bool = False
     deposit_pro_only: bool = True
+    autopay_pro_only: bool = False
 
 
 class ProRequestIn(BaseModel):
@@ -176,6 +177,12 @@ class SocialConfigIn(BaseModel):
 class AdvisorConfigIn(BaseModel):
     enabled: bool = True
     link_template: str = Field(default="", max_length=400)
+
+
+class AutopayHookIn(BaseModel):
+    """Link a receiving member's bank (through SePay) for automatic paid marks."""
+
+    member_id: int = Field(..., ge=1)
 
 
 class SiteConfigIn(BaseModel):

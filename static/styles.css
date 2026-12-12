@@ -7316,6 +7316,299 @@ body.is-pro-group .tip-nudge {
   word-break: break-all;
 }
 
+/* Tự đánh dấu khi tiền về (SePay): card in Thành viên, QR hint, settlement pill */
+.autopay-card {
+  border: 1px solid #a7f3d0;
+  background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 60%);
+}
+
+.autopay-card code,
+.qr-autopay code {
+  font-size: 0.82em;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.autopay-pick {
+  margin-top: 12px;
+}
+
+.autopay-pick-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #065f46;
+}
+
+.autopay-pick-row {
+  display: flex;
+  gap: 8px;
+}
+
+.autopay-select {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #a7f3d0;
+  border-radius: 12px;
+  background: #fff;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.autopay-hook {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #d1fae5;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.autopay-hook-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  font-size: 0.9rem;
+}
+
+.autopay-status {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.autopay-status.is-on {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.autopay-status.is-wait {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.autopay-guide {
+  margin-top: 10px;
+  border-top: 1px dashed #d1fae5;
+  padding-top: 8px;
+}
+
+.autopay-guide summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--primary-dark);
+}
+
+.autopay-steps {
+  margin: 8px 0 6px;
+  padding-left: 20px;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: #334155;
+}
+
+.autopay-steps li + li {
+  margin-top: 6px;
+}
+
+.autopay-steps a {
+  color: var(--primary-dark);
+  font-weight: 700;
+}
+
+.autopay-step-note {
+  display: block;
+  margin-top: 6px;
+}
+
+.autopay-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: #f0fdf4;
+}
+
+.autopay-copy-label {
+  flex: none;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #065f46;
+}
+
+.autopay-card .autopay-copy code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  padding: 0;
+}
+
+.autopay-hook-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.autopay-hook-actions .btn-danger-text {
+  color: #be123c;
+}
+
+.autopay-sub {
+  margin: 12px 0 6px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #065f46;
+}
+
+.autopay-events ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.autopay-event {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed #e2e8f0;
+  font-size: 0.82rem;
+}
+
+.autopay-event:last-child {
+  border-bottom: 0;
+}
+
+.autopay-event-when {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.autopay-event-main {
+  min-width: 0;
+}
+
+.autopay-event-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.autopay-event.is-ok .autopay-event-tag {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.autopay-event.is-warn .autopay-event-tag {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.autopay-event.is-muted .autopay-event-tag {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.autopay-privacy {
+  margin: 12px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.autopay-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #d1fae5;
+  color: #047857;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.qr-autopay {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f0fdf4;
+  color: #065f46;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.qr-autopay .btn-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary-dark);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.qr-autopay-dot {
+  display: inline-block;
+  vertical-align: middle;
+  margin: -2px 6px 0 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5);
+  animation: qr-autopay-pulse 1.6s ease-out infinite;
+}
+
+@keyframes qr-autopay-pulse {
+  70% {
+    box-shadow: 0 0 0 8px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qr-autopay-dot {
+    animation: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .autopay-pick-row {
+    flex-direction: column;
+  }
+
+  .autopay-event {
+    grid-template-columns: 1fr auto;
+  }
+
+  .autopay-event-when {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Sổ quỹ link (/?quy=): one link for the group, each phone sees one member */
 .fund-remind-row {
   display: flex;

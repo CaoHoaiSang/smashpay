@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 import fund_outlook
 from api.deps import require_access
 from api.ledger import _load_session_full
+from api.paycodes import fund_codes
 from api.routes_pro import _selling
 from api.schemas import FundEntryIn, FundSettingsIn
 from database import db_cursor
@@ -346,6 +347,7 @@ def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
         "history": history[:HISTORY_LIMIT],
         "share_token": link["share_token"],
         "claims": link["claims"],
+        "pay_codes": fund_codes(cur, group_id, holder["member_id"] if holder else None, [r["member_id"] for r in rows if r["is_active"]]),
         **_fund_access(access),
     }
 

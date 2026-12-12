@@ -28,6 +28,7 @@ from api.schemas import (
     SettlementToggle,
     TemplateFlag,
 )
+from api.paycodes import attach_debt_codes
 from database import db_cursor
 
 router = APIRouter()
@@ -366,7 +367,9 @@ def outstanding_debts(access: Dict[str, Any] = Depends(require_access)):
         session_ids = [int(row["id"]) for row in cur.fetchall()]
         # Loading a session also re-syncs its transfers and status, so amounts are current.
         fulls = [_load_session_full(cur, sid, group_id) for sid in session_ids]
-    return _outstanding_debts(fulls)
+        result = _outstanding_debts(fulls)
+        attach_debt_codes(cur, group_id, result["pairs"])
+    return result
 
 
 @router.post("/api/settlements/mark-paid")

@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from api.deps import _client_ip, _fund_link_limiter, require_access
 from api.routes_fund import _overview, _require_edit
 from api.schemas import FundClaimConfirmIn, FundDeviceIn, FundPaidIn, FundPickIn, FundShareIn
+from autopay import note_with_code
 from database import db_cursor
 from monetization import VN_TZ, ascii_note, record_monetization_event, today_vn
 
@@ -162,7 +163,7 @@ def _device_member(cur, group_id: int, device_key: Optional[str]) -> Optional[in
     return int(row["member_id"]) if row else None
 
 
-def _statement(cur, group_id: int, member: Dict[str, Any]) -> Dict[str, Any]:
+def _statement(cur, group_id: int, member: Dict[str, Any], code: Optional[str] = None) -> Dict[str, Any]:
     mid = int(member["member_id"])
     cur.execute(
         """
@@ -202,7 +203,7 @@ def _statement(cur, group_id: int, member: Dict[str, Any]) -> Dict[str, Any]:
         "avg_cost": int(member.get("avg_cost") or 0),
         "need": int(member.get("need") or 0),
         "suggest": int(member.get("suggest") or 0),
-        "transfer_note": fund_transfer_note(mid, member["name"]),
+        "transfer_note": note_with_code(code, fund_transfer_note(mid, member["name"]), 40),
         "history": history,
         "pending": [c for c in claims if c["status"] == "pending"],
         "confirmed": [c for c in claims if c["status"] == "done"][:2],
@@ -231,7 +232,7 @@ def _public_view(cur, group, device_key: Optional[str]) -> Dict[str, Any]:
             cur.execute("SELECT id, name FROM members WHERE id = ? AND group_id = ?", (mine, group_id))
             r = cur.fetchone()
             member = {"member_id": mine, "name": r["name"] if r else "", "balance": 0}
-        me = _statement(cur, group_id, member)
+        me = _statement(cur, group_id, member, overview.get("pay_codes", {}).get(int(member["member_id"])))
         cur.execute(
             "UPDATE fund_viewers SET last_seen_at = ? WHERE group_id = ? AND member_id = ?",
             (_now_vn(), group_id, mine),

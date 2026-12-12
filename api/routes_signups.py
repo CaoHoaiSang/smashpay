@@ -34,6 +34,7 @@ from fastapi.responses import Response
 
 from api.deps import _client_ip, _signup_entry_limiter, require_access
 from api.ledger import _load_session_full
+from api.paycodes import deposit_codes
 from api.routes_pro import _selling
 from api.routes_sessions import create_session
 from api.schemas import SessionCreate, SignupCancelIn, SignupEntryIn, SignupIn, SignupPaidIn, SignupUpdate
@@ -153,6 +154,11 @@ def _public_view(cur, signup) -> Dict[str, Any]:
     group = cur.fetchone()
     receiver = _deposit_receiver(cur, signup)
     deposit = int(signup.get("deposit") or 0) if receiver else 0
+    codes = (
+        deposit_codes(cur, int(signup["group_id"]), receiver["member_id"], [e["id"] for e in lists["going"] if not e["paid_amount"]])
+        if deposit and signup.get("status") == "open"
+        else {}
+    )
     return {
         "token": signup["token"],
         "title": signup["title"],
@@ -165,7 +171,13 @@ def _public_view(cur, signup) -> Dict[str, Any]:
         "repeat_weekly": bool(signup.get("repeat_weekly")),
         "group_name": group["name"] if group else "",
         "going": [
-            {"id": e["id"], "name": e["name"], "promoted": e["promoted"], "paid": e["paid_amount"] > 0}
+            {
+                "id": e["id"],
+                "name": e["name"],
+                "promoted": e["promoted"],
+                "paid": e["paid_amount"] > 0,
+                **({"pay_code": codes[int(e["id"])]} if int(e["id"]) in codes else {}),
+            }
             for e in lists["going"]
         ],
         "waitlist": [{"id": e["id"], "name": e["name"], "paid": e["paid_amount"] > 0} for e in lists["waitlist"]],

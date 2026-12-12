@@ -460,6 +460,7 @@
 
       <!-- Kho cầu (nội dung do app.js vẽ) -->
       <div id="shuttle-card" class="card shuttle-card hidden" aria-live="polite"></div>
+      <div id="autopay-card" class="card autopay-card hidden" aria-live="polite"></div>
 
       <!-- THẺ QUẢN LÝ NHÓM & CÀI ĐẶT (Nằm trong Trang Thành viên, bên dưới Danh sách) -->
       <div id="group-bar" class="card group-card-box hidden">
@@ -1106,6 +1107,7 @@
         <p id="qr-subtitle" class="qr-subtitle"></p>
         <div id="qr-image-wrap" class="qr-image-wrap"></div>
         <div id="qr-details" class="qr-details"></div>
+        <p id="qr-autopay" class="qr-autopay hidden" aria-live="polite"></p>
         <div class="qr-actions">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-stk">
             <span class="btn-copy-icon">
@@ -1207,6 +1209,7 @@
           <li>🚫 Ẩn khu vực gợi ý mua sắm &amp; quảng cáo trên máy của mọi người trong nhóm</li>
           <li>📊 Xuất báo cáo từng tháng (file CSV mở bằng Excel / Google Sheets): buổi chơi, khoản chi, chuyển khoản, tổng kết từng người, sổ quỹ nhóm</li>
           <li id="pro-perk-fund" class="hidden">💰 Quỹ nhóm: ghi nộp quỹ, mỗi buổi tự trừ phần từng người, nhắc ai âm quỹ</li>
+          <li id="pro-perk-autopay" class="hidden">⚡ Tự đánh dấu đã trả khi tiền về tài khoản (kết nối SePay)</li>
           <li id="pro-perk-deposit" class="hidden">🎟️ Cọc giữ chỗ chống bùng kèo: người ghi tên chuyển cọc bằng VietQR, đến buổi tự trừ vào tiền phải chuyển</li>
           <li>☕ Góp phần duy trì máy chủ để SmashPay tiếp tục miễn phí cho cộng đồng</li>
         </ul>

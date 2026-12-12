@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from api import (
     routes_advisor,
+    routes_autopay,
     routes_fund,
     routes_fund_link,
     routes_groups,
@@ -70,6 +71,7 @@ for module in (
     routes_signups,
     routes_fund,
     routes_fund_link,
+    routes_autopay,
     routes_tournaments,
     routes_shuttles,
     routes_recap,

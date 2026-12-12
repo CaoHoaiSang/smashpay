@@ -574,6 +574,9 @@
         pairing_open: "Mở Chia cặp cân sức",
         player_profile_open: "Xem hồ sơ người chơi",
         training_open: "Mở bài tập (Góc tập luyện)",
+        autopay: "Tiền về tự đánh dấu (SePay) — kết nối / khớp / thiếu tiền",
+        autopay_open: "Mở hướng dẫn Tự đánh dấu khi tiền về",
+        autopay_copy: "Copy link webhook / khóa SePay",
         training_video: "Bấm video bài tập (TikTok / YouTube)",
         signup_create: "Tạo lịch đăng ký buổi tới",
         signup_share: "Chia sẻ link đăng ký buổi",
@@ -1018,6 +1021,8 @@
         <p class="muted small" style="margin:4px 0 0;">Bật: nhóm miễn phí vẫn xem được quỹ nhưng muốn ghi nộp quỹ / trừ quỹ phải nâng cấp (hoặc dùng thử). Tắt: miễn phí cho mọi nhóm. Chỉ có hiệu lực khi đang bật bán PRO.</p>
         <div style="margin-top:10px;">${adminSwitch("pro.deposit_pro_only", pro.deposit_pro_only !== false, "Cọc giữ chỗ (phiếu đăng ký) chỉ dành cho nhóm PRO")}</div>
         <p class="muted small" style="margin:4px 0 0;">Bật (mặc định): trưởng nhóm miễn phí thấy nút "🔒 Thu cọc giữ chỗ" mở popup PRO. Tiền cọc luôn chuyển thẳng vào tài khoản người nhận trong nhóm, app không giữ tiền.</p>
+        <div style="margin-top:10px;">${adminSwitch("pro.autopay_pro_only", pro.autopay_pro_only === true, "Tự đánh dấu khi tiền về (SePay) chỉ dành cho nhóm PRO")}</div>
+        <p class="muted small" style="margin:4px 0 0;">Tắt (mặc định): nhóm nào cũng kết nối được. Bật: nhóm miễn phí thấy thẻ nhưng phải nâng cấp mới tạo kết nối; kết nối cũ ngừng đánh dấu khi nhóm hết PRO.</p>
       </section>`
           : ""
       }

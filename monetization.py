@@ -49,6 +49,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "player_profile_open",
         "training_open",
         "training_video",
+        "autopay_open",
+        "autopay_copy",
         "recap_open",
         "recap_share",
         "signup_notify",
@@ -440,6 +442,8 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "fund_pro_only": _as_bool(pro_raw.get("fund_pro_only"), False),
         # Cọc giữ chỗ on sign-up sheets: a PRO tool for organisers unless switched off.
         "deposit_pro_only": _as_bool(pro_raw.get("deposit_pro_only"), True),
+        # Tự đánh dấu khi tiền về (SePay webhook): free unless switched on.
+        "autopay_pro_only": _as_bool(pro_raw.get("autopay_pro_only"), False),
     }
 
     social_raw = raw.get("social") if isinstance(raw.get("social"), dict) else {}
@@ -735,6 +739,7 @@ def _public_pro(pro: Dict[str, Any], tip: Dict[str, Any]) -> Optional[Dict[str, 
         "referral_days": pro["referral_days"],
         "fund_pro_only": pro["fund_pro_only"],
         "deposit_pro_only": pro["deposit_pro_only"],
+        "autopay_pro_only": pro["autopay_pro_only"],
         # Paid to the same account as coffee tips, even if the tip button is off.
         "payment": (
             {key: tip[key] for key in ("bank_id", "account_no", "account_name")}

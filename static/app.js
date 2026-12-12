@@ -577,6 +577,7 @@ function dropGroupAccess() {
   loadSignups();
   loadFund();
   loadShuttles();
+  loadAutopay();
   const url = new URL(window.location.href);
   if (url.searchParams.has("session")) {
     url.searchParams.delete("session");
@@ -600,6 +601,7 @@ async function enterGroup() {
   loadSignups();
   loadFund();
   loadShuttles();
+  loadAutopay();
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
     ? openSession(requestedId).catch(() => null)
@@ -1357,6 +1359,7 @@ function switchTab(tabName) {
   if (tabName === "members" && state.group) {
     loadFund();
     loadShuttles();
+    loadAutopay();
   }
   if (!state.group) {
     if (tabName === "scoreboard" || tabName === "history" || tabName === "members") {
@@ -2635,9 +2638,13 @@ function fundPayLines(f, amount, payerName, memberId = 0) {
       accountNo: h.account_no,
       accountName: h.account_name || removeVietnameseTones(h.name).toUpperCase(),
       amount,
-      addInfo: removeVietnameseTones(memberId ? `QUY${memberId} ${payerName}` : `Nop quy ${payerName || state.group?.name || ""}`)
-        .toUpperCase()
-        .slice(0, 25),
+      addInfo: withPayCode(
+        memberId ? f.pay_codes?.[memberId] : "",
+        removeVietnameseTones(memberId ? `QUY${memberId} ${payerName}` : `Nop quy ${payerName || state.group?.name || ""}`)
+          .toUpperCase()
+          .slice(0, 25),
+        40
+      ),
     }).replace("-compact2.svg?", "-compact2.png?");
     lines.push(`📲 Mã QR ${vnd(amount)}: ${qr}`);
   }
@@ -3819,6 +3826,338 @@ function bindShuttleEvents() {
   );
 }
 
+// ---------- Tự đánh dấu khi tiền về (SePay webhook, api/routes_autopay.py) ----------
+// The owner links the bank account of whoever receives the money; notes the app writes for
+// money going there start with a code "SP" + 8 digits, and SePay reports each transfer.
+
+const autopayState = { data: null, groupId: null, busy: false, guideOpen: {} };
+const SEPAY_URL = "https://my.sepay.vn";
+
+function autopayData() {
+  return state.group && autopayState.groupId === state.group.id ? autopayState.data : null;
+}
+
+async function loadAutopay() {
+  if (!state.group) {
+    autopayState.data = null;
+    autopayState.groupId = null;
+    renderAutopayCard();
+    return;
+  }
+  const groupId = state.group.id;
+  try {
+    const data = await api("/api/autopay");
+    if (!state.group || state.group.id !== groupId) return;
+    autopayState.data = data;
+    autopayState.groupId = groupId;
+  } catch (_) {}
+  renderAutopayCard();
+}
+
+// Server times are Vietnam time "YYYY-MM-DD HH:MM:SS" → "21:30 12/12".
+function vnStamp(str) {
+  const m = String(str || "").match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  return m ? `${m[4]}:${m[5]} ${m[3]}/${m[2]}` : "";
+}
+
+function withPayCode(code, note, limit = 50) {
+  const text = String(note || "").trim();
+  return (code ? `${code} ${text}` : text).slice(0, limit).trim();
+}
+
+const AUTOPAY_RESULTS = {
+  matched: { cls: "is-ok", label: "Đã tự đánh dấu" },
+  partial: { cls: "is-warn", label: "Chưa đủ tiền" },
+  already: { cls: "is-muted", label: "Đã trả trước đó" },
+  wrong_account: { cls: "is-warn", label: "Nhầm tài khoản" },
+  locked: { cls: "is-warn", label: "Cần PRO" },
+  unmatched: { cls: "is-muted", label: "Không khớp" },
+};
+
+function autopayCopyRow(label, value, kind) {
+  return `<div class="autopay-copy">
+      <span class="autopay-copy-label">${label}</span>
+      <code>${escapeHtml(value)}</code>
+      <button type="button" class="btn btn-secondary btn-xs" data-autopay-copy="${kind}" data-value="${escapeHtml(value)}">Copy</button>
+    </div>`;
+}
+
+function autopayGuideHtml(h) {
+  const open = autopayState.guideOpen[h.id] ?? !h.last_event_at;
+  return `<details class="autopay-guide" data-autopay-guide="${h.id}" ${open ? "open" : ""}>
+      <summary>Cài trên SePay — 5 phút, làm 1 lần</summary>
+      <ol class="autopay-steps">
+        <li>Vào <a href="${SEPAY_URL}" target="_blank" rel="noopener noreferrer">my.sepay.vn</a>, đăng ký gói <strong>Miễn phí</strong>, thêm tài khoản ngân hàng <strong>${escapeHtml(h.bank_id)} ••••${escapeHtml(h.account_tail)}</strong> của ${escapeHtml(h.name)}. Bước liên kết ngân hàng do chính chủ tài khoản làm trên SePay — SmashPay không hỏi mật khẩu ngân hàng.</li>
+        <li>Ở phần cấu hình <strong>mã thanh toán</strong> (Cấu hình công ty): tiền tố <code>SP</code>, hậu tố <strong>8 ký tự số</strong>.</li>
+        <li>Vào <strong>WebHooks → Thêm webhooks</strong>: sự kiện <strong>Có tiền vào</strong>, chọn tài khoản ở bước 1, bật <strong>Bỏ qua nếu nội dung giao dịch không có Code thanh toán</strong>.
+          ${autopayCopyRow("Gọi đến URL", h.webhook_url, "url")}
+          <span class="autopay-step-note">Kiểu chứng thực <strong>API Key</strong> · Request Content type <strong>application/json</strong></span>
+          ${autopayCopyRow("API Key", h.api_key, "key")}
+        </li>
+        <li>Chuyển thử 2.000đ vào tài khoản đó. Thẻ này hiện <strong>“Đã nhận tín hiệu”</strong> là xong.</li>
+      </ol>
+      <p class="muted small">Từ đó, mã QR và tin nhắn app tạo cho tiền chuyển tới ${escapeHtml(h.name)} có thêm mã <code>SP…</code> ở đầu nội dung. Người chuyển cứ quét QR như mọi khi, không phải gõ gì thêm.</p>
+    </details>`;
+}
+
+function autopayPickHtml(d, label) {
+  const options = d.receivers
+    .map((r) => `<option value="${r.member_id}">${escapeHtml(r.name)} · ${escapeHtml(r.bank_id)} ••••${escapeHtml(r.account_tail)}</option>`)
+    .join("");
+  return `<div class="autopay-pick">
+      <label class="autopay-pick-label" for="autopay-member">${label}</label>
+      <div class="autopay-pick-row">
+        <select id="autopay-member" class="autopay-select">${options}</select>
+        <button type="button" class="btn btn-primary btn-sm" data-autopay-create ${autopayState.busy ? "disabled" : ""}>Tạo kết nối</button>
+      </div>
+    </div>`;
+}
+
+function autopayEventsHtml(d) {
+  if (!d.events.length) return "";
+  const rows = d.events
+    .slice(0, 8)
+    .map((e) => {
+      const r = AUTOPAY_RESULTS[e.result] || AUTOPAY_RESULTS.unmatched;
+      return `<li class="autopay-event ${r.cls}">
+          <span class="autopay-event-when">${escapeHtml(vnStamp(e.received_at))}</span>
+          <span class="autopay-event-main"><strong>${vnd(e.amount)}</strong> · ${escapeHtml(e.detail || r.label)}</span>
+          <span class="autopay-event-tag">${r.label}</span>
+        </li>`;
+    })
+    .join("");
+  return `<div class="autopay-events"><p class="autopay-sub">Tiền về gần đây</p><ul>${rows}</ul></div>`;
+}
+
+function renderAutopayCard() {
+  const card = document.getElementById("autopay-card");
+  if (!card) return;
+  if (!state.group) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  const d = autopayData();
+  const isOwner = state.group.role === "owner";
+  const hooks = d?.hooks || [];
+  const head = `
+    <div class="fund-head">
+      ${iconImg("autopay", "ico-lg")}
+      <div class="fund-head-text">
+        <h3>Tự đánh dấu khi tiền về</h3>
+        <p class="muted small">${
+          hooks.length
+            ? "Chuyển khoản có mã <code>SP…</code> ở đầu nội dung → tiền vào là app tự đánh dấu đã trả, máy nào trong nhóm cũng thấy."
+            : "Khỏi mở app ngân hàng dò từng khoản rồi bấm “Đã trả”: tiền vào tài khoản là app tự đánh dấu buổi chơi, công nợ, quỹ và tiền cọc."
+        }</p>
+      </div>
+    </div>`;
+  const privacy = `<p class="autopay-privacy">🔒 App chỉ lưu số tiền, giờ và mã <code>SP…</code> của giao dịch có mã — không lưu nội dung, số dư hay tài khoản người gửi. SePay thấy được giao dịch của tài khoản đã liên kết, nên dùng tài khoản riêng cho tiền cầu nếu được.</p>`;
+  const lock =
+    d && !d.can_use
+      ? `<div class="fund-lock"><span>Tự đánh dấu khi tiền về dành cho nhóm PRO (có dùng thử).</span>${
+          isOwner ? `<button type="button" class="btn btn-secondary btn-xs" data-autopay-pro>Xem gói PRO</button>` : ""
+        }</div>`
+      : "";
+  if (!hooks.length) {
+    let action = "";
+    if (!d) action = "";
+    else if (!isOwner) action = `<p class="muted small">Trưởng nhóm bật được ở thẻ này.</p>`;
+    else if (!d.can_use) action = "";
+    else if (!d.receivers.length)
+      action = `<p class="muted small">Thêm <strong>số tài khoản</strong> cho người hay nhận tiền (thủ quỹ, người ứng tiền sân) ở danh sách thành viên trước.</p>`;
+    else action = autopayPickHtml(d, "Ai hay nhận tiền của nhóm?");
+    card.innerHTML = `${head}
+      <ol class="fund-steps">
+        <li>Chọn người hay nhận tiền (thủ quỹ, người ứng tiền sân).</li>
+        <li>Người đó liên kết tài khoản ngân hàng với <strong>SePay</strong> (có gói miễn phí) và dán link app đưa.</li>
+        <li>Mã QR của app có thêm mã <code>SP…</code> — tiền về là tự đánh dấu.</li>
+      </ol>
+      ${lock}${action}${privacy}`;
+    return;
+  }
+  const hookRows = hooks
+    .map((h) => {
+      const status = h.last_event_at
+        ? `<span class="autopay-status is-on">Đã nhận tín hiệu · ${escapeHtml(vnStamp(h.last_event_at))}</span>`
+        : `<span class="autopay-status is-wait">Chờ cài trên SePay</span>`;
+      return `<div class="autopay-hook">
+          <div class="autopay-hook-head">
+            <span class="autopay-hook-name"><strong>${escapeHtml(h.name)}</strong> · ${escapeHtml(h.bank_id)} ••••${escapeHtml(h.account_tail)}</span>
+            ${status}
+          </div>
+          ${
+            isOwner && h.webhook_url
+              ? `${autopayGuideHtml(h)}
+                 <div class="autopay-hook-actions">
+                   <button type="button" class="btn btn-ghost btn-xs" data-autopay-rotate="${h.id}">Đổi API Key</button>
+                   <button type="button" class="btn btn-ghost btn-xs btn-danger-text" data-autopay-delete="${h.id}" data-name="${escapeHtml(h.name)}">Ngắt kết nối</button>
+                 </div>`
+              : ""
+          }
+        </div>`;
+    })
+    .join("");
+  const more = isOwner && d.can_use && d.receivers.length ? autopayPickHtml(d, "Thêm người nhận tiền khác") : "";
+  const month = d.month_count
+    ? `<p class="muted small">Tháng này: ${d.month_count} lần tiền về có mã. Gói miễn phí của SePay giới hạn số giao dịch mỗi tháng.</p>`
+    : "";
+  card.innerHTML = `${head}${lock}${hookRows}${autopayEventsHtml(d)}${month}${more}${privacy}`;
+}
+
+async function autopayAction(path, method, body) {
+  if (autopayState.busy) return;
+  autopayState.busy = true;
+  try {
+    const data = await api(path, { method, body: body ? JSON.stringify(body) : undefined });
+    autopayState.data = data;
+    autopayState.groupId = state.group?.id || null;
+    return data;
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    autopayState.busy = false;
+    renderAutopayCard();
+  }
+}
+
+function goToAutopayCard() {
+  closeModal("modal-qr");
+  switchTab("members");
+  setTimeout(() => document.getElementById("autopay-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+}
+
+function bindAutopayEvents() {
+  const card = document.getElementById("autopay-card");
+  card?.addEventListener("click", async (e) => {
+    if (e.target.closest("[data-autopay-pro]")) return openProModal("autopay");
+    if (e.target.closest("[data-autopay-create]")) {
+      const memberId = Number(document.getElementById("autopay-member")?.value || 0);
+      if (!memberId) return;
+      const data = await autopayAction("/api/autopay/hooks", "POST", { member_id: memberId });
+      const hook = data?.hooks.find((h) => h.member_id === memberId);
+      if (hook) {
+        autopayState.guideOpen[hook.id] = true;
+        renderAutopayCard();
+        trackMonetizationEvent("autopay_open", "created");
+        showToast(`Đã tạo kết nối cho ${hook.name}. Làm tiếp các bước trên SePay nhé.`);
+      }
+      return;
+    }
+    const rotate = e.target.closest("[data-autopay-rotate]");
+    if (rotate) {
+      if (!confirm("Đổi API Key? Nhớ dán khóa mới vào webhook trên SePay, khóa cũ ngừng dùng ngay.")) return;
+      await autopayAction(`/api/autopay/hooks/${rotate.dataset.autopayRotate}/rotate`, "POST");
+      autopayState.guideOpen[rotate.dataset.autopayRotate] = true;
+      renderAutopayCard();
+      return showToast("Đã đổi API Key — dán khóa mới vào SePay.");
+    }
+    const del = e.target.closest("[data-autopay-delete]");
+    if (del) {
+      if (!confirm(`Ngắt kết nối tài khoản của ${del.dataset.name}? Từ giờ phải tự bấm "Đã trả" như trước. Nhớ xóa webhook trên SePay.`)) return;
+      await autopayAction(`/api/autopay/hooks/${del.dataset.autopayDelete}`, "DELETE");
+      loadSessions();
+      return;
+    }
+    const copy = e.target.closest("[data-autopay-copy]");
+    if (copy) {
+      const value = copy.dataset.value || "";
+      trackMonetizationEvent("autopay_copy", copy.dataset.autopayCopy);
+      (navigator.clipboard?.writeText ? navigator.clipboard.writeText(value) : Promise.reject())
+        .then(() => {
+          showToast(copy.dataset.autopayCopy === "key" ? "Đã copy API Key." : "Đã copy link webhook.");
+          animateCopyButtonSuccess(copy);
+        })
+        .catch(() => window.prompt("Copy:", value));
+    }
+  });
+  card?.addEventListener(
+    "toggle",
+    (e) => {
+      const guide = e.target.closest?.("[data-autopay-guide]");
+      if (!guide) return;
+      autopayState.guideOpen[guide.dataset.autopayGuide] = guide.open;
+      if (guide.open) trackMonetizationEvent("autopay_open", "guide");
+    },
+    true
+  );
+  document.getElementById("qr-autopay")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-autopay-goto]")) {
+      trackMonetizationEvent("autopay_open", "qr");
+      goToAutopayCard();
+    }
+  });
+}
+
+// While a QR with a payment code is open, look every few seconds whether the money arrived.
+const qrWatch = { timer: null, until: 0 };
+
+function stopQrWatch() {
+  clearTimeout(qrWatch.timer);
+  qrWatch.timer = null;
+}
+
+async function qrTargetPaid(t) {
+  if (t.debtIds) {
+    const data = await api("/api/debts");
+    const open = new Set();
+    (data.pairs || []).forEach((p) => p.items.forEach((it) => open.add(it.settlement_id)));
+    return !t.debtIds.some((id) => open.has(id));
+  }
+  const sid = state.current?.session.id;
+  if (!sid) return false;
+  const full = await api(`/api/sessions/${sid}`);
+  const st =
+    full.settlements.find((x) => x.id === t.id) ||
+    full.settlements.find((x) => x.from_member_id === t.from_member_id && x.to_member_id === t.to_member_id);
+  if (!st || !st.is_paid) return false;
+  if (state.current?.session.id === sid) {
+    state.current = full;
+    renderCurrentSession();
+  }
+  return true;
+}
+
+function startQrWatch() {
+  stopQrWatch();
+  const t = state.qrTarget;
+  if (!t || t.is_paid || !t.pay_code) return;
+  qrWatch.until = Date.now() + 3 * 60 * 1000;
+  const tick = async () => {
+    qrWatch.timer = null;
+    const modal = document.getElementById("modal-qr");
+    if (!modal || modal.classList.contains("hidden") || state.qrTarget !== t || Date.now() > qrWatch.until) return;
+    if (document.visibilityState === "visible") {
+      try {
+        if (await qrTargetPaid(t)) {
+          if (state.qrTarget !== t) return;
+          closeModal("modal-qr");
+          showToast(`✅ Tiền đã về! ${t.from_name} → ${t.to_name} đã được tự đánh dấu.`);
+          loadSessions();
+          if (t.debtIds) loadDebts();
+          return;
+        }
+      } catch (_) {}
+    }
+    qrWatch.timer = setTimeout(tick, 6000);
+  };
+  qrWatch.timer = setTimeout(tick, 6000);
+}
+
+function renderQrAutopay(s) {
+  const box = document.getElementById("qr-autopay");
+  if (!box) return;
+  let html = "";
+  if (s.pay_code && !s.is_paid) {
+    html = `<span class="qr-autopay-dot" aria-hidden="true"></span><span>Nội dung có mã <strong>${escapeHtml(s.pay_code)}</strong> — tiền về là app tự đánh dấu. Giữ nguyên nội dung khi chuyển nhé.</span>`;
+  } else if (!s.is_paid && state.group?.role === "owner" && autopayData() && !autopayData().hooks.length && autopayData().can_use) {
+    html = `<span>Mệt vì phải tự bấm “Đã chuyển”?</span> <button type="button" class="btn-link" data-autopay-goto>Cho app tự đánh dấu khi tiền về</button>`;
+  }
+  box.innerHTML = html;
+  box.classList.toggle("hidden", !html);
+  box.classList.toggle("is-waiting", Boolean(s.pay_code && !s.is_paid));
+}
+
 function bindFundEvents() {
   document.getElementById("fund-card")?.addEventListener("click", (e) => {
     const add = e.target.closest("[data-fund-add]");
@@ -4155,12 +4494,12 @@ function openDepositUpgrade() {
   showToast("Cọc giữ chỗ dành cho nhóm PRO — nhờ trưởng nhóm nâng cấp (có dùng thử).");
 }
 
-function signupDepositNote(s, names) {
+function signupDepositNote(s, names, code = "") {
   const who = removeVietnameseTones(names.join(" ")).toUpperCase().replace(/\s+/g, " ").trim();
-  return `COC ${String(s.token || "").slice(0, 6)} ${who}`.slice(0, 50).trim();
+  return withPayCode(code, `COC ${String(s.token || "").slice(0, 6)} ${who}`);
 }
 
-function signupDepositQr(s, names, amount, format = "svg") {
+function signupDepositQr(s, names, amount, format = "svg", code = "") {
   const to = s.deposit_to;
   if (!to || !to.account_no) return "";
   const url = buildVietQrUrl({
@@ -4168,7 +4507,7 @@ function signupDepositQr(s, names, amount, format = "svg") {
     accountNo: to.account_no,
     accountName: to.account_name || removeVietnameseTones(to.name).toUpperCase(),
     amount,
-    addInfo: signupDepositNote(s, names),
+    addInfo: signupDepositNote(s, names, code),
   });
   return format === "png" ? url.replace("-compact2.svg?", "-compact2.png?") : url;
 }
@@ -4900,15 +5239,18 @@ function renderPublicSignup(highlightId = 0) {
     const names = myUnpaid.map((e) => e.name);
     const amount = s.deposit * myUnpaid.length;
     const to = s.deposit_to || {};
+    const code = myUnpaid[0].pay_code || "";
     deposit = `<div class="signup-deposit-pay">
         <div class="signup-deposit-pay-text">
           <strong>Chuyển cọc ${vnd(amount)} để giữ chỗ${myUnpaid.length > 1 ? ` (${myUnpaid.length} người)` : ""}</strong>
           <span>${escapeHtml(to.name || "")} · ${escapeHtml(to.bank_id || "")} <b>${escapeHtml(to.account_no || "")}</b>
             <button type="button" class="bank-offer-code" data-signup-copy-acc="${escapeHtml(to.account_no || "")}" title="Bấm để sao chép">${COPY_ICON_SVG}</button></span>
-          <span>Nội dung: <b>${escapeHtml(signupDepositNote(s, names))}</b></span>
-          <small>Trưởng nhóm thấy tiền về sẽ đánh dấu "đã cọc". Đến buổi, cọc được trừ vào tiền sân — bùng kèo thì mất cọc.</small>
+          <span>Nội dung: <b>${escapeHtml(signupDepositNote(s, names, code))}</b></span>
+          <small>${
+            code ? "Giữ nguyên nội dung — tiền về là app tự đánh dấu “đã cọc”." : "Trưởng nhóm thấy tiền về sẽ đánh dấu “đã cọc”."
+          } Đến buổi, cọc được trừ vào tiền sân — bùng kèo thì mất cọc.</small>
         </div>
-        <img class="signup-deposit-qr" src="${escapeHtml(signupDepositQr(s, names, amount))}" alt="Mã VietQR chuyển cọc ${escapeHtml(vnd(amount))}" loading="lazy" />
+        <img class="signup-deposit-qr" src="${escapeHtml(signupDepositQr(s, names, amount, "svg", code))}" alt="Mã VietQR chuyển cọc ${escapeHtml(vnd(amount))}" loading="lazy" />
       </div>`;
   } else if (s.deposit && s.waitlist.some((e) => mine.has(e.id))) {
     deposit = `<p class="muted small signup-deposit-wait">Đang ở danh sách chờ — có chỗ rồi mới cần chuyển cọc.</p>`;
@@ -5126,7 +5468,7 @@ function debtQrUrl(p, format = "svg") {
 }
 
 function debtTransferNote(p) {
-  return removeVietnameseTones(`Cau long ${p.items.length} buoi ${p.from_name} chuyen ${p.to_name}`).slice(0, 50);
+  return withPayCode(p.pay_code, removeVietnameseTones(`Cau long ${p.items.length} buoi ${p.from_name} chuyen ${p.to_name}`));
 }
 
 function remindDebt(p) {
@@ -5155,6 +5497,7 @@ function showDebtQr(p) {
     to_account_name: p.to_account_name,
     amount: p.total,
     is_paid: 0,
+    pay_code: p.pay_code || "",
     debtIds: p.items.map((it) => it.settlement_id),
   };
   renderQrModal(state.qrTarget, debtTransferNote(p), `${p.from_name} chuyển cho ${p.to_name} · ${p.items.length} buổi`);
@@ -5451,7 +5794,9 @@ function renderSettlementsList(settlements) {
                     : s.is_paid && s.paid_at
                     ? `<span class="paid-stamp">${ICONS.check} Đã thanh toán lúc ${escapeHtml(formatPaidTime(s.paid_at))}</span>`
                     : hasBank
-                    ? `<span class="bank-pill"><span class="bank-badge">${escapeHtml(s.to_bank_id)}</span> ${escapeHtml(s.to_account_no)}</span>`
+                    ? `<span class="bank-pill"><span class="bank-badge">${escapeHtml(s.to_bank_id)}</span> ${escapeHtml(s.to_account_no)}</span>${
+                        s.pay_code ? `<span class="autopay-pill" title="Chuyển khoản có mã ${escapeHtml(s.pay_code)} sẽ tự đánh dấu">⚡ tự đánh dấu</span>` : ""
+                      }`
                     : `<span class="muted small text-amber">Chưa có STK ngân hàng của ${escapeHtml(s.to_name)}</span>`
                 }
               </div>
@@ -6521,7 +6866,7 @@ window.openQrModal = function (settlementId) {
   state.qrTarget = s;
 
   const sessDate = state.current.session.played_at.split("-").reverse().slice(0, 2).join("/");
-  const addInfo = removeVietnameseTones(`Cau long ${sessDate} ${s.from_name} chuyen ${s.to_name}`).slice(0, 50);
+  const addInfo = withPayCode(s.pay_code, removeVietnameseTones(`Cau long ${sessDate} ${s.from_name} chuyen ${s.to_name}`));
   renderQrModal(s, addInfo, `${s.from_name} chuyển cho ${s.to_name}`);
 };
 
@@ -6558,8 +6903,10 @@ function renderQrModal(s, addInfo, subtitle) {
   const btnPaid = document.getElementById("btn-qr-mark-paid");
   btnPaid.textContent = s.is_paid ? `✓ Đã chuyển (${formatPaidTime(s.paid_at)})` : "✓ Đánh dấu đã chuyển";
   btnPaid.disabled = Boolean(s.is_paid);
+  renderQrAutopay(s);
 
   openModal("modal-qr");
+  startQrWatch();
 }
 
 function copyZaloSummary() {
@@ -6615,8 +6962,12 @@ function copyZaloSummary() {
     settlements.forEach((s) => {
       const tick = s.is_paid ? "✅" : "⏳";
       const bank = s.to_bank_id && s.to_account_no ? ` (${s.to_bank_id} ${s.to_account_no})` : "";
-      lines.push(`${tick} ${s.from_name} → ${s.to_name}: ${vnd(s.amount)}${bank}`);
+      const code = !s.is_paid && s.pay_code ? ` · ND: ${s.pay_code}` : "";
+      lines.push(`${tick} ${s.from_name} → ${s.to_name}: ${vnd(s.amount)}${bank}${code}`);
     });
+    if (settlements.some((s) => !s.is_paid && s.pay_code)) {
+      lines.push("⚡ Ghi mã SP… (ND) ở đầu nội dung chuyển khoản — tiền về là app tự đánh dấu đã trả.");
+    }
   }
 
   lines.push("");
@@ -10577,6 +10928,7 @@ function openProModal(source = "") {
   document.getElementById("pro-modal-title").textContent = `⭐ ${pro.title || "SmashPay PRO cho nhóm"}`;
   document.getElementById("pro-perk-fund")?.classList.toggle("hidden", !pro.fund_pro_only);
   document.getElementById("pro-perk-deposit")?.classList.toggle("hidden", !pro.deposit_pro_only);
+  document.getElementById("pro-perk-autopay")?.classList.toggle("hidden", !pro.autopay_pro_only);
   const desc = document.getElementById("pro-modal-desc");
   desc.textContent = pro.description || "";
   desc.classList.remove("hidden");
@@ -11993,6 +12345,7 @@ function bindGrowthEvents() {
   bindSignupEvents();
   bindFundEvents();
   bindShuttleEvents();
+  bindAutopayEvents();
   bindMatchUndoEvents();
   bindTournamentEvents();
   bindRecapEvents();

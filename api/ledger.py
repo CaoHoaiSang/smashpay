@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
+from api.paycodes import attach_settlement_codes
 from api.schemas import ExpenseIn
 from calculator import calculate_session_summary, session_is_settled
 
@@ -189,6 +190,8 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         (session_id,),
     )
     settlements = [dict(r) for r in cur.fetchall()]
+    # Receivers who linked their bank (SePay) get a payment code in the transfer note.
+    attach_settlement_codes(cur, group_id, session_id, settlements)
 
     # Attach computed total to each expense for UI convenience
     computed_map = summary.get("expense_computed_totals", {})

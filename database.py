@@ -191,6 +191,7 @@ def init_db() -> None:
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
         _ensure_shuttle_tables(cur)
+        _ensure_autopay_tables(cur)
         _ensure_scale_indexes(cur)
         _ensure_referrals(cur)
         _attach_legacy_rows(cur)
@@ -453,6 +454,53 @@ def _ensure_shuttle_tables(cur) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_shuttle_usage_group ON shuttle_usage(group_id, batch_id);
         CREATE INDEX IF NOT EXISTS idx_shuttle_usage_session ON shuttle_usage(session_id);
+        """
+    )
+
+
+def _ensure_autopay_tables(cur) -> None:
+    """Tự đánh dấu khi tiền về: a SePay webhook per receiving member (bank_hooks), stable
+    payment codes "SP" + 8 digits put in transfer notes (pay_codes), and the transfers that
+    carried one of our codes (bank_events: amount, time, code and what was marked only,
+    never the bank's description, balance or the sender's account)."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS bank_hooks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            hook_token TEXT NOT NULL UNIQUE,
+            api_key TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            last_event_at TEXT DEFAULT NULL,
+            UNIQUE (group_id, member_id),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS pay_codes (
+            code TEXT PRIMARY KEY,
+            group_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            ref TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (group_id, kind, ref),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS bank_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hook_id INTEGER NOT NULL,
+            group_id INTEGER NOT NULL,
+            sepay_id TEXT NOT NULL,
+            amount INTEGER NOT NULL,
+            code TEXT NOT NULL DEFAULT '',
+            result TEXT NOT NULL DEFAULT 'pending',
+            detail TEXT NOT NULL DEFAULT '',
+            received_at TEXT NOT NULL,
+            UNIQUE (hook_id, sepay_id),
+            FOREIGN KEY (hook_id) REFERENCES bank_hooks(id) ON DELETE CASCADE,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_bank_events_group ON bank_events(group_id, id);
         """
     )
 

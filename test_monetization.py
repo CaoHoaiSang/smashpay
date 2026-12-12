@@ -880,6 +880,7 @@ def test_pro_config_is_admin_editable_and_free_groups_are_unchanged(monkeypatch)
             "referral_days": 30,
             "fund_pro_only": False,
             "deposit_pro_only": True,
+            "autopay_pro_only": False,
         }
 
         cfg = _full_config(
