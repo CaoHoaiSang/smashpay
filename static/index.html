@@ -691,6 +691,9 @@
             <button type="button" class="btn btn-secondary btn-xs btn-open-tournament" id="btn-open-tournament" title="Tổ chức giải đấu mini vòng tròn trong nhóm">
               <img class="ico" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" /> Giải mini
             </button>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-open-manual-match" title="Nhập kết quả trận đã đánh mà không dùng Bảng điểm">
+              <img class="ico" src="/static/img/icons/scorecard.svg" alt="" aria-hidden="true" /> Nhập trận
+            </button>
             <button type="button" class="btn btn-secondary btn-xs" id="btn-ranking-refresh" title="Tải lại xếp hạng">↻ Tải lại</button>
           </div>
         </div>
@@ -1570,7 +1573,7 @@
   <div id="modal-save-match" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Lưu kết quả trận cho nhóm">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>💾 Lưu kết quả cho nhóm</h3>
+        <h3 id="save-match-title">💾 Lưu kết quả cho nhóm</h3>
         <button class="icon-close" data-close-modal="modal-save-match" aria-label="Đóng">&times;</button>
       </div>
       <form id="form-save-match" class="modal-body" novalidate>

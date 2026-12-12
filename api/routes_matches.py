@@ -24,6 +24,8 @@ FREE_HISTORY_DAYS = 30
 # Saving the same result twice this soon (double tap, flaky network retry) returns the first one.
 DUPLICATE_WINDOW_SECONDS = 120
 _TIME_FMT = "%Y-%m-%d %H:%M:%S"
+MAX_BACKDATE_DAYS = 30
+BACKDATE_TIME = "21:00:00"
 
 
 def full_history_allowed(access: Dict[str, Any]) -> bool:
@@ -124,15 +126,21 @@ def list_matches(
     }
 
 
-def _find_recent_duplicate(cur, group_id: int, side_a: List[int], side_b: List[int], set_scores_json: str) -> Optional[int]:
-    since = (_now_vn() - timedelta(seconds=DUPLICATE_WINDOW_SECONDS)).strftime(_TIME_FMT)
+def _find_recent_duplicate(
+    cur, group_id: int, side_a: List[int], side_b: List[int], set_scores_json: str, played_at: str = ""
+) -> Optional[int]:
+    """Same people and same scores: within 2 minutes, or on the same back-dated time."""
+    if played_at:
+        where, value = "played_at = ?", played_at
+    else:
+        where, value = "played_at >= ?", (_now_vn() - timedelta(seconds=DUPLICATE_WINDOW_SECONDS)).strftime(_TIME_FMT)
     cur.execute(
-        """
+        f"""
         SELECT id, a1_id, a2_id, b1_id, b2_id FROM matches
-        WHERE group_id = ? AND played_at >= ? AND set_scores = ?
+        WHERE group_id = ? AND {where} AND set_scores = ?
         ORDER BY id DESC
         """,
-        (group_id, since, set_scores_json),
+        (group_id, value, set_scores_json),
     )
     for row in cur.fetchall():
         if sorted(_side(row, "a1_id", "a2_id")) == sorted(side_a) and sorted(_side(row, "b1_id", "b2_id")) == sorted(side_b):
@@ -174,10 +182,23 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     set_scores_json = json.dumps(summary["set_scores"], separators=(",", ":"))
+    now = _now_vn()
+    played_at, backdated = now.strftime(_TIME_FMT), ""
+    if payload.played_on and payload.played_on != now.date().isoformat():
+        try:
+            day = datetime.strptime(payload.played_on, "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Ngày đánh không hợp lệ.") from exc
+        if day > now.date():
+            raise HTTPException(status_code=400, detail="Ngày đánh không thể ở tương lai.")
+        if (now.date() - day).days > MAX_BACKDATE_DAYS:
+            raise HTTPException(status_code=400, detail=f"Chỉ nhập được trận trong {MAX_BACKDATE_DAYS} ngày gần đây.")
+        # Evening of that day; the Elo replays matches in played_at order.
+        played_at = backdated = f"{day.isoformat()} {BACKDATE_TIME}"
 
     with db_cursor() as cur:
         _assert_members_in_group(cur, side_a + side_b, group_id)
-        duplicate = _find_recent_duplicate(cur, group_id, side_a, side_b, set_scores_json)
+        duplicate = _find_recent_duplicate(cur, group_id, side_a, side_b, set_scores_json, backdated)
         if duplicate is not None:
             return JSONResponse({**_match_response(cur, group_id, duplicate), "duplicate": True}, status_code=200)
         cur.execute(
@@ -187,7 +208,7 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
             """,
             (
                 group_id,
-                _now_vn().strftime(_TIME_FMT),
+                played_at,
                 side_a[0],
                 side_a[1] if len(side_a) > 1 else None,
                 side_b[0],

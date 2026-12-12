@@ -267,3 +267,35 @@ def test_pairing_uses_group_ratings_and_stays_inside_the_group():
         assert client.post("/api/matches/pairing", headers=_auth(token), json={"player_ids": everyone, "mode": "triples"}).status_code == 422
         assert client.post("/api/matches/pairing", json={"player_ids": everyone}).status_code == 401
         assert other_token
+
+
+def test_back_dated_match_typed_by_hand():
+    with TestClient(app) as client:
+        token, _, ids = _new_group(client, "CLB Nhập Tay", ["An", "Bình"])
+        today = today_vn()
+
+        def post(day, scores=([21, 15],)):
+            return client.post(
+                "/api/matches",
+                headers=_auth(token),
+                json={"side_a": [ids["An"]], "side_b": [ids["Bình"]], "set_scores": list(scores), "played_on": day},
+            )
+
+        assert post((today + timedelta(days=1)).isoformat()).status_code == 400
+        assert post((today - timedelta(days=31)).isoformat()).status_code == 400
+        assert post("2026-02-30").status_code in (400, 422)
+
+        yesterday = (today - timedelta(days=1)).isoformat()
+        first = post(yesterday)
+        assert first.status_code == 201 and first.json()["duplicate"] is False
+        # Typing the same match for the same day again is caught, not counted twice.
+        again = post(yesterday)
+        assert again.status_code == 200 and again.json()["duplicate"] is True
+        # A match today (no day given) lands after yesterday's in the history.
+        assert _save(client, token, [ids["Bình"]], [ids["An"]], [[21, 19]]).status_code == 201
+        data = client.get("/api/matches", headers=_auth(token)).json()
+        assert data["total_matches"] == 2
+        days = sorted(m["played_at"][:10] for m in data["matches"])
+        assert days == [yesterday, today.isoformat()]
+        # Today's date given explicitly behaves like "now".
+        assert post(today.isoformat(), ([21, 10],)).status_code == 201

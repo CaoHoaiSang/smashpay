@@ -103,6 +103,7 @@
    - Bảng điểm giờ nhớ tỷ số từng ván (`scoreState.setScores`, hoàn tác vẫn đúng). Kết thúc trận → overlay chiến thắng có nút **"💾 Lưu kết quả cho nhóm"**; sau mỗi ván có thêm **"💾 Dừng trận & lưu kết quả"** (nhóm chỉ đánh 1 ván; lưu xong bảng điểm về 0-0). Chỉ hiện khi máy đã vào nhóm.
    - Popup `#modal-save-match`: chọn Đánh đơn/Đánh đôi rồi chọn thành viên cho từng đội (nhớ đội hình lần trước theo nhóm trong `localStorage` `smashpay.matchLineup`) → `POST /api/matches`. Toast hiện điểm cộng/trừ của từng người.
    - Thẻ **"🏆 Xếp hạng nhóm"** (`#ranking-card`) nằm dưới bảng điểm ở tab **Bảng điểm**: huy chương top 3, điểm Elo, số trận, % thắng, chấm phong độ 5 trận gần nhất, nhãn "Mới" (< 5 trận); mục "📜 Lịch sử trận" có điểm ± từng trận và nút **Xóa** (chỉ chủ nhóm). Thành viên đã ẩn vẫn tính vào điểm người khác nhưng không hiện trong bảng. Chưa vào nhóm thì thẻ mời vào/tạo nhóm.
+   - **Nhập trận bằng tay** (2026-12-12): nút "Nhập trận" ở thẻ Xếp hạng mở cùng popup `#modal-save-match` ở chế độ `saveContext = "manual"` — ngày đánh (tối đa 30 ngày trước, không ở tương lai), điểm tối đa 3 ván (ván trống bỏ qua), báo ngay ván hòa / thắng số ván bằng nhau, chọn người như thường. Gửi `played_on` → trận ngày cũ lưu lúc `21:00:00` hôm đó (`BACKDATE_TIME`), Elo tự phát lại theo thứ tự `played_at`; trùng người + tỷ số + cùng ngày → `duplicate: true`. Không đụng tới Bảng điểm.
    - Sự kiện `match_save` (server ghi, `target_id` = `singles`/`doubles`) để đo mức dùng ở `/#admin-stats`.
    - Để biến thành quyền lợi PRO sau này: đặt `FULL_MATCH_HISTORY_FREE = False` trong `api/routes_matches.py` → nhóm miễn phí chỉ thấy lịch sử 30 ngày (giao diện tự hiện dòng "🔒 … trận cũ hơn 30 ngày chỉ hiện với nhóm PRO" + nút xem gói PRO cho chủ nhóm); nhóm PRO còn hạn thấy đủ. Nhớ cập nhật quyền lợi PRO trong `monetization.json`/popup PRO nếu bật.
 
@@ -162,7 +163,7 @@
 
 22. **Trang tìm kiếm Google (2026-12-12)** — `/vot-cau-long` ("Chọn vợt cầu lông theo trình độ và ngân sách": cách đọc thông số, 4 bảng vợt theo trình độ có giá tham khảo, cước, quả cầu, nút sang Tư vấn tương tác `/#tu-van-vot`) và `/luat-cau-long-3x15` (bảng so sánh 3×21 / 3×15, luật giữ nguyên, câu hỏi thường gặp, nguồn BWF). Có `robots.txt` + `sitemap.xml`, `<meta name="description">` cho trang chủ, link 2 trang ở chân trang app. Sau khi deploy: chủ web nên khai báo sitemap trong Google Search Console.
 
-23. **Icon mới cùng phong cách** `static/img/icons/`: `racket`, `rulebook`, `shoe`, `ticket`, `pairs`, `calendar`, `piggy`, `cup`.
+23. **Icon mới cùng phong cách** `static/img/icons/`: `racket`, `rulebook`, `shoe`, `ticket`, `pairs`, `calendar`, `piggy`, `cup`, `scorecard`.
 
 ---
 
@@ -214,7 +215,7 @@ Xếp theo thứ tự ưu tiên từ cao xuống thấp:
 - **Tính năng Gói PRO thu phí từ các Trưởng nhóm / CLB khác** (nếu chủ web muốn thương mại hóa app như một SaaS):
   - **Quỹ CLB theo tháng:** Thành viên nộp quỹ đầu tháng, app tự trừ tiền mỗi buổi đi đánh thay vì chuyển khoản từng buổi.
   - **Xuất báo cáo tổng kết tháng (CSV / Excel / Ảnh thẻ chia tiền đẹp gửi Zalo).**
-  - ✅ **Chia cặp / Xoay tua sân đánh công bằng** theo Elo — đã xong (mục 2.15). ✅ Lưu lịch sử Bảng điểm + Elo nhóm đã xong (mục 2.8). Còn có thể thêm: nhập kết quả tay không cần Bảng điểm, biểu đồ điểm theo thời gian (ứng viên quyền lợi PRO), hoàn tác cho máy vừa lưu nhầm.
+  - ✅ **Chia cặp / Xoay tua sân đánh công bằng** theo Elo — đã xong (mục 2.15). ✅ Lưu lịch sử Bảng điểm + Elo nhóm đã xong (mục 2.8). ✅ Nhập kết quả tay đã xong. Còn có thể thêm: biểu đồ điểm theo thời gian (ứng viên quyền lợi PRO), hoàn tác cho máy vừa lưu nhầm.
   - **Đa môn thể thao:** Thêm lựa chọn môn khi tạo nhóm (**Pickleball**, **Tennis**, **Bóng đá phủi**) để nhân rộng tệp người dùng.
   - ✅ ĐÃ XONG (2026-12-12, đã deploy): **Cổng mở khóa PRO theo nhóm** (`plan` / `pro_until`, VietQR + duyệt kích hoạt từ `/#admin-stats`) với 2 quyền lợi đầu: ẩn khu vực quảng cáo + báo cáo tháng CSV — xem mục 2.7. Các ý tưởng ở trên (quỹ CLB, Elo, đa môn) có thể gắn sau `require_pro_owner` / `groupIsPro()`.
   - ✅ ĐÃ XONG (2026-12-12, chủ web chọn): nhãn "PRO" cạnh logo đầu trang (`#brand-pro-badge`) **chỉ hiện khi nhóm đang có PRO** (`body:not(.is-pro-group) .brand-badge-pro { display: none }`); màn hình vào nhóm không còn nhãn PRO.

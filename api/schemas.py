@@ -257,6 +257,8 @@ class MatchIn(BaseModel):
     side_a: List[int] = Field(..., min_length=1, max_length=2)
     side_b: List[int] = Field(..., min_length=1, max_length=2)
     set_scores: List[List[int]] = Field(..., min_length=1, max_length=5)
+    # Typed in by hand after the evening: the day it was played (empty = now).
+    played_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
 
 
 class PairingIn(BaseModel):

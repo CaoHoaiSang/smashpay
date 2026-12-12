@@ -5947,7 +5947,10 @@ function renderSaveMatchSides(picks) {
   if (!box) return;
   const mode = rankingState.mode;
   const members = state.members || [];
-  const summary = currentMatchSummary();
+  const manual = rankingState.saveContext === "manual";
+  const summary = manual ? manualMatchSummary() : currentMatchSummary();
+  const teamA = manual ? { name: "Đội A" } : scoreState.teamA;
+  const teamB = manual ? { name: "Đội B" } : scoreState.teamB;
   const options = (selectedId) =>
     `<option value="">— Chọn người —</option>` +
     members
@@ -5968,11 +5971,79 @@ function renderSaveMatchSides(picks) {
         ${selects}
       </fieldset>`;
   };
-  box.innerHTML = side("a", scoreState.teamA, picks.a) + side("b", scoreState.teamB, picks.b);
+  box.innerHTML = side("a", teamA, picks.a) + side("b", teamB, picks.b);
   document.getElementById("label-match-mode-1")?.classList.toggle("active", mode === 1);
   document.getElementById("label-match-mode-2")?.classList.toggle("active", mode === 2);
   const radio = document.querySelector(`input[name="match_mode"][value="${mode}"]`);
   if (radio) radio.checked = true;
+}
+
+function manualMatchSummary() {
+  const pairs = [];
+  let invalid = "";
+  document.querySelectorAll("#save-match-summary [data-manual-game]").forEach((row) => {
+    const [a, b] = [...row.querySelectorAll("input")].map((input) => input.value.trim());
+    if (a === "" && b === "") return;
+    if (a === "" || b === "") invalid = "Mỗi ván cần điểm của cả hai đội.";
+    else if (Number(a) === Number(b)) invalid = "Một ván không thể hòa.";
+    else pairs.push([Number(a), Number(b)]);
+  });
+  const setsA = pairs.filter(([a, b]) => a > b).length;
+  const setsB = pairs.length - setsA;
+  if (!invalid && pairs.length && setsA === setsB) invalid = "Hai đội đang thắng số ván bằng nhau — thêm ván quyết định.";
+  return { pairs, setsA, setsB, winner: invalid || !pairs.length ? "" : setsA > setsB ? "A" : "B", invalid };
+}
+
+function renderManualMatchForm() {
+  const today = new Date();
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const min = new Date(today);
+  min.setDate(min.getDate() - 30);
+  const game = (i) => `
+    <div class="manual-game" data-manual-game="${i}">
+      <span>Ván ${i}</span>
+      <input type="number" min="0" max="60" inputmode="numeric" placeholder="A" aria-label="Ván ${i} – điểm đội A" />
+      <span>–</span>
+      <input type="number" min="0" max="60" inputmode="numeric" placeholder="B" aria-label="Ván ${i} – điểm đội B" />
+    </div>`;
+  return `
+    <div class="manual-match">
+      <div class="form-group manual-date">
+        <label for="input-manual-date">Ngày đánh</label>
+        <input type="date" id="input-manual-date" value="${iso(today)}" min="${iso(min)}" max="${iso(today)}" />
+      </div>
+      <div class="manual-games">${[1, 2, 3].map(game).join("")}</div>
+      <p class="muted small manual-hint" id="manual-match-hint">Nhập điểm từng ván. Đánh 1 ván thì chỉ cần điền Ván 1.</p>
+    </div>`;
+}
+
+function refreshManualMatchState() {
+  const summary = manualMatchSummary();
+  const hint = document.getElementById("manual-match-hint");
+  if (hint) {
+    hint.textContent = summary.invalid
+      ? summary.invalid
+      : summary.winner
+      ? `Đội ${summary.winner} thắng ${Math.max(summary.setsA, summary.setsB)}–${Math.min(summary.setsA, summary.setsB)} ván.`
+      : "Nhập điểm từng ván. Đánh 1 ván thì chỉ cần điền Ván 1.";
+    hint.classList.toggle("is-warn", Boolean(summary.invalid));
+  }
+  document.querySelectorAll("#save-match-sides .save-match-side").forEach((box) => {
+    const key = box.classList.contains("save-match-side-a") ? "A" : "B";
+    const won = summary.winner === key;
+    box.classList.toggle("is-winner", won);
+    const legend = box.querySelector("legend");
+    if (legend) legend.textContent = `${won ? "🏆 " : ""}Đội ${key}${won ? " (thắng)" : ""}`;
+  });
+}
+
+function openManualMatchModal() {
+  if (!state.group) return openGroupGate(true);
+  if ((state.members || []).length < 2) {
+    showToast("Nhóm cần ít nhất 2 thành viên. Thêm người ở tab Thành viên trước.");
+    return;
+  }
+  openSaveMatchModal("manual");
 }
 
 function openSaveMatchModal(context = "match") {
@@ -5980,6 +6051,25 @@ function openSaveMatchModal(context = "match") {
     openGroupGate(true);
     return;
   }
+  if (context === "manual") {
+    rankingState.saveContext = "manual";
+    const members = state.members || [];
+    const lineup = readMatchLineup();
+    const known = new Set(members.map((m) => Number(m.id)));
+    const keep = (ids) => (Array.isArray(ids) ? ids : []).map((id) => (known.has(Number(id)) ? Number(id) : 0));
+    rankingState.mode = members.length >= 4 && (!lineup || Number(lineup.mode) !== 1) ? 2 : 1;
+    document.getElementById("save-match-title").textContent = "✍️ Nhập kết quả trận";
+    const box = document.getElementById("save-match-summary");
+    box.innerHTML = renderManualMatchForm();
+    box.classList.add("is-manual");
+    showSaveMatchError("");
+    renderSaveMatchSides({ a: keep(lineup?.a), b: keep(lineup?.b) });
+    openModal("modal-save-match");
+    document.querySelector("#save-match-summary [data-manual-game] input")?.focus();
+    return;
+  }
+  document.getElementById("save-match-title").textContent = "💾 Lưu kết quả cho nhóm";
+  document.getElementById("save-match-summary")?.classList.remove("is-manual");
   const summary = currentMatchSummary();
   if (!summary.winner) {
     showToast("Trận chưa có đội thắng để lưu.");
@@ -6020,18 +6110,29 @@ async function submitSaveMatch(e) {
   const everyone = [...sideA, ...sideB];
   if (everyone.some((id) => !id)) return showSaveMatchError("Hãy chọn đủ người cho cả hai đội.");
   if (new Set(everyone).size !== everyone.length) return showSaveMatchError("Mỗi người chỉ được chọn một lần.");
-  const setScores = scoreState.setScores.map((pair) => pair.slice());
+  const manual = rankingState.saveContext === "manual";
+  let setScores = scoreState.setScores.map((pair) => pair.slice());
+  let playedOn = "";
+  if (manual) {
+    const summary = manualMatchSummary();
+    if (summary.invalid) return showSaveMatchError(summary.invalid);
+    if (!summary.pairs.length) return showSaveMatchError("Nhập điểm ít nhất 1 ván.");
+    setScores = summary.pairs;
+    playedOn = document.getElementById("input-manual-date")?.value || "";
+  }
   const btn = document.getElementById("btn-save-match-submit");
   if (btn) btn.disabled = true;
   showSaveMatchError("");
   try {
     const data = await api("/api/matches", {
       method: "POST",
-      body: JSON.stringify({ side_a: sideA, side_b: sideB, set_scores: setScores }),
+      body: JSON.stringify({ side_a: sideA, side_b: sideB, set_scores: setScores, played_on: playedOn }),
     });
     writeMatchLineup({ mode, a: sideA, b: sideB });
     closeModal("modal-save-match");
-    if (rankingState.saveContext === "set") {
+    if (manual) {
+      // The scoreboard is untouched by a match typed in by hand.
+    } else if (rankingState.saveContext === "set") {
       // Stopped after a game: clear the board for the next match.
       document.getElementById("sb-set-win-overlay")?.classList.add("hidden");
       resetMatch();
@@ -6230,6 +6331,10 @@ function bindRankingEvents() {
       rankingState.mode = Number(e.target.value) === 1 ? 1 : 2;
       renderSaveMatchSides(picks);
     });
+  });
+  document.getElementById("btn-open-manual-match")?.addEventListener("click", openManualMatchModal);
+  document.getElementById("save-match-summary")?.addEventListener("input", () => {
+    if (rankingState.saveContext === "manual") refreshManualMatchState();
   });
   renderMatchSaveButtons();
   renderRanking();
