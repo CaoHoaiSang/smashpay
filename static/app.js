@@ -3826,6 +3826,7 @@ function openSignupCreate() {
   document.getElementById("input-signup-slots").value = last?.slots || 12;
   document.getElementById("input-signup-fee").value = last?.guest_fee || "";
   document.getElementById("input-signup-note").value = "";
+  document.getElementById("signup-vibe-new").innerHTML = signupVibeInputsHtml(last?.level || "", last?.tags || [], "select-signup");
   document.getElementById("input-signup-repeat").checked = Boolean(last?.repeat_weekly);
   const locked = signupDepositLocked();
   document.getElementById("signup-deposit-field").classList.toggle("hidden", locked);
@@ -3873,6 +3874,7 @@ async function submitSignupCreate(e) {
         guest_fee: readMoneyInput("input-signup-fee", 0),
         note: document.getElementById("input-signup-note").value.trim(),
         repeat_weekly: document.getElementById("input-signup-repeat").checked,
+        ...readSignupVibe(document.getElementById("signup-vibe-new")),
         ...signupDepositPayload(),
       }),
     });
@@ -3885,6 +3887,82 @@ async function submitSignupCreate(e) {
   } finally {
     btn.disabled = false;
   }
+}
+
+// ----- Không khí nhóm (helps newcomers dare to come) -----
+// Fear of being judged keeps beginners and guests away. The organiser can say what
+// the evening is like; the public page shows it and welcomes first-timers.
+
+const SIGNUP_LEVELS = [
+  ["", "— Không ghi —"],
+  ["any", "Mọi trình độ"],
+  ["new", "Mới chơi · vui là chính"],
+  ["mid", "Trung bình"],
+  ["good", "Khá · đánh có kỹ thuật"],
+];
+const SIGNUP_TAGS = [
+  ["welcome", "Đón người mới"],
+  ["balanced", "Chia cặp cân sức"],
+  ["shuttles", "Có cầu sẵn"],
+  ["rackets", "Có vợt cho mượn"],
+];
+
+function signupLevelText(level) {
+  return level ? (SIGNUP_LEVELS.find(([id]) => id === level) || [])[1] || "" : "";
+}
+
+function signupVibeParts(s) {
+  const parts = [];
+  if (s?.level) parts.push(signupLevelText(s.level));
+  for (const [id, label] of SIGNUP_TAGS) if ((s?.tags || []).includes(id)) parts.push(label);
+  return parts.filter(Boolean);
+}
+
+function signupVibeInputsHtml(level, tags, prefix) {
+  const set = new Set(tags || []);
+  return `<select id="${prefix}-level" class="form-select" data-signup-vibe="level" aria-label="Trình độ của nhóm">
+      ${SIGNUP_LEVELS.map(([id, label]) => `<option value="${id}" ${id === (level || "") ? "selected" : ""}>${id ? `Trình độ: ${label}` : label}</option>`).join("")}
+    </select>
+    <div class="signup-vibe-tags">
+      ${SIGNUP_TAGS.map(
+        ([id, label]) =>
+          `<label class="signup-vibe-chip"><input type="checkbox" value="${id}" data-signup-vibe="tag" ${set.has(id) ? "checked" : ""} /><span>${label}</span></label>`
+      ).join("")}
+    </div>`;
+}
+
+function readSignupVibe(root) {
+  return {
+    level: root.querySelector("[data-signup-vibe='level']")?.value || "",
+    tags: [...root.querySelectorAll("[data-signup-vibe='tag']:checked")].map((i) => i.value),
+  };
+}
+
+function signupWelcomeHtml(s, mine) {
+  if (s.status !== "open" || [...s.going, ...s.waitlist].some((e) => mine.has(e.id))) return "";
+  const tags = new Set(s.tags || []);
+  if (!tags.has("welcome") && s.level !== "any" && s.level !== "new") return "";
+  const extras = [];
+  if (tags.has("balanced")) extras.push("có chia cặp cân sức nên không lo lệch trình");
+  if (tags.has("rackets")) extras.push("có vợt cho mượn");
+  if (tags.has("shuttles")) extras.push("cầu nhóm lo");
+  return `<div class="signup-welcome">
+      ${iconImg("pairs", "signup-welcome-ico")}
+      <span><strong>Lần đầu tới?</strong> Cứ ghi tên nhé — nhóm đón người mới${extras.length ? `, ${extras.join(", ")}` : ""}. Tới sân hỏi tên trưởng nhóm là được!</span>
+    </div>`;
+}
+
+// "Đã có 9/12 người" only once enough people signed up for it to help, not "1/12".
+function signupSocialProof(s) {
+  const going = (s.going || []).length;
+  if (s.slots) {
+    if (going < Math.max(3, Math.ceil(s.slots / 3))) return "";
+    const left = Math.max(0, s.slots - going);
+    return left
+      ? `👥 Đã có ${going}/${s.slots} người — còn ${left} chỗ, ai đánh ghi tên nhanh nhé`
+      : `👥 Đã đủ ${s.slots} người — ai muốn đi vẫn ghi tên vào danh sách chờ nhé`;
+  }
+  return going >= 3 ? `👥 Đã có ${going} người ghi tên — ai đánh ghi tên nhé` : "";
 }
 
 // ----- Ghi tên là lời hứa · Nhường chỗ -----
@@ -3982,10 +4060,13 @@ function shareSignupGaveUp() {
 }
 
 function signupShareText(s) {
+  const vibe = signupVibeParts(s);
   const lines = [
     `🏸 ${s.title}`,
     `🕖 ${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}`,
-    s.slots ? `👥 ${s.slots} chỗ — ai đánh ghi tên giữ chỗ nhé, hết chỗ vào danh sách chờ` : "👥 Ai đánh ghi tên nhé",
+    signupSocialProof(s) ||
+      (s.slots ? `👥 ${s.slots} chỗ — ai đánh ghi tên giữ chỗ nhé, hết chỗ vào danh sách chờ` : "👥 Ai đánh ghi tên nhé"),
+    ...(vibe.length ? [`🌱 ${vibe.join(" · ")}`] : []),
     s.slots
       ? `🤝 Ghi tên là đi nhé — bận thì vào link bấm "Nhường chỗ" trước ${signupNoticeHours(s)} tiếng để bạn đang chờ vào thay`
       : `🤝 Ghi tên là đi nhé — bận thì vào link bấm "Nhường chỗ" sớm để nhóm biết số người`,
@@ -4020,6 +4101,7 @@ function currentSignup() {
 function openSignupManage(id) {
   signupState.manageId = id;
   signupState.depositEdit = false;
+  signupState.vibeOpen = false;
   renderSignupManage();
   openModal("modal-signup-manage");
 }
@@ -4120,6 +4202,16 @@ function renderSignupManage() {
           : `<button type="button" class="btn btn-ghost btn-xs" data-signup-next>+ Tạo lịch tuần sau</button>`
       }
     </div>
+    ${
+      s.session_id
+        ? ""
+        : `<details class="signup-vibe" ${signupState.vibeOpen || !signupVibeParts(s).length ? "open" : ""}>
+            <summary><strong>Không khí nhóm</strong> <span>${
+              signupVibeParts(s).length ? escapeHtml(signupVibeParts(s).join(" · ")) : "chưa ghi — giúp người mới dám đến"
+            }</span></summary>
+            <div class="signup-vibe-inputs" data-signup-vibe-box>${signupVibeInputsHtml(s.level, s.tags, "signup-manage")}</div>
+          </details>`
+    }
     ${depositBox ? `<div class="signup-deposit">${depositBox}</div>` : ""}
     ${promoBox}
     <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
@@ -4256,6 +4348,15 @@ function bindSignupEvents() {
     }
   });
   manage?.addEventListener("change", (e) => {
+    const vibeBox = e.target.closest("[data-signup-vibe-box]");
+    if (vibeBox && currentSignup()) {
+      const s = currentSignup();
+      signupState.vibeOpen = true; // keep it open while the organiser ticks more tags
+      return signupAction(
+        () => api(`/api/signups/${s.id}`, { method: "PATCH", body: JSON.stringify(readSignupVibe(vibeBox)) }),
+        "Đã lưu không khí nhóm — trang đăng ký hiện ngay."
+      );
+    }
     const box = e.target.closest("[data-signup-repeat]");
     const s = currentSignup();
     if (!box || !s) return;
@@ -4408,8 +4509,10 @@ function renderPublicSignup(highlightId = 0) {
       <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
       ${s.guest_fee ? `<span class="signup-fee-pill">Khách vãng lai: ${vnd(s.guest_fee)}/người</span>` : ""}
       ${s.deposit ? `<span class="signup-fee-pill">Cọc giữ chỗ: ${vnd(s.deposit)}</span>` : ""}
+      ${signupVibeParts(s).map((p) => `<span class="signup-vibe-pill">${escapeHtml(p)}</span>`).join("")}
     </div>
     ${signupGaveUpHtml(s)}
+    ${signupWelcomeHtml(s, mine)}
     ${promoted}
     ${deposit}
     ${s.note ? `<p class="signup-note">${escapeHtml(s.note)}</p>` : ""}

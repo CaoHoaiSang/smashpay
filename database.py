@@ -481,6 +481,11 @@ def _ensure_signup_tables(cur) -> None:
         cur.execute("ALTER TABLE signups ADD COLUMN deposit INTEGER NOT NULL DEFAULT 0")
     if "deposit_member_id" not in columns:
         cur.execute("ALTER TABLE signups ADD COLUMN deposit_member_id INTEGER DEFAULT NULL")
+    # Không khí nhóm: level ('' / any / new / mid / good) and comma-separated tags.
+    if "level" not in columns:
+        cur.execute("ALTER TABLE signups ADD COLUMN level TEXT NOT NULL DEFAULT ''")
+    if "tags" not in columns:
+        cur.execute("ALTER TABLE signups ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
     cur.executescript(
         """
         CREATE TABLE IF NOT EXISTS session_prepayments (

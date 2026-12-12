@@ -462,3 +462,31 @@ def test_giving_a_place_up_hands_it_on_and_says_if_it_was_late():
         no_time = _sheet(client, token, slots=1, date=later.strftime("%Y-%m-%d"), time="")["token"]
         em = join(no_time, "Em")
         assert give_up(no_time, em, "Em")["gave_up"]["late"] is False
+
+
+def test_group_vibe_is_shown_on_the_link_and_copied_to_next_week():
+    with TestClient(app) as client:
+        token, _ids = _group(client, name="CLB Không Khí")
+        sheet = _sheet(client, token, level="mid", tags=["rackets", "welcome", "bogus", "welcome"], repeat_weekly=True)
+        assert sheet["level"] == "mid" and sheet["tags"] == ["welcome", "rackets"]
+        public = client.get(f"/api/public/signups/{sheet['token']}").json()
+        assert public["level"] == "mid" and public["tags"] == ["welcome", "rackets"]
+
+        # Unknown levels are refused; tags are cleaned, not refused.
+        bad = client.post("/api/signups", headers=_auth(token), json={"title": "X", "date": "2026-12-19", "level": "pro"})
+        assert bad.status_code == 422
+
+        # The organiser changes the vibe later; leaving a field out keeps it.
+        changed = client.patch(f"/api/signups/{sheet['id']}", headers=_auth(token), json={"tags": ["balanced"]}).json()
+        assert changed["level"] == "mid" and changed["tags"] == ["balanced"]
+        cleared = client.patch(f"/api/signups/{sheet['id']}", headers=_auth(token), json={"level": "", "tags": []}).json()
+        assert cleared["level"] == "" and cleared["tags"] == []
+        client.patch(f"/api/signups/{sheet['id']}", headers=_auth(token), json={"level": "new", "tags": ["welcome"]})
+
+        # Next week's copy keeps it.
+        nxt = client.post(f"/api/signups/{sheet['id']}/next", headers=_auth(token)).json()
+        assert nxt["level"] == "new" and nxt["tags"] == ["welcome"]
+
+        # A sheet made without a vibe says nothing.
+        plain = _sheet(client, token)
+        assert plain["level"] == "" and plain["tags"] == []

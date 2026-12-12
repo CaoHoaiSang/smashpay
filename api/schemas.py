@@ -288,6 +288,9 @@ class SignupIn(BaseModel):
     # Cọc giữ chỗ (PRO): amount per place, paid by VietQR to deposit_member_id.
     deposit: int = Field(default=0, ge=0, le=5_000_000)
     deposit_member_id: Optional[int] = None
+    # Không khí nhóm: helps newcomers dare to come (level + a few known tags).
+    level: Literal["", "any", "new", "mid", "good"] = ""
+    tags: List[str] = Field(default_factory=list, max_length=8)
 
 
 class SignupUpdate(BaseModel):
@@ -296,6 +299,8 @@ class SignupUpdate(BaseModel):
     repeat_weekly: Optional[bool] = None
     deposit: Optional[int] = Field(default=None, ge=0, le=5_000_000)
     deposit_member_id: Optional[int] = None
+    level: Optional[Literal["", "any", "new", "mid", "good"]] = None
+    tags: Optional[List[str]] = Field(default=None, max_length=8)
 
 
 class SignupPaidIn(BaseModel):

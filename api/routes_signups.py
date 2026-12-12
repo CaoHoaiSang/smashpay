@@ -133,6 +133,19 @@ def hours_before_start(starts_at: str, now: Optional[datetime] = None) -> Option
     return (start - now).total_seconds() / 3600
 
 
+# Không khí nhóm: tags the organiser can show, in display order.
+SIGNUP_TAGS = ("welcome", "balanced", "shuttles", "rackets")
+
+
+def clean_tags(tags) -> str:
+    wanted = {str(t).strip() for t in (tags or [])}
+    return ",".join(t for t in SIGNUP_TAGS if t in wanted)
+
+
+def _tag_list(value) -> List[str]:
+    return [t for t in str(value or "").split(",") if t in SIGNUP_TAGS]
+
+
 def _public_view(cur, signup) -> Dict[str, Any]:
     signup = dict(signup)
     lists = _entries(cur, signup)
@@ -159,6 +172,8 @@ def _public_view(cur, signup) -> Dict[str, Any]:
         "deposit": deposit,
         "deposit_to": receiver,
         "notice_hours": GIVE_UP_NOTICE_HOURS,
+        "level": signup.get("level") or "",
+        "tags": _tag_list(signup.get("tags")),
     }
 
 
@@ -224,8 +239,8 @@ def _create_next(cur, signup):
     cur.execute(
         """
         INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
-                             deposit, deposit_member_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             deposit, deposit_member_id, level, tags)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             signup["group_id"],
@@ -239,6 +254,8 @@ def _create_next(cur, signup):
             int(bool(signup["repeat_weekly"])),
             int(signup["deposit"] or 0),
             signup["deposit_member_id"],
+            signup["level"] or "",
+            signup["tags"] or "",
         ),
     )
     next_id = int(cur.lastrowid)
@@ -365,8 +382,8 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
         cur.execute(
             """
             INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
-                                 deposit, deposit_member_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 deposit, deposit_member_id, level, tags)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 access["group_id"],
@@ -380,6 +397,8 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
                 int(payload.repeat_weekly),
                 deposit,
                 receiver,
+                payload.level,
+                clean_tags(payload.tags),
             ),
         )
         signup_id = int(cur.lastrowid)
@@ -403,9 +422,15 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
                 payload.deposit if payload.deposit is not None else deposit,
                 payload.deposit_member_id if payload.deposit_member_id is not None else receiver,
             )
+        level = payload.level if payload.level is not None else (row["level"] or "")
+        tags = clean_tags(payload.tags) if payload.tags is not None else (row["tags"] or "")
         cur.execute(
-            "UPDATE signups SET status = ?, slots = ?, repeat_weekly = ?, deposit = ?, deposit_member_id = ? WHERE id = ?",
-            (status, slots, repeat, deposit, receiver, signup_id),
+            """
+            UPDATE signups SET status = ?, slots = ?, repeat_weekly = ?, deposit = ?, deposit_member_id = ?,
+                               level = ?, tags = ?
+            WHERE id = ?
+            """,
+            (status, slots, repeat, deposit, receiver, level, tags, signup_id),
         )
         _promote(cur, row, waiting)
         return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
