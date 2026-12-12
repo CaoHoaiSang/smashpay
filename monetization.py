@@ -52,6 +52,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "signup_notify",
         "signup_calendar",
         "signup_cancel",
+        "fund_link_view",
+        "fund_link_copy",
         "signup_deposit",
     }
 )

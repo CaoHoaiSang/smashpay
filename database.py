@@ -379,6 +379,41 @@ def _ensure_fund_tables(cur) -> None:
         cur.execute("PRAGMA table_info(sessions)")
         if column not in {row[1] for row in cur.fetchall()}:
             cur.execute(ddl)
+    # Sổ quỹ link (/?quy=<token>): one link for the whole group, each phone picks one
+    # name and then sees only that member's fund (fund_viewers: one name per phone,
+    # one phone per name). fund_claims: "Mình đã chuyển" reports the holder confirms.
+    cur.execute("PRAGMA table_info(fund_settings)")
+    if "share_token" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE fund_settings ADD COLUMN share_token TEXT DEFAULT NULL")
+    cur.executescript(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_fund_share_token ON fund_settings(share_token);
+        CREATE TABLE IF NOT EXISTS fund_viewers (
+            group_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            device_key TEXT NOT NULL,
+            claimed_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            last_seen_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            PRIMARY KEY (group_id, member_id),
+            UNIQUE (group_id, device_key),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS fund_claims (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            entry_id INTEGER DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (entry_id) REFERENCES fund_entries(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_fund_claims_group ON fund_claims(group_id, status);
+        """
+    )
 
 
 def _ensure_shuttle_tables(cur) -> None:

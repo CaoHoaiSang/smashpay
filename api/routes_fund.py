@@ -65,6 +65,25 @@ def _settings(cur, group_id: int) -> Dict[str, Any]:
     return {"holder_member_id": row["holder_member_id"], "monthly_amount": int(row["monthly_amount"] or 0)}
 
 
+def _link_info(cur, group_id: int) -> Dict[str, Any]:
+    """Sổ quỹ link (routes_fund_link): the link, who opened their own fund, and the
+    "Mình đã chuyển" reports waiting for the holder."""
+    cur.execute("SELECT share_token FROM fund_settings WHERE group_id = ?", (group_id,))
+    row = cur.fetchone()
+    cur.execute("SELECT member_id, claimed_at FROM fund_viewers WHERE group_id = ?", (group_id,))
+    viewers = {int(r["member_id"]): r["claimed_at"] for r in cur.fetchall()}
+    cur.execute(
+        """
+        SELECT c.id, c.member_id, c.amount, c.created_at, m.name FROM fund_claims c
+        JOIN members m ON m.id = c.member_id
+        WHERE c.group_id = ? AND c.status = 'pending' ORDER BY c.id ASC
+        """,
+        (group_id,),
+    )
+    claims = [dict(r) for r in cur.fetchall()]
+    return {"share_token": row["share_token"] if row else None, "viewers": viewers, "claims": claims}
+
+
 # ---------- Session plan ----------
 
 
@@ -299,8 +318,10 @@ def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
         settings["monthly_amount"],
         active=[r["member_id"] for r in rows if r["is_active"]],
     )
+    link = _link_info(cur, group_id)
     for r in rows:
         r.update(forecast["members"].get(r["member_id"], {}))
+        r["viewed_at"] = link["viewers"].get(r["member_id"])
     forecast.pop("members")
 
     holder = None
@@ -323,6 +344,8 @@ def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
         "running_low": sum(1 for r in rows if r.get("status") == "low"),
         "outlook": forecast,
         "history": history[:HISTORY_LIMIT],
+        "share_token": link["share_token"],
+        "claims": link["claims"],
         **_fund_access(access),
     }
 

@@ -325,6 +325,28 @@ class FundEntryIn(BaseModel):
     note: str = Field(default="", max_length=120)
 
 
+class FundShareIn(BaseModel):
+    reset: bool = False  # a new link: the old one stops working and everyone picks again
+
+
+class FundPickIn(BaseModel):
+    member_id: int
+    device_key: str = Field(..., min_length=16, max_length=64)
+
+
+class FundPaidIn(BaseModel):
+    device_key: str = Field(..., min_length=16, max_length=64)
+    amount: int = Field(..., ge=1_000, le=50_000_000)
+
+
+class FundDeviceIn(BaseModel):
+    device_key: str = Field(..., min_length=16, max_length=64)
+
+
+class FundClaimConfirmIn(BaseModel):
+    amount: Optional[int] = Field(default=None, ge=1_000, le=50_000_000)
+
+
 class ShuttleBatchIn(BaseModel):
     """Tubes of shuttles bought for the group; payer_id is paid back per shuttle used."""
 
