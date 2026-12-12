@@ -2097,6 +2097,37 @@ function fundHistoryHtml(f) {
     .join("")}</ul>`;
 }
 
+// "đủ khoảng 3 buổi nữa" / "chưa đủ 1 buổi" from the server's fund outlook.
+function fundSessionsLeftText(o) {
+  if (!o || o.sessions_left === null || o.sessions_left === undefined) return "";
+  return o.sessions_left < 1 ? "chưa đủ 1 buổi" : `đủ khoảng ${o.sessions_left} buổi nữa`;
+}
+
+function fundNeedsTopup(f) {
+  return (f?.members || []).filter((m) => m.status === "owing" || m.status === "low");
+}
+
+function fundOutlookHtml(f) {
+  const o = f.outlook;
+  if (!o || !o.sessions_counted || !o.avg_session_cost) return "";
+  const needs = fundNeedsTopup(f);
+  if (o.low) {
+    return `<div class="fund-low" role="status">
+      ${iconImg("piggy")}
+      <div class="fund-low-text">
+        <strong>Quỹ sắp cạn</strong>
+        <span>Còn ${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}, mỗi buổi ~${vnd(o.avg_session_cost)} → ${fundSessionsLeftText(o)}.${
+          needs.length ? ` ${needs.length} người nên nộp thêm.` : ""
+        }</span>
+      </div>
+      <button type="button" class="btn btn-primary btn-xs" data-fund-remind="low">Kêu gọi nộp quỹ</button>
+    </div>`;
+  }
+  return `<p class="fund-outlook">Mỗi buổi ~${vnd(o.avg_session_cost)} · quỹ ${fundSessionsLeftText(o)}${
+    o.sessions_counted < 3 ? ` <small>(tính từ ${o.sessions_counted} buổi gần đây)</small>` : ""
+  }</p>`;
+}
+
 function renderFundCard() {
   const card = document.getElementById("fund-card");
   if (!card) return;
@@ -2131,6 +2162,11 @@ function renderFundCard() {
     return;
   }
   const owing = f.members.filter((m) => m.balance < 0);
+  const runningLow = f.members.filter((m) => m.status === "low");
+  const fundLow = Boolean(f.outlook && f.outlook.low && f.outlook.avg_session_cost);
+  const alertParts = [];
+  if (owing.length) alertParts.push(`${owing.length} người đang âm quỹ, tổng ${vnd(owing.reduce((s, m) => s - m.balance, 0))}`);
+  if (runningLow.length) alertParts.push(`${runningLow.length} người sắp hết (không đủ buổi tới)`);
   const shown = fundState.showAll ? f.members : f.members.slice(0, FUND_PREVIEW);
   const more = f.members.length - shown.length;
   card.innerHTML = `
@@ -2149,16 +2185,28 @@ function renderFundCard() {
         <strong class="${f.cash < 0 ? "is-neg" : ""}">${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}</strong>
       </div>
     </div>
-    ${owing.length ? `<p class="fund-alert">${owing.length} người đang âm quỹ, tổng ${vnd(owing.reduce((s, m) => s - m.balance, 0))} — gửi lời nhắc nộp thêm nhé.</p>` : ""}
+    ${fundOutlookHtml(f)}
+    ${!fundLow && alertParts.length ? `<p class="fund-alert">${alertParts.join(" · ")} — gửi lời nhắc nộp thêm nhé.</p>` : ""}
     <ul class="fund-members">${shown
-      .map(
-        (m) => `<li class="${m.balance < 0 ? "is-neg" : m.balance === 0 ? "is-zero" : ""}">
+      .map((m) => {
+        const low = m.status === "low";
+        const tip =
+          (m.status === "owing" || low) && m.suggest
+            ? `<small class="fund-suggest"${m.avg_cost ? ` title="Mỗi buổi người này tốn khoảng ${vnd(m.avg_cost)}"` : ""}>${low ? "sắp hết · " : ""}nên nộp ${vnd(m.suggest)}</small>`
+            : "";
+        return `<li class="${m.balance < 0 ? "is-neg" : low ? "is-low" : m.balance === 0 ? "is-zero" : ""}">
           <span class="avatar-sm" style="${getAvatarStyle(m.name, m.member_id)}">${getInitials(m.name)}</span>
-          <span class="fund-name">${escapeHtml(m.name)}${m.is_active ? "" : ` <small>(đã ẩn)</small>`}</span>
+          <span class="fund-name">${escapeHtml(m.name)}${m.is_active ? "" : ` <small>(đã ẩn)</small>`}${tip}</span>
           <span class="fund-bal">${signedVnd(m.balance)}</span>
-          ${f.can_edit ? `<button type="button" class="btn btn-ghost btn-xs" data-fund-add="deposit" data-member="${m.member_id}">+ Nộp</button>` : ""}
-        </li>`
-      )
+          ${
+            f.can_edit
+              ? `<button type="button" class="btn btn-ghost btn-xs" data-fund-add="deposit" data-member="${m.member_id}"${
+                  m.suggest ? ` data-amount="${Number(m.suggest)}"` : ""
+                }>+ Nộp</button>`
+              : ""
+          }
+        </li>`;
+      })
       .join("")}</ul>
     ${
       more > 0
@@ -2203,14 +2251,15 @@ function renderFundKind() {
     .join("");
 }
 
-function openFundEntry(kind = "deposit", memberId = null) {
+function openFundEntry(kind = "deposit", memberId = null, amount = 0) {
   if (!state.group) return openGroupGate(true);
   const f = fundData();
   if (f && !f.can_edit) return openProModal("fund");
   fundState.entryKind = kind;
   const now = new Date();
   document.getElementById("input-fund-member").innerHTML = fundMemberOptions(memberId);
-  document.getElementById("input-fund-amount").value = kind === "deposit" && f?.monthly_amount ? f.monthly_amount : "";
+  const presetAmount = kind === "deposit" ? Number(amount) || f?.monthly_amount || 0 : 0;
+  document.getElementById("input-fund-amount").value = presetAmount ? presetAmount : "";
   document.getElementById("input-fund-date").value = localIsoDate(now);
   document.getElementById("input-fund-note").value = kind === "deposit" ? `Quỹ tháng ${now.getMonth() + 1}/${now.getFullYear()}` : "";
   renderFundKind();
@@ -2284,14 +2333,21 @@ async function submitFundSettings(e) {
   }
 }
 
-function remindFund() {
+function remindFund(source = "copy") {
   const f = fundData();
   if (!f) return;
-  const owing = f.members.filter((m) => m.balance < 0);
+  const o = f.outlook || {};
+  const needs = fundNeedsTopup(f);
   const lines = [`💰 Quỹ nhóm ${state.group?.name || ""}: đang giữ ${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}`];
-  if (owing.length) {
-    lines.push("Các bạn cần nộp thêm:");
-    owing.forEach((m) => lines.push(`• ${m.name}: ${vnd(-m.balance)}`));
+  if (o.sessions_counted && o.avg_session_cost) {
+    lines.push(`Mỗi buổi tốn khoảng ${vnd(o.avg_session_cost)} → quỹ ${fundSessionsLeftText(o)}${o.low ? " ⚠️" : ""}`);
+  }
+  if (needs.length) {
+    lines.push("Các bạn nên nộp thêm:");
+    needs.forEach((m) => {
+      const why = m.balance < 0 ? `đang âm ${vnd(-m.balance)}` : `còn ${vnd(m.balance)}, chưa đủ buổi tới`;
+      lines.push(`• ${m.name}: ${why}${m.suggest ? ` → nộp ${vnd(m.suggest)}` : ""}`);
+    });
   } else {
     lines.push("Chưa ai âm quỹ 👍");
   }
@@ -2314,7 +2370,7 @@ function remindFund() {
   }
   lines.push("Cảm ơn cả nhà! 🏸");
   const text = lines.join("\n");
-  trackMonetizationEvent("fund_remind", "copy");
+  trackMonetizationEvent("fund_remind", source);
   (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
     .then(() => showToast("Đã copy lời nhắc nộp quỹ. Dán vào nhóm Zalo nhé!"))
     .catch(() => window.prompt("Copy lời nhắc nộp quỹ:", text));
@@ -2393,7 +2449,19 @@ function renderSessionFund() {
           ${st.outdated && st.can_edit ? `<button type="button" class="btn btn-primary btn-xs" data-fund-apply>Cập nhật trừ quỹ</button>` : ""}
           <button type="button" class="btn btn-ghost btn-xs" data-fund-undo>Hoàn tác</button>
         </div>
-      </div>`;
+      </div>
+      ${
+        !st.outdated && f.outlook && f.outlook.low && f.outlook.avg_session_cost
+          ? `<div class="fund-low fund-low-session" role="status">
+              ${iconImg("piggy")}
+              <div class="fund-low-text">
+                <strong>Quỹ còn ${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))} — ${fundSessionsLeftText(f.outlook)}</strong>
+                <span>${fundNeedsTopup(f).length} người nên nộp thêm trước buổi tới.</span>
+              </div>
+              <button type="button" class="btn btn-primary btn-xs" data-fund-remind="session">Nhắc nộp quỹ</button>
+            </div>`
+          : ""
+      }`;
     box.classList.remove("hidden");
     return;
   }
@@ -3003,9 +3071,16 @@ function bindShuttleEvents() {
 function bindFundEvents() {
   document.getElementById("fund-card")?.addEventListener("click", (e) => {
     const add = e.target.closest("[data-fund-add]");
-    if (add) return openFundEntry(add.dataset.fundAdd, add.dataset.member ? Number(add.dataset.member) : null);
+    if (add) {
+      return openFundEntry(
+        add.dataset.fundAdd,
+        add.dataset.member ? Number(add.dataset.member) : null,
+        Number(add.dataset.amount) || 0
+      );
+    }
     if (e.target.closest("[data-fund-settings]")) return openFundSettings();
-    if (e.target.closest("[data-fund-remind]")) return remindFund();
+    const remind = e.target.closest("[data-fund-remind]");
+    if (remind) return remindFund(remind.dataset.fundRemind || "copy");
     if (e.target.closest("[data-fund-pro]")) return openProModal("fund");
     if (e.target.closest("[data-fund-more]")) {
       fundState.showAll = !fundState.showAll;
@@ -3037,6 +3112,7 @@ function bindFundEvents() {
   document.getElementById("session-fund-box")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-fund-apply]")) return applySessionFund();
     if (e.target.closest("[data-fund-undo]")) return undoSessionFund();
+    if (e.target.closest("[data-fund-remind]")) return remindFund("session");
     if (e.target.closest("[data-fund-pro]")) return openProModal("fund");
     if (e.target.closest("[data-fund-goto]")) {
       switchTab("members");

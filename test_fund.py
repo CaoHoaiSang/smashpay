@@ -119,6 +119,46 @@ def test_deposits_holder_pays_session_and_undo():
         assert fund["cash"] == 800000 and set(_balances(fund).values()) == {200000}
 
 
+def test_outlook_warns_before_the_fund_runs_out():
+    with TestClient(app) as client:
+        token, ids = _group(client)
+        for name, amount in (("Hoàng", 300000), ("Lan", 200000), ("Minh", 150000), ("Tú", 100000)):
+            client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids[name], "amount": amount})
+        fund = client.put("/api/fund/settings", headers=_auth(token), json={"holder_member_id": ids["Hoàng"], "monthly_amount": 0}).json()
+        # No session paid through the fund yet: no forecast, nobody nagged.
+        assert fund["outlook"]["sessions_counted"] == 0 and fund["outlook"]["sessions_left"] is None
+        assert fund["running_low"] == 0 and fund["outlook"]["low"] is False
+
+        sid = _session(client, token, ids, "Hoàng", 400000, title="Buổi 1")
+        assert client.post(f"/api/sessions/{sid}/fund", headers=_auth(token)).status_code == 200
+        fund = client.get("/api/fund", headers=_auth(token)).json()
+        assert fund["cash"] == 350000
+        assert fund["outlook"]["avg_session_cost"] == 400000
+        assert fund["outlook"]["sessions_left"] == 0 and fund["outlook"]["low"] is True
+        rows = {m["name"]: m for m in fund["members"]}
+        assert {n: r["status"] for n, r in rows.items()} == {"Hoàng": "ok", "Lan": "ok", "Minh": "low", "Tú": "low"}
+        assert rows["Minh"]["avg_cost"] == 100000 and rows["Minh"]["need"] == 50000
+        assert rows["Minh"]["suggest"] == 350000 and rows["Tú"]["suggest"] == 400000
+        assert fund["running_low"] == 2
+
+        # With a usual amount set, that is what the reminder asks for.
+        fund = client.put("/api/fund/settings", headers=_auth(token), json={"holder_member_id": ids["Hoàng"], "monthly_amount": 200000}).json()
+        assert {m["name"]: m["suggest"] for m in fund["members"]} == {"Tú": 200000, "Minh": 200000, "Lan": 0, "Hoàng": 0}
+
+        sid2 = _session(client, token, ids, "Hoàng", 400000, title="Buổi 2")
+        client.post(f"/api/sessions/{sid2}/fund", headers=_auth(token))
+        fund = client.get("/api/fund", headers=_auth(token)).json()
+        rows = {m["name"]: m for m in fund["members"]}
+        assert rows["Tú"]["status"] == "owing" and rows["Tú"]["need"] == 200000
+        assert rows["Lan"]["status"] == "low" and fund["owing"] == 2
+        _assert_books_balance(fund)
+
+        # Topping up clears the warning for that person.
+        client.post("/api/fund/entries", headers=_auth(token), json={"member_id": ids["Tú"], "amount": 200000})
+        fund = client.get("/api/fund", headers=_auth(token)).json()
+        assert {m["name"]: m["status"] for m in fund["members"]}["Tú"] == "ok"
+
+
 def test_without_holder_payers_get_credit_and_cash_is_unchanged():
     with TestClient(app) as client:
         token, ids = _group(client, names=("An", "Bình"))

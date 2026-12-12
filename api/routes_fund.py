@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
 
+import fund_outlook
 from api.deps import require_access
 from api.ledger import _load_session_full
 from api.routes_pro import _selling
@@ -152,6 +153,37 @@ def _session_status(cur, full: Dict[str, Any], access: Dict[str, Any]) -> Dict[s
 # ---------- Overview ----------
 
 
+def _recent_session_changes(cur, group_id: int) -> List[Dict[int, int]]:
+    """Member balance changes of the latest fund sessions, newest first (fund_outlook)."""
+    cur.execute(
+        """
+        SELECT session_id FROM fund_entries
+        WHERE group_id = ? AND session_id IS NOT NULL
+        GROUP BY session_id
+        ORDER BY MIN(entry_date) DESC, session_id DESC
+        LIMIT ?
+        """,
+        (group_id, fund_outlook.RECENT_SESSIONS),
+    )
+    ids = [int(r["session_id"]) for r in cur.fetchall()]
+    if not ids:
+        return []
+    marks = ",".join("?" for _ in ids)
+    cur.execute(
+        f"""
+        SELECT session_id, member_id, SUM(amount) AS change FROM fund_entries
+        WHERE session_id IN ({marks}) AND member_id IS NOT NULL
+        GROUP BY session_id, member_id
+        """,
+        ids,
+    )
+    by_session: Dict[int, Dict[int, int]] = {sid: {} for sid in ids}
+    for r in cur.fetchall():
+        by_session[int(r["session_id"])][int(r["member_id"])] = int(r["change"] or 0)
+    return [by_session[sid] for sid in ids]
+
+
+
 def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
     group_id = access["group_id"]
     settings = _settings(cur, group_id)
@@ -254,6 +286,18 @@ def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
     for item in history:
         item.pop("sort", None)
 
+    cash = int(cash_row["cash"] or 0)
+    forecast = fund_outlook.outlook(
+        cash,
+        {r["member_id"]: r["balance"] for r in rows},
+        _recent_session_changes(cur, group_id),
+        settings["monthly_amount"],
+        active=[r["member_id"] for r in rows if r["is_active"]],
+    )
+    for r in rows:
+        r.update(forecast["members"].get(r["member_id"], {}))
+    forecast.pop("members")
+
     holder = None
     if settings["holder_member_id"] is not None and int(settings["holder_member_id"]) in members:
         h = members[int(settings["holder_member_id"])]
@@ -266,11 +310,13 @@ def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
         }
     return {
         "has_fund": int(cash_row["n"] or 0) > 0 or holder is not None or bool(sums),
-        "cash": int(cash_row["cash"] or 0),
+        "cash": cash,
         "holder": holder,
         "monthly_amount": settings["monthly_amount"],
         "members": rows,
         "owing": sum(1 for r in rows if r["balance"] < 0),
+        "running_low": sum(1 for r in rows if r.get("status") == "low"),
+        "outlook": forecast,
         "history": history[:HISTORY_LIMIT],
         **_fund_access(access),
     }
