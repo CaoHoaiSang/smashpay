@@ -465,6 +465,11 @@ def _ensure_signup_tables(cur) -> None:
         cur.execute("ALTER TABLE signups ADD COLUMN repeat_weekly INTEGER NOT NULL DEFAULT 0")
     if "next_id" not in columns:
         cur.execute("ALTER TABLE signups ADD COLUMN next_id INTEGER DEFAULT NULL")
+    # promoted_at: when a name moved up from the waiting list (someone cancelled, or the
+    # organiser added places), so the page can say "you have a place now".
+    cur.execute("PRAGMA table_info(signup_entries)")
+    if "promoted_at" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE signup_entries ADD COLUMN promoted_at TEXT DEFAULT NULL")
 
 
 def _ensure_guest_fee_columns(cur) -> None:

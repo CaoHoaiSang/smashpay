@@ -196,3 +196,56 @@ def test_converting_a_weekly_sheet_opens_next_week_and_manual_copy():
         # Turning the repeat off is a plain update.
         off = client.patch(f"/api/signups/{nxt['id']}", headers=_auth(token), json={"repeat_weekly": False}).json()
         assert off["repeat_weekly"] is False
+
+
+def test_waiting_names_move_up_and_are_marked():
+    with TestClient(app) as client:
+        token, _ids = _group(client)
+        sheet = _sheet(client, token, slots=2)
+        link = sheet["token"]
+        entries = {}
+        for n in ("An", "Bình", "Chi", "Dũng"):
+            entries[n] = client.post(f"/api/public/signups/{link}/entries", json={"name": n, "device_key": f"device-{n}-123"}).json()["entry_id"]
+        view = client.get(f"/api/public/signups/{link}").json()
+        assert [e["name"] for e in view["waitlist"]] == ["Chi", "Dũng"]
+        assert not any(e["promoted"] for e in view["going"])
+
+        # A player cancels on their own phone: the first waiting name gets the place.
+        after = client.post(f"/api/public/signups/{link}/entries/{entries['An']}/cancel", json={"device_key": "device-An-123"}).json()
+        assert [(e["name"], e["promoted"]) for e in after["going"]] == [("Bình", False), ("Chi", True)]
+        assert [e["name"] for e in after["waitlist"]] == ["Dũng"]
+
+        # More places from the organiser: the rest of the waiting list moves up too.
+        group_view = client.patch(f"/api/signups/{sheet['id']}", headers=_auth(token), json={"slots": 4}).json()
+        assert [(e["name"], e["promoted"]) for e in group_view["going"]] == [("Bình", False), ("Chi", True), ("Dũng", True)]
+        assert group_view["waitlist"] == []
+
+        # The organiser removes someone: a later waiting name moves up as well.
+        client.patch(f"/api/signups/{sheet['id']}", headers=_auth(token), json={"slots": 2})
+        client.post(f"/api/public/signups/{link}/entries", json={"name": "Em", "device_key": "device-Em-123"})
+        removed = client.delete(f"/api/signups/{sheet['id']}/entries/{entries['Bình']}", headers=_auth(token)).json()
+        assert [e["name"] for e in removed["going"]] == ["Chi", "Dũng"]
+        assert [e["name"] for e in removed["waitlist"]] == ["Em"]
+
+
+def test_calendar_file_for_the_evening():
+    from api.routes_signups import calendar_ics
+
+    with TestClient(app) as client:
+        token, _ids = _group(client)
+        sheet = _sheet(client, token, note="Mang nước, giày sạch; ai thiếu vợt báo nhé")
+        res = client.get(f"/api/public/signups/{sheet['token']}/calendar.ics")
+        assert res.status_code == 200
+        assert res.headers["content-type"].startswith("text/calendar")
+        body = res.content.decode("utf-8")
+        assert body.startswith("BEGIN:VCALENDAR\r\n") and body.endswith("END:VCALENDAR\r\n")
+        assert "DTSTART:20261218T120000Z" in body and "DTEND:20261218T140000Z" in body  # 19:00 in Vietnam
+        assert "TRIGGER:-PT2H" in body
+        assert all(len(line.encode("utf-8")) <= 75 for line in body.split("\r\n"))
+        unfolded = body.replace("\r\n ", "")
+        assert r"Mang nước\, giày sạch\; ai thiếu vợt báo nhé" in unfolded
+        assert f"/?dk={sheet['token']}" in unfolded
+        assert client.get("/api/public/signups/NOPE123456/calendar.ics").status_code == 404
+
+    all_day = calendar_ics({"token": "ABC", "starts_at": "2026-12-20", "title": "Cầu CN", "venue": "", "group_name": "", "note": ""}, "https://x/?dk=ABC")
+    assert "DTSTART;VALUE=DATE:20261220" in all_day and "DTEND;VALUE=DATE:20261221" in all_day and "VALARM" not in all_day

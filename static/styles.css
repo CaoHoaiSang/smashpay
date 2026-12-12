@@ -6797,6 +6797,75 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* Sign-up sheet: a place frees up (vừa có chỗ) + add to calendar */
+.signup-promo-pill {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 0.7rem;
+  font-weight: 700;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.signup-promo-box,
+.signup-calendar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+.signup-promo-box {
+  background: #fffbeb;
+  border: 1.5px solid #fcd34d;
+}
+.signup-calendar {
+  background: #f0f9ff;
+  border: 1.5px dashed #7dd3fc;
+}
+.signup-promo-ico,
+.signup-calendar-ico {
+  width: 34px;
+  height: 34px;
+}
+.signup-calendar-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+@media (max-width: 520px) {
+  .signup-promo-box,
+  .signup-calendar {
+    grid-template-columns: auto 1fr;
+  }
+  .signup-promo-box .btn,
+  .signup-calendar-actions {
+    grid-column: 2;
+    justify-self: start;
+    justify-content: flex-start;
+  }
+}
+.signup-promoted {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #ecfdf5, #fef9c3);
+  border: 1.5px solid #6ee7b7;
+  color: #065f46;
+  font-size: 0.9rem;
+}
+
 /* Group recap (Nhìn lại tháng / năm) */
 .recap-card {
   display: grid;

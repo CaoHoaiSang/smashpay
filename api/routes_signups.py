@@ -8,22 +8,29 @@ session (matching existing members by name, adding the rest as drop-in players).
 Weekly sheets (repeat_weekly) open next week's sheet once the evening has passed or the
 sheet became a session, so the group pins one link in its chat: an old link follows
 next_id to the nearest evening still to come.
+
+When a place frees up (a cancel, a removal, more places) the first names on the waiting
+list move up and are marked promoted_at, so their page and the organiser's list say so
+and the organiser can tell them in the chat. The public link also serves a calendar file
+(.ics) so players get a reminder on their phone.
 """
 
+import os
 import re
 import secrets
 import string
 import unicodedata
-from datetime import date, timedelta
-from typing import Any, Dict, List, Optional
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Set
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
 
 from api.deps import _client_ip, _signup_entry_limiter, require_access
 from api.routes_sessions import create_session
 from api.schemas import SessionCreate, SignupCancelIn, SignupEntryIn, SignupIn, SignupUpdate
 from database import db_cursor
-from monetization import record_monetization_event, today_vn
+from monetization import VN_TZ, record_monetization_event, today_vn
 
 router = APIRouter()
 
@@ -60,10 +67,13 @@ def _new_token(cur) -> str:
 
 def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     cur.execute(
-        "SELECT id, name, created_at FROM signup_entries WHERE signup_id = ? ORDER BY created_at ASC, id ASC",
+        "SELECT id, name, created_at, promoted_at FROM signup_entries WHERE signup_id = ? ORDER BY created_at ASC, id ASC",
         (signup["id"],),
     )
-    rows = [{"id": int(r["id"]), "name": r["name"], "created_at": r["created_at"]} for r in cur.fetchall()]
+    rows = [
+        {"id": int(r["id"]), "name": r["name"], "created_at": r["created_at"], "promoted": bool(r["promoted_at"])}
+        for r in cur.fetchall()
+    ]
     slots = int(signup["slots"] or 0)
     if slots <= 0:
         return {"going": rows, "waitlist": []}
@@ -86,7 +96,7 @@ def _public_view(cur, signup) -> Dict[str, Any]:
         "status": signup["status"],
         "repeat_weekly": bool(signup.get("repeat_weekly")),
         "group_name": group["name"] if group else "",
-        "going": [{"id": e["id"], "name": e["name"]} for e in lists["going"]],
+        "going": [{"id": e["id"], "name": e["name"], "promoted": e["promoted"]} for e in lists["going"]],
         "waitlist": [{"id": e["id"], "name": e["name"]} for e in lists["waitlist"]],
     }
 
@@ -186,6 +196,24 @@ def _roll_weekly(cur, signup):
     return signup
 
 
+def _waiting_ids(cur, signup) -> Set[int]:
+    return {e["id"] for e in _entries(cur, dict(signup))["waitlist"]}
+
+
+def _promote(cur, signup, waiting_before: Set[int]) -> List[str]:
+    """Names that were waiting and now have a place: mark them (once) and return them."""
+    cur.execute("SELECT * FROM signups WHERE id = ?", (signup["id"],))
+    fresh = cur.fetchone()
+    moved = [e for e in _entries(cur, dict(fresh))["going"] if e["id"] in waiting_before]
+    if moved:
+        now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        cur.executemany(
+            "UPDATE signup_entries SET promoted_at = ? WHERE id = ? AND promoted_at IS NULL",
+            [(now, e["id"]) for e in moved],
+        )
+    return [e["name"] for e in moved]
+
+
 def _add_entry(cur, signup, name: str, device_key: str) -> Dict[str, Any]:
     cleaned = _clean_name(name)
     key = name_key(cleaned)
@@ -263,6 +291,7 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
 def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
+        waiting = _waiting_ids(cur, row)
         status = payload.status or row["status"]
         slots = payload.slots if payload.slots is not None else row["slots"]
         repeat = int(payload.repeat_weekly) if payload.repeat_weekly is not None else int(row["repeat_weekly"])
@@ -270,6 +299,7 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
             "UPDATE signups SET status = ?, slots = ?, repeat_weekly = ? WHERE id = ?",
             (status, slots, repeat, signup_id),
         )
+        _promote(cur, row, waiting)
         return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
 
 
@@ -306,7 +336,9 @@ def add_signup_entry_by_group(signup_id: int, payload: SignupEntryIn, access: Di
 def remove_signup_entry(signup_id: int, entry_id: int, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
+        waiting = _waiting_ids(cur, row)
         cur.execute("DELETE FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
+        _promote(cur, row, waiting)
         return _group_view(cur, row)
 
 
@@ -412,5 +444,95 @@ def public_cancel_entry(token: str, entry_id: int, payload: SignupCancelIn):
         entry = cur.fetchone()
         if not entry or not entry["device_key"] or entry["device_key"] != payload.device_key:
             raise HTTPException(status_code=403, detail="Chỉ máy đã đăng ký tên này mới hủy được. Nhờ trưởng nhóm xóa giúp nhé.")
+        waiting = _waiting_ids(cur, row)
         cur.execute("DELETE FROM signup_entries WHERE id = ?", (entry_id,))
+        _promote(cur, row, waiting)
         return _public_view(cur, row)
+
+
+# ---------- Calendar file (Thêm vào lịch) ----------
+
+DEFAULT_PUBLIC_URL = "https://smashpay.bot-keep.xyz"
+EVENT_HOURS = 2
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _public_base() -> str:
+    url = os.environ.get("SMASHPAY_PUBLIC_URL", "").strip()
+    return url if url.startswith("https://") else DEFAULT_PUBLIC_URL
+
+
+def _ics_escape(value: Any) -> str:
+    text = str(value or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+    return text.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "")
+
+
+def _ics_fold(line: str) -> List[str]:
+    """RFC 5545: lines over 75 bytes continue on the next line after one space."""
+    parts, current, size = [], "", 0
+    for ch in line:
+        width = len(ch.encode("utf-8"))
+        if size + width > 74:
+            parts.append(current)
+            current, size = " ", 1
+        current += ch
+        size += width
+    parts.append(current)
+    return parts
+
+
+def calendar_ics(view: Dict[str, Any], link: str, now: Optional[datetime] = None) -> str:
+    """One VEVENT for the evening (2 hours, reminder 2 hours before); no time = all day."""
+    starts_at = str(view.get("starts_at") or "")
+    day = date.fromisoformat(starts_at[:10])
+    clock = TIME_RE.match(starts_at[11:16])
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//SmashPay//Dang ky buoi toi//VI",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "BEGIN:VEVENT",
+        f"UID:signup-{view['token']}-{day.strftime('%Y%m%d')}@smashpay",
+        f"DTSTAMP:{stamp}",
+    ]
+    if clock:
+        # Vietnam has no daylight saving: local = UTC+7 all year.
+        start = datetime(day.year, day.month, day.day, int(clock.group(1)), int(clock.group(2))) - timedelta(hours=7)
+        end = start + timedelta(hours=EVENT_HOURS)
+        lines += [f"DTSTART:{start.strftime('%Y%m%dT%H%M%SZ')}", f"DTEND:{end.strftime('%Y%m%dT%H%M%SZ')}"]
+    else:
+        lines += [f"DTSTART;VALUE=DATE:{day.strftime('%Y%m%d')}", f"DTEND;VALUE=DATE:{(day + timedelta(days=1)).strftime('%Y%m%d')}"]
+    details = [view.get("group_name") or "", view.get("note") or "", f"Danh sách: {link}"]
+    lines += [
+        f"SUMMARY:{_ics_escape('🏸 ' + str(view.get('title') or 'Cầu lông'))}",
+        f"LOCATION:{_ics_escape(view.get('venue'))}",
+        f"DESCRIPTION:{_ics_escape(chr(10).join(d for d in details if d))}",
+        f"URL:{link}",
+    ]
+    if clock:
+        lines += ["BEGIN:VALARM", "TRIGGER:-PT2H", "ACTION:DISPLAY", f"DESCRIPTION:{_ics_escape(view.get('title'))}", "END:VALARM"]
+    lines += ["END:VEVENT", "END:VCALENDAR"]
+    folded: List[str] = []
+    for line in lines:
+        folded += _ics_fold(line)
+    return "\r\n".join(folded) + "\r\n"
+
+
+@router.get("/api/public/signups/{token}/calendar.ics", include_in_schema=False)
+def public_signup_calendar(token: str):
+    with db_cursor() as cur:
+        view = _public_view(cur, _public_signup(cur, token))
+    try:
+        body = calendar_ics(view, f"{_public_base()}/?dk={view['token']}")
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Lịch này chưa có ngày đánh.")
+    return Response(
+        content=body.encode("utf-8"),
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Content-Disposition": f'inline; filename="smashpay-{view["token"].lower()}.ics"',
+            "Cache-Control": "no-store",
+        },
+    )

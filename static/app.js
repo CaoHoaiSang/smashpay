@@ -3404,6 +3404,80 @@ function signupSeatsText(s) {
   return `${going}/${s.slots} chỗ${left ? ` · còn ${left}` : " · đã đủ"}${(s.waitlist || []).length ? ` · ${s.waitlist.length} chờ` : ""}`;
 }
 
+const SIGNUP_NOTIFIED_KEY = "smashpay.signupNotified"; // entry ids this phone already announced as "có chỗ"
+
+function signupNotified() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(SIGNUP_NOTIFIED_KEY) || "[]");
+    return new Set(Array.isArray(ids) ? ids.map(Number) : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function markSignupNotified(ids) {
+  const all = [...signupNotified(), ...ids].slice(-300);
+  try {
+    localStorage.setItem(SIGNUP_NOTIFIED_KEY, JSON.stringify(all));
+  } catch (_) {}
+}
+
+function signupFreshPromotions(s) {
+  // Names that moved up from the waiting list and nobody told yet from this phone.
+  if (!s || s.status !== "open" || s.session_id) return [];
+  const told = signupNotified();
+  return (s.going || []).filter((e) => e.promoted && !told.has(e.id));
+}
+
+function signupPromotionText(s, people) {
+  const names = people.map((e) => e.name).join(", ");
+  return [
+    `📣 ${names} ơi — đã có chỗ cho ${s.title} (${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}) rồi nhé! Hẹn gặp ở sân 🏸`,
+    `👉 ${signupLink(s.token)}`,
+  ].join("\n");
+}
+
+function notifySignupPromotions(s) {
+  const people = signupFreshPromotions(s);
+  if (!people.length) return;
+  const text = signupPromotionText(s, people);
+  trackMonetizationEvent("signup_notify", String(people.length));
+  markSignupNotified(people.map((e) => e.id));
+  (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => showToast("Đã copy lời báo có chỗ. Dán vào nhóm Zalo nhé!"))
+    .catch(() => window.prompt("Copy lời báo có chỗ:", text));
+  renderSignupsCard();
+  renderSignupManage();
+}
+
+function signupCalendarDates(startsAt) {
+  // Google Calendar wants UTC; Vietnam is UTC+7 all year. No time → an all-day event.
+  const [day, time] = String(startsAt || "").split(" ");
+  const [y, m, d] = (day || "").split("-").map(Number);
+  if (!y || !m || !d) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  const match = /^(\d{1,2}):(\d{2})/.exec(time || "");
+  if (!match) {
+    const next = new Date(Date.UTC(y, m - 1, d + 1));
+    return `${y}${pad(m)}${pad(d)}/${next.getUTCFullYear()}${pad(next.getUTCMonth() + 1)}${pad(next.getUTCDate())}`;
+  }
+  const start = new Date(Date.UTC(y, m - 1, d, Number(match[1]) - 7, Number(match[2])));
+  const end = new Date(start.getTime() + 2 * 3600 * 1000);
+  const fmt = (t) => `${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}T${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}00Z`;
+  return `${fmt(start)}/${fmt(end)}`;
+}
+
+function signupGoogleCalendarUrl(s) {
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: `🏸 ${s.title}`,
+    dates: signupCalendarDates(s.starts_at),
+    details: [s.group_name, s.note, `Danh sách: ${signupLink(s.token)}`].filter(Boolean).join("\n"),
+    location: s.venue || "",
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
 async function loadSignups() {
   if (!state.group) {
     signupState.list = [];
@@ -3439,7 +3513,9 @@ function renderSignupsCard() {
           <strong>${escapeHtml(s.title)}${s.repeat_weekly ? ` <span class="signup-weekly-pill">Hằng tuần</span>` : ""}</strong>
           <small>${escapeHtml(signupWhen(s.starts_at))}${s.venue ? ` · ${escapeHtml(s.venue)}` : ""}</small>
         </span>
-        <span class="signup-row-seats">${escapeHtml(signupSeatsText(s))}${s.session_id ? " · đã tạo buổi" : s.status !== "open" ? " · đã đóng" : ""}</span>
+        <span class="signup-row-seats">${escapeHtml(signupSeatsText(s))}${s.session_id ? " · đã tạo buổi" : s.status !== "open" ? " · đã đóng" : ""}${
+          signupFreshPromotions(s).length ? ` <span class="signup-promo-pill">${signupFreshPromotions(s).length} vừa có chỗ</span>` : ""
+        }</span>
       </button>`
     )
     .join("");
@@ -3544,9 +3620,17 @@ function renderSignupManage() {
   const person = (e, i, waiting) => `
     <li>
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
-      <span class="signup-person">${escapeHtml(e.name)}</span>
+      <span class="signup-person">${escapeHtml(e.name)}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
       <button type="button" class="btn btn-ghost btn-xs" data-signup-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">Xóa</button>
     </li>`;
+  const fresh = signupFreshPromotions(s);
+  const promoBox = fresh.length
+    ? `<div class="signup-promo-box">
+        ${iconImg("megaphone", "signup-promo-ico")}
+        <span><strong>Có chỗ cho người chờ:</strong> ${escapeHtml(fresh.map((e) => e.name).join(", "))}. Báo cho họ trong nhóm Zalo để kịp đi nhé.</span>
+        <button type="button" class="btn btn-primary btn-xs" data-signup-notify>Báo trong Zalo</button>
+      </div>`
+    : "";
   body.innerHTML = `
     <div class="signup-head">
       <strong>${escapeHtml(s.title)}</strong>
@@ -3573,6 +3657,7 @@ function renderSignupManage() {
           : `<button type="button" class="btn btn-ghost btn-xs" data-signup-next>+ Tạo lịch tuần sau</button>`
       }
     </div>
+    ${promoBox}
     <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
     ${s.going.length ? `<ol class="signup-people">${s.going.map((e, i) => person(e, i, false)).join("")}</ol>` : `<p class="muted small">Chưa có ai. Gửi link để mọi người tự ghi tên.</p>`}
     ${
@@ -3614,6 +3699,7 @@ function bindSignupEvents() {
     const s = currentSignup();
     if (!s) return;
     if (e.target.closest("[data-signup-share]")) return shareSignup(s);
+    if (e.target.closest("[data-signup-notify]")) return notifySignupPromotions(s);
     const openOther = e.target.closest("[data-signup-open]");
     if (openOther) {
       signupState.manageId = Number(openOther.dataset.signupOpen);
@@ -3695,6 +3781,8 @@ function bindSignupEvents() {
   pub?.addEventListener("click", (e) => {
     const cancel = e.target.closest("[data-signup-cancel]");
     if (cancel) return cancelPublicSignup(Number(cancel.dataset.signupCancel));
+    const cal = e.target.closest("[data-signup-calendar]");
+    if (cal) return trackMonetizationEvent("signup_calendar", cal.dataset.signupCalendar);
     const cta = e.target.closest("[data-signup-cta]");
     if (!cta) return;
     trackMonetizationEvent("signup_view", `cta_${cta.dataset.signupCta}`);
@@ -3733,10 +3821,26 @@ function renderPublicSignup(highlightId = 0) {
   const row = (e, i, waiting) => `
     <li class="${e.id === highlightId ? "is-new" : ""}">
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
-      <span class="signup-person">${escapeHtml(e.name)}${mine.has(e.id) ? ` <small>(bạn)</small>` : ""}</span>
+      <span class="signup-person">${escapeHtml(e.name)}${mine.has(e.id) ? ` <small>(bạn)</small>` : ""}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
       ${mine.has(e.id) && s.status === "open" ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-cancel="${e.id}">Hủy</button>` : ""}
     </li>`;
   const full = s.slots && s.going.length >= s.slots;
+  const myPromoted = s.going.filter((e) => mine.has(e.id) && e.promoted);
+  const myWaiting = s.waitlist.filter((e) => mine.has(e.id));
+  const promoted = myPromoted.length
+    ? `<div class="signup-promoted">🎉 <span><strong>${escapeHtml(myPromoted.map((e) => e.name).join(", "))}</strong> đã có chỗ — vừa lên từ danh sách chờ. Hẹn gặp ở sân!</span></div>`
+    : "";
+  const calendar =
+    mine.size && s.status === "open"
+      ? `<div class="signup-calendar">
+          ${iconImg("calendar", "signup-calendar-ico")}
+          <span>${myWaiting.length && !s.going.some((e) => mine.has(e.id)) ? "Đang chờ chỗ — thêm vào lịch để không lỡ nếu có chỗ." : "Thêm vào lịch điện thoại để được nhắc trước 2 tiếng."}</span>
+          <span class="signup-calendar-actions">
+            <a class="btn btn-secondary btn-xs" href="${escapeHtml(signupGoogleCalendarUrl(s))}" target="_blank" rel="noopener noreferrer" data-signup-calendar="google">Lịch Google</a>
+            <a class="btn btn-secondary btn-xs" href="/api/public/signups/${encodeURIComponent(s.token)}/calendar.ics" data-signup-calendar="ics">iPhone / khác</a>
+          </span>
+        </div>`
+      : "";
   body.innerHTML = `
     <div class="signup-hero">
       ${iconImg("calendar", "ico-lg")}
@@ -3751,7 +3855,9 @@ function renderPublicSignup(highlightId = 0) {
       <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
       ${s.guest_fee ? `<span class="signup-fee-pill">Khách vãng lai: ${vnd(s.guest_fee)}/người</span>` : ""}
     </div>
+    ${promoted}
     ${s.note ? `<p class="signup-note">${escapeHtml(s.note)}</p>` : ""}
+    ${calendar}
     ${s.repeat_weekly ? `<p class="muted small signup-weekly-note">Lịch hằng tuần — link này luôn mở buổi gần nhất, lưu lại để tuần sau đăng ký tiếp.</p>` : ""}
     ${
       s.status === "open"
