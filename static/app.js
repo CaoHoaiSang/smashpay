@@ -4404,6 +4404,7 @@ window.openCoupleLinkModal = function (memberId) {
 // ---------- Rendering: History & Members ----------
 
 function renderHistory() {
+  renderRecapCard();
   const container = document.getElementById("history-list");
   if (!state.sessions.length) {
     container.innerHTML = `<p class="muted small">Chưa có lịch sử buổi đánh nào.</p>`;
@@ -9150,13 +9151,13 @@ function renderProPayment(req, pay) {
   qrWrap.innerHTML = `<img src="${qrUrl}" alt="Mã VietQR thanh toán gói PRO" />`;
 }
 
-async function downloadMonthReport() {
+async function downloadMonthReport(monthOverride = "") {
   if (!groupIsPro()) {
     if (state.monetization?.pro) openProModal("export");
     else showToast("Báo cáo tháng dành cho nhóm PRO.");
     return;
   }
-  const month = document.getElementById("select-pro-month")?.value || state.proMonth || "";
+  const month = monthOverride || document.getElementById("select-pro-month")?.value || state.proMonth || "";
   const [y, m] = month.split("-");
   const label = y && m ? `tháng ${Number(m)}/${y}` : "tháng này";
   if (Array.isArray(state.sessions) && !state.sessions.some((s) => String(s.played_at || "").startsWith(month))) {
@@ -9983,6 +9984,457 @@ async function shareImageNative() {
   }
 }
 
+// ---------- Nhìn lại tháng / năm của nhóm (recap + ảnh gửi Zalo) ----------
+
+const recapState = { period: "", data: null, loading: false };
+
+function recapYearKey() {
+  // In January the year worth looking back on is the one that just ended.
+  const now = new Date();
+  return String(now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear());
+}
+
+function recapMonthKey() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function renderRecapCard() {
+  const card = document.getElementById("recap-card");
+  if (!card) return;
+  const show = Boolean(state.group) && Array.isArray(state.sessions) && state.sessions.length > 0;
+  card.classList.toggle("hidden", !show);
+  if (!show) return;
+  const month = new Date().getMonth();
+  const yearBtn = document.getElementById("btn-recap-year");
+  if (yearBtn) yearBtn.textContent = `Năm ${recapYearKey()}`;
+  // December and January: the year in review is the star of the card.
+  const yearTime = month === 11 || month === 0;
+  card.classList.toggle("is-year-time", yearTime);
+  const title = document.getElementById("recap-card-title");
+  if (title) title.textContent = yearTime ? `Tổng kết năm ${recapYearKey()} của nhóm` : "Nhìn lại cùng nhóm";
+}
+
+async function openRecap(kind) {
+  if (!state.group) return openGroupGate(true);
+  const period = kind === "year" ? recapYearKey() : kind === "month" ? recapMonthKey() : String(kind || "");
+  trackMonetizationEvent("recap_open", period.length === 4 ? "year" : "month");
+  openModal("modal-recap");
+  await loadRecap(period);
+}
+
+async function loadRecap(period) {
+  recapState.period = period;
+  recapState.loading = true;
+  const body = document.getElementById("recap-body");
+  if (body && !recapState.data) body.innerHTML = `<p class="muted small recap-loading">Đang tổng kết…</p>`;
+  body?.classList.add("is-loading");
+  try {
+    const data = await api(`/api/group/recap?period=${encodeURIComponent(period)}`);
+    if (recapState.period !== period) return; // a newer choice is on its way
+    recapState.data = data;
+    renderRecap();
+  } catch (err) {
+    if (body) body.innerHTML = `<p class="muted small">${escapeHtml(err.message || "Không tải được tổng kết.")}</p>`;
+  } finally {
+    recapState.loading = false;
+    body?.classList.remove("is-loading");
+  }
+}
+
+function recapPeriodOptions(d) {
+  const opt = (o) => `<option value="${escapeHtml(o.key)}"${o.key === d.period.key ? " selected" : ""}>${escapeHtml(o.label)}</option>`;
+  const years = d.available?.years || [];
+  const months = d.available?.months || [];
+  const known = [...years, ...months].some((o) => o.key === d.period.key);
+  return `
+    ${known ? "" : `<option value="${escapeHtml(d.period.key)}" selected>${escapeHtml(d.period.label)}</option>`}
+    ${years.length ? `<optgroup label="Cả năm">${years.map(opt).join("")}</optgroup>` : ""}
+    ${months.length ? `<optgroup label="Từng tháng">${months.map(opt).join("")}</optgroup>` : ""}`;
+}
+
+function recapHighlights(d) {
+  const m = d.money;
+  const g = d.matches;
+  const items = [];
+  if (m.top_backer) {
+    items.push({ icon: "piggy", label: "Ứng tiền nhiều nhất", value: m.top_backer.name, note: `${vnd(m.top_backer.paid)} trả trước cho cả nhóm` });
+  }
+  if (g.most_wins) {
+    items.push({ icon: "cup", label: "Thắng nhiều nhất", value: g.most_wins.name, note: `${g.most_wins.wins}/${g.most_wins.played} trận · ${g.most_wins.win_rate}%` });
+  }
+  if (g.climber) {
+    items.push({ icon: "chart", label: "Tiến bộ nhất", value: g.climber.name, note: `+${g.climber.change} điểm Elo` });
+  }
+  if (g.best_pair) {
+    items.push({ icon: "pairs", label: "Cặp đôi ăn ý", value: g.best_pair.name, note: `thắng ${g.best_pair.wins}/${g.best_pair.played} trận đánh cùng` });
+  }
+  if (g.best_streak) {
+    items.push({ icon: "scorecard", label: "Chuỗi thắng dài nhất", value: g.best_streak.name, note: `${g.best_streak.best_streak} trận liền` });
+  }
+  if (g.thriller) {
+    const t = g.thriller;
+    items.push({
+      icon: "scorecard",
+      label: "Trận kịch tính nhất",
+      value: `${t.score[0]}–${t.score[1]}`,
+      note: `${t.a_name} gặp ${t.b_name}${t.played_at ? ` · ${formatDateVi(String(t.played_at).slice(0, 10))}` : ""}`,
+    });
+  }
+  (d.tournaments || []).slice(-3).forEach((t) => {
+    items.push({ icon: "cup", label: `Vô địch ${t.title}`, value: t.champion, note: t.format === "knockout" ? "Giải loại trực tiếp" : "Giải vòng tròn" });
+  });
+  if (m.busiest_month) {
+    items.push({ icon: "calendar", label: "Tháng sôi động nhất", value: m.busiest_month.label, note: `${m.busiest_month.sessions} buổi chơi` });
+  }
+  if (m.favourite_weekday) {
+    items.push({ icon: "calendar", label: "Ngày hay đánh nhất", value: m.favourite_weekday.label, note: `${m.favourite_weekday.sessions}/${m.sessions} buổi` });
+  }
+  return items;
+}
+
+function recapShuttleSpend(d) {
+  const row = (d.money.categories || []).find((c) => c.category === "shuttle");
+  return row ? row.amount : 0;
+}
+
+function renderRecap() {
+  const body = document.getElementById("recap-body");
+  const d = recapState.data;
+  if (!body || !d) return;
+  const m = d.money;
+  const g = d.matches;
+  document.getElementById("recap-modal-title").textContent = d.period.kind === "year" ? `Tổng kết ${d.period.label.toLowerCase()}` : `Nhìn lại ${d.period.label.toLowerCase()}`;
+  const stats = [
+    { value: m.sessions, label: "buổi chơi" },
+    { value: vnd(m.total), label: m.sessions ? `tổng chi · ~${vnd(m.avg_session)}/buổi` : "tổng chi" },
+  ];
+  if (g.matches) stats.push({ value: g.matches, label: `trận đã lưu · ${g.players} người` });
+  if (d.shuttles) stats.push({ value: d.shuttles, label: "quả cầu trong kho" });
+  const hero = `
+    <div class="recap-hero">
+      <div class="recap-hero-head">
+        <div>
+          <small>${escapeHtml(d.group_name || state.group?.name || "")}</small>
+          <h4>${escapeHtml(d.period.label)}</h4>
+        </div>
+        <select id="recap-period" class="recap-period" aria-label="Chọn tháng hoặc năm">${recapPeriodOptions(d)}</select>
+      </div>
+      <div class="recap-stats">
+        ${stats.map((s) => `<div class="recap-stat"><strong>${escapeHtml(String(s.value))}</strong><span>${escapeHtml(s.label)}</span></div>`).join("")}
+      </div>
+    </div>`;
+  if (!d.has_data) {
+    body.innerHTML = `${hero}
+      <div class="recap-empty">
+        ${iconImg("recap", "recap-empty-ico")}
+        <p>Chưa có buổi chơi hay trận đấu nào trong ${escapeHtml(d.period.label.toLowerCase())}.</p>
+        <p class="muted small">Chọn tháng khác ở trên, hoặc ghi buổi chơi và lưu kết quả trận để cuối tháng có tổng kết nhé.</p>
+      </div>`;
+    return;
+  }
+  const most = m.most_present || [];
+  const present = most.length
+    ? `<section class="recap-section">
+        <h5>Chăm đi nhất</h5>
+        <ol class="recap-present">
+          ${most
+            .map(
+              (p, i) => `
+            <li>
+              <span class="recap-rank rank-${i + 1}">${i + 1}</span>
+              <span class="recap-present-name">${escapeHtml(p.name)}</span>
+              <span class="recap-present-bar" aria-hidden="true"><i style="width:${Math.max(6, p.rate)}%"></i></span>
+              <span class="recap-present-count">${p.sessions}/${m.sessions} buổi</span>
+            </li>`
+            )
+            .join("")}
+        </ol>
+      </section>`
+    : "";
+  const highlights = recapHighlights(d);
+  const highlightHtml = highlights.length
+    ? `<section class="recap-section">
+        <h5>Điểm nhấn</h5>
+        <div class="recap-highlights">
+          ${highlights
+            .map(
+              (h) => `
+            <div class="recap-hl">
+              ${iconImg(h.icon, "recap-hl-ico")}
+              <div>
+                <small>${escapeHtml(h.label)}</small>
+                <strong>${escapeHtml(h.value)}</strong>
+                <span>${escapeHtml(h.note)}</span>
+              </div>
+            </div>`
+            )
+            .join("")}
+        </div>
+      </section>`
+    : "";
+  const maxCat = Math.max(1, ...m.categories.map((c) => c.amount));
+  const shuttleSpend = recapShuttleSpend(d);
+  const shop = shuttleSpend > 0 ? shuttleShopAffiliate() : null;
+  const money = m.sessions
+    ? `<section class="recap-section">
+        <h5>Tiền bạc</h5>
+        <ul class="recap-cats">
+          ${m.categories
+            .map(
+              (c) => `
+            <li>
+              <span>${escapeHtml(CAT_META[c.category]?.label || c.category)}</span>
+              <span class="recap-cat-bar" aria-hidden="true"><i style="width:${Math.max(4, Math.round((100 * c.amount) / maxCat))}%"></i></span>
+              <strong>${vnd(c.amount)}</strong>
+            </li>`
+            )
+            .join("")}
+        </ul>
+        ${
+          shop
+            ? `<div class="recap-tip">
+                ${iconImg("tube", "recap-tip-ico")}
+                <span>Tiền cầu ${escapeHtml(d.period.label.toLowerCase())}: <b>${vnd(shuttleSpend)}</b>. Mua theo ống / thùng thường rẻ hơn mua lẻ ở sân.</span>
+                <a class="btn btn-secondary btn-xs" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${escapeHtml(shop.cta_text || "Xem giá cầu")} ↗</a>
+              </div>`
+            : ""
+        }
+        <details class="recap-members">
+          <summary>Từng người (${m.members.length})</summary>
+          <table>
+            <thead><tr><th>Tên</th><th>Buổi</th><th>Phần chịu</th><th>TB/buổi</th></tr></thead>
+            <tbody>
+              ${m.members
+                .map(
+                  (p) => `<tr><td>${escapeHtml(p.name)}</td><td>${p.sessions}</td><td>${vnd(p.consumed)}</td><td>${p.sessions ? vnd(p.avg) : "—"}</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </details>
+      </section>`
+    : "";
+  const isOwner = state.group?.role === "owner";
+  const report =
+    d.period.kind === "month" && isOwner && m.sessions && (groupIsPro() || state.monetization?.pro)
+      ? `<button type="button" class="btn btn-secondary" data-recap-report>${groupIsPro() ? "Tải báo cáo Excel" : "🔒 Báo cáo Excel (PRO)"}</button>`
+      : "";
+  body.innerHTML = `${hero}${present}${highlightHtml}${money}
+    <div class="recap-actions">
+      <button type="button" class="btn btn-primary" data-recap-image>${iconImg("picture")} Ảnh gửi nhóm</button>
+      <button type="button" class="btn btn-secondary" data-recap-copy>Copy gửi Zalo</button>
+      ${report}
+    </div>`;
+}
+
+function recapShareLines(d) {
+  const m = d.money;
+  const lines = [`✨ ${d.period.kind === "year" ? "Tổng kết" : "Nhìn lại"} ${d.period.label.toLowerCase()} · ${d.group_name || state.group?.name || ""}`];
+  if (m.sessions) lines.push(`🏸 ${m.sessions} buổi · tổng chi ${vnd(m.total)} (~${vnd(m.avg_session)}/buổi)`);
+  if (m.most_present?.length) lines.push(`🙋 Chăm nhất: ${m.most_present.map((p) => `${p.name} ${p.sessions}/${m.sessions}`).join(", ")}`);
+  recapHighlights(d).forEach((h) => lines.push(`• ${h.label}: ${h.value} (${h.note})`));
+  return lines;
+}
+
+async function copyRecapText() {
+  const d = recapState.data;
+  if (!d) return;
+  const ref = await loadReferral().catch(() => null);
+  const text = [...recapShareLines(d), "", `Chia tiền & tổng kết cầu lông bằng SmashPay: ${referralUrl(ref)}`].join("\n");
+  trackMonetizationEvent("recap_share", "copy");
+  (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => showToast("Đã copy tổng kết. Dán vào nhóm Zalo nhé!"))
+    .catch(() => window.prompt("Copy tổng kết:", text));
+}
+
+function shortVnd(n) {
+  const v = Number(n) || 0;
+  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: v >= 1e8 ? 0 : 2 })} triệu`;
+  if (Math.abs(v) >= 1e3) return `${Math.round(v / 1e3)}k`;
+  return vnd(v);
+}
+
+function drawSparkle(ctx, x, y, r, color) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.quadraticCurveTo(x + r * 0.2, y - r * 0.2, x + r, y);
+  ctx.quadraticCurveTo(x + r * 0.2, y + r * 0.2, x, y + r);
+  ctx.quadraticCurveTo(x - r * 0.2, y + r * 0.2, x - r, y);
+  ctx.quadraticCurveTo(x - r * 0.2, y - r * 0.2, x, y - r);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function drawRecapImage(canvas, d, refLink) {
+  const W = 1080;
+  const PAD = 64;
+  const m = d.money;
+  const g = d.matches;
+  const most = (m.most_present || []).slice(0, 3);
+  const highlights = recapHighlights(d).slice(0, 7);
+  const ROW = 78;
+  const HL = 112;
+  const H = 330 + 230 + (most.length ? 90 + most.length * ROW : 0) + (highlights.length ? 90 + highlights.length * HL : 0) + 60 + 150;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#f0fdfa";
+  ctx.fillRect(0, 0, W, H);
+
+  // Header: the app's mint → teal, with a few sparkles.
+  const grad = ctx.createLinearGradient(0, 0, W, 330);
+  grad.addColorStop(0, "#059669");
+  grad.addColorStop(0.5, "#10b981");
+  grad.addColorStop(1, "#2dd4bf");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, 330);
+  drawSparkle(ctx, W - 120, 92, 30, "#fde68a");
+  drawSparkle(ctx, W - 64, 168, 16, "#fbcfe8");
+  drawSparkle(ctx, W - 190, 236, 12, "#ffffff");
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.font = `700 36px ${SHARE_FONT}`;
+  ctx.fillText(`✨ SmashPay · ${d.period.kind === "year" ? "Tổng kết năm" : "Nhìn lại tháng"}`, PAD, 96);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `800 76px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, d.period.label, W - PAD * 2), PAD, 194);
+  ctx.font = `600 36px ${SHARE_FONT}`;
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.fillText(fitText(ctx, d.group_name || state.group?.name || "", W - PAD * 2), PAD, 262);
+
+  // Big numbers.
+  let y = 370;
+  const tiles = [
+    { value: String(m.sessions), label: "buổi chơi", bg: "#d1fae5", fg: "#047857" },
+    { value: shortVnd(m.total), label: "tổng chi", bg: "#fce7f3", fg: "#be185d" },
+    g.matches ? { value: String(g.matches), label: "trận đã lưu", bg: "#e0f2fe", fg: "#0369a1" } : { value: shortVnd(m.avg_session), label: "mỗi buổi", bg: "#e0f2fe", fg: "#0369a1" },
+  ];
+  const gap = 24;
+  const tw = (W - PAD * 2 - gap * 2) / 3;
+  tiles.forEach((t, i) => {
+    const x = PAD + i * (tw + gap);
+    roundRect(ctx, x, y, tw, 170, 28);
+    ctx.fillStyle = t.bg;
+    ctx.fill();
+    ctx.fillStyle = t.fg;
+    ctx.font = `800 52px ${SHARE_FONT}`;
+    ctx.textAlign = "center";
+    ctx.fillText(fitText(ctx, t.value, tw - 30), x + tw / 2, y + 88);
+    ctx.font = `600 28px ${SHARE_FONT}`;
+    ctx.fillStyle = "#334155";
+    ctx.fillText(t.label, x + tw / 2, y + 136);
+    ctx.textAlign = "left";
+  });
+  y += 230;
+
+  if (most.length) {
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `800 40px ${SHARE_FONT}`;
+    ctx.fillText("Chăm đi nhất", PAD, y + 40);
+    y += 90;
+    const medals = ["#fbbf24", "#cbd5e1", "#fdba74"];
+    most.forEach((p, i) => {
+      ctx.beginPath();
+      ctx.arc(PAD + 26, y + 18, 26, 0, Math.PI * 2);
+      ctx.fillStyle = medals[i];
+      ctx.fill();
+      ctx.fillStyle = "#0f172a";
+      ctx.font = `800 28px ${SHARE_FONT}`;
+      ctx.textAlign = "center";
+      ctx.fillText(String(i + 1), PAD + 26, y + 28);
+      ctx.textAlign = "left";
+      ctx.font = `700 34px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, p.name, 330), PAD + 72, y + 30);
+      const barX = PAD + 420;
+      const barW = W - PAD - barX - 190;
+      roundRect(ctx, barX, y + 6, barW, 26, 13);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fill();
+      roundRect(ctx, barX, y + 6, Math.max(26, (barW * p.rate) / 100), 26, 13);
+      ctx.fillStyle = "#34d399";
+      ctx.fill();
+      ctx.fillStyle = "#047857";
+      ctx.font = `700 30px ${SHARE_FONT}`;
+      ctx.textAlign = "right";
+      ctx.fillText(`${p.sessions}/${m.sessions} buổi`, W - PAD, y + 30);
+      ctx.textAlign = "left";
+      y += ROW;
+    });
+  }
+
+  if (highlights.length) {
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `800 40px ${SHARE_FONT}`;
+    ctx.fillText("Điểm nhấn", PAD, y + 40);
+    y += 90;
+    highlights.forEach((h, i) => {
+      // Two lines: the title small, then the name / score in bold followed by the detail.
+      roundRect(ctx, PAD, y, W - PAD * 2, HL - 14, 20);
+      ctx.fillStyle = i % 2 ? "#ffffff" : "#ecfdf5";
+      ctx.fill();
+      ctx.fillStyle = "#0f766e";
+      ctx.font = `600 26px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, h.label, W - PAD * 2 - 48), PAD + 24, y + 38);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = `800 34px ${SHARE_FONT}`;
+      const value = fitText(ctx, h.value, (W - PAD * 2 - 48) * 0.6);
+      ctx.fillText(value, PAD + 24, y + 82);
+      const vw = ctx.measureText(value).width;
+      ctx.fillStyle = "#475569";
+      ctx.font = `500 28px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, `· ${h.note}`, W - PAD * 2 - 48 - vw - 14), PAD + 24 + vw + 14, y + 82);
+      y += HL;
+    });
+  }
+
+  const footY = H - 150;
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(0, footY, W, 150);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `700 34px ${SHARE_FONT}`;
+  ctx.fillText("Chia tiền & tổng kết cầu lông · miễn phí", PAD, footY + 62);
+  ctx.fillStyle = "#6ee7b7";
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, refLink.replace(/^https?:\/\//, ""), W - PAD * 2), PAD, footY + 112);
+}
+
+async function openRecapImage() {
+  const d = recapState.data;
+  if (!d) return;
+  try {
+    const ref = await loadReferral();
+    const canvas = document.createElement("canvas");
+    drawRecapImage(canvas, d, referralUrl(ref));
+    trackMonetizationEvent("recap_share", "image");
+    await presentShareImage(canvas, {
+      fileName: `smashpay-nhin-lai-${d.period.key}.png`,
+      text: `✨ ${d.period.label} của ${d.group_name || "nhóm"}: ${d.money.sessions} buổi, tổng chi ${vnd(d.money.total)}. Tổng kết bằng SmashPay: ${referralUrl(ref)}`,
+      title: "Ảnh tổng kết",
+      hint: "Gửi ảnh vào nhóm Zalo để cả nhóm cùng nhìn lại. Trên điện thoại có thể nhấn giữ ảnh để lưu hoặc chuyển tiếp.",
+      source: "recap",
+    });
+  } catch (err) {
+    showToast(err.message || "Không tạo được ảnh.");
+  }
+}
+
+function bindRecapEvents() {
+  document.addEventListener("click", (e) => {
+    const opener = e.target.closest("[data-recap-open]");
+    if (opener) {
+      openRecap(opener.dataset.recapOpen);
+      return;
+    }
+    if (!e.target.closest("#modal-recap")) return;
+    if (e.target.closest("[data-recap-image]")) openRecapImage();
+    else if (e.target.closest("[data-recap-copy]")) copyRecapText();
+    else if (e.target.closest("[data-recap-report]")) downloadMonthReport(recapState.data?.period?.key || "");
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target && e.target.id === "recap-period") loadRecap(e.target.value);
+  });
+}
+
 function bindGrowthEvents() {
   bindDebtEvents();
   bindSignupEvents();
@@ -9990,6 +10442,7 @@ function bindGrowthEvents() {
   bindShuttleEvents();
   bindMatchUndoEvents();
   bindTournamentEvents();
+  bindRecapEvents();
   bindAffiliateCarousel();
   document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-open-advisor]");

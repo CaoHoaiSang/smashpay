@@ -47,6 +47,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "tournament_open",
         "tournament_share",
         "player_profile_open",
+        "recap_open",
+        "recap_share",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]

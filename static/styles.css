@@ -6797,6 +6797,344 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* Group recap (Nhìn lại tháng / năm) */
+.recap-card {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px 14px;
+  background: linear-gradient(135deg, #fdf2f8 0%, #f0fdfa 100%);
+  border: 1.5px solid #fbcfe8;
+}
+.recap-card.is-year-time {
+  background: linear-gradient(135deg, #fce7f3 0%, #ecfeff 55%, #fef9c3 100%);
+  border-color: #f9a8d4;
+}
+.recap-card-ico {
+  width: 52px;
+  height: 52px;
+}
+.recap-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.recap-card-text strong {
+  color: #065f46;
+  font-size: 1rem;
+}
+.recap-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+@media (max-width: 560px) {
+  .recap-card {
+    grid-template-columns: auto 1fr;
+  }
+  .recap-card-actions {
+    grid-column: 1 / -1;
+    justify-content: stretch;
+  }
+  .recap-card-actions .btn {
+    flex: 1;
+  }
+}
+#recap-body.is-loading {
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.recap-hero {
+  padding: 16px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #059669 0%, #10b981 45%, #2dd4bf 100%);
+  color: #fff;
+}
+.recap-hero-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.recap-hero-head small {
+  display: block;
+  opacity: 0.9;
+  font-weight: 600;
+}
+.recap-hero-head h4 {
+  margin: 2px 0 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #fff;
+}
+.recap-hero .recap-period {
+  /* The global select rule uses !important: a compact pill needs the same. */
+  width: auto !important;
+  max-width: 48%;
+  margin: 0;
+  padding: 6px 34px 6px 14px !important;
+  border: none !important;
+  border-radius: 999px !important;
+  background-color: rgba(255, 255, 255, 0.94) !important;
+  background-position: right 10px center !important;
+  box-shadow: none !important;
+  color: #065f46 !important;
+  font-weight: 700 !important;
+}
+.recap-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.recap-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.95);
+  color: #0f172a;
+}
+.recap-stat strong {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: #047857;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.recap-stat span {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+.recap-section {
+  margin-top: 16px;
+}
+.recap-section h5 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+  color: #065f46;
+}
+.recap-present {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.recap-present li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(60px, 1.2fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  background: #f8fafc;
+}
+.recap-rank {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 0.8rem;
+  font-weight: 800;
+  background: #e2e8f0;
+  color: #0f172a;
+}
+.recap-rank.rank-1 {
+  background: #fde68a;
+}
+.recap-rank.rank-3 {
+  background: #fed7aa;
+}
+.recap-present-name {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recap-present-bar,
+.recap-cat-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+.recap-present-bar i,
+.recap-cat-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #6ee7b7, #10b981);
+}
+.recap-present-count {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #047857;
+  white-space: nowrap;
+}
+.recap-highlights {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.recap-hl {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: #fff;
+  border: 1.5px solid #d1fae5;
+}
+.recap-hl:nth-child(3n + 2) {
+  border-color: #fbcfe8;
+}
+.recap-hl:nth-child(3n) {
+  border-color: #bae6fd;
+}
+.recap-hl-ico {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+.recap-hl div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.recap-hl small {
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+.recap-hl strong {
+  font-size: 0.98rem;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+.recap-hl span {
+  font-size: 0.78rem;
+  color: #475569;
+}
+.recap-cats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.recap-cats li {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.88rem;
+}
+.recap-cats strong {
+  font-variant-numeric: tabular-nums;
+}
+.recap-cat-bar i {
+  background: linear-gradient(90deg, #f9a8d4, #ec4899);
+}
+.recap-tip {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: #fffbeb;
+  border: 1px dashed #fcd34d;
+  font-size: 0.84rem;
+}
+.recap-tip-ico {
+  width: 30px;
+  height: 30px;
+}
+@media (max-width: 520px) {
+  .recap-tip {
+    grid-template-columns: auto 1fr;
+  }
+  .recap-tip .btn {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+.recap-members {
+  margin-top: 10px;
+}
+.recap-members summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: #047857;
+  font-size: 0.88rem;
+}
+.recap-members table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+.recap-members th,
+.recap-members td {
+  padding: 5px 6px;
+  border-bottom: 1px solid #f1f5f9;
+  text-align: right;
+  white-space: nowrap;
+}
+.recap-members th:first-child,
+.recap-members td:first-child {
+  text-align: left;
+  white-space: normal;
+}
+.recap-members th {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.recap-empty {
+  margin-top: 16px;
+  text-align: center;
+}
+.recap-empty-ico {
+  width: 64px;
+  height: 64px;
+}
+.recap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.recap-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 520px) {
+  .recap-actions .btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+  .recap-hero-head {
+    flex-direction: column;
+  }
+  .recap-hero .recap-period {
+    max-width: 100%;
+  }
+  .recap-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .recap-stat:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Knockout tournament (Giải mini · loại trực tiếp) */
 .tour-format {
   display: grid;

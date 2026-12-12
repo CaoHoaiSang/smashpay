@@ -432,6 +432,8 @@
         tournament_open: "Mở Giải mini",
         tournament_create: "Tạo giải mini",
         tournament_share: "Chia sẻ kết quả giải mini",
+        recap_open: "Mở Nhìn lại tháng / năm",
+        recap_share: "Chia sẻ tổng kết tháng / năm (ảnh / copy)",
         pairing_plan: "Chia cặp cân sức (lượt được xếp)",
         pro_open: "Mở bảng giá PRO",
         pro_plan: "Chọn gói PRO",

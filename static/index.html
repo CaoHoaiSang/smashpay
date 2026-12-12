@@ -400,6 +400,18 @@
         <div id="debts-list" class="debts-list"></div>
       </div>
 
+      <div id="recap-card" class="card recap-card hidden">
+        <img class="recap-card-ico" src="/static/img/icons/recap.svg" alt="" aria-hidden="true" />
+        <div class="recap-card-text">
+          <strong id="recap-card-title">Nhìn lại cùng nhóm</strong>
+          <span class="muted small">Ai chăm nhất, tiền sân bao nhiêu, cặp nào ăn ý, trận nào kịch tính nhất — kèm ảnh gửi Zalo.</span>
+        </div>
+        <div class="recap-card-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-recap-open="month">Tháng này</button>
+          <button type="button" class="btn btn-primary btn-sm" data-recap-open="year" id="btn-recap-year">Cả năm</button>
+        </div>
+      </div>
+
       <div id="history-content-box" class="card">
         <div class="section-head">
           <div>
@@ -1595,6 +1607,16 @@
         <button class="icon-close" data-close-modal="modal-player" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body" id="player-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-recap" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Nhìn lại">
+    <div class="modal-card modal-lg recap-modal">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/recap.svg" alt="" aria-hidden="true" /> <span id="recap-modal-title">Nhìn lại</span></h3>
+        <button class="icon-close" data-close-modal="modal-recap" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="recap-body"></div>
     </div>
   </div>
 
