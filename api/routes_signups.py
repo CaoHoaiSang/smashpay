@@ -117,6 +117,22 @@ def _deposit_receiver(cur, signup: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
+# Signing up is a promise to the group. Players who cannot come give their place up
+# ("nhường chỗ") at least this many hours before the start, so a waiting player can
+# still come. Giving it up later is still allowed and never punished.
+GIVE_UP_NOTICE_HOURS = 6
+
+
+def hours_before_start(starts_at: str, now: Optional[datetime] = None) -> Optional[float]:
+    """Hours from now (VN time) to the start, negative once it began; None without a time."""
+    try:
+        start = datetime.strptime(str(starts_at or ""), "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+    except ValueError:
+        return None
+    now = now or datetime.now(VN_TZ)
+    return (start - now).total_seconds() / 3600
+
+
 def _public_view(cur, signup) -> Dict[str, Any]:
     signup = dict(signup)
     lists = _entries(cur, signup)
@@ -142,6 +158,7 @@ def _public_view(cur, signup) -> Dict[str, Any]:
         "waitlist": [{"id": e["id"], "name": e["name"], "paid": e["paid_amount"] > 0} for e in lists["waitlist"]],
         "deposit": deposit,
         "deposit_to": receiver,
+        "notice_hours": GIVE_UP_NOTICE_HOURS,
     }
 
 
@@ -591,9 +608,15 @@ def public_cancel_entry(token: str, entry_id: int, payload: SignupCancelIn):
             # The organiser keeps the deposit book: they cancel and hand the deposit back.
             raise HTTPException(status_code=409, detail="Bạn đã cọc rồi — nhắn trưởng nhóm để hủy và nhận lại tiền cọc nhé.")
         waiting = _waiting_ids(cur, row)
+        was_going = entry_id not in waiting
         cur.execute("DELETE FROM signup_entries WHERE id = ?", (entry_id,))
-        _promote(cur, row, waiting)
-        return _public_view(cur, row)
+        moved_up = _promote(cur, row, waiting)
+        hours = hours_before_start(row["starts_at"])
+        late = was_going and hours is not None and hours < GIVE_UP_NOTICE_HOURS
+        record_monetization_event(
+            cur, "signup_cancel", "wait" if not was_going else "late" if late else "early", row["group_id"]
+        )
+        return {**_public_view(cur, row), "gave_up": {"was_going": was_going, "late": late, "moved_up": moved_up}}
 
 
 # ---------- Calendar file (Thêm vào lịch) ----------

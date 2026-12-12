@@ -6797,6 +6797,60 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* Ghi tên là lời hứa · Nhường chỗ (sign-up commitment and giving a place up) */
+.signup-promise {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 12px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: #f5f3ff;
+  color: #4c1d95;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.signup-promise.is-mine {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+.signup-promise-ico {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-top: 1px;
+}
+.signup-gaveup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #fdf2f8, #f0fdf4);
+  border: 1px solid #fbcfe8;
+}
+.signup-gaveup-text {
+  flex: 1 1 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+.signup-gaveup-text strong {
+  color: #9d174d;
+  font-size: 0.95rem;
+}
+.signup-gaveup .btn {
+  flex: none;
+}
+.signup-giveup-btn {
+  white-space: nowrap;
+}
+
 /* Nhắc nộp quỹ 2 tầng: group message without names + private messages */
 .fund-remind-step {
   margin-bottom: 14px;

@@ -3533,7 +3533,7 @@ function bindFundEvents() {
 
 const SIGNUP_DEVICE_KEY = "smashpay.signupDevice"; // random id so this phone can cancel its own names
 const SIGNUP_MINE_KEY = "smashpay.signupMine"; // { [token]: [entry ids signed up from this phone] }
-const signupState = { list: [], groupId: null, manageId: null, publicToken: "", publicData: null, busy: false };
+const signupState = { list: [], groupId: null, manageId: null, publicToken: "", publicData: null, busy: false, gaveUp: null };
 
 function signupDeviceKey() {
   let key = localStorage.getItem(SIGNUP_DEVICE_KEY) || "";
@@ -3887,11 +3887,108 @@ async function submitSignupCreate(e) {
   }
 }
 
+// ----- Ghi tên là lời hứa · Nhường chỗ -----
+// Signing up is framed as a small promise to the group, with a clear deadline to give the
+// place up. Giving it up is a kind act ("nhường chỗ"), thanked and turned into a message
+// that hands the place to the next waiting player, never a public "bùng kèo" mark.
+
+function signupNoticeHours(s) {
+  return Number(s?.notice_hours) || 6;
+}
+
+// "13:00, Thứ 5 17/12" — when to give the place up by; null without a start time.
+function signupGiveUpDeadline(s) {
+  const [day, time] = String(s?.starts_at || "").split(" ");
+  const [y, m, d] = (day || "").split("-").map(Number);
+  const [hh, mm] = (time || "").split(":").map(Number);
+  if (!y || !m || !d || !Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  // Start in Vietnam time (UTC+7), whatever the phone's own time zone.
+  const startMs = Date.UTC(y, m - 1, d, hh - 7, mm);
+  const at = new Date(startMs - signupNoticeHours(s) * 3600000);
+  const vn = new Date(at.getTime() + 7 * 3600000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const text = `${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}, ${WEEKDAYS_VI[vn.getUTCDay()]} ${pad(vn.getUTCDate())}/${pad(vn.getUTCMonth() + 1)}`;
+  return { text, passed: Date.now() > at.getTime(), started: Date.now() > startMs };
+}
+
+function signupPromiseHtml(s, mine) {
+  if (s.status !== "open") return "";
+  const notice = signupNoticeHours(s);
+  const myPlaces = s.going.filter((e) => mine.has(e.id) && !e.paid);
+  if (myPlaces.length) {
+    const dl = signupGiveUpDeadline(s);
+    if (dl?.started) return "";
+    const when = !dl
+      ? "càng sớm càng tốt"
+      : dl.passed
+      ? "ngay khi biết — sát giờ rồi, nhớ báo nhóm nữa nhé"
+      : `trước <strong>${escapeHtml(dl.text)}</strong>`;
+    return `<div class="signup-promise is-mine">
+        ${iconImg("ticket", "signup-promise-ico")}
+        <span>Bạn đã giữ chỗ — cả nhóm tính cả bạn rồi! Nếu bận, bấm <strong>Nhường chỗ</strong> ${when}${
+          s.waitlist.length ? " để bạn đang chờ vào thay" : ""
+        }.</span>
+      </div>`;
+  }
+  if (s.going.some((e) => mine.has(e.id))) return "";
+  return `<p class="signup-promise">
+      ${iconImg("ticket", "signup-promise-ico")}
+      <span>Ghi tên là hứa với nhóm. Bận thì bấm <strong>Nhường chỗ</strong> trước ${notice} tiếng để ${
+        s.slots ? "bạn đang chờ vào thay" : "nhóm biết số người"
+      }.</span>
+    </p>`;
+}
+
+function signupGaveUpText(s, g) {
+  const when = signupWhen(s.starts_at);
+  const link = signupLink(s.token);
+  if (g.moved_up.length) {
+    const names = g.moved_up.join(", ");
+    return `Mình bận buổi ${when} nên đã nhường chỗ cho ${names} 🙏 ${names} vào sân nhé! 🏸\n👉 ${link}`;
+  }
+  const left = s.slots ? Math.max(0, s.slots - s.going.length) : 0;
+  return `Mình bận buổi ${when} nên nhường lại chỗ 🙏 ${
+    left ? `Còn ${left} chỗ trống — ai đi thì ghi tên giúp nhé:` : "Ai đi thay thì ghi tên giúp nhé:"
+  }\n👉 ${link}`;
+}
+
+function signupGaveUpHtml(s) {
+  const g = signupState.gaveUp;
+  if (!g || g.token !== s.token || !g.was_going) return "";
+  return `<div class="signup-gaveup" role="status">
+      <div class="signup-gaveup-text">
+        <strong>${g.late ? "Cảm ơn bạn đã báo!" : "Cảm ơn bạn đã báo sớm!"} 🙏</strong>
+        <span>${
+          g.moved_up.length
+            ? `<b>${escapeHtml(g.moved_up.join(", "))}</b> đã vào thay chỗ của bạn.`
+            : "Chỗ của bạn đã mở lại cho người khác."
+        }${g.late ? ` Lần sau báo trước ${signupNoticeHours(s)} tiếng để nhóm kịp tìm người nhé.` : ""}</span>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" data-signup-gaveup-share>${
+        g.moved_up.length ? "Báo trong nhóm Zalo" : "Báo nhóm: còn chỗ trống"
+      }</button>
+    </div>`;
+}
+
+function shareSignupGaveUp() {
+  const s = signupState.publicData;
+  const g = signupState.gaveUp;
+  if (!s || !g) return;
+  const text = signupGaveUpText(s, g);
+  trackMonetizationEvent("signup_cancel", "share");
+  (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => showToast("Đã copy lời báo. Dán vào nhóm Zalo nhé!"))
+    .catch(() => window.prompt("Copy lời báo:", text));
+}
+
 function signupShareText(s) {
   const lines = [
     `🏸 ${s.title}`,
     `🕖 ${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}`,
     s.slots ? `👥 ${s.slots} chỗ — ai đánh ghi tên giữ chỗ nhé, hết chỗ vào danh sách chờ` : "👥 Ai đánh ghi tên nhé",
+    s.slots
+      ? `🤝 Ghi tên là đi nhé — bận thì vào link bấm "Nhường chỗ" trước ${signupNoticeHours(s)} tiếng để bạn đang chờ vào thay`
+      : `🤝 Ghi tên là đi nhé — bận thì vào link bấm "Nhường chỗ" sớm để nhóm biết số người`,
   ];
   if (s.guest_fee) lines.push(`🎟️ Khách vãng lai: ${vnd(s.guest_fee)}/người`);
   if (s.note) lines.push(`📝 ${s.note}`);
@@ -4203,6 +4300,7 @@ function bindSignupEvents() {
   pub?.addEventListener("click", (e) => {
     const cancel = e.target.closest("[data-signup-cancel]");
     if (cancel) return cancelPublicSignup(Number(cancel.dataset.signupCancel));
+    if (e.target.closest("[data-signup-gaveup-share]")) return shareSignupGaveUp();
     const acc = e.target.closest("[data-signup-copy-acc]");
     if (acc) {
       trackMonetizationEvent("signup_deposit", "copy_acc");
@@ -4227,6 +4325,7 @@ function bindSignupEvents() {
 async function openPublicSignup(token) {
   signupState.publicToken = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
   if (!signupState.publicToken) return;
+  signupState.gaveUp = null;
   openModal("modal-signup-public");
   document.getElementById("signup-public-body").innerHTML = `<p class="muted small">Đang mở danh sách…</p>`;
   try {
@@ -4253,7 +4352,11 @@ function renderPublicSignup(highlightId = 0) {
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
       <span class="signup-person">${escapeHtml(e.name)}${mine.has(e.id) ? ` <small>(bạn)</small>` : ""}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
       ${e.paid ? `<span class="signup-paid-pill">✓ đã cọc</span>` : ""}
-      ${mine.has(e.id) && s.status === "open" && !e.paid ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-cancel="${e.id}">Hủy</button>` : ""}
+      ${
+        mine.has(e.id) && s.status === "open" && !e.paid
+          ? `<button type="button" class="btn btn-ghost btn-xs signup-giveup-btn" data-signup-cancel="${e.id}">${waiting ? "Rời hàng chờ" : "Nhường chỗ"}</button>`
+          : ""
+      }
     </li>`;
   const full = s.slots && s.going.length >= s.slots;
   const myPromoted = s.going.filter((e) => mine.has(e.id) && e.promoted);
@@ -4306,6 +4409,7 @@ function renderPublicSignup(highlightId = 0) {
       ${s.guest_fee ? `<span class="signup-fee-pill">Khách vãng lai: ${vnd(s.guest_fee)}/người</span>` : ""}
       ${s.deposit ? `<span class="signup-fee-pill">Cọc giữ chỗ: ${vnd(s.deposit)}</span>` : ""}
     </div>
+    ${signupGaveUpHtml(s)}
     ${promoted}
     ${deposit}
     ${s.note ? `<p class="signup-note">${escapeHtml(s.note)}</p>` : ""}
@@ -4315,10 +4419,11 @@ function renderPublicSignup(highlightId = 0) {
       s.status === "open"
         ? `<form class="signup-add signup-add-public" data-signup-public-add>
             <input type="text" maxlength="40" placeholder="Tên của bạn" aria-label="Tên của bạn" autocomplete="nickname" />
-            <button type="submit" class="btn btn-primary">${full ? "Vào danh sách chờ" : "Đăng ký"}</button>
+            <button type="submit" class="btn btn-primary">${full ? "Vào danh sách chờ" : "Mình đi!"}</button>
           </form>`
         : `<p class="warning-banner">Lịch này đã đóng đăng ký.</p>`
     }
+    ${signupPromiseHtml(s, mine)}
     <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
     ${s.going.length ? `<ol class="signup-people">${s.going.map((e, i) => row(e, i, false)).join("")}</ol>` : `<p class="muted small">Chưa có ai — bạn là người đầu tiên!</p>`}
     ${s.waitlist.length ? `<h4 class="signup-sub">Danh sách chờ (${s.waitlist.length})</h4><ol class="signup-people">${s.waitlist.map((e, i) => row(e, i, true)).join("")}</ol>` : ""}
@@ -4342,6 +4447,7 @@ async function submitPublicSignup(input) {
       body: JSON.stringify({ name, device_key: signupDeviceKey() }),
     });
     signupState.publicData = res;
+    signupState.gaveUp = null;
     if (!res.duplicate) setSignupMine(s.token, [...signupMine(s.token), res.entry_id]);
     renderPublicSignup(res.entry_id);
     showToast(
@@ -4360,15 +4466,26 @@ async function submitPublicSignup(input) {
 
 async function cancelPublicSignup(entryId) {
   const s = signupState.publicData;
-  if (!s || !confirm("Hủy đăng ký của bạn?")) return;
+  if (!s) return;
+  const waiting = s.waitlist.some((e) => e.id === entryId);
+  const next = s.waitlist[0];
+  const question = waiting
+    ? "Rời danh sách chờ?"
+    : next
+    ? `Nhường chỗ cho ${next.name} (đang chờ số 1)?`
+    : "Nhường chỗ của bạn? Chỗ sẽ mở lại cho người khác.";
+  if (!confirm(question)) return;
   try {
-    signupState.publicData = await api(`/api/public/signups/${s.token}/entries/${entryId}/cancel`, {
+    const res = await api(`/api/public/signups/${s.token}/entries/${entryId}/cancel`, {
       method: "POST",
       body: JSON.stringify({ device_key: signupDeviceKey() }),
     });
+    signupState.publicData = res;
+    signupState.gaveUp = res.gave_up ? { ...res.gave_up, token: res.token } : null;
     setSignupMine(s.token, signupMine(s.token).filter((id) => id !== entryId));
     renderPublicSignup();
-    showToast("Đã hủy đăng ký.");
+    if (waiting) showToast("Đã rời danh sách chờ.");
+    else document.querySelector("#signup-public-body .signup-gaveup")?.scrollIntoView({ behavior: "smooth", block: "center" });
   } catch (err) {
     showToast(err.message);
   }

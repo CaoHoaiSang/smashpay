@@ -436,6 +436,7 @@
         signup_notify: "Báo có chỗ cho người chờ (copy Zalo)",
         signup_deposit: "Cọc giữ chỗ (đánh dấu đã cọc / nhắc cọc / bấm khóa PRO)",
         signup_calendar: "Thêm lịch đánh vào lịch điện thoại",
+        signup_cancel: "Nhường chỗ (sớm / muộn / rời hàng chờ / báo nhóm)",
         recap_share: "Chia sẻ tổng kết tháng / năm (ảnh / copy)",
         pairing_plan: "Chia cặp cân sức (lượt được xếp)",
         pro_open: "Mở bảng giá PRO",

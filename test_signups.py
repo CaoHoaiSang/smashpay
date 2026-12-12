@@ -405,3 +405,60 @@ def test_deposit_switch_defaults_to_pro_only():
 
     assert normalize_editable_config({"pro": {"enabled": True, "price_month": 29000}})["pro"]["deposit_pro_only"] is True
     assert normalize_editable_config({"pro": {"enabled": True, "deposit_pro_only": False}})["pro"]["deposit_pro_only"] is False
+
+
+def test_giving_a_place_up_hands_it_on_and_says_if_it_was_late():
+    from datetime import datetime, timedelta
+
+    from api.routes_signups import GIVE_UP_NOTICE_HOURS, hours_before_start
+    from monetization import VN_TZ
+
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=VN_TZ)
+    assert hours_before_start("2026-12-18 19:00", now) == 7
+    assert hours_before_start("2026-12-18 11:30", now) == -0.5
+    assert hours_before_start("2026-12-18", now) is None
+
+    with TestClient(app) as client:
+        token, _ids = _group(client, name="CLB Nhường Chỗ")
+        soon = datetime.now(VN_TZ) + timedelta(hours=2)
+        later = datetime.now(VN_TZ) + timedelta(days=3)
+
+        def sheet_at(when):
+            return _sheet(client, token, slots=1, date=when.strftime("%Y-%m-%d"), time=when.strftime("%H:%M"))
+
+        def join(link, name):
+            body = {"name": name, "device_key": f"device-{name}-123"}
+            return client.post(f"/api/public/signups/{link}/entries", json=body).json()["entry_id"]
+
+        def give_up(link, entry, name):
+            body = {"device_key": f"device-{name}-123"}
+            res = client.post(f"/api/public/signups/{link}/entries/{entry}/cancel", json=body)
+            assert res.status_code == 200, res.text
+            return res.json()
+
+        # Days ahead: given up early, the first waiting player takes the place.
+        early = sheet_at(later)["token"]
+        an = join(early, "An")
+        join(early, "Bình")
+        view = client.get(f"/api/public/signups/{early}").json()
+        assert view["notice_hours"] == GIVE_UP_NOTICE_HOURS
+        res = give_up(early, an, "An")
+        assert res["gave_up"] == {"was_going": True, "late": False, "moved_up": ["Bình"]}
+        assert [e["name"] for e in res["going"]] == ["Bình"]
+
+        # Two hours before: still allowed, flagged as late; nobody waiting, nobody moves up.
+        close = sheet_at(soon)["token"]
+        chi = join(close, "Chi")
+        res = give_up(close, chi, "Chi")
+        assert res["gave_up"] == {"was_going": True, "late": False if GIVE_UP_NOTICE_HOURS <= 2 else True, "moved_up": []}
+        assert res["going"] == []
+
+        # Leaving the waiting list is not giving a place up.
+        dung = join(early, "Dũng")
+        res = give_up(early, dung, "Dũng")
+        assert res["gave_up"] == {"was_going": False, "late": False, "moved_up": []}
+
+        # A sheet with no time is never late.
+        no_time = _sheet(client, token, slots=1, date=later.strftime("%Y-%m-%d"), time="")["token"]
+        em = join(no_time, "Em")
+        assert give_up(no_time, em, "Em")["gave_up"]["late"] is False

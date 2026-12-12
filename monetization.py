@@ -51,6 +51,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "recap_share",
         "signup_notify",
         "signup_calendar",
+        "signup_cancel",
         "signup_deposit",
     }
 )
