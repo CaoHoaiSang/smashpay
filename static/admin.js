@@ -434,6 +434,7 @@
         tournament_share: "Chia sẻ kết quả giải mini",
         recap_open: "Mở Nhìn lại tháng / năm",
         signup_notify: "Báo có chỗ cho người chờ (copy Zalo)",
+        signup_deposit: "Cọc giữ chỗ (đánh dấu đã cọc / nhắc cọc / bấm khóa PRO)",
         signup_calendar: "Thêm lịch đánh vào lịch điện thoại",
         recap_share: "Chia sẻ tổng kết tháng / năm (ảnh / copy)",
         pairing_plan: "Chia cặp cân sức (lượt được xếp)",
@@ -851,6 +852,8 @@
         <p class="muted small" style="margin:0;">Mỗi nhóm chỉ dùng thử 1 lần (nhóm từng có PRO thì không). Ngày tặng giới thiệu chỉ cộng 1 lần khi bạn bật PRO trả phí từ 30 ngày trở lên cho nhóm được mời.</p>
         <div style="margin-top:10px;">${adminSwitch("pro.fund_pro_only", pro.fund_pro_only, "Quỹ nhóm chỉ dành cho nhóm PRO")}</div>
         <p class="muted small" style="margin:4px 0 0;">Bật: nhóm miễn phí vẫn xem được quỹ nhưng muốn ghi nộp quỹ / trừ quỹ phải nâng cấp (hoặc dùng thử). Tắt: miễn phí cho mọi nhóm. Chỉ có hiệu lực khi đang bật bán PRO.</p>
+        <div style="margin-top:10px;">${adminSwitch("pro.deposit_pro_only", pro.deposit_pro_only !== false, "Cọc giữ chỗ (phiếu đăng ký) chỉ dành cho nhóm PRO")}</div>
+        <p class="muted small" style="margin:4px 0 0;">Bật (mặc định): trưởng nhóm miễn phí thấy nút "🔒 Thu cọc giữ chỗ" mở popup PRO. Tiền cọc luôn chuyển thẳng vào tài khoản người nhận trong nhóm, app không giữ tiền.</p>
       </section>`
           : ""
       }

@@ -325,6 +325,15 @@ function moneyOrFallback(value, fallback) {
 }
 
 function netOriginHtml(r) {
+  const deposit = Number(r.prepaid_out)
+    ? `<div class="net-origin">Gồm ${vnd(r.prepaid_out)} đã cọc trước</div>`
+    : Number(r.prepaid_in)
+    ? `<div class="net-origin">Đã nhận ${vnd(r.prepaid_in)} tiền cọc</div>`
+    : "";
+  return depositlessNetOrigin(r) + deposit;
+}
+
+function depositlessNetOrigin(r) {
   const merged = Boolean(r.paid_by_name) || (r.paid_for_names && r.paid_for_names.length);
   if (!merged) return "";
   const rawText = formatSigned(r.raw_net);
@@ -2876,7 +2885,7 @@ function renderShuttleCard() {
         <span class="shuttle-low-actions">
           ${
             shop
-              ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${escapeHtml(shop.cta_text || "Mua cầu")} ↗</a>`
+              ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${escapeHtml(shop.cta_text || "Mua cầu")} ↗</a><small class="ad-label">Link tiếp thị</small>`
               : ""
           }
           ${advisorEnabled() ? `<button type="button" class="btn btn-secondary btn-xs" data-shuttle-advice>Nên mua cầu nào?</button>` : ""}
@@ -3478,6 +3487,115 @@ function signupGoogleCalendarUrl(s) {
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
+// ----- Cọc giữ chỗ (deposit per place) -----
+
+function renderSessionDeposits() {
+  const box = document.getElementById("session-deposit-box");
+  if (!box) return;
+  const list = state.current?.prepayments || [];
+  if (!list.length) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const total = list.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  box.innerHTML = `
+    ${iconImg("piggy", "session-deposit-ico")}
+    <div class="session-deposit-main">
+      <strong>Đã cọc trước ${vnd(total)}</strong>
+      <span class="muted small">Đã trừ vào tiền phải chuyển của từng người bên dưới.</span>
+      <ul>
+        ${list
+          .map(
+            (p) => `<li><span>${escapeHtml(p.from_name)} → ${escapeHtml(p.to_name)}: <b>${vnd(p.amount)}</b></span>
+              <button type="button" class="btn btn-ghost btn-xs" data-prepayment-remove="${p.id}" aria-label="Bỏ khoản cọc của ${escapeHtml(p.from_name)}">Bỏ</button></li>`
+          )
+          .join("")}
+      </ul>
+    </div>`;
+  box.classList.remove("hidden");
+}
+
+async function removeSessionDeposit(id) {
+  const sess = state.current?.session;
+  const item = (state.current?.prepayments || []).find((p) => Number(p.id) === Number(id));
+  if (!sess || !item) return;
+  if (!confirm(`Bỏ khoản cọc ${vnd(item.amount)} của ${item.from_name}? (VD đã trả lại cọc ngoài app) — ${item.from_name} sẽ phải chuyển đủ phần của mình.`)) return;
+  try {
+    state.current = await api(`/api/sessions/${sess.id}/prepayments/${id}`, { method: "DELETE" });
+    renderCurrentSession();
+    showToast("Đã bỏ khoản cọc.");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function signupDepositLocked() {
+  // state.monetization.pro only exists while PRO is on sale.
+  return Boolean(state.monetization?.pro?.deposit_pro_only && !groupIsPro());
+}
+
+function signupIsDepositReceiver(s, e) {
+  // The receiver does not pay a deposit to themselves (names compared like the server does).
+  const key = (name) => removeVietnameseTones(name).toLowerCase().replace(/\s+/g, " ").trim();
+  return Boolean(s.deposit_to && key(e.name) === key(s.deposit_to.name));
+}
+
+function signupDepositReceivers() {
+  return (state.members || []).filter((m) => String(m.account_no || "").trim());
+}
+
+function signupDepositReceiverOptions(selectedId) {
+  const people = signupDepositReceivers();
+  if (!people.length) return `<option value="">Chưa ai có STK — thêm ở tab Thành viên</option>`;
+  const pick = people.some((m) => Number(m.id) === Number(selectedId)) ? Number(selectedId) : Number(people[0].id);
+  return people
+    .map(
+      (m) =>
+        `<option value="${m.id}" ${Number(m.id) === pick ? "selected" : ""}>${escapeHtml(m.name)} · ${escapeHtml(m.bank_id || "")} •••${escapeHtml(
+          String(m.account_no).trim().slice(-4)
+        )}</option>`
+    )
+    .join("");
+}
+
+function openDepositUpgrade() {
+  trackMonetizationEvent("signup_deposit", "locked");
+  if (state.group?.role === "owner") return openProModal("signup_deposit");
+  showToast("Cọc giữ chỗ dành cho nhóm PRO — nhờ trưởng nhóm nâng cấp (có dùng thử).");
+}
+
+function signupDepositNote(s, names) {
+  const who = removeVietnameseTones(names.join(" ")).toUpperCase().replace(/\s+/g, " ").trim();
+  return `COC ${String(s.token || "").slice(0, 6)} ${who}`.slice(0, 50).trim();
+}
+
+function signupDepositQr(s, names, amount, format = "svg") {
+  const to = s.deposit_to;
+  if (!to || !to.account_no) return "";
+  const url = buildVietQrUrl({
+    bankId: to.bank_id,
+    accountNo: to.account_no,
+    accountName: to.account_name || removeVietnameseTones(to.name).toUpperCase(),
+    amount,
+    addInfo: signupDepositNote(s, names),
+  });
+  return format === "png" ? url.replace("-compact2.svg?", "-compact2.png?") : url;
+}
+
+function signupDepositRemindText(s) {
+  const unpaid = (s.going || []).filter((e) => !e.paid && !signupIsDepositReceiver(s, e));
+  const to = s.deposit_to || {};
+  const lines = [
+    `🎟️ Cọc giữ chỗ ${s.title} (${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}): ${vnd(s.deposit)}/người`,
+    `⏳ Chưa cọc: ${unpaid.map((e) => e.name).join(", ")}`,
+    `🏦 ${to.bank_id || ""} ${to.account_no || ""}${to.account_name ? ` (${to.account_name})` : ""} — nội dung "COC ${String(s.token || "").slice(0, 6)} <tên>"`,
+    "Đến buổi, tiền cọc trừ vào tiền sân. Bùng kèo thì mất cọc nhé!",
+    `👉 Mở link để quét mã QR: ${signupLink(s.token)}`,
+  ];
+  return lines.join("\n");
+}
+
 async function loadSignups() {
   if (!state.group) {
     signupState.list = [];
@@ -3530,13 +3648,39 @@ function openSignupCreate() {
   const last = signupState.list[signupState.list.length - 1];
   document.getElementById("input-signup-date").value = iso;
   document.getElementById("input-signup-time").value = (last?.starts_at || "").split(" ")[1] || "19:00";
-  document.getElementById("input-signup-title").value = `Cầu lông ${signupWhen(iso).split(" · ")[0]}`;
+  signupState.autoTitle = signupAutoTitle(iso);
+  document.getElementById("input-signup-title").value = signupState.autoTitle;
   document.getElementById("input-signup-venue").value = last?.venue || "";
   document.getElementById("input-signup-slots").value = last?.slots || 12;
   document.getElementById("input-signup-fee").value = last?.guest_fee || "";
   document.getElementById("input-signup-note").value = "";
   document.getElementById("input-signup-repeat").checked = Boolean(last?.repeat_weekly);
+  const locked = signupDepositLocked();
+  document.getElementById("signup-deposit-field").classList.toggle("hidden", locked);
+  document.getElementById("btn-signup-deposit-lock").classList.toggle("hidden", !locked);
+  document.getElementById("input-signup-deposit").value = !locked && last?.deposit ? last.deposit : "";
+  document.getElementById("select-signup-deposit-to").innerHTML = signupDepositReceiverOptions(last?.deposit_member_id);
   openModal("modal-signup-new");
+}
+
+function signupAutoTitle(iso) {
+  return `Cầu lông ${signupWhen(iso).split(" · ")[0]}`;
+}
+
+function signupDateChanged() {
+  // Keep the suggested title in step with the date, unless the organiser typed their own.
+  const title = document.getElementById("input-signup-title");
+  const date = document.getElementById("input-signup-date").value;
+  if (!date || title.value.trim() !== (signupState.autoTitle || "")) return;
+  signupState.autoTitle = signupAutoTitle(date);
+  title.value = signupState.autoTitle;
+}
+
+function signupDepositPayload() {
+  if (signupDepositLocked()) return {};
+  const deposit = readMoneyInput("input-signup-deposit", 0);
+  const to = Number(document.getElementById("select-signup-deposit-to").value) || null;
+  return deposit > 0 ? { deposit, deposit_member_id: to } : {};
 }
 
 async function submitSignupCreate(e) {
@@ -3557,6 +3701,7 @@ async function submitSignupCreate(e) {
         guest_fee: readMoneyInput("input-signup-fee", 0),
         note: document.getElementById("input-signup-note").value.trim(),
         repeat_weekly: document.getElementById("input-signup-repeat").checked,
+        ...signupDepositPayload(),
       }),
     });
     closeModal("modal-signup-new");
@@ -3605,6 +3750,7 @@ function currentSignup() {
 
 function openSignupManage(id) {
   signupState.manageId = id;
+  signupState.depositEdit = false;
   renderSignupManage();
   openModal("modal-signup-manage");
 }
@@ -3617,12 +3763,60 @@ function renderSignupManage() {
     body.innerHTML = `<p class="muted small">Lịch này không còn nữa.</p>`;
     return;
   }
+  const paidBtn = (e) =>
+    s.deposit && signupIsDepositReceiver(s, e)
+      ? `<span class="signup-paid-pill is-receiver">nhận cọc</span>`
+      : s.deposit
+      ? `<button type="button" class="signup-paid-btn ${e.paid ? "is-paid" : ""}" data-signup-paid="${e.id}" data-paid="${e.paid ? 1 : 0}" ${
+          s.session_id ? "disabled" : ""
+        } aria-label="${e.paid ? "Bỏ đánh dấu đã cọc" : "Đánh dấu đã nhận cọc"} ${escapeHtml(e.name)}">${e.paid ? "✓ Đã cọc" : "Chưa cọc"}</button>`
+      : "";
   const person = (e, i, waiting) => `
     <li>
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
       <span class="signup-person">${escapeHtml(e.name)}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
+      ${paidBtn(e)}
       <button type="button" class="btn btn-ghost btn-xs" data-signup-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">Xóa</button>
     </li>`;
+  const payers = s.deposit ? s.going.filter((e) => !signupIsDepositReceiver(s, e)) : [];
+  const unpaid = payers.filter((e) => !e.paid).length;
+  let depositBox;
+  if (signupState.depositEdit) {
+    depositBox = `<form class="signup-deposit-edit" data-signup-deposit-form>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Cọc giữ chỗ (đ/người)</label>
+            <input type="number" name="deposit" min="0" max="5000000" step="1000" inputmode="numeric" value="${s.deposit || ""}" placeholder="VD: 50000" />
+          </div>
+          <div class="form-group">
+            <label>Người nhận cọc</label>
+            <select name="to">${signupDepositReceiverOptions(s.deposit_member_id)}</select>
+          </div>
+        </div>
+        <div class="signup-deposit-edit-actions">
+          <button type="submit" class="btn btn-primary btn-xs">Lưu</button>
+          ${s.deposit ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-deposit-off>Tắt cọc</button>` : ""}
+          <button type="button" class="btn btn-ghost btn-xs" data-signup-deposit-cancel>Hủy</button>
+        </div>
+      </form>`;
+  } else if (s.deposit) {
+    depositBox = `<div class="signup-deposit-head">
+        ${iconImg("piggy", "signup-deposit-ico")}
+        <span><strong>Cọc ${vnd(s.deposit)}/chỗ</strong> → ${escapeHtml(s.deposit_to?.name || "")}<br /><small>Đã cọc ${payers.filter((e) => e.paid).length}/${payers.length}${
+          s.session_id ? " · đã chuyển vào buổi chơi" : " · bấm \"Chưa cọc\" khi thấy tiền về"
+        }</small></span>
+        <span class="signup-deposit-actions">
+          ${unpaid && !s.session_id ? `<button type="button" class="btn btn-secondary btn-xs" data-signup-deposit-remind>Nhắc cọc (${unpaid})</button>` : ""}
+          ${s.session_id ? "" : `<button type="button" class="btn btn-ghost btn-xs" data-signup-deposit-edit>Sửa</button>`}
+        </span>
+      </div>`;
+  } else if (!s.session_id) {
+    depositBox = signupDepositLocked()
+      ? `<button type="button" class="signup-deposit-lock" data-signup-deposit-lock><span>🔒 Thu cọc giữ chỗ chống bùng kèo</span><span class="signup-pro-chip">PRO</span></button>`
+      : `<button type="button" class="btn btn-ghost btn-xs signup-deposit-add" data-signup-deposit-edit>+ Thu cọc giữ chỗ (chống bùng kèo)</button>`;
+  } else {
+    depositBox = "";
+  }
   const fresh = signupFreshPromotions(s);
   const promoBox = fresh.length
     ? `<div class="signup-promo-box">
@@ -3657,6 +3851,7 @@ function renderSignupManage() {
           : `<button type="button" class="btn btn-ghost btn-xs" data-signup-next>+ Tạo lịch tuần sau</button>`
       }
     </div>
+    ${depositBox ? `<div class="signup-deposit">${depositBox}</div>` : ""}
     ${promoBox}
     <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
     ${s.going.length ? `<ol class="signup-people">${s.going.map((e, i) => person(e, i, false)).join("")}</ol>` : `<p class="muted small">Chưa có ai. Gửi link để mọi người tự ghi tên.</p>`}
@@ -3690,6 +3885,15 @@ async function signupAction(fn, okText) {
 function bindSignupEvents() {
   document.getElementById("btn-signup-new")?.addEventListener("click", openSignupCreate);
   document.getElementById("form-signup-new")?.addEventListener("submit", submitSignupCreate);
+  document.getElementById("input-signup-date")?.addEventListener("change", signupDateChanged);
+  document.getElementById("session-deposit-box")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-prepayment-remove]");
+    if (btn) removeSessionDeposit(Number(btn.dataset.prepaymentRemove));
+  });
+  document.getElementById("btn-signup-deposit-lock")?.addEventListener("click", () => {
+    closeModal("modal-signup-new");
+    openDepositUpgrade();
+  });
   document.getElementById("signups-list")?.addEventListener("click", (e) => {
     const row = e.target.closest("[data-signup-manage]");
     if (row) openSignupManage(Number(row.dataset.signupManage));
@@ -3700,9 +3904,40 @@ function bindSignupEvents() {
     if (!s) return;
     if (e.target.closest("[data-signup-share]")) return shareSignup(s);
     if (e.target.closest("[data-signup-notify]")) return notifySignupPromotions(s);
+    if (e.target.closest("[data-signup-deposit-lock]")) return openDepositUpgrade();
+    if (e.target.closest("[data-signup-deposit-edit]")) {
+      if (signupDepositLocked()) return openDepositUpgrade();
+      if (!signupDepositReceivers().length) return showToast("Chưa ai trong nhóm có số tài khoản. Thêm STK ở tab Thành viên trước nhé.");
+      signupState.depositEdit = true;
+      return renderSignupManage();
+    }
+    if (e.target.closest("[data-signup-deposit-cancel]")) {
+      signupState.depositEdit = false;
+      return renderSignupManage();
+    }
+    if (e.target.closest("[data-signup-deposit-off]")) {
+      signupState.depositEdit = false;
+      return signupAction(() => api(`/api/signups/${s.id}`, { method: "PATCH", body: JSON.stringify({ deposit: 0 }) }), "Đã tắt cọc giữ chỗ.");
+    }
+    if (e.target.closest("[data-signup-deposit-remind]")) {
+      const text = signupDepositRemindText(s);
+      trackMonetizationEvent("signup_deposit", "remind");
+      (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+        .then(() => showToast("Đã copy lời nhắc cọc. Dán vào nhóm Zalo nhé!"))
+        .catch(() => window.prompt("Copy lời nhắc cọc:", text));
+      return;
+    }
+    const paid = e.target.closest("[data-signup-paid]");
+    if (paid) {
+      const on = paid.dataset.paid !== "1";
+      return signupAction(() =>
+        api(`/api/signups/${s.id}/entries/${paid.dataset.signupPaid}/paid`, { method: "POST", body: JSON.stringify({ paid: on }) })
+      );
+    }
     const openOther = e.target.closest("[data-signup-open]");
     if (openOther) {
       signupState.manageId = Number(openOther.dataset.signupOpen);
+      signupState.depositEdit = false;
       return renderSignupManage();
     }
     if (e.target.closest("[data-signup-next]")) {
@@ -3740,7 +3975,9 @@ function bindSignupEvents() {
         state.current = res.session;
         renderCurrentSession();
         switchTab("session");
-        const nextNote = res.next ? ` Lịch tuần sau (${signupWhen(res.next.starts_at)}) đã mở sẵn, link cũ vẫn dùng được.` : "";
+        const nextNote =
+          (res.deposits?.count ? ` ${res.deposits.count} khoản cọc (${vnd(res.deposits.total)}) đã trừ vào tiền phải chuyển.` : "") +
+          (res.next ? ` Lịch tuần sau (${signupWhen(res.next.starts_at)}) đã mở sẵn, link cũ vẫn dùng được.` : "");
         showToast(
           (res.new_members.length
             ? `Đã tạo buổi. Thêm ${res.new_members.length} khách mới: ${res.new_members.join(", ")}. Giờ nhập tiền sân, cầu nhé!`
@@ -3759,6 +3996,19 @@ function bindSignupEvents() {
     );
   });
   manage?.addEventListener("submit", (e) => {
+    const depositForm = e.target.closest("[data-signup-deposit-form]");
+    if (depositForm) {
+      e.preventDefault();
+      const s = currentSignup();
+      const deposit = Math.max(0, Math.round(Number(depositForm.elements.deposit.value) || 0));
+      const to = Number(depositForm.elements.to.value) || null;
+      if (!s) return;
+      if (deposit && !to) return showToast("Chọn người nhận cọc.");
+      return signupAction(async () => {
+        await api(`/api/signups/${s.id}`, { method: "PATCH", body: JSON.stringify({ deposit, deposit_member_id: to }) });
+        signupState.depositEdit = false;
+      }, deposit ? `Đã bật cọc ${vnd(deposit)}/chỗ. Gửi lại link để mọi người quét QR cọc nhé.` : "Đã tắt cọc giữ chỗ.");
+    }
     const form = e.target.closest("[data-signup-add]");
     if (!form) return;
     e.preventDefault();
@@ -3781,6 +4031,14 @@ function bindSignupEvents() {
   pub?.addEventListener("click", (e) => {
     const cancel = e.target.closest("[data-signup-cancel]");
     if (cancel) return cancelPublicSignup(Number(cancel.dataset.signupCancel));
+    const acc = e.target.closest("[data-signup-copy-acc]");
+    if (acc) {
+      trackMonetizationEvent("signup_deposit", "copy_acc");
+      (navigator.clipboard?.writeText ? navigator.clipboard.writeText(acc.dataset.signupCopyAcc) : Promise.reject())
+        .then(() => showToast("Đã copy số tài khoản."))
+        .catch(() => window.prompt("Số tài khoản:", acc.dataset.signupCopyAcc));
+      return;
+    }
     const cal = e.target.closest("[data-signup-calendar]");
     if (cal) return trackMonetizationEvent("signup_calendar", cal.dataset.signupCalendar);
     const cta = e.target.closest("[data-signup-cta]");
@@ -3822,7 +4080,8 @@ function renderPublicSignup(highlightId = 0) {
     <li class="${e.id === highlightId ? "is-new" : ""}">
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
       <span class="signup-person">${escapeHtml(e.name)}${mine.has(e.id) ? ` <small>(bạn)</small>` : ""}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
-      ${mine.has(e.id) && s.status === "open" ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-cancel="${e.id}">Hủy</button>` : ""}
+      ${e.paid ? `<span class="signup-paid-pill">✓ đã cọc</span>` : ""}
+      ${mine.has(e.id) && s.status === "open" && !e.paid ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-cancel="${e.id}">Hủy</button>` : ""}
     </li>`;
   const full = s.slots && s.going.length >= s.slots;
   const myPromoted = s.going.filter((e) => mine.has(e.id) && e.promoted);
@@ -3841,6 +4100,25 @@ function renderPublicSignup(highlightId = 0) {
           </span>
         </div>`
       : "";
+  const myUnpaid = s.deposit ? s.going.filter((e) => mine.has(e.id) && !e.paid && !signupIsDepositReceiver(s, e)) : [];
+  let deposit = "";
+  if (s.deposit && myUnpaid.length && s.status === "open") {
+    const names = myUnpaid.map((e) => e.name);
+    const amount = s.deposit * myUnpaid.length;
+    const to = s.deposit_to || {};
+    deposit = `<div class="signup-deposit-pay">
+        <div class="signup-deposit-pay-text">
+          <strong>Chuyển cọc ${vnd(amount)} để giữ chỗ${myUnpaid.length > 1 ? ` (${myUnpaid.length} người)` : ""}</strong>
+          <span>${escapeHtml(to.name || "")} · ${escapeHtml(to.bank_id || "")} <b>${escapeHtml(to.account_no || "")}</b>
+            <button type="button" class="bank-offer-code" data-signup-copy-acc="${escapeHtml(to.account_no || "")}" title="Bấm để sao chép">${COPY_ICON_SVG}</button></span>
+          <span>Nội dung: <b>${escapeHtml(signupDepositNote(s, names))}</b></span>
+          <small>Trưởng nhóm thấy tiền về sẽ đánh dấu "đã cọc". Đến buổi, cọc được trừ vào tiền sân — bùng kèo thì mất cọc.</small>
+        </div>
+        <img class="signup-deposit-qr" src="${escapeHtml(signupDepositQr(s, names, amount))}" alt="Mã VietQR chuyển cọc ${escapeHtml(vnd(amount))}" loading="lazy" />
+      </div>`;
+  } else if (s.deposit && s.waitlist.some((e) => mine.has(e.id))) {
+    deposit = `<p class="muted small signup-deposit-wait">Đang ở danh sách chờ — có chỗ rồi mới cần chuyển cọc.</p>`;
+  }
   body.innerHTML = `
     <div class="signup-hero">
       ${iconImg("calendar", "ico-lg")}
@@ -3854,8 +4132,10 @@ function renderPublicSignup(highlightId = 0) {
     <div class="signup-facts">
       <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
       ${s.guest_fee ? `<span class="signup-fee-pill">Khách vãng lai: ${vnd(s.guest_fee)}/người</span>` : ""}
+      ${s.deposit ? `<span class="signup-fee-pill">Cọc giữ chỗ: ${vnd(s.deposit)}</span>` : ""}
     </div>
     ${promoted}
+    ${deposit}
     ${s.note ? `<p class="signup-note">${escapeHtml(s.note)}</p>` : ""}
     ${calendar}
     ${s.repeat_weekly ? `<p class="muted small signup-weekly-note">Lịch hằng tuần — link này luôn mở buổi gần nhất, lưu lại để tuần sau đăng ký tiếp.</p>` : ""}
@@ -4186,6 +4466,8 @@ function renderCurrentSession() {
       guestNote.classList.add("hidden");
     }
   }
+
+  renderSessionDeposits();
 
   const warnEl = document.getElementById("session-warnings");
   if (summary.warnings && summary.warnings.length > 0) {
@@ -5488,6 +5770,12 @@ function copyZaloSummary() {
   if (catParts.length) lines.push(`📌 Chi tiết: ${catParts.join(" · ")}`);
   if (summary.guest_fee && summary.guest_fee.applied) {
     lines.push(`🎟️ Khách vãng lai: ${vnd(summary.guest_fee.per_guest)}/người (sân + cầu), cố định chia phần còn lại`);
+  }
+
+  const deposits = state.current?.prepayments || [];
+  if (deposits.length) {
+    lines.push("", "🎟️ ĐÃ CỌC TRƯỚC (đã trừ vào tiền chuyển):");
+    deposits.forEach((p) => lines.push(`• ${p.from_name} → ${p.to_name}: ${vnd(p.amount)}`));
   }
 
   // Couple / joint payment notes
@@ -8594,7 +8882,7 @@ function renderMonetizationUi() {
       <div class="sponsor-banner-card">
         <div class="sponsor-banner-main">
           <div class="sponsor-banner-top">
-            <span class="sponsor-badge">${escapeHtml(sp.badge || "Tài trợ")}</span>
+            <span class="sponsor-badge">${escapeHtml(sponsorBadgeText(sp.badge))}</span>
             ${
               sp.promo_code
                 ? `<button type="button" class="sponsor-promo-code" data-promo-code="${escapeHtml(sp.promo_code)}" title="Bấm để sao chép mã">Mã: ${escapeHtml(sp.promo_code)} 📋</button>`
@@ -9100,6 +9388,7 @@ function renderProCard() {
             <li>🚫 Ẩn khu vực gợi ý mua sắm &amp; quảng cáo cho cả nhóm</li>
             <li>📊 Xuất báo cáo chi tiêu từng tháng (CSV / Excel), kèm sổ quỹ nhóm</li>
             ${state.monetization?.pro?.fund_pro_only ? "<li>💰 Quỹ nhóm: nộp quỹ, mỗi buổi tự trừ</li>" : ""}
+            ${state.monetization?.pro?.deposit_pro_only ? "<li>🎟️ Cọc giữ chỗ chống bùng kèo</li>" : ""}
           </ul>`
     }
     ${pendingHtml}
@@ -9169,6 +9458,7 @@ function openProModal(source = "") {
   }
   document.getElementById("pro-modal-title").textContent = `⭐ ${pro.title || "SmashPay PRO cho nhóm"}`;
   document.getElementById("pro-perk-fund")?.classList.toggle("hidden", !pro.fund_pro_only);
+  document.getElementById("pro-perk-deposit")?.classList.toggle("hidden", !pro.deposit_pro_only);
   const desc = document.getElementById("pro-modal-desc");
   desc.textContent = pro.description || "";
   desc.classList.remove("hidden");
@@ -9596,6 +9886,14 @@ function bindMonetizationEvents() {
 const REFERRAL_KEY = "smashpay.ref";
 const REFERRAL_MAX_AGE_MS = 60 * 24 * 3600 * 1000;
 
+// Luật Quảng cáo sửa đổi (hiệu lực 1/1/2026): người xem phải nhận ra đâu là quảng cáo,
+// so a custom badge ("Ưu đãi", "Hot"…) still carries the word "Tài trợ".
+function sponsorBadgeText(badge) {
+  const text = String(badge || "").trim();
+  if (!text) return "Tài trợ";
+  return /tài trợ|quảng cáo/i.test(text) ? text : `Tài trợ · ${text}`;
+}
+
 function bankOfferHtml(placement) {
   const offer = state.monetization?.bank_offer;
   if (!offer || !offer.url) return "";
@@ -9614,6 +9912,7 @@ function bankOfferHtml(placement) {
               )}" title="Bấm để sao chép">${escapeHtml(offer.ref_code)} ${COPY_ICON_SVG}</button> khi mở tài khoản</span>`
             : ""
         }
+        <small class="ad-label">Liên kết giới thiệu · SmashPay có thể nhận thưởng từ ngân hàng</small>
       </div>
       <a class="btn btn-secondary btn-sm" href="${escapeHtml(offer.url)}" target="_blank" rel="noopener noreferrer sponsored" data-bank-offer="${escapeHtml(placement)}">${escapeHtml(label)} →</a>
     </div>`;
@@ -10302,7 +10601,10 @@ function renderRecap() {
             ? `<div class="recap-tip">
                 ${iconImg("tube", "recap-tip-ico")}
                 <span>Tiền cầu ${escapeHtml(d.period.label.toLowerCase())}: <b>${vnd(shuttleSpend)}</b>. Mua theo ống / thùng thường rẻ hơn mua lẻ ở sân.</span>
-                <a class="btn btn-secondary btn-xs" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${escapeHtml(shop.cta_text || "Xem giá cầu")} ↗</a>
+                <span class="recap-tip-cta">
+                  <a class="btn btn-secondary btn-xs" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${escapeHtml(shop.cta_text || "Xem giá cầu")} ↗</a>
+                  <small class="ad-label">Link tiếp thị</small>
+                </span>
               </div>`
             : ""
         }

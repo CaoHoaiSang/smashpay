@@ -198,6 +198,55 @@ def guest(pid, name):
     return {"id": pid, "name": name, "payer_member_id": None, "is_regular": 0}
 
 
+class PrepaymentTests(unittest.TestCase):
+    """Cọc giữ chỗ: money handed over before the session counts toward what you owe."""
+
+    court = [{"id": 1, "category": "court", "split_type": "equal_split", "payer_id": 1, "total_amount": 300000, "participant_ids": [1, 2, 3]}]
+
+    def test_deposit_to_the_court_payer_lowers_the_transfer(self):
+        people = [person(1, "Hoang"), person(2, "An"), person(3, "Binh")]
+        result = calculate_session_summary(people, self.court, prepayments=[{"from_member_id": 2, "to_member_id": 1, "amount": 50000}])
+        rows = by_name(result)
+        self.assertEqual(rows["An"]["net"], -50000)
+        self.assertEqual(rows["An"]["prepaid_out"], 50000)
+        self.assertEqual(rows["Hoang"]["prepaid_in"], 50000)
+        self.assertEqual(rows["An"]["consumed"], 100000)  # the share itself does not change
+        self.assertEqual(result["total_spent"], 300000)
+        self.assertEqual(sum(r["net"] for r in result["member_summaries"]), 0)
+        self.assertIn({"from_member_id": 2, "to_member_id": 1, "amount": 50000}, result["transfers"])
+        self.assertEqual(set(nets_clear_after_transfers(result).values()), {0})
+
+    def test_deposit_held_by_someone_else_is_passed_on(self):
+        # Binh collected the deposit but Hoang paid the court: Binh passes it on.
+        people = [person(1, "Hoang"), person(2, "An"), person(3, "Binh")]
+        result = calculate_session_summary(people, self.court, prepayments=[{"from_member_id": 2, "to_member_id": 3, "amount": 100000}])
+        rows = by_name(result)
+        self.assertEqual(rows["An"]["net"], 0)
+        self.assertEqual(rows["Binh"]["net"], -200000)
+        self.assertEqual(result["transfers"], [{"from_member_id": 3, "to_member_id": 1, "amount": 200000}])
+
+    def test_deposit_larger_than_the_share_comes_back(self):
+        people = [person(1, "Hoang"), person(2, "An"), person(3, "Binh")]
+        result = calculate_session_summary(people, self.court, prepayments=[{"from_member_id": 2, "to_member_id": 1, "amount": 150000}])
+        self.assertEqual(by_name(result)["An"]["net"], 50000)
+        # An gets the extra 50.000đ back (here straight from Binh, who still owes the court).
+        self.assertEqual(sum(t["amount"] for t in result["transfers"] if t["to_member_id"] == 2), 50000)
+        self.assertEqual(set(nets_clear_after_transfers(result).values()), {0})
+
+    def test_deposit_of_someone_not_in_the_session_is_ignored_with_a_warning(self):
+        people = [person(1, "Hoang"), person(2, "An"), person(3, "Binh")]
+        result = calculate_session_summary(people, self.court, prepayments=[{"from_member_id": 9, "to_member_id": 1, "amount": 50000}])
+        self.assertEqual(by_name(result)["Hoang"]["prepaid_in"], 0)
+        self.assertEqual(sum(r["net"] for r in result["member_summaries"]), 0)
+        self.assertTrue(any("cọc" in w for w in result["warnings"]))
+
+    def test_no_prepayments_keeps_the_old_result(self):
+        people = [person(1, "Hoang"), person(2, "An"), person(3, "Binh")]
+        plain = calculate_session_summary(people, self.court)
+        self.assertEqual(plain["transfers"], calculate_session_summary(people, self.court, prepayments=[])["transfers"])
+        self.assertEqual({r["prepaid_out"] for r in plain["member_summaries"]}, {0})
+
+
 class GuestFeeTests(unittest.TestCase):
     """Drop-in players pay a fixed price for court + shuttles; regulars share the rest."""
 

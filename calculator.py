@@ -1,6 +1,6 @@
 """Pure calculation engine for badminton session expense splitting and debt simplification."""
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def _split_integer_evenly(total: int, count: int) -> List[int]:
@@ -231,10 +231,37 @@ def session_is_settled(member_summaries: List[Dict[str, Any]], settlements: List
     return sum(int(item["net"]) for item in member_summaries) == 0
 
 
+def _apply_prepayments(
+    member_map: Dict[int, Dict[str, Any]],
+    prepayments: List[Dict[str, Any]],
+    warnings: List[str],
+) -> None:
+    """Money a player handed someone before the session (cọc giữ chỗ) counts toward what
+    they owe: it moves both balances but not paid / consumed or the session totals.
+    Applied after pay chains, so a player whose share someone else covers gets it back."""
+    for info in member_map.values():
+        info["prepaid_out"] = 0
+        info["prepaid_in"] = 0
+    for item in prepayments or []:
+        src, dst = int(item["from_member_id"]), int(item["to_member_id"])
+        amount = int(item.get("amount") or 0)
+        if amount <= 0 or src == dst:
+            continue
+        if src not in member_map or dst not in member_map:
+            who = member_map.get(src, member_map.get(dst, {})).get("name") or "Một người"
+            warnings.append(f"Khoản cọc {amount:,}đ của {who} chưa được trừ vì người gửi hoặc người nhận cọc không có trong buổi.".replace(",", "."))
+            continue
+        member_map[src]["net"] += amount
+        member_map[src]["prepaid_out"] += amount
+        member_map[dst]["net"] -= amount
+        member_map[dst]["prepaid_in"] += amount
+
+
 def calculate_session_summary(
     participants: List[Dict[str, Any]],
     expenses: List[Dict[str, Any]],
     guest_fee: int = 0,
+    prepayments: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Calculate per-member breakdown, net balances, and minimum transfers.
@@ -507,6 +534,7 @@ def calculate_session_summary(
         info["paid_for_names"] = []
 
     warnings.extend(_resolve_joint_payments(member_map))
+    _apply_prepayments(member_map, prepayments or [], warnings)
 
     member_summaries: List[Dict[str, Any]] = list(member_map.values())
 

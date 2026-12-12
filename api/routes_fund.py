@@ -97,6 +97,12 @@ def session_fund_plan(full: Dict[str, Any], holder_id: Optional[int]) -> Tuple[D
         if paid:
             changes[_chain_root(by_id, int(holder_id))] -= paid
             cash = -paid
+        # Deposits (cọc giữ chỗ) the holder collected went into the fund's cash, not
+        # out of the holder's own balance.
+        received = int(by_id[int(holder_id)].get("prepaid_in") or 0)
+        if received:
+            changes[int(holder_id)] += received
+            cash += received
     return {mid: c for mid, c in changes.items() if c}, cash, balanced
 
 

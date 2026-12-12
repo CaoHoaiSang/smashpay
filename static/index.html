@@ -221,6 +221,7 @@
           </div>
 
           <div id="session-guest-note" class="guest-note hidden"></div>
+          <div id="session-deposit-box" class="session-deposit-box hidden"></div>
           <div id="session-warnings" class="warning-banner hidden"></div>
         </div>
 
@@ -1205,6 +1206,7 @@
           <li>🚫 Ẩn khu vực gợi ý mua sắm &amp; quảng cáo trên máy của mọi người trong nhóm</li>
           <li>📊 Xuất báo cáo từng tháng (file CSV mở bằng Excel / Google Sheets): buổi chơi, khoản chi, chuyển khoản, tổng kết từng người, sổ quỹ nhóm</li>
           <li id="pro-perk-fund" class="hidden">💰 Quỹ nhóm: ghi nộp quỹ, mỗi buổi tự trừ phần từng người, nhắc ai âm quỹ</li>
+          <li id="pro-perk-deposit" class="hidden">🎟️ Cọc giữ chỗ chống bùng kèo: người ghi tên chuyển cọc bằng VietQR, đến buổi tự trừ vào tiền phải chuyển</li>
           <li>☕ Góp phần duy trì máy chủ để SmashPay tiếp tục miễn phí cho cộng đồng</li>
         </ul>
         <div id="pro-trial-box" class="pro-trial-box hidden"></div>
@@ -1563,6 +1565,22 @@
             <input type="number" id="input-signup-fee" min="0" step="1000" inputmode="numeric" placeholder="Để trống nếu chia đều" />
           </div>
         </div>
+        <div id="signup-deposit-field" class="signup-deposit-field">
+          <div class="form-row">
+            <div class="form-group">
+              <label for="input-signup-deposit">Cọc giữ chỗ (đ/người)</label>
+              <input type="number" id="input-signup-deposit" min="0" max="5000000" step="1000" inputmode="numeric" placeholder="0 = không thu cọc" />
+            </div>
+            <div class="form-group">
+              <label for="select-signup-deposit-to">Người nhận cọc</label>
+              <select id="select-signup-deposit-to"></select>
+            </div>
+          </div>
+          <p class="muted small">Người ghi tên quét VietQR chuyển cọc thẳng vào tài khoản này. Đến buổi, cọc tự trừ vào tiền phải chuyển — bùng kèo thì mất cọc.</p>
+        </div>
+        <button type="button" id="btn-signup-deposit-lock" class="signup-deposit-lock hidden">
+          <span>🔒 Thu cọc giữ chỗ chống bùng kèo</span><span class="signup-pro-chip">PRO</span>
+        </button>
         <div class="form-group">
             <label for="input-signup-note">Ghi chú (tùy chọn)</label>
             <input type="text" id="input-signup-note" maxlength="300" placeholder="VD: Mang giày sân, có cầu Thành Công" />

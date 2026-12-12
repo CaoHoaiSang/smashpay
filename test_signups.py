@@ -249,3 +249,159 @@ def test_calendar_file_for_the_evening():
 
     all_day = calendar_ics({"token": "ABC", "starts_at": "2026-12-20", "title": "Cầu CN", "venue": "", "group_name": "", "note": ""}, "https://x/?dk=ABC")
     assert "DTSTART;VALUE=DATE:20261220" in all_day and "DTEND;VALUE=DATE:20261221" in all_day and "VALARM" not in all_day
+
+
+# ---------- Cọc giữ chỗ (deposit per place, PRO) ----------
+
+SELLING_PRO = {"enabled": True, "price_month": 29000, "price_year": 249000, "deposit_pro_only": True}
+
+
+def _make_pro(token, client):
+    from datetime import timedelta
+
+    from database import db_cursor
+    from monetization import today_vn
+
+    group_id = client.get("/api/group", headers=_auth(token)).json()["id"]
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE groups SET plan = 'pro', pro_until = ? WHERE id = ?",
+            ((today_vn() + timedelta(days=10)).isoformat(), group_id),
+        )
+
+
+def _deposit_group(client):
+    token = client.post("/api/groups", json={"name": "CLB Cọc"}).json()["token"]
+    hoang = client.post(
+        "/api/members",
+        headers=_auth(token),
+        json={"name": "Hoàng", "bank_id": "VCB", "account_no": "0123456789", "account_name": "NGUYEN HOANG"},
+    ).json()["id"]
+    lan = client.post("/api/members", headers=_auth(token), json={"name": "Lan"}).json()["id"]
+    return token, hoang, lan
+
+
+def test_deposit_needs_pro_and_a_receiver_with_an_account(monkeypatch):
+    import api.routes_signups as routes
+
+    monkeypatch.setattr(routes, "pro_settings", lambda: dict(SELLING_PRO))
+    with TestClient(app) as client:
+        token, hoang, lan = _deposit_group(client)
+        body = {"title": "Cầu tối thứ 6", "date": "2026-12-18", "time": "19:00", "slots": 4, "deposit": 50000, "deposit_member_id": hoang}
+        free = client.post("/api/signups", headers=_auth(token), json=body)
+        assert free.status_code == 402
+        # A free group can still make a sheet without a deposit.
+        assert client.post("/api/signups", headers=_auth(token), json={**body, "deposit": 0}).status_code == 201
+
+        _make_pro(token, client)
+        assert client.post("/api/signups", headers=_auth(token), json={**body, "deposit_member_id": lan}).status_code == 400
+        assert client.post("/api/signups", headers=_auth(token), json={**body, "deposit_member_id": None}).status_code == 400
+        other_token, other_hoang, _ = _deposit_group(client)
+        assert client.post("/api/signups", headers=_auth(token), json={**body, "deposit_member_id": other_hoang}).status_code == 400
+        sheet = client.post("/api/signups", headers=_auth(token), json=body)
+        assert sheet.status_code == 201, sheet.text
+        assert sheet.json()["deposit"] == 50000 and sheet.json()["deposit_member_id"] == hoang
+
+        # With the PRO switch off in the owner's settings, everyone may ask a deposit.
+        monkeypatch.setattr(routes, "pro_settings", lambda: {**SELLING_PRO, "deposit_pro_only": False})
+        assert client.post("/api/signups", headers=_auth(other_token), json={**body, "deposit_member_id": other_hoang}).status_code == 201
+
+
+def test_deposit_flow_from_link_to_session(monkeypatch):
+    import api.routes_signups as routes
+
+    monkeypatch.setattr(routes, "pro_settings", lambda: dict(SELLING_PRO))
+    with TestClient(app) as client:
+        token, hoang, lan = _deposit_group(client)
+        _make_pro(token, client)
+        sheet = client.post(
+            "/api/signups",
+            headers=_auth(token),
+            json={"title": "Cầu tối", "date": "2026-12-18", "time": "19:00", "slots": 3, "deposit": 50000, "deposit_member_id": hoang, "repeat_weekly": True},
+        ).json()
+        link = sheet["token"]
+        public = client.get(f"/api/public/signups/{link}").json()
+        assert public["deposit"] == 50000
+        assert public["deposit_to"]["account_no"] == "0123456789" and public["deposit_to"]["name"] == "Hoàng"
+
+        ids = {}
+        for n in ("Hoàng", "Lan", "Tú"):
+            ids[n] = client.post(f"/api/public/signups/{link}/entries", json={"name": n, "device_key": f"device-{n}-777"}).json()["entry_id"]
+        for n in ("Lan", "Tú"):
+            res = client.post(f"/api/signups/{sheet['id']}/entries/{ids[n]}/paid", headers=_auth(token), json={"paid": True})
+            assert res.status_code == 200
+        view = res.json()
+        assert view["deposit_paid"] == 2
+        assert [e["paid"] for e in client.get(f"/api/public/signups/{link}").json()["going"]] == [False, True, True]
+
+        # A player who paid cannot cancel on their own phone: the organiser hands the deposit back.
+        blocked = client.post(f"/api/public/signups/{link}/entries/{ids['Tú']}/cancel", json={"device_key": "device-Tú-777"})
+        assert blocked.status_code == 409
+        # Untick by mistake and tick again.
+        assert client.post(f"/api/signups/{sheet['id']}/entries/{ids['Tú']}/paid", headers=_auth(token), json={"paid": False}).json()["deposit_paid"] == 1
+        client.post(f"/api/signups/{sheet['id']}/entries/{ids['Tú']}/paid", headers=_auth(token), json={"paid": True})
+
+        nxt = client.post(f"/api/signups/{sheet['id']}/next", headers=_auth(token)).json()
+        assert nxt["deposit"] == 50000 and nxt["deposit_member_id"] == hoang
+
+        made = client.post(f"/api/signups/{sheet['id']}/session", headers=_auth(token)).json()
+        assert made["deposits"] == {"count": 2, "total": 100000}
+        session = made["session"]
+        sid = session["session"]["id"]
+        assert [(p["from_name"], p["to_name"], p["amount"]) for p in session["prepayments"]] == [("Lan", "Hoàng", 50000), ("Tú", "Hoàng", 50000)]
+
+        # Court 300k paid by Hoàng: Lan and Tú each owe 100k, minus the 50k deposit.
+        expense = client.post(
+            f"/api/sessions/{sid}/expenses",
+            headers=_auth(token),
+            json={"category": "court", "title": "Tiền sân", "split_type": "equal_split", "payer_id": hoang, "total_amount": 300000,
+                  "participant_ids": [p["id"] for p in session["participants"]]},
+        )
+        assert expense.status_code == 201, expense.text
+        full = client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()
+        assert full["summary"]["total_spent"] == 300000
+        owed = sorted((s["from_name"], s["to_name"], s["amount"]) for s in full["settlements"])
+        assert owed == [("Lan", "Hoàng", 50000), ("Tú", "Hoàng", 50000)]
+        rows = {m["name"]: m for m in full["summary"]["member_summaries"]}
+        assert rows["Lan"]["prepaid_out"] == 50000 and rows["Hoàng"]["prepaid_in"] == 100000
+
+        # The sheet is a session now: ticks go to the session instead.
+        assert client.post(f"/api/signups/{sheet['id']}/entries/{ids['Lan']}/paid", headers=_auth(token), json={"paid": False}).status_code == 409
+
+        # Remove a deposit recorded by mistake: Lan owes the full 100k again.
+        lan_deposit = next(p["id"] for p in full["prepayments"] if p["from_name"] == "Lan")
+        other_token, _, _ = _deposit_group(client)
+        assert client.delete(f"/api/sessions/{sid}/prepayments/{lan_deposit}", headers=_auth(other_token)).status_code == 404
+        after = client.delete(f"/api/sessions/{sid}/prepayments/{lan_deposit}", headers=_auth(token))
+        assert after.status_code == 200
+        owed = sorted((s["from_name"], s["to_name"], s["amount"]) for s in after.json()["settlements"])
+        assert owed == [("Lan", "Hoàng", 100000), ("Tú", "Hoàng", 50000)]
+        assert client.delete(f"/api/sessions/{sid}/prepayments/{lan_deposit}", headers=_auth(token)).status_code == 404
+
+
+def test_fund_holder_collecting_deposits_counts_them_as_cash():
+    from api.routes_fund import session_fund_plan
+
+    full = {
+        "summary": {
+            "member_summaries": [
+                # Hoàng (holder) paid the 300k court and collected Lan's 50k deposit.
+                {"member_id": 1, "net": 200000 - 50000, "paid": 300000, "prepaid_in": 50000, "paid_by_name": ""},
+                {"member_id": 2, "net": -100000 + 50000, "paid": 0, "prepaid_out": 50000, "paid_by_name": ""},
+                {"member_id": 3, "net": -100000, "paid": 0, "paid_by_name": ""},
+            ]
+        }
+    }
+    changes, cash, balanced = session_fund_plan(full, 1)
+    assert balanced
+    # Holder: −share only; Lan: −100k share +50k deposit; Tú: −100k; cash: −300k court +50k deposit.
+    assert changes == {1: -100000, 2: -50000, 3: -100000}
+    assert cash == -250000
+    assert sum(changes.values()) == cash
+
+
+def test_deposit_switch_defaults_to_pro_only():
+    from monetization import normalize_editable_config
+
+    assert normalize_editable_config({"pro": {"enabled": True, "price_month": 29000}})["pro"]["deposit_pro_only"] is True
+    assert normalize_editable_config({"pro": {"enabled": True, "deposit_pro_only": False}})["pro"]["deposit_pro_only"] is False

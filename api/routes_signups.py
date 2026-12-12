@@ -13,6 +13,12 @@ When a place frees up (a cancel, a removal, more places) the first names on the 
 list move up and are marked promoted_at, so their page and the organiser's list say so
 and the organiser can tell them in the chat. The public link also serves a calendar file
 (.ics) so players get a reminder on their phone.
+
+Cọc giữ chỗ (a PRO tool unless the owner switches pro.deposit_pro_only off): the sheet
+asks a deposit per place, paid by VietQR straight to one member's account. The organiser
+ticks who paid; turning the sheet into a session records those deposits as prepayments,
+so each player's transfer is lower by what they already paid (calculator._apply_prepayments).
+The app never holds money.
 """
 
 import os
@@ -27,10 +33,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from api.deps import _client_ip, _signup_entry_limiter, require_access
+from api.ledger import _load_session_full
+from api.routes_pro import _selling
 from api.routes_sessions import create_session
-from api.schemas import SessionCreate, SignupCancelIn, SignupEntryIn, SignupIn, SignupUpdate
+from api.schemas import SessionCreate, SignupCancelIn, SignupEntryIn, SignupIn, SignupPaidIn, SignupUpdate
 from database import db_cursor
-from monetization import VN_TZ, record_monetization_event, today_vn
+from monetization import VN_TZ, pro_is_active, pro_settings, record_monetization_event, today_vn
 
 router = APIRouter()
 
@@ -67,11 +75,20 @@ def _new_token(cur) -> str:
 
 def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     cur.execute(
-        "SELECT id, name, created_at, promoted_at FROM signup_entries WHERE signup_id = ? ORDER BY created_at ASC, id ASC",
+        """
+        SELECT id, name, created_at, promoted_at, paid_amount
+        FROM signup_entries WHERE signup_id = ? ORDER BY created_at ASC, id ASC
+        """,
         (signup["id"],),
     )
     rows = [
-        {"id": int(r["id"]), "name": r["name"], "created_at": r["created_at"], "promoted": bool(r["promoted_at"])}
+        {
+            "id": int(r["id"]),
+            "name": r["name"],
+            "created_at": r["created_at"],
+            "promoted": bool(r["promoted_at"]),
+            "paid_amount": int(r["paid_amount"] or 0),
+        }
         for r in cur.fetchall()
     ]
     slots = int(signup["slots"] or 0)
@@ -80,11 +97,33 @@ def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     return {"going": rows[:slots], "waitlist": rows[slots:]}
 
 
+def _deposit_receiver(cur, signup: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Where the deposit goes, or None when the sheet asks none (or the member is gone)."""
+    if not int(signup.get("deposit") or 0) or not signup.get("deposit_member_id"):
+        return None
+    cur.execute(
+        "SELECT id, name, bank_id, account_no, account_name FROM members WHERE id = ? AND group_id = ?",
+        (signup["deposit_member_id"], signup["group_id"]),
+    )
+    row = cur.fetchone()
+    if not row or not str(row["account_no"] or "").strip():
+        return None
+    return {
+        "member_id": int(row["id"]),
+        "name": row["name"],
+        "bank_id": row["bank_id"] or "",
+        "account_no": row["account_no"],
+        "account_name": row["account_name"] or "",
+    }
+
+
 def _public_view(cur, signup) -> Dict[str, Any]:
     signup = dict(signup)
     lists = _entries(cur, signup)
     cur.execute("SELECT name FROM groups WHERE id = ?", (signup["group_id"],))
     group = cur.fetchone()
+    receiver = _deposit_receiver(cur, signup)
+    deposit = int(signup.get("deposit") or 0) if receiver else 0
     return {
         "token": signup["token"],
         "title": signup["title"],
@@ -96,8 +135,13 @@ def _public_view(cur, signup) -> Dict[str, Any]:
         "status": signup["status"],
         "repeat_weekly": bool(signup.get("repeat_weekly")),
         "group_name": group["name"] if group else "",
-        "going": [{"id": e["id"], "name": e["name"], "promoted": e["promoted"]} for e in lists["going"]],
-        "waitlist": [{"id": e["id"], "name": e["name"]} for e in lists["waitlist"]],
+        "going": [
+            {"id": e["id"], "name": e["name"], "promoted": e["promoted"], "paid": e["paid_amount"] > 0}
+            for e in lists["going"]
+        ],
+        "waitlist": [{"id": e["id"], "name": e["name"], "paid": e["paid_amount"] > 0} for e in lists["waitlist"]],
+        "deposit": deposit,
+        "deposit_to": receiver,
     }
 
 
@@ -105,6 +149,8 @@ def _group_view(cur, signup) -> Dict[str, Any]:
     view = _public_view(cur, signup)
     view["id"] = int(signup["id"])
     view["session_id"] = signup["session_id"]
+    view["deposit_member_id"] = signup["deposit_member_id"]
+    view["deposit_paid"] = sum(1 for e in view["going"] if e["paid"])
     view["created_at"] = signup["created_at"]
     nxt = _existing_next(cur, signup)
     view["next"] = {"id": int(nxt["id"]), "starts_at": nxt["starts_at"]} if nxt else None
@@ -160,8 +206,9 @@ def _create_next(cur, signup):
     title = str(signup["title"]).replace(old_dm, new_dm)[:120]
     cur.execute(
         """
-        INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
+                             deposit, deposit_member_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             signup["group_id"],
@@ -173,6 +220,8 @@ def _create_next(cur, signup):
             signup["guest_fee"],
             signup["note"],
             int(bool(signup["repeat_weekly"])),
+            int(signup["deposit"] or 0),
+            signup["deposit_member_id"],
         ),
     )
     next_id = int(cur.lastrowid)
@@ -234,6 +283,36 @@ def _add_entry(cur, signup, name: str, device_key: str) -> Dict[str, Any]:
 # ---------- Group side ----------
 
 
+def deposit_access(access: Dict[str, Any]) -> Dict[str, bool]:
+    pro = pro_settings()
+    pro_only = bool(pro.get("deposit_pro_only", True)) and _selling(pro)
+    can_set = (not pro_only) or pro_is_active(access.get("plan"), access.get("pro_until"))
+    return {"pro_only": pro_only, "can_set": can_set}
+
+
+def _deposit_settings(cur, access: Dict[str, Any], deposit: int, member_id: Optional[int]):
+    """(deposit, receiver id) to store; 402 for a group that needs PRO, 400 for a bad receiver."""
+    if not deposit:
+        return 0, member_id
+    if not deposit_access(access)["can_set"]:
+        raise HTTPException(
+            status_code=402,
+            detail="Cọc giữ chỗ dành cho nhóm PRO. Trưởng nhóm nâng cấp ở thẻ ⭐ PRO trong tab Thành viên (có dùng thử).",
+        )
+    if not member_id:
+        raise HTTPException(status_code=400, detail="Chọn người nhận tiền cọc.")
+    cur.execute(
+        "SELECT account_no FROM members WHERE id = ? AND group_id = ?",
+        (member_id, access["group_id"]),
+    )
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=400, detail="Người nhận cọc không thuộc nhóm này.")
+    if not str(row["account_no"] or "").strip():
+        raise HTTPException(status_code=400, detail="Người nhận cọc chưa có số tài khoản. Thêm STK ở tab Thành viên trước nhé.")
+    return int(deposit), int(member_id)
+
+
 @router.get("/api/signups")
 def list_signups(access: Dict[str, Any] = Depends(require_access)):
     since = (today_vn() - timedelta(days=KEEP_DAYS)).isoformat()
@@ -265,10 +344,12 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
     with db_cursor() as cur:
         if _open_count(cur, access["group_id"]) >= MAX_OPEN:
             raise HTTPException(status_code=409, detail="Nhóm đang mở 10 lịch đăng ký. Đóng bớt lịch cũ trước nhé.")
+        deposit, receiver = _deposit_settings(cur, access, payload.deposit, payload.deposit_member_id)
         cur.execute(
             """
-            INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
+                                 deposit, deposit_member_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 access["group_id"],
@@ -280,10 +361,12 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
                 payload.guest_fee,
                 payload.note.strip(),
                 int(payload.repeat_weekly),
+                deposit,
+                receiver,
             ),
         )
         signup_id = int(cur.lastrowid)
-        record_monetization_event(cur, "signup_create", "", group_id=access["group_id"])
+        record_monetization_event(cur, "signup_create", "deposit" if deposit else "", group_id=access["group_id"])
         return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
 
 
@@ -295,9 +378,17 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
         status = payload.status or row["status"]
         slots = payload.slots if payload.slots is not None else row["slots"]
         repeat = int(payload.repeat_weekly) if payload.repeat_weekly is not None else int(row["repeat_weekly"])
+        deposit, receiver = int(row["deposit"] or 0), row["deposit_member_id"]
+        if payload.deposit is not None or payload.deposit_member_id is not None:
+            deposit, receiver = _deposit_settings(
+                cur,
+                access,
+                payload.deposit if payload.deposit is not None else deposit,
+                payload.deposit_member_id if payload.deposit_member_id is not None else receiver,
+            )
         cur.execute(
-            "UPDATE signups SET status = ?, slots = ?, repeat_weekly = ? WHERE id = ?",
-            (status, slots, repeat, signup_id),
+            "UPDATE signups SET status = ?, slots = ?, repeat_weekly = ?, deposit = ?, deposit_member_id = ? WHERE id = ?",
+            (status, slots, repeat, deposit, receiver, signup_id),
         )
         _promote(cur, row, waiting)
         return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
@@ -342,6 +433,27 @@ def remove_signup_entry(signup_id: int, entry_id: int, access: Dict[str, Any] = 
         return _group_view(cur, row)
 
 
+@router.post("/api/signups/{signup_id}/entries/{entry_id}/paid")
+def mark_signup_paid(signup_id: int, entry_id: int, payload: SignupPaidIn, access: Dict[str, Any] = Depends(require_access)):
+    """The organiser saw the deposit arrive (or ticked it by mistake)."""
+    with db_cursor() as cur:
+        row = _signup_for_group(cur, signup_id, access["group_id"])
+        amount = int(row["deposit"] or 0)
+        if payload.paid and not amount:
+            raise HTTPException(status_code=400, detail="Lịch này không thu cọc.")
+        if row["session_id"]:
+            raise HTTPException(status_code=409, detail="Lịch đã thành buổi chơi — sửa khoản cọc trong buổi đó.")
+        cur.execute(
+            "UPDATE signup_entries SET paid_amount = ? WHERE id = ? AND signup_id = ?",
+            (amount if payload.paid else 0, entry_id, signup_id),
+        )
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tên này trong danh sách.")
+        if payload.paid:
+            record_monetization_event(cur, "signup_deposit", "paid", group_id=access["group_id"])
+        return _group_view(cur, row)
+
+
 @router.post("/api/signups/{signup_id}/session")
 def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_access)):
     """Turn the confirmed names (not the waiting list) into a session of this group."""
@@ -360,6 +472,8 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             by_key[name_key(member["name"])] = member
         participant_ids: List[int] = []
         added: List[str] = []
+        deposits: List[Dict[str, int]] = []
+        receiver = _deposit_receiver(cur, signup)
         for entry in going:
             member = by_key.get(name_key(entry["name"]))
             if member is None:
@@ -374,6 +488,8 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
                 cur.execute("UPDATE members SET is_active = 1 WHERE id = ?", (member["id"],))
             if member["id"] not in participant_ids:
                 participant_ids.append(int(member["id"]))
+            if receiver and entry["paid_amount"] > 0 and int(member["id"]) != receiver["member_id"]:
+                deposits.append({"from": int(member["id"]), "amount": entry["paid_amount"]})
     full = create_session(
         SessionCreate(
             title=signup["title"],
@@ -386,16 +502,43 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
     )
     next_view = None
     with db_cursor() as cur:
+        session_id = int(full["session"]["id"])
         cur.execute(
             "UPDATE signups SET session_id = ?, status = 'closed' WHERE id = ?",
-            (full["session"]["id"], signup_id),
+            (session_id, signup_id),
         )
+        if deposits:
+            cur.executemany(
+                "INSERT INTO session_prepayments (session_id, from_member_id, to_member_id, amount, note) VALUES (?, ?, ?, ?, ?)",
+                [(session_id, d["from"], receiver["member_id"], d["amount"], "Cọc giữ chỗ") for d in deposits],
+            )
+            full = _load_session_full(cur, session_id, group_id)
         if signup.get("repeat_weekly"):
             row = _signup_for_group(cur, signup_id, group_id)
             nxt = _create_next(cur, row)
             if nxt is not None:
                 next_view = _group_view(cur, nxt)
-    return {"session": full, "new_members": added, "next": next_view}
+    return {
+        "session": full,
+        "new_members": added,
+        "next": next_view,
+        "deposits": {"count": len(deposits), "total": sum(d["amount"] for d in deposits)},
+    }
+
+
+@router.delete("/api/sessions/{session_id}/prepayments/{prepayment_id}")
+def delete_prepayment(session_id: int, prepayment_id: int, access: Dict[str, Any] = Depends(require_access)):
+    """Drop a deposit recorded by mistake (or refunded outside the app)."""
+    with db_cursor() as cur:
+        _load_session_full(cur, session_id, access["group_id"])  # 404 for another group's session
+        cur.execute("DELETE FROM session_prepayments WHERE id = ? AND session_id = ?", (prepayment_id, session_id))
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Không tìm thấy khoản cọc này.")
+        cur.execute(
+            "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
+            (session_id,),
+        )
+        return _load_session_full(cur, session_id, access["group_id"])
 
 
 # ---------- Public link ----------
@@ -438,12 +581,15 @@ def public_cancel_entry(token: str, entry_id: int, payload: SignupCancelIn):
     with db_cursor() as cur:
         row = _public_signup(cur, token)
         cur.execute(
-            "SELECT device_key FROM signup_entries WHERE id = ? AND signup_id = ?",
+            "SELECT device_key, paid_amount FROM signup_entries WHERE id = ? AND signup_id = ?",
             (entry_id, row["id"]),
         )
         entry = cur.fetchone()
         if not entry or not entry["device_key"] or entry["device_key"] != payload.device_key:
             raise HTTPException(status_code=403, detail="Chỉ máy đã đăng ký tên này mới hủy được. Nhờ trưởng nhóm xóa giúp nhé.")
+        if int(entry["paid_amount"] or 0) > 0:
+            # The organiser keeps the deposit book: they cancel and hand the deposit back.
+            raise HTTPException(status_code=409, detail="Bạn đã cọc rồi — nhắn trưởng nhóm để hủy và nhận lại tiền cọc nhé.")
         waiting = _waiting_ids(cur, row)
         cur.execute("DELETE FROM signup_entries WHERE id = ?", (entry_id,))
         _promote(cur, row, waiting)

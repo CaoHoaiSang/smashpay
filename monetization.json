@@ -75,7 +75,8 @@
     "description": "Dành cho trưởng nhóm / CLB: cả nhóm dùng SmashPay không còn khu vực quảng cáo, và bạn xuất được báo cáo chi tiêu từng tháng để gửi nhóm.",
     "price_month": 29000,
     "price_year": 249000,
-    "note_prefix": "PRO"
+    "note_prefix": "PRO",
+    "deposit_pro_only": true
   },
   "affiliates": [
     {

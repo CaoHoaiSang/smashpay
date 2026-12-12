@@ -141,7 +141,10 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         exp["items"] = item_rows
         expenses.append(exp)
 
-    summary = calculate_session_summary(participants, expenses, guest_fee=session.get("guest_fee") or 0)
+    prepayments = session_prepayments(cur, [session_id]).get(session_id, [])
+    summary = calculate_session_summary(
+        participants, expenses, guest_fee=session.get("guest_fee") or 0, prepayments=prepayments
+    )
 
     # Sync settlements only when transfer set actually changes, preserving stable IDs and is_paid flags
     cur.execute("SELECT * FROM settlements WHERE session_id = ?", (session_id,))
@@ -216,7 +219,31 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
             "guest_fee": summary["guest_fee"],
         },
         "settlements": settlements,
+        "prepayments": prepayments,
     }
+
+
+def session_prepayments(cur, session_ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
+    """Cọc giữ chỗ already handed over for these sessions, with names, per session."""
+    buckets: Dict[int, List[Dict[str, Any]]] = {sid: [] for sid in session_ids}
+    if not session_ids:
+        return buckets
+    placeholders = ",".join("?" for _ in session_ids)
+    cur.execute(
+        f"""
+        SELECT p.id, p.session_id, p.from_member_id, p.to_member_id, p.amount, p.note,
+               mf.name AS from_name, mt.name AS to_name
+        FROM session_prepayments p
+        JOIN members mf ON mf.id = p.from_member_id
+        JOIN members mt ON mt.id = p.to_member_id
+        WHERE p.session_id IN ({placeholders})
+        ORDER BY p.id ASC
+        """,
+        list(session_ids),
+    )
+    for row in cur.fetchall():
+        buckets.setdefault(int(row["session_id"]), []).append(dict(row))
+    return buckets
 
 
 def _rows_by(cur, query: str, ids: List[int], key: str) -> Dict[int, List[Dict[str, Any]]]:
@@ -293,6 +320,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
         for item in items:
             item["participant_ids"] = item_participants.get(item["id"], [])
             items_by_expense.setdefault(item["expense_id"], []).append(item)
+    prepaid = session_prepayments(cur, ids)
     cur.execute(
         f"SELECT * FROM settlements WHERE session_id IN ({placeholders})",
         ids,
@@ -312,7 +340,10 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             exp["items"] = items_by_expense.get(exp["id"], [])
             session_expenses.append(exp)
         summary = calculate_session_summary(
-            participants.get(session_id, []), session_expenses, guest_fee=session.get("guest_fee") or 0
+            participants.get(session_id, []),
+            session_expenses,
+            guest_fee=session.get("guest_fee") or 0,
+            prepayments=prepaid.get(session_id, []),
         )
         paid_map = paid_by_session.get(session_id, {})
         settlement_view = [

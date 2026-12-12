@@ -468,8 +468,36 @@ def _ensure_signup_tables(cur) -> None:
     # promoted_at: when a name moved up from the waiting list (someone cancelled, or the
     # organiser added places), so the page can say "you have a place now".
     cur.execute("PRAGMA table_info(signup_entries)")
-    if "promoted_at" not in {row[1] for row in cur.fetchall()}:
+    entry_columns = {row[1] for row in cur.fetchall()}
+    if "promoted_at" not in entry_columns:
         cur.execute("ALTER TABLE signup_entries ADD COLUMN promoted_at TEXT DEFAULT NULL")
+    # Cọc giữ chỗ: the sheet asks `deposit` per place, paid by VietQR straight into the
+    # account of deposit_member_id (the app never holds money). The organiser ticks who
+    # paid (paid_amount = the deposit at that moment); turning the sheet into a session
+    # records those as session_prepayments, which count toward what each player owes.
+    if "paid_amount" not in entry_columns:
+        cur.execute("ALTER TABLE signup_entries ADD COLUMN paid_amount INTEGER NOT NULL DEFAULT 0")
+    if "deposit" not in columns:
+        cur.execute("ALTER TABLE signups ADD COLUMN deposit INTEGER NOT NULL DEFAULT 0")
+    if "deposit_member_id" not in columns:
+        cur.execute("ALTER TABLE signups ADD COLUMN deposit_member_id INTEGER DEFAULT NULL")
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS session_prepayments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id INTEGER NOT NULL,
+            from_member_id INTEGER NOT NULL,
+            to_member_id INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (from_member_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (to_member_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_session_prepayments ON session_prepayments(session_id);
+        """
+    )
 
 
 def _ensure_guest_fee_columns(cur) -> None:

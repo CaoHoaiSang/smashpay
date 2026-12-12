@@ -51,6 +51,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "recap_share",
         "signup_notify",
         "signup_calendar",
+        "signup_deposit",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -432,6 +433,8 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "referral_days": days_of("referral_days", DEFAULT_PRO_REFERRAL_DAYS, MAX_PRO_REFERRAL_DAYS, "số ngày tặng khi giới thiệu"),
         # When on, only PRO groups can add to the group fund (everyone can still read it).
         "fund_pro_only": _as_bool(pro_raw.get("fund_pro_only"), False),
+        # Cọc giữ chỗ on sign-up sheets: a PRO tool for organisers unless switched off.
+        "deposit_pro_only": _as_bool(pro_raw.get("deposit_pro_only"), True),
     }
 
     social_raw = raw.get("social") if isinstance(raw.get("social"), dict) else {}
@@ -662,6 +665,7 @@ def _public_pro(pro: Dict[str, Any], tip: Dict[str, Any]) -> Optional[Dict[str, 
         "trial_days": pro["trial_days"],
         "referral_days": pro["referral_days"],
         "fund_pro_only": pro["fund_pro_only"],
+        "deposit_pro_only": pro["deposit_pro_only"],
         # Paid to the same account as coffee tips, even if the tip button is off.
         "payment": (
             {key: tip[key] for key in ("bank_id", "account_no", "account_name")}

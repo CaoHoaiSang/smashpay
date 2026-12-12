@@ -149,6 +149,7 @@ class ProConfigIn(BaseModel):
     trial_days: int = Field(default=14, ge=0, le=60)
     referral_days: int = Field(default=30, ge=0, le=365)
     fund_pro_only: bool = False
+    deposit_pro_only: bool = True
 
 
 class ProRequestIn(BaseModel):
@@ -284,12 +285,21 @@ class SignupIn(BaseModel):
     guest_fee: int = Field(default=0, ge=0, le=10_000_000)
     note: str = Field(default="", max_length=300)
     repeat_weekly: bool = False
+    # Cọc giữ chỗ (PRO): amount per place, paid by VietQR to deposit_member_id.
+    deposit: int = Field(default=0, ge=0, le=5_000_000)
+    deposit_member_id: Optional[int] = None
 
 
 class SignupUpdate(BaseModel):
     status: Optional[Literal["open", "closed"]] = None
     slots: Optional[int] = Field(default=None, ge=0, le=200)
     repeat_weekly: Optional[bool] = None
+    deposit: Optional[int] = Field(default=None, ge=0, le=5_000_000)
+    deposit_member_id: Optional[int] = None
+
+
+class SignupPaidIn(BaseModel):
+    paid: bool = True
 
 
 class SignupEntryIn(BaseModel):
