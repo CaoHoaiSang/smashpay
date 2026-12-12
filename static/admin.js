@@ -415,6 +415,7 @@
         referral_share: "Chia sẻ link giới thiệu nhóm",
         share_image: "Ảnh tổng kết buổi chơi (tạo / chia sẻ / tải)",
         match_save: "Lưu kết quả trận vào Xếp hạng nhóm",
+        match_undo: "Hoàn tác trận vừa lưu nhầm",
         pro_trial: "Bật dùng thử PRO",
         pro_referral_reward: "Tặng ngày PRO cho nhóm giới thiệu",
         pairing_open: "Mở Chia cặp cân sức",

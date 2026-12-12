@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from api.deps import require_access, require_owner
+from api.deps import require_access
 from api.ledger import _assert_members_in_group
 from api.schemas import MatchIn, PairingIn
 from database import db_cursor
@@ -35,6 +35,8 @@ DUPLICATE_WINDOW_SECONDS = 120
 _TIME_FMT = "%Y-%m-%d %H:%M:%S"
 MAX_BACKDATE_DAYS = 30
 BACKDATE_TIME = "21:00:00"
+# The device that saved a match may take it back this long without the owner.
+UNDO_WINDOW_SECONDS = 10 * 60
 
 
 def full_history_allowed(access: Dict[str, Any]) -> bool:
@@ -79,6 +81,31 @@ def _load_matches(cur, group_id: int) -> List[Dict[str, Any]]:
     return matches
 
 
+def _undo_seconds_left(saved_by: Optional[str], saved_at: Optional[str], device_key: Optional[str]) -> int:
+    """Seconds this device still has to undo its own save (0 = no undo)."""
+    if not saved_by or not saved_at or not device_key or saved_by != device_key:
+        return 0
+    try:
+        saved = datetime.strptime(saved_at, _TIME_FMT)
+    except ValueError:
+        return 0
+    left = UNDO_WINDOW_SECONDS - (_now_vn() - saved).total_seconds()
+    return max(0, int(left))
+
+
+def _undoable(cur, group_id: int, device_key: Optional[str]) -> Dict[int, int]:
+    """{match id: seconds left} for matches this device saved in the undo window."""
+    if not device_key:
+        return {}
+    since = (_now_vn() - timedelta(seconds=UNDO_WINDOW_SECONDS)).strftime(_TIME_FMT)
+    cur.execute(
+        "SELECT id, saved_by, saved_at FROM matches WHERE group_id = ? AND saved_by = ? AND saved_at >= ?",
+        (group_id, device_key, since),
+    )
+    left = {int(r["id"]): _undo_seconds_left(r["saved_by"], r["saved_at"], device_key) for r in cur.fetchall()}
+    return {mid: secs for mid, secs in left.items() if secs > 0}
+
+
 def _member_names(cur, group_id: int) -> Dict[int, Dict[str, Any]]:
     cur.execute("SELECT id, name, is_active FROM members WHERE group_id = ?", (group_id,))
     return {int(r["id"]): {"name": r["name"], "is_active": int(r["is_active"]) == 1} for r in cur.fetchall()}
@@ -108,6 +135,7 @@ def list_matches(
     with db_cursor() as cur:
         matches = _load_matches(cur, group_id)
         members = _member_names(cur, group_id)
+        undo = _undoable(cur, group_id, access.get("device_key"))
     result = compute_ratings(matches)
     # Hidden members keep shaping everyone's rating but leave the table.
     active_players = {mid: stats for mid, stats in result["players"].items() if members.get(mid, {}).get("is_active")}
@@ -123,7 +151,11 @@ def list_matches(
     newest = list(reversed(visible))[:limit]
     return {
         "ratings": ratings,
-        "matches": [_public_match(m, result["deltas"][m["id"]], members) for m in newest],
+        "matches": [
+            {**_public_match(m, result["deltas"][m["id"]], members), "undo_seconds": undo.get(m["id"], 0)}
+            for m in newest
+        ],
+        "undo_window_seconds": UNDO_WINDOW_SECONDS,
         "total_matches": len(matches),
         "visible_matches": len(visible),
         "full_history": full,
@@ -205,7 +237,7 @@ def _find_recent_duplicate(
     return None
 
 
-def _match_response(cur, group_id: int, match_id: int) -> Dict[str, Any]:
+def _match_response(cur, group_id: int, match_id: int, device_key: Optional[str] = None) -> Dict[str, Any]:
     matches = _load_matches(cur, group_id)
     members = _member_names(cur, group_id)
     result = compute_ratings(matches)
@@ -222,7 +254,12 @@ def _match_response(cur, group_id: int, match_id: int) -> Dict[str, Any]:
                     "rating": result["players"][mid]["rating"],
                 }
             )
-    return {"match": _public_match(match, delta, members), "players": players}
+    undo = _undoable(cur, group_id, device_key)
+    return {
+        "match": {**_public_match(match, delta, members), "undo_seconds": undo.get(match_id, 0)},
+        "players": players,
+        "undo_seconds": undo.get(match_id, 0),
+    }
 
 
 @router.post("/api/matches", status_code=201)
@@ -253,15 +290,19 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
         # Evening of that day; the Elo replays matches in played_at order.
         played_at = backdated = f"{day.isoformat()} {BACKDATE_TIME}"
 
+    device_key = access.get("device_key")
     with db_cursor() as cur:
         _assert_members_in_group(cur, side_a + side_b, group_id)
         duplicate = _find_recent_duplicate(cur, group_id, side_a, side_b, set_scores_json, backdated)
         if duplicate is not None:
-            return JSONResponse({**_match_response(cur, group_id, duplicate), "duplicate": True}, status_code=200)
+            return JSONResponse(
+                {**_match_response(cur, group_id, duplicate, device_key), "duplicate": True}, status_code=200
+            )
         cur.execute(
             """
-            INSERT INTO matches (group_id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO matches (group_id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner,
+                                 saved_by, saved_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 group_id,
@@ -274,11 +315,13 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
                 summary["sets_b"],
                 set_scores_json,
                 summary["winner"],
+                device_key or None,
+                now.strftime(_TIME_FMT),
             ),
         )
         match_id = int(cur.lastrowid)
         record_monetization_event(cur, "match_save", "doubles" if len(side_a) == 2 else "singles", group_id=group_id)
-        return {**_match_response(cur, group_id, match_id), "duplicate": False}
+        return {**_match_response(cur, group_id, match_id, device_key), "duplicate": False}
 
 
 @router.post("/api/matches/pairing")
@@ -324,9 +367,24 @@ def plan_pairing(payload: PairingIn, access: Dict[str, Any] = Depends(require_ac
 
 
 @router.delete("/api/matches/{match_id}")
-def delete_match(match_id: int, access: Dict[str, Any] = Depends(require_owner)):
+def delete_match(match_id: int, access: Dict[str, Any] = Depends(require_access)):
+    """The owner deletes any match; the device that saved one may undo it for a few minutes."""
+    group_id = access["group_id"]
     with db_cursor() as cur:
-        cur.execute("DELETE FROM matches WHERE id = ? AND group_id = ?", (match_id, access["group_id"]))
-        if cur.rowcount == 0:
+        cur.execute("SELECT saved_by, saved_at FROM matches WHERE id = ? AND group_id = ?", (match_id, group_id))
+        row = cur.fetchone()
+        if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy trận này.")
-    return {"ok": True}
+        undo = _undo_seconds_left(row["saved_by"], row["saved_at"], access.get("device_key")) > 0
+        if access["role"] != "owner" and not undo:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Chỉ chủ nhóm xóa được trận này. Máy đã lưu trận chỉ hoàn tác được "
+                    f"trong {UNDO_WINDOW_SECONDS // 60} phút đầu."
+                ),
+            )
+        cur.execute("DELETE FROM matches WHERE id = ? AND group_id = ?", (match_id, group_id))
+        if undo:
+            record_monetization_event(cur, "match_undo", "", group_id=group_id)
+    return {"ok": True, "undone": undo}

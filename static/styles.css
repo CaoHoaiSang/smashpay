@@ -2574,13 +2574,19 @@ textarea:focus {
   bottom: 24px;
   left: 50%;
   transform: translateX(-50%);
+  /* Without a width, "left: 50%" squeezes the toast into half the screen. */
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  text-align: center;
+  line-height: 1.4;
   background: #0f172a;
   color: #fff;
   padding: 10px 20px;
-  border-radius: 999px;
+  border-radius: 18px;
   font-size: 13.5px;
   font-weight: 600;
-  z-index: 2000;
+  /* Above popups (copy / error notes from inside them) and the phone tab bar. */
+  z-index: 100020;
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.28);
   display: flex;
   align-items: center;
@@ -6788,6 +6794,131 @@ body.is-pro-group .tip-nudge {
 @media (max-width: 520px) {
   .sb-tour-text {
     flex-basis: calc(100% - 32px);
+  }
+}
+
+/* Undo a match saved by mistake (Hoàn tác) */
+.undo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 100020;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 8px 8px 8px 16px;
+  border-radius: 18px;
+  background: #0f172a;
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.32);
+  overflow: hidden;
+  animation: popToast 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.undo-bar.hidden {
+  display: none;
+}
+.undo-bar-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.undo-bar-btn {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: linear-gradient(135deg, #a7f3d0, #5eead4);
+  color: #064e3b;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.undo-bar-btn:hover {
+  filter: brightness(1.05);
+}
+.undo-bar-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.undo-bar-close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+/* A thin mint line that shrinks while the bar is up. */
+.undo-bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 100%;
+  background: #5eead4;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+.undo-bar.is-timing::after {
+  animation: undoShrink var(--undo-ms, 12000ms) linear forwards;
+}
+@keyframes undoShrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+.ranking-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 9px 10px 9px 12px;
+  border: 1px dashed #5eead4;
+  border-radius: var(--radius-sm);
+  background: #f0fdfa;
+  color: #115e59;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.ranking-undo .btn {
+  flex: 0 0 auto;
+}
+.match-row.is-undoable {
+  background: #f0fdfa;
+  border-radius: var(--radius-sm);
+}
+.match-undo-btn {
+  white-space: nowrap;
+}
+.match-undo-left {
+  margin-left: 2px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+@media (max-width: 768px), ((orientation: landscape) and (max-height: 550px)) {
+  /* Stay above the bottom tab bar on phones. */
+  .undo-bar,
+  .toast {
+    bottom: calc(78px + env(safe-area-inset-bottom));
+  }
+  body.in-fullscreen .undo-bar,
+  body.in-fullscreen .toast {
+    bottom: 16px;
   }
 }
 

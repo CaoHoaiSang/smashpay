@@ -299,6 +299,17 @@ def _ensure_match_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_matches_group ON matches(group_id, played_at, id);
         """
     )
+    # Which device saved a match and when (VN time), so that device can undo a
+    # mistaken save for a few minutes without the owner. NULL for matches saved
+    # before this column existed and for matches written by the mini tournament.
+    for stmt in (
+        "ALTER TABLE matches ADD COLUMN saved_by TEXT DEFAULT NULL",
+        "ALTER TABLE matches ADD COLUMN saved_at TEXT DEFAULT NULL",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
 
 
 def _ensure_tournament_tables(cur) -> None:

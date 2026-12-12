@@ -6407,6 +6407,9 @@ const rankingState = {
   historyOpen: false,
   saveContext: "match", // "match" (match-win overlay) or "set" (stop after a game)
   mode: 2,
+  loadedAt: 0, // Date.now() when `data` arrived; undo_seconds count down from here
+  undoTimer: null,
+  lastSaved: null, // { id, signature, context } of this device's latest save
 };
 
 function currentMatchSummary() {
@@ -6681,7 +6684,15 @@ async function submitSaveMatch(e) {
     const moves = (data.players || [])
       .map((p) => `${p.name} ${p.points >= 0 ? "+" : "−"}${Math.abs(p.points)}`)
       .join(" · ");
-    showToast(data.duplicate ? "Trận này đã được lưu rồi." : `✅ Đã lưu! ${moves}`);
+    const matchId = Number(data.match && data.match.id);
+    if (matchId) {
+      rankingState.lastSaved = { id: matchId, signature: JSON.stringify(setScores), context: rankingState.saveContext };
+    }
+    if (!data.duplicate && matchId && Number(data.undo_seconds) > 0) {
+      showMatchUndoBar(matchId, `✅ Đã lưu! ${moves}`, Number(data.undo_seconds));
+    } else {
+      showToast(data.duplicate ? "Trận này đã được lưu rồi." : `✅ Đã lưu! ${moves}`);
+    }
     loadRanking();
   } catch (err) {
     showSaveMatchError(err.message);
@@ -6714,7 +6725,10 @@ async function loadRanking() {
   renderRanking();
   try {
     const data = await api(`/api/matches?limit=${rankingState.limit}`);
-    if (state.group && state.group.id === groupId) rankingState.data = data;
+    if (state.group && state.group.id === groupId) {
+      rankingState.data = data;
+      rankingState.loadedAt = Date.now();
+    }
   } catch (err) {
     if (state.group && state.group.id === groupId) rankingState.error = err.message;
   } finally {
@@ -6727,6 +6741,84 @@ function loadMoreMatches() {
   rankingState.limit = Math.min(500, rankingState.limit * 2);
   rankingState.historyOpen = true;
   loadRanking();
+}
+
+// Right after a save, one tap takes it back (wrong people, wrong score). The
+// server allows it for UNDO_WINDOW_SECONDS from the device that saved it.
+const MATCH_UNDO_BAR_MS = 12000;
+
+function showMatchUndoBar(matchId, text, seconds) {
+  const bar = document.getElementById("match-undo-bar");
+  if (!bar) return;
+  document.getElementById("toast")?.classList.add("hidden");
+  document.getElementById("match-undo-text").textContent = text;
+  bar.dataset.matchId = String(matchId);
+  bar.classList.remove("hidden", "is-leaving");
+  // Restart the shrinking timer line on every show.
+  bar.style.setProperty("--undo-ms", `${Math.min(MATCH_UNDO_BAR_MS, seconds * 1000)}ms`);
+  bar.classList.remove("is-timing");
+  void bar.offsetWidth;
+  bar.classList.add("is-timing");
+  clearTimeout(showMatchUndoBar._t);
+  showMatchUndoBar._t = setTimeout(hideMatchUndoBar, Math.min(MATCH_UNDO_BAR_MS, seconds * 1000));
+}
+
+function hideMatchUndoBar() {
+  clearTimeout(showMatchUndoBar._t);
+  const bar = document.getElementById("match-undo-bar");
+  if (!bar || bar.classList.contains("hidden")) return;
+  bar.classList.add("hidden");
+  bar.classList.remove("is-timing");
+  delete bar.dataset.matchId;
+}
+
+function matchUndoSecondsLeft(match) {
+  const total = Number(match && match.undo_seconds) || 0;
+  if (total <= 0 || !rankingState.loadedAt) return 0;
+  return Math.max(0, Math.floor(total - (Date.now() - rankingState.loadedAt) / 1000));
+}
+
+async function undoSavedMatch(matchId, { fromList = false } = {}) {
+  const id = Number(matchId);
+  if (!id) return;
+  if (fromList && !confirm("Hoàn tác trận máy này vừa lưu? Điểm của những người trong trận sẽ trở lại như trước.")) return;
+  const btn = document.getElementById("btn-match-undo");
+  if (btn) btn.disabled = true;
+  try {
+    await api(`/api/matches/${id}`, { method: "DELETE" });
+    hideMatchUndoBar();
+    const last = rankingState.lastSaved;
+    let hint = "";
+    if (last && last.id === id) {
+      if (last.context === "match" && scoreState.savedSignature === last.signature) {
+        // The finished match is back on the board, ready to save with the right people.
+        scoreState.savedSignature = "";
+        renderMatchSaveButtons();
+        hint = " Bấm “Lưu kết quả” để lưu lại cho đúng.";
+      } else if (last.context === "set") {
+        hint = " Bảng điểm đã về 0–0: dùng “Nhập trận” để nhập lại.";
+      } else if (last.context === "manual") {
+        hint = " Bấm “Nhập trận” để nhập lại.";
+      }
+      rankingState.lastSaved = null;
+    }
+    showToast(`↩ Đã hoàn tác trận vừa lưu.${hint}`);
+    loadRanking();
+  } catch (err) {
+    hideMatchUndoBar();
+    showToast(err.message);
+    loadRanking();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function bindMatchUndoEvents() {
+  document.getElementById("btn-match-undo")?.addEventListener("click", () => {
+    const bar = document.getElementById("match-undo-bar");
+    undoSavedMatch(bar && bar.dataset.matchId);
+  });
+  document.getElementById("btn-match-undo-close")?.addEventListener("click", hideMatchUndoBar);
 }
 
 async function deleteMatch(matchId) {
@@ -7002,10 +7094,20 @@ function renderRanking() {
     })
     .join("");
   const names = (side) => side.map((p) => escapeHtml(p.name)).join(" & ");
+  let nextUndoExpiry = 0;
+  const matchAction = (m) => {
+    const left = matchUndoSecondsLeft(m);
+    if (left > 0) {
+      nextUndoExpiry = nextUndoExpiry ? Math.min(nextUndoExpiry, left) : left;
+      const minutes = Math.max(1, Math.ceil(left / 60));
+      return `<button type="button" class="btn btn-secondary btn-xs match-undo-btn" onclick="undoSavedMatch(${Number(m.id)}, { fromList: true })" title="Máy này vừa lưu trận này. Hoàn tác được trong ${minutes} phút nữa.">↩ Hoàn tác <span class="match-undo-left">${minutes}′</span></button>`;
+    }
+    return `<button type="button" class="btn btn-ghost-danger btn-xs owner-only" onclick="deleteMatch(${Number(m.id)})">Xóa</button>`;
+  };
   const matchRows = (data.matches || [])
     .map(
       (m) => `
-        <li class="match-row">
+        <li class="match-row${matchUndoSecondsLeft(m) > 0 ? " is-undoable" : ""}">
           <div class="match-line">
             <span class="match-side${m.winner === "A" ? " is-winner" : ""}">${m.winner === "A" ? "🏆 " : ""}${names(m.side_a)} ${rankingPointsHtml(m.points_a)}</span>
             <span class="match-score">${m.sets_a}–${m.sets_b}</span>
@@ -7013,7 +7115,7 @@ function renderRanking() {
           </div>
           <div class="match-sub">
             <span>${formatMatchTime(m.played_at)} · ${(m.set_scores || []).map(([a, b]) => `${a}–${b}`).join(", ")}</span>
-            <button type="button" class="btn btn-ghost-danger btn-xs owner-only" onclick="deleteMatch(${Number(m.id)})">Xóa</button>
+            ${matchAction(m)}
           </div>
         </li>`
     )
@@ -7031,7 +7133,15 @@ function renderRanking() {
       }</div>`
     : "";
   const unranked = (state.members || []).length - (data.ratings || []).length;
+  const latestUndo = (data.matches || []).find((m) => matchUndoSecondsLeft(m) > 0);
+  const undoStrip = latestUndo
+    ? `<div class="ranking-undo">
+        <span>↩ Máy này vừa lưu <strong>${names(latestUndo.side_a)}</strong> ${latestUndo.sets_a}–${latestUndo.sets_b} <strong>${names(latestUndo.side_b)}</strong>. Lưu nhầm? Hoàn tác được trong ${Math.max(1, Math.ceil(matchUndoSecondsLeft(latestUndo) / 60))} phút.</span>
+        <button type="button" class="btn btn-secondary btn-xs" onclick="undoSavedMatch(${Number(latestUndo.id)}, { fromList: true })">Hoàn tác</button>
+      </div>`
+    : "";
   body.innerHTML = `
+    ${undoStrip}
     <ol class="rank-list">${rows}</ol>
     <p class="muted small ranking-tip">Bấm vào một người để xem biểu đồ điểm, đồng đội hợp nhất và đối thủ khó chơi.</p>
     ${unranked > 0 ? `<p class="muted small ranking-unranked">${unranked} thành viên chưa có trận nào được lưu.</p>` : ""}
@@ -7043,8 +7153,13 @@ function renderRanking() {
     </details>
     <details class="ranking-help">
       <summary>ⓘ Điểm Elo tính thế nào?</summary>
-      <p>Ai cũng bắt đầu ${data.base_rating} điểm. Sau mỗi trận, đội thắng được cộng và đội thua bị trừ cùng số điểm (tối đa ${data.k_factor}). Thắng đội mạnh hơn mình được cộng nhiều, thắng đội yếu hơn chỉ được ít. Đánh đôi tính theo điểm trung bình của cặp, hai người cùng lên/xuống như nhau. “Mới” = chưa đủ ${data.provisional_matches} trận nên điểm còn dao động. Xóa một trận thì cả bảng được tính lại từ đầu.</p>
+      <p>Ai cũng bắt đầu ${data.base_rating} điểm. Sau mỗi trận, đội thắng được cộng và đội thua bị trừ cùng số điểm (tối đa ${data.k_factor}). Thắng đội mạnh hơn mình được cộng nhiều, thắng đội yếu hơn chỉ được ít. Đánh đôi tính theo điểm trung bình của cặp, hai người cùng lên/xuống như nhau. “Mới” = chưa đủ ${data.provisional_matches} trận nên điểm còn dao động. Xóa một trận thì cả bảng được tính lại từ đầu. Lưu nhầm thì máy vừa lưu hoàn tác được trong ${Math.round((data.undo_window_seconds || 600) / 60)} phút; sau đó chỉ chủ nhóm xóa được.</p>
     </details>`;
+  // Refresh the "còn N′" labels each minute and drop the undo once it runs out.
+  clearTimeout(rankingState.undoTimer);
+  if (nextUndoExpiry > 0) {
+    rankingState.undoTimer = setTimeout(renderRanking, Math.min(60, nextUndoExpiry) * 1000 + 250);
+  }
 }
 
 function bindRankingEvents() {
@@ -9544,6 +9659,7 @@ function bindGrowthEvents() {
   bindSignupEvents();
   bindFundEvents();
   bindShuttleEvents();
+  bindMatchUndoEvents();
   bindTournamentEvents();
   bindAffiliateCarousel();
   document.addEventListener("click", (e) => {

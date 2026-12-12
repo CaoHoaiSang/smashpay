@@ -173,7 +173,8 @@ def test_only_the_owner_deletes_and_ratings_are_rebuilt():
         assert before == {"An": 1012 - 13, "Bình": 988 + 13}
 
         first_id = first.json()["match"]["id"]
-        assert client.delete(f"/api/matches/{first_id}", headers=_auth(member)).status_code == 403
+        # A member's device cannot delete a match another device saved.
+        assert client.delete(f"/api/matches/{second.json()['match']['id']}", headers=_auth(member)).status_code == 403
         assert client.delete(f"/api/matches/{first_id}").status_code == 401
         assert client.delete(f"/api/matches/{first_id}", headers=_auth(owner)).status_code == 200
         assert client.delete(f"/api/matches/{first_id}", headers=_auth(owner)).status_code == 404
@@ -186,6 +187,59 @@ def test_only_the_owner_deletes_and_ratings_are_rebuilt():
             "An": (988, 1),
         }
         assert after["matches"][0]["points_a"] == 12
+
+
+def test_the_saving_device_can_undo_for_ten_minutes(monkeypatch):
+    with TestClient(app) as client:
+        owner, group, ids = _new_group(client, "CLB Hoàn tác", ["An", "Bình", "Chi"])
+        saver = _member_token(client, owner, group["invite_code"], "Máy lưu nhầm")
+        other = _member_token(client, owner, group["invite_code"], "Máy khác")
+        an, binh, chi = ids["An"], ids["Bình"], ids["Chi"]
+
+        kept = _save(client, saver, [an], [binh], [[21, 15]])
+        assert kept.status_code == 201
+        wrong = _save(client, saver, [an], [chi], [[21, 3]])
+        assert wrong.status_code == 201
+        wrong_id = wrong.json()["match"]["id"]
+        window = routes_matches.UNDO_WINDOW_SECONDS
+        assert window - 5 <= wrong.json()["undo_seconds"] <= window
+        # Double tap returns the first save, still undoable from this device.
+        again = _save(client, saver, [an], [chi], [[21, 3]])
+        assert again.status_code == 200 and again.json()["duplicate"] is True
+        assert again.json()["undo_seconds"] > 0
+
+        # Only the device that saved it sees the undo; others do not.
+        mine = {m["id"]: m["undo_seconds"] for m in client.get("/api/matches", headers=_auth(saver)).json()["matches"]}
+        assert mine[wrong_id] > 0
+        theirs = client.get("/api/matches", headers=_auth(other)).json()
+        assert all(m["undo_seconds"] == 0 for m in theirs["matches"])
+        assert theirs["undo_window_seconds"] == window
+        assert client.delete(f"/api/matches/{wrong_id}", headers=_auth(other)).status_code == 403
+
+        # Too late: past the window only the owner can delete.
+        real_now = routes_matches._now_vn
+        monkeypatch.setattr(routes_matches, "_now_vn", lambda: real_now() + timedelta(seconds=window + 60))
+        late = client.delete(f"/api/matches/{wrong_id}", headers=_auth(saver))
+        assert late.status_code == 403 and "10 phút" in late.json()["detail"]
+        assert all(m["undo_seconds"] == 0 for m in client.get("/api/matches", headers=_auth(saver)).json()["matches"])
+        monkeypatch.setattr(routes_matches, "_now_vn", real_now)
+
+        undone = client.delete(f"/api/matches/{wrong_id}", headers=_auth(saver))
+        assert undone.status_code == 200 and undone.json()["undone"] is True
+        after = client.get("/api/matches", headers=_auth(owner)).json()
+        assert after["total_matches"] == 1
+        assert {r["name"]: r["rating"] for r in after["ratings"]} == {"An": 1012, "Bình": 988}
+        with db_cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM monetization_events WHERE event_type = 'match_undo' AND group_id = ?",
+                (group["id"],),
+            )
+            assert cur.fetchone()["n"] == 1
+
+        # The owner still deletes any match, at any time, without it counting as an undo.
+        kept_id = kept.json()["match"]["id"]
+        gone = client.delete(f"/api/matches/{kept_id}", headers=_auth(owner))
+        assert gone.status_code == 200 and gone.json()["undone"] is False
 
 
 def test_history_older_than_30_days_can_become_a_pro_perk(monkeypatch):
