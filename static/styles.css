@@ -6797,6 +6797,59 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* "Tối nay có gì" (evening highlights above the transfers) */
+.session-highlights {
+  margin: 4px 0 14px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #fdf2f8, #ecfdf5);
+  border: 1px solid #fbcfe8;
+}
+.session-highlights-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.session-highlights-head div {
+  display: flex;
+  flex-direction: column;
+}
+.session-highlights-head strong {
+  color: #9d174d;
+  font-size: 0.98rem;
+}
+.session-highlights-head small {
+  color: #64748b;
+  font-size: 0.76rem;
+}
+.session-highlights-ico {
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+.session-highlights ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.session-highlights li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: #1e293b;
+}
+.session-highlights-emoji {
+  flex: none;
+  width: 1.3em;
+  text-align: center;
+}
+
 /* Không khí nhóm (sign-up sheet vibe: level + tags, welcome for first-timers) */
 .signup-vibe-inputs {
   display: flex;

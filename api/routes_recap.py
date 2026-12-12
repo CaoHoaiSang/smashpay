@@ -156,3 +156,67 @@ def group_recap(
         "tournaments": tournaments,
         "available": available,
     }
+
+
+@router.get("/api/sessions/{session_id}/highlights")
+def session_highlights(session_id: int, access: Dict[str, Any] = Depends(require_access)):
+    """"Tối nay có gì" for one evening: moments on court that day, first-timers, who
+    fronted the money, and the next open sign-up sheet (link for next week)."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        cur.execute("SELECT id, played_at FROM sessions WHERE id = ? AND group_id = ?", (session_id, group_id))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi chơi.")
+        day = str(row["played_at"] or "")[:10]
+        names = _member_names(cur, group_id)
+
+        matches = _load_matches(cur, group_id)
+        night = recap.night_highlights(recap.match_recap(matches, compute_ratings(matches)["deltas"], day, day))
+
+        # First-timers: in this evening and in no earlier evening of the group. On the
+        # group's very first evening everyone is new, so nobody is singled out.
+        cur.execute("SELECT member_id FROM session_participants WHERE session_id = ?", (session_id,))
+        present = [int(r["member_id"]) for r in cur.fetchall()]
+        cur.execute(
+            """
+            SELECT DISTINCT sp.member_id FROM session_participants sp
+            JOIN sessions s ON s.id = sp.session_id
+            WHERE s.group_id = ? AND (substr(s.played_at, 1, 10) < ? OR (substr(s.played_at, 1, 10) = ? AND s.id < ?))
+            """,
+            (group_id, day, day, session_id),
+        )
+        seen_before = {int(r["member_id"]) for r in cur.fetchall()}
+        newcomers = [names[m]["name"] for m in present if m not in seen_before and m in names] if seen_before else []
+
+        cur.execute(
+            "SELECT payer_id, category, SUM(total_amount) AS amount FROM expenses WHERE session_id = ? GROUP BY payer_id, category",
+            (session_id,),
+        )
+        thanks = recap.session_thanks([dict(r) for r in cur.fetchall()])
+
+        cur.execute(
+            """
+            SELECT token, title, starts_at FROM signups
+            WHERE group_id = ? AND status = 'open' AND session_id IS NULL
+              AND substr(starts_at, 1, 10) > ? AND substr(starts_at, 1, 10) >= ?
+            ORDER BY starts_at ASC, id ASC LIMIT 1
+            """,
+            (group_id, day, today_vn().isoformat()),
+        )
+        nxt = cur.fetchone()
+
+    for key in ("most_wins", "best_streak", "climber"):
+        night[key] = _named(night[key], names)
+    if night["thriller"]:
+        t = night["thriller"]
+        t["a_name"], t["b_name"] = _side_names(t["side_a"], names), _side_names(t["side_b"], names)
+    for t in thanks:
+        t["name"] = names.get(t["member_id"], {}).get("name", "")
+    return {
+        "date": day,
+        **night,
+        "newcomers": newcomers,
+        "thanks": [t for t in thanks if t["name"]],
+        "next_signup": dict(nxt) if nxt else None,
+    }

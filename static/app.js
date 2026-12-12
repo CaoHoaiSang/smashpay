@@ -4806,6 +4806,8 @@ function renderCurrentSession() {
   wsEl.classList.remove("hidden");
 
   const { session, participants, expenses, summary, settlements } = state.current;
+  prefetchSessionHighlights(session);
+  renderSessionHighlights();
 
   document.getElementById("sess-title").textContent = session.title;
   document.getElementById("sess-date-badge").textContent = session.played_at;
@@ -6147,10 +6149,12 @@ function copyZaloSummary() {
   const { session, summary, settlements } = state.current;
   const c = summary.category_totals;
 
-  const lines = [
-    `🏸 SMASHPAY · TỔNG KẾT ${session.title.toUpperCase()} (${session.played_at})`,
-    `💰 Tổng chi: ${vnd(summary.total_spent)}`,
-  ];
+  const lines = [`🏸 SMASHPAY · TỔNG KẾT ${session.title.toUpperCase()} (${session.played_at})`];
+  // Peak first, money after: the evening's best moments lead the message.
+  const h = cachedSessionHighlights(session.id);
+  const moments = sessionHighlightLines(h);
+  if (moments.length) lines.push("", `✨ ${highlightsTitle(session).toUpperCase()}:`, ...moments, "");
+  lines.push(`💰 Tổng chi: ${vnd(summary.total_spent)}`);
 
   const catParts = [];
   if (c.court) catParts.push(`Sân ${vnd(c.court)}`);
@@ -6197,7 +6201,11 @@ function copyZaloSummary() {
     });
   }
 
-  lines.push("", `🔗 Xem chi tiết & quét mã VietQR: ${window.location.href}`);
+  lines.push("");
+  if (h?.next_signup) {
+    lines.push(`📅 Buổi tới ${signupWhen(h.next_signup.starts_at)} — ghi tên giữ chỗ: ${signupLink(h.next_signup.token)}`);
+  }
+  lines.push(`🔗 Xem chi tiết & quét mã VietQR: ${window.location.href}`);
 
   const text = lines.join("\n");
   const btn = document.getElementById("btn-copy-zalo");
@@ -6213,6 +6221,95 @@ function copyZaloSummary() {
     prompt("Copy tin nhắn bên dưới:", text);
     if (btn) animateCopyButtonSuccess(btn);
   }
+}
+
+// ---------- "Tối nay có gì" (evening highlights) ----------
+// People remember an evening by its best moment and its end. The summary leads with the
+// closest game, who won most, first-timers and thanks to whoever fronted the money, and
+// ends with the link to sign up for next time. Fetched ahead so "Copy" needs no wait.
+
+const HIGHLIGHTS_TTL_MS = 60000;
+const highlightsState = { sessionId: 0, stamp: "", at: 0, data: null, loading: null };
+
+function cachedSessionHighlights(sessionId) {
+  return highlightsState.sessionId === sessionId ? highlightsState.data : null;
+}
+
+function prefetchSessionHighlights(session, force = false) {
+  if (!state.group || !session?.id) return Promise.resolve(null);
+  const fresh =
+    highlightsState.sessionId === session.id &&
+    highlightsState.stamp === String(session.updated_at || "") &&
+    Date.now() - highlightsState.at < HIGHLIGHTS_TTL_MS;
+  if (fresh && !force) return Promise.resolve(highlightsState.data);
+  if (highlightsState.loading && highlightsState.loading.id === session.id && !force) return highlightsState.loading.promise;
+  if (highlightsState.sessionId !== session.id) highlightsState.data = null;
+  const promise = api(`/api/sessions/${session.id}/highlights`)
+    .then((data) => {
+      if (state.current?.session?.id !== session.id) return data;
+      Object.assign(highlightsState, { sessionId: session.id, stamp: String(session.updated_at || ""), at: Date.now(), data });
+      renderSessionHighlights();
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (highlightsState.loading?.promise === promise) highlightsState.loading = null;
+    });
+  highlightsState.loading = { id: session.id, promise };
+  return promise;
+}
+
+function highlightsTitle(session) {
+  return String(session?.played_at || "") === localIsoDate(new Date()) ? "Tối nay có gì" : "Buổi này có gì";
+}
+
+// Short lines, emoji first (used as-is in the Zalo text and the picture).
+function sessionHighlightLines(h) {
+  if (!h) return [];
+  const lines = [];
+  if (h.thriller) {
+    const [a, b] = h.thriller.score;
+    lines.push(`🔥 Trận kịch tính nhất: ${h.thriller.a_name} ${a}–${b} ${h.thriller.b_name}`);
+  }
+  const streak = h.best_streak;
+  if (h.most_wins) {
+    const same = streak && streak.member_id === h.most_wins.member_id;
+    lines.push(`🏆 ${h.most_wins.name} thắng ${h.most_wins.wins}/${h.most_wins.played} trận${same ? ` · ${streak.best_streak} trận liền` : ""}`);
+  }
+  if (streak && (!h.most_wins || streak.member_id !== h.most_wins.member_id)) {
+    lines.push(`⚡ ${streak.name} thắng ${streak.best_streak} trận liền`);
+  }
+  if (h.climber) lines.push(`📈 ${h.climber.name} tiến bộ +${h.climber.change} điểm`);
+  if (h.newcomers?.length) {
+    lines.push(`👋 Chào bạn mới ${h.newcomers.slice(0, 4).join(", ")}${h.newcomers.length > 4 ? "…" : ""}! Hẹn gặp lại buổi sau nhé`);
+  }
+  if (h.thanks?.length) {
+    lines.push(`🙏 Cảm ơn ${h.thanks.map((t) => `${t.name} (${t.items.join(", ")})`).join(" và ")} đã ứng tiền`);
+  }
+  return lines.slice(0, 5);
+}
+
+function renderSessionHighlights() {
+  const box = document.getElementById("session-highlights");
+  if (!box) return;
+  const id = state.current?.session?.id;
+  const lines = id ? sessionHighlightLines(cachedSessionHighlights(id)) : [];
+  box.classList.toggle("hidden", !lines.length);
+  if (!lines.length) {
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML = `
+    <div class="session-highlights-head">
+      ${iconImg("cup", "session-highlights-ico")}
+      <div><strong>${highlightsTitle(state.current.session)}</strong><small>Có sẵn ở đầu ảnh và tin gửi Zalo</small></div>
+    </div>
+    <ul>${lines
+      .map((line) => {
+        const [emoji, ...rest] = line.split(" ");
+        return `<li><span class="session-highlights-emoji" aria-hidden="true">${escapeHtml(emoji)}</span><span>${escapeHtml(rest.join(" "))}</span></li>`;
+      })
+      .join("")}</ul>`;
 }
 
 // ---------- Members Modal ----------
@@ -10416,7 +10513,7 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawSessionSummary(canvas, data, refLink) {
+function drawSessionSummary(canvas, data, refLink, moments = []) {
   const { session, summary, settlements } = data;
   const W = 1080;
   const PAD = 64;
@@ -10441,7 +10538,9 @@ function drawSessionSummary(canvas, data, refLink) {
   ctx.font = `500 34px ${SHARE_FONT}`;
   const catLines = cats ? wrapLines(ctx, cats, W - PAD * 2) : [];
   const listH = rows.length ? rows.length * (ROW_H + 16) + (extra > 0 ? 56 : 0) : 120;
-  const H = 300 + 210 + catLines.length * 46 + 90 + listH + 190;
+  const MOMENT_H = 56;
+  const momentsH = moments.length ? 48 + 70 + moments.length * MOMENT_H + 24 : 0;
+  const H = 300 + momentsH + 210 + catLines.length * 46 + 90 + listH + 190;
   canvas.width = W;
   canvas.height = H;
 
@@ -10466,8 +10565,33 @@ function drawSessionSummary(canvas, data, refLink) {
   const people = (summary.member_summaries || []).length;
   ctx.fillText(`${dateText}${people ? ` · ${people} người` : ""}`, PAD, 246);
 
+  // "Tối nay có gì": the evening's best moments before the money.
+  let y = 300;
+  if (moments.length) {
+    const boxY = y + 48;
+    const boxH = 70 + moments.length * MOMENT_H + 24;
+    roundRect(ctx, PAD, boxY, W - PAD * 2, boxH, 32);
+    const mg = ctx.createLinearGradient(PAD, boxY, W - PAD, boxY + boxH);
+    mg.addColorStop(0, "#fdf2f8");
+    mg.addColorStop(1, "#ecfdf5");
+    ctx.fillStyle = mg;
+    ctx.fill();
+    ctx.strokeStyle = "#fbcfe8";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = "#9d174d";
+    ctx.font = `800 38px ${SHARE_FONT}`;
+    ctx.fillText(`✨ ${highlightsTitle(session)}`, PAD + 32, boxY + 60);
+    ctx.fillStyle = "#1e293b";
+    ctx.font = `600 32px ${SHARE_FONT}`;
+    moments.forEach((line, i) => {
+      ctx.fillText(fitText(ctx, line, W - PAD * 2 - 64), PAD + 32, boxY + 70 + (i + 1) * MOMENT_H - 8);
+    });
+    y = boxY + boxH;
+  }
+
   // Total
-  let y = 300 + 80;
+  y += 80;
   ctx.fillStyle = "#64748b";
   ctx.font = `600 32px ${SHARE_FONT}`;
   ctx.fillText("Tổng chi", PAD, y);
@@ -10542,10 +10666,10 @@ async function openShareImage() {
   const btn = document.getElementById("btn-share-image");
   if (btn) btn.disabled = true;
   try {
-    const ref = await loadReferral();
+    const [ref, highlights] = await Promise.all([loadReferral(), prefetchSessionHighlights(state.current.session, true)]);
     const link = referralUrl(ref);
     const canvas = document.createElement("canvas");
-    drawSessionSummary(canvas, state.current, link);
+    drawSessionSummary(canvas, state.current, link, sessionHighlightLines(highlights));
     await presentShareImage(canvas, {
       fileName: `smashpay-${state.current.session.played_at || "buoi-choi"}.png`,
       text: `🏸 ${state.current.session.title} — chi tiết & mã VietQR: ${window.location.origin}`,

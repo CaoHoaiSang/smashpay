@@ -8,7 +8,7 @@ who came most, who fronted the most money, and the stand-out moments on court.
 
 import re
 from datetime import date, timedelta
-from typing import Any, Dict, Iterable, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
 YEAR_RE = re.compile(r"^(\d{4})$")
@@ -197,3 +197,45 @@ def match_recap(matches: Iterable[Dict[str, Any]], deltas: Dict[Any, Dict[str, A
         "best_pair": best_pair,
         "thriller": thriller,
     }
+
+
+# ---------- One evening ("Tối nay có gì") ----------
+# People remember an evening by its best moment and its end, not by its average. The
+# session summary leads with these before the money (peak-end rule), greets newcomers
+# and thanks whoever fronted the money.
+
+CATEGORY_WORDS = {"court": "sân", "shuttle": "cầu", "drink": "nước", "snack": "bánh", "parking": "gửi xe", "other": "chi khác"}
+MAX_THANKS = 2
+
+
+def night_highlights(games: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep only the moments worth a line for one evening (match_recap of that day)."""
+    most = games.get("most_wins")
+    if most and (most["wins"] < 2 or games.get("matches", 0) < 2):
+        most = None
+    climber = games.get("climber")
+    if climber and (games.get("matches", 0) < 2 or (most and climber["member_id"] == most["member_id"])):
+        climber = None
+    return {
+        "matches": int(games.get("matches") or 0),
+        "most_wins": most,
+        "best_streak": games.get("best_streak"),
+        "climber": climber,
+        "thriller": games.get("thriller"),
+    }
+
+
+def session_thanks(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Who fronted the money, biggest first: rows of {payer_id, category, amount}."""
+    payers: Dict[int, Dict[str, Any]] = {}
+    for row in rows:
+        pid, amount = row.get("payer_id"), int(row.get("amount") or 0)
+        if not pid or amount <= 0:
+            continue
+        rec = payers.setdefault(int(pid), {"member_id": int(pid), "amount": 0, "items": []})
+        rec["amount"] += amount
+        word = CATEGORY_WORDS.get(str(row.get("category") or ""), "chi khác")
+        if word not in rec["items"]:
+            rec["items"].append(word)
+    ordered = sorted(payers.values(), key=lambda r: (-r["amount"], r["member_id"]))
+    return ordered[:MAX_THANKS]

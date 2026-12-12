@@ -109,3 +109,42 @@ def test_bad_period_and_no_group():
         assert client.get("/api/group/recap?period=2026-13", headers=_auth(token)).status_code == 400
         assert client.get(f"/api/group/recap?period={today_vn().year + 1}", headers=_auth(token)).status_code == 400
         assert client.get("/api/group/recap").status_code == 401
+
+
+def test_evening_highlights_lead_with_the_fun_part():
+    today = today_vn()
+    yesterday = (today - timedelta(days=1)).isoformat()
+    with TestClient(app) as client:
+        token, ids = _group(client, name="CLB Tối Nay")
+        first = _session(client, token, [ids["An"], ids["Bình"]], ids["An"], 200_000, yesterday)
+        # The group's very first evening: nobody is singled out as new.
+        assert client.get(f"/api/sessions/{first}/highlights", headers=_auth(token)).json()["newcomers"] == []
+
+        tonight = _session(client, token, [ids["An"], ids["Bình"], ids["Chi"]], ids["An"], 400_000, today.isoformat())
+        for category, payer, amount in (("shuttle", "Bình", 100_000), ("drink", "Chi", 30_000)):
+            client.post(
+                f"/api/sessions/{tonight}/expenses",
+                headers=_auth(token),
+                json={"category": category, "title": category, "split_type": "equal_split", "payer_id": ids[payer], "total_amount": amount, "participant_ids": [ids["An"], ids["Bình"], ids["Chi"]]},
+            )
+        for sets in ([[22, 20]], [[21, 12]]):
+            res = client.post("/api/matches", headers=_auth(token), json={"side_a": [ids["An"]], "side_b": [ids["Chi"]], "set_scores": sets})
+            assert res.status_code in (200, 201), res.text
+        later = (today + timedelta(days=5)).isoformat()
+        sheet = client.post("/api/signups", headers=_auth(token), json={"title": "Cầu tuần sau", "date": later, "time": "19:00"}).json()
+
+        res = client.get(f"/api/sessions/{tonight}/highlights", headers=_auth(token))
+        assert res.status_code == 200, res.text
+        h = res.json()
+        assert h["date"] == today.isoformat() and h["matches"] == 2
+        assert (h["most_wins"]["name"], h["most_wins"]["wins"]) == ("An", 2)
+        assert h["thriller"]["score"] == [22, 20] and h["thriller"]["a_name"] == "An" and h["thriller"]["b_name"] == "Chi"
+        assert h["newcomers"] == ["Chi"]
+        assert [(t["name"], t["items"]) for t in h["thanks"]] == [("An", ["sân"]), ("Bình", ["cầu"])]
+        assert h["next_signup"]["token"] == sheet["token"]
+
+        # Yesterday's evening had no matches; another group cannot read it.
+        quiet = client.get(f"/api/sessions/{first}/highlights", headers=_auth(token)).json()
+        assert quiet["matches"] == 0 and quiet["thriller"] is None and quiet["most_wins"] is None
+        other_token, _ = _group(client, name="CLB Khác Tối Nay", names=("Giang",))
+        assert client.get(f"/api/sessions/{tonight}/highlights", headers=_auth(other_token)).status_code == 404

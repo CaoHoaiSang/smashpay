@@ -2,7 +2,7 @@ import unittest
 from datetime import date
 
 from rating import compute_ratings
-from recap import match_recap, money_recap, parse_period
+from recap import match_recap, money_recap, night_highlights, parse_period, session_thanks
 
 
 def _session(day, total, members, categories=None):
@@ -90,6 +90,37 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(r["matches"], 0)
         for key in ("most_wins", "most_played", "climber", "best_streak", "best_pair", "thriller"):
             self.assertIsNone(r[key], key)
+
+
+class NightTests(unittest.TestCase):
+    def test_one_match_is_not_a_winner_story_but_a_close_game_is(self):
+        matches = [_match(1, "2026-12-12", [1], [2], "A", [[22, 20]])]
+        night = night_highlights(match_recap(matches, compute_ratings(matches)["deltas"], "2026-12-12", "2026-12-12"))
+        self.assertEqual(night["matches"], 1)
+        self.assertIsNone(night["most_wins"])
+        self.assertIsNone(night["climber"])
+        self.assertEqual(night["thriller"]["score"], [22, 20])
+
+    def test_climber_is_left_out_when_it_is_the_same_player(self):
+        matches = [_match(i, "2026-12-12", [1], [2], "A", [[21, 10 + i]]) for i in range(1, 4)]
+        night = night_highlights(match_recap(matches, compute_ratings(matches)["deltas"], "2026-12-12", "2026-12-12"))
+        self.assertEqual((night["most_wins"]["member_id"], night["most_wins"]["wins"]), (1, 3))
+        self.assertIsNone(night["climber"])
+        self.assertEqual(night["best_streak"]["best_streak"], 3)
+
+    def test_thanks_biggest_payer_first_with_what_they_paid_for(self):
+        rows = [
+            {"payer_id": 2, "category": "shuttle", "amount": 100000},
+            {"payer_id": 1, "category": "court", "amount": 400000},
+            {"payer_id": 2, "category": "drink", "amount": 30000},
+            {"payer_id": 3, "category": "snack", "amount": 20000},
+            {"payer_id": None, "category": "parking", "amount": 10000},
+            {"payer_id": 4, "category": "court", "amount": 0},
+        ]
+        thanks = session_thanks(rows)
+        self.assertEqual([(t["member_id"], t["items"]) for t in thanks], [(1, ["sân"]), (2, ["cầu", "nước"])])
+        self.assertEqual(thanks[1]["amount"], 130000)
+        self.assertEqual(session_thanks([]), [])
 
 
 if __name__ == "__main__":
