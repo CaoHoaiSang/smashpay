@@ -5,6 +5,10 @@
 
 They bring players in from Google and send them to the interactive advisor and the app.
 Shop links go through the owner's affiliate template, marked rel="sponsored nofollow".
+
+The same pages are also built as static files for GitHub Pages (tools/build_pages.py):
+Botkeep's proxy sends "X-Robots-Tag: noindex" on *.bot-keep.xyz, so Google cannot index the
+server copies. The static copy gets absolute links (LINKS) and no shop links.
 """
 
 from html import escape
@@ -27,6 +31,18 @@ LEVEL_TIP = {
     "advanced": "Vợt thân cứng, nặng đầu cho cú đập uy lực hoặc nhẹ đầu cho tốc độ — cần kỹ thuật và lực tay tốt, căng cước cao.",
 }
 GRADE_TITLE = {"training": "Tập luyện", "club": "Phong trào", "tournament": "Thi đấu"}
+
+# Where each link points. The server pages use these relative paths; the static copy passes
+# absolute ones (app on Botkeep, guides on GitHub Pages).
+SERVER_LINKS = {
+    "home": "/",
+    "app": "/",
+    "advisor": "/#tu-van-vot",
+    "rules_app": "/#luat",
+    "racket": "/vot-cau-long",
+    "rules": "/luat-cau-long-3x15",
+    "favicon": "/static/favicon.svg",
+}
 
 PAGE_CSS = """
 *{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#0f172a;
@@ -60,8 +76,9 @@ def _price(pair: Sequence[int]) -> str:
     return _vnd(low) if low == high else f"{_vnd(low)} – {_vnd(high)}"
 
 
-def _page(base_url: str, path: str, title: str, description: str, body: str) -> str:
+def _page(base_url: str, path: str, title: str, description: str, body: str, links: Dict[str, str] = SERVER_LINKS, og_type: str = "article") -> str:
     canonical = base_url.rstrip("/") + path
+    L = {k: escape(v) for k, v in links.items()}
     return f"""<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -70,36 +87,47 @@ def _page(base_url: str, path: str, title: str, description: str, body: str) -> 
 <title>{escape(title)}</title>
 <meta name="description" content="{escape(description)}" />
 <link rel="canonical" href="{escape(canonical)}" />
-<meta property="og:type" content="article" />
+<meta property="og:type" content="{escape(og_type)}" />
 <meta property="og:title" content="{escape(title)}" />
 <meta property="og:description" content="{escape(description)}" />
 <meta property="og:url" content="{escape(canonical)}" />
 <meta property="og:site_name" content="{SITE_NAME}" />
-<link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+<link rel="icon" type="image/svg+xml" href="{L['favicon']}" />
 <style>{PAGE_CSS}</style>
 </head>
 <body>
 <header>
-  <a class="brand" href="/"><img src="/static/favicon.svg" alt="" />{SITE_NAME}</a>
-  <a class="cta-top" href="/">Chia tiền cầu lông miễn phí</a>
+  <a class="brand" href="{L['home']}"><img src="{L['favicon']}" alt="" />{SITE_NAME}</a>
+  <a class="cta-top" href="{L['app']}">Chia tiền cầu lông miễn phí</a>
 </header>
 <main>
 {body}
 </main>
 <footer>
   <p>{SITE_NAME} — chia tiền sân, cầu sau mỗi buổi trong 1 phút bằng VietQR, xếp hạng Elo và giải mini cho nhóm cầu lông. Miễn phí.</p>
-  <p><a href="/vot-cau-long">Chọn vợt cầu lông</a> · <a href="/luat-cau-long-3x15">Luật cầu lông 3×15</a> · <a href="/">Mở ứng dụng</a></p>
+  <p><a href="{L['racket']}">Chọn vợt cầu lông</a> · <a href="{L['rules']}">Luật cầu lông 3×15</a> · <a href="{L['app']}">Mở ứng dụng</a></p>
 </footer>
 </body>
 </html>"""
 
 
-def _shop_link(words: Sequence[str], link_template: str) -> str:
+def _shop_link(words: Sequence[str], link_template: str, shop: bool = True) -> str:
+    if not shop:
+        return ""
     url = wrap_link(shop_search_url(*words), link_template)
     return f'<a class="buy" href="{escape(url)}" rel="sponsored nofollow noopener" target="_blank">Xem giá shop</a>'
 
 
-def racket_guide(catalog: Dict[str, Any], base_url: str, link_template: str = "") -> str:
+def racket_guide(
+    catalog: Dict[str, Any],
+    base_url: str,
+    link_template: str = "",
+    links: Dict[str, str] = SERVER_LINKS,
+    shop: bool = True,
+    path: str = "/vot-cau-long",
+) -> str:
+    """shop=False leaves out every shop link (the static copy on GitHub Pages sells nothing)."""
+    L = {k: escape(v) for k, v in links.items()}
     meta = catalog.get("meta", {})
     rackets: List[Dict[str, Any]] = catalog.get("rackets", [])
     sections = []
@@ -113,7 +141,7 @@ def racket_guide(catalog: Dict[str, Any], base_url: str, link_template: str = ""
 <td class="price">{_price(r['price_vnd'])}</td>
 <td>{escape(', '.join(r.get('weights', [])))}</td>
 <td>{escape(BALANCE_LABEL.get(r.get('balance', ''), ''))}<br><small>{escape(FLEX_LABEL.get(r.get('flex', ''), ''))}</small></td>
-<td>{_shop_link(('vợt', r['brand'], r['model'], 'chính hãng'), link_template)}</td>
+{f"<td>{_shop_link(('vợt', r['brand'], r['model'], 'chính hãng'), link_template)}</td>" if shop else ""}
 </tr>"""
             for r in rows
         )
@@ -121,26 +149,26 @@ def racket_guide(catalog: Dict[str, Any], base_url: str, link_template: str = ""
             f"""<h2 id="{level}">{escape(LEVEL_TITLE[level])}</h2>
 <p class="tip">{escape(LEVEL_TIP[level])}</p>
 <div class="table-wrap"><table>
-<thead><tr><th>Vợt</th><th>Giá tham khảo</th><th>Trọng lượng</th><th>Cân bằng · thân</th><th></th></tr></thead>
+<thead><tr><th>Vợt</th><th>Giá tham khảo</th><th>Trọng lượng</th><th>Cân bằng · thân</th>{"<th></th>" if shop else ""}</tr></thead>
 <tbody>{body_rows}</tbody></table></div>"""
         )
     strings = "".join(
         f"""<div class="card"><strong>{escape(s['brand'])} {escape(s['model'])}</strong>
 <div class="price">{_price(s['price_vnd_per_set'])} / bộ</div><p class="muted">{escape(s.get('note_vi', ''))}</p>
-{_shop_link(('cước', s['brand'], s['model'], 'chính hãng'), link_template)}</div>"""
+{_shop_link(('cước', s['brand'], s['model'], 'chính hãng'), link_template, shop)}</div>"""
         for s in catalog.get("strings", [])
     )
     shuttles = "".join(
         f"""<div class="card"><strong>{escape(c['model'])}</strong> <small class="muted">· {escape(GRADE_TITLE.get(c.get('grade', ''), ''))}</small>
 <div class="price">{_price(c['price_vnd_per_tube'])} / ống</div><p class="muted">{escape(c.get('note_vi', ''))}</p>
-{_shop_link(('ống cầu lông', c.get('brand', ''), c['model']), link_template)}</div>"""
+{_shop_link(('ống cầu lông', c.get('brand', ''), c['model']), link_template, shop)}</div>"""
         for c in catalog.get("shuttles", [])
     )
     count = len(rackets)
     body = f"""
 <h1>Chọn vợt cầu lông theo trình độ và ngân sách</h1>
 <p class="lead">{count} mẫu vợt Yonex, Li-Ning, Victor và hãng giá tốt được xếp theo trình độ người chơi, kèm trọng lượng, độ cân bằng, độ cứng thân và giá bán tham khảo. Muốn gợi ý đúng tay mình (lối đánh, đánh đơn/đôi, sức tay, đau khuỷu)? Dùng mục tư vấn tương tác — trả lời vài câu là có 4 cây hợp nhất kèm cước và độ căng.</p>
-<div class="cta"><a class="btn btn-main" href="/#tu-van-vot">Tư vấn chọn vợt cho riêng bạn</a><a class="btn btn-soft" href="/luat-cau-long-3x15">Luật tính điểm 3×15 mới</a></div>
+<div class="cta"><a class="btn btn-main" href="{L['advisor']}">Tư vấn chọn vợt cho riêng bạn</a><a class="btn btn-soft" href="{L['rules']}">Luật tính điểm 3×15 mới</a></div>
 <h2>Đọc thông số vợt trong 1 phút</h2>
 <div class="cards">
 <div class="card"><strong>Trọng lượng (U)</strong><p class="muted">Số U càng lớn vợt càng nhẹ: 3U ~85–89g, 4U ~80–84g, 5U ~75–79g. Người mới, nữ, đánh đôi nên chọn 4U–5U.</p></div>
@@ -153,23 +181,25 @@ def racket_guide(catalog: Dict[str, Any], base_url: str, link_template: str = ""
 <div class="cards">{strings}</div>
 <h2 id="cau">Quả cầu cho buổi đánh nhóm</h2>
 <div class="cards">{shuttles}</div>
-<p class="muted">{escape(meta.get('price_basis', ''))} Giá có thể thay đổi theo shop và thời điểm. Một số liên kết “Xem giá shop” là liên kết tiếp thị: bạn mua qua đó, SmashPay có thể nhận hoa hồng nhỏ mà không làm bạn tốn thêm tiền.</p>
-<div class="cta"><a class="btn btn-main" href="/#tu-van-vot">Mở tư vấn tương tác</a><a class="btn btn-soft" href="/">Chia tiền sân cầu cho nhóm</a></div>
+<p class="muted">{escape(meta.get('price_basis', ''))} Giá có thể thay đổi theo shop và thời điểm.{" Một số liên kết “Xem giá shop” là liên kết tiếp thị: bạn mua qua đó, SmashPay có thể nhận hoa hồng nhỏ mà không làm bạn tốn thêm tiền." if shop else ""}</p>
+<div class="cta"><a class="btn btn-main" href="{L['advisor']}">Mở tư vấn tương tác</a><a class="btn btn-soft" href="{L['app']}">Chia tiền sân cầu cho nhóm</a></div>
 """
     return _page(
         base_url,
-        "/vot-cau-long",
+        path,
         "Chọn vợt cầu lông 2026 theo trình độ & ngân sách — Yonex, Li-Ning, Victor | SmashPay",
         f"So sánh {count} vợt cầu lông cho người mới, phong trào, khá và thi đấu: trọng lượng, cân bằng, độ cứng, giá tham khảo. Kèm gợi ý cước, độ căng và quả cầu.",
         body,
+        links,
     )
 
 
-def rules_3x15(base_url: str) -> str:
-    body = """
+def rules_3x15(base_url: str, links: Dict[str, str] = SERVER_LINKS, path: str = "/luat-cau-long-3x15") -> str:
+    L = {k: escape(v) for k, v in links.items()}
+    body = f"""
 <h1>Luật cầu lông 3×15: cách tính điểm mới của BWF từ 4/1/2027</h1>
 <p class="lead">Ngày 25/4/2026, đại hội thường niên của Liên đoàn Cầu lông Thế giới (BWF) thông qua thể thức <strong>3 ván 15 điểm</strong> thay cho 3 ván 21 điểm. Thể thức mới áp dụng cho giải đấu từ <strong>ngày 4/1/2027</strong>. Dưới đây là những gì thay đổi và những gì giữ nguyên.</p>
-<div class="cta"><a class="btn btn-main" href="/#luat">Tra luật cầu lông đầy đủ</a><a class="btn btn-soft" href="/">Bảng điểm có sẵn chế độ 15 điểm</a></div>
+<div class="cta"><a class="btn btn-main" href="{L['rules_app']}">Tra luật cầu lông đầy đủ</a><a class="btn btn-soft" href="{L['app']}">Bảng điểm có sẵn chế độ 15 điểm</a></div>
 <h2>So sánh 3×21 và 3×15</h2>
 <div class="table-wrap"><table class="compare">
 <thead><tr><th></th><th>3×21 (đến hết 2026)</th><th>3×15 (từ 4/1/2027)</th></tr></thead>
@@ -199,14 +229,57 @@ def rules_3x15(base_url: str) -> str:
 <dt>Có thay đổi luật giao cầu không?</dt><dd>Không. Thay đổi chỉ nằm ở số điểm của ván, mốc nghỉ và điểm trần.</dd>
 </dl>
 <p class="muted">Nguồn: thông cáo của BWF (bwfbadminton.com) ngày 25/4/2026 và 26/4/2026 về việc thông qua và các thay đổi chính của thể thức 3×15.</p>
-<div class="cta"><a class="btn btn-main" href="/">Dùng Bảng điểm & chia tiền miễn phí</a><a class="btn btn-soft" href="/vot-cau-long">Chọn vợt cầu lông</a></div>
+<div class="cta"><a class="btn btn-main" href="{L['app']}">Dùng Bảng điểm & chia tiền miễn phí</a><a class="btn btn-soft" href="{L['racket']}">Chọn vợt cầu lông</a></div>
 """
     return _page(
         base_url,
-        "/luat-cau-long-3x15",
+        path,
         "Luật cầu lông 3×15 mới của BWF (từ 4/1/2027): 15 điểm, nghỉ ở điểm 8, trần 21 | SmashPay",
         "BWF thông qua thể thức 3 ván 15 điểm từ 4/1/2027: 14–14 phải hơn 2 điểm, trần 21, nghỉ giữa ván và đổi sân ở điểm 8. So sánh với 3×21 và câu hỏi thường gặp.",
         body,
+        links,
+    )
+
+
+def landing_page(base_url: str, links: Dict[str, str], racket_count: int, path: str = "/") -> str:
+    """Front page of the static guide site: what SmashPay does, then the two guides."""
+    L = {k: escape(v) for k, v in links.items()}
+    features = (
+        ("Chia tiền sân, cầu trong 1 phút", "Nhập tiền sân, cầu, nước; app tính mỗi người phải trả bao nhiêu, ai chuyển cho ai, kèm mã VietQR đúng số tiền."),
+        ("Quỹ nhóm minh bạch", "Nộp quỹ, trừ quỹ theo buổi, báo khi quỹ sắp cạn. Mỗi người mở 1 link chung là xem được số dư của chính mình."),
+        ("Ghi tên buổi tới", "Gửi 1 link vào nhóm Zalo: ai đi thì ghi tên, hết chỗ thì vào danh sách chờ, bận thì nhường chỗ."),
+        ("Bảng điểm & xếp hạng nhóm", "Bảng điểm có chế độ 15 điểm mới, lưu trận, xếp hạng Elo, bảng tiến bộ 30 ngày và chia cặp cân sức."),
+        ("Giải mini trong nhóm", "Vòng tròn hoặc loại trực tiếp, tự xếp lịch, nhập tỷ số, ra ảnh kết quả gửi nhóm."),
+        ("Tư vấn chọn vợt, cước, cầu", f"Trả lời vài câu về trình độ, lối đánh, ngân sách là có gợi ý hợp tay trong {racket_count} mẫu vợt."),
+    )
+    cards = "".join(f'<div class="card"><strong>{escape(t)}</strong><p class="muted">{escape(d)}</p></div>' for t, d in features)
+    body = f"""
+<h1>SmashPay — chia tiền cầu lông cho nhóm, miễn phí</h1>
+<p class="lead">Ứng dụng web cho nhóm đánh cầu lông phong trào: chia tiền sân và cầu sau mỗi buổi bằng VietQR, quỹ nhóm, ghi tên buổi tới, bảng điểm, xếp hạng và giải mini. Mở trên trình duyệt điện thoại, không cần cài đặt.</p>
+<div class="cta"><a class="btn btn-main" href="{L['app']}">Mở SmashPay</a><a class="btn btn-soft" href="{L['advisor']}">Tư vấn chọn vợt</a></div>
+<h2>Nhóm cầu lông dùng SmashPay để làm gì?</h2>
+<div class="cards">{cards}</div>
+<h2>Hướng dẫn cầu lông</h2>
+<div class="cards">
+<div class="card"><strong><a href="{L['racket']}">Chọn vợt cầu lông theo trình độ và ngân sách</a></strong><p class="muted">{racket_count} mẫu vợt Yonex, Li-Ning, Victor xếp theo trình độ, kèm trọng lượng, cân bằng, độ cứng, giá tham khảo, cước và quả cầu.</p></div>
+<div class="card"><strong><a href="{L['rules']}">Luật cầu lông 3×15 mới của BWF</a></strong><p class="muted">15 điểm một ván từ 4/1/2027: 14–14 phải hơn 2 điểm, trần 21, nghỉ giữa ván ở điểm 8. So sánh với 3×21.</p></div>
+</div>
+<h2>Câu hỏi thường gặp</h2>
+<dl class="faq">
+<dt>SmashPay có mất phí không?</dt><dd>Các tính năng chính miễn phí. Nhóm muốn thêm báo cáo tháng và bỏ quảng cáo có thể nâng cấp gói PRO.</dd>
+<dt>Có phải cài ứng dụng không?</dt><dd>Không. Mở link trên trình duyệt điện thoại, có thể thêm vào màn hình chính để mở nhanh như app.</dd>
+<dt>SmashPay có giữ tiền của nhóm không?</dt><dd>Không. Tiền chuyển thẳng từ tài khoản người trả sang tài khoản người nhận qua VietQR; app chỉ tính và ghi lại ai đã trả.</dd>
+</dl>
+<div class="cta"><a class="btn btn-main" href="{L['app']}">Bắt đầu chia tiền cho nhóm</a></div>
+"""
+    return _page(
+        base_url,
+        path,
+        "SmashPay — chia tiền sân cầu lông, quỹ nhóm, bảng điểm & xếp hạng miễn phí",
+        "Ứng dụng web miễn phí cho nhóm cầu lông: chia tiền sân, cầu bằng VietQR, quỹ nhóm, ghi tên buổi tới, bảng điểm 15 điểm, xếp hạng Elo, giải mini và tư vấn chọn vợt.",
+        body,
+        links,
+        og_type="website",
     )
 
 
@@ -214,10 +287,10 @@ def robots_txt(base_url: str) -> str:
     return f"User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: {base_url.rstrip('/')}/sitemap.xml\n"
 
 
-def sitemap_xml(base_url: str, lastmod: str) -> str:
+def sitemap_xml(base_url: str, lastmod: str, paths: Sequence[str] = ("/", "/vot-cau-long", "/luat-cau-long-3x15")) -> str:
     root = base_url.rstrip("/")
     urls = "".join(
         f"<url><loc>{escape(root + path)}</loc><lastmod>{escape(lastmod)}</lastmod></url>"
-        for path in ("/", "/vot-cau-long", "/luat-cau-long-3x15")
+        for path in paths
     )
     return f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'

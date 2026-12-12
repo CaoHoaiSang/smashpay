@@ -43,3 +43,45 @@ def test_racket_and_rules_pages_render_from_the_catalog():
         # Everything else still falls back to the app.
         spa = client.get("/some/app/route")
         assert spa.status_code == 200 and "app.js" in spa.text
+
+
+def test_static_site_for_github_pages_has_absolute_links_and_no_shop_links(tmp_path):
+    import re
+
+    from tools.build_pages import APP_URL, SITE_URL, build
+
+    written = build(tmp_path, google_file="google0123456789abcdef.html", today="2026-12-12")
+    assert {"index.html", "vot-cau-long/index.html", "luat-cau-long-3x15/index.html", "sitemap.xml", ".nojekyll", "favicon.svg"} <= set(written)
+    assert (tmp_path / "google0123456789abcdef.html").read_text(encoding="utf-8") == "google-site-verification: google0123456789abcdef.html"
+
+    pages = {rel: (tmp_path / rel).read_text(encoding="utf-8") for rel in written if rel.endswith("index.html")}
+    for rel, html in pages.items():
+        # Pages live under /smashpay/: a root-relative link would leave the site.
+        assert not re.search(r'(href|src)="/', html), rel
+        assert "<script" not in html and "sponsored" not in html and "Xem giá shop" not in html, rel
+        assert "hoa hồng" not in html, rel
+        assert f'href="{APP_URL}/"' in html, rel
+    assert f'rel="canonical" href="{SITE_URL}/vot-cau-long/"' in pages["vot-cau-long/index.html"]
+    assert f'rel="canonical" href="{SITE_URL}/luat-cau-long-3x15/"' in pages["luat-cau-long-3x15/index.html"]
+    assert f'rel="canonical" href="{SITE_URL}/"' in pages["index.html"]
+    assert f'{APP_URL}/#tu-van-vot' in pages["vot-cau-long/index.html"]
+    catalog = load_catalog()
+    for racket in catalog["rackets"]:
+        assert racket["model"].replace("&", "&amp;") in pages["vot-cau-long/index.html"]
+
+    sitemap = (tmp_path / "sitemap.xml").read_text(encoding="utf-8")
+    assert sitemap.count("<loc>") == 3 and f"<loc>{SITE_URL}/vot-cau-long/</loc>" in sitemap
+
+    # A rebuild wipes the old build; a folder that is not a build is never wiped.
+    (tmp_path / "old.html").write_text("x", encoding="utf-8")
+    build(tmp_path, today="2026-12-12")
+    assert not (tmp_path / "old.html").exists() and not (tmp_path / "google0123456789abcdef.html").exists()
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "keep.txt").write_text("x", encoding="utf-8")
+    import pytest
+
+    with pytest.raises(ValueError):
+        build(other)
+    with pytest.raises(ValueError):
+        build(tmp_path / "x", google_file="../evil.html")
