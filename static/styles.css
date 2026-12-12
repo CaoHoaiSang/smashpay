@@ -6797,6 +6797,112 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* Nhắc nộp quỹ 2 tầng: group message without names + private messages */
+.fund-remind-step {
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.fund-remind-step-head {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+.fund-remind-step-head div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fund-remind-step-head small {
+  color: #64748b;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+.fund-remind-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6ee7b7, #2dd4bf);
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.85rem;
+}
+.fund-remind-preview {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px dashed #cbd5e1;
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
+}
+.fund-remind-tones {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.fund-remind-people {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fund-remind-people li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: #fff;
+}
+.fund-remind-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fund-remind-who small {
+  color: #64748b;
+  font-size: 0.76rem;
+}
+.fund-remind-who em {
+  color: #0f766e;
+  font-style: normal;
+  font-weight: 700;
+}
+.fund-remind-sample summary {
+  cursor: pointer;
+  color: #0f766e;
+  font-size: 0.82rem;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.fund-remind-hint {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.8rem;
+}
+.fund-remind-tip {
+  margin: 0;
+}
+
 /* Cọc giữ chỗ (deposit per place on sign-up sheets, PRO) */
 .signup-deposit {
   margin: 10px 0;

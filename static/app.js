@@ -2558,47 +2558,210 @@ async function submitFundSettings(e) {
   }
 }
 
+// ----- Nhắc nộp quỹ, 2 tầng -----
+// Naming people with what they owe in a 30-person Zalo group costs them face, and shame
+// makes people pay less, not more. So the group message only shows progress
+// ("9/12 bạn đã đủ quỹ", a descriptive norm), and each person who should top up gets
+// a private message with a QR for their own amount, written as the app's summary.
+
+const FUND_REMINDED_KEY = "smashpay.fundReminded"; // { "<groupId>:<memberId>": ms }
+const FUND_TONES = [
+  ["gentle", "Nhẹ nhàng"],
+  ["fun", "Vui vẻ"],
+  ["short", "Ngắn gọn"],
+];
+const fundRemindState = { tone: "gentle", source: "copy" };
+
+function fundRemindedMap() {
+  try {
+    return JSON.parse(localStorage.getItem(FUND_REMINDED_KEY) || "{}") || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function fundRemindedAgo(memberId) {
+  const at = Number(fundRemindedMap()[`${state.group?.id}:${memberId}`] || 0);
+  if (!at) return "";
+  const days = Math.floor((Date.now() - at) / 86400000);
+  return days <= 0 ? "đã nhắc hôm nay" : `đã nhắc ${days} ngày trước`;
+}
+
+function markFundReminded(memberId) {
+  const all = fundRemindedMap();
+  all[`${state.group?.id}:${memberId}`] = Date.now();
+  // Keep the newest 200 marks.
+  const kept = Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, 200);
+  try {
+    localStorage.setItem(FUND_REMINDED_KEY, JSON.stringify(Object.fromEntries(kept)));
+  } catch (_) {}
+}
+
+function fundPayLines(f, amount, payerName) {
+  const h = f.holder;
+  if (!h) return [];
+  if (!(h.bank_id && h.account_no)) return [`Gửi tiền cho thủ quỹ ${h.name} nhé.`];
+  const lines = [`🏦 ${h.bank_id} ${h.account_no}${h.account_name ? ` (${h.account_name})` : ""} — thủ quỹ ${h.name}`];
+  if (amount > 0) {
+    const qr = buildVietQrUrl({
+      bankId: h.bank_id,
+      accountNo: h.account_no,
+      accountName: h.account_name || removeVietnameseTones(h.name).toUpperCase(),
+      amount,
+      addInfo: removeVietnameseTones(`Nop quy ${payerName || state.group?.name || ""}`).toUpperCase().slice(0, 40),
+    }).replace("-compact2.svg?", "-compact2.png?");
+    lines.push(`📲 Mã QR ${vnd(amount)}: ${qr}`);
+  }
+  return lines;
+}
+
+function fundRemindPeople(f) {
+  return fundNeedsTopup(f).filter((m) => m.is_active);
+}
+
+function fundGroupText(f) {
+  const o = f.outlook || {};
+  const people = (f.members || []).filter((m) => m.is_active);
+  const needs = fundRemindPeople(f);
+  const lines = [`💰 Quỹ nhóm ${state.group?.name || ""}: đang giữ ${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}`];
+  if (o.sessions_counted && o.avg_session_cost) {
+    lines.push(`Mỗi buổi tốn khoảng ${vnd(o.avg_session_cost)} → quỹ ${fundSessionsLeftText(o)}`);
+  }
+  if (!needs.length) {
+    lines.push("✅ Cả nhóm đều đủ quỹ cho buổi tới — cảm ơn mọi người! 👍");
+    return lines.concat("🏸").join("\n");
+  }
+  const ok = people.length - needs.length;
+  lines.push(ok > 0 ? `✅ ${ok}/${people.length} bạn đã đủ quỹ cho buổi tới — cảm ơn mọi người!` : "Quỹ cần thêm một chút cho các buổi tới.");
+  lines.push(`Ai chưa kịp nộp thì chuyển giúp nhé${f.monthly_amount ? ` (mức gợi ý ${vnd(f.monthly_amount)})` : ""}:`);
+  lines.push(...fundPayLines(f, f.monthly_amount || 0, ""));
+  lines.push("Mình sẽ nhắn riêng từng bạn số cần nộp. Cảm ơn cả nhà! 🏸");
+  return lines.join("\n");
+}
+
+function fundPrivateText(f, m, tone) {
+  const group = state.group?.name || "";
+  const where =
+    m.balance < 0 ? `đang âm ${vnd(-m.balance)}` : m.balance === 0 ? "đã hết" : `còn ${vnd(m.balance)}, chưa đủ buổi tới`;
+  const amount = Number(m.suggest) || Number(f.monthly_amount) || 0;
+  const pay = fundPayLines(f, amount, m.name);
+  if (tone === "fun") {
+    return [
+      `🐷 ${m.name} ơi, heo đất quỹ cầu lông ${group} kêu đói rồi!`,
+      `Phần quỹ của ${m.name} ${where}.`,
+      amount ? `Cho heo ăn ${vnd(amount)} là no căng tới mấy buổi nữa 😄` : "Cho heo ăn thêm chút là no căng 😄",
+      ...pay,
+      "Hẹn gặp ở sân! 🏸",
+    ].join("\n");
+  }
+  if (tone === "short") {
+    return [`Quỹ ${group} — ${m.name}: ${where}.${amount ? ` Nộp ${vnd(amount)}.` : ""}`, ...pay].join("\n");
+  }
+  return [
+    `📒 SmashPay tổng hợp quỹ cầu lông ${group}:`,
+    `Phần quỹ của ${m.name} ${where}.`,
+    amount ? `Khi tiện ${m.name} nộp thêm ${vnd(amount)} giúp nhóm nhé.` : `Khi tiện ${m.name} nộp thêm giúp nhóm nhé.`,
+    ...pay,
+    "Cảm ơn nhiều! 🏸",
+  ].join("\n");
+}
+
 function remindFund(source = "copy") {
   const f = fundData();
   if (!f) return;
-  const o = f.outlook || {};
-  const needs = fundNeedsTopup(f);
-  const lines = [`💰 Quỹ nhóm ${state.group?.name || ""}: đang giữ ${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}`];
-  if (o.sessions_counted && o.avg_session_cost) {
-    lines.push(`Mỗi buổi tốn khoảng ${vnd(o.avg_session_cost)} → quỹ ${fundSessionsLeftText(o)}${o.low ? " ⚠️" : ""}`);
-  }
-  if (needs.length) {
-    lines.push("Các bạn nên nộp thêm:");
-    needs.forEach((m) => {
-      const why = m.balance < 0 ? `đang âm ${vnd(-m.balance)}` : `còn ${vnd(m.balance)}, chưa đủ buổi tới`;
-      lines.push(`• ${m.name}: ${why}${m.suggest ? ` → nộp ${vnd(m.suggest)}` : ""}`);
-    });
+  fundRemindState.source = source;
+  trackMonetizationEvent("fund_remind", `open_${source}`);
+  renderFundRemind();
+  openModal("modal-fund-remind");
+}
+
+function renderFundRemind() {
+  const f = fundData();
+  const body = document.getElementById("fund-remind-body");
+  if (!f || !body) return;
+  const people = fundRemindPeople(f);
+  const holderId = Number(f.holder?.member_id || 0);
+  const tone = fundRemindState.tone;
+  const firstPayer = people.find((m) => Number(m.member_id) !== holderId);
+  const noBank = f.holder && !(f.holder.bank_id && f.holder.account_no);
+  body.innerHTML = `
+    <section class="fund-remind-step">
+      <div class="fund-remind-step-head">
+        <span class="fund-remind-num">1</span>
+        <div><strong>Tin gửi nhóm</strong><small>Chỉ báo tiến độ chung, không nêu tên ai — không ai bị ngại.</small></div>
+      </div>
+      <pre class="fund-remind-preview">${escapeHtml(fundGroupText(f))}</pre>
+      <button type="button" class="btn btn-primary btn-sm" data-fund-remind-copy="group">Copy tin nhóm</button>
+    </section>
+    <section class="fund-remind-step">
+      <div class="fund-remind-step-head">
+        <span class="fund-remind-num">2</span>
+        <div><strong>Nhắn riêng từng người${people.length ? ` (${people.length})` : ""}</strong><small>Mỗi người nhận tin riêng kèm mã QR đúng số nên nộp — dán vào Zalo của từng người.</small></div>
+      </div>
+      ${
+        people.length
+          ? `<div class="fund-remind-tones" role="radiogroup" aria-label="Giọng tin nhắn">
+              ${FUND_TONES.map(
+                ([id, label]) =>
+                  `<button type="button" class="advisor-chip ${tone === id ? "active" : ""}" role="radio" aria-checked="${tone === id}" data-fund-tone="${id}">${label}</button>`
+              ).join("")}
+            </div>
+            <ul class="fund-remind-people">
+              ${people
+                .map((m) => {
+                  const isHolder = Number(m.member_id) === holderId;
+                  const ago = fundRemindedAgo(m.member_id);
+                  return `<li>
+                    <span class="avatar-sm" style="${getAvatarStyle(m.name, m.member_id)}">${getInitials(m.name)}</span>
+                    <span class="fund-remind-who">
+                      <strong>${escapeHtml(m.name)}</strong>
+                      <small>${m.balance < 0 ? `âm ${vnd(-m.balance)}` : m.balance === 0 ? "đã hết" : "sắp hết"}${m.suggest ? ` · nên nộp ${vnd(m.suggest)}` : ""}${ago ? ` · <em>${ago}</em>` : ""}</small>
+                    </span>
+                    ${
+                      isHolder
+                        ? `<small class="muted">thủ quỹ — tự ghi nộp</small>`
+                        : `<button type="button" class="btn ${ago ? "btn-ghost" : "btn-secondary"} btn-xs" data-fund-remind-copy="member" data-member="${m.member_id}">${ago ? "Copy lại" : "Copy tin riêng"}</button>`
+                    }
+                  </li>`;
+                })
+                .join("")}
+            </ul>
+            ${
+              firstPayer
+                ? `<details class="fund-remind-sample"><summary>Xem mẫu tin gửi ${escapeHtml(firstPayer.name)}</summary><pre class="fund-remind-preview">${escapeHtml(
+                    fundPrivateText(f, firstPayer, tone)
+                  )}</pre></details>`
+                : ""
+            }`
+          : `<p class="muted small">Chưa ai cần nộp thêm 👍</p>`
+      }
+      ${noBank ? `<p class="fund-remind-hint">Thủ quỹ ${escapeHtml(f.holder.name)} chưa có số tài khoản — thêm STK ở danh sách thành viên để tin nhắn có mã QR.</p>` : ""}
+      ${!f.holder ? `<p class="fund-remind-hint">Chưa chọn thủ quỹ — chọn trong Cài đặt quỹ để tin nhắn có số tài khoản và mã QR.</p>` : ""}
+    </section>
+    <p class="muted small fund-remind-tip">Mẹo: nhắn riêng nhẹ nhàng hiệu quả hơn nêu tên trong nhóm. Mỗi người chỉ nên nhắc 1 lần trong vài ngày.</p>`;
+}
+
+function copyFundRemind(kind, memberId) {
+  const f = fundData();
+  if (!f) return;
+  let text;
+  let done;
+  if (kind === "group") {
+    text = fundGroupText(f);
+    done = "Đã copy tin nhóm (không nêu tên). Dán vào nhóm Zalo nhé!";
+    trackMonetizationEvent("fund_remind", "group");
   } else {
-    lines.push("Chưa ai âm quỹ 👍");
+    const m = fundRemindPeople(f).find((x) => Number(x.member_id) === Number(memberId));
+    if (!m) return;
+    text = fundPrivateText(f, m, fundRemindState.tone);
+    done = `Đã copy tin riêng cho ${m.name}. Dán vào Zalo của ${m.name} nhé!`;
+    markFundReminded(m.member_id);
+    trackMonetizationEvent("fund_remind", `private_${fundRemindState.tone}`);
   }
-  if (f.monthly_amount) lines.push(`Mức nộp mỗi lần: ${vnd(f.monthly_amount)}`);
-  const h = f.holder;
-  if (h && h.bank_id && h.account_no) {
-    lines.push(`Chuyển cho thủ quỹ ${h.name}: ${h.bank_id} ${h.account_no}${h.account_name ? ` (${h.account_name})` : ""}`);
-    if (f.monthly_amount) {
-      const qr = buildVietQrUrl({
-        bankId: h.bank_id,
-        accountNo: h.account_no,
-        accountName: h.account_name || removeVietnameseTones(h.name).toUpperCase(),
-        amount: f.monthly_amount,
-        addInfo: removeVietnameseTones(`Nop quy ${state.group?.name || ""}`).slice(0, 40),
-      }).replace("-compact2.svg?", "-compact2.png?");
-      lines.push(`Mã QR ${vnd(f.monthly_amount)}: ${qr}`);
-    }
-  } else if (h) {
-    lines.push(`Gửi tiền cho thủ quỹ ${h.name} nhé.`);
-  }
-  lines.push("Cảm ơn cả nhà! 🏸");
-  const text = lines.join("\n");
-  trackMonetizationEvent("fund_remind", source);
   (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
-    .then(() => showToast("Đã copy lời nhắc nộp quỹ. Dán vào nhóm Zalo nhé!"))
-    .catch(() => window.prompt("Copy lời nhắc nộp quỹ:", text));
+    .then(() => showToast(done))
+    .catch(() => window.prompt("Copy tin nhắn:", text))
+    .finally(() => renderFundRemind());
 }
 
 // ----- One session paid through the fund -----
@@ -3333,6 +3496,15 @@ function bindFundEvents() {
         })
         .catch((err) => showToast(err.message));
     }
+  });
+  document.getElementById("fund-remind-body")?.addEventListener("click", (e) => {
+    const tone = e.target.closest("[data-fund-tone]");
+    if (tone) {
+      fundRemindState.tone = tone.dataset.fundTone;
+      return renderFundRemind();
+    }
+    const copy = e.target.closest("[data-fund-remind-copy]");
+    if (copy) copyFundRemind(copy.dataset.fundRemindCopy, Number(copy.dataset.member) || 0);
   });
   document.getElementById("session-fund-box")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-fund-apply]")) return applySessionFund();
