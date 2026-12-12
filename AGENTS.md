@@ -344,6 +344,11 @@ node -c static/advisor.js
 - Kiểm tra sau deploy: `fetch('/', {cache:'no-store'})` phải chứa `app.js?v=<bản mới>`; `index.html` được phục vụ với `Cache-Control: no-cache` nên điện thoại nhận bản mới ngay.
 - **QUY TẮC SỐNG CÒN:** Khi bấm **Synchronize** trên tab **GitHub** của Botkeep, **BẮT BUỘC chọn chế độ `"Merge files"`** (tuyệt đối KHÔNG chọn Overwrite/Delete) để không làm mất cơ sở dữ liệu thật `data/badminton.db` và file `.env` đang nằm trên server. Nhập xác nhận `"SmashPay"` nếu có hộp thoại hỏi.
 - Nếu sau Confirm, tab GitHub hiện "Preparing source files — Source staging was interrupted. Existing application files were not changed" (máy chủ Offline): bấm **Resume update**, gõ `SmashPay`, Confirm — Botkeep tiếp tục đúng lần nhập Merge files (gặp 2026-12-12 14:00, xong sau ~2 phút). Đừng bấm "Cancel and restore files" nếu không cần.
+- **Nếu Resume vẫn hỏng sau 2–3 lần.** Chuông thông báo báo "An infrastructure operation failed — The operation could not be confirmed… contact support". Trạng thái (`GET https://api.botkeep.cloud/api/v1/panel/bots/<bot id>/github` từ tab bảng điều khiển) đi `dispatching` → `unconfirmed`, và `progress` dừng ở `staging 0/0`. Đây là lỗi hạ tầng Botkeep, không phải lỗi mã. Đừng thử tiếp, vì trang Offline suốt thời gian đó (2026-12-12 từ 16:30 tới 20:51, 6 lần với commit `bafff65`; lệnh Start / Cancel vẫn chạy bình thường). Khôi phục trang:
+  1. **Cancel and restore files**, gõ `SmashPay`, Confirm. Chưa có tệp nào bị chép nên DB / `.env` không đổi.
+  2. Sang tab **Overview**, bấm **Start**. Trang sống lại sau khoảng 15 giây với bản cũ.
+
+  Sau đó nhờ chủ web báo hỗ trợ Botkeep (Discord), rồi đồng bộ lại sau.
 - Nếu Botkeep trả về HTTP 503 ("service is busy") khi đồng bộ lúc bot đang chạy: sang tab **Overview** bấm **Stop** chờ chuyển Offline, thực hiện sync **Merge files**, rồi bấm **Start** lại.
 - Biến môi trường cấu hình trên Botkeep tab **Environment** được ghi ra file `.env` trong container; ứng dụng đọc bằng `load_dotenv()` trong `monetization.py`.
 
