@@ -1,10 +1,12 @@
 """Training corner (Góc tập luyện) for the player profile. Pure functions.
 
 Two parts:
-- FOCUS: what to work on (serve, footwork, smash…), each with two concrete drills and a
-  short video link. TikTok first (short clips of exactly that technique), YouTube second.
-  By default the links are searches for the technique, so they always open; the owner
-  can paste chosen videos per drill in /#admin-stats (config section "training").
+- FOCUS: what to work on (serve, footwork, smash…), each with two concrete drills. Every
+  drill names its technique (Vietnamese + the English term coaches use) and carries ready
+  searches: "Cách làm", "Lỗi hay gặp" and an English one. A beginner does not know what
+  the technique is called, so the app searches the right name for them. TikTok first
+  (short clips of exactly that technique), YouTube second. Searches never go dead and stay
+  fresh; the owner may still pin a chosen video per drill in /#admin-stats ("training").
 - coach_notes(): what the saved matches actually say about one player. Every sentence
   carries a number from the data (no slogans), good news first, and each weak spot comes
   with a question for the player and the focus areas that train it.
@@ -35,13 +37,25 @@ FOCUS: List[Dict[str, Any]] = [
                 "id": "serve-short",
                 "title": "Giao cầu ngắn trái tay 30 quả",
                 "how": "Đặt vỏ ống cầu sát vạch giao cầu ngắn bên kia. Cầm vợt ngắn, đẩy cầu bằng ngón cái, không vung tay. Đếm số quả qua sát lưới và rơi trong ô.",
-                "query": "giao cầu ngắn trái tay cầu lông",
+                "term": "Giao cầu thấp trái tay",
+                "term_en": "backhand low serve",
+                "searches": [
+                    ("Cách làm", "cách giao cầu thấp trái tay cầu lông"),
+                    ("Lỗi hay gặp", "lỗi giao cầu thấp trái tay cầu lông"),
+                    ("Video quốc tế", "badminton backhand low serve tutorial"),
+                ],
             },
             {
                 "id": "serve-return",
                 "title": "Đỡ giao cầu: vợt cao, bước lên sớm",
                 "how": "Đứng cách vạch giao cầu ngắn một bước, vợt giơ cao trước mặt. Bạn tập giao 20 quả ngắn, bạn bước lên đẩy cầu xuống giữa sân hoặc bỏ nhỏ sát lưới.",
-                "query": "đỡ giao cầu đánh đôi cầu lông",
+                "term": "Đỡ giao cầu (trả giao cầu)",
+                "term_en": "return of serve",
+                "searches": [
+                    ("Cách làm", "cách đỡ giao cầu đánh đôi cầu lông"),
+                    ("Lỗi hay gặp", "lỗi đỡ giao cầu cầu lông"),
+                    ("Video quốc tế", "badminton doubles return of serve tutorial"),
+                ],
             },
         ],
     },
@@ -54,13 +68,25 @@ FOCUS: List[Dict[str, Any]] = [
                 "id": "footwork-6",
                 "title": "Di chuyển 6 góc sân không cầu",
                 "how": "Đứng giữa sân, bạn tập chỉ ngẫu nhiên 1 trong 6 góc; bước tới, làm động tác đánh, lùi về giữa. 30 giây làm – 30 giây nghỉ, 6 hiệp.",
-                "query": "bộ chân 6 góc sân cầu lông",
+                "term": "Di chuyển 6 điểm (bộ chân 6 góc)",
+                "term_en": "6-corner shadow footwork",
+                "searches": [
+                    ("Cách làm", "di chuyển 6 điểm cầu lông cho người mới"),
+                    ("Lỗi hay gặp", "lỗi di chuyển bộ chân cầu lông"),
+                    ("Video quốc tế", "badminton 6 corner shadow footwork"),
+                ],
             },
             {
                 "id": "footwork-split",
                 "title": "Bước đệm mỗi khi đối thủ chạm cầu",
                 "how": "Đúng lúc đối thủ chạm cầu, bật nhẹ hai chân rộng bằng vai rồi mới bước. Đánh chậm 5 phút với bạn tập, chỉ để ý mỗi bước đệm.",
-                "query": "split step cầu lông",
+                "term": "Bước đệm",
+                "term_en": "split step",
+                "searches": [
+                    ("Cách làm", "bước đệm split step cầu lông"),
+                    ("Lỗi hay gặp", "lỗi bước đệm cầu lông"),
+                    ("Video quốc tế", "badminton split step tutorial"),
+                ],
             },
         ],
     },
@@ -73,13 +99,25 @@ FOCUS: List[Dict[str, Any]] = [
                 "id": "smash-throw",
                 "title": "Vung tay đúng: hông – vai – khuỷu – cổ tay",
                 "how": "Ném quả cầu (hoặc bóng tennis) thật xa bằng động tác vung tay cao, rồi làm lại đúng động tác đó với vợt không cầu 20 lần.",
-                "query": "kỹ thuật đập cầu cầu lông cho người mới",
+                "term": "Đập cầu thuận tay (động tác ném)",
+                "term_en": "smash · throwing action",
+                "searches": [
+                    ("Cách làm", "kỹ thuật đập cầu thuận tay cho người mới"),
+                    ("Lỗi hay gặp", "lỗi đập cầu người mới hay mắc cầu lông"),
+                    ("Video quốc tế", "badminton smash technique throwing action"),
+                ],
             },
             {
                 "id": "smash-steep",
                 "title": "Đập dốc vào nửa sân trước",
                 "how": "Bạn tập phát cầu cao 15 quả, bạn đập với điểm chạm cao trước đầu, nhắm nửa sân trước. Cầu cắm xuống quan trọng hơn lực.",
-                "query": "đập cầu dốc cầu lông",
+                "term": "Đập dốc (đập cắm)",
+                "term_en": "steep smash",
+                "searches": [
+                    ("Cách làm", "đập cầu dốc cắm cầu lông"),
+                    ("Lỗi hay gặp", "đập cầu không có lực nguyên nhân cầu lông"),
+                    ("Video quốc tế", "badminton steep smash tutorial"),
+                ],
             },
         ],
     },
@@ -92,13 +130,25 @@ FOCUS: List[Dict[str, Any]] = [
                 "id": "defense-stance",
                 "title": "Thế thủ thấp, vợt trước mặt",
                 "how": "Hạ trọng tâm, chân rộng hơn vai, vợt ngang trước ngực, cầm vợt kiểu trái tay. Bạn tập đứng gần lưới ném hoặc đập nhẹ 20 quả vào người, bạn đỡ đẩy về.",
-                "query": "phòng thủ đỡ đập cầu lông",
+                "term": "Thế thủ đỡ đập",
+                "term_en": "defensive stance",
+                "searches": [
+                    ("Cách làm", "tư thế phòng thủ đỡ đập cầu lông"),
+                    ("Lỗi hay gặp", "lỗi phòng thủ đỡ đập cầu lông"),
+                    ("Video quốc tế", "badminton smash defence stance"),
+                ],
             },
             {
                 "id": "defense-drive",
                 "title": "Đỡ đập đẩy ngang thay vì đánh bổng",
                 "how": "Đỡ cú đập bằng cú đẩy ngang thấp về sân đối phương để lấy lại thế chủ động. 3 lượt × 15 quả.",
-                "query": "đỡ đập trái tay cầu lông",
+                "term": "Đỡ đập tạt ngang",
+                "term_en": "drive return · block",
+                "searches": [
+                    ("Cách làm", "đỡ đập tạt ngang cầu lông"),
+                    ("Lỗi hay gặp", "lỗi đỡ đập trái tay cầu lông"),
+                    ("Video quốc tế", "badminton defence drive return smash"),
+                ],
             },
         ],
     },
@@ -111,13 +161,25 @@ FOCUS: List[Dict[str, Any]] = [
                 "id": "net-early",
                 "title": "Chạm cầu sớm ở điểm cao",
                 "how": "Bạn tập tung cầu sát lưới, bạn bước chân thuận lên trước, chạm cầu càng gần mép lưới càng tốt, cầm vợt lỏng. 3 × 20 quả.",
-                "query": "bỏ nhỏ sát lưới cầu lông",
+                "term": "Bỏ nhỏ sát lưới",
+                "term_en": "net shot",
+                "searches": [
+                    ("Cách làm", "kỹ thuật bỏ nhỏ sát lưới cầu lông"),
+                    ("Lỗi hay gặp", "lỗi bỏ nhỏ cầu lông"),
+                    ("Video quốc tế", "badminton net shot tutorial"),
+                ],
             },
             {
                 "id": "net-rally",
                 "title": "Đấu lưới với bạn tập",
                 "how": "Hai người đứng hai bên lưới chỉ đánh qua lại sát lưới; ai để cầu bổng lên là mất điểm. Chơi tới 11.",
-                "query": "đánh lưới cầu lông bài tập",
+                "term": "Đấu lưới · xoáy lưới",
+                "term_en": "net play · spinning net shot",
+                "searches": [
+                    ("Cách làm", "bài tập đánh lưới xoáy lưới cầu lông"),
+                    ("Lỗi hay gặp", "lỗi đánh cầu sát lưới cầu lông"),
+                    ("Video quốc tế", "badminton net play drill"),
+                ],
             },
         ],
     },
@@ -130,13 +192,25 @@ FOCUS: List[Dict[str, Any]] = [
                 "id": "clear-deep",
                 "title": "Phông cầu hết sân",
                 "how": "Đánh cầu cao sâu qua lại với bạn tập, mục tiêu cầu rơi trong 1 m cuối sân. Đếm số quả sâu trong 20 quả, lần sau cố hơn lần trước.",
-                "query": "đánh cầu cao sâu cầu lông",
+                "term": "Phông cầu (cầu cao sâu)",
+                "term_en": "overhead clear",
+                "searches": [
+                    ("Cách làm", "cách phông cầu cao sâu cầu lông"),
+                    ("Lỗi hay gặp", "phông cầu không tới cuối sân nguyên nhân"),
+                    ("Video quốc tế", "badminton overhead clear tutorial"),
+                ],
             },
             {
                 "id": "clear-backhand",
                 "title": "Trái tay cuối sân",
                 "how": "Xoay lưng về lưới, đặt ngón cái lên mặt cán, đánh bằng xoay cẳng tay chứ không vung cả người. 3 × 10 quả.",
-                "query": "phông cầu trái tay cầu lông",
+                "term": "Phông cầu trái tay",
+                "term_en": "backhand clear",
+                "searches": [
+                    ("Cách làm", "cách phông cầu trái tay cầu lông"),
+                    ("Lỗi hay gặp", "lỗi đánh cầu trái tay cuối sân cầu lông"),
+                    ("Video quốc tế", "badminton backhand clear tutorial"),
+                ],
             },
         ],
     },
@@ -149,13 +223,25 @@ FOCUS: List[Dict[str, Any]] = [
                 "id": "stamina-rope",
                 "title": "Nhảy dây 3 phút × 5 hiệp",
                 "how": "Nghỉ 1 phút giữa hiệp, 3 buổi mỗi tuần. Sau 2 tuần tăng lên 6 hiệp.",
-                "query": "bài tập thể lực cầu lông nhảy dây",
+                "term": "Nhảy dây thể lực",
+                "term_en": "skipping rope workout",
+                "searches": [
+                    ("Cách làm", "bài tập nhảy dây cho người chơi cầu lông"),
+                    ("Khởi động", "khởi động trước khi đánh cầu lông"),
+                    ("Video quốc tế", "badminton skipping rope workout"),
+                ],
             },
             {
                 "id": "stamina-court",
                 "title": "Chạy biến tốc trên sân",
                 "how": "Chạy nhanh từ vạch cuối lên lưới, đi bộ về; 10 lượt là 1 hiệp, làm 3 hiệp trước giờ đánh.",
-                "query": "bài tập thể lực cầu lông tại sân",
+                "term": "Chạy biến tốc trên sân",
+                "term_en": "on-court conditioning",
+                "searches": [
+                    ("Cách làm", "bài tập thể lực cầu lông trên sân"),
+                    ("Hồi sức", "cách thở hồi sức khi đánh cầu lông"),
+                    ("Video quốc tế", "badminton on court conditioning drills"),
+                ],
             },
         ],
     },
@@ -168,13 +254,25 @@ FOCUS: List[Dict[str, Any]] = [
                 "id": "endgame-1717",
                 "title": "Đánh ván bắt đầu từ 17–17",
                 "how": "Thay vì từ 0–0, chơi nhiều ván ngắn bắt đầu 17–17 (ván 15 điểm thì từ 12–12) để quen áp lực điểm cuối.",
-                "query": "tâm lý thi đấu cầu lông điểm quyết định",
+                "term": "Tâm lý điểm quyết định",
+                "term_en": "playing pressure points",
+                "searches": [
+                    ("Cách làm", "tâm lý thi đấu cầu lông điểm quyết định"),
+                    ("Giữ bình tĩnh", "cách giữ bình tĩnh khi thi đấu cầu lông"),
+                    ("Video quốc tế", "badminton how to win close games"),
+                ],
             },
             {
                 "id": "endgame-safe",
                 "title": "Pha an toàn khi điểm sát",
                 "how": "Khi điểm sát, ưu tiên cầu cao sâu và đẩy vào giữa hai người hơn là đập liều hay bỏ nhỏ quá sát.",
-                "query": "chiến thuật cầu lông khi điểm sát",
+                "term": "Đánh an toàn khi điểm sát",
+                "term_en": "safe shots at deuce",
+                "searches": [
+                    ("Cách làm", "chiến thuật cầu lông khi điểm sát"),
+                    ("Lỗi hay gặp", "tự đánh hỏng cuối ván cầu lông cách khắc phục"),
+                    ("Video quốc tế", "badminton tactics at deuce"),
+                ],
             },
         ],
     },
@@ -187,13 +285,25 @@ FOCUS: List[Dict[str, Any]] = [
                 "id": "doubles-shape",
                 "title": "Tấn công trước – sau, phòng thủ ngang",
                 "how": "Khi mình đánh cầu xuống: một người lên lưới, một người lùi sau. Khi phải đánh cầu lên: hai người dàn ngang. Đánh chậm 10 phút chỉ để tập đứng đúng chỗ.",
-                "query": "đội hình đánh đôi cầu lông",
+                "term": "Đội hình trước – sau, phòng thủ ngang",
+                "term_en": "front-back attack · side-by-side defence",
+                "searches": [
+                    ("Cách làm", "đội hình tấn công trước sau phòng thủ ngang đánh đôi cầu lông"),
+                    ("Lỗi hay gặp", "lỗi đứng sai vị trí đánh đôi cầu lông"),
+                    ("Video quốc tế", "badminton doubles front back side by side"),
+                ],
             },
             {
                 "id": "doubles-rotate",
                 "title": "Xoay vòng sau khi đập",
                 "how": "Người đập tiếp tục theo cầu lên; đồng đội dạt sang lấp chỗ trống phía sau. Hai người gọi nhau to tiếng để khỏi tranh cầu.",
-                "query": "xoay vòng đánh đôi cầu lông",
+                "term": "Xoay vòng đánh đôi",
+                "term_en": "doubles rotation",
+                "searches": [
+                    ("Cách làm", "xoay vòng đánh đôi cầu lông"),
+                    ("Lỗi hay gặp", "tranh cầu đánh đôi cầu lông cách tránh"),
+                    ("Video quốc tế", "badminton doubles rotation tutorial"),
+                ],
             },
         ],
     },
@@ -216,12 +326,16 @@ def catalog(overrides: Optional[Dict[str, Dict[str, str]]] = None) -> List[Dict[
         drills = []
         for drill in focus["drills"]:
             chosen = overrides.get(drill["id"]) or {}
-            search = search_links(drill["query"])
+            searches = [{"label": label, "query": q, **search_links(q)} for label, q in drill["searches"]]
+            search = searches[0]
             drills.append(
                 {
                     "id": drill["id"],
                     "title": drill["title"],
                     "how": drill["how"],
+                    "term": drill["term"],
+                    "term_en": drill["term_en"],
+                    "searches": searches,
                     "tiktok": chosen.get("tiktok") or search["tiktok"],
                     "tiktok_chosen": bool(chosen.get("tiktok")),
                     "youtube": chosen.get("youtube") or search["youtube"],

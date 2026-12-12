@@ -9018,21 +9018,19 @@ function playerCoachHtml(d) {
             (dr, i) => `
             <article class="coach-drill">
               <h5><span class="coach-drill-no">${i + 1}</span>${escapeHtml(dr.title)}</h5>
+              ${
+                dr.term
+                  ? `<p class="coach-drill-term"><span>Tên kỹ thuật</span> <strong>${escapeHtml(dr.term)}</strong>${
+                      dr.term_en ? ` <em lang="en">${escapeHtml(dr.term_en)}</em>` : ""
+                    }</p>`
+                  : ""
+              }
               <p>${escapeHtml(dr.how)}</p>
-              <div class="coach-drill-links">
-                <a class="btn btn-xs coach-tiktok" href="${escapeHtml(dr.tiktok)}" target="_blank" rel="noopener" data-train-video="tiktok">
-                  <span class="coach-tiktok-mark" aria-hidden="true">♪</span> ${dr.tiktok_chosen ? "Xem video trên TikTok" : "Tìm video trên TikTok"}
-                </a>
-                <a class="btn btn-secondary btn-xs" href="${escapeHtml(dr.youtube)}" target="_blank" rel="noopener" data-train-video="youtube">▶ ${dr.youtube_chosen ? "Xem trên YouTube" : "YouTube"}</a>
-              </div>
+              ${coachDrillLinksHtml(dr)}
             </article>`
           )
           .join("")}
-        <p class="muted small coach-foot">${
-          focus.drills.some((dr) => !dr.tiktok_chosen)
-            ? "Nút video mở trang tìm kiếm đúng tên kỹ thuật: xem 2–3 clip ngắn rồi chọn người hướng dẫn chậm, rõ nhất. Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần."
-            : "Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần."
-        }</p>
+        <p class="muted small coach-foot">Không cần biết bài đó tên gì: bấm là TikTok tìm sẵn đúng tên kỹ thuật. Xem 2–3 clip ngắn, chọn người hướng dẫn chậm và rõ nhất. Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần.</p>
       </div>`
     : `<p class="muted small coach-pick-hint">Chọn một phần ở trên để xem 2 bài tập ngắn kèm video.</p>`;
   const channel = training.channel
@@ -9049,6 +9047,29 @@ function playerCoachHtml(d) {
       ${drills}
       ${channel}
     </section>`;
+}
+
+// Ready TikTok searches for one drill: the technique's right name, so a beginner does not
+// need to know what it is called. A video the owner pinned (admin) comes first.
+function coachDrillLinksHtml(dr) {
+  const searches = Array.isArray(dr.searches) && dr.searches.length ? dr.searches : [{ label: "Tìm video", query: "", tiktok: dr.tiktok_search || dr.tiktok }];
+  const pinned = dr.tiktok_chosen
+    ? `<a class="btn btn-xs coach-tiktok" href="${escapeHtml(dr.tiktok)}" target="_blank" rel="noopener" data-train-video="tiktok_pin">
+        <span class="coach-tiktok-mark" aria-hidden="true">♪</span> Video nhóm chọn</a>`
+    : "";
+  const chips = searches
+    .map((s, k) => {
+      const primary = k === 0 && !dr.tiktok_chosen;
+      return `<a class="${primary ? "btn btn-xs coach-tiktok" : "coach-search-chip"}" href="${escapeHtml(s.tiktok)}" target="_blank" rel="noopener" data-train-video="tiktok_${k}"${
+        s.query ? ` title="Tìm trên TikTok: ${escapeHtml(s.query)}"` : ""
+      }>${primary ? `<span class="coach-tiktok-mark" aria-hidden="true">♪</span> ` : ""}${escapeHtml(s.label)}</a>`;
+    })
+    .join("");
+  return `<div class="coach-drill-links">
+      <span class="coach-search-lead">Tìm sẵn trên TikTok</span>
+      ${pinned}${chips}
+      <a class="coach-yt" href="${escapeHtml(dr.youtube)}" target="_blank" rel="noopener" data-train-video="youtube">▶ ${dr.youtube_chosen ? "Video YouTube" : "YouTube"}</a>
+    </div>`;
 }
 
 function selectCoachFocus(focusId, scroll) {
@@ -9353,7 +9374,10 @@ function bindRankingEvents() {
     const focusBtn = e.target.closest("[data-coach-focus]");
     if (focusBtn) return selectCoachFocus(focusBtn.dataset.coachFocus, focusBtn.classList.contains("coach-link"));
     const video = e.target.closest("[data-train-video]");
-    if (video) return trackMonetizationEvent("training_video", video.dataset.trainVideo === "youtube" ? "youtube" : "tiktok");
+    if (video) {
+      const kind = video.dataset.trainVideo;
+      return trackMonetizationEvent("training_video", /^(youtube|tiktok_pin|tiktok_[0-2])$/.test(kind) ? kind : "tiktok");
+    }
     if (e.target.closest("[data-train-channel]")) trackMonetizationEvent("social_click", "training");
   });
   document.getElementById("save-match-summary")?.addEventListener("input", () => {

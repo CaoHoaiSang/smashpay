@@ -26,6 +26,21 @@ class CatalogTests(unittest.TestCase):
                 self.assertFalse(drill["tiktok_chosen"])
                 self.assertTrue(drill["how"] and drill["title"])
 
+    def test_every_drill_names_its_technique_and_has_three_searches(self):
+        for focus in catalog():
+            for drill in focus["drills"]:
+                self.assertTrue(drill["term"] and drill["term_en"], drill["id"])
+                self.assertEqual(len(drill["searches"]), 3, drill["id"])
+                self.assertEqual(drill["searches"][0]["label"], "Cách làm")
+                self.assertEqual(drill["searches"][-1]["label"], "Video quốc tế")
+                self.assertTrue(drill["searches"][-1]["query"].startswith("badminton "))
+                for s in drill["searches"]:
+                    self.assertTrue(s["tiktok"].startswith("https://www.tiktok.com/search?q="))
+                    self.assertTrue(s["youtube"].startswith("https://www.youtube.com/results?search_query="))
+                self.assertEqual(drill["tiktok_search"], drill["searches"][0]["tiktok"])
+        queries = [s["query"] for f in catalog() for d in f["drills"] for s in d["searches"]]
+        self.assertEqual(len(queries), len(set(queries)))
+
     def test_owner_videos_replace_the_search(self):
         video = "https://www.tiktok.com/@coach/video/123"
         drills = {d["id"]: d for f in catalog({"serve-short": {"tiktok": video, "youtube": ""}}) for d in f["drills"]}

@@ -7099,8 +7099,78 @@ body.is-pro-group .tip-nudge {
 .coach-drill-links {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-top: 10px;
+}
+
+.coach-drill .coach-drill-term {
+  margin: 0 0 6px;
+  font-size: 0.84rem;
+  color: #475569;
+}
+
+.coach-drill-term span {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fce7f3;
+  color: #be185d;
+  font-size: 0.72rem;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+
+.coach-drill-term strong {
+  color: #0f172a;
+}
+
+.coach-drill-term em {
+  color: #64748b;
+  font-style: italic;
+}
+
+.coach-drill-term em::before {
+  content: "· ";
+  font-style: normal;
+}
+
+.coach-search-lead {
+  flex-basis: 100%;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.coach-search-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid #111827;
+  background: #fff;
+  color: #111827;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.coach-search-chip:hover {
+  background: #f1f5f9;
+}
+
+.coach-drill-links .btn.coach-tiktok {
+  min-height: 30px;
+  border-radius: 999px;
+}
+
+.coach-yt {
+  margin-left: auto;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #b91c1c;
 }
 
 .coach-tiktok {
@@ -7291,9 +7361,24 @@ body.is-pro-group .tip-nudge {
 
 .admin-train-search {
   display: inline-flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   font-size: 0.8rem;
   font-weight: 700;
+}
+
+.admin-train-term {
+  flex-basis: 100%;
+  order: 1;
+  color: var(--text-muted);
+}
+
+.admin-train-drill-head > strong {
+  order: 0;
+}
+
+.admin-train-search {
+  order: 2;
 }
 
 .admin-steps {

@@ -86,7 +86,7 @@
     const total = focus.reduce((n, f) => n + f.drills.length, 0);
     const videos = adminTrainingVideos();
     const chosen = Object.values(videos).filter((v) => v && (v.tiktok || v.youtube)).length;
-    return total ? `${chosen}/${total} bài đã có video chọn sẵn` : "";
+    return total ? `${total} bài đều có tìm kiếm sẵn · ${chosen} bài có video ghim` : "";
   }
 
   function adminTrainingListHtml() {
@@ -105,13 +105,15 @@
               <div class="admin-train-drill">
                 <div class="admin-train-drill-head">
                   <strong>${escapeHtml(d.title)}</strong>
-                  <span class="admin-train-search">
-                    <a href="${escapeHtml(d.tiktok_search || d.tiktok)}" target="_blank" rel="noopener">Tìm trên TikTok ↗</a>
-                    <a href="${escapeHtml(d.youtube_search || d.youtube)}" target="_blank" rel="noopener">YouTube ↗</a>
-                  </span>
+                  ${d.term ? `<small class="admin-train-term">${escapeHtml(d.term)}${d.term_en ? ` · ${escapeHtml(d.term_en)}` : ""}</small>` : ""}
+                  <span class="admin-train-search">${
+                    (d.searches || [{ label: "Tìm trên TikTok", tiktok: d.tiktok_search || d.tiktok }])
+                      .map((s) => `<a href="${escapeHtml(s.tiktok)}" target="_blank" rel="noopener" title="${escapeHtml(s.query || "")}">${escapeHtml(s.label)} ↗</a>`)
+                      .join("")
+                  }<a href="${escapeHtml(d.youtube_search || d.youtube)}" target="_blank" rel="noopener">YouTube ↗</a></span>
                 </div>
                 ${adminInput(`training.videos.${d.id}.tiktok`, v.tiktok || "", {
-                  label: "Link video TikTok",
+                  label: "Ghim video TikTok (tùy chọn)",
                   type: "url",
                   placeholder: "https://vt.tiktok.com/...",
                   maxlength: 500,
@@ -131,7 +133,7 @@
           .join("");
         return `
           <details class="admin-train-focus">
-            <summary><span>${escapeHtml(f.name)}</span><small>${picked ? `${picked}/${f.drills.length} đã chọn video` : "đang dùng link tìm kiếm"}</small></summary>
+            <summary><span>${escapeHtml(f.name)}</span><small>${picked ? `${picked}/${f.drills.length} có video ghim` : "tự tìm theo tên kỹ thuật"}</small></summary>
             ${drills}
           </details>`;
       })
@@ -1110,7 +1112,7 @@
           <h4>${iconImg("coach")} Video bài tập (Góc tập luyện)</h4>
           ${adminSwitch("training.enabled", trainingCfg.enabled !== false, "Bật")}
         </div>
-        <p class="muted small" style="margin:0 0 10px;">Trong hồ sơ người chơi, mỗi điểm yếu có 2 bài tập kèm nút video (TikTok trước, YouTube sau). Để trống thì nút mở trang tìm kiếm đúng tên kỹ thuật, nên <strong>không bắt buộc điền</strong>. Muốn chọn video hay: bấm "Tìm trên TikTok", mở video ưng ý → Chia sẻ → Sao chép liên kết → dán vào ô.</p>
+        <p class="muted small" style="margin:0 0 10px;">Trong hồ sơ người chơi, mỗi điểm yếu có 2 bài tập. Mỗi bài ghi <strong>tên kỹ thuật</strong> (tiếng Việt + tiếng Anh) và có sẵn 3 nút tìm trên TikTok: <em>Cách làm</em>, <em>Lỗi hay gặp</em>, <em>Video quốc tế</em> — người mới không cần biết tên bài vẫn tìm đúng. Vì vậy <strong>không cần điền gì</strong>. Chỉ khi gặp video thật hay muốn ghim lên đầu: mở video → Chia sẻ → Sao chép liên kết → dán vào ô.</p>
         <p class="admin-link-hint is-muted"><span id="admin-training-count">${escapeHtml(adminTrainingCountText())}</span>${
           trainingVideoClicks ? ` · 👆 ${trainingVideoClicks} lượt bấm video` : ""
         }</p>
