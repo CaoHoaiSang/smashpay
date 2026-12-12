@@ -52,12 +52,13 @@
 | `api/routes_autopay.py` + `api/paycodes.py` + `autopay.py` | **Tự đánh dấu khi tiền về (SePay)**: `GET /api/autopay` (kết nối, người nhận có STK, 15 lần tiền về gần nhất; URL webhook + API key **chỉ trả cho chủ nhóm**), `POST /api/autopay/hooks {member_id}`, `POST .../{id}/rotate`, `DELETE .../{id}`; webhook công khai `POST /api/hooks/sepay/{hook_token}` | Xác thực `Authorization: Apikey <key>` hoặc HMAC `X-SePay-Signature` (±300 s); sai → 401/404, quá 20 lần/10 phút/IP → 429. Mã thanh toán `SP` + 8 số (`pay_codes`: `set` lượt chuyển của buổi, `debt` công nợ nhiều buổi, `fund` nộp quỹ, `dep` cọc) chỉ gắn khi **người nhận đã kết nối**. Chống trùng theo `(hook, sepay id)`. Chỉ lưu số tiền / giờ / mã / kết quả (`bank_events`), **không** lưu nội dung, số dư, TK người gửi. Mã nhóm khác → `unmatched`. |
 | `training.py` | Góc tập luyện thuần: `FOCUS` (9 phần × 2 bài; mỗi bài có `term` + `term_en` + 3 tìm kiếm sẵn "Cách làm" / "Lỗi hay gặp" (hoặc nhãn riêng) / "Video quốc tế"), `catalog(overrides)`, `coach_notes` (nhận xét có số liệu, điểm yếu kèm câu tự hỏi + phần nên tập), `progress_board` (điểm tăng 30 ngày) | Không có lời động viên sáo rỗng: mỗi câu có số từ trận đã lưu; không có "người thua nhiều nhất". Sửa câu tìm kiếm xong chạy `test_training.py` (kiểm tra không trùng câu). |
 | `test_fund_link.py`, `test_training.py`, `test_training_api.py`, `test_autopay.py`, `test_autopay_api.py` | Sổ quỹ 1 link (mỗi máy chỉ thấy phần mình), góc tập luyện + bảng tiến bộ + video ghim / thẻ Google, tự đánh dấu khi tiền về (xác thực, chống trùng, công nợ cũ trước, quỹ, cọc 2 tên 1 máy, tách nhóm, công tắc PRO) | `test_training.py`, `test_autopay.py` chạy được bằng `unittest`. |
+| `tools/split_app.py` | Chia `static/app.js` thành các phần < 270 KB + `index.html` nạp đủ các phần, để deploy qua mục Files của Botkeep khi đồng bộ GitHub hỏng (bộ tải lên cắt tệp > ~288 KB) — mục 4 | Đọc từ git (`--rev`, đuôi dòng LF). Chỉ cắt trước dòng `function` cấp ngoài cùng; báo lỗi nếu code chạy lúc nạp gọi hàm ở phần sau. Test: `test_split_app.py`. |
 | `tools/build_pages.py` | Dựng bản tĩnh các trang hướng dẫn cho GitHub Pages (nhánh `gh-pages`) — mục 2.22 | Test trong `test_seo.py` (không có link `href="/…"` tương đối gốc, không link shop, canonical là github.io). |
 | `test_open_tour.py`, `test_open_tours_api.py`, `test_advisor.py`, `test_pairing.py`, `test_guest_fee.py`, `test_debts.py`, `test_signups.py`, `test_fund.py`, `test_fund_outlook.py`, `test_tournament.py`, `test_tournaments_api.py`, `test_seo.py`, `test_shuttle_stock.py`, `test_shuttles.py`, `test_recap.py`, `test_recap_api.py` | Test cho tư vấn, chia cặp, giá khách vãng lai, công nợ, đăng ký buổi, quỹ nhóm (tiền quỹ luôn bằng tổng số dư), giải mini, trang SEO, kho cầu (dùng hết ống = đúng giá ống, ống cũ trước, buổi mẫu không chép, xóa khoản chi trả cầu về kho), nhìn lại tháng / năm (chỉ tính trong kỳ, tách nhóm), giải mở (ẩn SĐT trang công khai, danh sách chờ, tách nhóm, rút tên, giới hạn miễn phí + mở khóa, bốc thăm + hạt giống, hủy bốc thăm, lệ phí tự ghi qua SePay, vòng bảng → loại trực tiếp (nhì bảng không gặp lại nhất cùng bảng trước vòng 2, khóa sửa bảng), lịch sân (không ai đánh 2 sân cùng lúc, trận sau sau trận phụ thuộc), CSV (BOM, chặn công thức, chỉ ban tổ chức), nhà tài trợ (giới hạn, chặn link lạ), link trọng tài (tách khỏi link công khai, đổi / tắt, không lộ SĐT / device key, không trùng sân / người, 2 trọng tài gọi cùng trận, sửa tỷ số chỉ máy mình trong 10 phút, ban tổ chức ghi đè)) | `test_open_tour.py`, `test_pairing.py`, `test_tournament.py`, `test_shuttle_stock.py`, `test_fund_outlook.py`, `test_recap.py` chạy được cả bằng `unittest`. |
 
 ---
 
-## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit c6cdb09`, deploy 2026-12-12 15:12 — mọi mục 1–31 bên dưới, kể cả mục 31 phần 2; `v=5.22`)
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: mã `commit bafff65`, deploy 2026-12-12 21:24 **qua mục Files** vì đồng bộ GitHub của Botkeep hỏng — trên máy chủ `app.js` được chia 3 phần `app.js` / `app-2.js` / `app-3.js`, xem mục 4; mọi mục 1–31 bên dưới, kể cả mục 31 phần 3; `v=5.23`)
 
 > **Đợt nâng cấp 2026-12-12 (`v=5.19`, đã deploy `35193a7`):** mục 12–25 bên dưới, phần Nhập trận / Hồ sơ người chơi / Hoàn tác trong mục 8, và 3 tính năng từ nghiên cứu tâm lý (Nhắc nộp quỹ 2 tầng — mục 19; Nhường chỗ và Không khí nhóm — mục 18). Bản trước đó: `8a89bf6` (`v=5.18`). 
 
@@ -67,7 +68,7 @@
 
 > **Đợt 2026-12-12 tối (`v=5.22`, đã deploy `c6cdb09`):** mục 31 phần 2 — vòng bảng → loại trực tiếp, lịch thi đấu theo sân và giờ, ảnh nhánh đấu gửi Zalo, xuất Excel, nhà tài trợ giải.
 
-> **Đợt 2026-12-12 khuya (`v=5.23`):** mục 31 phần 3 — **link trọng tài sân** `/?trongtai=` (gọi trận vào sân, đếm điểm, nhập tỷ số không cần vào nhóm; VĐV thấy "Mời bạn vào Sân N"), và sửa `api()` không đóng popup khi 409 không phải của buổi chơi (mục 5.12). Sửa frontend lần tới nhớ tăng lên `v=5.24`.
+> **Đợt 2026-12-12 khuya (`v=5.23`, đã deploy `bafff65` qua mục Files lúc 21:24):** mục 31 phần 3 — **link trọng tài sân** `/?trongtai=` (gọi trận vào sân, đếm điểm, nhập tỷ số không cần vào nhóm; VĐV thấy "Mời bạn vào Sân N"), và sửa `api()` không đóng popup khi 409 không phải của buổi chơi (mục 5.12). Sửa frontend lần tới nhớ tăng lên `v=5.24`.
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
@@ -334,6 +335,7 @@ python -m unittest -v test_recap.py
 python -m unittest -v test_training.py
 python -m unittest -v test_autopay.py
 python -m unittest -v test_open_tour.py
+python -m unittest -v test_split_app.py
 node -c static/advisor.js
 ```
 
@@ -348,7 +350,23 @@ node -c static/advisor.js
   1. **Cancel and restore files**, gõ `SmashPay`, Confirm. Chưa có tệp nào bị chép nên DB / `.env` không đổi.
   2. Sang tab **Overview**, bấm **Start**. Trang sống lại sau khoảng 15 giây với bản cũ.
 
-  Sau đó nhờ chủ web báo hỗ trợ Botkeep (Discord), rồi đồng bộ lại sau.
+  Sau đó nhờ chủ web báo hỗ trợ Botkeep (Discord), rồi đồng bộ lại sau, hoặc deploy qua mục Files (mục dưới).
+- **Deploy qua mục Files khi đồng bộ GitHub hỏng** (đã dùng 2026-12-12 21:00–21:24 để đưa `bafff65` lên). Mục Files của Botkeep ghi đè đúng các tệp được tải lên, giống Merge files; không đụng `data/` hay `.env`.
+  1. Liệt kê tệp đổi: `git diff --name-only <commit đang chạy> <commit mới>`. Bỏ qua `AGENTS.md` và `test_*.py`.
+  2. Xuất **đúng nội dung git** ra thư mục tạm bằng `git show <commit>:<đường dẫn> > ...`. Máy Windows có `core.autocrlf=true` nên tệp trong thư mục làm việc là CRLF, khác bản trên máy chủ.
+  3. **Mỗi lần tải chỉ một tệp nặng tới ~288 KB.** Bộ tải lên cắt tệp lớn hơn ở 294.912 byte, để lại tệp **cụt** trên máy chủ, và app hỏng ngay. Hộp báo "The server did not confirm this file". Vì vậy:
+     - `static/app.js` (> 600 KB) phải chia bằng `python tools/split_app.py <thư mục> --rev <commit>`. Lệnh ra `app.js`, `app-2.js`, `app-3.js` và một `index.html` nạp cả 3 phần, cùng `?v=`.
+     - Tải các phần **trước**, `index.html` **sau cùng**.
+  4. Trong Files: mở đúng thư mục, bấm **Upload files**, tick **Replace existing files with the same name**, rồi tải. Mỗi hộp chỉ 1 tệp.
+     - **Không bấm "Retry remaining files"**: nút này tải lại cả tệp đã lên rồi, và có thể làm cụt tệp đó.
+     - Hộp báo "not confirmed" thì kiểm tra trực tiếp như bước 5.
+  5. Kiểm tra từng tệp, đừng tin hộp thoại:
+     - tệp tĩnh: `curl -s https://smashpay.bot-keep.xyz/static/<tệp>?nc=$RANDOM | sha256sum` phải khớp `sha256sum` của bản xuất;
+     - tệp Python: `GET https://api.botkeep.cloud/api/v1/panel/bots/<bot id>/files?directory=/api` (từ tab bảng điều khiển) trả `sizeBytes`, phải bằng `git cat-file -s <commit>:<tệp>`.
+  6. Sửa Python thì sang tab Overview bấm **Restart**, rồi kiểm tra một endpoint mới bằng **nội dung lỗi**, không bằng mã 404, vì đường dẫn API lạ cũng trả 404.
+  7. Mở trang thật trong trình duyệt. Xem console không có lỗi, và các hàm của phần cuối (VD `openRefereePage`) có kiểu `function`.
+
+  Đồng bộ GitHub lần sau (khi Botkeep đã sửa) sẽ ghi lại `app.js` nguyên khối và `index.html` một thẻ script. `app-2.js` / `app-3.js` còn lại thì thừa, nhưng vô hại.
 - Nếu Botkeep trả về HTTP 503 ("service is busy") khi đồng bộ lúc bot đang chạy: sang tab **Overview** bấm **Stop** chờ chuyển Offline, thực hiện sync **Merge files**, rồi bấm **Start** lại.
 - Biến môi trường cấu hình trên Botkeep tab **Environment** được ghi ra file `.env` trong container; ứng dụng đọc bằng `load_dotenv()` trong `monetization.py`.
 
