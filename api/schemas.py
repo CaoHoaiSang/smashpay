@@ -178,6 +178,18 @@ class AdvisorConfigIn(BaseModel):
     link_template: str = Field(default="", max_length=400)
 
 
+class TrainingVideoIn(BaseModel):
+    tiktok: str = Field(default="", max_length=500)
+    youtube: str = Field(default="", max_length=500)
+
+
+class TrainingConfigIn(BaseModel):
+    """Góc tập luyện: on/off and the owner's chosen video per drill id (empty = a search link)."""
+
+    enabled: bool = True
+    videos: Dict[str, TrainingVideoIn] = Field(default_factory=dict, max_length=60)
+
+
 class AdvisorRacketIn(BaseModel):
     """Answers from the racket advisor; unknown values fall back to sensible defaults."""
 
@@ -250,6 +262,7 @@ class MonetizationConfigIn(BaseModel):
     bank_offer: Optional[BankOfferConfigIn] = None
     pro: Optional[ProConfigIn] = None
     advisor: Optional[AdvisorConfigIn] = None
+    training: Optional[TrainingConfigIn] = None
 
 
 class MatchIn(BaseModel):

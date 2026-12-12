@@ -5,7 +5,8 @@ from fastapi import APIRouter, HTTPException, Request
 from advisor import load_catalog, recommend, recommend_gear
 from api.deps import _advisor_limiter, _client_ip
 from api.schemas import AdvisorGearIn, AdvisorRacketIn
-from monetization import advisor_settings
+from monetization import advisor_settings, training_settings
+from training import catalog
 
 router = APIRouter()
 
@@ -31,3 +32,15 @@ def advise_gear(payload: AdvisorGearIn, request: Request):
     answers = payload.model_dump()
     kind = answers.pop("kind")
     return recommend_gear(kind, answers, load_catalog(), link_template=settings["link_template"])
+
+
+@router.get("/api/training")
+def training_catalog():
+    """Góc tập luyện: focus areas and drills with short video links (TikTok first)."""
+    settings = training_settings()
+    social = settings.get("social") or {}
+    return {
+        "enabled": settings["enabled"],
+        "focus": catalog(settings["videos"]) if settings["enabled"] else [],
+        "channel": social.get("tiktok_url") or social.get("youtube_url") or "",
+    }

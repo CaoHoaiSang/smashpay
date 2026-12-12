@@ -8004,7 +8004,28 @@ const rankingState = {
   loadedAt: 0, // Date.now() when `data` arrived; undo_seconds count down from here
   undoTimer: null,
   lastSaved: null, // { id, signature, context } of this device's latest save
+  view: "", // "progress" (points gained in 30 days) or "elo"; "" = not chosen on this phone yet
 };
+
+const RANK_VIEW_KEY = "smashpay.rankView";
+try {
+  const savedView = localStorage.getItem(RANK_VIEW_KEY);
+  if (savedView === "progress" || savedView === "elo") rankingState.view = savedView;
+} catch (_) {}
+
+function rankingView(data) {
+  const hasProgress = (data?.progress || []).length > 0;
+  if (!hasProgress) return "elo";
+  return rankingState.view || "progress";
+}
+
+function setRankingView(view) {
+  rankingState.view = view === "elo" ? "elo" : "progress";
+  try {
+    localStorage.setItem(RANK_VIEW_KEY, rankingState.view);
+  } catch (_) {}
+  renderRanking();
+}
 
 function currentMatchSummary() {
   const pairs = scoreState.setScores;
@@ -8457,6 +8478,11 @@ async function openPlayerProfile(memberId) {
   if (document.getElementById("modal-player")?.classList.contains("hidden")) openModal("modal-player");
   document.getElementById("player-body")?.scrollTo?.(0, 0);
   trackMonetizationEvent("player_profile_open", "ranking");
+  if (!trainingState.data) {
+    loadTraining().then(() => {
+      if (seq === playerState.seq && playerState.data) renderPlayerProfile();
+    });
+  }
   try {
     const data = await api(`/api/matches/players/${memberId}`);
     if (seq === playerState.seq) playerState.data = data;
@@ -8539,6 +8565,152 @@ function playerPersonChip(row, kind) {
     </button>`;
 }
 
+// ---------- Góc tập luyện (training corner in the player profile) ----------
+
+const TRAIN_FOCUS_KEY = "smashpay.trainFocus"; // { [groupId:memberId]: focusId }
+const trainingState = { data: null, promise: null, error: "" };
+
+function loadTraining() {
+  if (trainingState.data) return Promise.resolve(trainingState.data);
+  if (!trainingState.promise) {
+    trainingState.promise = api("/api/training")
+      .then((data) => {
+        trainingState.data = data;
+        trainingState.error = "";
+        return data;
+      })
+      .catch((err) => {
+        trainingState.error = err.message;
+        trainingState.promise = null;
+        return null;
+      });
+  }
+  return trainingState.promise;
+}
+
+function trainFocusKey(memberId) {
+  return `${state.group?.id || 0}:${Number(memberId)}`;
+}
+
+function readTrainFocus(memberId) {
+  try {
+    const all = JSON.parse(localStorage.getItem(TRAIN_FOCUS_KEY) || "{}");
+    return all && typeof all === "object" ? all[trainFocusKey(memberId)] || "" : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function writeTrainFocus(memberId, focusId) {
+  try {
+    const all = JSON.parse(localStorage.getItem(TRAIN_FOCUS_KEY) || "{}") || {};
+    if (focusId) all[trainFocusKey(memberId)] = focusId;
+    else delete all[trainFocusKey(memberId)];
+    localStorage.setItem(TRAIN_FOCUS_KEY, JSON.stringify(all));
+  } catch (_) {}
+}
+
+function playerCoachHtml(d) {
+  const coach = d.coach || {};
+  const notes = coach.notes || [];
+  const training = trainingState.data;
+  const focusList = training && training.enabled ? training.focus || [] : [];
+  const focusName = (id) => focusList.find((f) => f.id === id)?.name || "";
+  const suggested = (coach.suggested || []).filter((id) => focusList.some((f) => f.id === id));
+  const noteIcon = { good: "✓", focus: "◎", info: "ⓘ" };
+  const notesHtml = notes.length
+    ? `<ul class="coach-notes">${notes
+        .map(
+          (n) => `
+          <li class="coach-note is-${escapeHtml(n.tone)}">
+            <span class="coach-note-mark" aria-hidden="true">${noteIcon[n.tone] || "•"}</span>
+            <div>
+              <p>${escapeHtml(n.text)}</p>
+              ${n.question ? `<p class="coach-q">Tự hỏi: <em>${escapeHtml(n.question)}</em></p>` : ""}
+              ${
+                (n.focus || []).filter(focusName).length
+                  ? `<div class="coach-note-links"><span class="coach-note-lead">Bài tập:</span>${n.focus
+                      .filter(focusName)
+                      .map((id) => `<button type="button" class="coach-link" data-coach-focus="${escapeHtml(id)}">${escapeHtml(focusName(id))} ›</button>`)
+                      .join("")}</div>`
+                  : ""
+              }
+            </div>
+          </li>`
+        )
+        .join("")}</ul>`
+    : `<p class="muted small">Chưa đủ trận để nhận xét. Lưu thêm vài trận có tỷ số từng ván, app sẽ chỉ ra ván nào hay thua và vì sao.</p>`;
+  if (!focusList.length) {
+    return `
+      <section class="coach">
+        <h4 class="coach-title"><img class="ico" src="/static/img/icons/coach.svg" alt="" aria-hidden="true" /> Các trận nói gì</h4>
+        ${notesHtml}
+        ${trainingState.error ? `<p class="muted small">Chưa tải được bài tập (${escapeHtml(trainingState.error)}).</p>` : training ? "" : `<p class="muted small">Đang tải bài tập…</p>`}
+      </section>`;
+  }
+  const saved = readTrainFocus(d.member_id);
+  const current = focusList.some((f) => f.id === saved) ? saved : suggested[0] || "";
+  const chips = focusList
+    .map((f) => {
+      const isSuggested = suggested.includes(f.id);
+      return `<button type="button" class="coach-chip${f.id === current ? " is-active" : ""}${isSuggested ? " is-suggested" : ""}" data-coach-focus="${escapeHtml(f.id)}" aria-pressed="${f.id === current}"${
+        isSuggested ? ` title="Gợi ý từ các trận đã lưu"` : ""
+      }>${isSuggested ? `<i class="coach-chip-dot" aria-hidden="true"></i>` : ""}${escapeHtml(f.name)}${isSuggested ? `<span class="sr-only"> (gợi ý)</span>` : ""}</button>`;
+    })
+    .join("");
+  const focus = focusList.find((f) => f.id === current);
+  const drills = focus
+    ? `<div class="coach-drills" id="coach-drills">
+        <p class="coach-why"><strong>${escapeHtml(focus.name)}:</strong> ${escapeHtml(focus.why)}</p>
+        ${focus.drills
+          .map(
+            (dr, i) => `
+            <article class="coach-drill">
+              <h5><span class="coach-drill-no">${i + 1}</span>${escapeHtml(dr.title)}</h5>
+              <p>${escapeHtml(dr.how)}</p>
+              <div class="coach-drill-links">
+                <a class="btn btn-xs coach-tiktok" href="${escapeHtml(dr.tiktok)}" target="_blank" rel="noopener" data-train-video="tiktok">
+                  <span class="coach-tiktok-mark" aria-hidden="true">♪</span> ${dr.tiktok_chosen ? "Xem video trên TikTok" : "Tìm video trên TikTok"}
+                </a>
+                <a class="btn btn-secondary btn-xs" href="${escapeHtml(dr.youtube)}" target="_blank" rel="noopener" data-train-video="youtube">▶ ${dr.youtube_chosen ? "Xem trên YouTube" : "YouTube"}</a>
+              </div>
+            </article>`
+          )
+          .join("")}
+        <p class="muted small coach-foot">${
+          focus.drills.some((dr) => !dr.tiktok_chosen)
+            ? "Nút video mở trang tìm kiếm đúng tên kỹ thuật: xem 2–3 clip ngắn rồi chọn người hướng dẫn chậm, rõ nhất. Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần."
+            : "Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần."
+        }</p>
+      </div>`
+    : `<p class="muted small coach-pick-hint">Chọn một phần ở trên để xem 2 bài tập ngắn kèm video.</p>`;
+  const channel = training.channel
+    ? `<a class="coach-channel" href="${escapeHtml(training.channel)}" target="_blank" rel="noopener" data-train-channel="1">Theo dõi kênh mẹo cầu lông của SmashPay ›</a>`
+    : "";
+  return `
+    <section class="coach" id="coach-corner">
+      <h4 class="coach-title"><img class="ico" src="/static/img/icons/coach.svg" alt="" aria-hidden="true" /> Góc tập luyện</h4>
+      ${notesHtml}
+      <p class="coach-label">Muốn cải thiện phần nào?${
+        suggested.length ? ` <small><i class="coach-chip-dot" aria-hidden="true"></i>gợi ý từ các trận của ${escapeHtml(d.name)}</small>` : ""
+      }</p>
+      <div class="coach-chips">${chips}</div>
+      ${drills}
+      ${channel}
+    </section>`;
+}
+
+function selectCoachFocus(focusId, scroll) {
+  const memberId = playerState.data?.member_id;
+  if (!memberId) return;
+  writeTrainFocus(memberId, focusId);
+  trackMonetizationEvent("training_open", String(focusId).slice(0, 40));
+  renderPlayerProfile();
+  if (scroll) {
+    requestAnimationFrame(() => document.getElementById("coach-drills")?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  }
+}
+
 function renderPlayerProfile() {
   const body = document.getElementById("player-body");
   const title = document.getElementById("player-modal-title");
@@ -8563,7 +8735,8 @@ function renderPlayerProfile() {
   }
   const change = d.rating - d.base_rating;
   const streak = d.streak || {};
-  const streakText = streak.length >= 2 ? (streak.kind === "W" ? `🔥 Đang thắng ${streak.length} trận liền` : `Đang thua ${streak.length} trận liền — cố lên!`) : "";
+  // A losing run is told by the notes below (with a reason and drills), not by a slogan.
+  const streakText = streak.length >= 2 && streak.kind === "W" ? `🔥 Đang thắng ${streak.length} trận liền` : "";
   const rec = d.records || {};
   const recLine = (label, r) =>
     r && r.played ? `<span><b>${label}</b> ${r.wins}/${r.played} thắng (${Math.round((100 * r.wins) / r.played)}%)</span>` : "";
@@ -8629,6 +8802,7 @@ function renderPlayerProfile() {
       ${d.history_trimmed ? `<p class="muted small">Biểu đồ hiện các trận trong 30 ngày gần đây.</p>` : ""}
     </div>
     <div class="player-records">${recLine("Đánh đôi", rec.doubles)}${recLine("Đánh đơn", rec.singles)}</div>
+    ${playerCoachHtml(d)}
     ${chips ? `<div class="player-chips">${chips}</div>` : `<p class="muted small">Đánh thêm vài trận (mỗi cặp từ ${d.min_pair_matches} trận) để app tìm ra đồng đội hợp nhất và đối thủ khó chơi.</p>`}
     <div class="player-tables">
       ${pairTable(d.partners, "Đánh cùng")}
@@ -8687,6 +8861,36 @@ function renderRanking() {
         </li>`;
     })
     .join("");
+  const view = rankingView(data);
+  const progressRows = (data.progress || [])
+    .map((r) => {
+      const up = r.change > 0;
+      return `
+        <li class="rank-row prog-row${up && r.rank <= 3 ? ` rank-top rank-top-${r.rank}` : ""}" data-player="${Number(r.member_id)}" role="button" tabindex="0" title="Xem hồ sơ và góc tập luyện của ${escapeHtml(r.name)}">
+          <span class="rank-pos">${up && r.rank <= 3 ? medals[r.rank - 1] : `#${r.rank}`}</span>
+          <span class="avatar-circle rank-avatar" style="${getAvatarStyle(r.name, r.member_id)}">${escapeHtml(getInitials(r.name))}</span>
+          <span class="rank-main">
+            <span class="rank-name">${escapeHtml(r.name)}</span>
+            <span class="rank-meta">${r.matches} trận · thắng ${r.wins}</span>
+          </span>
+          <strong class="prog-change ${up ? "is-up" : "is-flat"}" title="Điểm cộng/trừ trong ${data.progress_days} ngày qua">${up ? "+" : r.change < 0 ? "−" : "±"}${Math.abs(r.change)}</strong>
+          <span class="rank-chevron" aria-hidden="true">›</span>
+        </li>`;
+    })
+    .join("");
+  const idleCount = Math.max(0, (data.ratings || []).length - (data.progress || []).length);
+  const viewToggle = (data.progress || []).length
+    ? `<div class="rank-view-toggle" role="tablist" aria-label="Chọn bảng xếp hạng">
+        <button type="button" role="tab" class="${view === "progress" ? "is-active" : ""}" aria-selected="${view === "progress"}" onclick="setRankingView('progress')">🌱 Tiến bộ ${data.progress_days} ngày</button>
+        <button type="button" role="tab" class="${view === "elo" ? "is-active" : ""}" aria-selected="${view === "elo"}" onclick="setRankingView('elo')">🏆 Điểm Elo</button>
+      </div>`
+    : `<p class="muted small rank-view-note">${data.progress_days} ngày qua chưa có trận nào được lưu, nên bảng Tiến bộ đang trống.</p>`;
+  const board =
+    view === "progress"
+      ? `<p class="muted small prog-note">Ai cũng bắt đầu từ 0 trong ${data.progress_days} ngày này: người mới và người đánh lâu năm so với nhau bằng mức <strong>tiến bộ</strong>, không phải trình độ. Thắng đội mạnh hơn mình được cộng nhiều nhất.</p>
+        <ol class="rank-list prog-list">${progressRows}</ol>
+        ${idleCount > 0 ? `<p class="muted small ranking-unranked">${idleCount} người chưa đánh trận nào trong ${data.progress_days} ngày qua.</p>` : ""}`
+      : `<ol class="rank-list">${rows}</ol>`;
   const names = (side) => side.map((p) => escapeHtml(p.name)).join(" & ");
   let nextUndoExpiry = 0;
   const matchAction = (m) => {
@@ -8736,8 +8940,9 @@ function renderRanking() {
     : "";
   body.innerHTML = `
     ${undoStrip}
-    <ol class="rank-list">${rows}</ol>
-    <p class="muted small ranking-tip">Bấm vào một người để xem biểu đồ điểm, đồng đội hợp nhất và đối thủ khó chơi.</p>
+    ${viewToggle}
+    ${board}
+    <p class="muted small ranking-tip">Bấm vào một người để xem biểu đồ điểm, nhận xét từ các trận và bài tập gợi ý.</p>
     ${unranked > 0 ? `<p class="muted small ranking-unranked">${unranked} thành viên chưa có trận nào được lưu.</p>` : ""}
     <details class="ranking-history"${rankingState.historyOpen ? " open" : ""} ontoggle="rankingState.historyOpen = this.open">
       <summary>📜 Lịch sử trận (${data.visible_matches})</summary>
@@ -8747,6 +8952,7 @@ function renderRanking() {
     </details>
     <details class="ranking-help">
       <summary>ⓘ Điểm Elo tính thế nào?</summary>
+      <p><strong>Tiến bộ ${data.progress_days} ngày</strong> cộng các điểm Elo được/mất trong ${data.progress_days} ngày gần nhất, nên ai đánh nhiều và thắng được đội mạnh hơn mình sẽ lên cao, dù điểm Elo tổng còn thấp.</p>
       <p>Ai cũng bắt đầu ${data.base_rating} điểm. Sau mỗi trận, đội thắng được cộng và đội thua bị trừ cùng số điểm (tối đa ${data.k_factor}). Thắng đội mạnh hơn mình được cộng nhiều, thắng đội yếu hơn chỉ được ít. Đánh đôi tính theo điểm trung bình của cặp, hai người cùng lên/xuống như nhau. “Mới” = chưa đủ ${data.provisional_matches} trận nên điểm còn dao động. Xóa một trận thì cả bảng được tính lại từ đầu. Lưu nhầm thì máy vừa lưu hoàn tác được trong ${Math.round((data.undo_window_seconds || 600) / 60)} phút; sau đó chỉ chủ nhóm xóa được.</p>
     </details>`;
   // Refresh the "còn N′" labels each minute and drop the undo once it runs out.
@@ -8792,7 +8998,12 @@ function bindRankingEvents() {
   });
   document.getElementById("player-body")?.addEventListener("click", (e) => {
     const other = e.target.closest("[data-player-open]");
-    if (other) openPlayerProfile(Number(other.dataset.playerOpen));
+    if (other) return openPlayerProfile(Number(other.dataset.playerOpen));
+    const focusBtn = e.target.closest("[data-coach-focus]");
+    if (focusBtn) return selectCoachFocus(focusBtn.dataset.coachFocus, focusBtn.classList.contains("coach-link"));
+    const video = e.target.closest("[data-train-video]");
+    if (video) return trackMonetizationEvent("training_video", video.dataset.trainVideo === "youtube" ? "youtube" : "tiktok");
+    if (e.target.closest("[data-train-channel]")) trackMonetizationEvent("social_click", "training");
   });
   document.getElementById("save-match-summary")?.addEventListener("input", () => {
     if (rankingState.saveContext === "manual") refreshManualMatchState();

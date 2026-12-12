@@ -6797,6 +6797,356 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* Bảng tiến bộ 30 ngày + Góc tập luyện (player profile) */
+.rank-view-toggle {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 2px 0 10px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+}
+
+.rank-view-toggle button {
+  flex: 1 1 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #047857;
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rank-view-toggle button.is-active {
+  background: #fff;
+  color: #065f46;
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.22);
+}
+
+.rank-view-note,
+.prog-note {
+  margin: 0 0 10px;
+  line-height: 1.5;
+}
+
+.prog-change {
+  min-width: 52px;
+  text-align: right;
+  font-size: 19px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.prog-change.is-up {
+  color: #059669;
+}
+
+.prog-change.is-flat {
+  color: #94a3b8;
+  font-size: 16px;
+}
+
+.coach {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid #fbcfe8;
+  background: linear-gradient(180deg, #fff7fb 0%, #ffffff 70%);
+}
+
+.coach-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 1rem;
+  color: #065f46;
+}
+
+.coach-title .ico {
+  width: 30px;
+  height: 30px;
+}
+
+.coach-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.coach-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.coach-note p {
+  margin: 0;
+}
+
+.coach-note-mark {
+  flex: 0 0 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.8rem;
+  font-weight: 800;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.coach-note.is-good {
+  border-color: #a7f3d0;
+  background: #f0fdf4;
+}
+
+.coach-note.is-good .coach-note-mark {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.coach-note.is-focus {
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+
+.coach-note.is-focus .coach-note-mark {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.coach-q {
+  margin-top: 4px !important;
+  color: #92400e;
+}
+
+.coach-note-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.coach-note-lead {
+  align-self: center;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #92400e;
+}
+
+.coach-link {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.coach-label {
+  margin: 14px 0 8px;
+  font-weight: 700;
+  color: #334155;
+  font-size: 0.92rem;
+}
+
+.coach-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.coach-chip-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 0 2px #fde68a;
+  vertical-align: middle;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.coach-chip .coach-chip-dot {
+  margin-right: 0;
+}
+
+.coach-label small {
+  margin-left: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #92400e;
+  white-space: nowrap;
+}
+
+.coach-chip.is-suggested {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
+.coach-chip.is-active {
+  border-color: #10b981;
+  background: #ecfdf5;
+  color: #065f46;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+}
+
+.coach-pick-hint {
+  margin: 10px 0 0;
+}
+
+.coach-drills {
+  margin-top: 12px;
+  display: grid;
+  gap: 10px;
+  scroll-margin: 12px;
+}
+
+.coach-why {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.coach-drill {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+
+.coach-drill h5 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  color: #0f172a;
+}
+
+.coach-drill-no {
+  flex: 0 0 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #fce7f3;
+  color: #be185d;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.coach-drill p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: #334155;
+}
+
+.coach-drill-links a {
+  text-decoration: none;
+}
+
+.coach-drill-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.coach-tiktok {
+  background: #111827;
+  color: #fff;
+  border: 1px solid #111827;
+  text-decoration: none;
+}
+
+.coach-tiktok:hover {
+  background: #1f2937;
+  color: #fff;
+}
+
+.coach-tiktok-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #25f4ee 0%, #fe2c55 100%);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.coach-foot {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.coach-channel {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #be185d;
+}
+
+@media (max-width: 420px) {
+  .rank-view-toggle button {
+    font-size: 0.82rem;
+    padding: 6px 6px;
+  }
+}
+
 /* Sổ quỹ link (/?quy=): one link for the group, each phone sees one member */
 .fund-remind-row {
   display: flex;

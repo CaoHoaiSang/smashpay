@@ -1,0 +1,432 @@
+"""Training corner (Góc tập luyện) for the player profile. Pure functions.
+
+Two parts:
+- FOCUS: what to work on (serve, footwork, smash…), each with two concrete drills and a
+  short video link. TikTok first (short clips of exactly that technique), YouTube second.
+  By default the links are searches for the technique, so they always open; the owner
+  can paste chosen videos per drill in /#admin-stats (config section "training").
+- coach_notes(): what the saved matches actually say about one player. Every sentence
+  carries a number from the data (no slogans), good news first, and each weak spot comes
+  with a question for the player and the focus areas that train it.
+"""
+
+from typing import Any, Dict, Iterable, List, Optional, Sequence
+from urllib.parse import quote
+
+BASE_RATING = 1000
+RECENT_MATCHES = 20  # set-level notes look at the player's latest matches only
+PROGRESS_DAYS = 30
+CLOSE_GAP = 3  # a game lost by 3 points or fewer
+HEAVY_GAP = 10  # a game lost by 10 points or more
+STRONGER_GAP = 30  # opponents rated this much higher on average
+MAX_NOTES = 4
+
+TIKTOK_SEARCH = "https://www.tiktok.com/search?q="
+YOUTUBE_SEARCH = "https://www.youtube.com/results?search_query="
+YOUTUBE_SHORT_FILTER = "&sp=EgIYAQ%253D%253D"  # YouTube's "under 4 minutes" filter
+
+FOCUS: List[Dict[str, Any]] = [
+    {
+        "id": "serve",
+        "name": "Giao cầu & đỡ giao cầu",
+        "why": "Điểm đầu tiên của mỗi pha. Giao hỏng hoặc đỡ giao bị ép là mất điểm mà chưa kịp đánh.",
+        "drills": [
+            {
+                "id": "serve-short",
+                "title": "Giao cầu ngắn trái tay 30 quả",
+                "how": "Đặt vỏ ống cầu sát vạch giao cầu ngắn bên kia. Cầm vợt ngắn, đẩy cầu bằng ngón cái, không vung tay. Đếm số quả qua sát lưới và rơi trong ô.",
+                "query": "giao cầu ngắn trái tay cầu lông",
+            },
+            {
+                "id": "serve-return",
+                "title": "Đỡ giao cầu: vợt cao, bước lên sớm",
+                "how": "Đứng cách vạch giao cầu ngắn một bước, vợt giơ cao trước mặt. Bạn tập giao 20 quả ngắn, bạn bước lên đẩy cầu xuống giữa sân hoặc bỏ nhỏ sát lưới.",
+                "query": "đỡ giao cầu đánh đôi cầu lông",
+            },
+        ],
+    },
+    {
+        "id": "footwork",
+        "name": "Di chuyển / bộ chân",
+        "why": "Tới cầu sớm thì cú đánh nào cũng dễ hơn. Đánh đơn càng cần.",
+        "drills": [
+            {
+                "id": "footwork-6",
+                "title": "Di chuyển 6 góc sân không cầu",
+                "how": "Đứng giữa sân, bạn tập chỉ ngẫu nhiên 1 trong 6 góc; bước tới, làm động tác đánh, lùi về giữa. 30 giây làm – 30 giây nghỉ, 6 hiệp.",
+                "query": "bộ chân 6 góc sân cầu lông",
+            },
+            {
+                "id": "footwork-split",
+                "title": "Bước đệm mỗi khi đối thủ chạm cầu",
+                "how": "Đúng lúc đối thủ chạm cầu, bật nhẹ hai chân rộng bằng vai rồi mới bước. Đánh chậm 5 phút với bạn tập, chỉ để ý mỗi bước đệm.",
+                "query": "split step cầu lông",
+            },
+        ],
+    },
+    {
+        "id": "smash",
+        "name": "Đập cầu",
+        "why": "Lực đập đến từ xoay hông và vai, không phải từ gồng tay.",
+        "drills": [
+            {
+                "id": "smash-throw",
+                "title": "Vung tay đúng: hông – vai – khuỷu – cổ tay",
+                "how": "Ném quả cầu (hoặc bóng tennis) thật xa bằng động tác vung tay cao, rồi làm lại đúng động tác đó với vợt không cầu 20 lần.",
+                "query": "kỹ thuật đập cầu cầu lông cho người mới",
+            },
+            {
+                "id": "smash-steep",
+                "title": "Đập dốc vào nửa sân trước",
+                "how": "Bạn tập phát cầu cao 15 quả, bạn đập với điểm chạm cao trước đầu, nhắm nửa sân trước. Cầu cắm xuống quan trọng hơn lực.",
+                "query": "đập cầu dốc cầu lông",
+            },
+        ],
+    },
+    {
+        "id": "defense",
+        "name": "Phòng thủ đỡ đập",
+        "why": "Đỡ được 2–3 cú đập là đối thủ thường tự đánh hỏng hoặc phải đổi cách đánh.",
+        "drills": [
+            {
+                "id": "defense-stance",
+                "title": "Thế thủ thấp, vợt trước mặt",
+                "how": "Hạ trọng tâm, chân rộng hơn vai, vợt ngang trước ngực, cầm vợt kiểu trái tay. Bạn tập đứng gần lưới ném hoặc đập nhẹ 20 quả vào người, bạn đỡ đẩy về.",
+                "query": "phòng thủ đỡ đập cầu lông",
+            },
+            {
+                "id": "defense-drive",
+                "title": "Đỡ đập đẩy ngang thay vì đánh bổng",
+                "how": "Đỡ cú đập bằng cú đẩy ngang thấp về sân đối phương để lấy lại thế chủ động. 3 lượt × 15 quả.",
+                "query": "đỡ đập trái tay cầu lông",
+            },
+        ],
+    },
+    {
+        "id": "net",
+        "name": "Bỏ nhỏ & đánh lưới",
+        "why": "Cầu sát lưới buộc đối thủ đánh lên, mở đường cho đồng đội đập.",
+        "drills": [
+            {
+                "id": "net-early",
+                "title": "Chạm cầu sớm ở điểm cao",
+                "how": "Bạn tập tung cầu sát lưới, bạn bước chân thuận lên trước, chạm cầu càng gần mép lưới càng tốt, cầm vợt lỏng. 3 × 20 quả.",
+                "query": "bỏ nhỏ sát lưới cầu lông",
+            },
+            {
+                "id": "net-rally",
+                "title": "Đấu lưới với bạn tập",
+                "how": "Hai người đứng hai bên lưới chỉ đánh qua lại sát lưới; ai để cầu bổng lên là mất điểm. Chơi tới 11.",
+                "query": "đánh lưới cầu lông bài tập",
+            },
+        ],
+    },
+    {
+        "id": "clear",
+        "name": "Cầu cao sâu (phông cầu)",
+        "why": "Cầu sâu tới cuối sân đẩy đối thủ lùi xa, mua thêm thời gian cho mình.",
+        "drills": [
+            {
+                "id": "clear-deep",
+                "title": "Phông cầu hết sân",
+                "how": "Đánh cầu cao sâu qua lại với bạn tập, mục tiêu cầu rơi trong 1 m cuối sân. Đếm số quả sâu trong 20 quả, lần sau cố hơn lần trước.",
+                "query": "đánh cầu cao sâu cầu lông",
+            },
+            {
+                "id": "clear-backhand",
+                "title": "Trái tay cuối sân",
+                "how": "Xoay lưng về lưới, đặt ngón cái lên mặt cán, đánh bằng xoay cẳng tay chứ không vung cả người. 3 × 10 quả.",
+                "query": "phông cầu trái tay cầu lông",
+            },
+        ],
+    },
+    {
+        "id": "stamina",
+        "name": "Thể lực cuối trận",
+        "why": "Ván 2, ván 3 thường thua vì hụt hơi trước khi thua vì kỹ thuật.",
+        "drills": [
+            {
+                "id": "stamina-rope",
+                "title": "Nhảy dây 3 phút × 5 hiệp",
+                "how": "Nghỉ 1 phút giữa hiệp, 3 buổi mỗi tuần. Sau 2 tuần tăng lên 6 hiệp.",
+                "query": "bài tập thể lực cầu lông nhảy dây",
+            },
+            {
+                "id": "stamina-court",
+                "title": "Chạy biến tốc trên sân",
+                "how": "Chạy nhanh từ vạch cuối lên lưới, đi bộ về; 10 lượt là 1 hiệp, làm 3 hiệp trước giờ đánh.",
+                "query": "bài tập thể lực cầu lông tại sân",
+            },
+        ],
+    },
+    {
+        "id": "endgame",
+        "name": "Điểm quyết định cuối ván",
+        "why": "Ván sát nút thường được quyết định bởi vài pha cuối, khi cả hai đều căng.",
+        "drills": [
+            {
+                "id": "endgame-1717",
+                "title": "Đánh ván bắt đầu từ 17–17",
+                "how": "Thay vì từ 0–0, chơi nhiều ván ngắn bắt đầu 17–17 (ván 15 điểm thì từ 12–12) để quen áp lực điểm cuối.",
+                "query": "tâm lý thi đấu cầu lông điểm quyết định",
+            },
+            {
+                "id": "endgame-safe",
+                "title": "Pha an toàn khi điểm sát",
+                "how": "Khi điểm sát, ưu tiên cầu cao sâu và đẩy vào giữa hai người hơn là đập liều hay bỏ nhỏ quá sát.",
+                "query": "chiến thuật cầu lông khi điểm sát",
+            },
+        ],
+    },
+    {
+        "id": "doubles",
+        "name": "Phối hợp đánh đôi",
+        "why": "Đánh đôi thắng nhờ đứng đúng chỗ: tấn công trước – sau, phòng thủ dàn ngang.",
+        "drills": [
+            {
+                "id": "doubles-shape",
+                "title": "Tấn công trước – sau, phòng thủ ngang",
+                "how": "Khi mình đánh cầu xuống: một người lên lưới, một người lùi sau. Khi phải đánh cầu lên: hai người dàn ngang. Đánh chậm 10 phút chỉ để tập đứng đúng chỗ.",
+                "query": "đội hình đánh đôi cầu lông",
+            },
+            {
+                "id": "doubles-rotate",
+                "title": "Xoay vòng sau khi đập",
+                "how": "Người đập tiếp tục theo cầu lên; đồng đội dạt sang lấp chỗ trống phía sau. Hai người gọi nhau to tiếng để khỏi tranh cầu.",
+                "query": "xoay vòng đánh đôi cầu lông",
+            },
+        ],
+    },
+]
+
+FOCUS_IDS = [f["id"] for f in FOCUS]
+DRILL_IDS = [d["id"] for f in FOCUS for d in f["drills"]]
+
+
+def search_links(query: str) -> Dict[str, str]:
+    q = quote(query)
+    return {"tiktok": TIKTOK_SEARCH + q, "youtube": YOUTUBE_SEARCH + q + YOUTUBE_SHORT_FILTER}
+
+
+def catalog(overrides: Optional[Dict[str, Dict[str, str]]] = None) -> List[Dict[str, Any]]:
+    """FOCUS with ready links: a chosen video when the owner pasted one, else a search."""
+    overrides = overrides or {}
+    out = []
+    for focus in FOCUS:
+        drills = []
+        for drill in focus["drills"]:
+            chosen = overrides.get(drill["id"]) or {}
+            search = search_links(drill["query"])
+            drills.append(
+                {
+                    "id": drill["id"],
+                    "title": drill["title"],
+                    "how": drill["how"],
+                    "tiktok": chosen.get("tiktok") or search["tiktok"],
+                    "tiktok_chosen": bool(chosen.get("tiktok")),
+                    "youtube": chosen.get("youtube") or search["youtube"],
+                    "youtube_chosen": bool(chosen.get("youtube")),
+                }
+            )
+        out.append({"id": focus["id"], "name": focus["name"], "why": focus["why"], "drills": drills})
+    return out
+
+
+# ---------- What the matches say ----------
+
+
+def _sides(match: Dict[str, Any], member_id: int):
+    a = [int(x) for x in match["side_a"]]
+    b = [int(x) for x in match["side_b"]]
+    if member_id in a:
+        return "a", a, b
+    if member_id in b:
+        return "b", b, a
+    return None, a, b
+
+
+def _mean(values: Sequence[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def player_matches(matches: Iterable[Dict[str, Any]], deltas: Dict[Any, Dict[str, Any]], member_id: int) -> List[Dict[str, Any]]:
+    """The player's matches in play order, each with: won, points (Elo change), games
+    [(mine, theirs)], partner count and the average rating of both sides before it."""
+    member_id = int(member_id)
+    ratings: Dict[int, int] = {}
+    rows: List[Dict[str, Any]] = []
+    for match in matches:
+        d = deltas.get(match.get("id")) or {"a": 0, "b": 0}
+        key, mine, theirs = _sides(match, member_id)
+        if key:
+            sets = []
+            for pair in match.get("set_scores") or []:
+                try:
+                    x, y = int(pair[0]), int(pair[1])
+                except (TypeError, ValueError, IndexError):
+                    continue
+                sets.append((x, y) if key == "a" else (y, x))
+            rows.append(
+                {
+                    "played_at": str(match.get("played_at") or ""),
+                    "won": str(match.get("winner") or "").upper() == key.upper(),
+                    "points": int(d.get(key) or 0),
+                    "games": sets,
+                    "doubles": len(mine) == 2,
+                    "mine_rating": _mean([ratings.get(p, BASE_RATING) for p in mine]),
+                    "their_rating": _mean([ratings.get(p, BASE_RATING) for p in theirs]),
+                }
+            )
+        for p in match["side_a"]:
+            ratings[int(p)] = ratings.get(int(p), BASE_RATING) + int(d.get("a") or 0)
+        for p in match["side_b"]:
+            ratings[int(p)] = ratings.get(int(p), BASE_RATING) + int(d.get("b") or 0)
+    return rows
+
+
+def coach_notes(
+    matches: Iterable[Dict[str, Any]],
+    deltas: Dict[Any, Dict[str, Any]],
+    member_id: int,
+    name: str,
+    since: str,
+) -> Dict[str, Any]:
+    """Notes for one player from their saved matches. `since` = start of the progress
+    window ("YYYY-MM-DD HH:MM:SS", 30 days ago in VN time)."""
+    rows = player_matches(matches, deltas, member_id)
+    window = [r for r in rows if r["played_at"] >= since]
+    progress = {
+        "days": PROGRESS_DAYS,
+        "change": sum(r["points"] for r in window),
+        "matches": len(window),
+        "wins": sum(1 for r in window if r["won"]),
+    }
+    good: List[Dict[str, Any]] = []
+    focus: List[Dict[str, Any]] = []
+    info: List[Dict[str, Any]] = []
+    if not rows:
+        return {"notes": [], "suggested": [], "progress": progress}
+
+    if len(rows) < 5:
+        info.append({"tone": "info", "text": f"{name} mới có {len(rows)} trận được lưu — điểm còn dao động nhiều. Thêm vài trận nữa thì nhận xét mới chính xác.", "focus": []})
+
+    if progress["matches"] >= 2:
+        if progress["change"] > 0:
+            good.append({"tone": "good", "text": f"30 ngày qua {name} +{progress['change']} điểm sau {progress['matches']} trận (thắng {progress['wins']}).", "focus": []})
+        elif progress["wins"]:
+            info.append({"tone": "info", "text": f"30 ngày qua {name} đánh {progress['matches']} trận, thắng {progress['wins']}.", "focus": []})
+
+    recent = rows[-RECENT_MATCHES:]
+    last5, prev5 = rows[-5:], rows[-10:-5]
+    if len(prev5) == 5:
+        w_now, w_before = sum(r["won"] for r in last5), sum(r["won"] for r in prev5)
+        if w_now - w_before >= 2:
+            good.append({"tone": "good", "text": f"5 trận gần nhất {name} thắng {w_now}, 5 trận trước đó chỉ thắng {w_before}. Đang lên tay thật.", "focus": []})
+
+    underdog = [r for r in recent if r["won"] and r["their_rating"] - r["mine_rating"] >= STRONGER_GAP]
+    if underdog:
+        gap = round(_mean([r["their_rating"] - r["mine_rating"] for r in underdog]))
+        good.append({"tone": "good", "text": f"{name} đã thắng {len(underdog)} trận trước đội có điểm cao hơn mình (trung bình hơn {gap} điểm).", "focus": []})
+
+    losses = [r for r in rows[-10:] if not r["won"]]
+    if len(losses) >= 3:
+        gaps = [r["their_rating"] - r["mine_rating"] for r in losses]
+        if _mean(gaps) >= STRONGER_GAP:
+            info.append(
+                {
+                    "tone": "info",
+                    "text": f"{len(losses)} trận thua gần đây phần lớn gặp đội mạnh hơn (điểm trung bình cao hơn ~{round(_mean(gaps))}). Thua đội mạnh hơn thì bị trừ ít điểm — vẫn là trận đáng đánh.",
+                    "focus": [],
+                }
+            )
+
+    lost_games = [(m, t) for r in recent for (m, t) in r["games"] if m < t]
+    close = [g for g in lost_games if g[1] - g[0] <= CLOSE_GAP]
+    heavy = [g for g in lost_games if g[1] - g[0] >= HEAVY_GAP]
+    if len(close) >= 2:
+        focus.append(
+            {
+                "tone": "focus",
+                "text": f"{len(close)} ván thua gần đây chỉ cách 2–3 điểm. Khoảng cách nhỏ hơn {name} nghĩ: thường là vài pha cuối ván.",
+                "question": "Cuối ván hay mất điểm vì đánh vội, hay vì hụt hơi?",
+                "focus": ["endgame", "stamina"],
+            }
+        )
+    if len(heavy) >= 2:
+        focus.append(
+            {
+                "tone": "focus",
+                "text": f"{len(heavy)} ván thua cách từ {HEAVY_GAP} điểm trở lên. Ván thua đậm thường bắt đầu từ giao cầu hỏng hoặc đỡ giao cầu bị ép.",
+                "question": "Có hay mất điểm ngay ở pha giao cầu hoặc đỡ giao cầu không?",
+                "focus": ["serve", "defense"],
+            }
+        )
+    turned = [r for r in recent if not r["won"] and len(r["games"]) >= 2 and r["games"][0][0] > r["games"][0][1]]
+    if len(turned) >= 2:
+        focus.append(
+            {
+                "tone": "focus",
+                "text": f"{len(turned)} lần thắng ván đầu rồi thua cả trận.",
+                "question": "Sang ván sau thấy hụt hơi, hay đối thủ đổi cách đánh?",
+                "focus": ["stamina", "endgame"],
+            }
+        )
+
+    singles = [r for r in rows if not r["doubles"]]
+    doubles = [r for r in rows if r["doubles"]]
+    if len(singles) >= 3 and len(doubles) >= 3:
+        rs = round(100 * sum(r["won"] for r in singles) / len(singles))
+        rd = round(100 * sum(r["won"] for r in doubles) / len(doubles))
+        if rd - rs >= 25:
+            focus.append(
+                {
+                    "tone": "focus",
+                    "text": f"Đánh đôi {name} thắng {rd}%, đánh đơn {rs}%. Đánh đơn phải tự phủ cả sân.",
+                    "question": "Đánh đơn thường bị đối thủ kéo chạy góc nào nhất?",
+                    "focus": ["footwork", "stamina", "clear"],
+                }
+            )
+        elif rs - rd >= 25:
+            focus.append(
+                {
+                    "tone": "focus",
+                    "text": f"Đánh đơn {name} thắng {rs}%, đánh đôi {rd}%. Đánh đôi cần đứng đúng chỗ với đồng đội.",
+                    "question": "Khi đánh đôi có hay tranh cầu hoặc để trống giữa hai người không?",
+                    "focus": ["doubles", "net"],
+                }
+            )
+
+    notes = (good + focus + info)[:MAX_NOTES]
+    suggested: List[str] = []
+    for note in focus:
+        for fid in note["focus"]:
+            if fid not in suggested:
+                suggested.append(fid)
+    return {"notes": notes, "suggested": suggested, "progress": progress}
+
+
+def progress_board(
+    matches: Iterable[Dict[str, Any]], deltas: Dict[Any, Dict[str, Any]], since: str, players: Iterable[int]
+) -> List[Dict[str, Any]]:
+    """Points gained in the window for each player who played in it, most gained first
+    (ties: more matches first). Everyone starts the window at 0, whatever their level."""
+    allowed = {int(p) for p in players}
+    board: Dict[int, Dict[str, int]] = {}
+    for match in matches:
+        if str(match.get("played_at") or "") < since:
+            continue
+        d = deltas.get(match.get("id")) or {"a": 0, "b": 0}
+        for key in ("a", "b"):
+            won = str(match.get("winner") or "").upper() == key.upper()
+            for p in match["side_" + key]:
+                p = int(p)
+                if p not in allowed:
+                    continue
+                rec = board.setdefault(p, {"member_id": p, "change": 0, "matches": 0, "wins": 0})
+                rec["change"] += int(d.get(key) or 0)
+                rec["matches"] += 1
+                rec["wins"] += int(won)
+    rows = sorted(board.values(), key=lambda r: (-r["change"], -r["matches"], r["member_id"]))
+    for i, row in enumerate(rows):
+        row["rank"] = i + 1
+    return rows

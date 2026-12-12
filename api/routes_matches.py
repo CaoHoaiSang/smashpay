@@ -13,6 +13,7 @@ from api.schemas import MatchIn, PairingIn
 from database import db_cursor
 from monetization import VN_TZ, pro_is_active, record_monetization_event
 from pairing import plan_round
+from training import PROGRESS_DAYS, coach_notes, progress_board
 from rating import (
     BASE_RATING,
     K_FACTOR,
@@ -140,6 +141,12 @@ def list_matches(
     # Hidden members keep shaping everyone's rating but leave the table.
     active_players = {mid: stats for mid, stats in result["players"].items() if members.get(mid, {}).get("is_active")}
     ratings = leaderboard(active_players, {mid: info["name"] for mid, info in members.items()})
+    # Bảng tiến bộ: points gained in the last 30 days, so a newer or weaker player who
+    # keeps improving can top it.
+    since = (_now_vn() - timedelta(days=PROGRESS_DAYS)).strftime(_TIME_FMT)
+    progress = progress_board(matches, result["deltas"], since, active_players.keys())
+    for row in progress:
+        row["name"] = members.get(row["member_id"], {}).get("name", "?")
 
     full = full_history_allowed(access)
     visible = matches
@@ -151,6 +158,8 @@ def list_matches(
     newest = list(reversed(visible))[:limit]
     return {
         "ratings": ratings,
+        "progress": progress,
+        "progress_days": PROGRESS_DAYS,
         "matches": [
             {**_public_match(m, result["deltas"][m["id"]], members), "undo_seconds": undo.get(m["id"], 0)}
             for m in newest
@@ -212,6 +221,13 @@ def get_player_profile(member_id: int, access: Dict[str, Any] = Depends(require_
         "recent": [_public_match(m, result["deltas"][m["id"]], members) for m in recent],
         "min_pair_matches": MIN_PAIR_MATCHES,
         "base_rating": BASE_RATING,
+        "coach": coach_notes(
+            matches,
+            result["deltas"],
+            member_id,
+            members[member_id]["name"],
+            (_now_vn() - timedelta(days=PROGRESS_DAYS)).strftime(_TIME_FMT),
+        ),
     }
 
 

@@ -47,6 +47,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "tournament_open",
         "tournament_share",
         "player_profile_open",
+        "training_open",
+        "training_video",
         "recap_open",
         "recap_share",
         "signup_notify",
@@ -273,7 +275,7 @@ def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
         except json.JSONDecodeError:
             pass
     overlaid = {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
-    for section in ("advertise", "social", "bank_offer", "pro", "advisor"):
+    for section in ("advertise", "social", "bank_offer", "pro", "advisor", "training"):
         if isinstance(raw.get(section), dict):
             overlaid[section] = raw[section]
     return overlaid
@@ -487,7 +489,29 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "bank_offer": _normalize_bank_offer(raw.get("bank_offer"), url_of),
         "pro": pro,
         "advisor": _normalize_advisor(raw.get("advisor"), strict),
+        "training": _normalize_training(raw.get("training"), url_of),
     }
+
+
+def _normalize_training(raw: Any, url_of) -> Dict[str, Any]:
+    """Góc tập luyện: videos the owner picked for each drill (training.DRILL_IDS).
+    Empty = the app links a TikTok / YouTube search for that technique instead."""
+    from training import DRILL_IDS
+
+    raw = raw if isinstance(raw, dict) else {}
+    videos_raw = raw.get("videos") if isinstance(raw.get("videos"), dict) else {}
+    videos: Dict[str, Dict[str, str]] = {}
+    for drill_id in DRILL_IDS:
+        item = videos_raw.get(drill_id)
+        if not isinstance(item, dict):
+            continue
+        picked = {
+            "tiktok": url_of(item.get("tiktok"), f"Bài tập {drill_id} - link TikTok"),
+            "youtube": url_of(item.get("youtube"), f"Bài tập {drill_id} - link YouTube"),
+        }
+        if picked["tiktok"] or picked["youtube"]:
+            videos[drill_id] = picked
+    return {"enabled": _as_bool(raw.get("enabled"), True), "videos": videos}
 
 
 def _normalize_advisor(raw: Any, strict: bool = False) -> Dict[str, Any]:
@@ -636,6 +660,11 @@ def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
 def advisor_settings() -> Dict[str, Any]:
     cfg, _, _ = _effective_editable()
     return cfg["advisor"]
+
+
+def training_settings() -> Dict[str, Any]:
+    cfg, _, _ = _effective_editable()
+    return {**cfg["training"], "social": cfg["social"]}
 
 
 def pro_settings() -> Dict[str, Any]:

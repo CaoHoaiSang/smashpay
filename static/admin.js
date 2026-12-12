@@ -420,6 +420,8 @@
         pro_referral_reward: "Tặng ngày PRO cho nhóm giới thiệu",
         pairing_open: "Mở Chia cặp cân sức",
         player_profile_open: "Xem hồ sơ người chơi",
+        training_open: "Mở bài tập (Góc tập luyện)",
+        training_video: "Bấm video bài tập (TikTok / YouTube)",
         signup_create: "Tạo lịch đăng ký buổi tới",
         signup_share: "Chia sẻ link đăng ký buổi",
         signup_view: "Người chơi mở link đăng ký",
