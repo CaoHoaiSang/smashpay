@@ -310,6 +310,28 @@ class FundEntryIn(BaseModel):
     note: str = Field(default="", max_length=120)
 
 
+class ShuttleBatchIn(BaseModel):
+    """Tubes of shuttles bought for the group; payer_id is paid back per shuttle used."""
+
+    bought_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    brand: str = Field(default="", max_length=60)
+    tubes: int = Field(..., ge=1, le=100)
+    per_tube: int = Field(default=12, ge=1, le=50)
+    price_per_tube: int = Field(..., ge=0, le=5_000_000)
+    payer_id: int
+
+
+class ShuttleCloseIn(BaseModel):
+    closed: bool = True
+
+
+class SessionShuttlesIn(BaseModel):
+    """Shuttles from the stock this session used (0 = none)."""
+
+    count: int = Field(..., ge=0, le=300)
+    base_updated_at: Optional[str] = None
+
+
 class FundSettingsIn(BaseModel):
     holder_member_id: Optional[int] = None
     monthly_amount: int = Field(default=0, ge=0, le=100_000_000)

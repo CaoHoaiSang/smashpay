@@ -190,6 +190,7 @@ def init_db() -> None:
         _ensure_signup_tables(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
+        _ensure_shuttle_tables(cur)
         _ensure_scale_indexes(cur)
         _ensure_referrals(cur)
         _attach_legacy_rows(cur)
@@ -367,6 +368,47 @@ def _ensure_fund_tables(cur) -> None:
         cur.execute("PRAGMA table_info(sessions)")
         if column not in {row[1] for row in cur.fetchall()}:
             cur.execute(ddl)
+
+
+def _ensure_shuttle_tables(cur) -> None:
+    """Shuttle stock (kho cầu). A batch is tubes someone bought for the group; a usage row
+    is shuttles of one batch taken by a session, through the shuttle expense it created
+    (deleting that expense or the session gives the shuttles back to the stock)."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS shuttle_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            bought_on TEXT NOT NULL,
+            brand TEXT NOT NULL DEFAULT '',
+            tubes INTEGER NOT NULL,
+            per_tube INTEGER NOT NULL DEFAULT 12,
+            price_per_tube INTEGER NOT NULL,
+            payer_id INTEGER DEFAULT NULL,
+            closed_at TEXT DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (payer_id) REFERENCES members(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_shuttle_batches_group ON shuttle_batches(group_id, bought_on, id);
+        CREATE TABLE IF NOT EXISTS shuttle_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            batch_id INTEGER NOT NULL,
+            count INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            expense_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (batch_id) REFERENCES shuttle_batches(id) ON DELETE CASCADE,
+            FOREIGN KEY (expense_id) REFERENCES expenses(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_shuttle_usage_group ON shuttle_usage(group_id, batch_id);
+        CREATE INDEX IF NOT EXISTS idx_shuttle_usage_session ON shuttle_usage(session_id);
+        """
+    )
 
 
 def _ensure_signup_tables(cur) -> None:

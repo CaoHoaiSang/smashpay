@@ -426,6 +426,8 @@
         fund_entry: "Ghi nộp/rút quỹ",
         fund_session: "Trừ quỹ cho 1 buổi",
         fund_remind: "Nhắc nộp quỹ qua Zalo",
+        shuttle_batch: "Ghi lần mua cầu vào kho",
+        shuttle_use: "Lấy cầu trong kho cho 1 buổi",
         tournament_open: "Mở Giải mini",
         tournament_create: "Tạo giải mini",
         tournament_share: "Chia sẻ kết quả giải mini",

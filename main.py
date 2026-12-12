@@ -20,6 +20,7 @@ from api import (
     routes_pro,
     routes_seo,
     routes_sessions,
+    routes_shuttles,
     routes_signups,
     routes_tournaments,
     routes_voice,
@@ -67,6 +68,7 @@ for module in (
     routes_signups,
     routes_fund,
     routes_tournaments,
+    routes_shuttles,
     routes_voice,
     routes_seo,
 ):

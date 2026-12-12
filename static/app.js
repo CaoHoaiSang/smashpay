@@ -567,6 +567,7 @@ function dropGroupAccess() {
   onRankingGroupChange();
   loadSignups();
   loadFund();
+  loadShuttles();
   const url = new URL(window.location.href);
   if (url.searchParams.has("session")) {
     url.searchParams.delete("session");
@@ -589,6 +590,7 @@ async function enterGroup() {
   onRankingGroupChange();
   loadSignups();
   loadFund();
+  loadShuttles();
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
     ? openSession(requestedId).catch(() => null)
@@ -1343,7 +1345,10 @@ function switchTab(tabName) {
   document.body.classList.toggle("on-scoreboard", tabName === "scoreboard");
   if (tabName === "scoreboard" && state.group) loadRanking();
   if (tabName === "history" && state.group) loadDebts();
-  if (tabName === "members" && state.group) loadFund();
+  if (tabName === "members" && state.group) {
+    loadFund();
+    loadShuttles();
+  }
   if (!state.group) {
     if (tabName === "scoreboard" || tabName === "history" || tabName === "members") {
       closeGroupGate();
@@ -2463,6 +2468,538 @@ async function undoSessionFund() {
   }
 }
 
+// =========================================
+// SHUTTLE STOCK (KHO CẦU)
+// =========================================
+
+const shuttleState = {
+  data: null,
+  groupId: null,
+  session: null, // GET /api/sessions/{id}/shuttles for state.current
+  sessionSig: "",
+  draft: null, // count typed in the session box, before saving
+  editing: false,
+  busy: false,
+  historyOpen: false,
+};
+const SHUTTLE_PAYER_KEY = "smashpay.shuttlePayer";
+
+function shuttleData() {
+  return state.group && shuttleState.groupId === state.group.id ? shuttleState.data : null;
+}
+
+async function loadShuttles() {
+  if (!state.group) {
+    shuttleState.data = null;
+    shuttleState.groupId = null;
+    shuttleState.session = null;
+    renderShuttleCard();
+    renderSessionShuttles();
+    return;
+  }
+  const groupId = state.group.id;
+  try {
+    const data = await api("/api/shuttles");
+    if (!state.group || state.group.id !== groupId) return;
+    shuttleState.data = data;
+    shuttleState.groupId = groupId;
+  } catch (_) {}
+  renderShuttleCard();
+  refreshSessionShuttles(true);
+}
+
+function shuttleCostOfFirst(count, price, perTube) {
+  if (count <= 0 || perTube <= 0) return 0;
+  return Math.floor((2 * count * price + perTube) / (2 * perTube));
+}
+
+// Same rule as shuttle_stock.allocate on the server: oldest tube first, priced on the
+// running count of each tube.
+function shuttlePreview(batches, count) {
+  let left = Math.max(0, Math.floor(Number(count) || 0));
+  const lines = [];
+  for (const b of batches || []) {
+    if (left <= 0) break;
+    const take = Math.min(left, Math.max(0, b.remaining));
+    if (take <= 0) continue;
+    const used = Number(b.used_before) || 0;
+    lines.push({
+      ...b,
+      count: take,
+      amount: shuttleCostOfFirst(used + take, b.price_per_tube, b.per_tube) - shuttleCostOfFirst(used, b.price_per_tube, b.per_tube),
+    });
+    left -= take;
+  }
+  return { lines, short: left, amount: lines.reduce((sum, l) => sum + l.amount, 0) };
+}
+
+function shuttlePayersText(lines) {
+  const byName = new Map();
+  for (const l of lines) {
+    const name = l.payer_name || "người mua";
+    byName.set(name, (byName.get(name) || 0) + l.amount);
+  }
+  return [...byName.entries()].map(([name, amount]) => `${escapeHtml(name)} được hoàn ${vnd(amount)}`).join(" · ");
+}
+
+function shuttleTubesText(count, perTube = 12) {
+  const tubes = Math.floor(count / perTube);
+  const rest = count % perTube;
+  if (!tubes) return "";
+  return `≈ ${tubes} ống${rest ? ` ${rest} quả` : ""}`;
+}
+
+function shuttleShopAffiliate() {
+  const list = Array.isArray(state.monetization?.affiliates) ? state.monetization.affiliates : [];
+  return list.find((a) => a && a.id === "shuttle" && a.url) || null;
+}
+
+function renderShuttleCard() {
+  const card = document.getElementById("shuttle-card");
+  if (!card) return;
+  if (!state.group) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  const d = shuttleData();
+  const head = (sub) => `
+    <div class="fund-head">
+      ${iconImg("tube", "ico-lg")}
+      <div class="fund-head-text">
+        <h3>Kho cầu</h3>
+        <p class="muted small">${sub}</p>
+      </div>
+    </div>`;
+  if (!d || !d.batches.length) {
+    card.innerHTML = `
+      ${head("Nhóm mua cầu theo ống? Ghi vào kho — mỗi buổi chỉ cần nhập số quả đã dùng, app tự tính tiền cầu và trả lại cho người bỏ tiền mua.")}
+      <ol class="fund-steps">
+        <li>Ghi lần mua: loại cầu, số ống, giá mỗi ống, ai trả tiền.</li>
+        <li>Đánh xong, trong buổi chơi chọn <strong>số quả đã dùng</strong> → app thêm khoản tiền cầu chia đều.</li>
+        <li>Kho sắp hết, app nhắc mua thêm.</li>
+      </ol>
+      <div class="fund-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-shuttle-add>+ Ghi lần mua cầu</button>
+      </div>`;
+    return;
+  }
+  const shop = shuttleShopAffiliate();
+  const low = d.low
+    ? `<div class="shuttle-low">
+        <strong>${d.stock ? `Kho chỉ còn ${d.stock} quả` : "Kho cầu đã hết"}</strong>
+        <span>Mua thêm cho buổi tới nhé.</span>
+        <span class="shuttle-low-actions">
+          ${
+            shop
+              ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${escapeHtml(shop.cta_text || "Mua cầu")} ↗</a>`
+              : ""
+          }
+          ${advisorEnabled() ? `<button type="button" class="btn btn-secondary btn-xs" data-shuttle-advice>Nên mua cầu nào?</button>` : ""}
+        </span>
+      </div>`
+    : "";
+  const batches = d.batches
+    .map((b) => {
+      const pct = b.quantity ? Math.round((100 * b.remaining) / b.quantity) : 0;
+      return `
+        <li class="shuttle-batch${b.closed ? " is-closed" : ""}">
+          <div class="shuttle-batch-top">
+            <strong>${escapeHtml(b.brand || "Cầu")}</strong>
+            <span class="muted small">${escapeHtml(shortDateVi(b.bought_on))} · ${b.tubes} ống × ${vnd(b.price_per_tube)} · ${escapeHtml(b.payer_name || "?")} trả</span>
+          </div>
+          <div class="shuttle-batch-bar" title="Còn ${b.remaining}/${b.quantity} quả"><i style="width:${pct}%"></i></div>
+          <div class="shuttle-batch-bottom">
+            <span>${b.closed ? "Đã hết" : `Còn <b>${b.remaining}</b>/${b.quantity} quả`} · ~${vnd(b.unit_price)}/quả</span>
+            <span class="shuttle-batch-actions">
+              ${
+                b.closed
+                  ? `<button type="button" class="btn btn-ghost btn-xs" data-shuttle-close="${b.id}" data-closed="0">Mở lại</button>`
+                  : b.remaining
+                  ? `<button type="button" class="btn btn-ghost btn-xs" data-shuttle-close="${b.id}" data-closed="1" title="Phần còn lại bị hỏng / thất lạc">Đã hết</button>`
+                  : ""
+              }
+              ${b.used ? "" : `<button type="button" class="btn btn-ghost-danger btn-xs" data-shuttle-delete="${b.id}">Xóa</button>`}
+            </span>
+          </div>
+        </li>`;
+    })
+    .join("");
+  const recent = d.recent.length
+    ? `<details class="shuttle-history"${shuttleState.historyOpen ? " open" : ""} data-shuttle-history>
+        <summary>Các buổi đã dùng (${d.used_total} quả · ${vnd(d.spent_total)})</summary>
+        <ul>${d.recent
+          .map(
+            (r) => `<li>
+              <button type="button" class="btn-link-tip" data-shuttle-open-session="${r.session_id}">${escapeHtml(r.title)}</button>
+              <span class="muted small">${escapeHtml(shortDateVi(String(r.played_at).slice(0, 10)))}</span>
+              <span>${r.count} quả · ${vnd(r.amount)}</span>
+            </li>`
+          )
+          .join("")}</ul>
+      </details>`
+    : "";
+  const outlook = d.avg_per_session
+    ? `Mỗi buổi ~${String(d.avg_per_session).replace(".", ",")} quả${
+        d.sessions_left == null ? "" : d.sessions_left ? ` · đủ khoảng <strong>${d.sessions_left} buổi</strong>` : " · <strong>chưa đủ 1 buổi</strong>"
+      }`
+    : "Dùng thử 1 buổi để app ước tính còn đủ bao nhiêu buổi.";
+  card.innerHTML = `
+    ${head(outlook)}
+    <div class="shuttle-stock${d.low ? " is-low" : ""}">
+      <span class="shuttle-stock-num">${d.stock}</span>
+      <span class="shuttle-stock-unit">quả còn trong kho<br /><small>${shuttleTubesText(d.stock)}</small></span>
+      <button type="button" class="btn btn-primary btn-sm" data-shuttle-add>+ Mua thêm</button>
+    </div>
+    ${low}
+    <ul class="shuttle-batches">${batches}</ul>
+    ${recent}`;
+}
+
+function sessionShuttleSig() {
+  const c = state.current;
+  if (!c) return "";
+  const d = shuttleData();
+  return JSON.stringify([c.session.id, c.session.updated_at || "", d ? d.stock : -1, d ? d.batches.length : -1]);
+}
+
+async function refreshSessionShuttles(force = false) {
+  const c = state.current;
+  const d = shuttleData();
+  if (!c || !d || !d.batches.length) {
+    shuttleState.session = null;
+    renderSessionShuttles();
+    return;
+  }
+  const sig = sessionShuttleSig();
+  if (!force && sig === shuttleState.sessionSig && shuttleState.session?.session_id === c.session.id) {
+    renderSessionShuttles();
+    return;
+  }
+  if (shuttleState.session?.session_id !== c.session.id) {
+    shuttleState.draft = null;
+    shuttleState.editing = false;
+  }
+  shuttleState.sessionSig = sig;
+  const sessionId = c.session.id;
+  try {
+    const st = await api(`/api/sessions/${sessionId}/shuttles`);
+    if (state.current?.session.id === sessionId) shuttleState.session = st;
+  } catch (_) {
+    shuttleState.session = null;
+  }
+  renderSessionShuttles();
+}
+
+function shuttleDraftCount(st) {
+  if (shuttleState.draft != null) return shuttleState.draft;
+  return st.applied ? st.applied.count : Math.min(st.suggested || 0, st.available);
+}
+
+function shuttlePreviewHtml(st, count) {
+  if (!count) return `<span class="muted">Chọn số quả cầu trong kho đã dùng ở buổi này.</span>`;
+  const p = shuttlePreview(st.batches, count);
+  if (p.short) return `<span class="shuttle-warn">Kho chỉ còn ${st.available} quả.</span>`;
+  const people = st.participants || 0;
+  return `<strong>${vnd(p.amount)}</strong>${
+    people ? ` · chia đều ${people} người (~${vnd(Math.round(p.amount / people))}/người)` : ""
+  }<br /><small>${shuttlePayersText(p.lines)}</small>`;
+}
+
+function renderSessionShuttles() {
+  const box = document.getElementById("session-shuttle-box");
+  if (!box) return;
+  const c = state.current;
+  const d = shuttleData();
+  const hide = () => {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+  };
+  if (!c || !state.group) return hide();
+  if (!d || !d.batches.length) {
+    const hasShuttle = (c.expenses || []).some((e) => e.category === "shuttle");
+    if (!d || hasShuttle || !(c.participants || []).length) return hide();
+    box.innerHTML = `<button type="button" class="fund-hint shuttle-hint" data-shuttle-goto>${iconImg("tube")} <span>Nhóm mua cầu theo ống? Ghi vào Kho cầu để mỗi buổi chỉ cần chọn số quả</span> <span aria-hidden="true">→</span></button>`;
+    box.classList.remove("hidden");
+    return;
+  }
+  const st = shuttleState.session;
+  if (!st || st.session_id !== c.session.id) return hide();
+  if (st.applied && !shuttleState.editing) {
+    box.innerHTML = `
+      <div class="shuttle-applied">
+        ${iconImg("tube", "ico-lg")}
+        <div class="shuttle-applied-text">
+          <strong>Đã lấy ${st.applied.count} quả trong kho · ${vnd(st.applied.amount)}</strong>
+          <small>${shuttlePayersText(st.applied.lines)} · kho còn ${st.available - st.applied.count} quả</small>
+        </div>
+        <div class="shuttle-applied-actions">
+          <button type="button" class="btn btn-secondary btn-xs" data-shuttle-edit>Sửa số quả</button>
+          <button type="button" class="btn btn-ghost btn-xs" data-shuttle-clear>Bỏ</button>
+        </div>
+      </div>`;
+    box.classList.remove("hidden");
+    return;
+  }
+  if (!st.available && !st.applied) {
+    box.innerHTML = `
+      <div class="shuttle-applied is-empty">
+        ${iconImg("tube", "ico-lg")}
+        <div class="shuttle-applied-text">
+          <strong>Kho cầu đã hết</strong>
+          <small>Ghi lần mua mới để tính tiền cầu theo số quả.</small>
+        </div>
+        <div class="shuttle-applied-actions">
+          <button type="button" class="btn btn-secondary btn-xs" data-shuttle-goto>Mở Kho cầu</button>
+        </div>
+      </div>`;
+    box.classList.remove("hidden");
+    return;
+  }
+  const count = shuttleDraftCount(st);
+  box.innerHTML = `
+    <div class="shuttle-use">
+      <div class="shuttle-use-head">
+        ${iconImg("tube", "ico-lg")}
+        <div>
+          <strong>Buổi này dùng bao nhiêu quả cầu trong kho?</strong>
+          <small>Kho còn ${st.available} quả${st.suggested ? ` · mọi lần khoảng ${st.suggested} quả` : ""}</small>
+        </div>
+      </div>
+      <div class="shuttle-stepper">
+        <button type="button" class="btn btn-secondary" data-shuttle-step="-1" aria-label="Bớt 1 quả">−</button>
+        <input type="number" id="input-shuttle-count" min="0" max="300" inputmode="numeric" value="${count}" aria-label="Số quả đã dùng" />
+        <button type="button" class="btn btn-secondary" data-shuttle-step="1" aria-label="Thêm 1 quả">+</button>
+        <span>quả</span>
+      </div>
+      <p class="shuttle-preview" id="shuttle-preview">${shuttlePreviewHtml(st, count)}</p>
+      <div class="shuttle-use-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-shuttle-apply>${st.applied ? "Cập nhật tiền cầu" : "Ghi tiền cầu vào buổi"}</button>
+        ${st.applied ? `<button type="button" class="btn btn-ghost btn-sm" data-shuttle-cancel>Hủy</button>` : ""}
+      </div>
+    </div>`;
+  syncShuttleApplyButton();
+  box.classList.remove("hidden");
+}
+
+function syncShuttleApplyButton() {
+  const st = shuttleState.session;
+  const btn = document.querySelector("#session-shuttle-box [data-shuttle-apply]");
+  if (!st || !btn) return;
+  const count = shuttleDraftCount(st);
+  const short = shuttlePreview(st.batches, count).short;
+  btn.disabled = shuttleState.busy || short > 0 || (!count && !st.applied) || (st.applied && count === st.applied.count);
+}
+
+function setShuttleDraft(value, rerenderInput = false) {
+  const st = shuttleState.session;
+  if (!st) return;
+  // The +/− buttons stay inside the stock; a typed number above it shows a warning.
+  let n = Math.max(0, Math.floor(Number(value) || 0));
+  if (rerenderInput) n = Math.min(st.available, n);
+  shuttleState.draft = n;
+  if (rerenderInput) {
+    const input = document.getElementById("input-shuttle-count");
+    if (input) input.value = String(n);
+  }
+  const preview = document.getElementById("shuttle-preview");
+  if (preview) preview.innerHTML = shuttlePreviewHtml(st, n);
+  syncShuttleApplyButton();
+}
+
+async function saveSessionShuttles(count) {
+  const c = state.current;
+  if (!c || shuttleState.busy) return;
+  shuttleState.busy = true;
+  syncShuttleApplyButton();
+  try {
+    const res = await api(`/api/sessions/${c.session.id}/shuttles`, {
+      method: "PUT",
+      body: JSON.stringify(withSessionStamp({ count })),
+    });
+    state.current = res.session;
+    shuttleState.session = res.shuttles;
+    shuttleState.draft = null;
+    shuttleState.editing = false;
+    renderCurrentSession();
+    showToast(count ? `Đã ghi ${count} quả cầu trong kho vào buổi.` : "Đã bỏ cầu trong kho khỏi buổi này.");
+    await Promise.all([loadSessions(), loadShuttles()]);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    shuttleState.busy = false;
+    syncShuttleApplyButton();
+  }
+}
+
+function openShuttleBatchModal() {
+  if (!state.group) return openGroupGate(true);
+  const members = (state.members || []).filter((m) => Number(m.is_active ?? 1) === 1);
+  if (!members.length) {
+    showToast("Thêm thành viên trước khi ghi kho cầu.");
+    return;
+  }
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(SHUTTLE_PAYER_KEY) || "null");
+  } catch (_) {}
+  const lastBatch = shuttleData()?.batches?.[0];
+  const preferred =
+    (saved && saved.groupId === state.group.id && saved.payerId) ||
+    lastBatch?.payer_id ||
+    fundData()?.holder?.member_id ||
+    members[0].id;
+  const select = document.getElementById("input-shuttle-payer");
+  select.innerHTML = members
+    .map((m) => `<option value="${m.id}"${Number(m.id) === Number(preferred) ? " selected" : ""}>${escapeHtml(m.name)}</option>`)
+    .join("");
+  document.getElementById("input-shuttle-brand").value = lastBatch?.brand || "";
+  document.getElementById("input-shuttle-tubes").value = "1";
+  document.getElementById("input-shuttle-per-tube").value = String(lastBatch?.per_tube || 12);
+  document.getElementById("input-shuttle-price").value = lastBatch ? String(lastBatch.price_per_tube) : "";
+  document.getElementById("input-shuttle-date").value = localIsoDate();
+  document.getElementById("input-shuttle-date").max = localIsoDate();
+  document.getElementById("shuttle-batch-error").classList.add("hidden");
+  updateShuttleBatchHint();
+  openModal("modal-shuttle-batch");
+}
+
+function updateShuttleBatchHint() {
+  const hint = document.getElementById("shuttle-batch-hint");
+  if (!hint) return;
+  const tubes = Number(document.getElementById("input-shuttle-tubes").value) || 0;
+  const per = Number(document.getElementById("input-shuttle-per-tube").value) || 0;
+  const price = Number(document.getElementById("input-shuttle-price").value) || 0;
+  hint.textContent =
+    tubes && per && price ? `${tubes * per} quả · tổng ${vnd(tubes * price)} · ~${vnd(Math.round(price / per))}/quả` : "";
+}
+
+async function submitShuttleBatch(e) {
+  e.preventDefault();
+  const err = document.getElementById("shuttle-batch-error");
+  const payerId = Number(document.getElementById("input-shuttle-payer").value);
+  const body = {
+    brand: document.getElementById("input-shuttle-brand").value.trim(),
+    tubes: Number(document.getElementById("input-shuttle-tubes").value) || 0,
+    per_tube: Number(document.getElementById("input-shuttle-per-tube").value) || 12,
+    price_per_tube: Number(document.getElementById("input-shuttle-price").value) || 0,
+    payer_id: payerId,
+    bought_on: document.getElementById("input-shuttle-date").value || "",
+  };
+  if (body.tubes < 1) {
+    err.textContent = "Nhập số ống (ít nhất 1).";
+    err.classList.remove("hidden");
+    return;
+  }
+  if (!body.price_per_tube) {
+    err.textContent = "Nhập giá mỗi ống để app tính tiền cầu mỗi buổi.";
+    err.classList.remove("hidden");
+    return;
+  }
+  const btn = document.getElementById("btn-shuttle-batch-save");
+  btn.disabled = true;
+  try {
+    const data = await api("/api/shuttles/batches", { method: "POST", body: JSON.stringify(body) });
+    try {
+      localStorage.setItem(SHUTTLE_PAYER_KEY, JSON.stringify({ groupId: state.group.id, payerId }));
+    } catch (_) {}
+    shuttleState.data = data;
+    shuttleState.groupId = state.group.id;
+    closeModal("modal-shuttle-batch");
+    renderShuttleCard();
+    refreshSessionShuttles(true);
+    showToast(`Đã thêm ${body.tubes * body.per_tube} quả vào kho cầu.`);
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function shuttleCardAction(path, method, body) {
+  try {
+    const data = await api(path, { method, body: body ? JSON.stringify(body) : undefined });
+    shuttleState.data = data;
+    shuttleState.groupId = state.group.id;
+    renderShuttleCard();
+    refreshSessionShuttles(true);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function goToShuttleCard() {
+  switchTab("members");
+  setTimeout(() => document.getElementById("shuttle-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+}
+
+function bindShuttleEvents() {
+  document.getElementById("shuttle-card")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-shuttle-add]")) return openShuttleBatchModal();
+    if (e.target.closest("[data-shuttle-advice]")) return openAdvisor("shuttle_stock", "gear");
+    const close = e.target.closest("[data-shuttle-close]");
+    if (close) {
+      const closing = close.dataset.closed === "1";
+      if (closing && !confirm("Đánh dấu lần mua này đã hết? Số quả còn lại (hỏng / thất lạc) sẽ không tính vào kho nữa.")) return;
+      return shuttleCardAction(`/api/shuttles/batches/${close.dataset.shuttleClose}/close`, "POST", { closed: closing });
+    }
+    const del = e.target.closest("[data-shuttle-delete]");
+    if (del) {
+      if (!confirm("Xóa lần mua cầu này khỏi kho?")) return;
+      return shuttleCardAction(`/api/shuttles/batches/${del.dataset.shuttleDelete}`, "DELETE");
+    }
+    const open = e.target.closest("[data-shuttle-open-session]");
+    if (open) {
+      openSession(Number(open.dataset.shuttleOpenSession))
+        .then(() => switchTab("session"))
+        .catch((err) => showToast(err.message));
+    }
+  });
+  document.getElementById("shuttle-card")?.addEventListener(
+    "toggle",
+    (e) => {
+      if (e.target.matches?.("[data-shuttle-history]")) shuttleState.historyOpen = e.target.open;
+    },
+    true
+  );
+  const box = document.getElementById("session-shuttle-box");
+  box?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-shuttle-goto]")) return goToShuttleCard();
+    const step = e.target.closest("[data-shuttle-step]");
+    if (step) return setShuttleDraft(shuttleDraftCount(shuttleState.session) + Number(step.dataset.shuttleStep), true);
+    if (e.target.closest("[data-shuttle-apply]")) return saveSessionShuttles(shuttleDraftCount(shuttleState.session));
+    if (e.target.closest("[data-shuttle-edit]")) {
+      shuttleState.editing = true;
+      shuttleState.draft = null;
+      return renderSessionShuttles();
+    }
+    if (e.target.closest("[data-shuttle-cancel]")) {
+      shuttleState.editing = false;
+      shuttleState.draft = null;
+      return renderSessionShuttles();
+    }
+    if (e.target.closest("[data-shuttle-clear]")) {
+      if (!confirm("Bỏ tiền cầu trong kho khỏi buổi này? Số quả được trả lại kho.")) return;
+      return saveSessionShuttles(0);
+    }
+  });
+  box?.addEventListener("input", (e) => {
+    if (e.target.id === "input-shuttle-count") setShuttleDraft(e.target.value);
+  });
+  box?.addEventListener("keydown", (e) => {
+    if (e.target.id === "input-shuttle-count" && e.key === "Enter") {
+      e.preventDefault();
+      const btn = box.querySelector("[data-shuttle-apply]");
+      if (btn && !btn.disabled) btn.click();
+    }
+  });
+  document.getElementById("form-shuttle-batch")?.addEventListener("submit", submitShuttleBatch);
+  ["input-shuttle-tubes", "input-shuttle-per-tube", "input-shuttle-price"].forEach((id) =>
+    document.getElementById(id)?.addEventListener("input", updateShuttleBatchHint)
+  );
+}
+
 function bindFundEvents() {
   document.getElementById("fund-card")?.addEventListener("click", (e) => {
     const add = e.target.closest("[data-fund-add]");
@@ -3263,6 +3800,7 @@ function renderCurrentSession() {
   renderExpensesList(expenses, participants);
   renderSettlementsList(settlements);
   refreshSessionFund();
+  refreshSessionShuttles();
   renderBreakdownTable(summary.member_summaries);
   renderBreakdownCards(summary.member_summaries);
 }
@@ -9005,6 +9543,7 @@ function bindGrowthEvents() {
   bindDebtEvents();
   bindSignupEvents();
   bindFundEvents();
+  bindShuttleEvents();
   bindTournamentEvents();
   bindAffiliateCarousel();
   document.addEventListener("click", (e) => {

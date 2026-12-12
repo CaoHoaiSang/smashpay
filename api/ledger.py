@@ -338,9 +338,15 @@ def _copy_session_expenses(cur, source_id: int, dest_id: int, participant_ids: s
     invoice stays the same amount and is split among whoever remains.
     """
     allowed = set(participant_ids) & _session_participant_ids(cur, source_id)
+    # Shuttles taken from the stock (kho cầu) belong to that evening only: copying the
+    # expense would charge the new session without taking anything from the stock.
+    cur.execute("SELECT DISTINCT expense_id FROM shuttle_usage WHERE session_id = ?", (source_id,))
+    from_stock = {row["expense_id"] for row in cur.fetchall()}
     cur.execute("SELECT * FROM expenses WHERE session_id = ? ORDER BY id ASC", (source_id,))
     expenses = [dict(row) for row in cur.fetchall()]
     for exp in expenses:
+        if exp["id"] in from_stock:
+            continue
         cur.execute(
             "SELECT member_id FROM expense_participants WHERE expense_id = ? ORDER BY member_id ASC",
             (exp["id"],),

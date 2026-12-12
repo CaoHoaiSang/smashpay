@@ -317,6 +317,7 @@
             </button>
           </div>
           <div id="expenses-list" class="expenses-list"></div>
+          <div id="session-shuttle-box" class="session-shuttle-box hidden" aria-live="polite"></div>
         </div>
 
         <!-- Settlements (Who pays whom + VietQR + Tick Paid) -->
@@ -442,6 +443,9 @@
 
       <!-- Quỹ nhóm (nội dung do app.js vẽ) -->
       <div id="fund-card" class="card fund-card hidden" aria-live="polite"></div>
+
+      <!-- Kho cầu (nội dung do app.js vẽ) -->
+      <div id="shuttle-card" class="card shuttle-card hidden" aria-live="polite"></div>
 
       <!-- THẺ QUẢN LÝ NHÓM & CÀI ĐẶT (Nằm trong Trang Thành viên, bên dưới Danh sách) -->
       <div id="group-bar" class="card group-card-box hidden">
@@ -1425,6 +1429,63 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="modal-fund-entry">Hủy</button>
           <button type="submit" class="btn btn-primary" id="btn-fund-entry-save">Lưu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-shuttle-batch" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Ghi lần mua cầu">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/tube.svg" alt="" aria-hidden="true" /> Ghi lần mua cầu</h3>
+        <button class="icon-close" data-close-modal="modal-shuttle-batch" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-shuttle-batch" class="modal-body">
+        <div class="form-group">
+          <label for="input-shuttle-brand">Loại cầu</label>
+          <input type="text" id="input-shuttle-brand" maxlength="60" list="shuttle-brand-list" placeholder="VD: Hải Yến S70, Thành Công, Yonex AS-30" />
+          <datalist id="shuttle-brand-list">
+            <option value="Hải Yến S70"></option>
+            <option value="Hải Yến S90"></option>
+            <option value="Thành Công"></option>
+            <option value="Ba Sao"></option>
+            <option value="Vina Star"></option>
+            <option value="Lining A+60"></option>
+            <option value="Victor Master No.1"></option>
+            <option value="Yonex AS-30"></option>
+            <option value="Kamito"></option>
+          </datalist>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="input-shuttle-tubes">Số ống</label>
+            <input type="number" id="input-shuttle-tubes" min="1" max="100" value="1" inputmode="numeric" required />
+          </div>
+          <div class="form-group">
+            <label for="input-shuttle-per-tube">Quả mỗi ống</label>
+            <input type="number" id="input-shuttle-per-tube" min="1" max="50" value="12" inputmode="numeric" required />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="input-shuttle-price">Giá mỗi ống (đ)</label>
+          <input type="number" id="input-shuttle-price" min="0" step="1000" inputmode="numeric" placeholder="VD: 250000" required />
+          <p class="muted small" id="shuttle-batch-hint"></p>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="input-shuttle-payer">Ai bỏ tiền mua</label>
+            <select id="input-shuttle-payer" class="form-select"></select>
+          </div>
+          <div class="form-group">
+            <label for="input-shuttle-date">Ngày mua</label>
+            <input type="date" id="input-shuttle-date" />
+          </div>
+        </div>
+        <p class="muted small">Mỗi buổi dùng bao nhiêu quả, app tính tiền cầu đúng số đó và trả lại cho người bỏ tiền mua qua các lượt chuyển khoản.</p>
+        <div id="shuttle-batch-error" class="warning-banner hidden"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-shuttle-batch">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="btn-shuttle-batch-save">Lưu vào kho</button>
         </div>
       </form>
     </div>

@@ -16,7 +16,8 @@ from referrals import collect_referral_stats
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
 # Events the browser may report. "ads_request", "pro_request", "pro_export", "pro_trial",
 # "pro_referral_reward", "match_save", "pairing_plan", "signup_create", "fund_entry",
-# "fund_session" and "tournament_create" are recorded by the server itself.
+# "fund_session", "tournament_create", "shuttle_batch" and "shuttle_use" are recorded by
+# the server itself.
 ALLOWED_EVENT_TYPES = frozenset(
     {
         "tip_open",
