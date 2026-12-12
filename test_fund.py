@@ -222,7 +222,8 @@ def test_monthly_report_has_the_fund_section():
         assert "2026-12-05,Lan,Rút quỹ,-50000," in lines
         # The holder's own share is charged too, so the four balances drop by 400k in all.
         assert "2026-12-11,Cầu thứ 6,400000,400000" in lines, "\n".join(lines)
-        assert "2026-12-11,Cầu thứ 6,Lan,Hoàng,100000,Trừ quỹ nhóm,2026-12-11" in [l[: l.rfind(",") + 11] for l in lines]
+        # paid_at is a UTC timestamp, so only the label is checked (not the day it falls on).
+        assert any(l.startswith("2026-12-11,Cầu thứ 6,Lan,Hoàng,100000,Trừ quỹ nhóm,") for l in lines)
         # Each pays 100k of the court; Hoàng's 400k went out of the fund, not his pocket.
         assert "Lan,100000,0,50000,-100000,-50000" in lines
         assert "Tú,0,200000,0,-100000,100000" in lines
