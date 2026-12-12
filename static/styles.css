@@ -12414,6 +12414,458 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* Open tournament with an entry fee (giải đấu mở có lệ phí) */
+.open-tour-intro {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border: 1.5px dashed #fcd34d;
+  border-radius: 14px;
+  background: #fffbeb;
+  color: #92400e;
+  font: inherit;
+  font-size: 0.86rem;
+  text-align: left;
+  cursor: pointer;
+}
+.open-tour-intro:hover {
+  border-style: solid;
+  background: #fef3c7;
+}
+.open-tour-intro span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.open-tour-intro-go {
+  flex: none;
+  font-weight: 800;
+  color: #b45309;
+}
+.open-tours-card {
+  border-color: #fde68a;
+}
+.ot-events {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ot-event-head,
+.ot-event-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 78px minmax(0, 1fr) 58px 30px;
+  gap: 6px;
+  align-items: center;
+}
+.ot-event-head span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #64748b;
+}
+.ot-event-row input,
+.ot-event-row select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 8px;
+  font-size: 0.88rem;
+}
+.ot-event-row select.ot-ev-kind {
+  padding: 8px 24px 8px 10px !important;
+  background-position: right 6px center !important;
+  background-size: 14px 14px !important;
+  font-size: 0.88rem !important;
+}
+.ot-ev-cell {
+  display: block;
+  min-width: 0;
+  margin: 0;
+}
+.ot-ev-lbl {
+  display: none;
+}
+.ot-x {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: none;
+  border-radius: 50%;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.ot-x:hover {
+  background: #fecaca;
+}
+.ot-event-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.chip-btn {
+  padding: 5px 11px;
+  border: 1px solid #a7f3d0;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #047857;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.chip-btn:hover {
+  background: #d1fae5;
+}
+.ot-third {
+  align-self: end;
+  padding-bottom: 10px;
+}
+.ot-actions,
+.ot-draw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.ot-receiver {
+  margin: 4px 0 10px;
+}
+.ot-status {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-weight: 700;
+}
+.ot-status.is-closed {
+  background: #fef3c7;
+  color: #92400e;
+}
+.ot-status.is-finished {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+.ot-cap-line {
+  margin: 4px 0 10px;
+}
+.ot-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #0f766e;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.ot-unlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 12px;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1.5px solid #fcd34d;
+  background: linear-gradient(135deg, #fffbeb, #fef9c3);
+  font-size: 0.86rem;
+}
+.ot-unlock strong {
+  color: #92400e;
+}
+.ot-unlock.is-blocked {
+  border-color: #fb923c;
+  background: linear-gradient(135deg, #fff7ed, #ffedd5);
+}
+.ot-unlock .btn {
+  align-self: flex-start;
+}
+.ot-unlock-pay {
+  margin: 4px 0 0;
+}
+.ot-unlocked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 12px;
+  color: #92400e;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+.ot-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 12px 0 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ot-tabs::-webkit-scrollbar {
+  display: none;
+}
+.ot-tab {
+  flex: none;
+  padding: 7px 12px;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ot-tab small {
+  color: #94a3b8;
+  font-weight: 600;
+}
+.ot-tab.is-active {
+  border-color: #34d399;
+  background: #ecfdf5;
+  color: #065f46;
+}
+.ot-tab.is-active small {
+  color: #059669;
+}
+.ot-panel {
+  min-height: 60px;
+}
+.ot-event-sum {
+  margin: 0 0 8px;
+  color: #475569;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.ot-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.ot-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+}
+.ot-entry.is-paid {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+.ot-entry-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ot-entry-main strong {
+  font-size: 0.9rem;
+}
+.ot-entry-main small {
+  color: #64748b;
+}
+.ot-seed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #b45309;
+}
+.ot-seed input {
+  width: 42px;
+  padding: 4px 4px;
+  text-align: center;
+  font-size: 0.85rem;
+}
+.ot-paid-btn {
+  flex: none;
+  padding: 4px 9px;
+  border: 1.5px solid #fcd34d;
+  border-radius: 999px;
+  background: #fffbeb;
+  color: #92400e;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ot-paid-btn.is-on {
+  border-color: #4ade80;
+  background: #dcfce7;
+  color: #166534;
+}
+.ot-add {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px;
+  margin: 6px 0 4px;
+}
+.ot-add input {
+  min-width: 0;
+  padding: 8px 10px;
+}
+.ot-draw {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
+}
+.ot-draw p {
+  margin: 0;
+}
+.ot-due-pill,
+.ot-wait-pill {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+.ot-wait-pill {
+  background: #f1f5f9;
+  color: #475569;
+}
+.ot-footer {
+  margin-top: 14px;
+}
+.ot-note {
+  white-space: pre-line;
+}
+.ot-mine {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1.5px solid #a7f3d0;
+  background: #f0fdf4;
+}
+.ot-mine .signup-sub {
+  margin-top: 0;
+}
+.ot-mine-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ot-mine-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ot-fee-pay {
+  margin-bottom: 0;
+}
+.ot-pay-btn {
+  border: 1.5px solid #fcd34d;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ot-pay-btn:hover {
+  background: #fde68a;
+}
+li.ot-pay-row {
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+}
+li.ot-pay-row .ot-fee-pay {
+  margin: 0 0 4px;
+}
+.ot-register {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1.5px solid #bae6fd;
+  background: #f0f9ff;
+}
+.ot-register .signup-sub {
+  margin-top: 0;
+}
+.ot-register > p {
+  margin: 4px 0 8px;
+}
+.ot-register-names {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.ot-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #334155;
+}
+.ot-field input,
+.ot-field select {
+  min-width: 0;
+  font-weight: 400;
+}
+.ot-register .btn {
+  width: 100%;
+}
+@media (max-width: 520px) {
+  .ot-event-head {
+    display: none;
+  }
+  .ot-event-row {
+    grid-template-columns: minmax(0, 1fr) 66px 30px;
+    padding: 6px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+  }
+  .ot-event-row .ot-ev-fee-cell,
+  .ot-event-row .ot-ev-max-cell {
+    grid-row: 2;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ot-event-row .ot-ev-fee-cell {
+    grid-column: 1;
+  }
+  .ot-event-row .ot-ev-max-cell {
+    grid-column: 2 / span 2;
+  }
+  .ot-ev-lbl {
+    display: inline;
+    flex: none;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #64748b;
+  }
+  .ot-register-names {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .ot-entry {
+    flex-wrap: wrap;
+  }
+  .ot-entry-main {
+    flex-basis: calc(100% - 40px);
+  }
+}
+
 /* =========================================
    Cute, stand-out headings: deep green text on a soft pastel highlighter,
    with a tiny pink sparkle. Keep the marker as ::after (z-index -1) so

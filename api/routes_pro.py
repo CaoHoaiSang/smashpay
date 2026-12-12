@@ -58,7 +58,7 @@ def _open_request(cur, group_id: int) -> Optional[Dict[str, Any]]:
     cur.execute(
         """
         SELECT * FROM pro_requests
-        WHERE group_id = ? AND status IN ('new', 'contacted')
+        WHERE group_id = ? AND status IN ('new', 'contacted') AND plan_id NOT LIKE 'tour:%'
           AND created_at >= datetime('now', 'localtime', '-30 days')
         ORDER BY id DESC LIMIT 1
         """,
@@ -400,6 +400,25 @@ def _admin_group(row) -> Dict[str, Any]:
     }
 
 
+def _request_tour(cur, item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """A "Mở khóa giải lớn" request (plan_id tour:<id>): the tournament it unlocks."""
+    plan = str(item.get("plan_id") or "")
+    if not plan.startswith("tour:") or not plan[5:].isdigit():
+        return None
+    cur.execute(
+        """
+        SELECT id, title, token, starts_on, unlocked,
+               (SELECT COUNT(*) FROM open_tour_entries e WHERE e.tour_id = open_tours.id) AS entries
+        FROM open_tours WHERE id = ? AND group_id = ?
+        """,
+        (int(plan[5:]), item.get("group_id")),
+    )
+    row = cur.fetchone()
+    if not row:
+        return {"id": int(plan[5:]), "missing": True, "unlocked": False}
+    return {**dict(row), "unlocked": bool(row["unlocked"]), "entries": int(row["entries"])}
+
+
 @router.get("/api/admin/pro")
 def admin_pro_overview(_: str = Depends(require_admin)):
     with db_cursor() as cur:
@@ -417,6 +436,7 @@ def admin_pro_overview(_: str = Depends(require_admin)):
             item = _row_dict(row)
             item["group_is_pro"] = pro_is_active(item.pop("group_plan"), item.get("group_pro_until"))
             item["group_pro_until"] = item.get("group_pro_until") or ""
+            item["tour"] = _request_tour(cur, item)
             requests.append(item)
         cur.execute("SELECT status, COUNT(*) AS n FROM pro_requests GROUP BY status")
         counts = {status: 0 for status in AD_REQUEST_STATUSES}

@@ -575,6 +575,7 @@ function dropGroupAccess() {
   renderTabPlaceholders();
   onRankingGroupChange();
   loadSignups();
+  loadOpenTours();
   loadFund();
   loadShuttles();
   loadAutopay();
@@ -599,6 +600,7 @@ async function enterGroup() {
   showGroupError("");
   onRankingGroupChange();
   loadSignups();
+  loadOpenTours();
   loadFund();
   loadShuttles();
   loadAutopay();
@@ -1457,6 +1459,8 @@ async function initApp() {
   captureReferralFromUrl();
   const signupToken = new URLSearchParams(window.location.search).get("dk");
   if (signupToken) openPublicSignup(signupToken);
+  const tourToken = new URLSearchParams(window.location.search).get("giai");
+  if (tourToken) openPublicOpenTour(tourToken);
   const fundToken = new URLSearchParams(window.location.search).get("quy");
   if (fundToken) openPublicFund(fundToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
@@ -1688,9 +1692,9 @@ function tournamentMatchHtml(t, m) {
     </li>`;
 }
 
-function koPickMatch(t) {
+function koPickMatch(t, selectedNo = tournamentState.koSelected) {
   const byNo = new Map(t.matches.map((m) => [m.no, m]));
-  if (tournamentState.koSelected && byNo.has(tournamentState.koSelected)) return byNo.get(tournamentState.koSelected);
+  if (selectedNo && byNo.has(selectedNo)) return byNo.get(selectedNo);
   const ready = (m) => m.a !== null && m.b !== null;
   const order = [...t.matches].sort((x, y) => x.round - y.round || x.no - y.no);
   return order.find((m) => ready(m) && m.score_a === null) || t.matches.find((m) => m.stage === "final") || t.matches[0];
@@ -1716,10 +1720,10 @@ function koCardHtml(t, m, selectedNo) {
     </button>`;
 }
 
-function renderKnockoutBracket(t) {
+function renderKnockoutBracket(t, selectedNo = tournamentState.koSelected) {
   const rounds = t.rounds || 1;
   const size = 2 ** rounds;
-  const selected = koPickMatch(t);
+  const selected = koPickMatch(t, selectedNo);
   const bracket = t.matches.filter((m) => m.stage !== "third");
   const third = t.matches.find((m) => m.stage === "third");
   const byRound = new Map();
@@ -5176,6 +5180,1070 @@ function bindSignupEvents() {
     if (cta.dataset.signupCta === "advisor") openAdvisor("signup");
     else openGroupGate();
   });
+}
+
+// ---------- Giải đấu mở có lệ phí: organiser card + /?giai=<token> public page ----------
+
+const OPEN_TOUR_MINE_KEY = "smashpay.openTourMine"; // { [token]: [entry ids registered from this phone] }
+const OPEN_TOUR_CLUB_KEY = "smashpay.openTourClub"; // last club typed on this phone (never the contact)
+const OT_STATUS = {
+  open: { label: "Đang nhận đăng ký", suffix: "" },
+  closed: { label: "Đã đóng đăng ký", suffix: " · đã đóng ĐK" },
+  finished: { label: "Đã kết thúc", suffix: " · đã xong" },
+};
+const openTourState = {
+  list: [],
+  groupId: null,
+  current: null,
+  eventId: null,
+  koSelected: null,
+  scoreEdit: null,
+  editId: null,
+  showUnlock: false,
+  busy: false,
+  publicToken: "",
+  publicData: null,
+  publicEventId: null,
+  publicKo: null,
+  publicPayId: null,
+};
+
+function openTourLink(token) {
+  return `${window.location.origin}/?giai=${encodeURIComponent(token)}`;
+}
+
+function openTourWhen(t) {
+  return signupWhen(`${t.starts_on}${t.start_time ? ` ${t.start_time}` : ""}`);
+}
+
+function otIsoDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function otUnit(ev) {
+  return ev.kind === "doubles" ? "cặp" : "VĐV";
+}
+
+function otFeeText(ev) {
+  return ev.fee ? `${vnd(ev.fee)}/${otUnit(ev)}` : "miễn lệ phí";
+}
+
+function otSlotsText(ev) {
+  return `${ev.count}${ev.max_entries ? `/${ev.max_entries}` : ""} ${otUnit(ev)}${ev.waiting ? ` · ${ev.waiting} chờ` : ""}`;
+}
+
+async function loadOpenTours() {
+  if (!state.group) {
+    openTourState.list = [];
+    openTourState.groupId = null;
+    renderOpenToursCard();
+    return;
+  }
+  const groupId = state.group.id;
+  try {
+    const list = await api("/api/open-tours");
+    if (!state.group || state.group.id !== groupId) return;
+    openTourState.list = list;
+    openTourState.groupId = groupId;
+  } catch (_) {}
+  renderOpenToursCard();
+}
+
+function renderOpenToursCard() {
+  const card = document.getElementById("open-tours-card");
+  const intro = document.getElementById("btn-open-tour-intro");
+  if (!card) return;
+  const loaded = Boolean(state.group) && openTourState.groupId === state.group.id;
+  const list = loaded ? openTourState.list : [];
+  card.classList.toggle("hidden", !list.length);
+  intro?.classList.toggle("hidden", !loaded || list.length > 0);
+  document.getElementById("open-tours-list").innerHTML = list
+    .map(
+      (t) => `
+      <button type="button" class="signup-row ${t.status !== "open" ? "is-closed" : ""}" data-ot-manage="${t.id}">
+        <span class="signup-row-main">
+          <strong>${escapeHtml(t.title)}</strong>
+          <small>${escapeHtml(openTourWhen(t))}${t.venue ? ` · ${escapeHtml(t.venue)}` : ""}</small>
+        </span>
+        <span class="signup-row-seats">${t.entries} đăng ký${t.paid ? ` · ${t.paid} đã đóng` : ""}${(OT_STATUS[t.status] || {}).suffix || ""}</span>
+      </button>`
+    )
+    .join("");
+}
+
+// ----- Create / edit form -----
+
+function otEventRowHtml(ev = {}) {
+  return `<div class="ot-event-row" data-ot-event-row${ev.id ? ` data-id="${ev.id}"` : ""}>
+      <input type="text" class="ot-ev-name" maxlength="40" placeholder="Tên nội dung" value="${escapeHtml(ev.name || "")}" aria-label="Tên nội dung" />
+      <select class="ot-ev-kind" aria-label="Đánh đơn hay đánh đôi">
+        <option value="doubles"${ev.kind !== "singles" ? " selected" : ""}>Đôi</option>
+        <option value="singles"${ev.kind === "singles" ? " selected" : ""}>Đơn</option>
+      </select>
+      <label class="ot-ev-cell ot-ev-fee-cell"><span class="ot-ev-lbl">Lệ phí (đ)</span><input type="number" class="ot-ev-fee" min="0" max="10000000" step="10000" inputmode="numeric" placeholder="0" value="${ev.fee || ""}" aria-label="Lệ phí (đồng)" /></label>
+      <label class="ot-ev-cell ot-ev-max-cell"><span class="ot-ev-lbl">Suất</span><input type="number" class="ot-ev-max" min="0" max="64" inputmode="numeric" placeholder="∞" value="${ev.max_entries || ""}" aria-label="Số suất tối đa" /></label>
+      <button type="button" class="ot-x" data-ot-event-remove aria-label="Bỏ nội dung này">&times;</button>
+    </div>`;
+}
+
+function renderOtEventRows(events) {
+  const box = document.getElementById("ot-events");
+  box.innerHTML = `<div class="ot-event-head" aria-hidden="true"><span>Nội dung</span><span>Loại</span><span>Lệ phí (đ)</span><span>Suất</span><span></span></div>${events
+    .map(otEventRowHtml)
+    .join("")}`;
+}
+
+function otAddEventRow(name, kind) {
+  const box = document.getElementById("ot-events");
+  const rows = box.querySelectorAll("[data-ot-event-row]");
+  if (rows.length >= 8) return showToast("Mỗi giải tối đa 8 nội dung.");
+  const last = rows[rows.length - 1];
+  const fee = Number(last?.querySelector(".ot-ev-fee").value) || 0;
+  const max = Number(last?.querySelector(".ot-ev-max").value) || 0;
+  box.insertAdjacentHTML("beforeend", otEventRowHtml({ name, kind, fee, max_entries: max }));
+  const added = box.lastElementChild.querySelector(".ot-ev-name");
+  if (!name) added.focus();
+}
+
+function openOpenTourForm(t = null) {
+  if (!state.group) return openGroupGate(true);
+  openTourState.editId = t ? t.id : null;
+  document.getElementById("open-tour-edit-title").textContent = t ? "Sửa giải đấu" : "Tạo giải đấu mở";
+  document.getElementById("btn-ot-save").textContent = t ? "Lưu thay đổi" : "Tạo giải & lấy link";
+  const later = new Date();
+  later.setDate(later.getDate() + 14);
+  document.getElementById("input-ot-title").value = t?.title || "";
+  document.getElementById("input-ot-date").value = t?.starts_on || otIsoDate(later);
+  document.getElementById("input-ot-time").value = t ? t.start_time || "" : "07:30";
+  document.getElementById("input-ot-venue").value = t?.venue || "";
+  document.getElementById("input-ot-deadline").value = t?.reg_deadline || "";
+  document.getElementById("input-ot-note").value = t?.note || "";
+  document.getElementById("select-ot-points").value = String(t?.points || 21);
+  document.getElementById("input-ot-third").checked = Boolean(t?.third_place);
+  const receivers = signupDepositReceivers();
+  document.getElementById("select-ot-receiver").innerHTML = receivers.length
+    ? signupDepositReceiverOptions(t?.receiver_member_id)
+    : `<option value="">Chưa ai có STK — thêm ở tab Thành viên</option>`;
+  renderOtEventRows(t ? t.events : [{ name: "Đôi nam", kind: "doubles", fee: 200000, max_entries: 32 }]);
+  openModal("modal-open-tour-edit");
+}
+
+function readOpenTourForm() {
+  const events = [...document.querySelectorAll("#ot-events [data-ot-event-row]")]
+    .map((row) => ({
+      ...(row.dataset.id ? { id: Number(row.dataset.id) } : {}),
+      name: row.querySelector(".ot-ev-name").value.trim(),
+      kind: row.querySelector(".ot-ev-kind").value,
+      fee: Math.min(10000000, Math.max(0, Math.round(Number(row.querySelector(".ot-ev-fee").value) || 0))),
+      max_entries: Math.min(64, Math.max(0, Math.round(Number(row.querySelector(".ot-ev-max").value) || 0))),
+    }))
+    .filter((ev) => ev.name || ev.id);
+  return {
+    title: document.getElementById("input-ot-title").value.trim(),
+    date: document.getElementById("input-ot-date").value,
+    time: document.getElementById("input-ot-time").value || "",
+    venue: document.getElementById("input-ot-venue").value.trim(),
+    reg_deadline: document.getElementById("input-ot-deadline").value || "",
+    note: document.getElementById("input-ot-note").value.trim(),
+    receiver_member_id: Number(document.getElementById("select-ot-receiver").value) || null,
+    points: Number(document.getElementById("select-ot-points").value) || 21,
+    third_place: document.getElementById("input-ot-third").checked,
+    events,
+  };
+}
+
+async function submitOpenTourForm(e) {
+  e.preventDefault();
+  const body = readOpenTourForm();
+  if (!body.title) return showToast("Đặt tên cho giải nhé.");
+  if (!body.date) return showToast("Chọn ngày thi đấu.");
+  if (!body.events.length) return showToast("Thêm ít nhất 1 nội dung thi đấu (VD Đôi nam).");
+  if (body.events.some((ev) => !ev.name)) return showToast("Đặt tên cho mỗi nội dung.");
+  if (body.events.some((ev) => ev.fee > 0) && !body.receiver_member_id) {
+    return showToast("Có lệ phí thì cần người nhận có số tài khoản (thêm STK ở tab Thành viên).");
+  }
+  const btn = document.getElementById("btn-ot-save");
+  btn.disabled = true;
+  try {
+    const editing = openTourState.editId;
+    const res = await api(editing ? `/api/open-tours/${editing}` : "/api/open-tours", {
+      method: editing ? "PUT" : "POST",
+      body: JSON.stringify(body),
+    });
+    closeModal("modal-open-tour-edit");
+    openTourState.current = res;
+    if (!editing) {
+      openTourState.eventId = null;
+      openTourState.koSelected = null;
+      openTourState.showUnlock = false;
+    }
+    renderOpenTourManage();
+    openModal("modal-open-tour");
+    showToast(editing ? "Đã lưu giải." : "Đã tạo giải! Bấm “Gửi link mời các CLB” để nhận đăng ký.");
+    loadOpenTours();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ----- Organiser: manage one tournament -----
+
+async function openOpenTourManage(id) {
+  openTourState.current = null;
+  openTourState.eventId = null;
+  openTourState.koSelected = null;
+  openTourState.scoreEdit = null;
+  openTourState.showUnlock = false;
+  const body = document.getElementById("open-tour-body");
+  body.innerHTML = `<p class="muted small">Đang mở giải…</p>`;
+  openModal("modal-open-tour");
+  try {
+    openTourState.current = await api(`/api/open-tours/${id}`);
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderOpenTourManage();
+}
+
+function currentOtEvent(t = openTourState.current, id = openTourState.eventId) {
+  if (!t) return null;
+  return t.events.find((ev) => ev.id === id) || t.events[0] || null;
+}
+
+function otShareText(t) {
+  const lines = [`🏸 ${t.title}`, `📅 ${openTourWhen(t)}${t.venue ? ` · ${t.venue}` : ""}`, "🎯 Nội dung:"];
+  t.events.forEach((ev) => {
+    lines.push(`• ${ev.name}: ${otFeeText(ev)}${ev.max_entries ? ` (${ev.max_entries} suất)` : ""}`);
+  });
+  if (t.reg_deadline) lines.push(`⏰ Hạn đăng ký: ${signupWhen(t.reg_deadline)}`);
+  if (t.events.some((ev) => ev.fee)) lines.push("💳 Lệ phí chuyển thẳng cho ban tổ chức qua mã QR trong link (đúng số tiền, đúng nội dung).");
+  lines.push(`👉 Đăng ký: ${openTourLink(t.token)}`);
+  return lines.join("\n");
+}
+
+function otRemindText(t) {
+  const lines = [`⏳ ${t.title} — nhắc đóng lệ phí`];
+  t.events
+    .filter((ev) => ev.fee && !ev.drawn)
+    .forEach((ev) => lines.push(`• ${ev.name}: đã xác nhận ${ev.paid}/${ev.count} ${otUnit(ev)}`));
+  lines.push(
+    `Ai chưa chuyển: mở link, bấm “Đóng lệ phí” cạnh tên mình để quét mã QR (${t.reg_deadline ? `trước ${signupWhen(t.reg_deadline)}` : "trước ngày bốc thăm"}). Chỉ đăng ký đã đóng lệ phí mới được bốc thăm vào nhánh đấu.`
+  );
+  lines.push(`👉 ${openTourLink(t.token)}`);
+  return lines.join("\n");
+}
+
+function otResultText(t, ev) {
+  const b = ev.bracket;
+  const lines = [`🏆 ${t.title} — ${ev.name}`];
+  const medal = { 1: "🥇", 2: "🥈", 3: "🥉" };
+  (b.placements || [])
+    .filter((p) => p.place <= 4)
+    .forEach((p) => lines.push(`${medal[p.place] || "🎖️"} ${p.label}: ${p.name}`));
+  const scored = b.matches.filter((m) => m.score_a !== null && m.score_b !== null);
+  if (scored.length) {
+    lines.push("", "Kết quả:");
+    scored.forEach((m) => lines.push(`${m.round_name}: ${m.a_name} ${m.score_a}–${m.score_b} ${m.b_name}`));
+  }
+  lines.push("", `👉 Nhánh đấu: ${openTourLink(t.token)}`);
+  return lines.join("\n");
+}
+
+function otCopy(text, okText, promptText) {
+  (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => showToast(okText))
+    .catch(() => window.prompt(promptText, text));
+}
+
+async function shareOpenTour(t) {
+  const text = otShareText(t);
+  trackMonetizationEvent("open_tour_share", navigator.share ? "native" : "copy");
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: t.title, text });
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  otCopy(text, "Đã copy lời mời kèm link đăng ký. Dán vào các nhóm Zalo / Facebook nhé!", "Copy lời mời:");
+}
+
+function renderOpenTourCap(t) {
+  const cap = t.cap || {};
+  if (t.unlocked) return `<p class="ot-unlocked">${iconImg("medal")} Giải lớn đã mở khóa — không giới hạn số đăng ký.</p>`;
+  if (!cap.selling) return "";
+  const used = `${cap.count}/${cap.limit} đăng ký miễn phí`;
+  if (!cap.near && !cap.blocked && !openTourState.showUnlock) {
+    return `<p class="muted small ot-cap-line">Đã dùng ${used} · <button type="button" class="ot-link" data-ot-unlock-show>Giải đông hơn?</button></p>`;
+  }
+  const req = t.unlock?.request;
+  const pay = t.unlock?.payment;
+  let action = `<button type="button" class="btn btn-primary btn-sm" data-ot-unlock-request>Mở khóa giải lớn · ${vnd(cap.price)}</button>`;
+  if (req && pay) {
+    const qr = buildVietQrUrl({
+      bankId: pay.bank_id,
+      accountNo: pay.account_no,
+      accountName: pay.account_name,
+      amount: req.price,
+      addInfo: req.transfer_note,
+    });
+    action = `<div class="signup-deposit-pay ot-unlock-pay">
+        <div class="signup-deposit-pay-text">
+          <strong>Chuyển ${vnd(req.price)} để mở khóa</strong>
+          <span>${escapeHtml(pay.bank_id)} <b>${escapeHtml(pay.account_no)}</b> · ${escapeHtml(pay.account_name || "")}
+            <button type="button" class="bank-offer-code" data-ot-copy-acc="${escapeHtml(pay.account_no)}" title="Bấm để sao chép">${COPY_ICON_SVG}</button></span>
+          <span>Nội dung: <b>${escapeHtml(req.transfer_note)}</b></span>
+          <small>Chủ SmashPay xác nhận khi tiền về (thường trong ngày), giải tự mở khóa — không cần làm gì thêm.</small>
+        </div>
+        <img class="signup-deposit-qr" src="${escapeHtml(qr)}" alt="Mã VietQR mở khóa giải ${escapeHtml(vnd(req.price))}" loading="lazy" />
+      </div>`;
+  } else if (req) {
+    action = `<p class="muted small">Đã gửi yêu cầu — nhắn chủ SmashPay để nhận thông tin chuyển khoản (nội dung <b>${escapeHtml(req.transfer_note)}</b>).</p>`;
+  }
+  return `<div class="ot-unlock${cap.blocked ? " is-blocked" : ""}">
+      <strong>${cap.blocked ? `Đã đủ ${cap.limit} đăng ký miễn phí` : `Đã dùng ${used}`}</strong>
+      <span>Mở khóa giải lớn ${vnd(cap.price)} (trả 1 lần cho giải này): nhận không giới hạn đăng ký. Lệ phí của VĐV vẫn vào thẳng tài khoản ban tổ chức.</span>
+      ${action}
+    </div>`;
+}
+
+function otEntryRowHtml(t, ev, e, index) {
+  const locked = t.status === "finished";
+  const meta = [e.club, e.contact].filter(Boolean).map(escapeHtml).join(" · ");
+  return `<li class="ot-entry${e.paid ? " is-paid" : ""}">
+      <span class="signup-num${e.waiting ? " is-wait" : ""}">${index + 1}</span>
+      <span class="ot-entry-main"><strong>${escapeHtml(e.name)}</strong>${meta ? `<small>${meta}</small>` : ""}</span>
+      ${
+        e.waiting
+          ? ""
+          : `<label class="ot-seed" title="Hạt giống: 1 = mạnh nhất. Để trống = bốc thăm.">HG<input type="number" min="0" max="64" inputmode="numeric" value="${
+              e.seed || ""
+            }" data-ot-seed="${e.id}" aria-label="Hạt giống của ${escapeHtml(e.name)}"${locked ? " disabled" : ""} /></label>`
+      }
+      ${
+        ev.fee
+          ? `<button type="button" class="ot-paid-btn${e.paid ? " is-on" : ""}" data-ot-paid="${e.id}" data-paid="${e.paid ? 1 : 0}"${locked ? " disabled" : ""}>${
+              e.paid ? "✓ Đã đóng" : "Chưa đóng"
+            }</button>`
+          : ""
+      }
+      ${locked ? "" : `<button type="button" class="ot-x" data-ot-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">&times;</button>`}
+    </li>`;
+}
+
+function renderOtEntriesPanel(t, ev) {
+  const going = ev.entries.filter((e) => !e.waiting);
+  const waiting = ev.entries.filter((e) => e.waiting);
+  const paidCount = ev.entries.filter((e) => e.paid).length;
+  const drawable = ev.fee ? Math.min(paidCount, ev.max_entries || paidCount) : going.length;
+  const unpaid = going.filter((e) => !e.paid).length;
+  const locked = t.status === "finished";
+  const club = localStorage.getItem(OPEN_TOUR_CLUB_KEY) || "";
+  return `
+    <p class="ot-event-sum">${escapeHtml(otSlotsText(ev))} · ${ev.fee ? `${ev.paid} đã đóng ${escapeHtml(vnd(ev.fee))}` : "miễn lệ phí"}</p>
+    ${going.length ? `<ol class="ot-entries">${going.map((e, i) => otEntryRowHtml(t, ev, e, i)).join("")}</ol>` : `<p class="muted small">Chưa có đăng ký — gửi link vào các nhóm Zalo, hoặc thêm tay bên dưới.</p>`}
+    ${waiting.length ? `<h4 class="signup-sub">Danh sách chờ (${waiting.length})</h4><ol class="ot-entries">${waiting.map((e, i) => otEntryRowHtml(t, ev, e, i)).join("")}</ol>` : ""}
+    ${
+      locked
+        ? ""
+        : `<form class="ot-add" data-ot-add>
+        <input type="text" name="player1" maxlength="40" placeholder="${ev.kind === "doubles" ? "VĐV 1" : "Tên VĐV"}" aria-label="${ev.kind === "doubles" ? "VĐV 1" : "Tên VĐV"}" required />
+        ${ev.kind === "doubles" ? `<input type="text" name="player2" maxlength="40" placeholder="VĐV 2" aria-label="VĐV 2" required />` : ""}
+        <input type="text" name="club" maxlength="40" placeholder="CLB (tùy chọn)" aria-label="Câu lạc bộ" value="${escapeHtml(club)}" />
+        <button type="submit" class="btn btn-secondary btn-sm">+ Thêm</button>
+      </form>
+      <div class="ot-draw">
+        <p class="muted small">Bốc thăm: điền <b>HG</b> 1, 2, 3… cho các ${otUnit(ev)} mạnh để họ được xếp xa nhau (miễn vòng đầu nếu thiếu đội), còn lại bốc ngẫu nhiên.${
+          ev.fee ? " Chỉ đăng ký đã đóng lệ phí được vào nhánh." : ""
+        }</p>
+        <div class="ot-draw-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-ot-draw${drawable < 2 ? " disabled" : ""}>Bốc thăm &amp; tạo nhánh đấu (${drawable} ${otUnit(ev)})</button>
+          ${ev.fee && unpaid ? `<button type="button" class="btn btn-secondary btn-sm" data-ot-remind>Nhắc đóng lệ phí</button>` : ""}
+        </div>
+      </div>`
+    }`;
+}
+
+function otScoreEditorHtml(t, ev, m) {
+  if (!m) return "";
+  const ready = m.a !== null && m.b !== null;
+  const head = `<div class="ko-editor-head"><strong>${escapeHtml(m.round_name)} · Trận ${m.no}</strong></div>`;
+  if (!ready) {
+    const waits = [m.a_hint, m.b_hint]
+      .filter(Boolean)
+      .map((h) => h.replace(/^Thắng/, "đội thắng").replace(/^Thua/, "đội thua"))
+      .join(" và ");
+    return `<div class="ko-editor">${head}<p class="muted small">Chưa đủ 2 đội — chờ ${escapeHtml(waits || "vòng trước")}.</p></div>`;
+  }
+  const scored = m.score_a !== null && m.score_b !== null;
+  const editing = t.status !== "finished" && (!scored || openTourState.scoreEdit === m.no);
+  if (!editing) {
+    return `<div class="ko-editor">${head}<ul class="tour-matches"><li class="tour-match is-done">
+        <span class="tour-team${m.score_a > m.score_b ? " is-win" : ""}">${escapeHtml(m.a_name)}</span>
+        <span class="tour-score">${m.score_a} – ${m.score_b}</span>
+        <span class="tour-team tour-team-b${m.score_b > m.score_a ? " is-win" : ""}">${escapeHtml(m.b_name)}</span>
+        <span class="tour-actions">${t.status !== "finished" ? `<button type="button" class="btn btn-ghost btn-xs" data-ot-score-edit="${m.no}">Sửa</button>` : ""}</span>
+      </li></ul></div>`;
+  }
+  return `<div class="ko-editor">${head}<ul class="tour-matches"><li class="tour-match is-editing" data-ot-match="${m.no}">
+      <span class="tour-team">${escapeHtml(m.a_name)}</span>
+      <span class="tour-score-inputs">
+        <input type="number" min="0" max="60" inputmode="numeric" aria-label="Điểm ${escapeHtml(m.a_name)}" value="${scored ? m.score_a : ""}" data-ot-score="a" />
+        <span>–</span>
+        <input type="number" min="0" max="60" inputmode="numeric" aria-label="Điểm ${escapeHtml(m.b_name)}" value="${scored ? m.score_b : ""}" data-ot-score="b" />
+      </span>
+      <span class="tour-team tour-team-b">${escapeHtml(m.b_name)}</span>
+      <span class="tour-actions">
+        <button type="button" class="btn btn-primary btn-xs" data-ot-score-save="${m.no}">Lưu</button>
+        ${scored ? `<button type="button" class="btn btn-ghost btn-xs" data-ot-score-clear="${m.no}">Xóa tỷ số</button>` : ""}
+      </span>
+    </li></ul></div>`;
+}
+
+function otBracketShape(t, ev) {
+  return { rounds: ev.bracket.rounds, matches: ev.bracket.matches, placements: ev.bracket.placements, status: t.status === "finished" ? "finished" : "open" };
+}
+
+function otChampionHtml(ev) {
+  const b = ev.bracket;
+  return b.champion
+    ? `<div class="tour-champion">${iconImg("cup", "ico-lg")}<div><small>Vô địch ${escapeHtml(ev.name)}</small><strong>${escapeHtml(b.champion.name)}</strong></div></div>`
+    : "";
+}
+
+function renderOtBracketPanel(t, ev) {
+  const b = ev.bracket;
+  const shape = otBracketShape(t, ev);
+  const selected = koPickMatch(shape, openTourState.koSelected);
+  return `
+    <p class="ot-event-sum">${b.teams} ${otUnit(ev)} · ${b.progress.done}/${b.progress.total} trận đã có tỷ số</p>
+    ${otChampionHtml(ev)}
+    ${renderKnockoutPlaces(shape)}
+    ${t.status !== "finished" ? `<p class="muted small ko-tip">Bấm một trận để nhập tỷ số. Đội thắng tự vào vòng sau.</p>` : ""}
+    <div data-ot-bracket>${renderKnockoutBracket(shape, selected?.no)}</div>
+    ${otScoreEditorHtml(t, ev, selected)}
+    <div class="ot-draw-actions">
+      <button type="button" class="btn btn-secondary btn-sm" data-ot-results>Copy kết quả gửi Zalo</button>
+      ${b.progress.done === 0 && t.status !== "finished" ? `<button type="button" class="btn btn-ghost btn-sm" data-ot-undraw>Bốc thăm lại</button>` : ""}
+    </div>`;
+}
+
+function renderOpenTourManage() {
+  const t = openTourState.current;
+  const body = document.getElementById("open-tour-body");
+  if (!t || !body) return;
+  const ev = currentOtEvent(t);
+  if (ev) openTourState.eventId = ev.id;
+  const status = OT_STATUS[t.status] || OT_STATUS.open;
+  const r = t.receiver;
+  const needsReceiver = t.events.some((e) => e.fee) && !r;
+  const why = t.status === "open" && !t.reg_open ? (t.full ? " · đã đủ suất miễn phí" : " · quá hạn đăng ký") : "";
+  body.innerHTML = `
+    <div class="signup-hero">
+      ${iconImg("medal", "ico-lg")}
+      <div>
+        <strong>${escapeHtml(t.title)}</strong>
+        <span>${escapeHtml(openTourWhen(t))}${t.venue ? ` · ${escapeHtml(t.venue)}` : ""}</span>
+        <small><span class="ot-status is-${escapeHtml(t.status)}">${escapeHtml(status.label)}${escapeHtml(why)}</span>${
+          t.reg_deadline ? ` · hạn ĐK ${escapeHtml(signupWhen(t.reg_deadline))}` : ""
+        }</small>
+      </div>
+    </div>
+    <div class="ot-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-ot-share>Gửi link mời các CLB</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-ot-copy-link>Copy link</button>
+      <a class="btn btn-ghost btn-sm" href="${escapeHtml(openTourLink(t.token))}" target="_blank" rel="noopener">Xem trang đăng ký</a>
+      ${t.status !== "finished" ? `<button type="button" class="btn btn-ghost btn-sm" data-ot-edit>Sửa</button>` : ""}
+    </div>
+    ${
+      needsReceiver
+        ? `<p class="warning-banner">Chưa có người nhận lệ phí (thành viên có STK) — bấm Sửa để chọn, VĐV mới thấy mã QR.</p>`
+        : r
+          ? `<p class="muted small ot-receiver">Lệ phí chuyển vào: <b>${escapeHtml(r.name)}</b> · ${escapeHtml(r.bank_id)} •••${escapeHtml(String(r.account_no).slice(-4))}</p>`
+          : ""
+    }
+    ${renderOpenTourCap(t)}
+    <div class="ot-tabs" role="tablist">${t.events
+      .map(
+        (e) => `<button type="button" role="tab" class="ot-tab${e.id === ev?.id ? " is-active" : ""}" aria-selected="${e.id === ev?.id}" data-ot-tab="${e.id}">
+          ${escapeHtml(e.name)} <small>${e.drawn ? "nhánh đấu" : `${e.count}${e.max_entries ? `/${e.max_entries}` : ""}`}</small></button>`
+      )
+      .join("")}</div>
+    <div class="ot-panel">${ev ? (ev.drawn ? renderOtBracketPanel(t, ev) : renderOtEntriesPanel(t, ev)) : ""}</div>
+    <div class="tour-footer ot-footer">
+      ${
+        t.status === "open"
+          ? `<button type="button" class="btn btn-secondary btn-xs" data-ot-status="closed">Đóng đăng ký</button>`
+          : t.status === "closed"
+            ? `<button type="button" class="btn btn-secondary btn-xs" data-ot-status="open">Mở lại đăng ký</button>`
+            : `<button type="button" class="btn btn-secondary btn-xs" data-ot-status="closed">Mở lại để sửa tỷ số</button>`
+      }
+      ${t.status !== "finished" ? `<button type="button" class="btn btn-secondary btn-xs" data-ot-status="finished">Kết thúc giải</button>` : ""}
+      <button type="button" class="btn btn-ghost-danger btn-xs" data-ot-delete>Xóa giải</button>
+    </div>`;
+}
+
+async function otAction(fn, okText) {
+  if (openTourState.busy) return null;
+  openTourState.busy = true;
+  try {
+    const res = await fn();
+    if (res && res.events) openTourState.current = res;
+    if (okText) showToast(okText);
+    renderOpenTourManage();
+    return res;
+  } catch (err) {
+    showToast(err.message);
+    return null;
+  } finally {
+    openTourState.busy = false;
+    loadOpenTours();
+  }
+}
+
+function otSaveScore(t, ev, no) {
+  const li = document.querySelector(`#open-tour-body [data-ot-match="${no}"]`);
+  const a = li?.querySelector('[data-ot-score="a"]').value;
+  const b = li?.querySelector('[data-ot-score="b"]').value;
+  if (a === "" || b === "") return showToast("Nhập điểm của cả 2 bên.");
+  if (Number(a) === Number(b)) return showToast("Một trận không thể hòa — nhập tỷ số có đội thắng.");
+  return otAction(async () => {
+    const res = await api(`/api/open-tours/${t.id}/events/${ev.id}/matches/${no}`, {
+      method: "PUT",
+      body: JSON.stringify({ score_a: Number(a), score_b: Number(b) }),
+    });
+    openTourState.scoreEdit = null;
+    // Move on to the next match that has both sides and no score yet.
+    const fresh = res.events.find((x) => x.id === ev.id);
+    const next = fresh?.bracket?.matches
+      .slice()
+      .sort((x, y) => x.round - y.round || x.no - y.no)
+      .find((m) => m.a !== null && m.b !== null && m.score_a === null);
+    openTourState.koSelected = next ? next.no : no;
+    return res;
+  }, "Đã lưu tỷ số.");
+}
+
+function onOpenTourBodyClick(e) {
+  const t = openTourState.current;
+  if (!t) return;
+  const ev = currentOtEvent(t);
+  const tab = e.target.closest("[data-ot-tab]");
+  if (tab) {
+    openTourState.eventId = Number(tab.dataset.otTab);
+    openTourState.koSelected = null;
+    openTourState.scoreEdit = null;
+    return renderOpenTourManage();
+  }
+  if (e.target.closest("[data-ot-share]")) return shareOpenTour(t);
+  if (e.target.closest("[data-ot-copy-link]")) return otCopy(openTourLink(t.token), "Đã copy link đăng ký giải.", "Copy link:");
+  if (e.target.closest("[data-ot-edit]")) {
+    closeModal("modal-open-tour");
+    return openOpenTourForm(t);
+  }
+  const acc = e.target.closest("[data-ot-copy-acc]");
+  if (acc) return otCopy(acc.dataset.otCopyAcc, "Đã copy số tài khoản.", "Copy số tài khoản:");
+  if (e.target.closest("[data-ot-unlock-show]")) {
+    openTourState.showUnlock = true;
+    return renderOpenTourManage();
+  }
+  if (e.target.closest("[data-ot-unlock-request]")) {
+    return otAction(() => api(`/api/open-tours/${t.id}/unlock-request`, { method: "POST" }), "Quét mã QR để chuyển phí mở khóa.");
+  }
+  const paid = e.target.closest("[data-ot-paid]");
+  if (paid) {
+    return otAction(() =>
+      api(`/api/open-tours/${t.id}/entries/${paid.dataset.otPaid}/paid`, { method: "POST", body: JSON.stringify({ paid: paid.dataset.paid !== "1" }) })
+    );
+  }
+  const remove = e.target.closest("[data-ot-remove]");
+  if (remove) {
+    const entry = ev?.entries.find((x) => x.id === Number(remove.dataset.otRemove));
+    if (!entry || !confirm(`Xóa đăng ký “${entry.name}”?${entry.paid ? "\n\nĐăng ký này đã đóng lệ phí — nhớ hoàn tiền cho họ." : ""}`)) return;
+    return otAction(() => api(`/api/open-tours/${t.id}/entries/${entry.id}`, { method: "DELETE" }), "Đã xóa đăng ký.");
+  }
+  if (e.target.closest("[data-ot-remind]")) {
+    trackMonetizationEvent("open_tour_share", "remind");
+    return otCopy(otRemindText(t), "Đã copy lời nhắc. Dán vào nhóm Zalo của giải nhé!", "Copy lời nhắc:");
+  }
+  if (e.target.closest("[data-ot-draw]") && ev) {
+    const n = ev.fee ? Math.min(ev.entries.filter((x) => x.paid).length, ev.max_entries || 999) : ev.count;
+    if (!confirm(`Bốc thăm ${ev.name} với ${n} ${otUnit(ev)}? Sau khi bốc thăm, nội dung này không nhận thêm đăng ký.`)) return;
+    return otAction(
+      () => api(`/api/open-tours/${t.id}/events/${ev.id}/draw`, { method: "POST", body: JSON.stringify({ only_paid: true }) }),
+      `Đã bốc thăm ${ev.name}!`
+    );
+  }
+  if (e.target.closest("[data-ot-undraw]") && ev) {
+    if (!confirm("Hủy nhánh đấu hiện tại để bốc thăm lại?")) return;
+    openTourState.koSelected = null;
+    return otAction(() => api(`/api/open-tours/${t.id}/events/${ev.id}/draw`, { method: "DELETE" }), "Đã hủy nhánh đấu.");
+  }
+  if (e.target.closest("[data-ot-results]") && ev?.bracket) {
+    trackMonetizationEvent("open_tour_share", "results");
+    return otCopy(otResultText(t, ev), "Đã copy kết quả. Dán vào nhóm Zalo nhé!", "Copy kết quả:");
+  }
+  const ko = e.target.closest("[data-ko-select]");
+  if (ko) {
+    openTourState.koSelected = Number(ko.dataset.koSelect);
+    openTourState.scoreEdit = null;
+    renderOpenTourManage();
+    document.querySelector("#open-tour-body .ko-editor")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    return;
+  }
+  const edit = e.target.closest("[data-ot-score-edit]");
+  if (edit) {
+    openTourState.scoreEdit = Number(edit.dataset.otScoreEdit);
+    return renderOpenTourManage();
+  }
+  const save = e.target.closest("[data-ot-score-save]");
+  if (save && ev) return otSaveScore(t, ev, Number(save.dataset.otScoreSave));
+  const clear = e.target.closest("[data-ot-score-clear]");
+  if (clear && ev) {
+    return otAction(async () => {
+      const res = await api(`/api/open-tours/${t.id}/events/${ev.id}/matches/${clear.dataset.otScoreClear}`, { method: "DELETE" });
+      openTourState.scoreEdit = null;
+      return res;
+    }, "Đã xóa tỷ số.");
+  }
+  const status = e.target.closest("[data-ot-status]");
+  if (status) {
+    const next = status.dataset.otStatus;
+    if (next === "finished" && !confirm("Kết thúc giải? Tỷ số sẽ khóa lại (mở lại được nếu cần sửa).")) return;
+    return otAction(
+      () => api(`/api/open-tours/${t.id}`, { method: "PATCH", body: JSON.stringify({ status: next }) }),
+      next === "open" ? "Đã mở lại đăng ký." : next === "closed" ? "Đã đóng đăng ký." : "Đã kết thúc giải. Chúc mừng các nhà vô địch! 🏆"
+    );
+  }
+  if (e.target.closest("[data-ot-delete]")) {
+    const paidCount = t.events.reduce((sum, x) => sum + x.entries.filter((y) => y.paid).length, 0);
+    const question = `Xóa giải “${t.title}”? Danh sách đăng ký và nhánh đấu sẽ mất hẳn.${
+      paidCount ? `\n\n${paidCount} đăng ký đã đóng lệ phí — nhớ hoàn tiền cho họ.` : ""
+    }`;
+    if (!confirm(question)) return;
+    api(`/api/open-tours/${t.id}`, { method: "DELETE" })
+      .then(() => {
+        closeModal("modal-open-tour");
+        openTourState.current = null;
+        showToast("Đã xóa giải.");
+        loadOpenTours();
+      })
+      .catch((err) => showToast(err.message));
+  }
+}
+
+function onOpenTourBodySubmit(e) {
+  const form = e.target.closest("[data-ot-add]");
+  const t = openTourState.current;
+  const ev = currentOtEvent(t);
+  if (!form || !t || !ev) return;
+  e.preventDefault();
+  const player1 = form.player1.value.trim();
+  const player2 = form.player2 ? form.player2.value.trim() : "";
+  const club = form.club.value.trim();
+  if (!player1 || (ev.kind === "doubles" && !player2)) return showToast(ev.kind === "doubles" ? "Nhập tên cả 2 VĐV." : "Nhập tên VĐV.");
+  if (club) localStorage.setItem(OPEN_TOUR_CLUB_KEY, club);
+  otAction(async () => {
+    const res = await api(`/api/open-tours/${t.id}/entries`, {
+      method: "POST",
+      body: JSON.stringify({ event_id: ev.id, player1, player2, club }),
+    });
+    if (res.duplicate) showToast("Đăng ký này đã có trong danh sách.");
+    return res;
+  }).then((res) => {
+    if (res && !res.duplicate) document.querySelector("#open-tour-body [data-ot-add] input[name=player1]")?.focus();
+  });
+}
+
+function onOpenTourBodyChange(e) {
+  const seed = e.target.closest("[data-ot-seed]");
+  const t = openTourState.current;
+  if (!seed || !t) return;
+  const value = Math.max(0, Math.min(64, Math.round(Number(seed.value) || 0)));
+  otAction(() => api(`/api/open-tours/${t.id}/entries/${seed.dataset.otSeed}`, { method: "PUT", body: JSON.stringify({ seed: value }) }));
+}
+
+function onOpenTourBodyKeydown(e) {
+  if (e.key !== "Enter") return;
+  const input = e.target.closest("[data-ot-score]");
+  const t = openTourState.current;
+  if (!input || !t) return;
+  e.preventDefault();
+  const li = input.closest("[data-ot-match]");
+  otSaveScore(t, currentOtEvent(t), Number(li.dataset.otMatch));
+}
+
+function bindOpenTourEvents() {
+  document.getElementById("btn-open-tour-new")?.addEventListener("click", () => openOpenTourForm());
+  document.getElementById("btn-open-tour-intro")?.addEventListener("click", () => {
+    trackMonetizationEvent("open_tour_open", "intro");
+    openOpenTourForm();
+  });
+  document.getElementById("open-tours-list")?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-ot-manage]");
+    if (row) openOpenTourManage(Number(row.dataset.otManage));
+  });
+  document.getElementById("form-open-tour")?.addEventListener("submit", submitOpenTourForm);
+  document.getElementById("ot-event-presets")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ot-preset]");
+    if (!btn) return;
+    const [name, kind] = btn.dataset.otPreset.split("|");
+    otAddEventRow(name, kind);
+  });
+  document.getElementById("ot-events")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ot-event-remove]");
+    if (!btn) return;
+    const rows = document.querySelectorAll("#ot-events [data-ot-event-row]");
+    if (rows.length <= 1) return showToast("Giải cần ít nhất 1 nội dung.");
+    btn.closest("[data-ot-event-row]").remove();
+  });
+  const body = document.getElementById("open-tour-body");
+  body?.addEventListener("click", onOpenTourBodyClick);
+  body?.addEventListener("submit", onOpenTourBodySubmit);
+  body?.addEventListener("change", onOpenTourBodyChange);
+  body?.addEventListener("keydown", onOpenTourBodyKeydown);
+  const pub = document.getElementById("open-tour-public-body");
+  pub?.addEventListener("click", onPublicOpenTourClick);
+  pub?.addEventListener("submit", onPublicOpenTourSubmit);
+  pub?.addEventListener("change", (e) => {
+    if (e.target.matches("[name=event]")) renderPublicOpenTourForm();
+  });
+}
+
+// ----- Public page /?giai=<token> -----
+
+function otMine(token) {
+  try {
+    const all = JSON.parse(localStorage.getItem(OPEN_TOUR_MINE_KEY) || "{}");
+    return Array.isArray(all[token]) ? all[token].map(Number) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function setOtMine(token, ids) {
+  let all = {};
+  try {
+    all = JSON.parse(localStorage.getItem(OPEN_TOUR_MINE_KEY) || "{}") || {};
+  } catch (_) {}
+  all[token] = [...new Set(ids.map(Number))];
+  try {
+    localStorage.setItem(OPEN_TOUR_MINE_KEY, JSON.stringify(all));
+  } catch (_) {}
+}
+
+async function openPublicOpenTour(token) {
+  openTourState.publicToken = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  if (!openTourState.publicToken) return;
+  openModal("modal-open-tour-public");
+  const body = document.getElementById("open-tour-public-body");
+  body.innerHTML = `<p class="muted small">Đang mở giải…</p>`;
+  try {
+    openTourState.publicData = await api(`/api/public/open-tours/${openTourState.publicToken}`);
+    trackMonetizationEvent("open_tour_view", "link");
+  } catch (err) {
+    openTourState.publicData = null;
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderPublicOpenTour();
+}
+
+function otAllEntries(t) {
+  return t.events.flatMap((ev) => ev.entries.map((e) => ({ ...e, event: ev })));
+}
+
+function otFeeNote(t, entry, code = "") {
+  const who = removeVietnameseTones(`${entry.player1} ${entry.player2 || ""}`).toUpperCase().replace(/\s+/g, " ").trim();
+  return withPayCode(code, `LP ${String(t.token).slice(0, 6)} ${who}`);
+}
+
+function otPayBoxHtml(t, entries, id = "") {
+  const r = t.receiver;
+  if (!r || !entries.length) return "";
+  const amount = entries.reduce((sum, e) => sum + e.fee, 0);
+  const code = entries[0].pay_code || "";
+  const note = otFeeNote(t, entries[0], code);
+  const qr = buildVietQrUrl({
+    bankId: r.bank_id,
+    accountNo: r.account_no,
+    accountName: r.account_name || removeVietnameseTones(r.name).toUpperCase(),
+    amount,
+    addInfo: note,
+  });
+  const who = entries.length === 1 ? ` · ${escapeHtml(entries[0].name)}` : ` (${entries.length} đăng ký)`;
+  return `<div class="signup-deposit-pay ot-fee-pay"${id ? ` id="${id}"` : ""}>
+      <div class="signup-deposit-pay-text">
+        <strong>Đóng lệ phí ${vnd(amount)}${who}</strong>
+        <span>${escapeHtml(r.name)} · ${escapeHtml(r.bank_id)} <b>${escapeHtml(r.account_no)}</b>
+          <button type="button" class="bank-offer-code" data-ot-copy-acc="${escapeHtml(r.account_no)}" title="Bấm để sao chép">${COPY_ICON_SVG}</button></span>
+        <span>Nội dung: <b>${escapeHtml(note)}</b></span>
+        <small>${
+          code ? "Giữ nguyên nội dung — tiền về là đăng ký tự chuyển sang “Đã đóng lệ phí”." : "Ban tổ chức thấy tiền về sẽ xác nhận cho bạn."
+        } Tiền vào thẳng tài khoản ban tổ chức.</small>
+      </div>
+      <img class="signup-deposit-qr" src="${escapeHtml(qr)}" alt="Mã VietQR đóng lệ phí ${escapeHtml(vnd(amount))}" loading="lazy" />
+    </div>`;
+}
+
+function otMyEntriesHtml(t, mine) {
+  const entries = otAllEntries(t).filter((e) => mine.has(e.id));
+  if (!entries.length) return "";
+  const finished = t.status === "finished";
+  const unpaid = entries.filter((e) => !e.paid && !e.waiting && e.fee > 0 && !e.event.drawn);
+  const rows = entries
+    .map((e) => {
+      const status = e.paid
+        ? `<span class="signup-paid-pill">✓ Đã đóng lệ phí</span>`
+        : e.waiting
+          ? `<span class="ot-wait-pill">Danh sách chờ</span>`
+          : e.fee
+            ? `<span class="ot-due-pill">Chờ đóng ${escapeHtml(vnd(e.fee))}</span>`
+            : `<span class="signup-paid-pill">✓ Đã ghi danh</span>`;
+      const canWithdraw = !e.paid && !e.event.drawn && !finished;
+      return `<li>
+          <span class="ot-entry-main"><strong>${escapeHtml(e.name)}</strong><small>${escapeHtml(e.event.name)}${e.club ? ` · ${escapeHtml(e.club)}` : ""}</small></span>
+          ${status}
+          ${canWithdraw ? `<button type="button" class="btn btn-ghost btn-xs" data-ot-withdraw="${e.id}">Rút tên</button>` : ""}
+        </li>`;
+    })
+    .join("");
+  const pay = unpaid.length && !finished ? otPayBoxHtml(t, unpaid, "ot-fee-pay") : "";
+  return `<div class="ot-mine"><h4 class="signup-sub">Đăng ký của bạn</h4><ul class="ot-mine-list">${rows}</ul>${pay}</div>`;
+}
+
+function renderPublicOpenTourForm() {
+  const t = openTourState.publicData;
+  const form = document.querySelector("#open-tour-public-body [data-ot-register]");
+  if (!t || !form) return;
+  const ev = t.events.find((x) => x.id === Number(form.event.value));
+  const doubles = ev?.kind === "doubles";
+  form.querySelector("[data-ot-p2]")?.classList.toggle("hidden", !doubles);
+  if (form.player2) form.player2.required = doubles;
+  const p1 = form.querySelector("[data-ot-p1-label]");
+  if (p1) p1.textContent = doubles ? "VĐV 1" : "Tên VĐV";
+  const fee = form.querySelector("[data-ot-form-fee]");
+  if (fee && ev) {
+    const full = ev.max_entries && ev.count >= ev.max_entries;
+    fee.textContent = full
+      ? `${ev.name} đã đủ ${ev.max_entries} suất — đăng ký bây giờ sẽ vào danh sách chờ.`
+      : ev.fee
+        ? `Đăng ký xong, quét mã QR để chuyển ${vnd(ev.fee)} cho ban tổ chức.`
+        : `${ev.name} miễn lệ phí.`;
+  }
+}
+
+function otPublicEventHtml(t, ev, mine, highlightId) {
+  if (ev.drawn && ev.bracket) {
+    const shape = otBracketShape(t, ev);
+    return `${otChampionHtml(ev)}${renderKnockoutPlaces(shape)}
+      <p class="muted small ko-tip">${ev.bracket.teams} ${otUnit(ev)} · ${ev.bracket.progress.done}/${ev.bracket.progress.total} trận đã đánh</p>
+      ${renderKnockoutBracket(shape, openTourState.publicKo || -1)}`;
+  }
+  const going = ev.entries.filter((e) => !e.waiting);
+  const waiting = ev.entries.filter((e) => e.waiting);
+  const row = (e, i) => `<li class="${e.id === highlightId ? "is-new" : ""}">
+      <span class="signup-num${e.waiting ? " is-wait" : ""}">${i + 1}</span>
+      <span class="signup-person">${escapeHtml(e.name)}${e.club ? ` <small>· ${escapeHtml(e.club)}</small>` : ""}${mine.has(e.id) ? ` <small>(bạn)</small>` : ""}</span>
+      ${
+        ev.fee
+          ? e.paid
+            ? `<span class="signup-paid-pill">✓ đã xác nhận</span>`
+            : e.waiting || !t.receiver || t.status === "finished"
+              ? ""
+              : `<button type="button" class="ot-due-pill ot-pay-btn" data-ot-pay="${e.id}">Đóng lệ phí</button>`
+          : ""
+      }
+    </li>${openTourState.publicPayId === e.id && !e.paid && !e.waiting ? `<li class="ot-pay-row">${otPayBoxHtml(t, [e], "ot-entry-pay")}</li>` : ""}`;
+  return `<p class="ot-event-sum">${escapeHtml(otSlotsText(ev))} · ${escapeHtml(otFeeText(ev))}</p>
+    ${going.length ? `<ol class="signup-people">${going.map(row).join("")}</ol>` : `<p class="muted small">Chưa có đăng ký — bạn là người đầu tiên!</p>`}
+    ${waiting.length ? `<h4 class="signup-sub">Danh sách chờ (${waiting.length})</h4><ol class="signup-people">${waiting.map(row).join("")}</ol>` : ""}`;
+}
+
+function renderPublicOpenTour(highlightId = 0) {
+  const t = openTourState.publicData;
+  const body = document.getElementById("open-tour-public-body");
+  if (!t || !body) return;
+  const known = new Set(otAllEntries(t).map((e) => e.id));
+  const mineIds = otMine(t.token);
+  const stillMine = mineIds.filter((id) => known.has(id));
+  if (stillMine.length !== mineIds.length) setOtMine(t.token, stillMine);
+  const mine = new Set(stillMine);
+  const ev = currentOtEvent(t, openTourState.publicEventId);
+  if (ev) openTourState.publicEventId = ev.id;
+  const openEvents = t.events.filter((x) => !x.drawn);
+  const club = localStorage.getItem(OPEN_TOUR_CLUB_KEY) || "";
+  const firstOpen = openEvents.find((x) => x.id === openTourState.publicEventId) || openEvents[0];
+  const closedText =
+    t.status === "finished" ? "Giải đã kết thúc." : t.full ? "Giải đã nhận đủ số đăng ký — liên hệ ban tổ chức nếu muốn tham gia." : "Giải đã đóng đăng ký.";
+  const form =
+    t.reg_open && openEvents.length
+      ? `<form class="ot-register" data-ot-register>
+          <h4 class="signup-sub">Đăng ký thi đấu</h4>
+          <label class="ot-field"><span>Nội dung</span>
+            <select name="event">${openEvents
+              .map((x) => `<option value="${x.id}"${x.id === firstOpen?.id ? " selected" : ""}>${escapeHtml(x.name)} · ${escapeHtml(otFeeText(x))}</option>`)
+              .join("")}</select>
+          </label>
+          <p class="muted small" data-ot-form-fee></p>
+          <div class="ot-register-names">
+            <label class="ot-field"><span data-ot-p1-label>VĐV 1</span><input type="text" name="player1" maxlength="40" autocomplete="name" required /></label>
+            <label class="ot-field" data-ot-p2><span>VĐV 2</span><input type="text" name="player2" maxlength="40" /></label>
+          </div>
+          <div class="ot-register-names">
+            <label class="ot-field"><span>CLB / nhóm (tùy chọn)</span><input type="text" name="club" maxlength="40" value="${escapeHtml(club)}" /></label>
+            <label class="ot-field"><span>Zalo / SĐT (chỉ ban tổ chức thấy)</span><input type="text" name="contact" maxlength="40" inputmode="tel" autocomplete="tel" /></label>
+          </div>
+          <button type="submit" class="btn btn-primary">Đăng ký</button>
+        </form>`
+      : `<p class="warning-banner">${escapeHtml(closedText)}</p>`;
+  body.innerHTML = `
+    <div class="signup-hero">
+      ${iconImg("medal", "ico-lg")}
+      <div>
+        <strong>${escapeHtml(t.title)}</strong>
+        <span>${escapeHtml(openTourWhen(t))}</span>
+        ${t.venue ? `<span>${escapeHtml(t.venue)}</span>` : ""}
+        <small>Ban tổ chức: ${escapeHtml(t.group_name)}</small>
+      </div>
+    </div>
+    <div class="signup-facts">
+      ${t.events.map((x) => `<span class="signup-fee-pill">${escapeHtml(x.name)} · ${escapeHtml(otFeeText(x))}</span>`).join("")}
+      ${t.reg_deadline ? `<span class="signup-seats-pill">Hạn đăng ký ${escapeHtml(signupWhen(t.reg_deadline))}</span>` : ""}
+      <span class="signup-seats-pill">${t.points} điểm/trận · loại trực tiếp</span>
+    </div>
+    ${t.note ? `<p class="signup-note ot-note">${escapeHtml(t.note)}</p>` : ""}
+    ${otMyEntriesHtml(t, mine)}
+    ${form}
+    <div class="ot-tabs" role="tablist">${t.events
+      .map(
+        (x) => `<button type="button" role="tab" class="ot-tab${x.id === ev?.id ? " is-active" : ""}" aria-selected="${x.id === ev?.id}" data-ot-public-tab="${x.id}">
+          ${escapeHtml(x.name)} <small>${x.drawn ? "nhánh đấu" : `${x.count}${x.max_entries ? `/${x.max_entries}` : ""}`}</small></button>`
+      )
+      .join("")}</div>
+    <div class="ot-panel">${ev ? otPublicEventHtml(t, ev, mine, highlightId) : ""}</div>
+    <div class="signup-cta">
+      <p>Tổ chức giải, chia tiền sân cầu cho nhóm bằng <strong>SmashPay</strong> — miễn phí.</p>
+      <div class="signup-cta-actions">
+        ${state.group ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-ot-cta="group">Tạo nhóm của bạn</button>`}
+        ${advisorEnabled() ? `<button type="button" class="btn btn-ghost btn-sm" data-ot-cta="advisor">${iconImg("racket")} Tư vấn chọn vợt</button>` : ""}
+      </div>
+    </div>`;
+  renderPublicOpenTourForm();
+}
+
+async function onPublicOpenTourSubmit(e) {
+  const form = e.target.closest("[data-ot-register]");
+  const t = openTourState.publicData;
+  if (!form || !t) return;
+  e.preventDefault();
+  if (openTourState.busy) return;
+  const ev = t.events.find((x) => x.id === Number(form.event.value));
+  const player1 = form.player1.value.trim();
+  const player2 = ev?.kind === "doubles" ? form.player2.value.trim() : "";
+  if (!ev || !player1 || (ev.kind === "doubles" && !player2)) {
+    return showToast(ev?.kind === "doubles" ? "Nhập tên cả 2 VĐV nhé." : "Nhập tên VĐV nhé.");
+  }
+  const club = form.club.value.trim();
+  if (club) localStorage.setItem(OPEN_TOUR_CLUB_KEY, club);
+  openTourState.busy = true;
+  try {
+    const res = await api(`/api/public/open-tours/${t.token}/entries`, {
+      method: "POST",
+      body: JSON.stringify({ event_id: ev.id, player1, player2, club, contact: form.contact.value.trim(), device_key: signupDeviceKey() }),
+    });
+    openTourState.publicData = res;
+    openTourState.publicEventId = ev.id;
+    if (!res.duplicate) setOtMine(t.token, [...otMine(t.token), res.entry_id]);
+    else if (!otMine(t.token).includes(res.entry_id)) setOtMine(t.token, [...otMine(t.token), res.entry_id]);
+    renderPublicOpenTour(res.entry_id);
+    const mineEntry = otAllEntries(res).find((x) => x.id === res.entry_id);
+    showToast(
+      res.duplicate
+        ? "Đăng ký này đã có trong danh sách rồi."
+        : mineEntry?.waiting
+          ? "Đã đủ suất — bạn đang ở danh sách chờ, có suất ban tổ chức sẽ báo."
+          : mineEntry?.fee
+            ? "Đã đăng ký! Quét mã QR để đóng lệ phí nhé."
+            : "Đã đăng ký! Hẹn gặp ở giải 🏸"
+    );
+    document.getElementById("ot-fee-pay")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    openTourState.busy = false;
+  }
+}
+
+async function onPublicOpenTourClick(e) {
+  const t = openTourState.publicData;
+  if (!t) return;
+  const tab = e.target.closest("[data-ot-public-tab]");
+  if (tab) {
+    openTourState.publicEventId = Number(tab.dataset.otPublicTab);
+    openTourState.publicKo = null;
+    const form = document.querySelector("#open-tour-public-body [data-ot-register]");
+    const keep = form ? { p1: form.player1.value, p2: form.player2.value, club: form.club.value, contact: form.contact.value } : null;
+    renderPublicOpenTour();
+    const fresh = document.querySelector("#open-tour-public-body [data-ot-register]");
+    if (keep && fresh) {
+      fresh.player1.value = keep.p1;
+      fresh.player2.value = keep.p2;
+      fresh.club.value = keep.club;
+      fresh.contact.value = keep.contact;
+    }
+    return;
+  }
+  const ko = e.target.closest("[data-ko-select]");
+  if (ko) {
+    openTourState.publicKo = Number(ko.dataset.koSelect);
+    const panel = document.querySelector("#open-tour-public-body .ot-panel");
+    const ev = currentOtEvent(t, openTourState.publicEventId);
+    if (panel && ev) panel.innerHTML = otPublicEventHtml(t, ev, new Set(otMine(t.token)), 0);
+    return;
+  }
+  const acc = e.target.closest("[data-ot-copy-acc]");
+  if (acc) return otCopy(acc.dataset.otCopyAcc, "Đã copy số tài khoản.", "Copy số tài khoản:");
+  const payBtn = e.target.closest("[data-ot-pay]");
+  if (payBtn) {
+    const id = Number(payBtn.dataset.otPay);
+    openTourState.publicPayId = openTourState.publicPayId === id ? null : id;
+    const panel = document.querySelector("#open-tour-public-body .ot-panel");
+    const ev = currentOtEvent(t, openTourState.publicEventId);
+    if (panel && ev) panel.innerHTML = otPublicEventHtml(t, ev, new Set(otMine(t.token)), 0);
+    if (openTourState.publicPayId) trackMonetizationEvent("open_tour_view", "pay_qr");
+    document.getElementById("ot-entry-pay")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    return;
+  }
+  const withdraw = e.target.closest("[data-ot-withdraw]");
+  if (withdraw) {
+    const entry = otAllEntries(t).find((x) => x.id === Number(withdraw.dataset.otWithdraw));
+    if (!entry || !confirm(`Rút đăng ký “${entry.name}” khỏi ${entry.event.name}?`)) return;
+    try {
+      const res = await api(`/api/public/open-tours/${t.token}/entries/${entry.id}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ device_key: signupDeviceKey() }),
+      });
+      openTourState.publicData = res;
+      setOtMine(t.token, otMine(t.token).filter((id) => id !== entry.id));
+      renderPublicOpenTour();
+      showToast("Đã rút tên. Cảm ơn bạn đã báo sớm cho ban tổ chức 🙏");
+    } catch (err) {
+      showToast(err.message);
+    }
+    return;
+  }
+  const cta = e.target.closest("[data-ot-cta]");
+  if (cta) {
+    trackMonetizationEvent("open_tour_view", `cta_${cta.dataset.otCta}`);
+    closeModal("modal-open-tour-public");
+    if (cta.dataset.otCta === "advisor") openAdvisor("open_tour");
+    else openGroupGate();
+  }
 }
 
 // ----- Public page: /?dk=<token> -----
@@ -12367,6 +13435,7 @@ function bindRecapEvents() {
 function bindGrowthEvents() {
   bindDebtEvents();
   bindSignupEvents();
+  bindOpenTourEvents();
   bindFundEvents();
   bindShuttleEvents();
   bindAutopayEvents();

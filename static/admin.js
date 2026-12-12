@@ -379,7 +379,7 @@
           ? `⭐ đang PRO tới hết ${escapeHtml(viDate(r.group_pro_until))}`
           : "đang dùng miễn phí";
         const rotated =
-          r.current_invite_code && r.transfer_note && !r.transfer_note.endsWith(r.current_invite_code)
+          !r.tour && r.current_invite_code && r.transfer_note && !r.transfer_note.endsWith(r.current_invite_code)
             ? ` · mã mời hiện tại: <strong>${escapeHtml(r.current_invite_code)}</strong>`
             : "";
         return `
@@ -392,9 +392,23 @@
             <p class="admin-ads-meta">💬 Nội dung CK: <strong>${escapeHtml(r.transfer_note || "")}</strong>${rotated}</p>
             ${r.contact ? `<p class="admin-ads-meta">📞 <strong>${escapeHtml(r.contact)}</strong>${contactLinks(r.contact)}</p>` : ""}
             <p class="admin-ads-meta muted">Nhóm ${groupNow}</p>
+            ${
+              r.tour
+                ? `<p class="admin-ads-meta">🏆 ${
+                    r.tour.missing
+                      ? "Giải đã bị xóa"
+                      : `<strong>${escapeHtml(r.tour.title || "")}</strong> · ${Number(r.tour.entries) || 0} đăng ký · ${r.tour.unlocked ? "✅ đã mở khóa" : "chưa mở khóa"}`
+                  }</p>`
+                : ""
+            }
             <div class="admin-ads-actions">
               ${
-                open && r.group_id
+                open && r.tour && !r.tour.missing && !r.tour.unlocked
+                  ? `<button type="button" class="btn btn-primary btn-xs" data-tour-unlock="${r.tour.id}" data-request-id="${r.id}" data-tour-title="${escapeHtml(r.tour.title || "")}" data-price="${Number(r.price) || 0}" data-note="${escapeHtml(r.transfer_note || "")}">✅ Đã nhận tiền · mở khóa giải</button>`
+                  : ""
+              }
+              ${
+                open && r.group_id && !r.tour
                   ? `<button type="button" class="btn btn-primary btn-xs" data-pro-activate="${Number(r.days) || 30}" data-group-id="${r.group_id}" data-request-id="${r.id}" data-group-name="${escapeHtml(r.group_name || "")}" data-price="${Number(r.price) || 0}" data-note="${escapeHtml(r.transfer_note || "")}">✅ Đã nhận tiền · bật +${Number(r.days) || 30} ngày</button>`
                   : ""
               }
@@ -464,6 +478,25 @@
   }
 
   async function onProPanelClick(e) {
+    const tourBtn = e.target.closest("[data-tour-unlock]");
+    if (tourBtn) {
+      const price = Number(tourBtn.dataset.price) || 0;
+      if (!confirm(`Mở khóa giải "${tourBtn.dataset.tourTitle || ""}"?\n\nChỉ bấm khi đã nhận đủ ${vnd(price)} với nội dung "${tourBtn.dataset.note || ""}".`)) return;
+      tourBtn.disabled = true;
+      adminFetch(`/api/admin/open-tours/${tourBtn.dataset.tourUnlock}/unlock`, {
+        method: "POST",
+        body: JSON.stringify({ unlocked: true, request_id: Number(tourBtn.dataset.requestId) }),
+      })
+        .then((res) => {
+          showToast(`Đã mở khóa giải "${res.title || ""}" ✓`);
+          return loadProOverview();
+        })
+        .catch((err) => {
+          tourBtn.disabled = false;
+          showAdminError(err.message);
+        });
+      return;
+    }
     const statusBtn = e.target.closest("[data-pro-status]");
     const activateBtn = e.target.closest("[data-pro-activate]");
     const manualBtn = e.target.closest("[data-pro-manual]");
@@ -595,6 +628,14 @@
         tournament_open: "Mở Giải mini",
         tournament_create: "Tạo giải mini",
         tournament_share: "Chia sẻ kết quả giải mini",
+        open_tour_create: "Tạo giải đấu mở (có lệ phí / miễn phí)",
+        open_tour_open: "Bấm “Tổ chức giải mở” ở thẻ Đăng ký",
+        open_tour_view: "Người chơi mở link giải đấu mở",
+        open_tour_share: "Chia sẻ giải mở (mời / nhắc lệ phí / kết quả)",
+        open_tour_entry: "Đăng ký giải mở (qua link / BTC thêm / rút tên)",
+        open_tour_draw: "Bốc thăm nhánh đấu giải mở",
+        open_tour_fee: "Lệ phí giải mở tự ghi khi tiền về (SePay)",
+        open_tour_unlock: "Mở khóa giải lớn (yêu cầu / đã mở)",
         recap_open: "Mở Nhìn lại tháng / năm",
         signup_notify: "Báo có chỗ cho người chờ (copy Zalo)",
         signup_deposit: "Cọc giữ chỗ (đánh dấu đã cọc / nhắc cọc / bấm khóa PRO)",
@@ -1025,6 +1066,12 @@
         <p class="muted small" style="margin:4px 0 0;">Bật (mặc định): trưởng nhóm miễn phí thấy nút "🔒 Thu cọc giữ chỗ" mở popup PRO. Tiền cọc luôn chuyển thẳng vào tài khoản người nhận trong nhóm, app không giữ tiền.</p>
         <div style="margin-top:10px;">${adminSwitch("pro.autopay_pro_only", pro.autopay_pro_only === true, "Tự đánh dấu khi tiền về (SePay) chỉ dành cho nhóm PRO")}</div>
         <p class="muted small" style="margin:4px 0 0;">Tắt (mặc định): nhóm nào cũng kết nối được. Bật: nhóm miễn phí thấy thẻ nhưng phải nâng cấp mới tạo kết nối; kết nối cũ ngừng đánh dấu khi nhóm hết PRO.</p>
+        <h4 style="margin:14px 0 6px;">🏆 Giải đấu mở có lệ phí</h4>
+        <div class="form-row">
+          ${adminInput("pro.tour_free_entries", pro.tour_free_entries ?? 24, { label: "Số đăng ký miễn phí mỗi giải (0 = không giới hạn)", type: "number", extra: 'min="0" max="512" step="1" inputmode="numeric"' })}
+          ${adminInput("pro.tour_price", pro.tour_price ?? 199000, { label: "Giá mở khóa giải lớn (đ, 0 = miễn phí)", type: "number", extra: 'min="0" step="1000" inputmode="numeric"' })}
+        </div>
+        <p class="muted small" style="margin:4px 0 0;">Ban tổ chức nhận miễn phí tới số đăng ký trên; muốn nhận thêm thì chuyển giá mở khóa vào tài khoản Tip (nội dung <strong>GIAI &lt;mã giải&gt;</strong>) và bạn bấm "Đã nhận tiền · mở khóa giải" ở tab ⭐ Nhóm PRO. Lệ phí của VĐV luôn vào thẳng tài khoản ban tổ chức.</p>
       </section>`
           : ""
       }
@@ -1376,6 +1423,8 @@
             price_year: Math.max(0, Math.round(Number(cfg.pro.price_year) || 0)),
             trial_days: Math.min(60, Math.max(0, Math.round(Number(cfg.pro.trial_days ?? 14) || 0))),
             referral_days: Math.min(365, Math.max(0, Math.round(Number(cfg.pro.referral_days ?? 30) || 0))),
+            tour_free_entries: Math.min(512, Math.max(0, Math.round(Number(cfg.pro.tour_free_entries ?? 24) || 0))),
+            tour_price: Math.max(0, Math.round(Number(cfg.pro.tour_price ?? 199000) || 0)),
           }
         : undefined,
     };

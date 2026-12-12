@@ -6,6 +6,7 @@ kind / ref:
 - "debt" "<from>:<to>"               everything A still owes B across sessions
 - "fund" "<member_id>"               a deposit into the group fund (receiver = fund holder)
 - "dep"  "<entry_id>"                a sign-up deposit (receiver = the sheet's deposit receiver)
+- "lp"   "<entry_id>"                an open tournament entry fee (receiver = the tournament's receiver)
 """
 
 import sqlite3
@@ -73,3 +74,10 @@ def deposit_codes(cur, group_id: int, receiver_id: Any, entry_ids: Iterable[int]
     if not receiver_id or int(receiver_id) not in hooked_members(cur, group_id):
         return {}
     return {int(eid): pay_code(cur, group_id, "dep", str(int(eid))) for eid in entry_ids}
+
+
+def entry_fee_codes(cur, group_id: int, receiver_id: Any, entry_ids: Iterable[int]) -> Dict[int, str]:
+    """Codes for open tournament fees (Giải mở), only when the receiver's bank is linked."""
+    if not receiver_id or int(receiver_id) not in hooked_members(cur, group_id):
+        return {}
+    return {int(eid): pay_code(cur, group_id, "lp", str(int(eid))) for eid in entry_ids}

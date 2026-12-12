@@ -5,7 +5,7 @@ người hay ứng tiền sân) → the app makes a webhook URL + API key → th
 account on my.sepay.vn and adds the webhook. From then on every note the app writes for
 money going to that member starts with a code "SP" + 8 digits (api/paycodes.py), and a
 transfer carrying the code marks the transfer of the session, the debt across sessions,
-the fund deposit or the sign-up deposit as paid.
+the fund deposit, the sign-up deposit or the open tournament fee as paid.
 
 Privacy: only transfers that carry one of our codes are stored, and only the amount, the
 time, the code and what was marked. The bank's description, the balance and the sender's
@@ -31,6 +31,7 @@ from api.schemas import AutopayHookIn
 from autopay import check_auth, cover_oldest, find_codes, parse_amount
 from database import db_cursor
 from monetization import pro_is_active, pro_settings, record_monetization_event, today_vn
+from open_tour import entry_name, pay_cover
 
 router = APIRouter()
 
@@ -311,6 +312,46 @@ def _apply_deposit(cur, group_id: int, hook_member: int, ref: str, amount: int) 
     return "matched", f"Cọc {', '.join(p['name'] for p in paid)} · {row['title']}"
 
 
+def _apply_entry_fee(cur, group_id: int, hook_member: int, ref: str, amount: int) -> Tuple[str, str]:
+    """Giải mở: one transfer may pay several entries registered from the same phone."""
+    entry_id = int(ref)
+    cur.execute(
+        """
+        SELECT e.id, e.tour_id, e.device_key, t.group_id, t.receiver_member_id, t.title
+        FROM open_tour_entries e JOIN open_tours t ON t.id = e.tour_id
+        WHERE e.id = ?
+        """,
+        (entry_id,),
+    )
+    row = cur.fetchone()
+    if not row or int(row["group_id"]) != group_id:
+        return "unmatched", "Đăng ký giải không còn"
+    if not row["receiver_member_id"] or int(row["receiver_member_id"]) != hook_member:
+        return "wrong_account", "Tài khoản này không nhận lệ phí của giải này"
+    cur.execute(
+        """
+        SELECT id, player1, player2, fee FROM open_tour_entries
+        WHERE tour_id = ? AND paid_amount = 0 AND fee > 0
+          AND (id = ? OR (device_key != '' AND device_key = ?))
+        ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, id
+        """,
+        (row["tour_id"], entry_id, row["device_key"] or "", entry_id),
+    )
+    open_entries = [dict(r) for r in cur.fetchall()]
+    if not open_entries or int(open_entries[0]["id"]) != entry_id:
+        return "already", f"Lệ phí {row['title']} đã ghi từ trước"
+    ids, _used = pay_cover(open_entries, amount)
+    if not ids:
+        return "partial", f"Lệ phí {row['title']}: nhận {_vnd(amount)}, cần {_vnd(int(open_entries[0]['fee']))} — chưa đánh dấu"
+    paid = [e for e in open_entries if int(e["id"]) in ids]
+    at = now_vn()
+    for e in paid:
+        cur.execute("UPDATE open_tour_entries SET paid_amount = ?, paid_at = ? WHERE id = ?", (int(e["fee"]), at, e["id"]))
+    names = ", ".join(entry_name(e) for e in paid)
+    record_monetization_event(cur, "open_tour_fee", "paid", group_id=group_id)
+    return "matched", f"Lệ phí {names} · {row['title']}"
+
+
 def _apply(cur, hook, code: str, amount: int) -> Tuple[str, str]:
     group_id = int(hook["group_id"])
     cur.execute("SELECT group_id, kind, ref FROM pay_codes WHERE code = ?", (code,))
@@ -326,6 +367,8 @@ def _apply(cur, hook, code: str, amount: int) -> Tuple[str, str]:
         return _apply_fund(cur, group_id, member, ref, amount, hook)
     if kind == "dep":
         return _apply_deposit(cur, group_id, member, ref, amount)
+    if kind == "lp":
+        return _apply_entry_fee(cur, group_id, member, ref, amount)
     return "unmatched", "Mã không rõ loại"
 
 

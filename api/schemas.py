@@ -417,3 +417,59 @@ class TournamentIn(BaseModel):
 class TournamentScoreIn(BaseModel):
     score_a: int = Field(..., ge=0, le=60)
     score_b: int = Field(..., ge=0, le=60)
+
+
+# ---------- Giải mở có lệ phí ----------
+
+
+class OpenTourEventIn(BaseModel):
+    id: Optional[int] = None  # set when editing an existing event
+    name: str = Field(..., min_length=1, max_length=40)
+    kind: Literal["doubles", "singles"] = "doubles"
+    fee: int = Field(default=0, ge=0, le=10_000_000)
+    max_entries: int = Field(default=0, ge=0, le=64)
+
+
+class OpenTourIn(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    time: str = Field(default="", pattern=r"^(\d{2}:\d{2})?$")
+    venue: str = Field(default="", max_length=120)
+    reg_deadline: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    note: str = Field(default="", max_length=500)
+    receiver_member_id: Optional[int] = None
+    points: Literal[11, 15, 21] = 21
+    third_place: bool = False
+    events: List[OpenTourEventIn] = Field(..., min_length=1, max_length=8)
+
+
+class OpenTourUpdate(BaseModel):
+    status: Optional[Literal["open", "closed", "finished"]] = None
+
+
+class OpenTourEntryIn(BaseModel):
+    """A registration from the public link (device_key lets that phone withdraw it)."""
+
+    event_id: int
+    player1: str = Field(..., min_length=1, max_length=40)
+    player2: str = Field(default="", max_length=40)
+    club: str = Field(default="", max_length=40)
+    contact: str = Field(default="", max_length=40)
+    device_key: str = Field(default="", max_length=64)
+
+
+class OpenTourEntryEdit(BaseModel):
+    player1: Optional[str] = Field(default=None, min_length=1, max_length=40)
+    player2: Optional[str] = Field(default=None, max_length=40)
+    club: Optional[str] = Field(default=None, max_length=40)
+    contact: Optional[str] = Field(default=None, max_length=40)
+    seed: Optional[int] = Field(default=None, ge=0, le=64)  # 0 clears the seed
+
+
+class OpenTourDrawIn(BaseModel):
+    only_paid: bool = True
+
+
+class OpenTourUnlockIn(BaseModel):
+    unlocked: bool = True
+    request_id: Optional[int] = None

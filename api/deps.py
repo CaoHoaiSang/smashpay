@@ -21,6 +21,8 @@ _pro_request_limiter = SlidingWindowLimiter(limit=10, window_seconds=3600)
 _advisor_limiter = SlidingWindowLimiter(limit=240, window_seconds=600)
 # Public sign-up links: a few names per phone is normal, a script filling a list is not.
 _signup_entry_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
+# Giải mở: a club may register several pairs from one phone.
+_open_tour_entry_limiter = SlidingWindowLimiter(limit=30, window_seconds=3600)
 # Sổ quỹ link: picking a name and "Mình đã chuyển" reports, per IP.
 _fund_link_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 # SePay webhook calls with a wrong token or key, per IP (stops guessing).
@@ -40,6 +42,7 @@ def reset_limiters() -> None:
         _pro_request_limiter,
         _advisor_limiter,
         _signup_entry_limiter,
+        _open_tour_entry_limiter,
         _fund_link_limiter,
         _autopay_failures,
     ):

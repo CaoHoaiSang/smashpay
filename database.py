@@ -190,6 +190,7 @@ def init_db() -> None:
         _ensure_signup_tables(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
+        _ensure_open_tour_tables(cur)
         _ensure_shuttle_tables(cur)
         _ensure_autopay_tables(cur)
         _ensure_scale_indexes(cur)
@@ -333,6 +334,72 @@ def _ensure_tournament_tables(cur) -> None:
             FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_tournaments_group ON tournaments(group_id, status, id);
+        """
+    )
+
+
+def _ensure_open_tour_tables(cur) -> None:
+    """Giải mở có lệ phí (open_tour.py). Anyone with /?giai=<token> registers; the fee goes
+    to receiver_member_id's account. A drawn event keeps its knockout bracket as JSON in
+    open_tour_events.bracket (same shape as tournaments.data). `contact` is only ever shown
+    to the organising group."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS open_tours (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            token TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            starts_on TEXT NOT NULL,
+            start_time TEXT NOT NULL DEFAULT '',
+            venue TEXT NOT NULL DEFAULT '',
+            reg_deadline TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            receiver_member_id INTEGER DEFAULT NULL,
+            points INTEGER NOT NULL DEFAULT 21,
+            third_place INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'open',
+            unlocked INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (receiver_member_id) REFERENCES members(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_open_tours_group ON open_tours(group_id, starts_on);
+
+        CREATE TABLE IF NOT EXISTS open_tour_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tour_id INTEGER NOT NULL,
+            position INTEGER NOT NULL DEFAULT 0,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'doubles',
+            fee INTEGER NOT NULL DEFAULT 0,
+            max_entries INTEGER NOT NULL DEFAULT 0,
+            bracket TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY (tour_id) REFERENCES open_tours(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_open_tour_events_tour ON open_tour_events(tour_id, position);
+
+        CREATE TABLE IF NOT EXISTS open_tour_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tour_id INTEGER NOT NULL,
+            event_id INTEGER NOT NULL,
+            player1 TEXT NOT NULL,
+            player2 TEXT NOT NULL DEFAULT '',
+            club TEXT NOT NULL DEFAULT '',
+            contact TEXT NOT NULL DEFAULT '',
+            entry_key TEXT NOT NULL,
+            device_key TEXT NOT NULL DEFAULT '',
+            fee INTEGER NOT NULL DEFAULT 0,
+            paid_amount INTEGER NOT NULL DEFAULT 0,
+            paid_at TEXT DEFAULT NULL,
+            seed INTEGER DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (tour_id) REFERENCES open_tours(id) ON DELETE CASCADE,
+            FOREIGN KEY (event_id) REFERENCES open_tour_events(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_open_tour_entries_event ON open_tour_entries(event_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_open_tour_entries_tour ON open_tour_entries(tour_id, device_key);
         """
     )
 

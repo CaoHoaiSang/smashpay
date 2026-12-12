@@ -59,6 +59,9 @@ ALLOWED_EVENT_TYPES = frozenset(
         "fund_link_view",
         "fund_link_copy",
         "signup_deposit",
+        "open_tour_open",
+        "open_tour_view",
+        "open_tour_share",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -247,6 +250,11 @@ DEFAULT_PRO_TRIAL_DAYS = 14
 DEFAULT_PRO_REFERRAL_DAYS = 30
 MAX_PRO_TRIAL_DAYS = 60
 MAX_PRO_REFERRAL_DAYS = 365
+# Giải mở có lệ phí: registrations a tournament takes for free, and the one-off price
+# that unlocks it (paid to the tip account, activated in /#admin-stats). 0 = no limit.
+DEFAULT_TOUR_FREE_ENTRIES = 24
+DEFAULT_TOUR_PRICE = 199000
+MAX_TOUR_FREE_ENTRIES = 512
 DEFAULT_AD_PACKAGES = [
     {"id": "week", "name": "Gói 1 tuần", "price": 50000, "days": 7, "description": "Chạy thử xem hiệu quả"},
     {"id": "month", "name": "Gói 1 tháng", "price": 150000, "days": 30, "description": "Phổ biến nhất"},
@@ -416,6 +424,18 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
             return default
         return price
 
+    def count_of(key: str, default: int, cap: int, label: str) -> int:
+        value = pro_raw.get(key, default)
+        try:
+            count = int(value if value not in (None, "") else 0)
+        except (TypeError, ValueError):
+            count = -1
+        if not 0 <= count <= cap:
+            if strict:
+                raise ValueError(f"Gói PRO - {label}: từ 0 (không giới hạn) tới {cap}")
+            return default
+        return count
+
     def days_of(key: str, default: int, cap: int, label: str) -> int:
         value = pro_raw.get(key, default)
         try:
@@ -444,6 +464,9 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "deposit_pro_only": _as_bool(pro_raw.get("deposit_pro_only"), True),
         # Tự đánh dấu khi tiền về (SePay webhook): free unless switched on.
         "autopay_pro_only": _as_bool(pro_raw.get("autopay_pro_only"), False),
+        # Giải mở có lệ phí: free registrations per tournament, then a one-off unlock.
+        "tour_free_entries": count_of("tour_free_entries", DEFAULT_TOUR_FREE_ENTRIES, MAX_TOUR_FREE_ENTRIES, "số đăng ký miễn phí mỗi giải"),
+        "tour_price": price_of("tour_price", DEFAULT_TOUR_PRICE, "giá mở khóa giải lớn"),
     }
 
     social_raw = raw.get("social") if isinstance(raw.get("social"), dict) else {}

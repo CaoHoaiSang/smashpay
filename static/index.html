@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.20" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.21" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -125,6 +125,23 @@
           <button type="button" class="btn btn-primary btn-sm" id="btn-signup-new">+ Tạo lịch</button>
         </div>
         <div id="signups-list" class="signups-list"></div>
+        <button type="button" id="btn-open-tour-intro" class="open-tour-intro hidden">
+          <img class="ico" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />
+          <span>Tổ chức <strong>giải mở có lệ phí</strong> cho nhiều CLB?</span>
+          <span class="open-tour-intro-go">Tạo giải →</span>
+        </button>
+      </div>
+
+      <div id="open-tours-card" class="card signups-card open-tours-card hidden">
+        <div class="signups-head">
+          <img class="ico-lg" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />
+          <div class="signups-head-text">
+            <h3>Giải đấu mở</h3>
+            <p class="muted small">VĐV mọi CLB tự đăng ký qua link, lệ phí chuyển thẳng vào tài khoản ban tổ chức.</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-open-tour-new">+ Tạo giải</button>
+        </div>
+        <div id="open-tours-list" class="signups-list"></div>
       </div>
 
       <div id="session-empty" class="card empty-state hidden">
@@ -1636,6 +1653,101 @@
     </div>
   </div>
 
+  <div id="modal-open-tour-edit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tạo giải đấu mở">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" /> <span id="open-tour-edit-title">Tạo giải đấu mở</span></h3>
+        <button class="icon-close" data-close-modal="modal-open-tour-edit" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-open-tour" class="modal-body" novalidate>
+        <div class="form-group">
+          <label for="input-ot-title">Tên giải</label>
+          <input type="text" id="input-ot-title" maxlength="120" placeholder="VD: Giải cầu lông phong trào mùa đông 2026" required />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="input-ot-date">Ngày thi đấu</label>
+            <input type="date" id="input-ot-date" required />
+          </div>
+          <div class="form-group">
+            <label for="input-ot-time">Giờ bắt đầu</label>
+            <input type="time" id="input-ot-time" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="input-ot-venue">Địa điểm</label>
+          <input type="text" id="input-ot-venue" maxlength="120" placeholder="VD: Nhà thi đấu Phú Thọ, sân 1–6" />
+        </div>
+        <div class="form-group">
+          <label>Nội dung thi đấu</label>
+          <div id="ot-events" class="ot-events"></div>
+          <div class="ot-event-presets" id="ot-event-presets">
+            <button type="button" class="chip-btn" data-ot-preset="Đôi nam|doubles">+ Đôi nam</button>
+            <button type="button" class="chip-btn" data-ot-preset="Đôi nữ|doubles">+ Đôi nữ</button>
+            <button type="button" class="chip-btn" data-ot-preset="Đôi nam nữ|doubles">+ Đôi nam nữ</button>
+            <button type="button" class="chip-btn" data-ot-preset="Đơn nam|singles">+ Đơn nam</button>
+            <button type="button" class="chip-btn" data-ot-preset="Đơn nữ|singles">+ Đơn nữ</button>
+            <button type="button" class="chip-btn" data-ot-preset="|doubles">+ Khác</button>
+          </div>
+          <p class="muted small">Lệ phí tính cho mỗi đăng ký (mỗi cặp ở nội dung đôi). Số suất 0 = không giới hạn; quá số suất thì vào danh sách chờ.</p>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="select-ot-receiver">Người nhận lệ phí</label>
+            <select id="select-ot-receiver"></select>
+          </div>
+          <div class="form-group">
+            <label for="input-ot-deadline">Hạn đăng ký</label>
+            <input type="date" id="input-ot-deadline" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="select-ot-points">Mỗi trận</label>
+            <select id="select-ot-points">
+              <option value="21">1 ván 21 điểm</option>
+              <option value="15">1 ván 15 điểm</option>
+              <option value="11">1 ván 11 điểm</option>
+            </select>
+          </div>
+          <label class="checkbox-inline ot-third">
+            <input type="checkbox" id="input-ot-third" />
+            <span>Có trận tranh hạng ba</span>
+          </label>
+        </div>
+        <div class="form-group">
+          <label for="input-ot-note">Thể lệ / ghi chú (tùy chọn)</label>
+          <textarea id="input-ot-note" rows="3" maxlength="500" placeholder="VD: Cầu Thành Công do BTC cấp. Trình độ phong trào, không nhận VĐV chuyên nghiệp. Có giải thưởng do nhà tài trợ trao."></textarea>
+        </div>
+        <p class="muted small">Tiền lệ phí chuyển thẳng vào tài khoản người nhận — SmashPay không giữ tiền. Giải thưởng nên do nhà tài trợ / ban tổ chức trao, không lấy từ tiền cược.</p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-open-tour-edit">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="btn-ot-save">Tạo giải &amp; lấy link</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-open-tour" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Quản lý giải đấu mở">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" /> Giải đấu mở</h3>
+        <button class="icon-close" data-close-modal="modal-open-tour" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="open-tour-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-open-tour-public" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Đăng ký giải cầu lông">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" /> Đăng ký giải cầu lông</h3>
+        <button class="icon-close" data-close-modal="modal-open-tour-public" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="open-tour-public-body"></div>
+    </div>
+  </div>
+
   <div id="modal-fund-public" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Sổ quỹ của bạn">
     <div class="modal-card">
       <div class="modal-head">
@@ -1849,6 +1961,6 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/app.js?v=5.20"></script>
+  <script src="/static/app.js?v=5.21"></script>
 </body>
 </html>
