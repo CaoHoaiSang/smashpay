@@ -340,12 +340,14 @@ class FundSettingsIn(BaseModel):
 class TournamentIn(BaseModel):
     title: str = Field(default="", max_length=80)
     mode: Literal["doubles", "singles"] = "doubles"
-    member_ids: List[int] = Field(..., min_length=3, max_length=20)
+    member_ids: List[int] = Field(..., min_length=3, max_length=32)
     # Optional hand-made teams (lists of member ids); otherwise balanced from the Elo.
-    teams: Optional[List[List[int]]] = Field(default=None, max_length=10)
+    teams: Optional[List[List[int]]] = Field(default=None, max_length=16)
     points: Literal[11, 15, 21] = 21
-    with_final: bool = True
+    with_final: bool = True  # round-robin: final between the top two
     save_elo: bool = True
+    format: Literal["round_robin", "knockout"] = "round_robin"
+    third_place: bool = False  # knockout: semi-final losers play for third
 
 
 class TournamentScoreIn(BaseModel):

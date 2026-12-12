@@ -133,3 +133,67 @@ def test_manual_teams_singles_without_elo_and_isolation():
         assert client.delete(f"/api/tournaments/{view['id']}", headers=_auth(other)).status_code == 404
         assert client.delete(f"/api/tournaments/{view['id']}", headers=_auth(token)).json() == {"ok": True}
         assert client.get("/api/tournaments", headers=_auth(token)).json()["active"] is None
+
+
+def test_knockout_bracket_byes_third_place_and_locked_edits():
+    with TestClient(app) as client:
+        names = ["An", "Bình", "Chi", "Dũng", "Em", "Giang"]
+        token, ids = _group(client, names)
+        # Twelve singles players are too many for round-robin, fine for knockout.
+        many_token, many = _group(client, [f"Người {i}" for i in range(12)])
+        too_many = client.post("/api/tournaments", headers=_auth(many_token), json={"mode": "singles", "member_ids": list(many.values())})
+        assert too_many.status_code == 400 and "Loại trực tiếp" in too_many.json()["detail"]
+        big = client.post(
+            "/api/tournaments",
+            headers=_auth(many_token),
+            json={"mode": "singles", "member_ids": list(many.values()), "format": "knockout", "save_elo": False},
+        )
+        assert big.status_code == 201, big.text
+        assert big.json()["progress"]["total"] == 11 and big.json()["rounds"] == 4
+
+        res = client.post(
+            "/api/tournaments",
+            headers=_auth(token),
+            json={"mode": "singles", "member_ids": list(ids.values()), "format": "knockout", "third_place": True, "points": 11},
+        )
+        assert res.status_code == 201, res.text
+        view = res.json()
+        assert view["format"] == "knockout" and view["third_place"] is True and view["standings"] == []
+        assert view["progress"] == {"done": 0, "total": 6}
+        by_no = {m["no"]: m for m in view["matches"]}
+        assert [m["round_name"] for m in view["matches"]] == ["Tứ kết", "Tứ kết", "Bán kết", "Bán kết", "Tranh hạng ba", "Chung kết"]
+        semi = by_no[3]
+        assert semi["a"] is not None and semi["b"] is None and semi["b_hint"] == "Thắng trận 1"
+        assert by_no[5]["a_hint"] == "Thua trận 3"
+
+        def put(no, a, b):
+            return client.put(f"/api/tournaments/{view['id']}/matches/{no}", headers=_auth(token), json={"score_a": a, "score_b": b})
+
+        assert put(3, 11, 5).status_code == 409  # its second team is not known yet
+        view = put(1, 11, 7).json()
+        view = put(2, 8, 11).json()
+        by_no = {m["no"]: m for m in view["matches"]}
+        assert by_no[3]["b"] == by_no[1]["a"] and by_no[4]["b"] == by_no[2]["b"]
+        view = put(3, 11, 9).json()
+        view = put(4, 6, 11).json()
+        view = put(5, 11, 4).json()
+        view = put(6, 11, 13).json()
+        assert view["champion"] is not None and view["progress"]["done"] == 6
+        final = {m["no"]: m for m in view["matches"]}[6]
+        assert view["champion"]["team_id"] == final["b"]
+        assert [p["label"] for p in view["placements"][:4]] == ["Vô địch", "Á quân", "Hạng ba", "Hạng tư"]
+        assert view["placements"][4]["label"] == "Dừng ở Tứ kết"
+
+        # A semi-final cannot change under a played final.
+        blocked = put(3, 5, 11)
+        assert blocked.status_code == 409 and "trận 5 và 6" in blocked.json()["detail"]
+        assert client.delete(f"/api/tournaments/{view['id']}/matches/3", headers=_auth(token)).status_code == 409
+        assert client.delete(f"/api/tournaments/{view['id']}/matches/6", headers=_auth(token)).status_code == 200
+        assert client.delete(f"/api/tournaments/{view['id']}/matches/5", headers=_auth(token)).status_code == 200
+        view = put(3, 5, 11).json()
+        by_no = {m["no"]: m for m in view["matches"]}
+        assert by_no[6]["a"] == by_no[3]["b"] and view["champion"] is None
+
+        # Every scored match counted once in the Elo (edits replace, clears remove).
+        matches = client.get("/api/matches", headers=_auth(token)).json()
+        assert matches["total_matches"] == 4

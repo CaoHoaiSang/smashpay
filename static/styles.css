@@ -6797,6 +6797,228 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* Knockout tournament (Giải mini · loại trực tiếp) */
+.tour-format {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+.tour-format-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  background: #fff;
+  color: #0f172a;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tour-format-opt strong {
+  font-size: 0.92rem;
+}
+.tour-format-opt small {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+.tour-format-opt.active {
+  border-color: #10b981;
+  background: linear-gradient(135deg, #ecfdf5, #f0fdfa);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14);
+}
+.tour-format-opt.active strong {
+  color: #047857;
+}
+.ko-tip {
+  margin: 0 0 6px;
+}
+.ko-bracket-wrap {
+  position: relative; /* offsetParent for the columns (scroll to the selected round) */
+  overflow-x: auto;
+  margin: 0 -4px;
+  padding: 4px 4px 12px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+.ko-bracket {
+  display: grid;
+  grid-auto-flow: column;
+  /* Four rounds (16 teams) still fit the desktop popup without scrolling. */
+  grid-auto-columns: minmax(136px, 1fr);
+  gap: 12px;
+  min-width: min-content;
+}
+.ko-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scroll-snap-align: start;
+}
+.ko-col-head {
+  align-self: center;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.ko-col.is-final > .ko-col-head:first-child {
+  background: linear-gradient(135deg, #fef3c7, #fce7f3);
+  color: #b45309;
+}
+.ko-col-head.is-third {
+  margin-top: 6px;
+  background: #fff7ed;
+  color: #c2410c;
+}
+.ko-col-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 10px;
+}
+.ko-match,
+.ko-bye {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 7px 10px 8px;
+  border-radius: 14px;
+  text-align: left;
+  font: inherit;
+}
+.ko-match {
+  border: 1.5px solid var(--border);
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ko-match:hover {
+  border-color: #6ee7b7;
+}
+.ko-match.is-ready {
+  border-style: dashed;
+  border-color: #34d399;
+  background: #f0fdf4;
+}
+.ko-match.is-selected {
+  border-style: solid;
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+.ko-no {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.ko-no i {
+  margin-left: 4px;
+  font-style: normal;
+  color: #059669;
+}
+.ko-team {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+.ko-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ko-score {
+  font-variant-numeric: tabular-nums;
+}
+.ko-team.is-win {
+  color: #047857;
+  font-weight: 800;
+}
+.ko-team.is-lose {
+  color: #94a3b8;
+}
+.ko-team.is-tbd .ko-name {
+  color: #94a3b8;
+  font-style: italic;
+  font-weight: 500;
+}
+.ko-bye {
+  border: 1.5px dashed #e2e8f0;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.ko-bye small {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: #94a3b8;
+}
+.ko-editor {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+}
+.ko-editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 6px;
+}
+.ko-editor-head strong {
+  color: #047857;
+}
+.ko-editor-head small {
+  color: var(--text-muted);
+}
+.ko-editor .tour-matches {
+  margin: 0;
+}
+.ko-places {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.ko-places li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: #fffbeb;
+  font-size: 0.88rem;
+}
+.ko-places li span {
+  color: #b45309;
+  font-weight: 700;
+}
+@media (max-width: 520px) {
+  .tour-format {
+    grid-template-columns: 1fr;
+  }
+  .ko-bracket {
+    grid-auto-columns: 156px;
+  }
+}
+
 /* Fund running low (Quỹ sắp cạn) */
 .fund-outlook {
   margin: 10px 0 0;

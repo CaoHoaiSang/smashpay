@@ -3,7 +3,23 @@
 import itertools
 import unittest
 
-from tournament import build_schedule, champion, make_teams, round_robin, standings, sync_final
+from tournament import (
+    KNOCKOUT,
+    blocking_matches,
+    build_knockout,
+    build_schedule,
+    champion,
+    knockout_champion,
+    knockout_placements,
+    knockout_sources,
+    make_teams,
+    round_name,
+    round_robin,
+    seed_order,
+    standings,
+    sync_final,
+    sync_knockout,
+)
 
 
 def _players(*ratings):
@@ -102,3 +118,104 @@ class StandingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _teams(count):
+    # Team 1 is the strongest.
+    return [{"id": i, "members": [i], "rating": 1200 - i * 10} for i in range(1, count + 1)]
+
+
+def _score(matches, no, a, b):
+    m = next(x for x in matches if x["no"] == no)
+    m["score_a"], m["score_b"] = a, b
+    return sync_knockout(matches)
+
+
+class KnockoutTests(unittest.TestCase):
+    def test_seed_order_keeps_top_seeds_apart(self):
+        self.assertEqual(seed_order(4), [1, 4, 2, 3])
+        self.assertEqual(seed_order(8), [1, 8, 4, 5, 2, 7, 3, 6])
+        order = seed_order(16)
+        self.assertEqual(sorted(order), list(range(1, 17)))
+        # 1 and 2 are in different halves; 1-4 in different quarters.
+        self.assertLess(order.index(1), 8)
+        self.assertGreaterEqual(order.index(2), 8)
+        self.assertEqual(len({order.index(s) // 4 for s in (1, 2, 3, 4)}), 4)
+
+    def test_power_of_two_bracket(self):
+        matches = build_knockout(_teams(8))
+        self.assertEqual(len(matches), 7)
+        first = [(m["a"], m["b"]) for m in matches if m["round"] == 1]
+        self.assertEqual(first, [(1, 8), (4, 5), (2, 7), (3, 6)])
+        self.assertEqual([m["stage"] for m in matches].count("final"), 1)
+        self.assertEqual([m["no"] for m in matches], list(range(1, 8)))
+        self.assertEqual(round_name(1, 3), "Tứ kết")
+        self.assertEqual(round_name(2, 3), "Bán kết")
+        self.assertEqual(round_name(3, 3), "Chung kết")
+        self.assertEqual(round_name(1, 4), "Vòng 1/8")
+        self.assertEqual(round_name(3, 3, "third"), "Tranh hạng ba")
+
+    def test_byes_go_to_top_seeds(self):
+        matches = build_knockout(_teams(6))
+        # 6 teams in an 8 bracket: seeds 1 and 2 skip round 1.
+        first = [(m["a"], m["b"]) for m in matches if m["round"] == 1]
+        self.assertEqual(first, [(4, 5), (3, 6)])
+        semis = [(m["a"], m["b"]) for m in matches if m["round"] == 2]
+        self.assertEqual(semis, [(1, None), (2, None)])
+        self.assertEqual(len(matches), 5)  # n - 1 matches
+        three = build_knockout(_teams(3), third_place=True)
+        self.assertEqual([(m["stage"], m["a"], m["b"]) for m in three], [("ko", 2, 3), ("final", 1, None)])
+
+    def test_winners_move_on_and_edits_follow(self):
+        matches = build_knockout(_teams(4), third_place=True)
+        self.assertEqual([m["stage"] for m in matches], ["ko", "ko", "third", "final"])
+        sources = knockout_sources(matches)
+        self.assertEqual(sources[(4, "a")], (1, "winner"))
+        self.assertEqual(sources[(3, "b")], (2, "loser"))
+        _score(matches, 1, 21, 15)  # 1 beats 4
+        _score(matches, 2, 18, 21)  # 3 beats 2
+        final = matches[3]
+        third = matches[2]
+        self.assertEqual((final["a"], final["b"]), (1, 3))
+        self.assertEqual((third["a"], third["b"]), (4, 2))
+        # Changing a semi-final before the final is played moves the other team up.
+        _score(matches, 1, 10, 21)
+        self.assertEqual((final["a"], third["a"]), (4, 1))
+        # Once the final has a score, the semi-final is locked behind it.
+        _score(matches, 4, 21, 19)
+        self.assertEqual(blocking_matches(matches, matches[0]), [final])
+        self.assertEqual(blocking_matches(matches, final), [])
+        _score(matches, 3, 21, 9)  # third place played too: both block the semi-final
+        self.assertEqual({m["no"] for m in blocking_matches(matches, matches[0])}, {3, 4})
+        _score(matches, 3, None, None)
+        self.assertEqual(knockout_champion(matches), 4)
+        # Clearing a feeding result empties the side it filled.
+        matches[3]["score_a"] = matches[3]["score_b"] = None
+        _score(matches, 1, None, None)
+        self.assertIsNone(final["a"])
+        self.assertIsNone(third["a"])
+        self.assertIsNone(knockout_champion(matches))
+
+    def test_placements(self):
+        matches = build_knockout(_teams(8))
+        for no, (a, b) in zip(range(1, 8), [(21, 5)] * 7):
+            _score(matches, no, a, b)
+        places = knockout_placements(_teams(8), matches)
+        self.assertEqual(places[0], {"team_id": 1, "place": 1, "label": "Vô địch"})
+        self.assertEqual(places[1]["place"], 2)
+        self.assertEqual([p["label"] for p in places[2:4]], ["Đồng hạng ba", "Đồng hạng ba"])
+        self.assertTrue(all(p["place"] == 5 and p["label"] == "Dừng ở Tứ kết" for p in places[4:]))
+        self.assertEqual(len(places), 8)
+
+        with_third = build_knockout(_teams(4), third_place=True)
+        for no in (1, 2, 3, 4):
+            _score(with_third, no, 21, 12)
+        labels = [(p["place"], p["label"]) for p in knockout_placements(_teams(4), with_third)]
+        self.assertEqual(labels, [(1, "Vô địch"), (2, "Á quân"), (3, "Hạng ba"), (4, "Hạng tư")])
+
+    def test_knockout_allows_up_to_16_teams(self):
+        teams = make_teams(_players(*([1000] * 16)), "singles", KNOCKOUT)
+        self.assertEqual(len(build_knockout(teams)), 15)
+        with self.assertRaises(ValueError):
+            make_teams(_players(*([1000] * 17)), "singles", KNOCKOUT)
+

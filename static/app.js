@@ -1496,7 +1496,8 @@ const tournamentState = {
   busy: false,
   editing: new Set(),
   showFinishedId: null, // a just-finished tournament stays on screen until "Tạo giải mới"
-  form: null, // { title, mode, members:Set, points, with_final, save_elo }
+  form: null, // { title, mode, format, members:Set, points, with_final, third_place, save_elo }
+  koSelected: null, // knockout: match number open in the editor under the bracket
 };
 
 function tournamentForm() {
@@ -1508,9 +1509,11 @@ function tournamentForm() {
     tournamentState.form = {
       title: "",
       mode: "doubles",
+      format: "round_robin",
       members: new Set(present.map(Number)),
       points: 21,
       with_final: true,
+      third_place: true,
       save_elo: true,
     };
   }
@@ -1522,6 +1525,7 @@ function tournamentForm() {
 async function openTournamentModal() {
   if (!state.group) return openGroupGate(true);
   tournamentState.editing.clear();
+  tournamentState.koSelected = null; // knockout: open on the next match to play
   document.getElementById("tournament-body").innerHTML = `<p class="muted small">Đang tải giải…</p>`;
   openModal("modal-tournament");
   trackMonetizationEvent("tournament_open", "scoreboard");
@@ -1543,13 +1547,37 @@ async function loadTournament() {
   renderTournament();
 }
 
+const KO_MAX_TEAMS = 16;
+
+function koRoundNames(teams) {
+  let size = 2;
+  while (size < teams) size *= 2;
+  const names = [];
+  for (let left = size; left >= 2; left /= 2) {
+    names.push(left === 2 ? "Chung kết" : left === 4 ? "Bán kết" : left === 8 ? "Tứ kết" : `Vòng 1/${left / 2}`);
+  }
+  return { size, names };
+}
+
 function tournamentPreview(form) {
   const count = form.members.size;
   const perTeam = form.mode === "doubles" ? 2 : 1;
   if (form.mode === "doubles" && count % 2) return { ok: false, text: `Đang chọn ${count} người — đánh đôi cần số người chẵn.` };
   const teams = Math.floor(count / perTeam);
   if (teams < 3) return { ok: false, text: `Cần ít nhất 3 đội (${3 * perTeam} người).` };
-  if (teams > 10) return { ok: false, text: `Tối đa 10 đội — đang ${teams} đội.` };
+  if (form.format === "knockout") {
+    if (teams > KO_MAX_TEAMS) return { ok: false, text: `Loại trực tiếp tối đa ${KO_MAX_TEAMS} đội — đang ${teams} đội.` };
+    const { size, names } = koRoundNames(teams);
+    const byes = size - teams;
+    const third = form.third_place && teams >= 4;
+    return {
+      ok: true,
+      text: `${count} người → ${teams} đội: ${names.join(" → ")} · ${teams - 1} trận${third ? " + tranh hạng ba" : ""}.${
+        byes ? ` ${byes} đội mạnh nhất (theo Elo) được miễn vòng đầu.` : ""
+      }${form.mode === "doubles" ? " Đội được ghép cân sức (mạnh + yếu)." : ""}`,
+    };
+  }
+  if (teams > 10) return { ok: false, text: `Vòng tròn tối đa 10 đội — đang ${teams} đội. Chọn “Loại trực tiếp” nhé.` };
   const games = (teams * (teams - 1)) / 2;
   return {
     ok: true,
@@ -1566,7 +1594,15 @@ function renderTournamentSetup() {
   const chip = (attr, value, label, on) =>
     `<button type="button" class="advisor-chip ${on ? "active" : ""}" ${attr}="${value}" aria-pressed="${on}">${label}</button>`;
   return `
-    <p class="muted small tournament-intro">Chọn người chơi — app ghép đội cân sức, xếp lịch vòng tròn (ai cũng gặp nhau), tính bảng xếp hạng và trận chung kết. Mọi máy trong nhóm cùng nhập tỷ số được.</p>
+    <p class="muted small tournament-intro">Chọn người chơi — app ghép đội cân sức, xếp lịch, tính bảng xếp hạng hoặc nhánh đấu. Mọi máy trong nhóm cùng nhập tỷ số được.</p>
+    <div class="tour-format" role="group" aria-label="Thể thức">
+      <button type="button" class="tour-format-opt ${form.format !== "knockout" ? "active" : ""}" data-tour-format="round_robin" aria-pressed="${form.format !== "knockout"}">
+        <strong>Vòng tròn</strong><small>Ai cũng gặp nhau, xếp hạng theo số trận thắng · 3–10 đội</small>
+      </button>
+      <button type="button" class="tour-format-opt ${form.format === "knockout" ? "active" : ""}" data-tour-format="knockout" aria-pressed="${form.format === "knockout"}">
+        <strong>Loại trực tiếp</strong><small>Thua là dừng, nhanh gọn cho nhóm đông · 3–${KO_MAX_TEAMS} đội</small>
+      </button>
+    </div>
     <div class="form-group">
       <label for="input-tournament-title">Tên giải</label>
       <input type="text" id="input-tournament-title" maxlength="80" placeholder="VD: Giải mini cuối năm" value="${escapeHtml(form.title)}" />
@@ -1584,7 +1620,11 @@ function renderTournamentSetup() {
         })
         .join("") || `<span class="muted small">Nhóm chưa có thành viên.</span>`
     }</div>
-    <label class="checkbox-inline"><input type="checkbox" data-tour-flag="with_final" ${form.with_final ? "checked" : ""} /> <span>Có trận chung kết (nhất bảng gặp nhì bảng)</span></label>
+    ${
+      form.format === "knockout"
+        ? `<label class="checkbox-inline"><input type="checkbox" data-tour-flag="third_place" ${form.third_place ? "checked" : ""} /> <span>Có trận tranh hạng ba (2 đội thua bán kết)</span></label>`
+        : `<label class="checkbox-inline"><input type="checkbox" data-tour-flag="with_final" ${form.with_final ? "checked" : ""} /> <span>Có trận chung kết (nhất bảng gặp nhì bảng)</span></label>`
+    }
     <label class="checkbox-inline"><input type="checkbox" data-tour-flag="save_elo" ${form.save_elo ? "checked" : ""} /> <span>Tính kết quả vào điểm Elo của nhóm</span></label>
     <p class="tournament-preview ${preview.ok ? "" : "is-warn"}">${escapeHtml(preview.text)}</p>
     <button type="button" class="btn btn-primary" data-tour-create ${preview.ok ? "" : "disabled"}>Tạo lịch thi đấu</button>
@@ -1634,7 +1674,141 @@ function tournamentMatchHtml(t, m) {
     </li>`;
 }
 
+function koPickMatch(t) {
+  const byNo = new Map(t.matches.map((m) => [m.no, m]));
+  if (tournamentState.koSelected && byNo.has(tournamentState.koSelected)) return byNo.get(tournamentState.koSelected);
+  const ready = (m) => m.a !== null && m.b !== null;
+  const order = [...t.matches].sort((x, y) => x.round - y.round || x.no - y.no);
+  return order.find((m) => ready(m) && m.score_a === null) || t.matches.find((m) => m.stage === "final") || t.matches[0];
+}
+
+function koCardHtml(t, m, selectedNo) {
+  const scored = m.score_a !== null && m.score_b !== null;
+  const side = (key) => {
+    const name = m[`${key}_name`];
+    const score = m[`score_${key}`];
+    const other = m[`score_${key === "a" ? "b" : "a"}`];
+    const cls = !name ? "is-tbd" : scored ? (score > other ? "is-win" : "is-lose") : "";
+    return `<span class="ko-team ${cls}"><span class="ko-name">${escapeHtml(name || m[`${key}_hint`] || "Chờ xác định")}</span>${
+      scored ? `<b class="ko-score">${score}</b>` : ""
+    }</span>`;
+  };
+  const ready = m.a !== null && m.b !== null;
+  return `<button type="button" class="ko-match${scored ? " is-done" : ""}${ready && !scored ? " is-ready" : ""}${
+    m.no === selectedNo ? " is-selected" : ""
+  }" data-ko-select="${m.no}" aria-pressed="${m.no === selectedNo}">
+      <span class="ko-no">Trận ${m.no}${ready && !scored ? ` <i>chưa đánh</i>` : ""}</span>
+      ${side("a")}${side("b")}
+    </button>`;
+}
+
+function renderKnockoutBracket(t) {
+  const rounds = t.rounds || 1;
+  const size = 2 ** rounds;
+  const selected = koPickMatch(t);
+  const bracket = t.matches.filter((m) => m.stage !== "third");
+  const third = t.matches.find((m) => m.stage === "third");
+  const byRound = new Map();
+  bracket.forEach((m) => {
+    if (!byRound.has(m.round)) byRound.set(m.round, new Map());
+    byRound.get(m.round).set(m.slot, m);
+  });
+  const cols = [];
+  for (let r = 1; r <= rounds; r += 1) {
+    const slots = size >> r;
+    const cells = [];
+    let name = "";
+    for (let s = 0; s < slots; s += 1) {
+      const m = byRound.get(r)?.get(s);
+      if (m) {
+        name = m.round_name;
+        cells.push(koCardHtml(t, m, selected?.no));
+      } else if (r === 1) {
+        // A bye: that team starts in round 2.
+        const next = byRound.get(2)?.get(Math.floor(s / 2));
+        const who = next ? next[s % 2 === 0 ? "a_name" : "b_name"] : "";
+        cells.push(`<div class="ko-bye"><span class="ko-name">${escapeHtml(who || "—")}</span><small>miễn vòng đầu</small></div>`);
+      }
+    }
+    if (!name) name = [...(byRound.get(r)?.values() || [])][0]?.round_name || "";
+    const isFinal = r === rounds;
+    cols.push(`
+      <div class="ko-col${isFinal ? " is-final" : ""}">
+        <div class="ko-col-head">${escapeHtml(name)}</div>
+        <div class="ko-col-body">${cells.join("")}</div>
+        ${
+          isFinal && third
+            ? `<div class="ko-col-head is-third">${escapeHtml(third.round_name)}</div>${koCardHtml(t, third, selected?.no)}`
+            : ""
+        }
+      </div>`);
+  }
+  return `<div class="ko-bracket-wrap"><div class="ko-bracket" style="--ko-rounds:${rounds}">${cols.join("")}</div></div>`;
+}
+
+function renderKnockoutEditor(t) {
+  const m = koPickMatch(t);
+  if (!m) return "";
+  const ready = m.a !== null && m.b !== null;
+  const head = `<div class="ko-editor-head"><strong>${escapeHtml(m.round_name)} · Trận ${m.no}</strong>${
+    m.score_a === null && ready && t.status === "open" ? `<small>Nhập tỷ số hoặc đánh trên Bảng điểm</small>` : ""
+  }</div>`;
+  if (!ready) {
+    const waits = [m.a_hint, m.b_hint]
+      .filter(Boolean)
+      .map((h) => h.replace(/^Thắng/, "đội thắng").replace(/^Thua/, "đội thua"))
+      .join(" và ");
+    return `<div class="ko-editor">${head}<p class="muted small">Chưa đủ 2 đội — chờ ${escapeHtml(waits || "vòng trước")}.</p></div>`;
+  }
+  return `<div class="ko-editor">${head}<ul class="tour-matches">${tournamentMatchHtml(t, m)}</ul></div>`;
+}
+
+function renderKnockoutPlaces(t) {
+  const places = (t.placements || []).filter((p) => p.place <= 4 && p.place > 1);
+  if (!places.length) return "";
+  const medal = (p) => (p.place === 2 ? "🥈" : p.place === 3 ? "🥉" : "🎖️");
+  return `<ul class="ko-places">${places
+    .map((p) => `<li><span>${medal(p)} ${escapeHtml(p.label)}</span><strong>${escapeHtml(p.name)}</strong></li>`)
+    .join("")}</ul>`;
+}
+
+function renderKnockoutActive(t) {
+  const pct = t.progress.total ? Math.round((t.progress.done / t.progress.total) * 100) : 0;
+  return `
+    <div class="tour-head">
+      <div>
+        <strong>${escapeHtml(t.title)}</strong>
+        <small>Loại trực tiếp · ${t.mode === "doubles" ? "Đánh đôi" : "Đánh đơn"} · ${t.points} điểm · ${t.teams.length} đội${t.save_elo ? " · tính Elo" : ""}${
+          t.status === "finished" ? " · đã kết thúc" : ""
+        }</small>
+      </div>
+      <span class="tour-progress"><span style="width:${pct}%"></span></span>
+      <small class="tour-progress-text">${t.progress.done}/${t.progress.total} trận</small>
+    </div>
+    ${
+      t.champion
+        ? `<div class="tour-champion">${iconImg("cup", "ico-lg")}<div><small>Vô địch</small><strong>${escapeHtml(t.champion.name)}</strong></div></div>`
+        : ""
+    }
+    ${renderKnockoutPlaces(t)}
+    <h4 class="tournament-sub">Nhánh đấu</h4>
+    <p class="muted small ko-tip">Bấm vào một trận để nhập tỷ số. Đội thắng tự vào vòng sau.</p>
+    ${renderKnockoutBracket(t)}
+    ${renderKnockoutEditor(t)}
+    <div class="tour-footer">
+      <button type="button" class="btn btn-secondary btn-sm" data-tour-image>${iconImg("picture")} Ảnh gửi nhóm</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-tour-share>Copy kết quả gửi Zalo</button>
+      ${
+        t.status === "open"
+          ? `<button type="button" class="btn btn-primary btn-sm" data-tour-finish>Kết thúc giải</button>`
+          : `<button type="button" class="btn btn-primary btn-sm" data-tour-new>Tạo giải mới</button>`
+      }
+      <button type="button" class="btn btn-ghost-danger btn-xs" data-tour-delete>Xóa giải</button>
+    </div>`;
+}
+
 function renderTournamentActive(t) {
+  if (t.format === "knockout") return renderKnockoutActive(t);
   const rounds = new Map();
   t.matches.forEach((m) => {
     const key = m.stage === "final" ? "final" : m.round;
@@ -1708,12 +1882,38 @@ function renderTournament() {
   if (!body) return;
   const t = currentTournament();
   document.getElementById("tournament-modal-title").textContent = t ? "Giải mini" : "Tạo giải mini trong nhóm";
+  const scrollLeft = body.querySelector(".ko-bracket-wrap")?.scrollLeft || 0;
   body.innerHTML = t ? renderTournamentActive(t) : renderTournamentSetup();
+  const wrap = body.querySelector(".ko-bracket-wrap");
+  if (wrap) {
+    // Keep the bracket where it was, but bring the selected match's round into view
+    // sideways only (never scroll the popup up and away from the score editor).
+    wrap.scrollLeft = scrollLeft;
+    const col = wrap.querySelector(".ko-match.is-selected")?.closest(".ko-col");
+    if (col && (col.offsetLeft < wrap.scrollLeft || col.offsetLeft + col.offsetWidth > wrap.scrollLeft + wrap.clientWidth)) {
+      wrap.scrollLeft = Math.max(0, col.offsetLeft - 8);
+    }
+  }
 }
 
 function tournamentShareText(t) {
-  const lines = [`🏆 ${t.title} — ${state.group?.name || ""} (${t.mode === "doubles" ? "đánh đôi" : "đánh đơn"} · ${t.points} điểm)`];
+  const ko = t.format === "knockout";
+  const lines = [
+    `🏆 ${t.title} — ${state.group?.name || ""} (${ko ? "loại trực tiếp · " : ""}${t.mode === "doubles" ? "đánh đôi" : "đánh đơn"} · ${t.points} điểm)`,
+  ];
   if (t.champion) lines.push(`🥇 Vô địch: ${t.champion.name}`);
+  if (ko) {
+    (t.placements || [])
+      .filter((p) => p.place > 1 && p.place <= 4)
+      .forEach((p) => lines.push(`${p.place === 2 ? "🥈" : p.place === 3 ? "🥉" : "🎖️"} ${p.label}: ${p.name}`));
+    const played = t.matches.filter((m) => m.score_a !== null && m.score_b !== null);
+    if (played.length) {
+      lines.push("", "Kết quả:");
+      played.forEach((m) => lines.push(`• ${m.round_name}: ${m.a_name} ${m.score_a}–${m.score_b} ${m.b_name}`));
+    }
+    lines.push("", `Xếp nhánh đấu & tính điểm bằng SmashPay: ${window.location.origin}`);
+    return lines.join("\n");
+  }
   lines.push("", "Bảng xếp hạng:");
   t.standings.forEach((r) => lines.push(`${r.rank}. ${r.name} — ${r.won} thắng, HS ${r.diff > 0 ? "+" : ""}${r.diff}`));
   const played = t.matches.filter((m) => m.score_a !== null && m.score_b !== null);
@@ -1769,7 +1969,7 @@ function playTournamentMatch(no) {
     tid: t.id,
     no: m.no,
     groupId: state.group.id,
-    label: `${t.title} · ${m.stage === "final" ? "Chung kết" : `Lượt ${m.round}`}`,
+    label: `${t.title} · ${m.round_name || (m.stage === "final" ? "Chung kết" : `Lượt ${m.round}`)}`,
     saved: false,
     prev,
   };
@@ -1852,6 +2052,7 @@ async function saveTournamentFromScoreboard() {
     });
     link.saved = true;
     scoreState.savedSignature = JSON.stringify(scoreState.setScores);
+    tournamentState.koSelected = null;
     if (tournamentState.data && tournamentState.groupId === state.group?.id) tournamentState.data.active = res.status === "open" ? res : null;
     renderTournamentBanner();
     renderTournamentSaveButtons();
@@ -1908,6 +2109,10 @@ function bindTournamentEvents() {
       form.mode = el.dataset.tourMode;
       return renderTournament();
     }
+    if ((el = pick("data-tour-format"))) {
+      form.format = el.dataset.tourFormat;
+      return renderTournament();
+    }
     if ((el = pick("data-tour-points"))) {
       form.points = Number(el.dataset.tourPoints);
       return renderTournament();
@@ -1929,6 +2134,8 @@ function bindTournamentEvents() {
             points: form.points,
             with_final: form.with_final,
             save_elo: form.save_elo,
+            format: form.format,
+            third_place: form.third_place,
           }),
         })
       );
@@ -1940,6 +2147,12 @@ function bindTournamentEvents() {
       return;
     }
     if (!t) return;
+    if ((el = pick("data-ko-select"))) {
+      tournamentState.koSelected = Number(el.dataset.koSelect);
+      renderTournament();
+      body.querySelector(".ko-editor")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
     if ((el = pick("data-tour-play"))) {
       playTournamentMatch(Number(el.dataset.tourPlay));
       return;
@@ -1961,6 +2174,8 @@ function bindTournamentEvents() {
       );
       if (res) {
         tournamentState.editing.delete(no);
+        // Knockout: move on to the next match that is ready.
+        if (tournamentState.koSelected === no) tournamentState.koSelected = null;
         renderTournament();
         if (res.save_elo) loadRanking();
         if (res.champion && !t.champion) showToast(`🏆 ${res.champion.name} vô địch!`);
@@ -9568,15 +9783,20 @@ async function presentShareImage(canvas, { fileName, text, title, hint, source }
   openModal("modal-share-image");
 }
 
+const KO_SHORT = { "Chung kết": "CK", "Bán kết": "BK", "Tứ kết": "TK", "Tranh hạng ba": "H3" };
+
 function drawTournamentImage(canvas, t, refLink) {
   const W = 1080;
   const PAD = 64;
-  const standings = t.standings.slice(0, 10);
+  const ko = t.format === "knockout";
+  const standings = ko ? [] : t.standings.slice(0, 10);
+  const places = ko ? (t.placements || []).filter((p) => p.place <= 4) : [];
   const played = t.matches.filter((m) => m.score_a !== null && m.score_b !== null);
   const results = played.slice(-12);
   const ROW = 64;
   const champH = t.champion ? 190 : 0;
-  const H = 300 + champH + 110 + ROW * (standings.length + 1) + 110 + (results.length ? results.length * 58 : 70) + 60 + 150;
+  const tableH = ko ? ROW * Math.max(1, places.length) : ROW * (standings.length + 1);
+  const H = 300 + champH + 110 + tableH + 110 + (results.length ? results.length * 58 : 70) + 60 + 150;
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
@@ -9597,7 +9817,7 @@ function drawTournamentImage(canvas, t, refLink) {
   ctx.fillText(fitText(ctx, t.title || "Giải mini", W - PAD * 2), PAD, 182);
   ctx.font = `500 34px ${SHARE_FONT}`;
   ctx.fillStyle = "rgba(255,255,255,0.9)";
-  const sub = [state.group?.name, t.mode === "doubles" ? "Đánh đôi" : "Đánh đơn", `${t.points} điểm`, `${t.teams.length} đội`]
+  const sub = [state.group?.name, ko ? "Loại trực tiếp" : "", t.mode === "doubles" ? "Đánh đôi" : "Đánh đơn", `${t.points} điểm`, `${t.teams.length} đội`]
     .filter(Boolean)
     .join(" · ");
   ctx.fillText(fitText(ctx, sub, W - PAD * 2), PAD, 246);
@@ -9623,39 +9843,71 @@ function drawTournamentImage(canvas, t, refLink) {
     y += 150;
   }
 
-  // Standings
-  y += 70;
-  ctx.fillStyle = "#0f172a";
-  ctx.font = `800 40px ${SHARE_FONT}`;
-  ctx.fillText("Bảng xếp hạng", PAD, y);
-  y += 24;
-  const cols = [W - PAD - 300, W - PAD - 200, W - PAD - 100, W - PAD];
-  ctx.font = `700 26px ${SHARE_FONT}`;
-  ctx.fillStyle = "#64748b";
-  ctx.textAlign = "right";
-  ["Trận", "Thắng", "Thua", "HS"].forEach((label, i) => ctx.fillText(label, cols[i] - 12, y + 42));
-  ctx.textAlign = "left";
-  y += ROW;
-  standings.forEach((r, i) => {
-    if (i === 0 && r.played) {
-      roundRect(ctx, PAD, y - 8, W - PAD * 2, ROW - 4, 16);
-      ctx.fillStyle = "#fef9c3";
-      ctx.fill();
-    }
+  if (ko) {
+    // Places instead of a table: champion, runner-up, third (or shared thirds), fourth.
+    y += 70;
     ctx.fillStyle = "#0f172a";
-    ctx.font = `700 32px ${SHARE_FONT}`;
-    ctx.fillText(`${r.rank}.`, PAD + 16, y + 38);
-    ctx.font = `600 32px ${SHARE_FONT}`;
-    ctx.fillText(fitText(ctx, r.name, cols[0] - PAD - 170), PAD + 70, y + 38);
-    ctx.textAlign = "right";
-    [r.played, r.won, r.lost, `${r.diff > 0 ? "+" : ""}${r.diff}`].forEach((v, k) => {
-      ctx.font = `${k === 1 ? 800 : 600} 32px ${SHARE_FONT}`;
-      ctx.fillStyle = k === 1 ? "#047857" : "#0f172a";
-      ctx.fillText(String(v), cols[k] - 12, y + 38);
+    ctx.font = `800 40px ${SHARE_FONT}`;
+    ctx.fillText("Thứ hạng", PAD, y);
+    y += 24;
+    if (!places.length) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = `500 30px ${SHARE_FONT}`;
+      ctx.fillText("Giải đang diễn ra.", PAD, y + 44);
+      y += ROW;
+    }
+    places.forEach((p, i) => {
+      if (i === 0 && p.place === 1) {
+        roundRect(ctx, PAD, y - 8, W - PAD * 2, ROW - 4, 16);
+        ctx.fillStyle = "#fef9c3";
+        ctx.fill();
+      }
+      const medal = p.place === 1 ? "🥇" : p.place === 2 ? "🥈" : p.place === 3 ? "🥉" : "🎖️";
+      ctx.fillStyle = "#b45309";
+      ctx.font = `700 30px ${SHARE_FONT}`;
+      ctx.fillText(`${medal} ${p.label}`, PAD + 16, y + 38);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = `700 32px ${SHARE_FONT}`;
+      ctx.textAlign = "right";
+      ctx.fillText(fitText(ctx, p.name, W - PAD * 2 - 360), W - PAD - 16, y + 38);
+      ctx.textAlign = "left";
+      y += ROW;
     });
+  } else {
+    // Standings
+    y += 70;
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `800 40px ${SHARE_FONT}`;
+    ctx.fillText("Bảng xếp hạng", PAD, y);
+    y += 24;
+    const cols = [W - PAD - 300, W - PAD - 200, W - PAD - 100, W - PAD];
+    ctx.font = `700 26px ${SHARE_FONT}`;
+    ctx.fillStyle = "#64748b";
+    ctx.textAlign = "right";
+    ["Trận", "Thắng", "Thua", "HS"].forEach((label, i) => ctx.fillText(label, cols[i] - 12, y + 42));
     ctx.textAlign = "left";
     y += ROW;
-  });
+    standings.forEach((r, i) => {
+      if (i === 0 && r.played) {
+        roundRect(ctx, PAD, y - 8, W - PAD * 2, ROW - 4, 16);
+        ctx.fillStyle = "#fef9c3";
+        ctx.fill();
+      }
+      ctx.fillStyle = "#0f172a";
+      ctx.font = `700 32px ${SHARE_FONT}`;
+      ctx.fillText(`${r.rank}.`, PAD + 16, y + 38);
+      ctx.font = `600 32px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, r.name, cols[0] - PAD - 170), PAD + 70, y + 38);
+      ctx.textAlign = "right";
+      [r.played, r.won, r.lost, `${r.diff > 0 ? "+" : ""}${r.diff}`].forEach((v, k) => {
+        ctx.font = `${k === 1 ? 800 : 600} 32px ${SHARE_FONT}`;
+        ctx.fillStyle = k === 1 ? "#047857" : "#0f172a";
+        ctx.fillText(String(v), cols[k] - 12, y + 38);
+      });
+      ctx.textAlign = "left";
+      y += ROW;
+    });
+  }
 
   // Results
   y += 70;
@@ -9681,7 +9933,7 @@ function drawTournamentImage(canvas, t, refLink) {
     ctx.font = `${m.score_a > m.score_b ? 800 : 500} 30px ${SHARE_FONT}`;
     ctx.fillStyle = m.score_a > m.score_b ? "#047857" : "#334155";
     ctx.textAlign = "right";
-    const prefix = m.stage === "final" ? "CK · " : "";
+    const prefix = ko ? `${KO_SHORT[m.round_name] || m.round_name.replace("Vòng ", "V")} · ` : m.stage === "final" ? "CK · " : "";
     ctx.fillText(fitText(ctx, prefix + m.a_name, half), center - scoreW / 2 - 24, y + 42);
     ctx.font = `${m.score_b > m.score_a ? 800 : 500} 30px ${SHARE_FONT}`;
     ctx.fillStyle = m.score_b > m.score_a ? "#047857" : "#334155";
