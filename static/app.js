@@ -2141,6 +2141,7 @@ function bindTournamentEvents() {
       );
       if (res) {
         tournamentState.showFinishedId = null;
+        tournamentState.koSelected = null;
         renderTournament();
         showToast(`Đã tạo ${res.matches.length} trận. Chúc cả nhà đánh vui! 🏸`);
       }

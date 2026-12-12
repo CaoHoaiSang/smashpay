@@ -183,7 +183,6 @@ def _recent_session_changes(cur, group_id: int) -> List[Dict[int, int]]:
     return [by_session[sid] for sid in ids]
 
 
-
 def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
     group_id = access["group_id"]
     settings = _settings(cur, group_id)
