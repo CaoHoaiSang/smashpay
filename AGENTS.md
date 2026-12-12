@@ -57,7 +57,7 @@
 
 ---
 
-## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 7def4ab`, deploy 2026-12-12 14:12 — mọi mục 1–31 bên dưới; `v=5.21`)
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit c6cdb09`, deploy 2026-12-12 15:12 — mọi mục 1–31 bên dưới, kể cả mục 31 phần 2; `v=5.22`)
 
 > **Đợt nâng cấp 2026-12-12 (`v=5.19`, đã deploy `35193a7`):** mục 12–25 bên dưới, phần Nhập trận / Hồ sơ người chơi / Hoàn tác trong mục 8, và 3 tính năng từ nghiên cứu tâm lý (Nhắc nộp quỹ 2 tầng — mục 19; Nhường chỗ và Không khí nhóm — mục 18). Bản trước đó: `8a89bf6` (`v=5.18`). 
 
@@ -65,7 +65,7 @@
 
 > **Đợt 2026-12-12 chiều (`v=5.21`, đã deploy `7def4ab`):** mục 31 (Giải đấu mở có lệ phí).
 
-> **Đợt 2026-12-12 tối (`v=5.22`):** mục 31 phần 2 — vòng bảng → loại trực tiếp, lịch thi đấu theo sân và giờ, ảnh nhánh đấu gửi Zalo, xuất Excel, nhà tài trợ giải. Sửa frontend lần tới nhớ tăng lên `v=5.23`.
+> **Đợt 2026-12-12 tối (`v=5.22`, đã deploy `c6cdb09`):** mục 31 phần 2 — vòng bảng → loại trực tiếp, lịch thi đấu theo sân và giờ, ảnh nhánh đấu gửi Zalo, xuất Excel, nhà tài trợ giải. Sửa frontend lần tới nhớ tăng lên `v=5.23`.
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
