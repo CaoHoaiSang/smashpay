@@ -6791,6 +6791,341 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* Player profile (hồ sơ người chơi) */
+.rank-list .rank-row[data-player] {
+  grid-template-columns: 30px 34px minmax(0, 1fr) auto 12px;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.rank-list .rank-row[data-player]:hover,
+.rank-list .rank-row[data-player]:focus-visible {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(16, 185, 129, 0.16);
+  outline: none;
+}
+
+.rank-chevron {
+  color: #94a3b8;
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ranking-tip {
+  margin: 6px 2px 0;
+}
+
+.player-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, #ecfdf5 0%, #fdf2f8 100%);
+  border: 1px solid #bbf7d0;
+}
+
+.player-avatar {
+  width: 56px;
+  height: 56px;
+  font-size: 1.15rem;
+  flex: 0 0 auto;
+}
+
+.player-hero-main {
+  min-width: 0;
+}
+
+.player-hero-name {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #065f46;
+}
+
+.player-rank {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fde68a;
+  color: #92400e;
+  font-size: 0.8rem;
+  vertical-align: 2px;
+}
+
+.player-hero-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: 0.9rem;
+}
+
+.player-hero-stats strong {
+  font-size: 1.35rem;
+  color: #047857;
+}
+
+.player-hero-sub {
+  margin-top: 2px;
+  color: var(--text-muted, #64748b);
+  font-size: 0.85rem;
+}
+
+.player-streak {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.player-streak.is-hot {
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.player-chart-wrap {
+  margin-top: 12px;
+  padding: 8px 6px 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #fff;
+}
+
+.player-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pc-line {
+  fill: none;
+  stroke: #10b981;
+  stroke-width: 2.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.pc-base {
+  stroke: #cbd5e1;
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.pc-label {
+  fill: #94a3b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.pc-peak {
+  fill: #d97706;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.pc-dot-win {
+  fill: #fff;
+  stroke: #059669;
+  stroke-width: 2;
+}
+
+.pc-dot-loss {
+  fill: #fff;
+  stroke: #f43f5e;
+  stroke-width: 2;
+}
+
+.player-records {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 10px 2px 0;
+  font-size: 0.9rem;
+}
+
+.player-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.player-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.player-chip:hover {
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.player-chip-partner {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+.player-chip-tough {
+  background: #fff1f2;
+  border-color: #fecdd3;
+}
+
+.player-chip-easy {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.player-chip-avatar {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+}
+
+.player-chip-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.player-chip-text small {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: #64748b;
+}
+
+.player-chip-text span {
+  font-size: 0.8rem;
+  color: #64748b;
+}
+
+.player-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.player-table h4,
+.player-recent-title {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  color: #065f46;
+}
+
+.player-table ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.player-table li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px 40px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.player-table li:hover {
+  background: #f1f5f9;
+}
+
+.player-table li span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player-table li b {
+  text-align: right;
+}
+
+.player-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #fee2e2;
+  overflow: hidden;
+}
+
+.player-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34d399, #10b981);
+}
+
+.player-recent-title {
+  margin-top: 16px;
+}
+
+.player-recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.player-recent-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.player-recent-badge {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-weight: 800;
+  font-size: 0.8rem;
+  color: #fff;
+  background: #f43f5e;
+}
+
+.player-recent-row.is-win .player-recent-badge {
+  background: #10b981;
+}
+
+.player-recent-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 0.9rem;
+}
+
+.player-recent-main small {
+  color: #64748b;
+}
+
 /* Match typed in by hand (Nhập trận) */
 .save-match-summary.is-manual {
   background: #f0f9ff;

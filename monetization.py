@@ -45,6 +45,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "fund_remind",
         "tournament_open",
         "tournament_share",
+        "player_profile_open",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]

@@ -6217,6 +6217,202 @@ function rankingPointsHtml(points) {
   return `<b class="match-pts ${cls}">${sign}${Math.abs(n)}</b>`;
 }
 
+// =========================================
+// PLAYER PROFILE (HỒ SƠ NGƯỜI CHƠI)
+// =========================================
+
+const playerState = { memberId: null, data: null, error: "", seq: 0 };
+
+async function openPlayerProfile(memberId) {
+  if (!state.group || !memberId) return;
+  const seq = ++playerState.seq;
+  playerState.memberId = memberId;
+  playerState.data = null;
+  playerState.error = "";
+  renderPlayerProfile();
+  if (document.getElementById("modal-player")?.classList.contains("hidden")) openModal("modal-player");
+  document.getElementById("player-body")?.scrollTo?.(0, 0);
+  trackMonetizationEvent("player_profile_open", "ranking");
+  try {
+    const data = await api(`/api/matches/players/${memberId}`);
+    if (seq === playerState.seq) playerState.data = data;
+  } catch (err) {
+    if (seq === playerState.seq) playerState.error = err.message;
+  }
+  if (seq === playerState.seq) renderPlayerProfile();
+}
+
+function playerChartSvg(history, base) {
+  const points = [{ rating: base, won: null }, ...history];
+  if (points.length < 2) return "";
+  // Draw at the box's real width so the text keeps its size on a wide screen.
+  const boxWidth = document.getElementById("player-body")?.clientWidth || 340;
+  const W = Math.round(Math.min(640, Math.max(280, boxWidth - 30)));
+  const H = W > 420 ? 190 : 160;
+  const padX = 14;
+  const padTop = 14;
+  const padBottom = 20;
+  const values = points.map((p) => p.rating);
+  let lo = Math.min(base, ...values);
+  let hi = Math.max(base, ...values);
+  if (hi - lo < 30) {
+    const mid = (hi + lo) / 2;
+    lo = mid - 15;
+    hi = mid + 15;
+  }
+  const x = (i) => padX + (i * (W - padX * 2)) / (points.length - 1);
+  const y = (v) => padTop + ((hi - v) * (H - padTop - padBottom)) / (hi - lo);
+  const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(p.rating).toFixed(1)}`).join(" ");
+  const area = `${line} L${x(points.length - 1).toFixed(1)} ${H - padBottom} L${x(0).toFixed(1)} ${H - padBottom} Z`;
+  const showDots = points.length <= 40;
+  const dots = showDots
+    ? points
+        .slice(1)
+        .map(
+          (p, i) =>
+            `<circle cx="${x(i + 1).toFixed(1)}" cy="${y(p.rating).toFixed(1)}" r="3.4" class="${p.won ? "pc-dot-win" : "pc-dot-loss"}"><title>${p.won ? "Thắng" : "Thua"} · ${p.rating}</title></circle>`
+        )
+        .join("")
+    : "";
+  const peakIndex = values.lastIndexOf(Math.max(...values));
+  const peakX = x(peakIndex);
+  const peakAnchor = peakX > W - 40 ? "end" : peakX < 40 ? "start" : "middle";
+  const baseY = y(base).toFixed(1);
+  return `
+    <svg class="player-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Điểm qua ${history.length} trận, từ ${base} đến ${values[values.length - 1]}">
+      <defs>
+        <linearGradient id="pc-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#34d399" stop-opacity=".45" />
+          <stop offset="1" stop-color="#a7f3d0" stop-opacity="0" />
+        </linearGradient>
+      </defs>
+      <line x1="${padX}" x2="${W - padX}" y1="${baseY}" y2="${baseY}" class="pc-base" />
+      <text x="${W - padX}" y="${(Number(baseY) - 4).toFixed(1)}" text-anchor="end" class="pc-label">${base}</text>
+      <path d="${area}" fill="url(#pc-fill)" />
+      <path d="${line}" class="pc-line" />
+      ${dots}
+      <text x="${(peakAnchor === "end" ? peakX + 4 : peakX).toFixed(1)}" y="${Math.max(10, y(values[peakIndex]) - 7).toFixed(1)}" text-anchor="${peakAnchor}" class="pc-peak">★ ${values[peakIndex]}</text>
+      <text x="${padX}" y="${H - 5}" class="pc-label">Bắt đầu</text>
+      <text x="${W - padX}" y="${H - 5}" text-anchor="end" class="pc-label">Trận ${history.length}</text>
+    </svg>`;
+}
+
+function playerPersonChip(row, kind) {
+  if (!row) return "";
+  const labels = {
+    partner: ["Đồng đội hợp nhất", `${row.wins}/${row.played} trận thắng cùng nhau`],
+    tough: ["Đối thủ khó chơi", `Mới thắng ${row.wins}/${row.played} trận gặp nhau`],
+    easy: ["Hay thắng nhất", `Thắng ${row.wins}/${row.played} trận gặp nhau`],
+  }[kind];
+  return `
+    <button type="button" class="player-chip player-chip-${kind}" data-player-open="${Number(row.member_id)}">
+      <span class="avatar-circle player-chip-avatar" style="${getAvatarStyle(row.name, row.member_id)}">${escapeHtml(getInitials(row.name))}</span>
+      <span class="player-chip-text">
+        <small>${labels[0]}</small>
+        <strong>${escapeHtml(row.name)}</strong>
+        <span>${labels[1]}</span>
+      </span>
+    </button>`;
+}
+
+function renderPlayerProfile() {
+  const body = document.getElementById("player-body");
+  const title = document.getElementById("player-modal-title");
+  if (!body) return;
+  const d = playerState.data;
+  if (!d) {
+    if (title) title.textContent = "Hồ sơ người chơi";
+    body.innerHTML = playerState.error
+      ? `<div class="ranking-empty"><p>${escapeHtml(playerState.error)}</p><button type="button" class="btn btn-secondary btn-sm" onclick="openPlayerProfile(playerState.memberId)">Thử lại</button></div>`
+      : `<p class="muted small">Đang tải hồ sơ…</p>`;
+    return;
+  }
+  if (title) title.textContent = d.name;
+  const rankRow = (rankingState.data?.ratings || []).find((r) => Number(r.member_id) === Number(d.member_id));
+  if (!d.matches) {
+    body.innerHTML = `
+      <div class="ranking-empty">
+        <p><strong>${escapeHtml(d.name)}</strong> chưa có trận nào được lưu.</p>
+        <p class="muted small">Lưu kết quả từ Bảng điểm, bấm "Nhập trận" hoặc đánh Giải mini để bắt đầu có điểm (mọi người bắt đầu từ ${d.base_rating}).</p>
+      </div>`;
+    return;
+  }
+  const change = d.rating - d.base_rating;
+  const streak = d.streak || {};
+  const streakText = streak.length >= 2 ? (streak.kind === "W" ? `🔥 Đang thắng ${streak.length} trận liền` : `Đang thua ${streak.length} trận liền — cố lên!`) : "";
+  const rec = d.records || {};
+  const recLine = (label, r) =>
+    r && r.played ? `<span><b>${label}</b> ${r.wins}/${r.played} thắng (${Math.round((100 * r.wins) / r.played)}%)</span>` : "";
+  const chips = [
+    playerPersonChip(d.best_partner, "partner"),
+    playerPersonChip(d.toughest_opponent, "tough"),
+    playerPersonChip(d.favourite_opponent, "easy"),
+  ].join("");
+  const pairTable = (rows, label) =>
+    rows && rows.length
+      ? `<div class="player-table">
+          <h4>${label}</h4>
+          <ul>${rows
+            .map(
+              (r) => `
+              <li data-player-open="${Number(r.member_id)}" role="button" tabindex="0">
+                <span>${escapeHtml(r.name)}</span>
+                <span class="player-bar"><i style="width:${Math.max(4, r.win_rate)}%"></i></span>
+                <b>${r.wins}/${r.played}</b>
+              </li>`
+            )
+            .join("")}</ul>
+        </div>`
+      : "";
+  const names = (side) => side.map((p) => escapeHtml(p.name)).join(" & ");
+  const recent = (d.recent || [])
+    .map((m) => {
+      const onA = m.side_a.some((p) => Number(p.id) === Number(d.member_id));
+      const won = (m.winner === "A") === onA;
+      const pts = onA ? m.points_a : m.points_b;
+      const mine = onA ? m.side_a : m.side_b;
+      const theirs = onA ? m.side_b : m.side_a;
+      const partner = mine.filter((p) => Number(p.id) !== Number(d.member_id));
+      return `
+        <li class="player-recent-row ${won ? "is-win" : "is-loss"}">
+          <span class="player-recent-badge">${won ? "T" : "B"}</span>
+          <span class="player-recent-main">
+            <span>${partner.length ? `cùng ${names(partner)} ` : ""}gặp ${names(theirs)}</span>
+            <small>${formatMatchTime(m.played_at)} · ${(m.set_scores || []).map(([a, b]) => (onA ? `${a}–${b}` : `${b}–${a}`)).join(", ")}</small>
+          </span>
+          ${rankingPointsHtml(pts)}
+        </li>`;
+    })
+    .join("");
+  body.innerHTML = `
+    <div class="player-hero">
+      <span class="avatar-circle player-avatar" style="${getAvatarStyle(d.name, d.member_id)}">${escapeHtml(getInitials(d.name))}</span>
+      <div class="player-hero-main">
+        <div class="player-hero-name">${escapeHtml(d.name)}${rankRow ? ` <span class="player-rank">#${rankRow.rank}</span>` : ""}${
+          d.provisional ? ` <span class="badge badge-neutral rank-new">Mới</span>` : ""
+        }</div>
+        <div class="player-hero-stats">
+          <span><strong>${d.rating}</strong> điểm</span>
+          <span class="${change >= 0 ? "pts-up" : "pts-down"}">${change >= 0 ? "+" : "−"}${Math.abs(change)} từ đầu</span>
+          <span>Cao nhất ${d.peak}</span>
+        </div>
+        <div class="player-hero-sub">${d.matches} trận · ${d.win_rate}% thắng${d.best_win_streak >= 2 ? ` · chuỗi thắng dài nhất ${d.best_win_streak}` : ""}</div>
+      </div>
+    </div>
+    ${streakText ? `<div class="player-streak ${streak.kind === "W" ? "is-hot" : ""}">${streakText}</div>` : ""}
+    <div class="player-chart-wrap">
+      ${playerChartSvg(d.history || [], d.base_rating)}
+      ${d.history_trimmed ? `<p class="muted small">Biểu đồ hiện các trận trong 30 ngày gần đây.</p>` : ""}
+    </div>
+    <div class="player-records">${recLine("Đánh đôi", rec.doubles)}${recLine("Đánh đơn", rec.singles)}</div>
+    ${chips ? `<div class="player-chips">${chips}</div>` : `<p class="muted small">Đánh thêm vài trận (mỗi cặp từ ${d.min_pair_matches} trận) để app tìm ra đồng đội hợp nhất và đối thủ khó chơi.</p>`}
+    <div class="player-tables">
+      ${pairTable(d.partners, "Đánh cùng")}
+      ${pairTable(d.opponents, "Đối đầu (thắng/gặp)")}
+    </div>
+    ${recent ? `<h4 class="player-recent-title">Trận gần đây</h4><ol class="player-recent">${recent}</ol>` : ""}`;
+}
+
 function renderRanking() {
   const body = document.getElementById("ranking-body");
   const refreshBtn = document.getElementById("btn-ranking-refresh");
@@ -6253,7 +6449,7 @@ function renderRanking() {
         .map((f) => `<i class="form-dot ${f === "W" ? "form-win" : "form-loss"}" title="${f === "W" ? "Thắng" : "Thua"}"></i>`)
         .join("");
       return `
-        <li class="rank-row${r.rank <= 3 ? ` rank-top rank-top-${r.rank}` : ""}">
+        <li class="rank-row${r.rank <= 3 ? ` rank-top rank-top-${r.rank}` : ""}" data-player="${Number(r.member_id)}" role="button" tabindex="0" title="Xem hồ sơ ${escapeHtml(r.name)}">
           <span class="rank-pos">${r.rank <= 3 ? medals[r.rank - 1] : `#${r.rank}`}</span>
           <span class="avatar-circle rank-avatar" style="${getAvatarStyle(r.name, r.member_id)}">${escapeHtml(getInitials(r.name))}</span>
           <span class="rank-main">
@@ -6263,6 +6459,7 @@ function renderRanking() {
             <span class="rank-meta">${r.matches} trận · ${r.win_rate}% thắng <span class="rank-form" title="Phong độ ${(r.form || []).length} trận gần nhất (mới nhất bên phải)">${form}</span></span>
           </span>
           <strong class="rank-rating" title="Điểm cao nhất: ${r.peak}">${r.rating}</strong>
+          <span class="rank-chevron" aria-hidden="true">›</span>
         </li>`;
     })
     .join("");
@@ -6298,6 +6495,7 @@ function renderRanking() {
   const unranked = (state.members || []).length - (data.ratings || []).length;
   body.innerHTML = `
     <ol class="rank-list">${rows}</ol>
+    <p class="muted small ranking-tip">Bấm vào một người để xem biểu đồ điểm, đồng đội hợp nhất và đối thủ khó chơi.</p>
     ${unranked > 0 ? `<p class="muted small ranking-unranked">${unranked} thành viên chưa có trận nào được lưu.</p>` : ""}
     <details class="ranking-history"${rankingState.historyOpen ? " open" : ""} ontoggle="rankingState.historyOpen = this.open">
       <summary>📜 Lịch sử trận (${data.visible_matches})</summary>
@@ -6333,6 +6531,22 @@ function bindRankingEvents() {
     });
   });
   document.getElementById("btn-open-manual-match")?.addEventListener("click", openManualMatchModal);
+  const rankingBody = document.getElementById("ranking-body");
+  rankingBody?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-player]");
+    if (row) openPlayerProfile(Number(row.dataset.player));
+  });
+  rankingBody?.addEventListener("keydown", (e) => {
+    const row = e.target.closest("[data-player]");
+    if (row && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      openPlayerProfile(Number(row.dataset.player));
+    }
+  });
+  document.getElementById("player-body")?.addEventListener("click", (e) => {
+    const other = e.target.closest("[data-player-open]");
+    if (other) openPlayerProfile(Number(other.dataset.playerOpen));
+  });
   document.getElementById("save-match-summary")?.addEventListener("input", () => {
     if (rankingState.saveContext === "manual") refreshManualMatchState();
   });

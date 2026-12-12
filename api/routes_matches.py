@@ -13,7 +13,16 @@ from api.schemas import MatchIn, PairingIn
 from database import db_cursor
 from monetization import VN_TZ, pro_is_active, record_monetization_event
 from pairing import plan_round
-from rating import BASE_RATING, K_FACTOR, PROVISIONAL_MATCHES, compute_ratings, leaderboard, summarize_sets
+from rating import (
+    BASE_RATING,
+    K_FACTOR,
+    MIN_PAIR_MATCHES,
+    PROVISIONAL_MATCHES,
+    compute_ratings,
+    leaderboard,
+    player_profile,
+    summarize_sets,
+)
 
 router = APIRouter()
 
@@ -123,6 +132,54 @@ def list_matches(
         "base_rating": BASE_RATING,
         "k_factor": K_FACTOR,
         "provisional_matches": PROVISIONAL_MATCHES,
+    }
+
+
+@router.get("/api/matches/players/{member_id}")
+def get_player_profile(member_id: int, access: Dict[str, Any] = Depends(require_access)):
+    """One member's rating line, partners, opponents and recent matches (group only)."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        members = _member_names(cur, group_id)
+        if member_id not in members:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thành viên trong nhóm.")
+        matches = _load_matches(cur, group_id)
+    result = compute_ratings(matches)
+    profile = player_profile(matches, result["deltas"], member_id)
+    stats = result["players"].get(member_id)
+
+    def named(row):
+        return {**row, "name": members.get(row["member_id"], {}).get("name", "?")} if row else None
+
+    history = profile["history"]
+    full = full_history_allowed(access)
+    if not full:
+        cutoff = (_now_vn() - timedelta(days=FREE_HISTORY_DAYS)).strftime(_TIME_FMT)
+        history = [h for h in history if (h["played_at"] or "") >= cutoff]
+    mine = {h["match_id"] for h in history}
+    recent = [m for m in reversed(matches) if m["id"] in mine][:10]
+    return {
+        "member_id": member_id,
+        "name": members[member_id]["name"],
+        "rating": stats["rating"] if stats else BASE_RATING,
+        "peak": stats["peak"] if stats else BASE_RATING,
+        "matches": stats["matches"] if stats else 0,
+        "wins": stats["wins"] if stats else 0,
+        "win_rate": stats["win_rate"] if stats else 0,
+        "provisional": stats["provisional"] if stats else True,
+        "history": history,
+        "history_trimmed": len(history) < len(profile["history"]),
+        "records": profile["records"],
+        "streak": profile["streak"],
+        "best_win_streak": profile["best_win_streak"],
+        "best_partner": named(profile["best_partner"]),
+        "toughest_opponent": named(profile["toughest_opponent"]),
+        "favourite_opponent": named(profile["favourite_opponent"]),
+        "partners": [named(r) for r in profile["partners"][:8]],
+        "opponents": [named(r) for r in profile["opponents"][:8]],
+        "recent": [_public_match(m, result["deltas"][m["id"]], members) for m in recent],
+        "min_pair_matches": MIN_PAIR_MATCHES,
+        "base_rating": BASE_RATING,
     }
 
 

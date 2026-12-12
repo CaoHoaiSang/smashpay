@@ -110,3 +110,40 @@ class SetScoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlayerProfileTest(unittest.TestCase):
+    def test_history_partners_opponents_and_streaks(self):
+        from rating import compute_ratings, player_profile
+
+        # 1 = An, 2 = Bình, 3 = Chi, 4 = Dũng
+        matches = [
+            {"id": 1, "side_a": [1, 2], "side_b": [3, 4], "winner": "A"},
+            {"id": 2, "side_a": [1, 2], "side_b": [3, 4], "winner": "A"},
+            {"id": 3, "side_a": [1, 3], "side_b": [2, 4], "winner": "B"},
+            {"id": 4, "side_a": [1], "side_b": [4], "winner": "B"},
+            {"id": 5, "side_a": [4], "side_b": [1], "winner": "A"},
+            {"id": 6, "side_a": [2], "side_b": [3], "winner": "A"},
+        ]
+        result = compute_ratings(matches)
+        profile = player_profile(matches, result["deltas"], 1)
+        # Rating line ends at the replayed rating, one point per match An played.
+        self.assertEqual([h["match_id"] for h in profile["history"]], [1, 2, 3, 4, 5])
+        self.assertEqual(profile["history"][-1]["rating"], result["players"][1]["rating"])
+        self.assertEqual(profile["records"], {"singles": {"played": 2, "wins": 0}, "doubles": {"played": 3, "wins": 2}})
+        # Bình: 2 matches together, both won. Chi: only 1 together, so not named.
+        self.assertEqual(profile["best_partner"]["member_id"], 2)
+        self.assertEqual(profile["best_partner"]["win_rate"], 100)
+        # Dũng beat An in all 3 singles/doubles meetings but the first two doubles.
+        toughest = profile["toughest_opponent"]
+        self.assertEqual(toughest["member_id"], 4)
+        self.assertEqual((toughest["played"], toughest["wins"]), (5, 2))
+        self.assertEqual(profile["streak"], {"kind": "L", "length": 3})
+        self.assertEqual(profile["best_win_streak"], 2)
+        # Chi: An won 2 of 2 against Chi.
+        self.assertEqual(profile["favourite_opponent"]["member_id"], 3)
+        # Someone with no matches gets an empty story.
+        empty = player_profile(matches, result["deltas"], 99)
+        self.assertEqual(empty["history"], [])
+        self.assertIsNone(empty["best_partner"])
+        self.assertEqual(empty["streak"], {"kind": "", "length": 0})

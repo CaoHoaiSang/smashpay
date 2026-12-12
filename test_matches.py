@@ -299,3 +299,28 @@ def test_back_dated_match_typed_by_hand():
         assert days == [yesterday, today.isoformat()]
         # Today's date given explicitly behaves like "now".
         assert post(today.isoformat(), ([21, 10],)).status_code == 201
+
+
+def test_player_profile_is_group_only_and_named():
+    with TestClient(app) as client:
+        token, _, ids = _new_group(client, "CLB Hồ Sơ", ["An", "Bình", "Chi", "Dũng"])
+        other_token, _, other_ids = _new_group(client, "CLB Khác", ["Xuân"])
+        for _ in range(2):
+            assert _save(client, token, [ids["An"], ids["Bình"]], [ids["Chi"], ids["Dũng"]], [[21, 15]]).status_code in (200, 201)
+            # Different scores so the second save is not a double tap.
+            _save(client, token, [ids["An"], ids["Bình"]], [ids["Chi"], ids["Dũng"]], [[21, 17]])
+        res = client.get(f"/api/matches/players/{ids['An']}", headers=_auth(token))
+        assert res.status_code == 200, res.text
+        profile = res.json()
+        assert profile["name"] == "An" and profile["matches"] == 2 and profile["wins"] == 2
+        assert profile["best_partner"]["name"] == "Bình" and profile["best_partner"]["played"] == 2
+        assert profile["favourite_opponent"]["name"] in ("Chi", "Dũng")
+        assert profile["toughest_opponent"] is None
+        assert [h["rating"] for h in profile["history"]][-1] == profile["rating"]
+        assert len(profile["recent"]) == 2 and profile["recent"][0]["side_a"][0]["name"] == "An"
+
+        fresh = client.get(f"/api/matches/players/{other_ids['Xuân']}", headers=_auth(other_token)).json()
+        assert fresh["matches"] == 0 and fresh["rating"] == fresh["base_rating"] and fresh["history"] == []
+        # Another group's member is not visible.
+        assert client.get(f"/api/matches/players/{other_ids['Xuân']}", headers=_auth(token)).status_code == 404
+        assert client.get(f"/api/matches/players/{ids['An']}").status_code == 401

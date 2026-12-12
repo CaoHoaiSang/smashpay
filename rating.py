@@ -147,3 +147,81 @@ def leaderboard(players: Dict[int, Dict[str, Any]], names: Optional[Dict[int, st
     for index, row in enumerate(rows, start=1):
         row["rank"] = index
     return rows
+
+
+MIN_PAIR_MATCHES = 2  # a partner or opponent needs this many matches to be named "best"/"toughest"
+
+
+def player_profile(matches: Iterable[Dict[str, Any]], deltas: Dict[Any, Dict[str, Any]], member_id: int) -> Dict[str, Any]:
+    """One player's story from the replayed matches (same order as compute_ratings).
+
+    Returns the rating after every match they played, partner and opponent records,
+    singles/doubles records and streaks. Partners and opponents are member ids; the
+    caller adds names.
+    """
+    member_id = int(member_id)
+    rating = BASE_RATING
+    history: List[Dict[str, Any]] = []
+    partners: Dict[int, Dict[str, int]] = {}
+    opponents: Dict[int, Dict[str, int]] = {}
+    records = {"singles": {"played": 0, "wins": 0}, "doubles": {"played": 0, "wins": 0}}
+    streak_kind, streak_len, best_win_streak = "", 0, 0
+    for match in matches:
+        side_a = [int(m) for m in match["side_a"]]
+        side_b = [int(m) for m in match["side_b"]]
+        if member_id in side_a:
+            mine, theirs, key = side_a, side_b, "a"
+        elif member_id in side_b:
+            mine, theirs, key = side_b, side_a, "b"
+        else:
+            continue
+        won = match["winner"] == key.upper()
+        points = int(deltas[match.get("id")][key])
+        rating += points
+        history.append({"match_id": match.get("id"), "played_at": match.get("played_at"), "points": points, "rating": rating, "won": won})
+        kind = "doubles" if len(mine) == 2 else "singles"
+        records[kind]["played"] += 1
+        records[kind]["wins"] += int(won)
+        for pid in mine:
+            if pid != member_id:
+                rec = partners.setdefault(pid, {"played": 0, "wins": 0})
+                rec["played"] += 1
+                rec["wins"] += int(won)
+        for oid in theirs:
+            rec = opponents.setdefault(oid, {"played": 0, "wins": 0})
+            rec["played"] += 1
+            rec["wins"] += int(won)
+        result = "W" if won else "L"
+        streak_len = streak_len + 1 if result == streak_kind else 1
+        streak_kind = result
+        if result == "W":
+            best_win_streak = max(best_win_streak, streak_len)
+
+    def table(recs: Dict[int, Dict[str, int]]) -> List[Dict[str, Any]]:
+        rows = [
+            {"member_id": mid, **rec, "win_rate": round(100.0 * rec["wins"] / rec["played"]) if rec["played"] else 0}
+            for mid, rec in recs.items()
+        ]
+        rows.sort(key=lambda r: (-r["played"], -r["win_rate"], r["member_id"]))
+        return rows
+
+    partner_rows, opponent_rows = table(partners), table(opponents)
+    enough = lambda rows: [r for r in rows if r["played"] >= MIN_PAIR_MATCHES]  # noqa: E731
+    best_partner = max(enough(partner_rows), key=lambda r: (r["win_rate"], r["wins"], -r["member_id"]), default=None)
+    toughest = min(enough(opponent_rows), key=lambda r: (r["win_rate"], -r["played"], r["member_id"]), default=None)
+    favourite = max(enough(opponent_rows), key=lambda r: (r["win_rate"], r["wins"], -r["member_id"]), default=None)
+    if toughest and toughest["win_rate"] >= 50:
+        toughest = None  # nobody they lose to more often than they win
+    if favourite and favourite["win_rate"] <= 50:
+        favourite = None  # nobody they beat more often than they lose to
+    return {
+        "history": history,
+        "partners": partner_rows,
+        "opponents": opponent_rows,
+        "best_partner": best_partner,
+        "toughest_opponent": toughest,
+        "favourite_opponent": favourite,
+        "records": records,
+        "streak": {"kind": streak_kind, "length": streak_len},
+        "best_win_streak": best_win_streak,
+    }
