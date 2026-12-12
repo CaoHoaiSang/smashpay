@@ -1715,7 +1715,9 @@ function koCardHtml(t, m, selectedNo) {
   return `<button type="button" class="ko-match${scored ? " is-done" : ""}${ready && !scored ? " is-ready" : ""}${
     m.no === selectedNo ? " is-selected" : ""
   }" data-ko-select="${m.no}" aria-pressed="${m.no === selectedNo}">
-      <span class="ko-no">Trận ${m.no}${ready && !scored ? ` <i>chưa đánh</i>` : ""}</span>
+      <span class="ko-no">Trận ${m.no}${m.court ? ` · ${escapeHtml(m.time || `L${m.turn + 1}`)} · S${m.court}` : ""}${
+        ready && !scored ? ` <i>chưa đánh</i>` : ""
+      }</span>
       ${side("a")}${side("b")}
     </button>`;
 }
@@ -1723,7 +1725,7 @@ function koCardHtml(t, m, selectedNo) {
 function renderKnockoutBracket(t, selectedNo = tournamentState.koSelected) {
   const rounds = t.rounds || 1;
   const size = 2 ** rounds;
-  const selected = koPickMatch(t, selectedNo);
+  const selected = selectedNo === 0 ? null : koPickMatch(t, selectedNo);
   const bracket = t.matches.filter((m) => m.stage !== "third");
   const third = t.matches.find((m) => m.stage === "third");
   const byRound = new Map();
@@ -1744,8 +1746,12 @@ function renderKnockoutBracket(t, selectedNo = tournamentState.koSelected) {
       } else if (r === 1) {
         // A bye: that team starts in round 2.
         const next = byRound.get(2)?.get(Math.floor(s / 2));
-        const who = next ? next[s % 2 === 0 ? "a_name" : "b_name"] : "";
-        cells.push(`<div class="ko-bye"><span class="ko-name">${escapeHtml(who || "—")}</span><small>miễn vòng đầu</small></div>`);
+        const side = s % 2 === 0 ? "a" : "b";
+        const who = next ? next[`${side}_name`] : "";
+        const hint = next && !who ? next[`${side}_hint`] : "";
+        cells.push(
+          `<div class="ko-bye"><span class="ko-name${who ? "" : " is-tbd"}">${escapeHtml(who || hint || "—")}</span><small>miễn vòng đầu</small></div>`
+        );
       }
     }
     if (!name) name = [...(byRound.get(r)?.values() || [])][0]?.round_name || "";
@@ -5206,7 +5212,16 @@ const openTourState = {
   publicEventId: null,
   publicKo: null,
   publicPayId: null,
+  view: null, // "schedule" shows the court schedule instead of an event
+  draw: null, // { evId, format, groups, advance } chosen before the draw
+  publicView: null,
+  publicMineOnly: false,
+  selling: true, // last known: does the site owner sell "Mở khóa giải lớn"?
 };
+const OT_GROUP_MIN = 3;
+const OT_GROUP_MAX = 8;
+const OT_MAX_GROUPS = 16;
+const OT_SPONSORS_MAX = 6;
 
 function openTourLink(token) {
   return `${window.location.origin}/?giai=${encodeURIComponent(token)}`;
@@ -5325,7 +5340,41 @@ function openOpenTourForm(t = null) {
     ? signupDepositReceiverOptions(t?.receiver_member_id)
     : `<option value="">Chưa ai có STK — thêm ở tab Thành viên</option>`;
   renderOtEventRows(t ? t.events : [{ name: "Đôi nam", kind: "doubles", fee: 200000, max_entries: 32 }]);
+  document.getElementById("input-ot-courts").value = t?.courts ? String(t.courts) : "";
+  document.getElementById("input-ot-minutes").value = String(t?.match_minutes || 20);
+  renderOtSponsorRows(t?.sponsors || [], otSponsorLimit(t));
   openModal("modal-open-tour-edit");
+}
+
+function otSponsorLimit(t) {
+  if (t) return t.sponsor_limit || 1;
+  return openTourState.selling ? 1 : OT_SPONSORS_MAX;
+}
+
+function otSponsorRowHtml(sp = {}) {
+  return `<div class="ot-sponsor-row" data-ot-sponsor-row>
+      <input type="text" class="ot-sp-name" maxlength="60" placeholder="Tên shop / sân / hãng" value="${escapeHtml(sp.name || "")}" aria-label="Tên nhà tài trợ" />
+      <input type="text" inputmode="url" autocapitalize="off" spellcheck="false" class="ot-sp-url" maxlength="300" placeholder="Link (https://…) — tùy chọn" value="${escapeHtml(sp.url || "")}" aria-label="Link nhà tài trợ" />
+      <input type="text" class="ot-sp-note" maxlength="80" placeholder="Ưu đãi / lời nhắn — tùy chọn" value="${escapeHtml(sp.note || "")}" aria-label="Lời nhắn của nhà tài trợ" />
+      <button type="button" class="ot-x" data-ot-sponsor-remove aria-label="Bỏ nhà tài trợ này">&times;</button>
+    </div>`;
+}
+
+function renderOtSponsorRows(list, limit) {
+  const box = document.getElementById("ot-sponsors");
+  box.dataset.limit = String(limit);
+  box.innerHTML = list.map(otSponsorRowHtml).join("");
+  otSponsorHint();
+}
+
+function otSponsorHint() {
+  const box = document.getElementById("ot-sponsors");
+  const limit = Number(box.dataset.limit) || 1;
+  const count = box.querySelectorAll("[data-ot-sponsor-row]").length;
+  document.getElementById("btn-ot-sponsor-add").disabled = count >= limit;
+  document.getElementById("ot-sponsor-hint").textContent = `Hiện trên trang đăng ký và ảnh nhánh đấu, luôn kèm nhãn “Tài trợ”. Ban tổ chức tự thỏa thuận với nhà tài trợ.${
+    limit < OT_SPONSORS_MAX ? ` Giải chưa mở khóa hiện ${limit} nhà tài trợ — mở khóa giải lớn để hiện tới ${OT_SPONSORS_MAX}.` : ` Tối đa ${limit}.`
+  }`;
 }
 
 function readOpenTourForm() {
@@ -5349,6 +5398,15 @@ function readOpenTourForm() {
     points: Number(document.getElementById("select-ot-points").value) || 21,
     third_place: document.getElementById("input-ot-third").checked,
     events,
+    courts: Math.min(20, Math.max(0, Math.round(Number(document.getElementById("input-ot-courts").value) || 0))),
+    match_minutes: Math.min(90, Math.max(5, Math.round(Number(document.getElementById("input-ot-minutes").value) || 20))),
+    sponsors: [...document.querySelectorAll("#ot-sponsors [data-ot-sponsor-row]")]
+      .map((row) => ({
+        name: row.querySelector(".ot-sp-name").value.trim(),
+        url: row.querySelector(".ot-sp-url").value.trim(),
+        note: row.querySelector(".ot-sp-note").value.trim(),
+      }))
+      .filter((sp) => sp.name),
   };
 }
 
@@ -5362,6 +5420,8 @@ async function submitOpenTourForm(e) {
   if (body.events.some((ev) => ev.fee > 0) && !body.receiver_member_id) {
     return showToast("Có lệ phí thì cần người nhận có số tài khoản (thêm STK ở tab Thành viên).");
   }
+  const badLink = body.sponsors.find((sp) => sp.url && !/^https?:\/\//i.test(sp.url));
+  if (badLink) return showToast(`Link của ${badLink.name} phải bắt đầu bằng https://`);
   const btn = document.getElementById("btn-ot-save");
   btn.disabled = true;
   try {
@@ -5396,6 +5456,8 @@ async function openOpenTourManage(id) {
   openTourState.koSelected = null;
   openTourState.scoreEdit = null;
   openTourState.showUnlock = false;
+  openTourState.view = null;
+  openTourState.draw = null;
   const body = document.getElementById("open-tour-body");
   body.innerHTML = `<p class="muted small">Đang mở giải…</p>`;
   openModal("modal-open-tour");
@@ -5420,6 +5482,7 @@ function otShareText(t) {
   });
   if (t.reg_deadline) lines.push(`⏰ Hạn đăng ký: ${signupWhen(t.reg_deadline)}`);
   if (t.events.some((ev) => ev.fee)) lines.push("💳 Lệ phí chuyển thẳng cho ban tổ chức qua mã QR trong link (đúng số tiền, đúng nội dung).");
+  if (t.sponsors?.length) lines.push(`🤝 Tài trợ: ${t.sponsors.map((sp) => sp.name).join(", ")}`);
   lines.push(`👉 Đăng ký: ${openTourLink(t.token)}`);
   return lines.join("\n");
 }
@@ -5443,11 +5506,18 @@ function otResultText(t, ev) {
   (b.placements || [])
     .filter((p) => p.place <= 4)
     .forEach((p) => lines.push(`${medal[p.place] || "🎖️"} ${p.label}: ${p.name}`));
+  if (b.groups) {
+    lines.push("", `Vòng bảng (lấy ${b.advance === 2 ? "nhất, nhì" : "đội nhất"} mỗi bảng):`);
+    b.groups.forEach((g) =>
+      lines.push(`Bảng ${g.name}${g.done ? "" : " (đang đánh)"}: ${g.rows.map((r) => `${r.rank}. ${r.name} ${r.won}T`).join(" · ")}`)
+    );
+  }
   const scored = b.matches.filter((m) => m.score_a !== null && m.score_b !== null);
   if (scored.length) {
-    lines.push("", "Kết quả:");
+    lines.push("", b.groups ? "Vòng loại trực tiếp:" : "Kết quả:");
     scored.forEach((m) => lines.push(`${m.round_name}: ${m.a_name} ${m.score_a}–${m.score_b} ${m.b_name}`));
   }
+  if (t.sponsors?.length) lines.push("", `🤝 Tài trợ: ${t.sponsors.map((sp) => sp.name).join(", ")}`);
   lines.push("", `👉 Nhánh đấu: ${openTourLink(t.token)}`);
   return lines.join("\n");
 }
@@ -5535,12 +5605,119 @@ function otEntryRowHtml(t, ev, e, index) {
     </li>`;
 }
 
+function otDrawable(ev) {
+  const paid = ev.entries.filter((e) => e.paid).length;
+  return ev.fee ? Math.min(paid, ev.max_entries || paid) : ev.entries.filter((e) => !e.waiting).length;
+}
+
+function otGroupChoices(n, advance) {
+  const out = [];
+  for (let g = 1; g <= OT_MAX_GROUPS; g += 1) if (OT_GROUP_MIN * g <= n && n <= OT_GROUP_MAX * g && g * advance >= 2) out.push(g);
+  return out;
+}
+
+function otSuggestGroups(n, advance) {
+  // About 4 a group, preferring 2/4/8/16 groups (no byes in the knockout) — same as open_tour.py.
+  const key = (g) => [Math.abs(n / g - 4), (g & (g - 1)) !== 0 ? 1 : 0, g];
+  const fits = otGroupChoices(n, advance).sort((x, y) => {
+    const a = key(x);
+    const b = key(y);
+    return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  });
+  return fits[0] || 0;
+}
+
+function otDrawSetup(ev, n) {
+  let d = openTourState.draw;
+  if (!d || d.evId !== ev.id || (!d.touched && d.n !== n)) {
+    // Paying players want more than one match: from 8 entries, groups first is the default.
+    d = { evId: ev.id, n, touched: false, format: n >= 8 ? "groups" : "knockout", advance: 2, groups: 0 };
+    openTourState.draw = d;
+  }
+  const choices = otGroupChoices(n, d.advance);
+  if (!choices.includes(d.groups)) d.groups = otSuggestGroups(n, d.advance);
+  if (d.format === "groups" && !choices.length) d.format = "knockout";
+  return { ...d, choices };
+}
+
+function otDuration(minutes) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h ? `${h} giờ${m ? ` ${m} phút` : ""}` : `${m} phút`;
+}
+
+function otDrawPreview(t, ev, n, d) {
+  const unit = otUnit(ev);
+  if (n < 2) return `Cần ít nhất 2 ${unit}${ev.fee ? " đã đóng lệ phí" : ""} để bốc thăm.`;
+  const pow2 = (x) => 2 ** Math.ceil(Math.log2(Math.max(2, x)));
+  let text;
+  let total;
+  if (d.format === "groups") {
+    const g = d.groups;
+    const sizes = Array.from({ length: g }, (_, i) => Math.floor(n / g) + (i < n % g ? 1 : 0));
+    const groupMatches = sizes.reduce((sum, k) => sum + (k * (k - 1)) / 2, 0);
+    const q = g * d.advance;
+    const byes = pow2(q) - q;
+    total = groupMatches + q - 1 + (t.third_place && q >= 4 ? 1 : 0);
+    const per = [...new Set(sizes)].sort((a, b) => b - a).join(" hoặc ");
+    text = `${n} ${unit} → ${g} bảng × ${per} ${unit}; mỗi ${unit} đánh ít nhất ${Math.min(...sizes) - 1} trận vòng bảng. ${q} ${unit} vào vòng loại trực tiếp${
+      byes ? ` (${byes} đội nhất bảng miễn vòng đầu)` : ""
+    }, đội cùng bảng gặp lại muộn nhất có thể.`;
+  } else {
+    const byes = pow2(n) - n;
+    total = n - 1 + (t.third_place && n >= 4 ? 1 : 0);
+    text = `${n} ${unit} → nhánh ${pow2(n)}${byes ? `, ${byes} ${unit} hạt giống miễn vòng đầu` : ""}; thua là dừng.`;
+  }
+  const eta = t.courts ? ` Khoảng ${otDuration(Math.ceil(total / t.courts) * t.match_minutes)} trên ${t.courts} sân.` : "";
+  return `${text} Tổng ${total} trận.${eta}`;
+}
+
+function otDrawBoxHtml(t, ev) {
+  const n = otDrawable(ev);
+  const d = otDrawSetup(ev, n);
+  const unit = otUnit(ev);
+  const unpaid = ev.fee ? ev.entries.filter((e) => !e.waiting && !e.paid).length : 0;
+  const groupsOk = d.choices.length > 0;
+  const opt = (value, title, sub, enabled = true) => `<label class="ot-format-opt${d.format === value ? " is-on" : ""}${enabled ? "" : " is-off"}">
+      <input type="radio" name="ot-format" value="${value}"${d.format === value ? " checked" : ""}${enabled ? "" : " disabled"} data-ot-format />
+      <span><b>${title}</b><small>${sub}</small></span></label>`;
+  return `<div class="ot-draw" data-ot-drawbox>
+      <p class="muted small">Bốc thăm: điền <b>HG</b> 1, 2, 3… cho các ${unit} mạnh để họ được xếp xa nhau, còn lại bốc ngẫu nhiên.${
+        ev.fee ? " Chỉ đăng ký đã đóng lệ phí được bốc thăm." : ""
+      }</p>
+      <div class="ot-format" role="radiogroup" aria-label="Thể thức thi đấu">
+        ${opt("knockout", "Loại trực tiếp", "Nhanh, ít trận · thua là dừng")}
+        ${opt("groups", "Vòng bảng → loại trực tiếp", `Ai cũng đánh ít nhất ${OT_GROUP_MIN - 1} trận · đáng tiền lệ phí`, groupsOk)}
+      </div>
+      ${
+        d.format === "groups"
+          ? `<div class="ot-group-opts">
+          <label>Số bảng <select data-ot-groups>${d.choices.map((g) => `<option value="${g}"${g === d.groups ? " selected" : ""}>${g} bảng</option>`).join("")}</select></label>
+          <label>Mỗi bảng lấy <select data-ot-advance>
+            <option value="2"${d.advance === 2 ? " selected" : ""}>nhất + nhì</option>
+            <option value="1"${d.advance === 1 ? " selected" : ""}>chỉ đội nhất</option>
+          </select></label>
+        </div>`
+          : ""
+      }
+      <p class="ot-draw-preview">${escapeHtml(otDrawPreview(t, ev, n, d))}</p>
+      <div class="ot-draw-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-ot-draw${n < 2 ? " disabled" : ""}>Bốc thăm (${n} ${unit})</button>
+        ${unpaid ? `<button type="button" class="btn btn-secondary btn-sm" data-ot-remind>Nhắc đóng lệ phí</button>` : ""}
+      </div>
+    </div>`;
+}
+
+function otRefreshDrawBox() {
+  const t = openTourState.current;
+  const ev = currentOtEvent(t);
+  const box = document.querySelector("#open-tour-body [data-ot-drawbox]");
+  if (t && ev && box) box.outerHTML = otDrawBoxHtml(t, ev);
+}
+
 function renderOtEntriesPanel(t, ev) {
   const going = ev.entries.filter((e) => !e.waiting);
   const waiting = ev.entries.filter((e) => e.waiting);
-  const paidCount = ev.entries.filter((e) => e.paid).length;
-  const drawable = ev.fee ? Math.min(paidCount, ev.max_entries || paidCount) : going.length;
-  const unpaid = going.filter((e) => !e.paid).length;
   const locked = t.status === "finished";
   const club = localStorage.getItem(OPEN_TOUR_CLUB_KEY) || "";
   return `
@@ -5556,15 +5733,7 @@ function renderOtEntriesPanel(t, ev) {
         <input type="text" name="club" maxlength="40" placeholder="CLB (tùy chọn)" aria-label="Câu lạc bộ" value="${escapeHtml(club)}" />
         <button type="submit" class="btn btn-secondary btn-sm">+ Thêm</button>
       </form>
-      <div class="ot-draw">
-        <p class="muted small">Bốc thăm: điền <b>HG</b> 1, 2, 3… cho các ${otUnit(ev)} mạnh để họ được xếp xa nhau (miễn vòng đầu nếu thiếu đội), còn lại bốc ngẫu nhiên.${
-          ev.fee ? " Chỉ đăng ký đã đóng lệ phí được vào nhánh." : ""
-        }</p>
-        <div class="ot-draw-actions">
-          <button type="button" class="btn btn-primary btn-sm" data-ot-draw${drawable < 2 ? " disabled" : ""}>Bốc thăm &amp; tạo nhánh đấu (${drawable} ${otUnit(ev)})</button>
-          ${ev.fee && unpaid ? `<button type="button" class="btn btn-secondary btn-sm" data-ot-remind>Nhắc đóng lệ phí</button>` : ""}
-        </div>
-      </div>`
+      ${otDrawBoxHtml(t, ev)}`
     }`;
 }
 
@@ -5615,21 +5784,202 @@ function otChampionHtml(ev) {
     : "";
 }
 
+function otAllMatches(ev) {
+  const b = ev?.bracket;
+  if (!b) return [];
+  return [...(b.groups || []).flatMap((g) => g.matches), ...b.matches];
+}
+
+function otPickMatch(ev, selectedNo) {
+  const all = otAllMatches(ev);
+  const chosen = all.find((m) => m.no === selectedNo);
+  if (chosen) return chosen;
+  const when = (m) => (m.order != null ? m.order : 100000 + m.no);
+  const ready = all.filter((m) => m.a !== null && m.b !== null && m.score_a === null).sort((x, y) => when(x) - when(y));
+  return ready[0] || ev.bracket.matches.find((m) => m.stage === "final") || all[0] || null;
+}
+
+function otWhenText(m) {
+  if (!m.court) return `Trận ${m.no}`;
+  return `${m.time || `Lượt ${m.turn + 1}`} · Sân ${m.court}`;
+}
+
+function otGroupMatchHtml(m, selectedNo) {
+  const scored = m.score_a !== null && m.score_b !== null;
+  const win = (k) => (scored && m[`score_${k}`] > m[`score_${k === "a" ? "b" : "a"}`] ? " is-win" : "");
+  return `<li><button type="button" class="ot-gm${scored ? " is-done" : ""}${m.no === selectedNo ? " is-selected" : ""}" data-ko-select="${m.no}">
+      <span class="ot-gm-when">${escapeHtml(otWhenText(m))}</span>
+      <span class="ot-gm-team${win("a")}">${escapeHtml(m.a_name)}</span>
+      <span class="ot-gm-score">${scored ? `${m.score_a}–${m.score_b}` : "gặp"}</span>
+      <span class="ot-gm-team is-b${win("b")}">${escapeHtml(m.b_name)}</span>
+    </button></li>`;
+}
+
+function otGroupsHtml(ev, selectedNo, organiser) {
+  const b = ev.bracket;
+  if (!b.groups) return "";
+  const cards = b.groups
+    .map((g) => {
+      const played = g.matches.filter((m) => m.score_a !== null && m.score_b !== null).length;
+      const rows = g.rows
+        .map((r) => {
+          const lead = !g.done && r.played > 0 && r.rank <= b.advance;
+          return `<tr class="${r.qualified ? "is-q" : lead ? "is-lead" : ""}"><td>${r.rank}</td><td class="tour-table-name">${escapeHtml(r.name)}${
+            r.qualified ? ` <span class="ot-q">đi tiếp</span>` : ""
+          }</td><td>${r.played}</td><td><strong>${r.won}</strong></td><td>${r.diff > 0 ? "+" : ""}${r.diff}</td></tr>`;
+        })
+        .join("");
+      return `<div class="ot-group${g.done ? " is-done" : ""}">
+          <div class="ot-group-head"><strong>Bảng ${escapeHtml(g.name)}</strong><small>${g.done ? "Đã xong" : `${played}/${g.matches.length} trận`}${
+            organiser && g.locked_by.length ? " · đã khóa" : ""
+          }</small></div>
+          <div class="tour-table-wrap"><table class="tour-table ot-group-table">
+            <thead><tr><th>#</th><th>${ev.kind === "doubles" ? "Cặp" : "VĐV"}</th><th>Tr</th><th>T</th><th>HS</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table></div>
+          <ul class="ot-gm-list">${g.matches.map((m) => otGroupMatchHtml(m, selectedNo)).join("")}</ul>
+        </div>`;
+    })
+    .join("");
+  return `<h4 class="signup-sub ot-stage-head">Vòng bảng <small>· mỗi bảng lấy ${b.advance === 2 ? "nhất + nhì" : "đội nhất"} vào vòng trong</small></h4>
+    <div class="ot-groups">${cards}</div>
+    <h4 class="signup-sub ot-stage-head">Vòng loại trực tiếp <small>· ô trống tự điền khi bảng đánh xong</small></h4>`;
+}
+
+function otGroupLockNote(ev, m) {
+  const g = (ev.bracket.groups || []).find((x) => x.name === m.group);
+  return g?.locked_by?.length
+    ? `<p class="muted small ot-lock-note">Bảng ${escapeHtml(g.name)} đã khóa vì vòng loại trực tiếp có tỷ số trận ${g.locked_by.join(", ")} — xóa tỷ số các trận đó trước nếu cần sửa vòng bảng.</p>`
+    : "";
+}
+
 function renderOtBracketPanel(t, ev) {
   const b = ev.bracket;
   const shape = otBracketShape(t, ev);
-  const selected = koPickMatch(shape, openTourState.koSelected);
+  const selected = otPickMatch(ev, openTourState.koSelected);
+  const inGroups = selected?.stage === "group";
+  const editor = otScoreEditorHtml(t, ev, selected);
   return `
-    <p class="ot-event-sum">${b.teams} ${otUnit(ev)} · ${b.progress.done}/${b.progress.total} trận đã có tỷ số</p>
+    <p class="ot-event-sum">${b.teams} ${otUnit(ev)}${b.groups ? ` · ${b.groups.length} bảng` : ""} · ${b.progress.done}/${b.progress.total} trận đã có tỷ số</p>
     ${otChampionHtml(ev)}
     ${renderKnockoutPlaces(shape)}
-    ${t.status !== "finished" ? `<p class="muted small ko-tip">Bấm một trận để nhập tỷ số. Đội thắng tự vào vòng sau.</p>` : ""}
-    <div data-ot-bracket>${renderKnockoutBracket(shape, selected?.no)}</div>
-    ${otScoreEditorHtml(t, ev, selected)}
+    ${
+      t.status !== "finished"
+        ? `<p class="muted small ko-tip">Bấm một trận để nhập tỷ số. ${b.groups ? "Bảng đánh xong thì đội đi tiếp tự vào nhánh loại trực tiếp." : "Đội thắng tự vào vòng sau."}</p>`
+        : ""
+    }
+    ${
+      !t.courts && t.status !== "finished"
+        ? `<p class="muted small ot-sched-hint">Muốn app xếp <b>giờ và sân</b> cho từng trận? <button type="button" class="ot-link" data-ot-edit>Sửa giải</button> → nhập số sân.</p>`
+        : ""
+    }
+    ${otGroupsHtml(ev, selected?.no, true)}
+    ${inGroups ? `${editor}${otGroupLockNote(ev, selected)}` : ""}
+    <div data-ot-bracket>${renderKnockoutBracket(shape, inGroups ? 0 : selected?.no)}</div>
+    ${inGroups ? "" : editor}
     <div class="ot-draw-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-ot-image>${iconImg("picture")} Ảnh gửi nhóm</button>
       <button type="button" class="btn btn-secondary btn-sm" data-ot-results>Copy kết quả gửi Zalo</button>
       ${b.progress.done === 0 && t.status !== "finished" ? `<button type="button" class="btn btn-ghost btn-sm" data-ot-undraw>Bốc thăm lại</button>` : ""}
     </div>`;
+}
+
+function otAddMinutes(hhmm, minutes) {
+  const [h, m] = String(hhmm || "").split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return "";
+  const total = h * 60 + m + minutes;
+  return `${String(Math.floor(total / 60) % 24).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function otScheduleHtml(t, { mine = null, mineOnly = false, organiser = false } = {}) {
+  const all = t.schedule || [];
+  if (!all.length) return `<p class="muted small">Bốc thăm xong, app tự xếp giờ và sân cho từng trận.</p>`;
+  const isMine = (r) => Boolean(mine) && (mine.has(r.a) || mine.has(r.b));
+  const rows = mineOnly ? all.filter(isMine) : all;
+  const slots = new Map();
+  rows.forEach((r) => {
+    if (!slots.has(r.turn)) slots.set(r.turn, []);
+    slots.get(r.turn).push(r);
+  });
+  const lastSlot = Math.max(...all.map((r) => r.turn));
+  const end = t.start_time ? otAddMinutes(t.start_time, (lastSlot + 1) * t.match_minutes) : "";
+  const done = all.filter((r) => r.score_a !== null && r.score_b !== null).length;
+  const tag = organiser ? "button" : "div";
+  const body = [...slots.entries()]
+    .map(
+      ([slot, list]) => `<li class="ot-sched-slot">
+        <div class="ot-sched-time">${escapeHtml(list[0].time || `Lượt ${slot + 1}`)}</div>
+        <div class="ot-sched-list">${list
+          .map((r) => {
+            const scored = r.score_a !== null && r.score_b !== null;
+            const side = (k) =>
+              `<span class="${r[`${k}_name`] ? "" : "is-tbd"}">${escapeHtml(r[`${k}_name`] || r[`${k}_hint`] || "Chờ xác định")}</span>`;
+            return `<${tag}${organiser ? ` type="button" data-ot-goto="${r.event_id}:${r.no}"` : ""} class="ot-sched-m${scored ? " is-done" : ""}${
+              isMine(r) ? " is-mine" : ""
+            }">
+                <span class="ot-sched-court">Sân ${r.court}</span>
+                <span class="ot-sched-ev">${escapeHtml(r.event_name)} · ${escapeHtml(r.round_name)} · Trận ${r.no}</span>
+                <span class="ot-sched-teams">${side("a")} <i>${scored ? `${r.score_a}–${r.score_b}` : "gặp"}</i> ${side("b")}</span>
+              </${tag}>`;
+          })
+          .join("")}</div>
+      </li>`
+    )
+    .join("");
+  return `<p class="ot-event-sum">${t.courts} sân · ~${t.match_minutes} phút/trận · ${done}/${all.length} trận đã đánh${end ? ` · dự kiến xong khoảng ${end}` : ""}</p>
+    <p class="muted small">Lịch dự kiến — trận trước xong sớm thì gọi trận sau vào sân sớm. Không ai phải đánh 2 sân cùng lúc; khi được, ai cũng có ít nhất 1 lượt nghỉ giữa 2 trận.</p>
+    ${
+      mine && mine.size
+        ? `<label class="checkbox-inline ot-mine-only"><input type="checkbox" data-ot-mine-only${mineOnly ? " checked" : ""} /> <span>Chỉ trận của tôi</span></label>`
+        : ""
+    }
+    ${mineOnly && !rows.length ? `<p class="muted small">Chưa thấy trận nào của bạn — trận vòng sau hiện khi đã rõ đội.</p>` : ""}
+    <ol class="ot-sched">${body}</ol>
+    ${organiser ? `<div class="ot-draw-actions"><button type="button" class="btn btn-secondary btn-sm" data-ot-export="schedule">Tải lịch thi đấu (Excel)</button></div>` : ""}`;
+}
+
+function otSponsorsHtml(t) {
+  const list = t.sponsors || [];
+  if (!list.length) return "";
+  return `<div class="ot-sponsors-box">
+      <span class="ot-sponsor-tag">Tài trợ</span>
+      <ul>${list
+        .map(
+          (sp) => `<li>${
+            sp.url
+              ? `<a href="${escapeHtml(sp.url)}" target="_blank" rel="sponsored nofollow noopener" data-ot-sponsor>${escapeHtml(sp.name)}</a>`
+              : `<strong>${escapeHtml(sp.name)}</strong>`
+          }${sp.note ? `<small>${escapeHtml(sp.note)}</small>` : ""}</li>`
+        )
+        .join("")}</ul>
+    </div>`;
+}
+
+async function otDownload(t, what) {
+  try {
+    const res = await fetch(`/api/open-tours/${t.id}/export.csv?what=${what}`, { headers: authHeaders() });
+    if (res.status === 401) {
+      dropGroupAccess();
+      return;
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      showToast(errorDetail(data, "Không tải được file."));
+      return;
+    }
+    const blob = await res.blob();
+    const link = document.createElement("a");
+    const named = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+    link.href = URL.createObjectURL(blob);
+    link.download = named ? named[1] : `giai-${what}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+    showToast(what === "schedule" ? "Đã tải lịch thi đấu — mở bằng Excel." : "Đã tải danh sách VĐV — mở bằng Excel.");
+  } catch (_) {
+    showToast("Không tải được file. Kiểm tra mạng rồi thử lại.");
+  }
 }
 
 function renderOpenTourManage() {
@@ -5638,6 +5988,8 @@ function renderOpenTourManage() {
   if (!t || !body) return;
   const ev = currentOtEvent(t);
   if (ev) openTourState.eventId = ev.id;
+  if (t.cap) openTourState.selling = Boolean(t.cap.selling);
+  const showSchedule = openTourState.view === "schedule" && (t.schedule || []).length > 0;
   const status = OT_STATUS[t.status] || OT_STATUS.open;
   const r = t.receiver;
   const needsReceiver = t.events.some((e) => e.fee) && !r;
@@ -5658,6 +6010,7 @@ function renderOpenTourManage() {
       <button type="button" class="btn btn-secondary btn-sm" data-ot-copy-link>Copy link</button>
       <a class="btn btn-ghost btn-sm" href="${escapeHtml(openTourLink(t.token))}" target="_blank" rel="noopener">Xem trang đăng ký</a>
       ${t.status !== "finished" ? `<button type="button" class="btn btn-ghost btn-sm" data-ot-edit>Sửa</button>` : ""}
+      ${t.total_entries ? `<button type="button" class="btn btn-ghost btn-sm" data-ot-export="entries">Tải danh sách (Excel)</button>` : ""}
     </div>
     ${
       needsReceiver
@@ -5666,14 +6019,28 @@ function renderOpenTourManage() {
           ? `<p class="muted small ot-receiver">Lệ phí chuyển vào: <b>${escapeHtml(r.name)}</b> · ${escapeHtml(r.bank_id)} •••${escapeHtml(String(r.account_no).slice(-4))}</p>`
           : ""
     }
+    ${
+      t.sponsors?.length
+        ? `<p class="muted small ot-receiver">Nhà tài trợ: <b>${t.sponsors.map((sp) => escapeHtml(sp.name)).join(", ")}</b> · hiện trên trang đăng ký với nhãn “Tài trợ”</p>`
+        : ""
+    }
     ${renderOpenTourCap(t)}
     <div class="ot-tabs" role="tablist">${t.events
-      .map(
-        (e) => `<button type="button" role="tab" class="ot-tab${e.id === ev?.id ? " is-active" : ""}" aria-selected="${e.id === ev?.id}" data-ot-tab="${e.id}">
-          ${escapeHtml(e.name)} <small>${e.drawn ? "nhánh đấu" : `${e.count}${e.max_entries ? `/${e.max_entries}` : ""}`}</small></button>`
-      )
-      .join("")}</div>
-    <div class="ot-panel">${ev ? (ev.drawn ? renderOtBracketPanel(t, ev) : renderOtEntriesPanel(t, ev)) : ""}</div>
+      .map((e) => {
+        const on = !showSchedule && e.id === ev?.id;
+        return `<button type="button" role="tab" class="ot-tab${on ? " is-active" : ""}" aria-selected="${on}" data-ot-tab="${e.id}">
+          ${escapeHtml(e.name)} <small>${e.drawn ? (e.bracket?.groups ? "vòng bảng" : "nhánh đấu") : `${e.count}${e.max_entries ? `/${e.max_entries}` : ""}`}</small></button>`;
+      })
+      .join("")}${
+      (t.schedule || []).length
+        ? `<button type="button" role="tab" class="ot-tab ot-tab-sched${showSchedule ? " is-active" : ""}" aria-selected="${showSchedule}" data-ot-view="schedule">${iconImg(
+            "calendar"
+          )} Lịch thi đấu</button>`
+        : ""
+    }</div>
+    <div class="ot-panel">${
+      showSchedule ? otScheduleHtml(t, { organiser: true }) : ev ? (ev.drawn ? renderOtBracketPanel(t, ev) : renderOtEntriesPanel(t, ev)) : ""
+    }</div>
     <div class="tour-footer ot-footer">
       ${
         t.status === "open"
@@ -5719,11 +6086,8 @@ function otSaveScore(t, ev, no) {
     openTourState.scoreEdit = null;
     // Move on to the next match that has both sides and no score yet.
     const fresh = res.events.find((x) => x.id === ev.id);
-    const next = fresh?.bracket?.matches
-      .slice()
-      .sort((x, y) => x.round - y.round || x.no - y.no)
-      .find((m) => m.a !== null && m.b !== null && m.score_a === null);
-    openTourState.koSelected = next ? next.no : no;
+    const next = fresh?.bracket ? otPickMatch(fresh, -1) : null;
+    openTourState.koSelected = next && next.score_a === null ? next.no : no;
     return res;
   }, "Đã lưu tỷ số.");
 }
@@ -5735,10 +6099,29 @@ function onOpenTourBodyClick(e) {
   const tab = e.target.closest("[data-ot-tab]");
   if (tab) {
     openTourState.eventId = Number(tab.dataset.otTab);
+    openTourState.view = null;
     openTourState.koSelected = null;
     openTourState.scoreEdit = null;
     return renderOpenTourManage();
   }
+  if (e.target.closest("[data-ot-view]")) {
+    openTourState.view = "schedule";
+    return renderOpenTourManage();
+  }
+  const go = e.target.closest("[data-ot-goto]");
+  if (go) {
+    const [evId, no] = go.dataset.otGoto.split(":").map(Number);
+    openTourState.view = null;
+    openTourState.eventId = evId;
+    openTourState.koSelected = no;
+    openTourState.scoreEdit = null;
+    renderOpenTourManage();
+    document.querySelector("#open-tour-body .ko-editor")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    return;
+  }
+  const exp = e.target.closest("[data-ot-export]");
+  if (exp) return otDownload(t, exp.dataset.otExport);
+  if (e.target.closest("[data-ot-image]") && ev?.bracket) return openOpenTourImage(t, ev);
   if (e.target.closest("[data-ot-share]")) return shareOpenTour(t);
   if (e.target.closest("[data-ot-copy-link]")) return otCopy(openTourLink(t.token), "Đã copy link đăng ký giải.", "Copy link:");
   if (e.target.closest("[data-ot-edit]")) {
@@ -5771,10 +6154,17 @@ function onOpenTourBodyClick(e) {
     return otCopy(otRemindText(t), "Đã copy lời nhắc. Dán vào nhóm Zalo của giải nhé!", "Copy lời nhắc:");
   }
   if (e.target.closest("[data-ot-draw]") && ev) {
-    const n = ev.fee ? Math.min(ev.entries.filter((x) => x.paid).length, ev.max_entries || 999) : ev.count;
-    if (!confirm(`Bốc thăm ${ev.name} với ${n} ${otUnit(ev)}? Sau khi bốc thăm, nội dung này không nhận thêm đăng ký.`)) return;
+    const n = otDrawable(ev);
+    const d = otDrawSetup(ev, n);
+    const how = d.format === "groups" ? `${d.groups} bảng, mỗi bảng lấy ${d.advance === 2 ? "nhất + nhì" : "đội nhất"}` : "loại trực tiếp";
+    if (!confirm(`Bốc thăm ${ev.name}: ${n} ${otUnit(ev)}, ${how}? Sau khi bốc thăm, nội dung này không nhận thêm đăng ký.`)) return;
+    openTourState.koSelected = null;
     return otAction(
-      () => api(`/api/open-tours/${t.id}/events/${ev.id}/draw`, { method: "POST", body: JSON.stringify({ only_paid: true }) }),
+      () =>
+        api(`/api/open-tours/${t.id}/events/${ev.id}/draw`, {
+          method: "POST",
+          body: JSON.stringify({ only_paid: true, format: d.format, groups: d.format === "groups" ? d.groups : 0, advance: d.advance }),
+        }),
       `Đã bốc thăm ${ev.name}!`
     );
   }
@@ -5860,9 +6250,24 @@ function onOpenTourBodySubmit(e) {
 }
 
 function onOpenTourBodyChange(e) {
-  const seed = e.target.closest("[data-ot-seed]");
   const t = openTourState.current;
-  if (!seed || !t) return;
+  if (!t) return;
+  const d = openTourState.draw;
+  if (d && e.target.closest("[data-ot-format], [data-ot-groups], [data-ot-advance]")) d.touched = true;
+  if (d && e.target.closest("[data-ot-format]")) {
+    d.format = e.target.value;
+    return otRefreshDrawBox();
+  }
+  if (d && e.target.closest("[data-ot-groups]")) {
+    d.groups = Number(e.target.value);
+    return otRefreshDrawBox();
+  }
+  if (d && e.target.closest("[data-ot-advance]")) {
+    d.advance = Number(e.target.value);
+    return otRefreshDrawBox();
+  }
+  const seed = e.target.closest("[data-ot-seed]");
+  if (!seed) return;
   const value = Math.max(0, Math.min(64, Math.round(Number(seed.value) || 0)));
   otAction(() => api(`/api/open-tours/${t.id}/entries/${seed.dataset.otSeed}`, { method: "PUT", body: JSON.stringify({ seed: value }) }));
 }
@@ -5894,6 +6299,19 @@ function bindOpenTourEvents() {
     const [name, kind] = btn.dataset.otPreset.split("|");
     otAddEventRow(name, kind);
   });
+  document.getElementById("btn-ot-sponsor-add")?.addEventListener("click", () => {
+    const box = document.getElementById("ot-sponsors");
+    if (box.querySelectorAll("[data-ot-sponsor-row]").length >= (Number(box.dataset.limit) || 1)) return otSponsorHint();
+    box.insertAdjacentHTML("beforeend", otSponsorRowHtml());
+    box.lastElementChild.querySelector(".ot-sp-name").focus();
+    otSponsorHint();
+  });
+  document.getElementById("ot-sponsors")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ot-sponsor-remove]");
+    if (!btn) return;
+    btn.closest("[data-ot-sponsor-row]").remove();
+    otSponsorHint();
+  });
   document.getElementById("ot-events")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-ot-event-remove]");
     if (!btn) return;
@@ -5911,6 +6329,10 @@ function bindOpenTourEvents() {
   pub?.addEventListener("submit", onPublicOpenTourSubmit);
   pub?.addEventListener("change", (e) => {
     if (e.target.matches("[name=event]")) renderPublicOpenTourForm();
+    if (e.target.matches("[data-ot-mine-only]")) {
+      openTourState.publicMineOnly = e.target.checked;
+      otRenderPublicPanel();
+    }
   });
 }
 
@@ -6005,8 +6427,13 @@ function otMyEntriesHtml(t, mine) {
             ? `<span class="ot-due-pill">Chờ đóng ${escapeHtml(vnd(e.fee))}</span>`
             : `<span class="signup-paid-pill">✓ Đã ghi danh</span>`;
       const canWithdraw = !e.paid && !e.event.drawn && !finished;
+      const next = (t.schedule || []).find((r) => (r.a === e.id || r.b === e.id) && r.score_a === null);
+      const rival = next ? (next.a === e.id ? next.b_name || next.b_hint : next.a_name || next.a_hint) : "";
+      const nextText = next ? `Trận tới: ${next.time || `lượt ${next.turn + 1}`} · Sân ${next.court}${rival ? ` · gặp ${rival}` : ""}` : "";
       return `<li>
-          <span class="ot-entry-main"><strong>${escapeHtml(e.name)}</strong><small>${escapeHtml(e.event.name)}${e.club ? ` · ${escapeHtml(e.club)}` : ""}</small></span>
+          <span class="ot-entry-main"><strong>${escapeHtml(e.name)}</strong><small>${escapeHtml(e.event.name)}${e.club ? ` · ${escapeHtml(e.club)}` : ""}</small>${
+            nextText ? `<small class="ot-next">${escapeHtml(nextText)}</small>` : ""
+          }</span>
           ${status}
           ${canWithdraw ? `<button type="button" class="btn btn-ghost btn-xs" data-ot-withdraw="${e.id}">Rút tên</button>` : ""}
         </li>`;
@@ -6040,9 +6467,15 @@ function renderPublicOpenTourForm() {
 function otPublicEventHtml(t, ev, mine, highlightId) {
   if (ev.drawn && ev.bracket) {
     const shape = otBracketShape(t, ev);
+    const sel = openTourState.publicKo;
+    const inGroups = otAllMatches(ev).find((m) => m.no === sel)?.stage === "group";
     return `${otChampionHtml(ev)}${renderKnockoutPlaces(shape)}
-      <p class="muted small ko-tip">${ev.bracket.teams} ${otUnit(ev)} · ${ev.bracket.progress.done}/${ev.bracket.progress.total} trận đã đánh</p>
-      ${renderKnockoutBracket(shape, openTourState.publicKo || -1)}`;
+      <p class="muted small ko-tip">${ev.bracket.teams} ${otUnit(ev)}${ev.bracket.groups ? ` · ${ev.bracket.groups.length} bảng` : ""} · ${ev.bracket.progress.done}/${
+        ev.bracket.progress.total
+      } trận đã đánh</p>
+      ${otGroupsHtml(ev, sel, false)}
+      ${renderKnockoutBracket(shape, inGroups ? 0 : sel || -1)}
+      <div class="ot-draw-actions"><button type="button" class="btn btn-secondary btn-sm" data-ot-image>${iconImg("picture")} Ảnh nhánh đấu</button></div>`;
   }
   const going = ev.entries.filter((e) => !e.waiting);
   const waiting = ev.entries.filter((e) => e.waiting);
@@ -6064,6 +6497,20 @@ function otPublicEventHtml(t, ev, mine, highlightId) {
     ${waiting.length ? `<h4 class="signup-sub">Danh sách chờ (${waiting.length})</h4><ol class="signup-people">${waiting.map(row).join("")}</ol>` : ""}`;
 }
 
+function otPublicPanelHtml(t, ev, mine, highlightId = 0) {
+  if (openTourState.publicView === "schedule" && (t.schedule || []).length) {
+    return otScheduleHtml(t, { mine, mineOnly: openTourState.publicMineOnly });
+  }
+  return ev ? otPublicEventHtml(t, ev, mine, highlightId) : "";
+}
+
+function otRenderPublicPanel() {
+  const t = openTourState.publicData;
+  const panel = document.querySelector("#open-tour-public-body .ot-panel");
+  if (!t || !panel) return;
+  panel.innerHTML = otPublicPanelHtml(t, currentOtEvent(t, openTourState.publicEventId), new Set(otMine(t.token)), 0);
+}
+
 function renderPublicOpenTour(highlightId = 0) {
   const t = openTourState.publicData;
   const body = document.getElementById("open-tour-public-body");
@@ -6075,6 +6522,7 @@ function renderPublicOpenTour(highlightId = 0) {
   const mine = new Set(stillMine);
   const ev = currentOtEvent(t, openTourState.publicEventId);
   if (ev) openTourState.publicEventId = ev.id;
+  const showSchedule = openTourState.publicView === "schedule" && (t.schedule || []).length > 0;
   const openEvents = t.events.filter((x) => !x.drawn);
   const club = localStorage.getItem(OPEN_TOUR_CLUB_KEY) || "";
   const firstOpen = openEvents.find((x) => x.id === openTourState.publicEventId) || openEvents[0];
@@ -6114,18 +6562,26 @@ function renderPublicOpenTour(highlightId = 0) {
     <div class="signup-facts">
       ${t.events.map((x) => `<span class="signup-fee-pill">${escapeHtml(x.name)} · ${escapeHtml(otFeeText(x))}</span>`).join("")}
       ${t.reg_deadline ? `<span class="signup-seats-pill">Hạn đăng ký ${escapeHtml(signupWhen(t.reg_deadline))}</span>` : ""}
-      <span class="signup-seats-pill">${t.points} điểm/trận · loại trực tiếp</span>
+      <span class="signup-seats-pill">${t.points} điểm/trận${t.courts ? ` · ${t.courts} sân` : ""}</span>
     </div>
     ${t.note ? `<p class="signup-note ot-note">${escapeHtml(t.note)}</p>` : ""}
+    ${otSponsorsHtml(t)}
     ${otMyEntriesHtml(t, mine)}
     ${form}
     <div class="ot-tabs" role="tablist">${t.events
-      .map(
-        (x) => `<button type="button" role="tab" class="ot-tab${x.id === ev?.id ? " is-active" : ""}" aria-selected="${x.id === ev?.id}" data-ot-public-tab="${x.id}">
-          ${escapeHtml(x.name)} <small>${x.drawn ? "nhánh đấu" : `${x.count}${x.max_entries ? `/${x.max_entries}` : ""}`}</small></button>`
-      )
-      .join("")}</div>
-    <div class="ot-panel">${ev ? otPublicEventHtml(t, ev, mine, highlightId) : ""}</div>
+      .map((x) => {
+        const on = !showSchedule && x.id === ev?.id;
+        return `<button type="button" role="tab" class="ot-tab${on ? " is-active" : ""}" aria-selected="${on}" data-ot-public-tab="${x.id}">
+          ${escapeHtml(x.name)} <small>${x.drawn ? (x.bracket?.groups ? "vòng bảng" : "nhánh đấu") : `${x.count}${x.max_entries ? `/${x.max_entries}` : ""}`}</small></button>`;
+      })
+      .join("")}${
+      (t.schedule || []).length
+        ? `<button type="button" role="tab" class="ot-tab ot-tab-sched${showSchedule ? " is-active" : ""}" aria-selected="${showSchedule}" data-ot-public-view="schedule">${iconImg(
+            "calendar"
+          )} Lịch thi đấu</button>`
+        : ""
+    }</div>
+    <div class="ot-panel">${otPublicPanelHtml(t, ev, mine, highlightId)}</div>
     <div class="signup-cta">
       <p>Tổ chức giải, chia tiền sân cầu cho nhóm bằng <strong>SmashPay</strong> — miễn phí.</p>
       <div class="signup-cta-actions">
@@ -6183,9 +6639,12 @@ async function onPublicOpenTourClick(e) {
   const t = openTourState.publicData;
   if (!t) return;
   const tab = e.target.closest("[data-ot-public-tab]");
-  if (tab) {
-    openTourState.publicEventId = Number(tab.dataset.otPublicTab);
+  const viewBtn = e.target.closest("[data-ot-public-view]");
+  if (tab || viewBtn) {
+    if (tab) openTourState.publicEventId = Number(tab.dataset.otPublicTab);
+    openTourState.publicView = viewBtn ? "schedule" : null;
     openTourState.publicKo = null;
+    if (viewBtn) trackMonetizationEvent("open_tour_view", "schedule");
     const form = document.querySelector("#open-tour-public-body [data-ot-register]");
     const keep = form ? { p1: form.player1.value, p2: form.player2.value, club: form.club.value, contact: form.contact.value } : null;
     renderPublicOpenTour();
@@ -6201,9 +6660,15 @@ async function onPublicOpenTourClick(e) {
   const ko = e.target.closest("[data-ko-select]");
   if (ko) {
     openTourState.publicKo = Number(ko.dataset.koSelect);
-    const panel = document.querySelector("#open-tour-public-body .ot-panel");
+    return otRenderPublicPanel();
+  }
+  if (e.target.closest("[data-ot-image]")) {
     const ev = currentOtEvent(t, openTourState.publicEventId);
-    if (panel && ev) panel.innerHTML = otPublicEventHtml(t, ev, new Set(otMine(t.token)), 0);
+    if (ev?.bracket) openOpenTourImage(t, ev);
+    return;
+  }
+  if (e.target.closest("[data-ot-sponsor]")) {
+    trackMonetizationEvent("open_tour_view", "sponsor");
     return;
   }
   const acc = e.target.closest("[data-ot-copy-acc]");
@@ -6212,9 +6677,7 @@ async function onPublicOpenTourClick(e) {
   if (payBtn) {
     const id = Number(payBtn.dataset.otPay);
     openTourState.publicPayId = openTourState.publicPayId === id ? null : id;
-    const panel = document.querySelector("#open-tour-public-body .ot-panel");
-    const ev = currentOtEvent(t, openTourState.publicEventId);
-    if (panel && ev) panel.innerHTML = otPublicEventHtml(t, ev, new Set(otMine(t.token)), 0);
+    otRenderPublicPanel();
     if (openTourState.publicPayId) trackMonetizationEvent("open_tour_view", "pay_qr");
     document.getElementById("ot-entry-pay")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     return;
@@ -12962,6 +13425,320 @@ async function openTournamentImage(t) {
       title: "Ảnh kết quả giải",
       hint: "Gửi ảnh vào nhóm Zalo để cả nhóm xem bảng xếp hạng và kết quả. Trên điện thoại có thể nhấn giữ ảnh để lưu hoặc chuyển tiếp.",
       source: "tournament",
+    });
+  } catch (err) {
+    showToast(err.message || "Không tạo được ảnh.");
+  }
+}
+
+// ----- Giải mở: ảnh bảng đấu + nhánh đấu gửi Zalo -----
+
+function otLoadImage(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+const OT_IMG = { W: 1080, PAD: 56, GAP: 30, CELL: 116, BOX: 96, GROW: 44 };
+
+function otImageGroupCardH(g) {
+  return 64 + g.rows.length * OT_IMG.GROW + 18;
+}
+
+function drawOtGroupCard(ctx, g, x, y, w, advance) {
+  const { GROW } = OT_IMG;
+  const h = otImageGroupCardH(g);
+  roundRect(ctx, x, y, w, h, 22);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.strokeStyle = g.done ? "#86efac" : "#d1fae5";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = "#065f46";
+  ctx.font = `800 30px ${SHARE_FONT}`;
+  ctx.fillText(`Bảng ${g.name}`, x + 22, y + 44);
+  ctx.fillStyle = "#64748b";
+  ctx.font = `600 22px ${SHARE_FONT}`;
+  ctx.textAlign = "right";
+  ctx.fillText(g.done ? "Đã xong" : "Đang đánh", x + w - 22, y + 44);
+  ctx.textAlign = "left";
+  let ry = y + 64;
+  g.rows.forEach((r) => {
+    const top = g.done ? r.qualified : r.played > 0 && r.rank <= advance;
+    if (top) {
+      roundRect(ctx, x + 10, ry + 2, w - 20, GROW - 4, 12);
+      ctx.fillStyle = g.done ? "#dcfce7" : "#f0fdf4";
+      ctx.fill();
+    }
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `700 24px ${SHARE_FONT}`;
+    ctx.fillText(`${r.rank}.`, x + 22, ry + 30);
+    ctx.font = `${top ? 700 : 500} 24px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, r.name, w - 64 - 150), x + 58, ry + 30);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#047857";
+    ctx.font = `800 24px ${SHARE_FONT}`;
+    ctx.fillText(`${r.won}T`, x + w - 96, ry + 30);
+    ctx.fillStyle = "#475569";
+    ctx.font = `600 22px ${SHARE_FONT}`;
+    ctx.fillText(`${r.diff > 0 ? "+" : ""}${r.diff}`, x + w - 22, ry + 30);
+    ctx.textAlign = "left";
+    ry += GROW;
+  });
+}
+
+function drawOtMatchBox(ctx, m, x, y, w, fs) {
+  const { BOX } = OT_IMG;
+  const scored = m.score_a !== null && m.score_b !== null;
+  roundRect(ctx, x, y, w, BOX, 14);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.strokeStyle = scored ? "#6ee7b7" : "#cbd5e1";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + 10, y + BOX / 2);
+  ctx.lineTo(x + w - 10, y + BOX / 2);
+  ctx.stroke();
+  ["a", "b"].forEach((k, i) => {
+    const name = m[`${k}_name`];
+    const score = m[`score_${k}`];
+    const other = m[`score_${k === "a" ? "b" : "a"}`];
+    const win = scored && score > other;
+    const baseY = y + (i === 0 ? BOX / 2 - 14 : BOX - 14);
+    ctx.font = name ? `${win ? 800 : 500} ${fs}px ${SHARE_FONT}` : `italic 500 ${fs - 2}px ${SHARE_FONT}`;
+    ctx.fillStyle = !name ? "#94a3b8" : win ? "#047857" : scored ? "#64748b" : "#0f172a";
+    ctx.fillText(fitText(ctx, name || m[`${k}_hint`] || "Chờ xác định", w - (scored ? 70 : 24)), x + 12, baseY);
+    if (scored) {
+      ctx.textAlign = "right";
+      ctx.font = `800 ${fs}px ${SHARE_FONT}`;
+      ctx.fillStyle = win ? "#047857" : "#64748b";
+      ctx.fillText(String(score), x + w - 12, baseY);
+      ctx.textAlign = "left";
+    }
+  });
+}
+
+function drawOpenTourImage(canvas, t, ev, medal) {
+  const { W, PAD, GAP, CELL, BOX } = OT_IMG;
+  const b = ev.bracket;
+  const groups = b.groups || [];
+  const places = (b.placements || []).filter((p) => p.place > 1 && p.place <= 4); // the champion has its own box
+  const sponsors = t.sponsors || [];
+  const rounds = b.rounds || 1;
+  const first = Math.max(1, rounds - 3); // at most 4 columns: from the last 16 on
+  const shown = rounds - first + 1;
+  const size = 2 ** rounds;
+  const ko = b.matches.filter((m) => m.stage !== "third");
+  const third = b.matches.find((m) => m.stage === "third");
+  const at = new Map(ko.map((m) => [`${m.round}:${m.slot}`, m]));
+  const firstCount = size >> first;
+  const colW = (W - PAD * 2 - GAP * (shown - 1)) / shown;
+  const fs = colW >= 300 ? 28 : colW >= 220 ? 24 : 21;
+
+  const cardW = (W - PAD * 2 - 24) / 2;
+  const groupRows = [];
+  for (let i = 0; i < groups.length; i += 2) {
+    groupRows.push(Math.max(...groups.slice(i, i + 2).map(otImageGroupCardH)) + 24);
+  }
+  const champH = b.champion ? 160 : 0;
+  const placesH = places.length ? 20 + places.length * 54 : 0;
+  const groupsH = groups.length ? 80 + groupRows.reduce((a, c) => a + c, 0) : 0;
+  const koH = 90 + (first > 1 ? 40 : 0) + firstCount * CELL + (third ? 170 : 0);
+  const sponsorH = sponsors.length ? 110 : 0;
+  const H = 280 + champH + placesH + groupsH + koH + sponsorH + 40 + 150;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#f0fdf4";
+  ctx.fillRect(0, 0, W, H);
+
+  // Header: mint → violet, the medal mascot on the right.
+  const grad = ctx.createLinearGradient(0, 0, W, 280);
+  grad.addColorStop(0, "#10b981");
+  grad.addColorStop(1, "#8b5cf6");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, 280);
+  const textW = W - PAD * 2 - (medal ? 170 : 0);
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.font = `700 32px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, `SmashPay · ${t.title}`, textW), PAD, 82);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `800 62px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, ev.name, textW), PAD, 166);
+  ctx.font = `500 30px ${SHARE_FONT}`;
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  const sub = [
+    groups.length ? `Vòng bảng → loại trực tiếp` : "Loại trực tiếp",
+    `${b.teams} ${otUnit(ev)}`,
+    openTourWhen(t),
+  ].join(" · ");
+  ctx.fillText(fitText(ctx, sub, textW), PAD, 222);
+  if (t.venue) {
+    ctx.font = `500 26px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, t.venue, textW), PAD, 258);
+  }
+  if (medal) ctx.drawImage(medal, W - PAD - 150, 64, 150, 150);
+
+  let y = 280;
+  if (b.champion) {
+    y += 30;
+    roundRect(ctx, PAD, y, W - PAD * 2, 118, 28);
+    const g2 = ctx.createLinearGradient(PAD, y, W - PAD, y + 118);
+    g2.addColorStop(0, "#fef3c7");
+    g2.addColorStop(1, "#fce7f3");
+    ctx.fillStyle = g2;
+    ctx.fill();
+    ctx.strokeStyle = "#fcd34d";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = "#b45309";
+    ctx.font = `700 28px ${SHARE_FONT}`;
+    ctx.fillText("🥇 Vô địch", PAD + 30, y + 44);
+    ctx.fillStyle = "#78350f";
+    ctx.font = `800 44px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, b.champion.name, W - PAD * 2 - 60), PAD + 30, y + 96);
+    y += 130;
+  }
+  if (places.length) {
+    y += 20;
+    places.forEach((p) => {
+      const icon = p.place === 2 ? "🥈" : p.place === 3 ? "🥉" : "🎖️";
+      ctx.fillStyle = "#b45309";
+      ctx.font = `700 28px ${SHARE_FONT}`;
+      ctx.fillText(`${icon} ${p.label}`, PAD + 12, y + 36);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = `700 30px ${SHARE_FONT}`;
+      ctx.textAlign = "right";
+      ctx.fillText(fitText(ctx, p.name, W - PAD * 2 - 340), W - PAD - 12, y + 36);
+      ctx.textAlign = "left";
+      y += 54;
+    });
+  }
+
+  if (groups.length) {
+    y += 70;
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `800 38px ${SHARE_FONT}`;
+    ctx.fillText(`Vòng bảng · lấy ${b.advance === 2 ? "nhất, nhì" : "đội nhất"} mỗi bảng`, PAD, y);
+    y += 10;
+    groupRows.forEach((rowH, i) => {
+      groups.slice(i * 2, i * 2 + 2).forEach((g, k) => drawOtGroupCard(ctx, g, PAD + k * (cardW + 24), y + 14, cardW, b.advance));
+      y += rowH;
+    });
+  }
+
+  // Knockout bracket: one column per round, lines from each match to the next.
+  y += 70;
+  ctx.fillStyle = "#0f172a";
+  ctx.font = `800 38px ${SHARE_FONT}`;
+  ctx.fillText(groups.length ? "Vòng loại trực tiếp" : "Nhánh đấu", PAD, y);
+  if (first > 1) {
+    y += 40;
+    ctx.fillStyle = "#64748b";
+    ctx.font = `500 24px ${SHARE_FONT}`;
+    ctx.fillText(`Ảnh hiện từ ${b.matches.find((m) => m.round === first)?.round_name || `vòng ${first}`} — xem đủ nhánh trong link.`, PAD, y);
+  }
+  const top = y + 56;
+  ctx.font = `700 24px ${SHARE_FONT}`;
+  ctx.fillStyle = "#64748b";
+  for (let r = first; r <= rounds; r += 1) {
+    const name = b.matches.find((m) => m.round === r && m.stage !== "third")?.round_name || "";
+    ctx.fillText(fitText(ctx, name, colW), PAD + (r - first) * (colW + GAP), top - 14);
+  }
+  for (let r = first; r <= rounds; r += 1) {
+    const c = r - first;
+    const x = PAD + c * (colW + GAP);
+    const block = CELL * 2 ** c;
+    for (let s = 0; s < size >> r; s += 1) {
+      const cy = top + (s + 0.5) * block;
+      const m = at.get(`${r}:${s}`);
+      if (r < rounds) {
+        const ny = top + ((s >> 1) + 0.5) * block * 2;
+        ctx.strokeStyle = "#a7f3d0";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(x + colW, cy);
+        ctx.lineTo(x + colW + GAP / 2, cy);
+        ctx.lineTo(x + colW + GAP / 2, ny);
+        ctx.lineTo(x + colW + GAP, ny);
+        ctx.stroke();
+      }
+      if (m) {
+        drawOtMatchBox(ctx, m, x, cy - BOX / 2, colW, fs);
+      } else if (r === 1) {
+        const next = at.get(`2:${s >> 1}`);
+        const who = next ? next[s % 2 === 0 ? "a_name" : "b_name"] || next[s % 2 === 0 ? "a_hint" : "b_hint"] : "";
+        roundRect(ctx, x, cy - 34, colW, 68, 14);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fill();
+        ctx.fillStyle = "#64748b";
+        ctx.font = `italic 600 ${fs - 3}px ${SHARE_FONT}`;
+        ctx.fillText(fitText(ctx, who || "—", colW - 20), x + 12, cy - 4);
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = `500 ${fs - 8}px ${SHARE_FONT}`;
+        ctx.fillText("miễn vòng đầu", x + 12, cy + 22);
+      }
+    }
+  }
+  if (third) {
+    const x = PAD + (shown - 1) * (colW + GAP);
+    const ty = top + firstCount * CELL + 30;
+    ctx.fillStyle = "#64748b";
+    ctx.font = `700 24px ${SHARE_FONT}`;
+    ctx.fillText(third.round_name || "Tranh hạng ba", x, ty);
+    drawOtMatchBox(ctx, third, x, ty + 16, colW, fs);
+  }
+  y = top + firstCount * CELL + (third ? 170 : 0);
+
+  if (sponsors.length) {
+    y += 30;
+    roundRect(ctx, PAD, y, W - PAD * 2, 80, 20);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = "#fbcfe8";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    roundRect(ctx, PAD + 18, y + 20, 116, 40, 12);
+    ctx.fillStyle = "#fce7f3";
+    ctx.fill();
+    ctx.fillStyle = "#be185d";
+    ctx.font = `800 24px ${SHARE_FONT}`;
+    ctx.fillText("Tài trợ", PAD + 34, y + 49);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `700 28px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, sponsors.map((sp) => sp.name).join(" · "), W - PAD * 2 - 170), PAD + 152, y + 50);
+  }
+
+  const footY = H - 150;
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(0, footY, W, 150);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `700 32px ${SHARE_FONT}`;
+  ctx.fillText("Lịch thi đấu, nhánh đấu & kết quả trực tiếp:", PAD, footY + 60);
+  ctx.fillStyle = "#6ee7b7";
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, openTourLink(t.token).replace(/^https?:\/\//, ""), W - PAD * 2), PAD, footY + 110);
+}
+
+async function openOpenTourImage(t, ev) {
+  if (!ev?.bracket) return;
+  try {
+    const medal = await otLoadImage("/static/img/icons/medal.svg");
+    const canvas = document.createElement("canvas");
+    drawOpenTourImage(canvas, t, ev, medal);
+    const champ = ev.bracket.champion;
+    await presentShareImage(canvas, {
+      fileName: `smashpay-giai-${t.token}-${ev.id}.png`,
+      text: `🏆 ${t.title} — ${ev.name}${champ ? ` — vô địch: ${champ.name}` : ""}. Lịch thi đấu & nhánh đấu: ${openTourLink(t.token)}`,
+      title: "Ảnh nhánh đấu",
+      hint: "Gửi ảnh vào nhóm Zalo của giải để VĐV xem bảng đấu, nhánh đấu và kết quả. Trên điện thoại có thể nhấn giữ ảnh để lưu hoặc chuyển tiếp.",
+      source: "open_tour",
     });
   } catch (err) {
     showToast(err.message || "Không tạo được ảnh.");

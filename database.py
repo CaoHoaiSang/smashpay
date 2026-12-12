@@ -402,6 +402,16 @@ def _ensure_open_tour_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_open_tour_entries_tour ON open_tour_entries(tour_id, device_key);
         """
     )
+    # Court schedule (0 courts = no schedule) and the organiser's sponsors (JSON list).
+    for stmt in (
+        "ALTER TABLE open_tours ADD COLUMN courts INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE open_tours ADD COLUMN match_minutes INTEGER NOT NULL DEFAULT 20",
+        "ALTER TABLE open_tours ADD COLUMN sponsors TEXT NOT NULL DEFAULT '[]'",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
 
 
 def _ensure_fund_tables(cur) -> None:

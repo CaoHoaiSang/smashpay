@@ -4,22 +4,27 @@ The organising group creates the tournament with its events (Đôi nam, Đơn n�
 of each and who receives it (a member with a bank account: the money goes straight there,
 the app never holds it). Players register from the public link; the organiser ticks who
 paid (or SePay does, through a payment code "lp"), seeds the strong pairs and draws each
-event into a knockout bracket, then enters the scores. The public page shows the lists,
-then the brackets and the winners.
+event into a knockout bracket (or groups first, then a knockout), then enters the scores.
+With a number of courts the app also plans when and where each match is played. The
+public page shows the lists, then the groups, brackets, court schedule and the winners,
+and the organiser's sponsors (always labelled "Tài trợ").
 
 A tournament takes pro.tour_free_entries registrations for free; past that the organiser
 asks to unlock it (a pro_requests row with plan_id "tour:<id>"), pays the site owner by
 VietQR and the owner unlocks it from /#admin-stats.
 """
 
+import csv
+import io
 import json
 import re
 import secrets
 import string
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 
 from api.deps import _client_ip, _open_tour_entry_limiter, _pro_request_limiter, require_access, require_admin_write
 from api.paycodes import entry_fee_codes
@@ -36,14 +41,25 @@ from api.schemas import (
     TournamentScoreIn,
 )
 from database import db_cursor
-from monetization import VN_TZ, ascii_note, load_monetization_config, pro_settings, record_monetization_event, today_vn
+from monetization import VN_TZ, _safe_http_url, ascii_note, load_monetization_config, pro_settings, record_monetization_event, today_vn
 from open_tour import (
+    GROUPS_FORMAT,
     MAX_ENTRIES,
+    all_matches,
+    cap_state,
     entry_key,
     entry_name,
+    group_letter,
+    group_lock,
+    group_tables,
     make_bracket,
-    cap_state,
+    make_group_bracket,
+    name_key,
+    plan_schedule,
+    qualifier_label,
+    slot_time,
     split_entries,
+    sync_bracket,
 )
 from tournament import (
     KNOCKOUT,
@@ -52,7 +68,6 @@ from tournament import (
     knockout_champion,
     knockout_placements,
     knockout_sources,
-    sync_knockout,
 )
 
 router = APIRouter()
@@ -62,6 +77,8 @@ TOKEN_RE = re.compile(r"^[A-Z0-9]{6,16}$")
 MAX_ACTIVE = 5  # tournaments not finished yet, per group
 LIST_LIMIT = 20
 STATUSES = ("open", "closed", "finished")
+SPONSORS_FREE = 1  # a locked (free) tournament shows one sponsor
+SPONSORS_MAX = 6  # unlocked, or when the site owner does not sell unlocks
 
 
 def _now_vn() -> str:
@@ -133,19 +150,148 @@ def _bracket(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return data if isinstance(data, dict) and data.get("matches") else None
 
 
-def _bracket_view(data: Dict[str, Any], names: Dict[int, str]) -> Dict[str, Any]:
+def _with_slot(view: Dict[str, Any], slot: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if slot:
+        view.update(court=slot["court"], time=slot["time"], order=slot["order"], turn=slot["turn"])
+    return view
+
+
+def _bracket_view(data: Dict[str, Any], names: Dict[int, str], slots: Optional[Dict[int, Dict[str, Any]]] = None) -> Dict[str, Any]:
+    slots = slots or {}
     matches = data["matches"]
     rounds = max((int(m["round"]) for m in matches), default=1)
     sources = knockout_sources(matches)
     winner = knockout_champion(matches)
-    return {
+    ko_views = []
+    for m in matches:
+        view = _match_view(m, names, rounds, KNOCKOUT, sources)
+        for side in ("a", "b"):
+            code = m.get(f"{side}_src")
+            if code:
+                view[f"{side}_src"] = code
+                if view[side] is None:
+                    view[f"{side}_hint"] = qualifier_label(code)
+        ko_views.append(_with_slot(view, slots.get(int(m["no"]))))
+    everything = all_matches(data)
+    out = {
+        "format": data.get("format") or KNOCKOUT,
         "rounds": rounds,
         "teams": len(data.get("teams", [])),
-        "matches": [_match_view(m, names, rounds, KNOCKOUT, sources) for m in matches],
+        "matches": ko_views,
         "placements": [{**p, "name": names.get(p["team_id"], "")} for p in knockout_placements(data.get("teams", []), matches)],
         "champion": {"team_id": winner, "name": names.get(winner, "")} if winner else None,
-        "progress": {"done": sum(1 for m in matches if is_scored(m)), "total": len(matches)},
+        "progress": {"done": sum(1 for m in everything if is_scored(m)), "total": len(everything)},
     }
+    if data.get("format") == GROUPS_FORMAT:
+        advance = int(data.get("advance") or 1)
+        out["advance"] = advance
+        out["groups"] = []
+        for table in group_tables(data):
+            out["groups"].append(
+                {
+                    "name": table["name"],
+                    "done": table["done"],
+                    "locked_by": group_lock(data, table["index"]),
+                    "rows": [
+                        {
+                            **row,
+                            "name": names.get(int(row["team_id"]), ""),
+                            "qualified": table["done"] and row["rank"] <= advance,
+                        }
+                        for row in table["rows"]
+                    ],
+                    "matches": [
+                        _with_slot(
+                            {
+                                "no": int(m["no"]),
+                                "round": int(m["round"]),
+                                "stage": "group",
+                                "group": table["name"],
+                                "round_name": f"Bảng {table['name']} · Lượt {int(m['round'])}",
+                                "a": int(m["a"]),
+                                "b": int(m["b"]),
+                                "a_name": names.get(int(m["a"]), ""),
+                                "b_name": names.get(int(m["b"]), ""),
+                                "score_a": m.get("score_a"),
+                                "score_b": m.get("score_b"),
+                            },
+                            slots.get(int(m["no"])),
+                        )
+                        for m in table["matches"]
+                    ],
+                }
+            )
+    return out
+
+
+def _schedule(tour, drawn: List[Dict[str, Any]], entries: List[Dict[str, Any]]) -> Dict[int, Dict[int, Dict[str, Any]]]:
+    """{event id: {match no: {court, time, order}}} for every drawn match, when the
+    organiser gave a number of courts. The plan does not move as results come in: a side
+    still to be decided counts every player who could arrive there."""
+    courts = int(tour["courts"] or 0)
+    if courts <= 0 or not drawn:
+        return {}
+    people: Dict[int, Set[str]] = {}
+    for e in entries:
+        people[int(e["id"])] = {k for k in (name_key(e["player1"]), name_key(e["player2"] or "")) if k}
+    jobs = []
+    for pos, (ev, data) in enumerate(drawn):
+        ev_id = int(ev["id"])
+        offset = 0
+        group_people: Dict[str, Set[str]] = {}
+        group_keys: Dict[str, List[Any]] = {}
+        for m in data.get("group_matches") or []:
+            letter = group_letter(int(m["group"]))
+            who = people.get(int(m["a"]), set()) | people.get(int(m["b"]), set())
+            group_people.setdefault(letter, set()).update(who)
+            group_keys.setdefault(letter, []).append((ev_id, int(m["no"])))
+            jobs.append(
+                {"key": (ev_id, int(m["no"])), "deps": [], "people": frozenset(who), "prio": (int(m["round"]), pos, int(m["group"]), int(m["no"])), "lane": None}
+            )
+            offset = max(offset, int(m["round"]))
+        sources = knockout_sources(data["matches"])
+        possible: Dict[int, Set[str]] = {}
+        for m in sorted(data["matches"], key=lambda x: (int(x["round"]), int(x["no"]))):
+            no = int(m["no"])
+            deps: List[Any] = []
+            who: Set[str] = set()
+            for side in ("a", "b"):
+                code = m.get(f"{side}_src")
+                feeder = sources.get((no, side))
+                if code:
+                    who |= group_people.get(code[0], set())
+                    deps += group_keys.get(code[0], [])
+                elif feeder:
+                    who |= possible.get(feeder[0], set())
+                    deps.append((ev_id, feeder[0]))
+                elif m.get(side) is not None:
+                    who |= people.get(int(m[side]), set())
+            possible[no] = who
+            lane = (ev_id, int(m["round"])) if m["stage"] == "ko" else None
+            jobs.append({"key": (ev_id, no), "deps": deps, "people": frozenset(who), "prio": (offset + int(m["round"]), pos, 0, no), "lane": lane})
+    placed = plan_schedule(jobs, courts)
+    order = sorted(placed.items(), key=lambda kv: kv[1])
+    out: Dict[int, Dict[int, Dict[str, Any]]] = {}
+    for index, ((ev_id, no), (slot, court)) in enumerate(order, start=1):
+        out.setdefault(ev_id, {})[no] = {
+            "court": court + 1,
+            "turn": slot,  # time slot from 0 ("slot" is the bracket position)
+            "time": slot_time(tour["start_time"], slot, int(tour["match_minutes"] or 20)),
+            "order": index,
+        }
+    return out
+
+
+def _sponsors(tour) -> List[Dict[str, str]]:
+    try:
+        data = json.loads(tour["sponsors"] or "[]")
+    except (ValueError, TypeError, IndexError, KeyError):
+        return []
+    return [
+        {"name": str(x.get("name") or ""), "url": _safe_http_url(x.get("url")), "note": str(x.get("note") or "")}
+        for x in data
+        if isinstance(x, dict) and x.get("name")
+    ]
 
 
 def _view(cur, tour, private: bool) -> Dict[str, Any]:
@@ -189,6 +335,8 @@ def _view(cur, tour, private: bool) -> Dict[str, Any]:
             )
         return view
 
+    drawn = [(ev, data) for ev, data in ((ev, _bracket(ev)) for ev, _g, _w in event_views) if data]
+    plan = _schedule(tour, drawn, entries)
     out_events = []
     for ev, going, waiting in event_views:
         data = _bracket(ev)
@@ -204,7 +352,7 @@ def _view(cur, tour, private: bool) -> Dict[str, Any]:
                 "waiting": len(waiting),
                 "paid": sum(1 for e in going if int(e["paid_amount"] or 0) > 0),
                 "drawn": bool(data),
-                "bracket": _bracket_view(data, names) if data else None,
+                "bracket": _bracket_view(data, names, plan.get(int(ev["id"]))) if data else None,
             }
         )
     cur.execute("SELECT name FROM groups WHERE id = ?", (group_id,))
@@ -227,6 +375,10 @@ def _view(cur, tour, private: bool) -> Dict[str, Any]:
         "receiver": receiver,
         "events": out_events,
         "total_entries": len(entries),
+        "courts": int(tour["courts"] or 0),
+        "match_minutes": int(tour["match_minutes"] or 20),
+        "schedule": _schedule_rows(out_events),
+        "sponsors": _sponsors(tour) if private else _sponsors(tour)[: _sponsor_limit(tour, cap)],
     }
     if private:
         view.update(
@@ -235,9 +387,30 @@ def _view(cur, tour, private: bool) -> Dict[str, Any]:
             unlocked=bool(tour["unlocked"]),
             cap=cap,
             unlock=_unlock_info(cur, tour) if cap["selling"] else None,
+            sponsor_limit=_sponsor_limit(tour, cap),
             created_at=tour["created_at"],
         )
     return view
+
+
+def _schedule_rows(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every planned match in playing order, for the "Lịch thi đấu" tab."""
+    rows = []
+    for ev in events:
+        b = ev.get("bracket")
+        if not b:
+            continue
+        for m in [x for g in b.get("groups") or [] for x in g["matches"]] + b["matches"]:
+            if "order" not in m:
+                continue
+            rows.append(
+                {
+                    key: m.get(key)
+                    for key in ("no", "order", "turn", "court", "time", "round_name", "a", "b", "a_name", "b_name", "a_hint", "b_hint", "score_a", "score_b")
+                }
+                | {"event_id": ev["id"], "event_name": ev["name"]}
+            )
+    return sorted(rows, key=lambda r: r["order"])
 
 
 def _unlock_info(cur, tour) -> Dict[str, Any]:
@@ -318,6 +491,28 @@ def _check_receiver(cur, group_id: int, payload: OpenTourIn) -> Optional[int]:
             detail="Người nhận lệ phí phải là thành viên nhóm và đã có số tài khoản (thêm STK ở tab Thành viên).",
         )
     return int(payload.receiver_member_id)
+
+
+def _sponsor_limit(tour, cap: Dict[str, Any]) -> int:
+    return SPONSORS_MAX if (tour and tour["unlocked"]) or not cap["selling"] else SPONSORS_FREE
+
+
+def _clean_sponsors(payload: OpenTourIn, limit: int) -> str:
+    out = []
+    for sp in payload.sponsors:
+        name = _clean(sp.name, 60)
+        if not name:
+            continue
+        url = str(sp.url or "").strip()
+        if url and not _safe_http_url(url):
+            raise HTTPException(status_code=400, detail=f"Link của nhà tài trợ {name} phải bắt đầu bằng https://")
+        out.append({"name": name, "url": _safe_http_url(url), "note": _clean(sp.note, 80)})
+    if len(out) > limit:
+        raise HTTPException(
+            status_code=402,
+            detail=f"Giải chưa mở khóa hiện {SPONSORS_FREE} nhà tài trợ — mở khóa giải lớn để hiện tới {SPONSORS_MAX}.",
+        )
+    return json.dumps(out, ensure_ascii=False)
 
 
 def _add_entry(cur, tour, payload: OpenTourEntryIn, device_key: str, public: bool) -> Dict[str, Any]:
@@ -408,11 +603,13 @@ def create_open_tour(payload: OpenTourIn, access: Dict[str, Any] = Depends(requi
         if int(cur.fetchone()["n"]) >= MAX_ACTIVE:
             raise HTTPException(status_code=409, detail=f"Nhóm đang có {MAX_ACTIVE} giải chưa kết thúc — kết thúc hoặc xóa bớt giải cũ.")
         receiver = _check_receiver(cur, group_id, payload)
+        selling = cap_state(0, int(pro_settings().get("tour_free_entries") or 0), int(pro_settings().get("tour_price") or 0), False)
+        sponsors = _clean_sponsors(payload, _sponsor_limit(None, selling))
         cur.execute(
             """
             INSERT INTO open_tours (group_id, token, title, starts_on, start_time, venue, reg_deadline, note,
-                                    receiver_member_id, points, third_place)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    receiver_member_id, points, third_place, courts, match_minutes, sponsors)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 group_id,
@@ -426,6 +623,9 @@ def create_open_tour(payload: OpenTourIn, access: Dict[str, Any] = Depends(requi
                 receiver,
                 payload.points,
                 1 if payload.third_place else 0,
+                payload.courts,
+                payload.match_minutes,
+                sponsors,
             ),
         )
         tour_id = int(cur.lastrowid)
@@ -444,6 +644,77 @@ def get_open_tour(tour_id: int, access: Dict[str, Any] = Depends(require_access)
         return _view(cur, _tour(cur, tour_id, access["group_id"]), private=True)
 
 
+def _cell(value: Any) -> str:
+    """CSV cell that Excel will not run as a formula (names come from a public form)."""
+    text = "" if value is None else str(value)
+    return f"'{text}" if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def _export_csv(view: Dict[str, Any], what: str) -> str:
+    out = io.StringIO()
+    w = csv.writer(out)
+    if what == "schedule":
+        w.writerow(["Thứ tự", "Giờ", "Sân", "Nội dung", "Vòng", "Trận", "Đội A", "Đội B", "Tỷ số"])
+        for r in view["schedule"]:
+            score = f"{r['score_a']}-{r['score_b']}" if r.get("score_a") is not None and r.get("score_b") is not None else ""
+            w.writerow(
+                [
+                    r["order"],
+                    r.get("time") or f"Lượt {int(r.get('turn') or 0) + 1}",
+                    r["court"],
+                    _cell(r["event_name"]),
+                    r.get("round_name") or "",
+                    r["no"],
+                    _cell(r.get("a_name") or r.get("a_hint") or ""),
+                    _cell(r.get("b_name") or r.get("b_hint") or ""),
+                    score,
+                ]
+            )
+        return out.getvalue()
+    w.writerow(["Nội dung", "STT", "VĐV 1", "VĐV 2", "CLB", "Zalo / SĐT", "Lệ phí", "Đã đóng", "Ngày đóng", "Hạt giống", "Trạng thái", "Đăng ký lúc"])
+    for ev in view["events"]:
+        for index, e in enumerate(ev["entries"], start=1):
+            w.writerow(
+                [
+                    _cell(ev["name"]),
+                    index,
+                    _cell(e["player1"]),
+                    _cell(e["player2"]),
+                    _cell(e["club"]),
+                    _cell(e.get("contact") or ""),
+                    e["fee"],
+                    e.get("paid_amount") or 0,
+                    e.get("paid_at") or "",
+                    e.get("seed") or "",
+                    "Danh sách chờ" if e["waiting"] else "Có suất",
+                    e.get("created_at") or "",
+                ]
+            )
+    return out.getvalue()
+
+
+@router.get("/api/open-tours/{tour_id}/export.csv")
+def export_open_tour(
+    tour_id: int,
+    what: str = Query(default="entries", pattern="^(entries|schedule)$"),
+    access: Dict[str, Any] = Depends(require_access),
+):
+    """Danh sách VĐV (with Zalo/SĐT, only for the organising group) or the court schedule,
+    for Excel. Free: basic data export never sits behind a paywall."""
+    with db_cursor() as cur:
+        tour = _tour(cur, tour_id, access["group_id"])
+        view = _view(cur, tour, private=True)
+        record_monetization_event(cur, "open_tour_export", what, group_id=access["group_id"])
+    slug = "-".join(ascii_note(view["title"], 40).lower().split())
+    slug = "".join(ch for ch in slug if ch.isalnum() or ch == "-")[:40] or "giai"
+    name = "lich-thi-dau" if what == "schedule" else "danh-sach-vdv"
+    return Response(
+        content=("\ufeff" + _export_csv(view, what)).encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}-{slug}.csv"', "Cache-Control": "no-store"},
+    )
+
+
 @router.put("/api/open-tours/{tour_id}")
 def edit_open_tour(tour_id: int, payload: OpenTourIn, access: Dict[str, Any] = Depends(require_access)):
     group_id = access["group_id"]
@@ -451,8 +722,9 @@ def edit_open_tour(tour_id: int, payload: OpenTourIn, access: Dict[str, Any] = D
         raise HTTPException(status_code=400, detail="Hạn đăng ký phải trước hoặc đúng ngày thi đấu.")
     _check_events(payload)
     with db_cursor() as cur:
-        _tour(cur, tour_id, group_id)  # 404 for another group's tournament
+        tour = _tour(cur, tour_id, group_id)  # 404 for another group's tournament
         receiver = _check_receiver(cur, group_id, payload)
+        sponsors = _clean_sponsors(payload, _sponsor_limit(tour, _cap(cur, tour)))
         current ={int(ev["id"]): ev for ev in _events(cur, tour_id)}
         cur.execute("SELECT event_id, COUNT(*) AS n FROM open_tour_entries WHERE tour_id = ? GROUP BY event_id", (tour_id,))
         counts = {int(r["event_id"]): int(r["n"]) for r in cur.fetchall()}
@@ -490,7 +762,8 @@ def edit_open_tour(tour_id: int, payload: OpenTourIn, access: Dict[str, Any] = D
         cur.execute(
             """
             UPDATE open_tours SET title = ?, starts_on = ?, start_time = ?, venue = ?, reg_deadline = ?, note = ?,
-                   receiver_member_id = ?, points = ?, third_place = ?, updated_at = datetime('now', 'localtime')
+                   receiver_member_id = ?, points = ?, third_place = ?, courts = ?, match_minutes = ?, sponsors = ?,
+                   updated_at = datetime('now', 'localtime')
             WHERE id = ?
             """,
             (
@@ -503,6 +776,9 @@ def edit_open_tour(tour_id: int, payload: OpenTourIn, access: Dict[str, Any] = D
                 receiver,
                 payload.points,
                 1 if payload.third_place else 0,
+                payload.courts,
+                payload.match_minutes,
+                sponsors,
                 tour_id,
             ),
         )
@@ -518,6 +794,10 @@ def update_open_tour(tour_id: int, payload: OpenTourUpdate, access: Dict[str, An
                 "UPDATE open_tours SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
                 (payload.status, tour_id),
             )
+        if payload.courts is not None:
+            cur.execute("UPDATE open_tours SET courts = ? WHERE id = ?", (payload.courts, tour_id))
+        if payload.match_minutes is not None:
+            cur.execute("UPDATE open_tours SET match_minutes = ? WHERE id = ?", (payload.match_minutes, tour_id))
         return _view(cur, _tour(cur, tour["id"], access["group_id"]), private=True)
 
 
@@ -625,11 +905,14 @@ def draw_open_tour_event(tour_id: int, event_id: int, payload: OpenTourDrawIn, a
             entries = [e for e in entries if int(e["paid_amount"] or 0) > 0]
         players, _waiting = split_entries(entries, int(event["max_entries"] or 0))
         try:
-            data = make_bracket(players, bool(tour["third_place"]))
+            if payload.format == GROUPS_FORMAT:
+                data = make_group_bracket(players, payload.groups, payload.advance, bool(tour["third_place"]))
+            else:
+                data = make_bracket(players, bool(tour["third_place"]))
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
         cur.execute("UPDATE open_tour_events SET bracket = ? WHERE id = ?", (json.dumps(data, separators=(",", ":")), event_id))
-        record_monetization_event(cur, "open_tour_draw", str(len(players)), group_id=int(tour["group_id"]))
+        record_monetization_event(cur, "open_tour_draw", f"{payload.format}:{len(players)}", group_id=int(tour["group_id"]))
         _touch(cur, tour)
         return _view(cur, tour, private=True)
 
@@ -640,7 +923,7 @@ def undo_open_tour_draw(tour_id: int, event_id: int, access: Dict[str, Any] = De
         tour = _tour(cur, tour_id, access["group_id"])
         event = _event(cur, tour, event_id)
         data = _bracket(event)
-        if data and any(is_scored(m) for m in data["matches"]):
+        if data and any(is_scored(m) for m in all_matches(data)):
             raise HTTPException(status_code=409, detail="Đã có tỷ số — xóa hết tỷ số của nội dung này rồi mới bốc thăm lại.")
         cur.execute("UPDATE open_tour_events SET bracket = '' WHERE id = ?", (event_id,))
         _touch(cur, tour)
@@ -654,9 +937,18 @@ def _score_target(cur, tour, event_id: int, match_no: int):
     data = _bracket(event)
     if not data:
         raise HTTPException(status_code=409, detail="Nội dung này chưa bốc thăm.")
-    match = next((m for m in data["matches"] if int(m["no"]) == match_no), None)
+    match = next((m for m in all_matches(data) if int(m["no"]) == match_no), None)
     if match is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy trận này.")
+    if match.get("stage") == "group":
+        locked = group_lock(data, int(match["group"]))
+        if locked:
+            nos = " và ".join(str(no) for no in locked)
+            raise HTTPException(
+                status_code=409,
+                detail=f"Vòng loại trực tiếp đã có tỷ số trận {nos} (đội từ bảng {group_letter(int(match['group']))}). Xóa tỷ số trận {nos} trước rồi sửa vòng bảng.",
+            )
+        return event, data, match
     later = sorted(int(m["no"]) for m in blocking_matches(data["matches"], match))
     if later:
         nos = " và ".join(str(no) for no in later)
@@ -665,7 +957,7 @@ def _score_target(cur, tour, event_id: int, match_no: int):
 
 
 def _save_bracket(cur, tour, event, data) -> None:
-    data["matches"] = sync_knockout(data["matches"])
+    sync_bracket(data)
     cur.execute("UPDATE open_tour_events SET bracket = ? WHERE id = ?", (json.dumps(data, separators=(",", ":")), event["id"]))
     _touch(cur, tour)
 

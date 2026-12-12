@@ -3,7 +3,26 @@
 import random
 import unittest
 
-from open_tour import cap_state, draw_teams, entry_key, make_bracket, pay_cover, split_entries
+from open_tour import (
+    _meet_round,
+    cap_state,
+    check_groups,
+    deal_groups,
+    draw_teams,
+    entry_key,
+    group_lock,
+    group_tables,
+    make_bracket,
+    make_group_bracket,
+    pay_cover,
+    plan_schedule,
+    qualifier_seeds,
+    slot_time,
+    split_entries,
+    suggest_groups,
+    sync_bracket,
+)
+from tournament import seed_order
 
 
 def _entries(n, seeds=None):
@@ -73,6 +92,111 @@ class OpenTourTest(unittest.TestCase):
         self.assertEqual(pay_cover(rows, 350000), ([1, 2], 350000))
         self.assertEqual(pay_cover(rows, 199000), ([], 0))
         self.assertEqual(pay_cover(rows, 600000), ([1, 2, 3], 550000))
+
+
+class GroupStageTest(unittest.TestCase):
+    def test_snake_deal_spreads_the_seeds(self):
+        self.assertEqual(deal_groups(list(range(1, 9)), 2), [[1, 4, 5, 8], [2, 3, 6, 7]])
+        self.assertEqual(deal_groups(list(range(1, 13)), 3), [[1, 6, 7, 12], [2, 5, 8, 11], [3, 4, 9, 10]])
+
+    def test_group_counts(self):
+        self.assertEqual(suggest_groups(16), 4)
+        self.assertEqual(suggest_groups(8), 2)
+        self.assertEqual(suggest_groups(2), 0)
+        check_groups(12, 3, 2)
+        for count, groups, advance in ((8, 3, 2), (40, 4, 2), (6, 1, 1), (12, 3, 3)):
+            with self.assertRaises(ValueError):
+                check_groups(count, groups, advance)
+
+    def test_runner_up_never_meets_own_winner_early(self):
+        for groups in range(2, 17):
+            seeds = qualifier_seeds(groups, 2)
+            self.assertEqual(sorted(seeds.values()), list(range(1, groups * 2 + 1)))
+            size = 1
+            while size < groups * 2:
+                size *= 2
+            pos = {s: i for i, s in enumerate(seed_order(size))}
+            for g in range(groups):
+                letter = chr(ord("A") + g)
+                meet = _meet_round(pos, seeds[f"{letter}1"], seeds[f"{letter}2"])
+                self.assertGreaterEqual(meet, 2, (groups, letter))
+                if groups & (groups - 1) == 0:  # 2, 4, 8, 16 groups: only in the final
+                    self.assertEqual(meet, size.bit_length() - 1, (groups, letter))
+
+    def test_group_bracket_shape(self):
+        data = make_group_bracket(_entries(12, {1: 1, 2: 2, 3: 3}), 3, 2, True, random.Random(3))
+        self.assertEqual([len(g) for g in data["groups"]], [4, 4, 4])
+        self.assertEqual([g[0] for g in data["groups"]], [1, 2, 3])  # seeds head different groups
+        self.assertEqual(len(data["group_matches"]), 18)
+        self.assertEqual([m["no"] for m in data["group_matches"]], list(range(1, 19)))
+        self.assertEqual(min(m["no"] for m in data["matches"]), 19)
+        first = [m for m in data["matches"] if m["round"] == 1]
+        for m in first:
+            codes = {m.get("a_src"), m.get("b_src")}
+            self.assertEqual(len({c[0] for c in codes if c}), len([c for c in codes if c]))  # never X1 v X2
+            self.assertIsNone(m["a"])
+        # 6 qualifiers in an 8 bracket: the winners of A and B skip the first round.
+        later = {m.get("a_src") for m in data["matches"] if m["round"] == 2} | {m.get("b_src") for m in data["matches"] if m["round"] == 2}
+        self.assertTrue({"A1", "B1"} <= later)
+        self.assertTrue(any(m["stage"] == "third" for m in data["matches"]))
+
+    def test_sync_fills_a_place_only_when_its_group_is_done(self):
+        data = make_group_bracket(_entries(8), 2, 2, False, random.Random(1))
+        a_matches = [m for m in data["group_matches"] if m["group"] == 0]
+        for m in a_matches:
+            m["score_a"], m["score_b"] = 21, 10 + m["no"]
+        sync_bracket(data)
+        tables = group_tables(data)
+        self.assertTrue(tables[0]["done"])
+        self.assertFalse(tables[1]["done"])
+        by_src = {m.get(side + "_src"): m.get(side) for m in data["matches"] for side in ("a", "b") if m.get(side + "_src")}
+        self.assertEqual(by_src["A1"], tables[0]["rows"][0]["team_id"])
+        self.assertEqual(by_src["A2"], tables[0]["rows"][1]["team_id"])
+        self.assertIsNone(by_src["B1"])
+        # Finish B, score a semi-final: both groups are then locked.
+        for m in data["group_matches"]:
+            if m["group"] == 1:
+                m["score_a"], m["score_b"] = 15, 21
+        sync_bracket(data)
+        semi = next(m for m in data["matches"] if m["round"] == 1)
+        semi["score_a"], semi["score_b"] = 21, 18
+        sync_bracket(data)
+        self.assertEqual(group_lock(data, 0), [semi["no"]])
+        final = next(m for m in data["matches"] if m["stage"] == "final")
+        self.assertIsNotNone(final["a" if semi["slot"] % 2 == 0 else "b"])
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_nobody_plays_twice_at_once_and_order_holds(self):
+        jobs = [
+            {"key": 1, "deps": [], "people": frozenset("ab"), "prio": (1,), "lane": None},
+            {"key": 2, "deps": [], "people": frozenset("cd"), "prio": (1,), "lane": None},
+            {"key": 3, "deps": [], "people": frozenset("ac"), "prio": (2,), "lane": None},
+            {"key": 4, "deps": [], "people": frozenset("ef"), "prio": (2,), "lane": None},
+            {"key": 5, "deps": [1, 2], "people": frozenset("abcd"), "prio": (3,), "lane": None},
+        ]
+        placed = plan_schedule(jobs, 2)
+        self.assertEqual(set(placed), {1, 2, 3, 4, 5})
+        by_slot = {}
+        for key, (slot, _court) in placed.items():
+            by_slot.setdefault(slot, []).append(key)
+        for keys in by_slot.values():
+            people = [p for k in keys for p in jobs[k - 1]["people"]]
+            self.assertEqual(len(people), len(set(people)))
+            self.assertLessEqual(len(keys), 2)
+        self.assertGreater(placed[5][0], max(placed[1][0], placed[2][0]))
+        # "a" and "c" just played in slot 0: the rested pair (match 4) gets the first court.
+        self.assertEqual(placed[4], (1, 0))
+        self.assertEqual(placed[3], (1, 1))
+
+    def test_same_round_knockout_runs_side_by_side(self):
+        maybe = frozenset("abcdefgh")
+        jobs = [{"key": k, "deps": [], "people": maybe, "prio": (1, k), "lane": ("ev", 1)} for k in (1, 2)]
+        self.assertEqual({placed[0] for placed in plan_schedule(jobs, 2).values()}, {0})
+
+    def test_slot_time(self):
+        self.assertEqual(slot_time("07:30", 3, 20), "08:30")
+        self.assertEqual(slot_time("", 3, 20), "")
 
 
 if __name__ == "__main__":

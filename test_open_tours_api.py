@@ -306,3 +306,156 @@ def test_fees_marked_when_the_money_arrives():
 def tour_group(cur, link):
     cur.execute("SELECT group_id FROM open_tours WHERE token = ?", (link,))
     return cur.fetchone()["group_id"]
+
+
+def _fill(client, link, event_id, n, prefix, device_base="dev"):
+    for i in range(n):
+        res = _register(client, link, event_id, f"{prefix} {i + 1}", f"{prefix} bạn {i + 1}", device=f"{device_base}-{i:04d}-xxxx")
+        assert res.status_code == 201, res.text
+
+
+def _no_fee_tour(client, token, receiver, **extra):
+    return _tour(
+        client,
+        token,
+        receiver,
+        events=[{"name": "Đôi nam", "kind": "doubles", "fee": 0}, {"name": "Đôi nam nữ", "kind": "doubles", "fee": 0}],
+        **extra,
+    )
+
+
+def _score(client, token, tour_id, event_id, no, a, b):
+    return client.put(f"/api/open-tours/{tour_id}/events/{event_id}/matches/{no}", headers=_auth(token), json={"score_a": a, "score_b": b})
+
+
+def test_groups_then_knockout():
+    with TestClient(app) as client:
+        token, ids = _group(client, "CLB Vòng Bảng")
+        tour = _no_fee_tour(client, token, ids["Tú"])
+        ev = tour["events"][0]["id"]
+        _fill(client, tour["token"], ev, 8, "Nam")
+        bad = client.post(f"/api/open-tours/{tour['id']}/events/{ev}/draw", headers=_auth(token), json={"format": "groups", "groups": 3, "advance": 2})
+        assert bad.status_code == 400  # 8 teams cannot make 3 groups of 3
+        res = client.post(f"/api/open-tours/{tour['id']}/events/{ev}/draw", headers=_auth(token), json={"format": "groups", "groups": 2, "advance": 2})
+        assert res.status_code == 200, res.text
+        b = res.json()["events"][0]["bracket"]
+        assert b["format"] == "groups" and b["advance"] == 2
+        assert [g["name"] for g in b["groups"]] == ["A", "B"]
+        assert all(len(g["rows"]) == 4 and len(g["matches"]) == 6 for g in b["groups"])
+        assert b["progress"] == {"done": 0, "total": 12 + 2 + 1 + 1}  # 12 group, 2 semis, final, third place
+        semis = [m for m in b["matches"] if m["stage"] == "ko"]
+        assert {m["a_hint"] for m in semis} | {m["b_hint"] for m in semis} == {"Nhất bảng A", "Nhì bảng A", "Nhất bảng B", "Nhì bảng B"}
+        tid = tour["id"]
+        # Knockout matches wait for the groups.
+        assert _score(client, token, tid, ev, semis[0]["no"], 21, 15).status_code == 409
+        group_a = b["groups"][0]["matches"]
+        for m in group_a:
+            assert _score(client, token, tid, ev, m["no"], 21, 12).status_code == 200
+        view = client.get(f"/api/open-tours/{tid}", headers=_auth(token)).json()["events"][0]["bracket"]
+        ga = view["groups"][0]
+        assert ga["done"] and [r["qualified"] for r in ga["rows"]] == [True, True, False, False]
+        filled = {m.get("a_src"): m["a_name"] for m in view["matches"]} | {m.get("b_src"): m["b_name"] for m in view["matches"]}
+        assert filled["A1"] == ga["rows"][0]["name"] and filled["A2"] == ga["rows"][1]["name"]
+        for m in view["groups"][1]["matches"]:
+            assert _score(client, token, tid, ev, m["no"], 18, 21).status_code == 200
+        semi = next(m for m in client.get(f"/api/open-tours/{tid}", headers=_auth(token)).json()["events"][0]["bracket"]["matches"] if m["stage"] == "ko")
+        assert _score(client, token, tid, ev, semi["no"], 21, 19).status_code == 200
+        # A group result cannot change under a played knockout match, nor can the draw be undone.
+        locked = _score(client, token, tid, ev, group_a[0]["no"], 10, 21)
+        assert locked.status_code == 409 and str(semi["no"]) in locked.json()["detail"]
+        assert client.delete(f"/api/open-tours/{tid}/events/{ev}/draw", headers=_auth(token)).status_code == 409
+        assert client.delete(f"/api/open-tours/{tid}/events/{ev}/matches/{semi['no']}", headers=_auth(token)).status_code == 200
+        assert _score(client, token, tid, ev, group_a[0]["no"], 10, 21).status_code == 200
+        # The public page shows the same groups without anyone's contact.
+        pub = client.get(f"/api/public/open-tours/{tour['token']}").json()
+        assert pub["events"][0]["bracket"]["groups"][0]["rows"]
+
+
+def test_court_schedule_and_csv_export():
+    with TestClient(app) as client:
+        token, ids = _group(client, "CLB Lịch Sân")
+        tour = _no_fee_tour(client, token, ids["Tú"], courts=3, match_minutes=25)
+        tid, link = tour["id"], tour["token"]
+        men, mixed = tour["events"][0]["id"], tour["events"][1]["id"]
+        _fill(client, link, men, 8, "Nam", "m")
+        _fill(client, link, mixed, 6, "Mix", "x")
+        # One player in both events: never on two courts at once.
+        _register(client, link, mixed, "Nam 1", "Chi Mai", device="shared-0000-xxxx", contact="=HYPERLINK(1)")
+        assert client.post(f"/api/open-tours/{tid}/events/{men}/draw", headers=_auth(token), json={"format": "groups", "groups": 2}).status_code == 200
+        assert client.post(f"/api/open-tours/{tid}/events/{mixed}/draw", headers=_auth(token), json={}).status_code == 200
+        view = client.get(f"/api/open-tours/{tid}", headers=_auth(token)).json()
+        assert view["courts"] == 3 and view["match_minutes"] == 25
+        rows = view["schedule"]
+        assert len(rows) == 16 + 7  # Đôi nam: 12 group + 2 semis + final + third; Đôi nam nữ: 7 teams -> 6 + third
+        assert [r["order"] for r in rows] == list(range(1, len(rows) + 1))
+        slots = {}
+        for r in rows:
+            assert 1 <= r["court"] <= 3
+            h, m = divmod(7 * 60 + 30 + r["turn"] * 25, 60)
+            assert r["time"] == f"{h:02d}:{m:02d}"
+            slots.setdefault(r["turn"], []).append(r)
+        for same in slots.values():
+            assert len(same) <= 3 and len({x["court"] for x in same}) == len(same)
+            names = [x["a_name"] for x in same if x["a_name"]] + [x["b_name"] for x in same if x["b_name"]]
+            assert sum("Nam 1" in n.split(" & ") for n in names) <= 1
+        for ev in view["events"]:  # the time slot never replaces the bracket position
+            ko = [m for m in ev["bracket"]["matches"] if m["stage"] != "third"]
+            assert len({(m["round"], m["slot"]) for m in ko}) == len(ko)
+            assert all("turn" in m and "court" in m for m in ko)
+        men_rows = [r for r in rows if r["event_id"] == men]
+        last_group = max(r["turn"] for r in men_rows if r["round_name"].startswith("Bảng"))
+        assert all(r["turn"] > last_group for r in men_rows if not r["round_name"].startswith("Bảng"))
+        # Excel export: BOM, Vietnamese headers, contact only here, formulas neutralised.
+        res = client.get(f"/api/open-tours/{tid}/export.csv", headers=_auth(token))
+        assert res.status_code == 200 and res.headers["content-type"].startswith("text/csv")
+        assert res.headers["content-disposition"].startswith('attachment; filename="danh-sach-vdv-')
+        text = res.content.decode("utf-8")
+        assert text.startswith("\ufeffNội dung,STT,VĐV 1")
+        assert "'=HYPERLINK(1)" in text and "Chi Mai" in text
+        assert len(text.strip().splitlines()) == 1 + 8 + 7
+        sched = client.get(f"/api/open-tours/{tid}/export.csv?what=schedule", headers=_auth(token)).content.decode("utf-8")
+        assert len(sched.strip().splitlines()) == 1 + len(rows) and "Nhất bảng A" in sched
+        # Turning the courts off removes the plan.
+        assert client.patch(f"/api/open-tours/{tid}", headers=_auth(token), json={"courts": 0}).status_code == 200
+        assert client.get(f"/api/open-tours/{tid}", headers=_auth(token)).json()["schedule"] == []
+
+
+def test_csv_needs_the_organiser():
+    with TestClient(app) as client:
+        token, ids = _group(client, "CLB Xuất File")
+        other, _ = _group(client, "CLB Khác")
+        tour = _no_fee_tour(client, token, ids["Tú"])
+        assert client.get(f"/api/open-tours/{tour['id']}/export.csv").status_code == 401
+        assert client.get(f"/api/open-tours/{tour['id']}/export.csv", headers=_auth(other)).status_code == 404
+        assert client.get(f"/api/open-tours/{tour['id']}/export.csv?what=x", headers=_auth(token)).status_code == 422
+
+
+def test_sponsors_labelled_and_limited():
+    with TestClient(app) as client:
+        token, ids = _group(client, "CLB Tài Trợ")
+        sponsor = {"name": "Shop Vợt An Phú", "url": "https://example.com/shop", "note": "Giảm 10% cho VĐV"}
+        tour = _no_fee_tour(client, token, ids["Tú"], sponsors=[sponsor])
+        assert tour["sponsors"] == [sponsor] and tour["sponsor_limit"] == 1
+        body = {k: tour[k] for k in ("title", "venue", "note", "points", "third_place")}
+        body.update(
+            date=tour["starts_on"],
+            time=tour["start_time"],
+            receiver_member_id=ids["Tú"],
+            events=[{"id": e["id"], "name": e["name"], "kind": e["kind"], "fee": e["fee"], "max_entries": e["max_entries"]} for e in tour["events"]],
+        )
+        two = client.put(f"/api/open-tours/{tour['id']}", headers=_auth(token), json={**body, "sponsors": [sponsor, {"name": "Nước Suối X"}]})
+        assert two.status_code == 402  # free tournaments show one sponsor
+        bad = client.put(f"/api/open-tours/{tour['id']}", headers=_auth(token), json={**body, "sponsors": [{"name": "X", "url": "javascript:alert(1)"}]})
+        assert bad.status_code == 400
+        # Unlocked by the site owner: up to six.
+        with db_cursor() as cur:
+            cur.execute("UPDATE open_tours SET unlocked = 1 WHERE id = ?", (tour["id"],))
+        ok = client.put(f"/api/open-tours/{tour['id']}", headers=_auth(token), json={**body, "sponsors": [sponsor, {"name": "Nước Suối X"}]})
+        assert ok.status_code == 200, ok.text
+        pub = client.get(f"/api/public/open-tours/{tour['token']}").json()
+        assert [x["name"] for x in pub["sponsors"]] == ["Shop Vợt An Phú", "Nước Suối X"]
+        assert pub["sponsors"][1]["url"] == ""
+        # Locked again: the public page keeps to the free limit.
+        with db_cursor() as cur:
+            cur.execute("UPDATE open_tours SET unlocked = 0 WHERE id = ?", (tour["id"],))
+        assert len(client.get(f"/api/public/open-tours/{tour['token']}").json()["sponsors"]) == 1

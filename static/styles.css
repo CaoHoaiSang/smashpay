@@ -9125,7 +9125,8 @@ body.is-pro-group .tip-nudge {
 .ko-team.is-lose {
   color: #94a3b8;
 }
-.ko-team.is-tbd .ko-name {
+.ko-team.is-tbd .ko-name,
+.ko-bye .ko-name.is-tbd {
   color: #94a3b8;
   font-style: italic;
   font-weight: 500;
@@ -12863,6 +12864,391 @@ li.ot-pay-row .ot-fee-pay {
   }
   .ot-entry-main {
     flex-basis: calc(100% - 40px);
+  }
+}
+
+/* ----- Giải mở: thể thức, vòng bảng, lịch thi đấu, nhà tài trợ ----- */
+.ot-sponsors {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.ot-sponsor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 30px;
+  gap: 6px;
+  align-items: center;
+}
+.ot-sponsor-row input {
+  min-width: 0;
+  padding: 8px 10px;
+}
+.ot-format {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+.ot-format-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+  cursor: pointer;
+}
+.ot-format-opt input {
+  margin-top: 3px;
+  accent-color: #10b981;
+}
+.ot-format-opt span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ot-format-opt b {
+  color: #0f172a;
+  font-size: 0.9rem;
+}
+.ot-format-opt small {
+  color: #64748b;
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+.ot-format-opt.is-on {
+  border-color: #34d399;
+  background: #ecfdf5;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12);
+}
+.ot-format-opt.is-off {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ot-group-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 8px;
+}
+.ot-group-opts label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  color: #334155;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+.ot-group-opts select {
+  flex: none;
+  width: auto;
+  padding: 6px 30px 6px 10px;
+}
+.ot-draw .ot-draw-preview {
+  margin: 0 0 4px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #f0fdf4;
+  color: #065f46;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.ot-stage-head small {
+  color: #64748b;
+  font-weight: 600;
+}
+.ot-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.ot-group {
+  padding: 10px;
+  border: 1.5px solid #d1fae5;
+  border-radius: 16px;
+  background: #fff;
+}
+.ot-group.is-done {
+  border-color: #86efac;
+}
+.ot-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.ot-group-head strong {
+  color: #065f46;
+}
+.ot-group-head small {
+  color: #64748b;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+.ot-group-table td,
+.ot-group-table th {
+  padding: 5px 6px;
+}
+.ot-group-table tbody tr.is-q td {
+  background: #dcfce7;
+}
+.ot-group-table tbody tr.is-lead td {
+  background: #f0fdf4;
+}
+.ot-q {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #10b981;
+  color: #fff;
+  font-size: 0.66rem;
+  font-weight: 800;
+  vertical-align: middle;
+}
+.ot-gm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ot-gm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-areas: "when when when" "a score b";
+  gap: 0 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ot-gm:hover {
+  border-color: #6ee7b7;
+}
+.ot-gm.is-done {
+  background: #f8fafc;
+}
+.ot-gm.is-selected {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+.ot-gm-when {
+  grid-area: when;
+  color: #64748b;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.ot-gm-team {
+  grid-area: a;
+  overflow: hidden;
+  color: #334155;
+  font-size: 0.8rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ot-gm-team.is-b {
+  grid-area: b;
+  text-align: right;
+}
+.ot-gm-team.is-win {
+  color: #047857;
+  font-weight: 800;
+}
+.ot-gm-score {
+  grid-area: score;
+  color: #0f172a;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+.ot-lock-note {
+  margin: -4px 0 10px;
+}
+.ot-sched-hint {
+  margin: 0 0 8px;
+}
+.ot-tab-sched .ico {
+  width: 18px;
+  height: 18px;
+  vertical-align: -4px;
+}
+.ot-mine-only {
+  margin: 0 0 8px;
+}
+.ot-sched {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.ot-sched-slot {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.ot-sched-time {
+  padding: 6px 0;
+  border-radius: 10px;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 0.84rem;
+  font-weight: 800;
+  text-align: center;
+}
+.ot-sched-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+}
+.ot-sched-m {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  font: inherit;
+  text-align: left;
+}
+button.ot-sched-m {
+  cursor: pointer;
+}
+button.ot-sched-m:hover {
+  border-color: #6ee7b7;
+}
+.ot-sched-m.is-done {
+  background: #f8fafc;
+}
+.ot-sched-m.is-mine {
+  border-color: #f472b6;
+  background: #fdf2f8;
+  box-shadow: 0 0 0 2px rgba(244, 114, 182, 0.18);
+}
+.ot-sched-court {
+  align-self: flex-start;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #e0e7ff;
+  color: #4338ca;
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+.ot-sched-ev {
+  overflow: hidden;
+  color: #64748b;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ot-sched-teams {
+  color: #0f172a;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.ot-sched-teams i {
+  color: #94a3b8;
+  font-style: normal;
+  font-weight: 600;
+}
+.ot-sched-teams .is-tbd {
+  color: #94a3b8;
+  font-style: italic;
+  font-weight: 500;
+}
+.ot-sponsors-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1.5px solid #fbcfe8;
+  border-radius: 14px;
+  background: #fff;
+}
+.ot-sponsor-tag {
+  flex: none;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #fce7f3;
+  color: #be185d;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+.ot-sponsors-box ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ot-sponsors-box li {
+  display: flex;
+  flex-direction: column;
+}
+.ot-sponsors-box a,
+.ot-sponsors-box strong {
+  color: #0f172a;
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+.ot-sponsors-box a {
+  text-decoration: underline;
+  text-decoration-color: #f9a8d4;
+  text-underline-offset: 3px;
+}
+.ot-sponsors-box small {
+  color: #64748b;
+  font-size: 0.74rem;
+}
+.ot-entry-main small.ot-next {
+  color: #047857;
+  font-weight: 700;
+}
+@media (max-width: 520px) {
+  .ot-sponsor-row {
+    grid-template-columns: minmax(0, 1fr) 30px;
+    padding: 6px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+  }
+  .ot-sponsor-row .ot-sp-url,
+  .ot-sponsor-row .ot-sp-note {
+    grid-column: 1 / span 2;
+  }
+  .ot-sponsor-row .ot-x {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .ot-format {
+    grid-template-columns: 1fr;
+  }
+  .ot-sched-slot {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .ot-sched-time {
+    justify-self: start;
+    padding: 2px 12px;
+  }
+  .ot-sched-list {
+    grid-template-columns: 1fr;
   }
 }
 

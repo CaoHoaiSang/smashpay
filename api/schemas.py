@@ -430,6 +430,12 @@ class OpenTourEventIn(BaseModel):
     max_entries: int = Field(default=0, ge=0, le=64)
 
 
+class OpenTourSponsorIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    url: str = Field(default="", max_length=300)
+    note: str = Field(default="", max_length=80)
+
+
 class OpenTourIn(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -441,10 +447,15 @@ class OpenTourIn(BaseModel):
     points: Literal[11, 15, 21] = 21
     third_place: bool = False
     events: List[OpenTourEventIn] = Field(..., min_length=1, max_length=8)
+    courts: int = Field(default=0, ge=0, le=20)  # 0 = no court schedule
+    match_minutes: int = Field(default=20, ge=5, le=90)
+    sponsors: List[OpenTourSponsorIn] = Field(default_factory=list, max_length=6)
 
 
 class OpenTourUpdate(BaseModel):
     status: Optional[Literal["open", "closed", "finished"]] = None
+    courts: Optional[int] = Field(default=None, ge=0, le=20)
+    match_minutes: Optional[int] = Field(default=None, ge=5, le=90)
 
 
 class OpenTourEntryIn(BaseModel):
@@ -468,6 +479,9 @@ class OpenTourEntryEdit(BaseModel):
 
 class OpenTourDrawIn(BaseModel):
     only_paid: bool = True
+    format: Literal["knockout", "groups"] = "knockout"
+    groups: int = Field(default=0, ge=0, le=16)  # 0 = about 4 teams a group
+    advance: int = Field(default=2, ge=1, le=2)  # teams out of each group into the knockout
 
 
 class OpenTourUnlockIn(BaseModel):

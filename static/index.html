@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.21" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.22" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -1715,6 +1715,23 @@
             <span>Có trận tranh hạng ba</span>
           </label>
         </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="input-ot-courts">Số sân thi đấu</label>
+            <input type="number" id="input-ot-courts" min="0" max="20" inputmode="numeric" placeholder="Bỏ trống = tự xếp tay" />
+          </div>
+          <div class="form-group">
+            <label for="input-ot-minutes">Mỗi trận khoảng (phút)</label>
+            <input type="number" id="input-ot-minutes" min="5" max="90" step="5" inputmode="numeric" value="20" />
+          </div>
+        </div>
+        <p class="muted small">Có số sân thì bốc thăm xong app tự xếp <b>giờ và sân</b> cho từng trận — không ai phải đánh 2 sân cùng lúc, được nghỉ giữa 2 trận khi có thể. VĐV mở link là thấy giờ đánh của mình.</p>
+        <div class="form-group">
+          <label>Nhà tài trợ (tùy chọn)</label>
+          <div id="ot-sponsors" class="ot-sponsors"></div>
+          <button type="button" class="chip-btn" id="btn-ot-sponsor-add">+ Nhà tài trợ</button>
+          <p class="muted small" id="ot-sponsor-hint"></p>
+        </div>
         <div class="form-group">
           <label for="input-ot-note">Thể lệ / ghi chú (tùy chọn)</label>
           <textarea id="input-ot-note" rows="3" maxlength="500" placeholder="VD: Cầu Thành Công do BTC cấp. Trình độ phong trào, không nhận VĐV chuyên nghiệp. Có giải thưởng do nhà tài trợ trao."></textarea>
@@ -1961,6 +1978,6 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/app.js?v=5.21"></script>
+  <script src="/static/app.js?v=5.22"></script>
 </body>
 </html>
