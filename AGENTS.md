@@ -51,9 +51,9 @@
 
 ---
 
-## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 8a89bf6`, deploy 2026-12-12 — gồm PRO, Elo, thẻ sản phẩm có hình, link Cake, bộ icon, tiêu đề mới, nhãn PRO chỉ cho nhóm PRO; `v=5.18`)
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: `commit 35193a7`, deploy 2026-12-12 11:10 — mọi mục 1–25 bên dưới; `v=5.19`)
 
-> **Đêm 2026-12-12 (nhánh `feat/night-upgrades`, `v=5.19`, CHƯA deploy — chờ chủ web đồng ý):** mục 12–25 bên dưới (và phần Nhập trận / Hồ sơ người chơi trong mục 8).
+> **Đợt nâng cấp 2026-12-12 (`v=5.19`, đã deploy `35193a7`):** mục 12–25 bên dưới, phần Nhập trận / Hồ sơ người chơi / Hoàn tác trong mục 8, và 3 tính năng từ nghiên cứu tâm lý (Nhắc nộp quỹ 2 tầng — mục 19; Nhường chỗ và Không khí nhóm — mục 18). Bản trước đó: `8a89bf6` (`v=5.18`). Sửa frontend lần tới nhớ tăng lên `v=5.20`.
 
 ### Đã hoàn thành & đang chạy thực tế
 1. **Nút & Popup "Mời tác giả ly cà phê ☕" (VietQR — ĐÃ KIẾM TIỀN THẬT NGAY)**
