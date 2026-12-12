@@ -178,6 +178,12 @@ class AdvisorConfigIn(BaseModel):
     link_template: str = Field(default="", max_length=400)
 
 
+class SiteConfigIn(BaseModel):
+    """google_verification: the <meta> tag (or its content) from Search Console's HTML-tag method."""
+
+    google_verification: str = Field(default="", max_length=400)
+
+
 class TrainingVideoIn(BaseModel):
     tiktok: str = Field(default="", max_length=500)
     youtube: str = Field(default="", max_length=500)
@@ -263,6 +269,7 @@ class MonetizationConfigIn(BaseModel):
     pro: Optional[ProConfigIn] = None
     advisor: Optional[AdvisorConfigIn] = None
     training: Optional[TrainingConfigIn] = None
+    site: Optional[SiteConfigIn] = None
 
 
 class MatchIn(BaseModel):

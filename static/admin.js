@@ -23,7 +23,160 @@
     saving: false,
     adRequests: null,
     pro: null,
+    training: null, // GET /api/training (drill list + search links) for the video editor
+    trainingLoading: false,
   };
+
+  const TIKTOK_VIDEO = /^https:\/\/((www|vt|vm|m)\.)?tiktok\.com\//i;
+  const YOUTUBE_VIDEO = /^https:\/\/((www|m)\.)?(youtube\.com|youtu\.be)\//i;
+  const GOOGLE_TOKEN = /^[A-Za-z0-9_-]{20,100}$/;
+
+  function googleTokenFrom(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return "";
+    if (raw.includes("<") && !/google-site-verification/i.test(raw)) return null;
+    const m = raw.match(/content\s*=\s*["']([^"']+)["']/i);
+    const token = (m ? m[1] : raw).trim();
+    return GOOGLE_TOKEN.test(token) ? token : null;
+  }
+
+  function googleHint(text) {
+    const token = googleTokenFrom(text);
+    if (token === "") return { level: "muted", text: "⚪ Chưa có thẻ xác minh. Làm theo 5 bước bên dưới (chỉ cần làm 1 lần)." };
+    if (token === null) return { level: "warn", text: "⚠️ Chưa đọc được mã. Dán nguyên dòng <meta name=\"google-site-verification\" content=\"...\"> mà Google đưa." };
+    return { level: "good", text: `✅ Đọc được mã ${token.slice(0, 6)}… — Lưu cấu hình rồi quay lại Google bấm "Xác minh".` };
+  }
+
+  function videoHint(kind, url) {
+    const value = String(url || "").trim();
+    if (!value) return { level: "muted", text: `⚪ Để trống: nút mở trang tìm kiếm ${kind === "tiktok" ? "TikTok" : "YouTube"} đúng tên bài tập.` };
+    const ok = (kind === "tiktok" ? TIKTOK_VIDEO : YOUTUBE_VIDEO).test(value);
+    return ok
+      ? { level: "good", text: `✅ Người chơi bấm sẽ mở thẳng video này.` }
+      : { level: "warn", text: `⚠️ Không giống link ${kind === "tiktok" ? "TikTok" : "YouTube"}. Trên điện thoại: mở video → Chia sẻ → Sao chép liên kết.` };
+  }
+
+  function loadAdminTraining() {
+    if (adminState.training || adminState.trainingLoading) return;
+    adminState.trainingLoading = true;
+    fetch("/api/training", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        adminState.training = data;
+        const list = document.getElementById("admin-training-list");
+        if (list && adminState.config) list.innerHTML = adminTrainingListHtml();
+        const count = document.getElementById("admin-training-count");
+        if (count && adminState.config) count.textContent = adminTrainingCountText();
+      })
+      .catch(() => {})
+      .finally(() => {
+        adminState.trainingLoading = false;
+      });
+  }
+
+  function adminTrainingVideos() {
+    const cfg = adminState.config;
+    cfg.training = cfg.training && typeof cfg.training === "object" ? cfg.training : { enabled: true, videos: {} };
+    cfg.training.videos = cfg.training.videos && typeof cfg.training.videos === "object" ? cfg.training.videos : {};
+    return cfg.training.videos;
+  }
+
+  function adminTrainingCountText() {
+    const focus = adminState.training?.focus || [];
+    const total = focus.reduce((n, f) => n + f.drills.length, 0);
+    const videos = adminTrainingVideos();
+    const chosen = Object.values(videos).filter((v) => v && (v.tiktok || v.youtube)).length;
+    return total ? `${chosen}/${total} bài đã có video chọn sẵn` : "";
+  }
+
+  function adminTrainingListHtml() {
+    const focus = adminState.training?.focus || [];
+    if (!focus.length) return `<p class="muted small">Đang tải danh sách bài tập…</p>`;
+    const videos = adminTrainingVideos();
+    return focus
+      .map((f) => {
+        const picked = f.drills.filter((d) => videos[d.id]?.tiktok || videos[d.id]?.youtube).length;
+        const drills = f.drills
+          .map((d) => {
+            const v = videos[d.id] || {};
+            const tHint = videoHint("tiktok", v.tiktok);
+            const yHint = videoHint("youtube", v.youtube);
+            return `
+              <div class="admin-train-drill">
+                <div class="admin-train-drill-head">
+                  <strong>${escapeHtml(d.title)}</strong>
+                  <span class="admin-train-search">
+                    <a href="${escapeHtml(d.tiktok_search || d.tiktok)}" target="_blank" rel="noopener">Tìm trên TikTok ↗</a>
+                    <a href="${escapeHtml(d.youtube_search || d.youtube)}" target="_blank" rel="noopener">YouTube ↗</a>
+                  </span>
+                </div>
+                ${adminInput(`training.videos.${d.id}.tiktok`, v.tiktok || "", {
+                  label: "Link video TikTok",
+                  type: "url",
+                  placeholder: "https://vt.tiktok.com/...",
+                  maxlength: 500,
+                  extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
+                })}
+                <p class="admin-link-hint is-${tHint.level}" data-video-hint="${escapeHtml(d.id)}.tiktok">${escapeHtml(tHint.text)}</p>
+                ${adminInput(`training.videos.${d.id}.youtube`, v.youtube || "", {
+                  label: "Link video YouTube (tùy chọn)",
+                  type: "url",
+                  placeholder: "https://youtube.com/shorts/...",
+                  maxlength: 500,
+                  extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
+                })}
+                <p class="admin-link-hint is-${yHint.level}" data-video-hint="${escapeHtml(d.id)}.youtube">${escapeHtml(yHint.text)}</p>
+              </div>`;
+          })
+          .join("");
+        return `
+          <details class="admin-train-focus">
+            <summary><span>${escapeHtml(f.name)}</span><small>${picked ? `${picked}/${f.drills.length} đã chọn video` : "đang dùng link tìm kiếm"}</small></summary>
+            ${drills}
+          </details>`;
+      })
+      .join("");
+  }
+
+  function adminTodoHtml(cfg, notAffiliate) {
+    const items = [];
+    if (notAffiliate)
+      items.push(["admin-sec-affiliates", `${notAffiliate} thẻ sản phẩm còn link tìm kiếm thường, bấm vào chưa có hoa hồng. Thay bằng link s.shopee.vn / TikTok Shop của bạn.`]);
+    if (!(cfg.advisor || {}).link_template)
+      items.push(["admin-f-advisor-link_template", "Tư vấn chọn vợt chưa có mẫu link affiliate: link mua trong Tư vấn và trang /vot-cau-long chưa có hoa hồng."]);
+    if (!(cfg.site || {}).google_verification)
+      items.push(["admin-f-site-google_verification", "Chưa xác minh trang với Google Search Console (để Google tìm thấy trang và đọc sitemap)."]);
+    if (!(cfg.social || {}).tiktok_url)
+      items.push(["admin-f-social-tiktok_url", "Chưa có link kênh TikTok của bạn (hiện ở chân trang và Góc tập luyện)."]);
+    if (!(cfg.bank_offer || {}).url) items.push(["admin-f-bank_offer-url", "Chưa có link giới thiệu mở tài khoản ngân hàng."]);
+    const nav = [
+      ["affiliates", "Sản phẩm"],
+      ["sponsor", "Tài trợ"],
+      ["advertise", "Quảng cáo"],
+      ["pro", "PRO"],
+      ["social", "Mạng xã hội"],
+      ["bank", "Ngân hàng"],
+      ["advisor", "Tư vấn"],
+      ["training", "Video bài tập"],
+      ["site", "Google"],
+      ["tip", "Cà phê"],
+    ]
+      .filter(([key]) => key !== "pro" || cfg.pro)
+      .map(([key, label]) => `<button type="button" class="admin-nav-chip" data-admin-jump="admin-sec-${key}">${label}</button>`)
+      .join("");
+    return `
+      <div class="admin-todo">
+        ${
+          items.length
+            ? `<h4>📝 Việc nên làm (${items.length})</h4>
+              <ul>${items
+                .map(([target, text]) => `<li><button type="button" class="admin-todo-item" data-admin-jump="${target}">${escapeHtml(text)} <b>Điền ›</b></button></li>`)
+                .join("")}</ul>`
+            : `<p class="admin-todo-done">✅ Đã điền đủ các mục kiếm tiền chính.</p>`
+        }
+        <div class="admin-nav" aria-label="Đi tới mục">${nav}</div>
+      </div>`;
+  }
 
   function adminErrorDetail(data, fallback) {
     if (data && Array.isArray(data.detail)) {
@@ -711,6 +864,10 @@
     const social = cfg.social || {};
     const bankOffer = cfg.bank_offer || {};
     const advisorCfg = cfg.advisor || { enabled: true, link_template: "" };
+    const trainingCfg = cfg.training || { enabled: true, videos: {} };
+    const siteCfg = cfg.site || { google_verification: "" };
+    const trainingVideoClicks = adminState.stats?.monetization?.by_type?.training_video?.total || 0;
+    loadAdminTraining();
     const advisorOpens = adminState.stats?.monetization?.by_type?.advisor_open?.total || 0;
     const advisorClicks = adminState.stats?.monetization?.by_type?.advisor_click?.total || 0;
     const bankOfferClicks = adminState.stats?.monetization?.by_type?.bank_offer_click?.total || 0;
@@ -771,7 +928,8 @@
       .join("");
 
     wrap.innerHTML = `
-      <section class="admin-config-section">
+      ${adminTodoHtml(cfg, notAffiliate)}
+      <section class="admin-config-section" id="admin-sec-affiliates">
         <div class="admin-section-head">
           <h4>🛒 Sản phẩm Affiliate (${affs.length}/${MAX_ADMIN_AFFILIATES})</h4>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-admin-aff-add" ${affs.length >= MAX_ADMIN_AFFILIATES ? "disabled" : ""}>＋ Thêm sản phẩm</button>
@@ -785,7 +943,7 @@
         <div class="admin-aff-list">${affCards || `<p class="muted small">Chưa có sản phẩm nào.</p>`}</div>
       </section>
 
-      <section class="admin-config-section">
+      <section class="admin-config-section" id="admin-sec-sponsor">
         <div class="admin-section-head">
           <h4>🏷️ Banner Tài trợ</h4>
           ${adminSwitch("sponsor.enabled", sp.enabled, "Bật")}
@@ -814,7 +972,7 @@
         <p class="admin-link-hint is-${untilHint.level}" id="admin-until-hint">${escapeHtml(untilHint.text)}</p>
       </section>
 
-      <section class="admin-config-section">
+      <section class="admin-config-section" id="admin-sec-advertise">
         <div class="admin-section-head">
           <h4>📣 Bán vị trí quảng cáo (sân / shop tự đặt)</h4>
           ${adminSwitch("advertise.enabled", ad.enabled, "Bật")}
@@ -838,7 +996,7 @@
 
       ${
         pro
-          ? `<section class="admin-config-section">
+          ? `<section class="admin-config-section" id="admin-sec-pro">
         <div class="admin-section-head">
           <h4>⭐ Gói PRO cho nhóm (trưởng nhóm / CLB)</h4>
           ${adminSwitch("pro.enabled", pro.enabled, "Bật bán")}
@@ -864,7 +1022,7 @@
           : ""
       }
 
-      <section class="admin-config-section">
+      <section class="admin-config-section" id="admin-sec-social">
         <div class="admin-section-head">
           <h4>🎵 Kênh TikTok / Facebook / YouTube</h4>
         </div>
@@ -894,7 +1052,7 @@
         </div>
       </section>
 
-      <section class="admin-config-section">
+      <section class="admin-config-section" id="admin-sec-bank">
         <div class="admin-section-head">
           <h4>${iconImg("bank")} Giới thiệu mở tài khoản ngân hàng</h4>
           ${adminSwitch("bank_offer.enabled", bankOffer.enabled, "Bật")}
@@ -920,7 +1078,7 @@
         ${adminInput("bank_offer.description", bankOffer.description, { label: "Mô tả", type: "textarea", maxlength: 200 })}
       </section>
 
-      <section class="admin-config-section">
+      <section class="admin-config-section" id="admin-sec-advisor">
         <div class="admin-section-head">
           <h4>${iconImg("racket")} Tư vấn cầu lông (chọn vợt…)</h4>
           ${adminSwitch("advisor.enabled", advisorCfg.enabled !== false, "Bật")}
@@ -942,7 +1100,40 @@
         }</p>
       </section>
 
-      <section class="admin-config-section">
+      <section class="admin-config-section" id="admin-sec-training">
+        <div class="admin-section-head">
+          <h4>${iconImg("coach")} Video bài tập (Góc tập luyện)</h4>
+          ${adminSwitch("training.enabled", trainingCfg.enabled !== false, "Bật")}
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">Trong hồ sơ người chơi, mỗi điểm yếu có 2 bài tập kèm nút video (TikTok trước, YouTube sau). Để trống thì nút mở trang tìm kiếm đúng tên kỹ thuật, nên <strong>không bắt buộc điền</strong>. Muốn chọn video hay: bấm "Tìm trên TikTok", mở video ưng ý → Chia sẻ → Sao chép liên kết → dán vào ô.</p>
+        <p class="admin-link-hint is-muted"><span id="admin-training-count">${escapeHtml(adminTrainingCountText())}</span>${
+          trainingVideoClicks ? ` · 👆 ${trainingVideoClicks} lượt bấm video` : ""
+        }</p>
+        <div id="admin-training-list" class="admin-training-list">${adminTrainingListHtml()}</div>
+      </section>
+
+      <section class="admin-config-section" id="admin-sec-site">
+        <div class="admin-section-head">
+          <h4>🔎 Đưa trang lên Google (Search Console)</h4>
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">Google Search Console là công cụ miễn phí của Google: xác minh bạn là chủ trang, rồi khai báo <strong>sitemap</strong> (danh sách các trang) để Google tìm và hiện các trang như "Chọn vợt cầu lông", "Luật 3×15" nhanh hơn.</p>
+        ${adminInput("site.google_verification", siteCfg.google_verification || "", {
+          label: 'Thẻ xác minh (cách "Thẻ HTML")',
+          placeholder: '<meta name="google-site-verification" content="..." />',
+          maxlength: 400,
+          extra: 'autocomplete="off" autocapitalize="off" spellcheck="false"',
+        })}
+        <p class="admin-link-hint is-${googleHint(siteCfg.google_verification).level}" id="admin-google-hint">${escapeHtml(googleHint(siteCfg.google_verification).text)}</p>
+        <ol class="admin-steps">
+          <li>Mở <a href="https://search.google.com/search-console" target="_blank" rel="noopener">Google Search Console ↗</a> bằng tài khoản Google của bạn → <strong>Thêm thuộc tính</strong>.</li>
+          <li>Chọn ô <strong>Tiền tố URL</strong> (không chọn "Miền"), nhập <code>${escapeHtml(location.origin)}/</code> → Tiếp tục.</li>
+          <li>Ở "Các phương thức xác minh khác" chọn <strong>Thẻ HTML</strong> → Sao chép dòng <code>&lt;meta …&gt;</code>.</li>
+          <li>Dán vào ô trên → <strong>💾 Lưu cấu hình</strong> → quay lại Google bấm <strong>Xác minh</strong>.</li>
+          <li>Vào mục <strong>Sơ đồ trang web</strong>, nhập <code>sitemap.xml</code> → <strong>Gửi</strong>. (<a href="/sitemap.xml" target="_blank" rel="noopener">Xem sitemap ↗</a>) Google thường cần vài ngày tới vài tuần để hiện trang.</li>
+        </ol>
+      </section>
+
+      <section class="admin-config-section" id="admin-sec-tip">
         <div class="admin-section-head">
           <h4>☕ Nhận tiền "Mời cà phê" (VietQR)</h4>
           ${adminSwitch("tip.enabled", tip.enabled, "Bật")}
@@ -992,9 +1183,34 @@
     else if (/^advertise\.packages\.\d+\.(price|days)$/.test(path)) value = Math.max(0, Math.round(Number(el.value) || 0));
     else if (/^pro\.price_(month|year)$/.test(path)) value = Math.max(0, Math.round(Number(el.value) || 0));
     else value = el.value;
+    const videoMatch = path.match(/^training\.videos\.([\w-]+)\.(tiktok|youtube)$/);
+    if (videoMatch) {
+      const videos = adminTrainingVideos();
+      videos[videoMatch[1]] = { tiktok: "", youtube: "", ...(videos[videoMatch[1]] || {}) };
+    }
+    if (path.startsWith("training.")) adminTrainingVideos();
+    if (path.startsWith("site.")) adminState.config.site = adminState.config.site || { google_verification: "" };
     setAdminConfigValue(path, value);
     setAdminDirty(true);
     if (path === "sponsor.active_until") refreshUntilHint();
+    if (videoMatch) {
+      const hintEl = document.querySelector(`[data-video-hint="${videoMatch[1]}.${videoMatch[2]}"]`);
+      if (hintEl) {
+        const hint = videoHint(videoMatch[2], value);
+        hintEl.className = `admin-link-hint is-${hint.level}`;
+        hintEl.textContent = hint.text;
+      }
+      const count = document.getElementById("admin-training-count");
+      if (count) count.textContent = adminTrainingCountText();
+    }
+    if (path === "site.google_verification") {
+      const hintEl = document.getElementById("admin-google-hint");
+      if (hintEl) {
+        const hint = googleHint(value);
+        hintEl.className = `admin-link-hint is-${hint.level}`;
+        hintEl.textContent = hint.text;
+      }
+    }
 
     const affMatch = path.match(/^affiliates\.(\d+)\.(url|enabled|title|image_url|category_tag)$/);
     if (affMatch) {
@@ -1032,6 +1248,19 @@
   function onAdminConfigClick(e) {
     const cfg = adminState.config;
     if (!cfg) return;
+    const jump = e.target.closest("[data-admin-jump]");
+    if (jump) {
+      const target = document.getElementById(jump.dataset.adminJump);
+      if (!target) return;
+      target.closest("details")?.setAttribute("open", "");
+      const section = target.closest(".admin-config-section") || target;
+      section.classList.remove("is-flash");
+      void section.offsetWidth;
+      section.classList.add("is-flash");
+      target.scrollIntoView({ behavior: "smooth", block: target.matches("input, textarea") ? "center" : "start" });
+      if (target.matches("input, textarea")) setTimeout(() => target.focus({ preventScroll: true }), 350);
+      return;
+    }
     const untilBtn = e.target.closest("[data-until-add]");
     if (untilBtn) {
       const days = Number(untilBtn.dataset.untilAdd);
@@ -1124,6 +1353,15 @@
       social: { ...(cfg.social || {}) },
       bank_offer: { ...(cfg.bank_offer || {}) },
       advisor: { enabled: true, link_template: "", ...(cfg.advisor || {}) },
+      training: {
+        enabled: cfg.training?.enabled !== false,
+        videos: Object.fromEntries(
+          Object.entries(cfg.training?.videos || {})
+            .map(([id, v]) => [id, { tiktok: String(v?.tiktok || "").trim(), youtube: String(v?.youtube || "").trim() }])
+            .filter(([, v]) => v.tiktok || v.youtube)
+        ),
+      },
+      site: { google_verification: String(cfg.site?.google_verification || "").trim() },
       pro: cfg.pro
         ? {
             ...cfg.pro,

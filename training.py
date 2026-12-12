@@ -226,6 +226,8 @@ def catalog(overrides: Optional[Dict[str, Dict[str, str]]] = None) -> List[Dict[
                     "tiktok_chosen": bool(chosen.get("tiktok")),
                     "youtube": chosen.get("youtube") or search["youtube"],
                     "youtube_chosen": bool(chosen.get("youtube")),
+                    "tiktok_search": search["tiktok"],
+                    "youtube_search": search["youtube"],
                 }
             )
         out.append({"id": focus["id"], "name": focus["name"], "why": focus["why"], "drills": drills})

@@ -84,3 +84,29 @@ def test_owner_saves_chosen_videos_from_the_admin_page(monkeypatch):
             assert client.get("/api/training").json()["enabled"] is False
         finally:
             client.delete("/api/admin/monetization", headers=admin)
+
+
+def test_google_verification_tag_on_the_home_page(monkeypatch):
+    key = "site-admin-key-123456"
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", key)
+    admin = {"X-Admin-Key": key}
+    token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-XyZ"
+    with TestClient(app) as client:
+        try:
+            assert "google-site-verification" not in client.get("/").text
+            cfg = client.get("/api/admin/monetization", headers=admin).json()["config"]
+            assert cfg["site"] == {"google_verification": ""}
+
+            pasted = f'<meta name="google-site-verification" content="{token}" />'
+            res = client.put("/api/admin/monetization", headers=admin, json={**cfg, "site": {"google_verification": pasted}})
+            assert res.status_code == 200 and res.json()["config"]["site"]["google_verification"] == token
+            home = client.get("/")
+            assert home.headers["cache-control"] == "no-cache"
+            assert f'<meta name="google-site-verification" content="{token}" />' in home.text
+            assert home.text.count("google-site-verification") == 1
+
+            for bad in ('<meta name="msvalidate.01" content="ABCDEFGHIJKLMNOPQRSTUVWXYZ" />', '"><script>alert(1)</script>', "short"):
+                assert client.put("/api/admin/monetization", headers=admin, json={**cfg, "site": {"google_verification": bad}}).status_code == 400
+        finally:
+            client.delete("/api/admin/monetization", headers=admin)
+        assert "google-site-verification" not in client.get("/").text

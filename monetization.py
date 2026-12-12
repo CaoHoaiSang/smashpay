@@ -275,7 +275,7 @@ def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
         except json.JSONDecodeError:
             pass
     overlaid = {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
-    for section in ("advertise", "social", "bank_offer", "pro", "advisor", "training"):
+    for section in ("advertise", "social", "bank_offer", "pro", "advisor", "training", "site"):
         if isinstance(raw.get(section), dict):
             overlaid[section] = raw[section]
     return overlaid
@@ -490,6 +490,7 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "pro": pro,
         "advisor": _normalize_advisor(raw.get("advisor"), strict),
         "training": _normalize_training(raw.get("training"), url_of),
+        "site": _normalize_site(raw.get("site"), strict),
     }
 
 
@@ -512,6 +513,37 @@ def _normalize_training(raw: Any, url_of) -> Dict[str, Any]:
         if picked["tiktok"] or picked["youtube"]:
             videos[drill_id] = picked
     return {"enabled": _as_bool(raw.get("enabled"), True), "videos": videos}
+
+
+_GOOGLE_TOKEN = re.compile(r"^[A-Za-z0-9_\-]{20,100}$")
+_META_CONTENT = re.compile(r"content\s*=\s*[\"']([^\"']+)[\"']", re.I)
+
+
+def google_verification_token(raw: Any, strict: bool = False) -> str:
+    """The token from Search Console's "HTML tag" method. The owner may paste the whole
+    <meta name="google-site-verification" content="…"> tag or just its content."""
+    text = _text(raw, 400)
+    if not text:
+        return ""
+    if "<" in text and "google-site-verification" not in text.lower():
+        token = ""
+    else:
+        match = _META_CONTENT.search(text)
+        token = (match.group(1) if match else text).strip()
+    if _GOOGLE_TOKEN.match(token):
+        return token
+    if strict:
+        raise ValueError(
+            "Mã xác minh Google không hợp lệ: dán nguyên thẻ <meta name=\"google-site-verification\" content=\"...\"> "
+            "lấy từ Search Console (cách xác minh \"Thẻ HTML\"), hoặc chỉ phần trong content."
+        )
+    return ""
+
+
+def _normalize_site(raw: Any, strict: bool = False) -> Dict[str, Any]:
+    """Site-wide settings: the Google Search Console verification token (meta tag on /)."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {"google_verification": google_verification_token(raw.get("google_verification"), strict)}
 
 
 def _normalize_advisor(raw: Any, strict: bool = False) -> Dict[str, Any]:
@@ -660,6 +692,11 @@ def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
 def advisor_settings() -> Dict[str, Any]:
     cfg, _, _ = _effective_editable()
     return cfg["advisor"]
+
+
+def site_settings() -> Dict[str, Any]:
+    cfg, _, _ = _effective_editable()
+    return cfg["site"]
 
 
 def training_settings() -> Dict[str, Any]:

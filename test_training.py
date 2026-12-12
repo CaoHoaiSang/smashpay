@@ -1,7 +1,7 @@
 import unittest
 
 from rating import compute_ratings
-from training import DRILL_IDS, FOCUS, FOCUS_IDS, catalog, coach_notes, progress_board
+from training import DRILL_IDS, FOCUS_IDS, catalog, coach_notes, progress_board
 
 SINCE = "2026-11-12 00:00:00"
 

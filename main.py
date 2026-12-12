@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from api import (
@@ -29,7 +29,7 @@ from api import (
 )
 from api.ledger import _prune_all_orphaned_expense_participants
 from database import backup_db_daily, db_cursor, init_db
-from monetization import load_dotenv
+from monetization import load_dotenv, site_settings
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -85,12 +85,29 @@ if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
+_index_cache: dict = {"key": None, "html": ""}
+
+
+def _index_with_verification(index_file: Path, token: str) -> str:
+    """index.html with Google Search Console's <meta> tag (token already validated)."""
+    key = (index_file.stat().st_mtime_ns, token)
+    if _index_cache["key"] != key:
+        html = index_file.read_text(encoding="utf-8")
+        tag = f'<meta name="google-site-verification" content="{token}" />'
+        _index_cache["html"] = html.replace("<head>", f"<head>\n  {tag}", 1)
+        _index_cache["key"] = key
+    return _index_cache["html"]
+
+
 @app.get("/{full_path:path}")
 def serve_spa(full_path: str):
     if full_path.startswith("api/"):
         raise HTTPException(status_code=404, detail="API endpoint not found")
     index_file = STATIC_DIR / "index.html"
     if index_file.exists():
+        token = site_settings().get("google_verification") or ""
+        if token:
+            return HTMLResponse(_index_with_verification(index_file, token), headers={"Cache-Control": "no-cache"})
         # Always revalidate the shell (cheap 304 via ETag) so a deploy's new ?v= asset links
         # reach phones immediately instead of after the browser's heuristic cache expires.
         return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
