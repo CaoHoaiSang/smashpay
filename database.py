@@ -193,6 +193,7 @@ def init_db() -> None:
         _ensure_season_tables(cur)
         _ensure_guest_book(cur)
         _ensure_admin_sessions(cur)
+        _ensure_ad_request_columns(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -815,6 +816,13 @@ def _ensure_referral_gifts(cur) -> None:
     cur.execute(
         "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('referral_gift_since', datetime('now', 'localtime'))"
     )
+
+
+def _ensure_ad_request_columns(cur) -> None:
+    """Đợt 6.4: the banner switched on from an ad order, so the order shows "Đang chạy"."""
+    cur.execute("PRAGMA table_info(ad_requests)")
+    if "sponsor_until" not in {row["name"] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE ad_requests ADD COLUMN sponsor_until TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_admin_sessions(cur) -> None:

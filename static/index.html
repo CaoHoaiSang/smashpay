@@ -1414,27 +1414,30 @@
       </header>
       <div class="admin-layout">
         <div id="admin-tabs" class="admin-tabs" role="tablist" aria-label="Khu vực quản trị">
-          <button type="button" class="admin-tab active" role="tab" data-admin-tab="stats" aria-selected="true">📊 Thống kê</button>
-          <button type="button" class="admin-tab" role="tab" data-admin-tab="config" aria-selected="false">⚙️ Cấu hình kiếm tiền</button>
-          <button type="button" class="admin-tab" role="tab" data-admin-tab="ads" aria-selected="false">📣 Khách đặt QC <span id="admin-ads-badge" class="admin-tab-badge hidden"></span></button>
-          <button type="button" class="admin-tab" role="tab" data-admin-tab="pro" aria-selected="false">⭐ Nhóm PRO <span id="admin-pro-badge" class="admin-tab-badge hidden"></span></button>
+          <button type="button" class="admin-tab active" role="tab" data-admin-tab="todo" aria-selected="true">✅ Việc cần làm <span id="admin-todo-badge" class="admin-tab-badge hidden"></span></button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="orders" aria-selected="false">💰 Đơn và tiền</button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="content" aria-selected="false">🧩 Nội dung</button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="settings" aria-selected="false">⚙️ Cài đặt</button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="stats" aria-selected="false">📊 Số liệu</button>
         </div>
         <div class="admin-main">
         <p id="admin-stats-error" class="warning-banner hidden"></p>
-        <div id="admin-stats-content" class="hidden"></div>
+        <div id="admin-todo-panel" class="hidden"></div>
+        <div id="admin-orders-panel" class="hidden"></div>
         <div id="admin-config-panel" class="hidden">
           <p id="admin-config-status" class="admin-config-status"></p>
+          <div id="admin-config-menu"></div>
+          <button type="button" id="btn-admin-section-back" class="admin-section-back hidden">‹ Quay lại</button>
           <form id="form-admin-config" novalidate>
             <div id="admin-config-fields"></div>
-            <div class="admin-config-actions">
-              <button type="button" id="btn-admin-config-reset" class="btn btn-ghost-danger btn-sm">↺ Về mặc định</button>
-              <span id="admin-config-dirty" class="admin-config-dirty hidden">● Chưa lưu</span>
-              <button type="submit" id="btn-admin-config-save" class="btn btn-primary btn-sm">💾 Lưu cấu hình</button>
+            <div id="admin-section-bar" class="admin-section-bar hidden">
+              <span id="admin-section-dirty" class="admin-section-dirty">Chưa có thay đổi</span>
+              <button type="button" id="btn-admin-section-cancel" class="btn btn-ghost btn-sm" disabled>Hủy</button>
+              <button type="submit" id="btn-admin-config-save" class="btn btn-primary btn-sm" disabled>💾 Lưu</button>
             </div>
           </form>
         </div>
-        <div id="admin-ads-panel" class="hidden"></div>
-        <div id="admin-pro-panel" class="hidden"></div>
+        <div id="admin-stats-content" class="hidden"></div>
         </div>
       </div>
     </div>

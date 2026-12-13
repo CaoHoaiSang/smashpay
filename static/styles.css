@@ -6528,6 +6528,259 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+/* ---------- Trang quản trị Đợt 6.2–6.5: Việc cần làm, Đơn và tiền, Nội dung / Cài đặt, Số liệu ---------- */
+.admin-todo-lead {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 14px;
+}
+
+.admin-todo-h {
+  margin: 14px 0 8px;
+  font-size: 14px;
+}
+
+.admin-todo-h.is-later {
+  color: #64748b;
+}
+
+.admin-todo-h small {
+  font-weight: 500;
+  color: #94a3b8;
+}
+
+.admin-todo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.admin-order-kind {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.admin-ads-card.is-contacted {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
+.admin-ads-card.is-running {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.admin-ads-card.is-paid {
+  opacity: 0.85;
+}
+
+.admin-order-filter {
+  margin: 0 0 8px;
+}
+
+.admin-nav-chip.is-on {
+  background: #047857;
+  border-color: #047857;
+  color: #fff;
+}
+
+.admin-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-menu-row:hover {
+  border-color: #a7f3d0;
+  background: #f0fdf4;
+}
+
+.admin-menu-row.is-danger {
+  border-color: #fecaca;
+}
+
+.admin-menu-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admin-menu-text strong {
+  font-size: 14.5px;
+  color: #0f172a;
+}
+
+.admin-menu-text small {
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+.admin-menu-dirty {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b45309;
+}
+
+.admin-menu-row > b {
+  color: #94a3b8;
+  font-size: 20px;
+}
+
+.admin-section-back {
+  margin: 0 0 10px;
+  padding: 6px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+  color: #065f46;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-section-bar {
+  position: sticky;
+  bottom: -1px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid #e2e8f0;
+  background: rgba(255, 255, 255, 0.97);
+}
+
+.admin-section-dirty {
+  flex: 1 1 auto;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.admin-section-bar.is-dirty {
+  border-top-color: #fcd34d;
+  background: #fffbeb;
+}
+
+.admin-section-bar.is-dirty .admin-section-dirty {
+  font-weight: 700;
+  color: #b45309;
+}
+
+.admin-danger {
+  border-color: #fecaca !important;
+  background: #fff7f7 !important;
+}
+
+.admin-funnels {
+  display: grid;
+  gap: 10px;
+}
+
+@media (min-width: 900px) {
+  .admin-funnels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.admin-funnel {
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.admin-funnel h5 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.admin-funnel-step {
+  margin-bottom: 8px;
+}
+
+.admin-funnel-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.admin-funnel-label em {
+  font-style: normal;
+  font-size: 12px;
+  color: #047857;
+}
+
+.admin-funnel-bar {
+  height: 8px;
+  margin: 3px 0 2px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  overflow: hidden;
+}
+
+.admin-funnel-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34d399, #10b981);
+}
+
+.admin-funnel-step small {
+  color: #94a3b8;
+  font-size: 11.5px;
+}
+
+.admin-funnel-end {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: #065f46;
+}
+
+.admin-funnel-more {
+  margin-top: 6px;
+}
+
+.admin-raw {
+  margin-top: 14px;
+}
+
+.admin-raw > summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: #334155;
+}
+
 /* ---------- Admin: tabs + editable monetization config ---------- */
 .admin-tabs {
   display: flex;

@@ -836,6 +836,17 @@ def sponsor_is_live(sponsor: Dict[str, Any], today: Optional[date] = None) -> bo
     return not until or (today or today_vn()).isoformat() <= until
 
 
+def sponsor_state(sponsor: Dict[str, Any], today: Optional[date] = None) -> str:
+    """Why the banner shows or not, for the admin page: running / off / empty / expired."""
+    if sponsor_is_live(sponsor, today):
+        return "running"
+    if not sponsor.get("enabled"):
+        return "off"
+    if not (sponsor.get("title") and sponsor.get("url")):
+        return "empty"
+    return "expired"
+
+
 def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
     tip = cfg["tip"]
     tip_config = None
@@ -1011,7 +1022,11 @@ def record_monetization_event(
 
 
 def _ad_request_dict(row) -> Dict[str, Any]:
-    return {key: row[key] for key in row.keys()}
+    out = {key: row[key] for key in row.keys()}
+    until = str(out.get("sponsor_until") or "")
+    # "Đang chạy": paid, and the banner switched on from this order has not ended yet.
+    out["running"] = out.get("status") == "done" and bool(until) and until >= today_vn().isoformat()
+    return out
 
 
 def create_ad_request(
@@ -1057,11 +1072,19 @@ def list_ad_requests(cur, limit: int = 100) -> Dict[str, Any]:
     return {"items": items, "counts": counts}
 
 
-def update_ad_request_status(cur, request_id: int, status: str) -> Optional[Dict[str, Any]]:
-    cur.execute(
-        "UPDATE ad_requests SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
-        (status, int(request_id)),
-    )
+def update_ad_request_status(
+    cur, request_id: int, status: str, sponsor_until: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    if sponsor_until is None:
+        cur.execute(
+            "UPDATE ad_requests SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+            (status, int(request_id)),
+        )
+    else:
+        cur.execute(
+            "UPDATE ad_requests SET status = ?, sponsor_until = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+            (status, sponsor_until, int(request_id)),
+        )
     if cur.rowcount == 0:
         return None
     cur.execute("SELECT * FROM ad_requests WHERE id = ?", (int(request_id),))
@@ -1180,6 +1203,7 @@ def collect_admin_stats(cur) -> Dict[str, Any]:
             "tip_active": cfg["tip"] is not None,
             "sponsor_active": cfg["sponsor"] is not None,
             "sponsor_until": editable["sponsor"]["active_until"],
+            "sponsor_state": sponsor_state(editable["sponsor"]),
             "advertise_active": cfg["advertise"] is not None,
             "bank_offer_active": cfg["bank_offer"] is not None,
             "pro_active": cfg["pro"] is not None,

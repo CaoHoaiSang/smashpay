@@ -22,25 +22,32 @@
   };
   const MAX_ADMIN_AFFILIATES = 12;
   const MAX_ADMIN_AD_PACKAGES = 4;
-  const ADMIN_TABS = ["stats", "config", "ads", "pro"];
-  const AD_STATUS_LABELS = { new: "🆕 Mới", contacted: "📞 Đã liên hệ", done: "✅ Đã chốt", rejected: "✖ Bỏ qua" };
+  // Đợt 6: Việc cần làm · Đơn và tiền · Nội dung · Cài đặt · Số liệu.
+  const ADMIN_TABS = ["todo", "orders", "content", "settings", "stats"];
   const adminState = {
     unlocked: false,
     remember: false,
     lastActivity: Date.now(),
     lastPing: 0,
     retryTimer: null,
-    tab: "stats",
+    tab: "todo",
+    section: null, // open Nội dung / Cài đặt section id (Đợt 6.3)
     stats: null,
-    config: null,
+    config: null, // being edited
+    saved: null, // as stored on the server, to count unsaved changes per section
     loadedTip: null,
     source: "default",
     updatedAt: "",
     today: "",
-    dirty: false,
     saving: false,
     adRequests: null,
     pro: null,
+    redemptions: null,
+    keo: null,
+    orderType: "all",
+    orderStatus: "open",
+    pendingAdOrder: null, // ad order whose banner is being filled in (Đợt 6.4)
+    inboxSeq: 0,
     training: null, // GET /api/training (drill list + search links) for the video editor
     trainingLoading: false,
   };
@@ -62,7 +69,7 @@
     const token = googleTokenFrom(text);
     if (token === "") return { level: "muted", text: "⚪ Chưa có thẻ xác minh. Làm theo 5 bước bên dưới (chỉ cần làm 1 lần)." };
     if (token === null) return { level: "warn", text: "⚠️ Chưa đọc được mã. Dán nguyên dòng <meta name=\"google-site-verification\" content=\"...\"> mà Google đưa." };
-    return { level: "good", text: `✅ Đọc được mã ${token.slice(0, 6)}… — Lưu cấu hình rồi quay lại Google bấm "Xác minh".` };
+    return { level: "good", text: `✅ Đọc được mã ${token.slice(0, 6)}… — bấm Lưu rồi quay lại Google bấm "Xác minh".` };
   }
 
   function videoHint(kind, url) {
@@ -158,48 +165,6 @@
       .join("");
   }
 
-  function adminTodoHtml(cfg, notAffiliate) {
-    const items = [];
-    if (notAffiliate)
-      items.push(["admin-sec-affiliates", `${notAffiliate} thẻ sản phẩm còn link tìm kiếm thường, bấm vào chưa có hoa hồng. Thay bằng link s.shopee.vn / TikTok Shop của bạn.`]);
-    if (!(cfg.advisor || {}).link_template)
-      items.push(["admin-f-advisor-link_template", "Tư vấn chọn vợt chưa có mẫu link affiliate: link mua trong Tư vấn và trang /vot-cau-long chưa có hoa hồng."]);
-    if (!(cfg.site || {}).google_verification)
-      items.push(["admin-f-site-google_verification", "Chưa xác minh trang với Google Search Console (để Google tìm thấy trang và đọc sitemap)."]);
-    if (!(cfg.social || {}).tiktok_url)
-      items.push(["admin-f-social-tiktok_url", "Chưa có link kênh TikTok của bạn (hiện ở chân trang và Góc tập luyện)."]);
-    if (!(cfg.bank_offer || {}).url) items.push(["admin-f-bank_offer-url", "Chưa có link giới thiệu mở tài khoản ngân hàng."]);
-    const nav = [
-      ["affiliates", "Sản phẩm"],
-      ["sponsor", "Tài trợ"],
-      ["advertise", "Quảng cáo"],
-      ["pro", "PRO"],
-      ["partners", "Đối tác"],
-      ["social", "Mạng xã hội"],
-      ["bank", "Ngân hàng"],
-      ["advisor", "Tư vấn"],
-      ["training", "Video bài tập"],
-      ["site", "Google"],
-      ["features", "Chờ kiểm tra"],
-      ["tip", "Cà phê"],
-    ]
-      .filter(([key]) => key !== "pro" || cfg.pro)
-      .map(([key, label]) => `<button type="button" class="admin-nav-chip" data-admin-jump="admin-sec-${key}">${label}</button>`)
-      .join("");
-    return `
-      <div class="admin-todo">
-        ${
-          items.length
-            ? `<h4>📝 Việc nên làm (${items.length})</h4>
-              <ul>${items
-                .map(([target, text]) => `<li><button type="button" class="admin-todo-item" data-admin-jump="${target}">${escapeHtml(text)} <b>Điền ›</b></button></li>`)
-                .join("")}</ul>`
-            : `<p class="admin-todo-done">✅ Đã điền đủ các mục kiếm tiền chính.</p>`
-        }
-        <div class="admin-nav" aria-label="Đi tới mục">${nav}</div>
-      </div>`;
-  }
-
   function adminErrorDetail(data, fallback) {
     if (data && Array.isArray(data.detail)) {
       const msgs = data.detail.map((d) => {
@@ -243,130 +208,93 @@
     }
   }
 
-  function setAdminTab(tab) {
-    adminState.tab = ADMIN_TABS.includes(tab) ? tab : "stats";
+  function showAdminPanels() {
     document.querySelectorAll("#admin-tabs [data-admin-tab]").forEach((btn) => {
       const active = btn.dataset.adminTab === adminState.tab;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
     });
     const loggedIn = Boolean(adminState.stats);
-    document.getElementById("admin-stats-content")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "stats");
-    document.getElementById("admin-config-panel")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "config");
-    document.getElementById("admin-ads-panel")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "ads");
-    document.getElementById("admin-pro-panel")?.classList.toggle("hidden", !loggedIn || adminState.tab !== "pro");
-    if (loggedIn && adminState.tab === "ads") loadAdRequests();
-    if (loggedIn && adminState.tab === "pro") loadProOverview();
+    const tab = adminState.tab;
+    const config = tab === "content" || tab === "settings";
+    document.getElementById("admin-todo-panel")?.classList.toggle("hidden", !loggedIn || tab !== "todo");
+    document.getElementById("admin-orders-panel")?.classList.toggle("hidden", !loggedIn || tab !== "orders");
+    document.getElementById("admin-config-panel")?.classList.toggle("hidden", !loggedIn || !config);
+    document.getElementById("admin-stats-content")?.classList.toggle("hidden", !loggedIn || tab !== "stats");
+    if (loggedIn && config) renderConfigView();
   }
 
-  // ---------- Admin: ad-slot requests from courts / shops ----------
-
-  function renderAdBadge() {
-    const badge = document.getElementById("admin-ads-badge");
-    const n = adminState.adRequests?.counts?.new ?? adminState.stats?.monetization?.ad_requests_new ?? 0;
-    if (!badge) return;
-    badge.textContent = String(n);
-    badge.classList.toggle("hidden", !n);
+  function setAdminTab(tab) {
+    const next = ADMIN_TABS.includes(tab) ? tab : "todo";
+    if (adminState.section && !leaveSectionOk()) return;
+    adminState.section = null;
+    adminState.tab = next;
+    showAdminPanels();
+    if (adminState.stats && (next === "todo" || next === "orders")) loadAdminInbox();
   }
 
-  async function loadAdRequests() {
-    const panel = document.getElementById("admin-ads-panel");
-    if (!panel) return;
-    if (!adminState.adRequests) panel.innerHTML = `<p class="muted small">Đang tải…</p>`;
-    try {
-      adminState.adRequests = await adminFetch("/api/admin/ad-requests");
-      renderAdRequests();
-    } catch (err) {
-      showAdminError(err.message);
-    }
-  }
+  // ---------- Đợt 6.2 / 6.4: Việc cần làm + Đơn và tiền ----------
+  // One load fills both tabs: PRO / tournament requests, ad orders, tube deliveries and Tìm kèo
+  // reports. Every action reloads it, so a handled job leaves the list without a page reload.
 
-  function renderAdRequests() {
-    const panel = document.getElementById("admin-ads-panel");
-    const data = adminState.adRequests;
-    if (!panel || !data) return;
-    renderAdBadge();
-    const items = Array.isArray(data.items) ? data.items : [];
-    const c = data.counts || {};
-    const cards = items
-      .map((r) => {
-        const contact = String(r.contact || "");
-        const digits = contact.replace(/[^\d+]/g, "");
-        const zalo = /^(\+?84|0)\d{8,10}$/.test(digits) ? `https://zalo.me/${digits.replace(/^\+?84/, "0")}` : "";
-        const buttons = Object.keys(AD_STATUS_LABELS)
-          .filter((s) => s !== r.status)
-          .map((s) => `<button type="button" class="btn btn-ghost btn-xs" data-ad-status="${s}" data-ad-id="${r.id}">${AD_STATUS_LABELS[s]}</button>`)
-          .join("");
-        return `
-          <div class="admin-ads-card is-${escapeHtml(r.status)}">
-            <div class="admin-ads-head">
-              <strong>#${r.id} · ${escapeHtml(r.shop_name)}</strong>
-              <span>${AD_STATUS_LABELS[r.status] || escapeHtml(r.status)}</span>
-            </div>
-            <p class="admin-ads-meta">
-              📞 <strong>${escapeHtml(contact)}</strong>
-              ${zalo ? ` · <a href="${zalo}" target="_blank" rel="noopener noreferrer">Mở Zalo</a>` : ""}
-              ${digits.length >= 9 ? ` · <a href="tel:${escapeHtml(digits)}">Gọi</a>` : ""}
-            </p>
-            <p class="admin-ads-meta">📦 ${r.package_label ? `${escapeHtml(r.package_label)} · ${vnd(r.price || 0)}` : "Chưa chọn gói"} · 🕒 ${escapeHtml(r.created_at || "")}</p>
-            ${r.message ? `<p class="admin-ads-meta">💬 ${escapeHtml(r.message)}</p>` : ""}
-            <p class="admin-ads-meta muted">Nội dung CK nếu khách chuyển trước: <strong>${escapeHtml(
-              (adminState.config?.advertise?.note_prefix || "QC SmashPay") + " " + r.id
-            )}</strong></p>
-            <div class="admin-ads-actions">${buttons}</div>
-          </div>`;
-      })
-      .join("");
-    panel.innerHTML = `
-      <p class="muted small" style="margin:0 0 10px;">
-        ${c.new || 0} mới · ${c.contacted || 0} đã liên hệ · ${c.done || 0} đã chốt.
-        Khi khách đã chuyển khoản: sang tab <strong>⚙️ Cấu hình</strong> → Banner Tài trợ → điền nội dung, bấm <strong>+ số ngày</strong> của gói rồi Lưu.
-      </p>
-      <div class="admin-ads-list">${cards || `<p class="muted small">Chưa có sân/shop nào gửi yêu cầu. Vị trí "Còn trống" đang hiện trong app để mời họ.</p>`}</div>`;
-  }
-
-  async function onAdRequestsClick(e) {
-    const btn = e.target.closest("[data-ad-status]");
-    if (!btn) return;
-    btn.disabled = true;
-    showAdminError("");
-    try {
-      await adminFetch(`/api/admin/ad-requests/${btn.dataset.adId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: btn.dataset.adStatus }),
-      });
-      await loadAdRequests();
-    } catch (err) {
-      btn.disabled = false;
-      showAdminError(err.message);
-    }
-  }
-
-  // ---------- Admin: PRO plan per group (upgrade requests + activation) ----------
+  const ORDER_STAGES = { new: "🆕 Mới", contacted: "📞 Đã liên hệ", paid: "✅ Đã nhận tiền", running: "🟢 Đang chạy", rejected: "✖ Bỏ qua" };
+  const ORDER_KINDS = { pro: "⭐ PRO", ad: "📣 Quảng cáo", tour: "🏆 Mở khóa giải" };
+  const KEO_REASONS = { spam: "spam", fake: "tin giả", rude: "thô lỗ", other: "khác" };
 
   function viDate(iso) {
     const [y, m, d] = String(iso || "").split("-");
     return y && m && d ? `${d}/${m}/${y}` : String(iso || "");
   }
 
-  function renderProBadge() {
-    const badge = document.getElementById("admin-pro-badge");
-    const n = adminState.pro?.counts?.new ?? adminState.stats?.monetization?.pro_requests_new ?? 0;
-    if (!badge) return;
-    badge.textContent = String(n);
-    badge.classList.toggle("hidden", !n);
+  async function loadAdminInbox() {
+    const seq = (adminState.inboxSeq = (adminState.inboxSeq || 0) + 1);
+    try {
+      const [pro, ads, redemptions, keo] = await Promise.all([
+        adminFetch("/api/admin/pro"),
+        adminFetch("/api/admin/ad-requests"),
+        adminFetch("/api/admin/redemptions").catch(() => []),
+        adminFetch("/api/admin/keo-reports").catch(() => ({ items: [] })),
+      ]);
+      if (seq !== adminState.inboxSeq) return; // a newer load is on its way
+      Object.assign(adminState, { pro, adRequests: ads, redemptions: Array.isArray(redemptions) ? redemptions : [], keo });
+      renderInbox();
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
   }
 
-  async function loadProOverview() {
-    const panel = document.getElementById("admin-pro-panel");
-    if (!panel) return;
-    if (!adminState.pro) panel.innerHTML = `<p class="muted small">Đang tải…</p>`;
-    try {
-      adminState.pro = await adminFetch("/api/admin/pro");
-      renderProOverview();
-    } catch (err) {
-      showAdminError(err.message);
-    }
+  function renderInbox() {
+    renderAdminBadge();
+    renderTodoPanel();
+    renderOrdersPanel();
+    if (adminState.stats) renderAdminStats(adminState.stats);
+  }
+
+  function adminOrders() {
+    const orders = [];
+    (adminState.pro?.requests || []).forEach((r) => {
+      const kind = r.tour ? "tour" : "pro";
+      const running = r.status === "done" && (kind === "tour" ? Boolean(r.tour?.unlocked && !r.tour?.missing) : Boolean(r.group_is_pro));
+      orders.push({ kind, r, running, at: r.created_at || "" });
+    });
+    (adminState.adRequests?.items || []).forEach((r) => orders.push({ kind: "ad", r, running: Boolean(r.running), at: r.created_at || "" }));
+    return orders.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  }
+
+  function orderStage(o) {
+    if (o.r.status === "done") return o.running ? "running" : "paid";
+    return o.r.status;
+  }
+
+  function isOpenOrder(o) {
+    return o.r.status === "new" || o.r.status === "contacted";
+  }
+
+  function adPackageDays(r) {
+    const pkg = (adminState.config?.advertise?.packages || []).find((p) => p.id === r.package_id);
+    if (pkg && Number(pkg.days) > 0) return Number(pkg.days);
+    const m = String(r.package_label || "").match(/(\d+)\s*ngày/i);
+    return m ? Number(m[1]) : 30;
   }
 
   function contactLinks(contact) {
@@ -384,66 +312,222 @@
     return `⭐ PRO tới hết ${viDate(g.pro_until)} (còn ${left} ngày)`;
   }
 
-  function renderProOverview() {
-    const panel = document.getElementById("admin-pro-panel");
+  function orderCardHtml(o) {
+    const r = o.r;
+    const stage = orderStage(o);
+    const open = isOpenOrder(o);
+    const lines = [];
+    let title = "";
+    let main = "";
+    if (o.kind === "ad") {
+      title = escapeHtml(r.shop_name || "");
+      lines.push(`📦 ${r.package_label ? `${escapeHtml(r.package_label)} · <strong>${vnd(r.price || 0)}</strong>` : "Chưa chọn gói"} · 🕒 ${escapeHtml(r.created_at || "")}`);
+      lines.push(`📞 <strong>${escapeHtml(r.contact || "")}</strong>${contactLinks(r.contact)}`);
+      if (r.message) lines.push(`💬 ${escapeHtml(r.message)}`);
+      lines.push(
+        `<span class="muted">Nội dung CK nếu khách chuyển trước: <strong>${escapeHtml(
+          (adminState.config?.advertise?.note_prefix || "QC SmashPay") + " " + r.id
+        )}</strong></span>`
+      );
+      if (r.sponsor_until) {
+        lines.push(o.running ? `🟢 Banner chạy tới hết ${escapeHtml(viDate(r.sponsor_until))}` : `Banner đã hết ngày ${escapeHtml(viDate(r.sponsor_until))}`);
+      }
+      if (open) {
+        main = `<button type="button" class="btn btn-primary btn-xs" data-ad-paid="${Number(r.id)}">✅ Đã nhận tiền · mở banner +${adPackageDays(r)} ngày</button>`;
+      }
+    } else {
+      title = escapeHtml(r.group_name || "(nhóm)");
+      const rotated =
+        !r.tour && r.current_invite_code && r.transfer_note && !r.transfer_note.endsWith(r.current_invite_code)
+          ? ` · mã mời hiện tại: <strong>${escapeHtml(r.current_invite_code)}</strong>`
+          : "";
+      lines.push(`📦 ${escapeHtml(r.plan_label || "")} · <strong>${vnd(r.price || 0)}</strong> · 🕒 ${escapeHtml(r.created_at || "")}`);
+      lines.push(`💬 Nội dung CK: <strong>${escapeHtml(r.transfer_note || "")}</strong>${rotated}`);
+      if (r.contact) lines.push(`📞 <strong>${escapeHtml(r.contact)}</strong>${contactLinks(r.contact)}`);
+      if (o.kind === "tour") {
+        lines.push(
+          `🏆 ${
+            r.tour.missing
+              ? "Giải đã bị xóa"
+              : `<strong>${escapeHtml(r.tour.title || "")}</strong> · ${Number(r.tour.entries) || 0} đăng ký · ${r.tour.unlocked ? "✅ đã mở khóa" : "chưa mở khóa"}`
+          }`
+        );
+        if (open && !r.tour.missing && !r.tour.unlocked) {
+          main = `<button type="button" class="btn btn-primary btn-xs" data-tour-unlock="${r.tour.id}" data-request-id="${r.id}" data-tour-title="${escapeHtml(r.tour.title || "")}" data-price="${Number(r.price) || 0}" data-note="${escapeHtml(r.transfer_note || "")}">✅ Đã nhận tiền · mở khóa giải</button>`;
+        }
+      } else {
+        const groupNow = r.group_is_pro ? `⭐ đang PRO tới hết ${escapeHtml(viDate(r.group_pro_until))}` : "đang dùng miễn phí";
+        lines.push(`<span class="muted">Nhóm ${groupNow}</span>`);
+        if (open && r.group_id) {
+          main = `<button type="button" class="btn btn-primary btn-xs" data-pro-activate="${Number(r.days) || 30}" data-group-id="${r.group_id}" data-request-id="${r.id}" data-group-name="${escapeHtml(r.group_name || "")}" data-price="${Number(r.price) || 0}" data-note="${escapeHtml(r.transfer_note || "")}">✅ Đã nhận tiền · bật +${Number(r.days) || 30} ngày</button>`;
+        }
+      }
+    }
+    const statusButtons = ["contacted", "rejected", "new"]
+      .filter((s) => s !== r.status && (s !== "new" || r.status !== "done"))
+      .map(
+        (s) =>
+          `<button type="button" class="btn btn-ghost btn-xs" data-order-status="${s}" data-order-kind="${o.kind}" data-order-id="${Number(r.id)}">${
+            s === "new" ? "↩ Mở lại" : ORDER_STAGES[s]
+          }</button>`
+      )
+      .join("");
+    return `
+      <div class="admin-ads-card is-${escapeHtml(stage)}">
+        <div class="admin-ads-head">
+          <strong><span class="admin-order-kind">${ORDER_KINDS[o.kind]}</span> #${Number(r.id)} · ${title}</strong>
+          <span>${ORDER_STAGES[stage] || escapeHtml(r.status)}</span>
+        </div>
+        ${lines.map((l) => `<p class="admin-ads-meta">${l}</p>`).join("")}
+        <div class="admin-ads-actions">${main}${statusButtons}</div>
+      </div>`;
+  }
+
+  function redemptionCardsHtml(rows) {
+    const label = { pending: "⏳ Chờ giao", delivered: "✅ Đã giao", cancelled: "Đã hủy" };
+    return `<div class="admin-ads-list">${
+      rows
+        .map(
+          (r) => `
+        <div class="admin-ads-card ${r.status === "pending" ? "is-new" : "is-done"}">
+          <div class="admin-ads-head">
+            <strong>📦 ${escapeHtml(r.group_name || `Nhóm #${r.group_id}`)}</strong>
+            <span>${label[r.status] || escapeHtml(r.status)}</span>
+          </div>
+          <p class="admin-ads-meta">Ống ${Number(r.tube)} quả (${Number(r.cost)} điểm) · 🕒 ${escapeHtml(r.created_at || "")}${r.closed_at ? ` → ${escapeHtml(r.closed_at)}` : ""}</p>
+          ${
+            r.status === "pending"
+              ? `<p class="admin-ads-meta">${escapeHtml(r.recipient)} · ${escapeHtml(r.phone)}${contactLinks(r.phone)}<br>${escapeHtml(r.address)}${
+                  r.note ? `<br><em>${escapeHtml(r.note)}</em>` : ""
+                }</p>
+              <div class="admin-ads-actions">
+                <button type="button" class="btn btn-primary btn-xs" data-redeem-close="deliver" data-redeem-id="${Number(r.id)}">✅ Đã giao</button>
+                <button type="button" class="btn btn-ghost-danger btn-xs" data-redeem-close="cancel" data-redeem-id="${Number(r.id)}">Hủy · trả điểm</button>
+              </div>`
+              : ""
+          }
+        </div>`
+        )
+        .join("") || `<p class="muted small">Chưa có yêu cầu đổi ống cầu.</p>`
+    }</div>`;
+  }
+
+  function keoReportCardsHtml(items) {
+    const hideAt = Number(adminState.keo?.hide_at) || 3;
+    return `<div class="admin-ads-list">${items
+      .map(
+        (k) => `
+        <div class="admin-ads-card is-new">
+          <div class="admin-ads-head">
+            <strong>🚩 ${escapeHtml(k.title || "Lịch đánh")} · ${escapeHtml(k.group_name || "")}</strong>
+            <span>${!k.listed ? "Đã gỡ khỏi Tìm kèo" : k.hidden ? "🙈 Đang tự ẩn" : "Đang hiện"}</span>
+          </div>
+          <p class="admin-ads-meta">${Number(k.reports)} người báo trong 30 ngày (${Object.entries(k.reasons || {})
+            .map(([r, n]) => `${escapeHtml(KEO_REASONS[r] || r)} ${Number(n)}`)
+            .join(", ")}) · tin tự ẩn khi ${hideAt} người báo</p>
+          <p class="admin-ads-meta">🕒 ${escapeHtml(k.starts_at || "")}${k.venue ? ` · 📍 ${escapeHtml(k.venue)}` : ""}</p>
+          <div class="admin-ads-actions">
+            ${k.listed ? `<button type="button" class="btn btn-primary btn-xs" data-keo-act="unlist" data-keo-id="${Number(k.signup_id)}">Gỡ khỏi Tìm kèo</button>` : ""}
+            <button type="button" class="btn btn-ghost btn-xs" data-keo-act="dismiss" data-keo-id="${Number(k.signup_id)}">Tin ổn · bỏ qua báo cáo</button>
+          </div>
+        </div>`
+      )
+      .join("")}</div>`;
+  }
+
+  // Setup still missing in the config. The affiliate one is a money leak, so it counts as a job.
+  function adminSetupTodos(cfg) {
+    const items = [];
+    const affs = Array.isArray(cfg.affiliates) ? cfg.affiliates : [];
+    const notAffiliate = affs.filter((a) => a.enabled && a.url && affiliateLinkHint(a.url).level === "warn").length;
+    if (notAffiliate)
+      items.push({
+        urgent: true,
+        target: "admin-sec-affiliates",
+        text: `${notAffiliate} thẻ sản phẩm còn link tìm kiếm thường, bấm vào chưa có hoa hồng. Thay bằng link s.shopee.vn / TikTok Shop của bạn.`,
+      });
+    if (!(cfg.advisor || {}).link_template)
+      items.push({ target: "admin-f-advisor-link_template", text: "Tư vấn chọn vợt chưa có mẫu link affiliate: link mua trong Tư vấn và trang /vot-cau-long chưa có hoa hồng." });
+    if (!(cfg.site || {}).google_verification)
+      items.push({ target: "admin-f-site-google_verification", text: "Chưa xác minh trang với Google Search Console (để Google tìm thấy trang và đọc sitemap)." });
+    if (!(cfg.social || {}).tiktok_url) items.push({ target: "admin-f-social-tiktok_url", text: "Chưa có link kênh TikTok của bạn (hiện ở chân trang và Góc tập luyện)." });
+    if (!(cfg.bank_offer || {}).url) items.push({ target: "admin-f-bank_offer-url", text: "Chưa có link giới thiệu mở tài khoản ngân hàng." });
+    return items;
+  }
+
+  function adminTodoParts() {
+    const setup = adminState.config ? adminSetupTodos(adminState.config) : [];
+    const orders = adminOrders().filter(isOpenOrder);
+    const tubes = (adminState.redemptions || []).filter((r) => r.status === "pending");
+    const reports = adminState.keo?.items || [];
+    const urgent = setup.filter((t) => t.urgent);
+    return { orders, tubes, reports, urgent, later: setup.filter((t) => !t.urgent), count: orders.length + tubes.length + reports.length + urgent.length };
+  }
+
+  function renderAdminBadge() {
+    const badge = document.getElementById("admin-todo-badge");
+    if (!badge || !adminState.pro) return;
+    const n = adminTodoParts().count;
+    badge.textContent = String(n);
+    badge.classList.toggle("hidden", !n);
+  }
+
+  function todoListHtml(items) {
+    return `<ul class="admin-todo-list">${items
+      .map((t) => `<li><button type="button" class="admin-todo-item" data-admin-jump="${t.target}">${escapeHtml(t.text)} <b>Sửa ›</b></button></li>`)
+      .join("")}</ul>`;
+  }
+
+  function renderTodoPanel() {
+    const panel = document.getElementById("admin-todo-panel");
+    if (!panel || !adminState.pro) return;
+    const { orders, tubes, reports, urgent, later, count } = adminTodoParts();
+    panel.innerHTML = `
+      <p class="admin-todo-lead">${
+        count
+          ? `Còn <strong>${count}</strong> việc đang chờ bạn. Xử lý xong việc nào thì việc đó tự biến mất.`
+          : "🎉 Không còn việc nào đang chờ. Đơn mới, ống cầu cần giao hay tin bị báo cáo sẽ hiện ở đây."
+      }</p>
+      ${orders.length ? `<h4 class="admin-todo-h">💰 Đơn chờ xử lý (${orders.length})</h4><div class="admin-ads-list">${orders.map(orderCardHtml).join("")}</div>` : ""}
+      ${tubes.length ? `<h4 class="admin-todo-h">📦 Ống cầu chờ giao (${tubes.length})</h4>${redemptionCardsHtml(tubes)}` : ""}
+      ${reports.length ? `<h4 class="admin-todo-h">🚩 Tin Tìm kèo bị báo cáo (${reports.length})</h4>${keoReportCardsHtml(reports)}` : ""}
+      ${urgent.length ? `<h4 class="admin-todo-h">🛒 Link chưa có hoa hồng</h4>${todoListHtml(urgent)}` : ""}
+      ${later.length ? `<h4 class="admin-todo-h is-later">📝 Khi rảnh (${later.length}) <small>không tính vào số đỏ</small></h4>${todoListHtml(later)}` : ""}`;
+  }
+
+  function renderOrdersPanel() {
+    const panel = document.getElementById("admin-orders-panel");
     const data = adminState.pro;
     if (!panel || !data) return;
-    renderProBadge();
     const today = data.today || adminState.today;
-    const c = data.counts || {};
-    const requests = Array.isArray(data.requests) ? data.requests : [];
-    const groups = Array.isArray(data.groups) ? data.groups : [];
-
-    const requestCards = requests
-      .map((r) => {
-        const open = r.status === "new" || r.status === "contacted";
-        const statusButtons = Object.keys(AD_STATUS_LABELS)
-          .filter((st) => st !== r.status)
-          .map((st) => `<button type="button" class="btn btn-ghost btn-xs" data-pro-status="${st}" data-pro-request="${r.id}">${AD_STATUS_LABELS[st]}</button>`)
-          .join("");
-        const groupNow = r.group_is_pro
-          ? `⭐ đang PRO tới hết ${escapeHtml(viDate(r.group_pro_until))}`
-          : "đang dùng miễn phí";
-        const rotated =
-          !r.tour && r.current_invite_code && r.transfer_note && !r.transfer_note.endsWith(r.current_invite_code)
-            ? ` · mã mời hiện tại: <strong>${escapeHtml(r.current_invite_code)}</strong>`
-            : "";
-        return `
-          <div class="admin-ads-card is-${escapeHtml(r.status)}">
-            <div class="admin-ads-head">
-              <strong>#${r.id} · ${escapeHtml(r.group_name || "(nhóm)")}</strong>
-              <span>${AD_STATUS_LABELS[r.status] || escapeHtml(r.status)}</span>
-            </div>
-            <p class="admin-ads-meta">📦 ${escapeHtml(r.plan_label || "")} · <strong>${vnd(r.price || 0)}</strong> · 🕒 ${escapeHtml(r.created_at || "")}</p>
-            <p class="admin-ads-meta">💬 Nội dung CK: <strong>${escapeHtml(r.transfer_note || "")}</strong>${rotated}</p>
-            ${r.contact ? `<p class="admin-ads-meta">📞 <strong>${escapeHtml(r.contact)}</strong>${contactLinks(r.contact)}</p>` : ""}
-            <p class="admin-ads-meta muted">Nhóm ${groupNow}</p>
-            ${
-              r.tour
-                ? `<p class="admin-ads-meta">🏆 ${
-                    r.tour.missing
-                      ? "Giải đã bị xóa"
-                      : `<strong>${escapeHtml(r.tour.title || "")}</strong> · ${Number(r.tour.entries) || 0} đăng ký · ${r.tour.unlocked ? "✅ đã mở khóa" : "chưa mở khóa"}`
-                  }</p>`
-                : ""
-            }
-            <div class="admin-ads-actions">
-              ${
-                open && r.tour && !r.tour.missing && !r.tour.unlocked
-                  ? `<button type="button" class="btn btn-primary btn-xs" data-tour-unlock="${r.tour.id}" data-request-id="${r.id}" data-tour-title="${escapeHtml(r.tour.title || "")}" data-price="${Number(r.price) || 0}" data-note="${escapeHtml(r.transfer_note || "")}">✅ Đã nhận tiền · mở khóa giải</button>`
-                  : ""
-              }
-              ${
-                open && r.group_id && !r.tour
-                  ? `<button type="button" class="btn btn-primary btn-xs" data-pro-activate="${Number(r.days) || 30}" data-group-id="${r.group_id}" data-request-id="${r.id}" data-group-name="${escapeHtml(r.group_name || "")}" data-price="${Number(r.price) || 0}" data-note="${escapeHtml(r.transfer_note || "")}">✅ Đã nhận tiền · bật +${Number(r.days) || 30} ngày</button>`
-                  : ""
-              }
-              ${statusButtons}
-            </div>
-          </div>`;
+    const all = adminOrders();
+    const kind = adminState.orderType;
+    const typed = all.filter((o) => kind === "all" || o.kind === kind);
+    const stageOf = (o) => (isOpenOrder(o) ? "open" : orderStage(o));
+    const statusFilter = adminState.orderStatus;
+    const list = typed.filter((o) => statusFilter === "all" || stageOf(o) === statusFilter);
+    const countBy = (fn) => all.filter(fn).length;
+    const typeChips = [
+      ["all", "Tất cả", all.length],
+      ["pro", ORDER_KINDS.pro, countBy((o) => o.kind === "pro")],
+      ["ad", ORDER_KINDS.ad, countBy((o) => o.kind === "ad")],
+      ["tour", ORDER_KINDS.tour, countBy((o) => o.kind === "tour")],
+    ]
+      .map(([id, label, n]) => `<button type="button" class="admin-nav-chip${kind === id ? " is-on" : ""}" data-order-type="${id}">${label} · ${n}</button>`)
+      .join("");
+    const statusChips = [
+      ["open", "Đang chờ"],
+      ["paid", ORDER_STAGES.paid],
+      ["running", ORDER_STAGES.running],
+      ["rejected", ORDER_STAGES.rejected],
+      ["all", "Mọi trạng thái"],
+    ]
+      .map(([id, label]) => {
+        const n = id === "all" ? typed.length : typed.filter((o) => stageOf(o) === id).length;
+        return `<button type="button" class="admin-nav-chip${statusFilter === id ? " is-on" : ""}" data-order-status-filter="${id}">${label} · ${n}</button>`;
       })
       .join("");
-
+    const groups = Array.isArray(data.groups) ? data.groups : [];
     const groupCards = groups
       .map(
         (g) => `
@@ -461,13 +545,16 @@
           </div>`
       )
       .join("");
-
+    const tubes = adminState.redemptions || [];
+    const redeemOn = Boolean(adminState.config?.features?.shuttle_redeem_orders);
     panel.innerHTML = `
       <p class="muted small" style="margin:0 0 10px;">
-        ${c.new || 0} yêu cầu mới · ${c.contacted || 0} đã liên hệ · ${c.done || 0} đã kích hoạt.
-        Khi tài khoản nhận được tiền với nội dung <strong>PRO &lt;mã mời&gt;</strong>, bấm <strong>✅ Đã nhận tiền</strong> trên yêu cầu khớp số tiền.
-        Còn hạn thì cộng nối tiếp; hạn tính theo giờ Việt Nam (hết ngày cuối mới tắt).
+        Mọi đơn trả tiền cho bạn: gói PRO, quảng cáo sân / shop, mở khóa giải lớn. Tiền vào tài khoản "Mời cà phê" (tab Cài đặt).
+        Khớp số tiền và nội dung chuyển khoản rồi bấm <strong>✅ Đã nhận tiền</strong>. Đơn quảng cáo mở sẵn banner với số ngày của gói.
       </p>
+      <div class="admin-nav admin-order-filter" aria-label="Lọc theo loại">${typeChips}</div>
+      <div class="admin-nav admin-order-filter" aria-label="Lọc theo trạng thái">${statusChips}</div>
+      <div class="admin-ads-list">${list.map(orderCardHtml).join("") || `<p class="muted small">Không có đơn nào ở mục này.</p>`}</div>
       <form id="form-admin-pro-manual" class="admin-pro-manual" novalidate>
         <div class="form-group">
           <label for="input-admin-pro-code">Bật PRO theo mã mời nhóm (khách trả qua Zalo, tặng...)</label>
@@ -476,58 +563,16 @@
         <button type="button" class="btn btn-secondary btn-xs" data-pro-manual="30">+30 ngày</button>
         <button type="button" class="btn btn-secondary btn-xs" data-pro-manual="365">+365 ngày</button>
       </form>
-      <h4 style="margin:12px 0 6px;">Yêu cầu nâng cấp</h4>
-      <div class="admin-ads-list">${requestCards || `<p class="muted small">Chưa có chủ nhóm nào gửi yêu cầu PRO.</p>`}</div>
       <h4 style="margin:14px 0 6px;">Nhóm PRO (${groups.filter((g) => g.is_pro).length} đang chạy)</h4>
+      <p class="muted small" style="margin:0 0 8px;">Còn hạn thì cộng nối tiếp; hạn tính theo giờ Việt Nam (hết ngày cuối mới tắt).</p>
       <div class="admin-pro-groups">${groupCards || `<p class="muted small">Chưa có nhóm nào dùng PRO.</p>`}</div>
-      <div id="admin-redemptions"></div>`;
-    loadRedemptions();
-  }
-
-  // ---------- Tích cầu: tubes to deliver (Đợt 4.5) ----------
-  // Name / phone / address stay on the server only until "Đã giao" or "Hủy", then they are wiped.
-
-  async function loadRedemptions() {
-    const box = document.getElementById("admin-redemptions");
-    if (!box) return;
-    let rows = [];
-    try {
-      rows = await adminFetch("/api/admin/redemptions");
-    } catch (err) {
-      box.innerHTML = `<p class="muted small">${escapeHtml(err.message)}</p>`;
-      return;
-    }
-    const on = Boolean(adminState.config?.features?.shuttle_redeem_orders);
-    const label = { pending: "⏳ Chờ giao", delivered: "✅ Đã giao", cancelled: "Đã hủy" };
-    box.innerHTML = `
-      <h4 style="margin:14px 0 6px;">Đổi ống cầu từ điểm tích (${rows.filter((r) => r.status === "pending").length} chờ giao)</h4>
+      <h4 style="margin:14px 0 6px;">Đổi ống cầu từ điểm tích (${tubes.filter((r) => r.status === "pending").length} chờ giao)</h4>
       <p class="muted small" style="margin:0 0 8px;">${
-        on
+        redeemOn
           ? "Đang mở đổi quà. Giao xong bấm <strong>Đã giao</strong>: app xóa tên, SĐT, địa chỉ và thêm 1 ống vào Kho cầu của nhóm."
           : "Công tắc “Đổi điểm lấy ống cầu thật” đang tắt — nhóm chỉ tích điểm, chưa gửi được yêu cầu."
       }</p>
-      <div class="admin-ads-list">${
-        rows
-          .map(
-            (r) => `
-          <div class="admin-ad-card">
-            <div><strong>${escapeHtml(r.group_name || `Nhóm #${r.group_id}`)}</strong> · ống ${Number(r.tube)} quả (${Number(r.cost)} điểm) · ${label[r.status] || escapeHtml(r.status)}</div>
-            <div class="muted small">${escapeHtml(r.created_at || "")}${r.closed_at ? ` → ${escapeHtml(r.closed_at)}` : ""}</div>
-            ${
-              r.status === "pending"
-                ? `<div class="small">${escapeHtml(r.recipient)} · ${escapeHtml(r.phone)}${contactLinks(r.phone)}<br>${escapeHtml(r.address)}${
-                    r.note ? `<br><em>${escapeHtml(r.note)}</em>` : ""
-                  }</div>
-                  <div class="admin-ad-actions">
-                    <button type="button" class="btn btn-primary btn-xs" data-redeem-close="deliver" data-redeem-id="${Number(r.id)}">✅ Đã giao</button>
-                    <button type="button" class="btn btn-ghost-danger btn-xs" data-redeem-close="cancel" data-redeem-id="${Number(r.id)}">Hủy · trả điểm</button>
-                  </div>`
-                : ""
-            }
-          </div>`
-          )
-          .join("") || `<p class="muted small">Chưa có yêu cầu đổi ống cầu.</p>`
-      }</div>`;
+      ${redemptionCardsHtml(tubes)}`;
   }
 
   async function closeRedemption(btn) {
@@ -537,7 +582,7 @@
     try {
       await adminFetch(`/api/admin/redemptions/${btn.dataset.redeemId}/${btn.dataset.redeemClose}`, { method: "POST" });
       showToast(deliver ? "Đã ghi giao ống cầu ✓" : "Đã hủy, trả điểm cho nhóm");
-      await loadRedemptions();
+      await loadAdminInbox();
     } catch (err) {
       btn.disabled = false;
       showAdminError(err.message);
@@ -556,7 +601,7 @@
           }`
         : `Đã tắt PRO cho "${g.name || label}"`
     );
-    await loadProOverview();
+    await loadAdminInbox();
     adminFetch("/api/admin/stats")
       .then((data) => {
         adminState.stats = data;
@@ -565,9 +610,73 @@
       .catch(() => {});
   }
 
-  async function onProPanelClick(e) {
+  // "Đã nhận tiền" on an ad order: open Nội dung → Banner tài trợ filled in with the shop and
+  // the package's days. Saving that section switches the banner on and marks the order "Đang chạy".
+  function startAdBanner(id) {
+    const r = (adminState.adRequests?.items || []).find((x) => String(x.id) === String(id));
+    const cfg = adminState.config;
+    if (!r || !cfg) return;
+    const days = adPackageDays(r);
+    const sp = cfg.sponsor;
+    const today = adminState.today;
+    const live = Boolean(sp.enabled && sp.title && sp.url && (!sp.active_until || sp.active_until >= today));
+    const same = String(sp.title || "").trim().toLowerCase() === String(r.shop_name || "").trim().toLowerCase();
+    if (live && !same && !confirm(`Banner đang chạy cho "${sp.title}"${sp.active_until ? ` tới hết ${viDate(sp.active_until)}` : ""}.\n\nThay bằng banner của "${r.shop_name}"?`)) return;
+    if (!openAdminSection("sponsor")) return;
+    if (!same) Object.assign(sp, { title: String(r.shop_name || "").slice(0, 80), description: "", url: "", promo_code: "" });
+    sp.enabled = true;
+    const start = same && live && sp.active_until ? sp.active_until : addDaysIso(today, -1);
+    sp.active_until = addDaysIso(start, days);
+    adminState.pendingAdOrder = { id: r.id, shop: r.shop_name, days };
+    renderAdminConfigForm();
+    const target = document.getElementById(sp.url ? "admin-f-sponsor-description" : "admin-f-sponsor-url");
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => target?.focus({ preventScroll: true }), 300);
+  }
+
+  async function onInboxClick(e) {
+    const jump = e.target.closest("[data-admin-jump]");
+    if (jump) return adminJump(jump.dataset.adminJump);
+    const typeChip = e.target.closest("[data-order-type]");
+    if (typeChip) {
+      adminState.orderType = typeChip.dataset.orderType;
+      return renderOrdersPanel();
+    }
+    const statusChip = e.target.closest("[data-order-status-filter]");
+    if (statusChip) {
+      adminState.orderStatus = statusChip.dataset.orderStatusFilter;
+      return renderOrdersPanel();
+    }
+    const adPaid = e.target.closest("[data-ad-paid]");
+    if (adPaid) return startAdBanner(adPaid.dataset.adPaid);
+    const keoBtn = e.target.closest("[data-keo-act]");
+    const statusBtn = e.target.closest("[data-order-status]");
     const redeemBtn = e.target.closest("[data-redeem-close]");
     if (redeemBtn) return closeRedemption(redeemBtn);
+    if (keoBtn || statusBtn) {
+      const btn = keoBtn || statusBtn;
+      if (keoBtn && keoBtn.dataset.keoAct === "unlist" && !confirm("Gỡ lịch này khỏi Tìm kèo? Nhóm vẫn giữ lịch và danh sách tên; chủ nhóm đăng lại được.")) return;
+      btn.disabled = true;
+      showAdminError("");
+      try {
+        if (keoBtn) {
+          await adminFetch(`/api/admin/keo-reports/${keoBtn.dataset.keoId}/${keoBtn.dataset.keoAct}`, { method: "POST" });
+          showToast(keoBtn.dataset.keoAct === "unlist" ? "Đã gỡ khỏi Tìm kèo ✓" : "Đã bỏ qua báo cáo ✓");
+        } else {
+          const url = statusBtn.dataset.orderKind === "ad" ? `/api/admin/ad-requests/${statusBtn.dataset.orderId}` : `/api/admin/pro-requests/${statusBtn.dataset.orderId}`;
+          await adminFetch(url, { method: "PATCH", body: JSON.stringify({ status: statusBtn.dataset.orderStatus }) });
+        }
+        await loadAdminInbox();
+      } catch (err) {
+        btn.disabled = false;
+        showAdminError(err.message);
+      }
+      return;
+    }
+    return onProPanelClick(e);
+  }
+
+  async function onProPanelClick(e) {
     const tourBtn = e.target.closest("[data-tour-unlock]");
     if (tourBtn) {
       const price = Number(tourBtn.dataset.price) || 0;
@@ -579,7 +688,7 @@
       })
         .then((res) => {
           showToast(`Đã mở khóa giải "${res.title || ""}" ✓`);
-          return loadProOverview();
+          return loadAdminInbox();
         })
         .catch((err) => {
           tourBtn.disabled = false;
@@ -587,19 +696,12 @@
         });
       return;
     }
-    const statusBtn = e.target.closest("[data-pro-status]");
     const activateBtn = e.target.closest("[data-pro-activate]");
     const manualBtn = e.target.closest("[data-pro-manual]");
-    const btn = statusBtn || activateBtn || manualBtn;
+    const btn = activateBtn || manualBtn;
     if (!btn) return;
     let action;
-    if (statusBtn) {
-      action = () =>
-        adminFetch(`/api/admin/pro-requests/${statusBtn.dataset.proRequest}`, {
-          method: "PATCH",
-          body: JSON.stringify({ status: statusBtn.dataset.proStatus }),
-        }).then(loadProOverview);
-    } else if (activateBtn) {
+    if (activateBtn) {
       const days = Number(activateBtn.dataset.proActivate) || 0;
       const name = activateBtn.dataset.groupName || "nhóm";
       const price = Number(activateBtn.dataset.price) || 0;
@@ -622,10 +724,7 @@
       }
       const days = Number(manualBtn.dataset.proManual) || 30;
       if (!confirm(`Bật PRO +${days} ngày cho nhóm có mã mời ${code}?`)) return;
-      action = () => activateGroupPro({ invite_code: code, days }, code).then(() => {
-        const fresh = document.getElementById("input-admin-pro-code");
-        if (fresh) fresh.value = "";
-      });
+      action = () => activateGroupPro({ invite_code: code, days }, code);
     }
     btn.disabled = true;
     showAdminError("");
@@ -650,17 +749,154 @@
       document.getElementById("admin-tabs")?.classList.remove("hidden");
       adminState.stats = data;
       renderAdminStats(data);
-      renderAdBadge();
-      renderProBadge();
-      if (!adminState.dirty) applyAdminConfigView(cfg);
+      // Unlocking again after the session ended keeps whatever was being edited.
+      if (!anyAdminChanges()) applyAdminConfigView(cfg);
       else renderAdminConfigForm();
-      setAdminTab(adminState.tab);
+      showAdminPanels();
+      loadAdminInbox();
     } catch (err) {
       if (err.status === 401) return; // the lock screen is up; data stays as it was
       adminState.stats = null;
-      setAdminTab(adminState.tab);
+      showAdminPanels();
       showAdminError(err.message);
     }
+  }
+
+  // ---------- Đợt 6.5: số liệu theo nguồn thu ----------
+  // Each step is the same counter as the raw table (total · last 7 days); % is against the step above.
+
+  const TARGET_LABELS = {
+    shelf: "kệ Ưu đãi",
+    footer: "chân trang",
+    member: "popup thành viên",
+    qr: "popup mã QR",
+    copy_code: "copy mã giới thiệu",
+    export: "tải báo cáo",
+    week: "tuần",
+    month: "gói tháng",
+    year: "gói năm",
+    notice: "thông báo",
+    settled: "sau khi buổi trả đủ",
+    training: "Góc tập luyện",
+    scoreboard: "Bảng điểm",
+    ranking: "bảng xếp hạng",
+    copy: "copy tin",
+    image: "ảnh",
+    native: "chia sẻ của máy",
+    download: "tải ảnh",
+    open: "mở",
+    link: "link",
+    group: "tin gửi nhóm",
+    zalo: "Zalo",
+    tiktok: "TikTok",
+    facebook: "Facebook",
+    youtube: "YouTube",
+    shuttle: "cầu (Kho cầu / Nhìn lại)",
+    singles: "đánh đơn",
+    doubles: "đánh đôi",
+    session: "trong buổi",
+    recap: "Nhìn lại",
+    card: "thẻ",
+    intro: "lời giới thiệu",
+    remind: "nhắc",
+    results: "kết quả",
+    schedule: "lịch thi đấu",
+    sponsor: "nhà tài trợ",
+    pay_qr: "mã QR lệ phí",
+    public: "qua link",
+    manual: "ban tổ chức thêm",
+    withdraw: "rút tên",
+    request: "gửi yêu cầu",
+    admin: "chủ web",
+    entries: "danh sách",
+    guide: "hướng dẫn",
+    created: "vừa tạo",
+    connect: "kết nối",
+    list: "đăng tin",
+    advisor: "Tư vấn",
+    home: "trang chủ",
+    tournament: "giải mini",
+    open_tour: "giải đấu mở",
+  };
+
+  function targetLabel(t) {
+    const s = String(t || "");
+    if (TARGET_LABELS[s]) return TARGET_LABELS[s];
+    if (/^\d{4,}$/.test(s)) return `${Number(s).toLocaleString("vi-VN")}đ`;
+    return s;
+  }
+
+  function funnelsHtml(data) {
+    const byType = data.monetization?.by_type || {};
+    const refs = data.referrals || {};
+    const val = (k) => byType[k] || { total: 0, last_7d: 0 };
+    const funnels = [
+      {
+        title: "⭐ Gói PRO",
+        steps: [["pro_open", "Mở bảng giá PRO"], ["pro_plan", "Chọn gói"], ["pro_request", "Gửi yêu cầu nâng cấp"]],
+        end: ["Nhóm PRO đang chạy", data.monetization?.pro_groups_active || 0],
+        more: [["pro_trial", "Bật dùng thử"], ["pro_export", "Tải báo cáo tháng"], ["pro_referral_gift", "Quà mời nhóm (cả 2 nhóm)"]],
+      },
+      {
+        title: "📣 Quảng cáo sân / shop",
+        steps: [["ads_open", "Mở bảng giá quảng cáo"], ["ads_package", "Chọn gói"], ["ads_request", "Gửi yêu cầu đặt chỗ"]],
+        end: ["Đơn đã nhận tiền", adminState.adRequests ? adminState.adRequests.counts?.done || 0 : "…"],
+        more: [["ads_contact", "Bấm nhắn Zalo đặt chỗ"], ["sponsor_click", "Bấm banner tài trợ"], ["partner_click", "Bấm ưu đãi đối tác"]],
+      },
+      {
+        title: "☕ Mời cà phê",
+        steps: [["tip_open", "Mở mã QR mời cà phê"], ["tip_amount", "Chọn mức ủng hộ"], ["tip_copy_stk", "Copy số tài khoản"]],
+        more: [["tip_nudge_show", "Hiện lời mời sau khi buổi trả đủ"], ["tip_nudge_open", "Bấm lời mời đó"]],
+      },
+      {
+        title: "🛒 Sản phẩm gợi ý",
+        steps: [["advisor_open", "Mở Tư vấn cầu lông"], ["advisor_click", "Bấm link mua trong Tư vấn"]],
+        more: [
+          ["affiliate_click", "Bấm thẻ sản phẩm (kệ Ưu đãi, Kho cầu, Nhìn lại)"],
+          ["bank_offer_click", "Bấm mở tài khoản ngân hàng"],
+          ["training_video", "Bấm video bài tập"],
+        ],
+      },
+      {
+        title: "🌱 Lan tỏa",
+        steps: [["referral_share", "Chia sẻ link giới thiệu nhóm"]],
+        end: ["Nhóm mới nhờ giới thiệu", refs.groups_referred || 0],
+        more: [
+          ["share_image", "Ảnh gửi nhóm (tạo / chia sẻ / tải)"],
+          ["signup_share", "Chia sẻ link đăng ký buổi"],
+          ["signup_view", "Người mở link đăng ký"],
+          ["social_click", "Bấm kênh TikTok / Facebook / YouTube"],
+        ],
+      },
+    ];
+    const cards = funnels
+      .map((f) => {
+        const top = Math.max(1, ...f.steps.map(([k]) => val(k).total));
+        const steps = f.steps
+          .map(([k, label], i) => {
+            const v = val(k);
+            const prev = i ? val(f.steps[i - 1][0]).total : 0;
+            const pct = i && prev ? Math.round((v.total * 100) / prev) : null;
+            const width = v.total ? Math.max(3, Math.round((v.total * 100) / top)) : 0;
+            return `
+              <div class="admin-funnel-step">
+                <div class="admin-funnel-label"><span>${escapeHtml(label)}</span><strong>${v.total}${pct !== null ? ` <em>${pct}%</em>` : ""}</strong></div>
+                <div class="admin-funnel-bar"><i style="width:${width}%"></i></div>
+                <small>${v.last_7d} trong 7 ngày</small>
+              </div>`;
+          })
+          .join("");
+        const end = f.end ? `<p class="admin-funnel-end">→ ${escapeHtml(f.end[0])}: <strong>${f.end[1]}</strong></p>` : "";
+        const more = (f.more || [])
+          .map(([k, label]) => `<div class="admin-event-row"><span>${escapeHtml(label)}</span><strong>${val(k).total} · ${val(k).last_7d} (7 ngày)</strong></div>`)
+          .join("");
+        return `<div class="admin-funnel"><h5>${f.title}</h5>${steps}${end}${more ? `<div class="admin-events-list admin-funnel-more">${more}</div>` : ""}</div>`;
+      })
+      .join("");
+    return `
+      <h4 style="margin:14px 0 4px;">💵 Theo nguồn thu</h4>
+      <p class="muted small" style="margin:0 0 8px;">Mỗi dòng là số lượt ghi nhận (giống bảng sự kiện thô bên dưới); % là so với bước ngay trên.</p>
+      <div class="admin-funnels">${cards}</div>`;
   }
 
   function renderAdminStats(data) {
@@ -691,6 +927,11 @@
         match_save: "Lưu kết quả trận vào Xếp hạng nhóm",
         match_undo: "Hoàn tác trận vừa lưu nhầm",
         pro_trial: "Bật dùng thử PRO",
+        pro_referral_gift: "Quà mời nhóm (cả 2 nhóm được PRO)",
+        partner_click: "Bấm ưu đãi đối tác",
+        keo: "Tìm kèo (đăng tin / xin vào / báo cáo)",
+        match_moment: "Khoảnh khắc sau khi lưu trận",
+        session_pass: "Thẻ 10 buổi / gói tháng",
         pro_referral_reward: "Tặng ngày PRO cho nhóm giới thiệu",
         pairing_open: "Mở Chia cặp cân sức",
         player_profile_open: "Xem hồ sơ người chơi",
@@ -750,13 +991,15 @@
       const platformText = Object.entries(cfg.affiliate_platforms || {})
         .map(([k, n]) => `${platformNames[k] || k}: ${n}`)
         .join(", ");
-      const sponsorText = cfg.sponsor_active
-        ? `🏷️ Tài trợ Bật${cfg.sponsor_until ? ` (đến ${escapeHtml(cfg.sponsor_until)})` : ""}`
-        : cfg.sponsor_until
-          ? `🏷️ Tài trợ hết hạn ${escapeHtml(cfg.sponsor_until)}`
-          : "🏷️ Tài trợ Tắt";
-      const adNew = data.monetization?.ad_requests_new || 0;
-      const proNew = data.monetization?.pro_requests_new || 0;
+      // Đợt 6.5: say why the banner is not showing, not just "Tắt".
+      const sponsorText =
+        {
+          running: `🏷️ Tài trợ đang chạy${cfg.sponsor_until ? ` (tới hết ${escapeHtml(viDate(cfg.sponsor_until))})` : ""}`,
+          off: "🏷️ Tài trợ: công tắc đang tắt",
+          empty: "🏷️ Tài trợ: chưa có nhà tài trợ",
+          expired: `🏷️ Tài trợ hết hạn ${escapeHtml(viDate(cfg.sponsor_until))}`,
+        }[cfg.sponsor_state] || (cfg.sponsor_active ? "🏷️ Tài trợ đang chạy" : "🏷️ Tài trợ đang tắt");
+      const todoCount = adminState.pro ? adminTodoParts().count : 0;
 
       const eventRows = Object.keys(byType).length
         ? Object.entries(byType)
@@ -776,7 +1019,7 @@
             .map(
               (t) => `
                 <div class="admin-event-row">
-                  <span>${escapeHtml(labels[t.event_type] || t.event_type)} (${escapeHtml(t.target_id)})</span>
+                  <span>${escapeHtml(labels[t.event_type] || t.event_type)} · ${escapeHtml(targetLabel(t.target_id))}</span>
                   <strong>${t.total} tổng · ${t.last_7d} (7 ngày)</strong>
                 </div>
               `
@@ -787,22 +1030,17 @@
       contentEl.innerHTML = `
         <p class="muted small" style="margin:0 0 10px;">
           Trạng thái cấu hình:
-          <strong>${cfg.tip_active ? "☕ Tip Bật" : "☕ Tip Chưa điền"}</strong> ·
+          <strong>${cfg.tip_active ? "☕ Mời cà phê đang bật" : "☕ Mời cà phê chưa điền"}</strong> ·
           <strong>${sponsorText}</strong> ·
-          <strong>📣 Bán QC ${cfg.advertise_active ? "Bật" : "Tắt"}</strong> ·
-          <strong>${iconImg("bank")} Mở TK ${cfg.bank_offer_active ? "Bật" : "Chưa có link"}</strong> ·
-          <strong>⭐ Bán PRO ${cfg.pro_active ? "Bật" : "Tắt"}</strong> ·
-          <strong>🛒 ${cfg.affiliates_count || 0} link Affiliate${platformText ? ` (${escapeHtml(platformText)})` : ""}</strong> ·
+          <strong>📣 Bán quảng cáo ${cfg.advertise_active ? "đang bật" : "đang tắt"}</strong> ·
+          <strong>${iconImg("bank")} Mở tài khoản ${cfg.bank_offer_active ? "có link" : "chưa có link"}</strong> ·
+          <strong>⭐ Bán PRO ${cfg.pro_active ? "đang bật" : "đang tắt"}</strong> ·
+          <strong>🛒 ${cfg.affiliates_count || 0} sản phẩm gợi ý${platformText ? ` (${escapeHtml(platformText)})` : ""}</strong> ·
           <span>${cfg.source === "saved" ? "Nguồn: đã lưu từ trang quản trị" : "Nguồn: file mặc định"}</span>
         </p>
         ${
-          adNew
-            ? `<p class="admin-link-hint is-warn">📣 Có <strong>${adNew}</strong> sân/shop mới gửi yêu cầu đặt quảng cáo — xem tab <strong>Khách đặt QC</strong>.</p>`
-            : ""
-        }
-        ${
-          proNew
-            ? `<p class="admin-link-hint is-warn">⭐ Có <strong>${proNew}</strong> chủ nhóm mới gửi yêu cầu nâng cấp PRO — xem tab <strong>Nhóm PRO</strong>.</p>`
+          todoCount
+            ? `<p class="admin-link-hint is-warn">✅ Có <strong>${todoCount}</strong> việc đang chờ — xem tab <strong>Việc cần làm</strong>.</p>`
             : ""
         }
         <div class="admin-stats-grid">
@@ -816,6 +1054,7 @@
           <div class="admin-stat-box"><span>Tiền đã tất toán qua app</span><strong>${vnd(u.paid_settlements_amount || 0)}</strong></div>
           <div class="admin-stat-box"><span>Nhóm PRO đang chạy</span><strong>${data.monetization?.pro_groups_active || 0}</strong></div>
         </div>
+        ${funnelsHtml(data)}
         <h4 style="margin:12px 0 6px;">🎁 Giới thiệu nhóm mới (link ?ref=)</h4>
         <div class="admin-stats-grid">
           <div class="admin-stat-box"><span>Nhóm mới nhờ giới thiệu</span><strong>${refs.groups_referred || 0}</strong></div>
@@ -833,18 +1072,308 @@
                 .join("")}</div>`
             : ""
         }
-        <h4 style="margin:12px 0 6px;">Sự kiện kiếm tiền &amp; tương tác</h4>
-        <div class="admin-events-list">${eventRows}</div>
-        <h4 style="margin:12px 0 6px;">Chi tiết theo mục / mức ủng hộ</h4>
-        <div class="admin-events-list">${targetRows}</div>
+        <details class="admin-raw">
+          <summary>📋 Bảng sự kiện thô (mọi bộ đếm)</summary>
+          <h4 style="margin:12px 0 6px;">Sự kiện kiếm tiền &amp; tương tác</h4>
+          <div class="admin-events-list">${eventRows}</div>
+          <h4 style="margin:12px 0 6px;">Chi tiết theo mục / mức ủng hộ</h4>
+          <div class="admin-events-list">${targetRows}</div>
+        </details>
       `;
     }
+  }
+
+  // ---------- Đợt 6.3: Nội dung / Cài đặt — one section per screen, saved on its own ----------
+
+  const PRO_TOUR_FIELDS = ["tour_free_entries", "tour_price"];
+  const ADMIN_SECTIONS = [
+    { id: "affiliates", tab: "content", key: "affiliates", title: "🛒 Sản phẩm gợi ý" },
+    { id: "sponsor", tab: "content", key: "sponsor", title: "🏷️ Banner tài trợ" },
+    { id: "advertise", tab: "content", key: "advertise", title: "📣 Bảng giá quảng cáo" },
+    { id: "partners", tab: "content", key: "partners", title: "🤝 Ưu đãi đối tác" },
+    { id: "advisor", tab: "content", key: "advisor", title: "🏸 Tư vấn chọn vợt" },
+    { id: "training", tab: "content", key: "training", title: "🎬 Video bài tập" },
+    { id: "social", tab: "content", key: "social", title: "🎵 Kênh mạng xã hội" },
+    { id: "bank", tab: "content", key: "bank_offer", title: "🏦 Mở tài khoản ngân hàng" },
+    { id: "pro", tab: "settings", key: "pro", omit: PRO_TOUR_FIELDS, title: "⭐ Gói PRO và công tắc" },
+    { id: "tours", tab: "settings", key: "pro", fields: PRO_TOUR_FIELDS, title: "🏆 Giải đấu có lệ phí" },
+    { id: "tip", tab: "settings", key: "tip", title: "☕ Tài khoản nhận tiền" },
+    { id: "site", tab: "settings", key: "site", title: "🔎 Google Search Console" },
+    { id: "features", tab: "settings", key: "features", title: "🧪 Tính năng chờ kiểm tra" },
+    { id: "session", tab: "settings", extra: true, title: "🔐 Phiên đăng nhập" },
+    { id: "danger", tab: "settings", extra: true, title: "⚠️ Vùng cẩn thận" },
+  ];
+
+  const sectionDef = (id) => ADMIN_SECTIONS.find((d) => d.id === id) || null;
+  const sectionName = (def) => def.title.replace(/^\S+\s/, "");
+  const cloneJson = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
+  function pickFields(obj, fields) {
+    const out = {};
+    fields.forEach((f) => {
+      if (obj && f in obj) out[f] = obj[f];
+    });
+    return out;
+  }
+
+  function omitFields(obj, fields) {
+    const out = { ...(obj || {}) };
+    fields.forEach((f) => delete out[f]);
+    return out;
+  }
+
+  function sectionSlice(cfg, def) {
+    const value = cfg ? cfg[def.key] : undefined;
+    if (def.fields) return pickFields(value || {}, def.fields);
+    if (def.omit) return omitFields(value, def.omit);
+    return value;
+  }
+
+  // Inputs hand back strings ("25"), the server numbers (25); "", null and false mean "empty".
+  function leafNorm(v) {
+    if (v === null || v === undefined || v === false) return "";
+    if (v === true) return "1";
+    const s = String(v).trim();
+    return /^-?\d+(\.\d+)?$/.test(s) ? String(Number(s)) : s;
+  }
+
+  function leafDiff(a, b) {
+    const isObj = (v) => v !== null && typeof v === "object";
+    if (isObj(a) || isObj(b)) {
+      let n = (!isObj(a) && leafNorm(a) !== "") || (!isObj(b) && leafNorm(b) !== "") ? 1 : 0;
+      const x = isObj(a) ? a : {};
+      const y = isObj(b) ? b : {};
+      new Set([...Object.keys(x), ...Object.keys(y)]).forEach((k) => {
+        n += leafDiff(x[k], y[k]);
+      });
+      return n;
+    }
+    return leafNorm(a) === leafNorm(b) ? 0 : 1;
+  }
+
+  function sectionChanges(def) {
+    if (!def || def.extra || !adminState.saved || !adminState.config) return 0;
+    return leafDiff(sectionSlice(adminState.saved, def), sectionSlice(adminState.config, def));
+  }
+
+  function anyAdminChanges() {
+    return ADMIN_SECTIONS.some((d) => sectionChanges(d) > 0);
+  }
+
+  function sponsorStateOf(sp, today) {
+    if (sp.enabled && sp.title && sp.url && (!sp.active_until || sp.active_until >= today)) return "running";
+    if (!sp.enabled) return "off";
+    if (!(sp.title && sp.url)) return "empty";
+    return "expired";
+  }
+
+  function sectionSummary(def) {
+    const cfg = adminState.config || {};
+    switch (def.id) {
+      case "affiliates": {
+        const affs = Array.isArray(cfg.affiliates) ? cfg.affiliates : [];
+        const on = affs.filter((a) => a.enabled && a.title && a.url);
+        const warn = on.filter((a) => affiliateLinkHint(a.url).level === "warn").length;
+        return `${on.length} thẻ đang hiện${warn ? ` · ⚠️ ${warn} chưa có hoa hồng` : ""}`;
+      }
+      case "sponsor": {
+        const sp = cfg.sponsor || {};
+        const st = sponsorStateOf(sp, adminState.today);
+        if (st === "running") return `🟢 ${sp.title}${sp.active_until ? ` · tới hết ${viDate(sp.active_until)}` : ""}`;
+        if (st === "off") return "Đang tắt";
+        if (st === "empty") return "Chưa có nhà tài trợ (công tắc đang bật)";
+        return `Hết hạn từ ${viDate(sp.active_until)}`;
+      }
+      case "advertise":
+        return cfg.advertise?.enabled ? `Đang bán · ${(cfg.advertise.packages || []).length} gói` : "Đang tắt";
+      case "partners": {
+        const n = (cfg.partners || []).filter((p) => p.enabled !== false && p.url).length;
+        return n ? `${n} ưu đãi đang hiện` : "Chưa có ưu đãi";
+      }
+      case "advisor":
+        return cfg.advisor?.link_template ? "Có mẫu link hoa hồng" : "Chưa có mẫu link hoa hồng";
+      case "training": {
+        const n = Object.values(cfg.training?.videos || {}).filter((v) => v && (v.tiktok || v.youtube)).length;
+        return n ? `${n} bài có video ghim` : "Tự tìm theo tên kỹ thuật (không cần điền)";
+      }
+      case "social": {
+        const n = ["tiktok_url", "facebook_url", "youtube_url"].filter((k) => (cfg.social || {})[k]).length;
+        return n ? `${n} kênh` : "Chưa có kênh";
+      }
+      case "bank":
+        return cfg.bank_offer?.url ? `Có link${cfg.bank_offer.bank_name ? ` · ${cfg.bank_offer.bank_name}` : ""}` : "Chưa có link";
+      case "pro":
+        return cfg.pro?.enabled ? `Đang bán · ${vnd(cfg.pro.price_month || 0)}/tháng · ${vnd(cfg.pro.price_year || 0)}/năm` : "Đang tắt bán";
+      case "tours": {
+        const free = Number(cfg.pro?.tour_free_entries ?? 24);
+        const price = Number(cfg.pro?.tour_price ?? 199000);
+        return `${free ? `${free} đăng ký miễn phí / giải` : "Không giới hạn"}${price ? ` · mở khóa ${vnd(price)}` : " · không bán mở khóa"}`;
+      }
+      case "tip": {
+        const tip = cfg.tip || {};
+        const acc = String(tip.account_no || "");
+        return tip.enabled && acc ? `${tip.bank_id || ""} · ••${acc.slice(-4)}` : "Chưa bật / chưa điền";
+      }
+      case "site":
+        return cfg.site?.google_verification ? "Đã có thẻ xác minh" : "Chưa xác minh";
+      case "features": {
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery"];
+        const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
+        return `${on}/${keys.length} đang bật`;
+      }
+      case "session":
+        return adminState.remember ? "Nhớ máy này 30 ngày" : "Tự khóa sau 30 phút không dùng";
+      case "danger":
+        return "Về mặc định";
+      default:
+        return "";
+    }
+  }
+
+  function renderConfigView() {
+    const menu = document.getElementById("admin-config-menu");
+    if (!menu || !adminState.config) return;
+    const open = sectionDef(adminState.section);
+    const defs = ADMIN_SECTIONS.filter((d) => d.tab === adminState.tab && (!d.key || adminState.config[d.key] != null));
+    menu.classList.toggle("hidden", Boolean(open));
+    document.getElementById("admin-config-status")?.classList.toggle("hidden", Boolean(open) || adminState.tab !== "content");
+    if (!open) {
+      menu.innerHTML = `<div class="admin-menu-list">${defs
+        .map((d) => {
+          const n = sectionChanges(d);
+          return `<button type="button" class="admin-menu-row${d.id === "danger" ? " is-danger" : ""}" data-admin-open="${d.id}">
+            <span class="admin-menu-text"><strong>${escapeHtml(d.title)}</strong><small>${escapeHtml(sectionSummary(d))}</small>${
+              n ? `<em class="admin-menu-dirty">● ${n} thay đổi chưa lưu</em>` : ""
+            }</span><b aria-hidden="true">›</b></button>`;
+        })
+        .join("")}</div>`;
+    }
+    document.querySelectorAll("#admin-config-fields > .admin-config-section").forEach((sec) => {
+      sec.classList.toggle("hidden", !open || sec.id !== `admin-sec-${open.id}`);
+    });
+    const back = document.getElementById("btn-admin-section-back");
+    if (back) {
+      back.classList.toggle("hidden", !open);
+      back.textContent = `‹ ${adminState.tab === "settings" ? "Cài đặt" : "Nội dung"}`;
+    }
+    document.getElementById("admin-section-bar")?.classList.toggle("hidden", !open || Boolean(open.extra));
+    updateSectionBar();
+  }
+
+  function updateSectionBar() {
+    const def = sectionDef(adminState.section);
+    const n = def && !def.extra ? sectionChanges(def) : 0;
+    const text = document.getElementById("admin-section-dirty");
+    if (text) text.textContent = n ? `● ${n} thay đổi chưa lưu` : "Chưa có thay đổi";
+    document.getElementById("admin-section-bar")?.classList.toggle("is-dirty", n > 0);
+    const save = document.getElementById("btn-admin-config-save");
+    if (save) save.disabled = !n || adminState.saving;
+    const cancel = document.getElementById("btn-admin-section-cancel");
+    if (cancel) cancel.disabled = !n || adminState.saving;
+  }
+
+  function revertSection(def) {
+    const saved = adminState.saved ? adminState.saved[def.key] : undefined;
+    if (def.fields) Object.assign(adminState.config[def.key], cloneJson(pickFields(saved || {}, def.fields)));
+    else if (def.omit) adminState.config[def.key] = { ...cloneJson(omitFields(saved, def.omit)), ...pickFields(adminState.config[def.key], def.omit) };
+    else adminState.config[def.key] = cloneJson(saved);
+    if (def.id === "sponsor") adminState.pendingAdOrder = null;
+    renderAdminConfigForm();
+  }
+
+  // Leaving a section with unsaved edits asks first; "OK" drops them.
+  function leaveSectionOk() {
+    const def = sectionDef(adminState.section);
+    const n = sectionChanges(def);
+    if (!n) return true;
+    if (!confirm(`Mục "${sectionName(def)}" còn ${n} thay đổi chưa lưu.\n\nBỏ các thay đổi này?`)) return false;
+    revertSection(def);
+    return true;
+  }
+
+  function openAdminSection(id) {
+    const def = sectionDef(id);
+    if (!def) return false;
+    if (adminState.section !== id && !leaveSectionOk()) return false;
+    adminState.section = id;
+    if (adminState.tab !== def.tab) {
+      adminState.tab = def.tab;
+      showAdminPanels();
+    } else {
+      renderConfigView();
+    }
+    document.getElementById("admin-config-panel")?.scrollIntoView({ block: "start" });
+    return true;
+  }
+
+  function closeAdminSection() {
+    if (!leaveSectionOk()) return;
+    adminState.section = null;
+    renderConfigView();
+    document.getElementById("admin-config-panel")?.scrollIntoView({ block: "start" });
+  }
+
+  function adminJump(targetId) {
+    const target = document.getElementById(targetId);
+    if (!target) return;
+    const sec = target.classList.contains("admin-config-section") ? target : target.closest(".admin-config-section");
+    if (sec && !openAdminSection(sec.id.replace(/^admin-sec-/, ""))) return;
+    target.closest("details")?.setAttribute("open", "");
+    const flash = sec || target;
+    flash.classList.remove("is-flash");
+    void flash.offsetWidth;
+    flash.classList.add("is-flash");
+    target.scrollIntoView({ behavior: "smooth", block: target.matches("input, textarea") ? "center" : "start" });
+    if (target.matches("input, textarea")) setTimeout(() => target.focus({ preventScroll: true }), 350);
+  }
+
+  function sessionSectionHtml() {
+    return `
+      <section class="admin-config-section" id="admin-sec-session">
+        <div class="admin-section-head"><h4>🔐 Phiên đăng nhập</h4></div>
+        <p class="muted small" style="margin:0 0 6px;">${
+          adminState.remember
+            ? "Máy này được nhớ 30 ngày: không tự khóa khi để yên. Dùng máy chung thì bấm Khóa ngay khi xong."
+            : "Máy này tự khóa sau 30 phút không dùng. Trình duyệt không lưu khóa quản trị, chỉ giữ một phiên ngắn hạn."
+        }</p>
+        <p class="muted small" style="margin:0 0 10px;">Đổi khóa <code>SMASHPAY_ADMIN_KEY</code> trên máy chủ thì mọi phiên cũ hết hạn ngay.</p>
+        <div class="admin-ads-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-admin-lock-now>🔒 Khóa ngay</button>
+          <button type="button" class="btn btn-ghost-danger btn-sm" data-admin-revoke-all>Đăng xuất mọi máy</button>
+        </div>
+      </section>`;
+  }
+
+  function dangerSectionHtml() {
+    return `
+      <section class="admin-config-section admin-danger" id="admin-sec-danger">
+        <div class="admin-section-head"><h4>⚠️ Vùng cẩn thận</h4></div>
+        <p class="small" style="margin:0 0 8px;"><strong>Về mặc định</strong> bỏ toàn bộ cấu hình đã lưu — link sản phẩm, banner tài trợ, giá PRO, ưu đãi, đối tác, tài khoản nhận tiền, công tắc — và dùng lại file <code>monetization.json</code>. Không hoàn tác được.</p>
+        <div class="form-group">
+          <label for="input-admin-reset-confirm">Gõ <strong>về mặc định</strong> để mở nút</label>
+          <input type="text" id="input-admin-reset-confirm" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="về mặc định" />
+        </div>
+        <button type="button" id="btn-admin-config-reset" class="btn btn-ghost-danger btn-sm" disabled>↺ Về mặc định</button>
+      </section>`;
+  }
+
+  function resetConfirmed() {
+    const typed = String(document.getElementById("input-admin-reset-confirm")?.value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/gi, "d")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+    return typed === "ve mac dinh";
   }
 
   // ---------- Admin: editable monetization config ----------
 
   function applyAdminConfigView(view) {
     adminState.config = JSON.parse(JSON.stringify(view.config || {}));
+    adminState.saved = JSON.parse(JSON.stringify(view.config || {}));
+    adminState.pendingAdOrder = null;
     adminState.loadedTip = {
       bank_id: adminState.config.tip?.bank_id || "",
       account_no: adminState.config.tip?.account_no || "",
@@ -856,9 +1385,9 @@
     renderAdminConfigForm();
   }
 
-  function setAdminDirty(dirty) {
-    adminState.dirty = dirty;
-    document.getElementById("admin-config-dirty")?.classList.toggle("hidden", !dirty);
+  // Kept for the edit handlers: the count comes from comparing saved and edited values.
+  function setAdminDirty() {
+    updateSectionBar();
   }
 
   function affiliateClickCounts() {
@@ -1146,7 +1675,6 @@
       .join("");
 
     wrap.innerHTML = `
-      ${adminTodoHtml(cfg, notAffiliate)}
       <section class="admin-config-section" id="admin-sec-affiliates">
         <div class="admin-section-head">
           <h4>🛒 Sản phẩm Affiliate (${affs.length}/${MAX_ADMIN_AFFILIATES})</h4>
@@ -1166,6 +1694,11 @@
           <h4>🏷️ Banner Tài trợ</h4>
           ${adminSwitch("sponsor.enabled", sp.enabled, "Bật")}
         </div>
+        ${
+          adminState.pendingAdOrder
+            ? `<p class="admin-link-hint is-info">📣 Đơn #${Number(adminState.pendingAdOrder.id)} · <strong>${escapeHtml(adminState.pendingAdOrder.shop || "")}</strong> · ${Number(adminState.pendingAdOrder.days)} ngày. Điền link và mô tả, rồi bấm <strong>Lưu</strong>: banner bật và đơn chuyển "Đang chạy". <button type="button" class="btn btn-ghost btn-xs" data-ad-pending-cancel>Bỏ</button></p>`
+            : ""
+        }
         <div class="form-row">
           ${adminInput("sponsor.title", sp.title, { label: "Tên sân / shop", maxlength: 80, placeholder: "VD: Sân cầu lông ABC" })}
           ${adminInput("sponsor.badge", sp.badge, { label: "Nhãn", maxlength: 24 })}
@@ -1195,7 +1728,7 @@
           <h4>📣 Bán vị trí quảng cáo (sân / shop tự đặt)</h4>
           ${adminSwitch("advertise.enabled", ad.enabled, "Bật")}
         </div>
-        <p class="muted small" style="margin:0 0 10px;">Khi chưa có banner tài trợ đang chạy, app hiện ô "Vị trí còn trống" để sân/shop xem giá và gửi yêu cầu. Yêu cầu nằm ở tab <strong>Khách đặt QC</strong>; tiền chuyển vào tài khoản "Mời cà phê" bên dưới.</p>
+        <p class="muted small" style="margin:0 0 10px;">Khi chưa có banner tài trợ đang chạy, app hiện ô "Vị trí còn trống" để sân/shop xem giá và gửi yêu cầu. Yêu cầu hiện ở tab <strong>Việc cần làm</strong> và <strong>💰 Đơn và tiền</strong>; tiền chuyển vào tài khoản "Mời cà phê" (tab Cài đặt).</p>
         ${adminInput("advertise.title", ad.title, { label: "Tiêu đề", maxlength: 80 })}
         ${adminInput("advertise.description", ad.description, { label: "Mô tả cho chủ sân/shop", type: "textarea", maxlength: 300 })}
         <div class="form-row admin-row-3">
@@ -1219,7 +1752,7 @@
           <h4>⭐ Gói PRO cho nhóm (trưởng nhóm / CLB)</h4>
           ${adminSwitch("pro.enabled", pro.enabled, "Bật bán")}
         </div>
-        <p class="muted small" style="margin:0 0 10px;">Chủ nhóm thấy thẻ "Nâng cấp PRO" trong tab Thành viên, chọn gói và quét VietQR vào tài khoản "Mời cà phê" bên dưới (nội dung CK: tiền tố + mã mời nhóm). Kích hoạt ở tab <strong>⭐ Nhóm PRO</strong>. Đặt giá 0 để ẩn gói đó. PRO đang có: ẩn khu vực quảng cáo cho cả nhóm + xuất báo cáo tháng (CSV).</p>
+        <p class="muted small" style="margin:0 0 10px;">Chủ nhóm thấy thẻ "Nâng cấp PRO" trong tab Thành viên, chọn gói và quét VietQR vào tài khoản "Mời cà phê" bên dưới (nội dung CK: tiền tố + mã mời nhóm). Kích hoạt ở tab <strong>💰 Đơn và tiền</strong>. Đặt giá 0 để ẩn gói đó. PRO đang có: ẩn khu vực quảng cáo cho cả nhóm + xuất báo cáo tháng (CSV).</p>
         ${adminInput("pro.title", pro.title, { label: "Tiêu đề", maxlength: 80 })}
         ${adminInput("pro.description", pro.description, { label: "Mô tả cho chủ nhóm", type: "textarea", maxlength: 300 })}
         <div class="form-row admin-row-3">
@@ -1239,13 +1772,15 @@
         <p class="muted small" style="margin:4px 0 0;">Bật (mặc định): trưởng nhóm miễn phí thấy nút "🔒 Thu cọc giữ chỗ" mở popup PRO. Tiền cọc luôn chuyển thẳng vào tài khoản người nhận trong nhóm, app không giữ tiền.</p>
         <div style="margin-top:10px;">${adminSwitch("pro.autopay_pro_only", pro.autopay_pro_only === true, "Tự đánh dấu khi tiền về (SePay) chỉ dành cho nhóm PRO")}</div>
         <p class="muted small" style="margin:4px 0 0;">Tắt (mặc định): nhóm nào cũng kết nối được. Bật: nhóm miễn phí thấy thẻ nhưng phải nâng cấp mới tạo kết nối; kết nối cũ ngừng đánh dấu khi nhóm hết PRO.</p>
-        <h4 style="margin:14px 0 6px;">🏆 Giải đấu mở có lệ phí</h4>
+        ${renderProPromos(pro)}
+      </section>
+      <section class="admin-config-section" id="admin-sec-tours">
+        <div class="admin-section-head"><h4>🏆 Giải đấu mở có lệ phí</h4></div>
         <div class="form-row">
           ${adminInput("pro.tour_free_entries", pro.tour_free_entries ?? 24, { label: "Số đăng ký miễn phí mỗi giải (0 = không giới hạn)", type: "number", extra: 'min="0" max="512" step="1" inputmode="numeric"' })}
           ${adminInput("pro.tour_price", pro.tour_price ?? 199000, { label: "Giá mở khóa giải lớn (đ, 0 = miễn phí)", type: "number", extra: 'min="0" step="1000" inputmode="numeric"' })}
         </div>
-        ${renderProPromos(pro)}
-        <p class="muted small" style="margin:12px 0 0;">Ban tổ chức nhận miễn phí tới số đăng ký trên; muốn nhận thêm thì chuyển giá mở khóa vào tài khoản Tip (nội dung <strong>GIAI &lt;mã giải&gt;</strong>) và bạn bấm "Đã nhận tiền · mở khóa giải" ở tab ⭐ Nhóm PRO. Lệ phí của VĐV luôn vào thẳng tài khoản ban tổ chức.</p>
+        <p class="muted small" style="margin:12px 0 0;">Ban tổ chức nhận miễn phí tới số đăng ký trên; muốn nhận thêm thì chuyển giá mở khóa vào tài khoản Tip (nội dung <strong>GIAI &lt;mã giải&gt;</strong>) và bạn bấm "Đã nhận tiền · mở khóa giải" ở tab 💰 Đơn và tiền. Lệ phí của VĐV luôn vào thẳng tài khoản ban tổ chức.</p>
       </section>`
           : ""
       }
@@ -1378,7 +1913,7 @@
           <li>Mở <a href="https://search.google.com/search-console" target="_blank" rel="noopener">Google Search Console ↗</a> bằng tài khoản Google của bạn → <strong>Thêm thuộc tính</strong>.</li>
           <li>Chọn ô <strong>Tiền tố URL</strong> (không chọn "Miền"), nhập <code>${escapeHtml(location.origin)}/</code> → Tiếp tục.</li>
           <li>Ở "Các phương thức xác minh khác" chọn <strong>Thẻ HTML</strong> → Sao chép dòng <code>&lt;meta …&gt;</code>.</li>
-          <li>Dán vào ô trên → <strong>💾 Lưu cấu hình</strong> → quay lại Google bấm <strong>Xác minh</strong>.</li>
+          <li>Dán vào ô trên → <strong>💾 Lưu</strong> → quay lại Google bấm <strong>Xác minh</strong>.</li>
           <li>Vào mục <strong>Sơ đồ trang web</strong>, nhập <code>sitemap.xml</code> → <strong>Gửi</strong>. (<a href="/sitemap.xml" target="_blank" rel="noopener">Xem sitemap ↗</a>) Google thường cần vài ngày tới vài tuần để hiện trang.</li>
         </ol>
       </section>
@@ -1400,7 +1935,10 @@
           ${adminInput("tip.note_prefix", tip.note_prefix, { label: "Nội dung chuyển khoản", maxlength: 50 })}
         </div>
       </section>
+      ${sessionSectionHtml()}
+      ${dangerSectionHtml()}
     `;
+    renderConfigView();
   }
 
   function setAdminConfigValue(path, value) {
@@ -1424,6 +1962,11 @@
   }
 
   function onAdminConfigInput(e) {
+    if (e.target.id === "input-admin-reset-confirm") {
+      const btn = document.getElementById("btn-admin-config-reset");
+      if (btn) btn.disabled = !resetConfirmed();
+      return;
+    }
     const el = e.target.closest("[data-path]");
     if (!el || !adminState.config) return;
     const path = el.dataset.path;
@@ -1499,18 +2042,11 @@
     const cfg = adminState.config;
     if (!cfg) return;
     const jump = e.target.closest("[data-admin-jump]");
-    if (jump) {
-      const target = document.getElementById(jump.dataset.adminJump);
-      if (!target) return;
-      target.closest("details")?.setAttribute("open", "");
-      const section = target.closest(".admin-config-section") || target;
-      section.classList.remove("is-flash");
-      void section.offsetWidth;
-      section.classList.add("is-flash");
-      target.scrollIntoView({ behavior: "smooth", block: target.matches("input, textarea") ? "center" : "start" });
-      if (target.matches("input, textarea")) setTimeout(() => target.focus({ preventScroll: true }), 350);
-      return;
-    }
+    if (jump) return adminJump(jump.dataset.adminJump);
+    if (e.target.closest("[data-admin-lock-now]")) return adminLogout();
+    if (e.target.closest("[data-admin-revoke-all]")) return revokeAllAdmin();
+    if (e.target.closest("#btn-admin-config-reset")) return resetAdminConfig();
+    if (e.target.closest("[data-ad-pending-cancel]")) return revertSection(sectionDef("sponsor"));
     const untilBtn = e.target.closest("[data-until-add]");
     if (untilBtn) {
       const days = Number(untilBtn.dataset.untilAdd);
@@ -1607,15 +2143,14 @@
       const idx = Number(removeBtn.dataset.affRemove);
       const item = cfg.affiliates[idx];
       if (!item) return;
-      if (!confirm(`Xóa sản phẩm "${item.title || item.id}"? (Chỉ mất hẳn sau khi bấm Lưu cấu hình)`)) return;
+      if (!confirm(`Xóa sản phẩm "${item.title || item.id}"? (Chỉ mất hẳn sau khi bấm Lưu)`)) return;
       cfg.affiliates.splice(idx, 1);
       setAdminDirty(true);
       renderAdminConfigForm();
     }
   }
 
-  function adminConfigPayload() {
-    const cfg = adminState.config;
+  function adminConfigPayload(cfg = adminState.config) {
     const tip = { ...cfg.tip, amounts: Array.isArray(cfg.tip.amounts) ? cfg.tip.amounts : [] };
     const ad = cfg.advertise || {};
     return {
@@ -1664,58 +2199,86 @@
     };
   }
 
-  async function saveAdminConfig(e) {
+  // Đợt 6.3: save only the open section. A section that shares its config key with another
+  // (PRO / Giải đấu) sends the stored values for the other one, so its edits stay unsaved.
+  async function saveAdminSection(e) {
     e?.preventDefault();
-    if (!adminState.config || adminState.saving) return;
-    const payload = adminConfigPayload();
+    const def = sectionDef(adminState.section);
+    if (!def || def.extra || !adminState.config || !adminState.saved || adminState.saving) return;
+    if (!sectionChanges(def)) return;
+    const cur = adminConfigPayload(adminState.config);
+    const base = adminConfigPayload(adminState.saved);
+    let value = cur[def.key];
+    if (def.fields) value = { ...(base[def.key] || {}), ...pickFields(cur[def.key] || {}, def.fields) };
+    else if (def.omit) value = { ...(cur[def.key] || {}), ...pickFields(base[def.key] || {}, def.omit) };
 
-    const badLink = payload.affiliates.find((a) => a.url && affiliateLinkHint(a.url).level === "bad");
-    if (badLink) {
-      showAdminError(`Sản phẩm "${badLink.title || badLink.id}": link phải bắt đầu bằng https://`);
-      return;
+    if (def.key === "affiliates") {
+      const badLink = value.find((a) => a.url && affiliateLinkHint(a.url).level === "bad");
+      if (badLink) {
+        showAdminError(`Sản phẩm "${badLink.title || badLink.id}": link phải bắt đầu bằng https://`);
+        return;
+      }
     }
-    const prev = adminState.loadedTip || {};
-    const nextBank = String(payload.tip.bank_id || "").trim().toUpperCase();
-    const nextAcc = String(payload.tip.account_no || "").trim();
-    if ((prev.bank_id || prev.account_no) && (nextBank !== prev.bank_id || nextAcc !== prev.account_no)) {
-      const ok = confirm(
-        `Bạn sắp ĐỔI tài khoản nhận tiền ủng hộ:\n${prev.bank_id} · ${prev.account_no}\n→ ${nextBank || "(trống)"} · ${nextAcc || "(trống)"}\n\nTiếp tục lưu?`
-      );
-      if (!ok) return;
+    if (def.key === "tip") {
+      const prev = adminState.loadedTip || {};
+      const nextBank = String(value.bank_id || "").trim().toUpperCase();
+      const nextAcc = String(value.account_no || "").trim();
+      if ((prev.bank_id || prev.account_no) && (nextBank !== prev.bank_id || nextAcc !== prev.account_no)) {
+        const ok = confirm(
+          `Bạn sắp ĐỔI tài khoản nhận tiền (mời cà phê, PRO, quảng cáo, mở khóa giải):\n${prev.bank_id} · ${prev.account_no}\n→ ${nextBank || "(trống)"} · ${nextAcc || "(trống)"}\n\nTiếp tục lưu?`
+        );
+        if (!ok) return;
+      }
     }
 
-    const btn = document.getElementById("btn-admin-config-save");
+    const pending = def.id === "sponsor" ? adminState.pendingAdOrder : null;
     adminState.saving = true;
-    if (btn) btn.disabled = true;
+    updateSectionBar();
     showAdminError("");
     try {
-      const body = await adminFetch("/api/admin/monetization", { method: "PUT", body: JSON.stringify(payload) });
-      applyAdminConfigView(body);
+      const body = await adminFetch("/api/admin/monetization", { method: "PUT", body: JSON.stringify({ [def.key]: value }) });
+      const fresh = body.config || {};
+      adminState.saved = cloneJson(fresh);
+      if (def.fields) Object.assign(adminState.config[def.key], cloneJson(pickFields(fresh[def.key] || {}, def.fields)));
+      else if (def.omit) adminState.config[def.key] = { ...cloneJson(omitFields(fresh[def.key], def.omit)), ...pickFields(adminState.config[def.key], def.omit) };
+      else adminState.config[def.key] = cloneJson(fresh[def.key]);
+      adminState.source = body.source || adminState.source;
+      adminState.updatedAt = body.updated_at || adminState.updatedAt;
+      if (body.today) adminState.today = body.today;
+      if (def.key === "tip") adminState.loadedTip = { bank_id: fresh.tip?.bank_id || "", account_no: fresh.tip?.account_no || "" };
       if (body.public) {
         state.monetization = body.public;
         renderMonetizationUi();
       } else {
         loadMonetizationConfig();
       }
-      showToast("Đã lưu cấu hình kiếm tiền ✓");
+      if (pending) {
+        adminState.pendingAdOrder = null;
+        const until = fresh.sponsor?.active_until || addDaysIso(adminState.today, pending.days - 1);
+        await adminFetch(`/api/admin/ad-requests/${pending.id}`, { method: "PATCH", body: JSON.stringify({ status: "done", sponsor_until: until }) });
+        showToast(`Đã bật banner "${pending.shop}" · đơn #${pending.id} chuyển Đang chạy ✓`);
+        loadAdminInbox();
+      } else {
+        showToast(`Đã lưu "${sectionName(def)}" ✓`);
+      }
+      renderAdminConfigForm();
       adminFetch("/api/admin/stats")
         .then((data) => {
           adminState.stats = data;
           renderAdminStats(data);
-          renderAdminConfigForm();
         })
         .catch(() => {});
     } catch (err) {
       showAdminError(err.message);
     } finally {
       adminState.saving = false;
-      if (btn) btn.disabled = false;
+      updateSectionBar();
     }
   }
 
+  // "Về mặc định" sits in Vùng cẩn thận and needs the words typed first (no confirm box).
   async function resetAdminConfig() {
-    if (!adminState.config) return;
-    if (!confirm("Bỏ cấu hình đã lưu và quay về file monetization.json mặc định?")) return;
+    if (!adminState.config || !resetConfirmed()) return;
     showAdminError("");
     try {
       const body = await adminFetch("/api/admin/monetization", { method: "DELETE" });
@@ -1725,6 +2288,18 @@
         renderMonetizationUi();
       }
       showToast("Đã quay về cấu hình mặc định");
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  async function revokeAllAdmin() {
+    if (!confirm("Đăng xuất mọi máy đang mở trang quản trị, kể cả máy này?")) return;
+    if (anyAdminChanges() && !confirm("Còn thay đổi chưa lưu. Vẫn đăng xuất?")) return;
+    try {
+      const res = await adminFetch("/api/admin/sessions/revoke-all", { method: "POST" });
+      clearAdminData();
+      showAdminLock(`Đã đăng xuất ${Number(res.ended) || 0} phiên trên mọi máy. Dán khóa quản trị để mở lại.`);
     } catch (err) {
       showAdminError(err.message);
     }
@@ -1768,25 +2343,32 @@
   }
 
   function clearAdminData() {
-    Object.assign(adminState, { stats: null, config: null, loadedTip: null, tab: "stats", adRequests: null, pro: null });
-    setAdminDirty(false);
-    const adsPanel = document.getElementById("admin-ads-panel");
-    if (adsPanel) adsPanel.innerHTML = "";
-    const proPanel = document.getElementById("admin-pro-panel");
-    if (proPanel) proPanel.innerHTML = "";
-    const content = document.getElementById("admin-stats-content");
-    if (content) content.innerHTML = "";
-    renderAdBadge();
-    renderProBadge();
-    document.getElementById("admin-config-fields").innerHTML = "";
-    setAdminTab("stats");
+    Object.assign(adminState, {
+      stats: null,
+      config: null,
+      saved: null,
+      loadedTip: null,
+      tab: "todo",
+      section: null,
+      adRequests: null,
+      pro: null,
+      redemptions: null,
+      keo: null,
+      pendingAdOrder: null,
+    });
+    ["admin-todo-panel", "admin-orders-panel", "admin-stats-content", "admin-config-menu", "admin-config-fields"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    });
+    document.getElementById("admin-todo-badge")?.classList.add("hidden");
+    showAdminPanels();
     showAdminError("");
     document.getElementById("admin-shell")?.classList.add("hidden");
   }
 
   // "Khóa": end the session on the server, then forget everything on screen.
   async function adminLogout() {
-    if (adminState.dirty && !confirm("Cấu hình còn thay đổi chưa lưu. Vẫn khóa?")) return;
+    if (anyAdminChanges() && !confirm("Cấu hình còn thay đổi chưa lưu. Vẫn khóa?")) return;
     try {
       await fetch("/api/admin/session", { method: "DELETE", credentials: "same-origin" });
     } catch (_) {}
@@ -1934,15 +2516,30 @@
     configForm?.addEventListener("input", onAdminConfigInput);
     configForm?.addEventListener("change", onAdminConfigInput);
     configForm?.addEventListener("click", onAdminConfigClick);
-    configForm?.addEventListener("submit", saveAdminConfig);
-    document.getElementById("btn-admin-config-reset")?.addEventListener("click", resetAdminConfig);
-    document.getElementById("admin-ads-panel")?.addEventListener("click", onAdRequestsClick);
-    const proPanel = document.getElementById("admin-pro-panel");
-    proPanel?.addEventListener("click", onProPanelClick);
-    proPanel?.addEventListener("submit", (e) => {
-      // Enter in the invite-code box = +30 days.
-      e.preventDefault();
-      proPanel.querySelector('[data-pro-manual="30"]')?.click();
+    configForm?.addEventListener("submit", saveAdminSection);
+    document.getElementById("admin-config-menu")?.addEventListener("click", (e) => {
+      const row = e.target.closest("[data-admin-open]");
+      if (row) openAdminSection(row.dataset.adminOpen);
+    });
+    document.getElementById("btn-admin-section-back")?.addEventListener("click", closeAdminSection);
+    document.getElementById("btn-admin-section-cancel")?.addEventListener("click", () => {
+      const def = sectionDef(adminState.section);
+      if (def && sectionChanges(def)) revertSection(def);
+    });
+    ["admin-todo-panel", "admin-orders-panel"].forEach((id) => {
+      const panel = document.getElementById(id);
+      panel?.addEventListener("click", onInboxClick);
+      panel?.addEventListener("submit", (e) => {
+        // Enter in the invite-code box = +30 days.
+        e.preventDefault();
+        panel.querySelector('[data-pro-manual="30"]')?.click();
+      });
+    });
+    window.addEventListener("beforeunload", (e) => {
+      if (adminState.unlocked && anyAdminChanges()) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
     });
   }
 

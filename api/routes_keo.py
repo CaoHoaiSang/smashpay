@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from api.deps import _client_ip, require_owner
+from api.deps import _client_ip, require_admin, require_admin_write, require_owner
 from api.routes_guests import zalo_url
 from api.routes_signups import (
     TOKEN_ALPHABET,
@@ -442,3 +442,91 @@ def decline_request(request_id: int, payload: KeoDeclineIn, access: Dict[str, An
             )
         record_monetization_event(cur, "keo", "block" if payload.block else "decline", access["group_id"])
         return _host_view(cur, access["group_id"])
+
+
+# ---------- Chủ web: tin bị báo cáo (Đợt 6.2, tab Việc cần làm) ----------
+# Only listings with reports in the last 30 days. No IP, no device, no requester names.
+
+
+def _reported(cur) -> List[Dict[str, Any]]:
+    since = (today_vn() - timedelta(days=30)).isoformat()
+    cur.execute(
+        """
+        SELECT r.signup_id, r.reason, COUNT(DISTINCT r.ip_hash) AS n, MAX(r.created_at) AS last_at,
+               s.title, s.starts_at, s.venue, s.keo_token, s.group_id, g.name AS group_name
+        FROM keo_reports r
+        JOIN signups s ON s.id = r.signup_id
+        JOIN groups g ON g.id = s.group_id
+        WHERE r.created_at >= ?
+        GROUP BY r.signup_id, r.reason
+        ORDER BY last_at DESC
+        """,
+        (since,),
+    )
+    out: Dict[int, Dict[str, Any]] = {}
+    for r in cur.fetchall():
+        sid = int(r["signup_id"])
+        item = out.setdefault(
+            sid,
+            {
+                "signup_id": sid,
+                "group_id": int(r["group_id"]),
+                "group_name": r["group_name"],
+                "title": r["title"] or "",
+                "starts_at": r["starts_at"] or "",
+                "venue": r["venue"] or "",
+                "listed": bool(r["keo_token"]),
+                "reasons": {},
+                "last_at": r["last_at"],
+            },
+        )
+        item["reasons"][r["reason"]] = int(r["n"])
+        item["last_at"] = max(item["last_at"], r["last_at"])
+    for sid, item in out.items():
+        cur.execute(
+            "SELECT COUNT(DISTINCT ip_hash) AS n FROM keo_reports WHERE signup_id = ? AND created_at >= ?",
+            (sid, since),
+        )
+        item["reports"] = int(cur.fetchone()["n"])
+        item["hidden"] = item["reports"] >= REPORT_HIDE
+    items = sorted(out.values(), key=lambda i: i["last_at"], reverse=True)
+    return sorted(items, key=lambda i: i["reports"], reverse=True)
+
+
+@router.get("/api/admin/keo-reports")
+def admin_keo_reports(_: str = Depends(require_admin)):
+    with db_cursor() as cur:
+        return {"items": _reported(cur), "hide_at": REPORT_HIDE, "enabled": feature_on("open_discovery")}
+
+
+def _admin_sheet(cur, signup_id: int):
+    cur.execute("SELECT id, group_id FROM signups WHERE id = ?", (signup_id,))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lịch này.")
+    return row
+
+
+@router.post("/api/admin/keo-reports/{signup_id}/dismiss")
+def admin_keo_dismiss(signup_id: int, _: str = Depends(require_admin_write)):
+    """The listing is fine: forget its reports (it shows again if it was hidden)."""
+    with db_cursor() as cur:
+        row = _admin_sheet(cur, signup_id)
+        cur.execute("DELETE FROM keo_reports WHERE signup_id = ?", (signup_id,))
+        record_monetization_event(cur, "keo", "admin_dismiss", row["group_id"])
+        return {"items": _reported(cur)}
+
+
+@router.post("/api/admin/keo-reports/{signup_id}/unlist")
+def admin_keo_unlist(signup_id: int, _: str = Depends(require_admin_write)):
+    """Take the listing off Tìm kèo (the sheet and its names stay with the group)."""
+    with db_cursor() as cur:
+        row = _admin_sheet(cur, signup_id)
+        cur.execute("UPDATE signups SET keo_token = NULL WHERE id = ?", (signup_id,))
+        cur.execute(
+            "UPDATE keo_requests SET status = 'declined', decided_at = ? WHERE signup_id = ? AND status = 'pending'",
+            (_now(), signup_id),
+        )
+        cur.execute("DELETE FROM keo_reports WHERE signup_id = ?", (signup_id,))
+        record_monetization_event(cur, "keo", "admin_unlist", row["group_id"])
+        return {"items": _reported(cur)}

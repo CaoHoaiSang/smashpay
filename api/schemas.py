@@ -299,6 +299,8 @@ class AdRequestIn(BaseModel):
 
 class AdRequestStatusIn(BaseModel):
     status: Literal["new", "contacted", "done", "rejected"]
+    # Last day of the banner switched on from this order (Đợt 6.4: "Đang chạy" while it lasts).
+    sponsor_until: Optional[str] = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
 
 
 class AffiliateItemIn(BaseModel):
@@ -315,10 +317,11 @@ class AffiliateItemIn(BaseModel):
 
 
 class MonetizationConfigIn(BaseModel):
-    tip: TipConfigIn = Field(default_factory=TipConfigIn)
-    sponsor: SponsorConfigIn = Field(default_factory=SponsorConfigIn)
-    affiliates: List[AffiliateItemIn] = Field(default_factory=list, max_length=MAX_AFFILIATES)
-    # Optional so an older admin page that does not send these keeps the stored values.
+    # Every section is optional: the admin page saves one section at a time (Đợt 6.3) and a
+    # section left out keeps its stored value.
+    tip: Optional[TipConfigIn] = None
+    sponsor: Optional[SponsorConfigIn] = None
+    affiliates: Optional[List[AffiliateItemIn]] = Field(default=None, max_length=MAX_AFFILIATES)
     advertise: Optional[AdvertiseConfigIn] = None
     social: Optional[SocialConfigIn] = None
     bank_offer: Optional[BankOfferConfigIn] = None

@@ -243,6 +243,10 @@ Lý do và cách thay thế ở bảng "Từ chối và lý do" bên dưới.
 - **Sửa kèm (lỗi cũ):** lưu cấu hình trong trang quản trị làm mất "số đăng ký miễn phí mỗi giải" / "giá mở khóa giải" (luôn về 24 / 199.000đ) vì schema thiếu 2 trường — đã thêm, có test (commit riêng `f7d3aa3`).
 - **Thử:** `test_offers.py` (giá giảm chỉ trong ngày; đợt sai bị từ chối khi lưu; link đối tác `javascript:` bị chặn; 25 buổi; 3 lịch liền bùng kèo, có cọc thì không gợi ý; lời cảm ơn không có tên nhóm; chủ nhóm miễn phí thấy ưu đãi + đối tác, máy thành viên không thấy, nhóm PRO trả phí không thấy). Trình duyệt (máy dev): thông báo "Ưu đãi" → "Xem gói PRO" → giá 29.000đ gạch ngang · 20.000đ; thông báo "Đối tác · Shop…: Giảm 10% đan cước · Mã: SMASH10"; sửa % trong trang quản trị và lưu được.
 
+### Đợt 5.9 Nút "Mở app ngân hàng": đã có từ trước (bỏ qua)
+
+- Đã làm ở Đợt 2.3 (xem phần đầu tài liệu này): công tắc `features.bank_deeplink` (**đang tắt**), ô chọn app + nút mở link theo mẫu `https://dl.vietqr.io/pay?…`, danh sách 7 app điền sẵn đủ thông tin theo thư viện bên thứ ba (BIDV, MB, OCB, TPBank, Cake, MoMo, ZaloPay). Đúng điều kiện của tài liệu: chỉ bật sau khi chủ dự án thử từng app trên iPhone và Android. Không làm thêm.
+
 ### Đợt 6.1 Trang quản trị riêng + màn khóa + phiên: xong (chưa deploy) — làm sớm theo lời dặn
 
 - **Trước:** khóa gốc nằm ở ô nhập thường trong popup và ở `sessionStorage["smashpay.adminKey"]` (JavaScript đọc được), gửi kèm header `X-Admin-Key` mọi lần gọi; máy chủ chặn 10 lần sai / 10 phút; không có phiên.
@@ -250,7 +254,39 @@ Lý do và cách thay thế ở bảng "Từ chối và lý do" bên dưới.
 - **Giao diện:** trang **`/quan-tri`** toàn màn hình (địa chỉ cũ `/#admin-stats` tự chuyển; `X-Robots-Tag: noindex`), menu trái trên máy tính, tab cuộn ngang trên điện thoại. Chưa mở khóa: cả màn chỉ có ô khóa dạng mật khẩu + 👁 + "Nhớ máy này 30 ngày" (tắt) + Enter để mở; đếm ngược khi bị chặn. Đã mở khóa: ô khóa biến mất, đầu trang "Đã mở khóa" + 🔒 Khóa + Về app. Trình duyệt ping phiên mỗi 5 phút khi đang thao tác, tự khóa sau 30 phút không thao tác; hết phiên giữa chừng → màn khóa che lên, **phần đang sửa giữ nguyên**, mở lại là làm tiếp. Esc không đóng trang quản trị.
 - **Tiêu chí:** không còn khóa gốc trong localStorage / sessionStorage / cookie JS đọc được ✅ (kiểm trên trình duyệt: `sessionStorage`, `localStorage` trống, `document.cookie` không thấy phiên); tải lại trong 30 phút còn phiên ✅; quá 30 phút → màn khóa ✅; lần sai thứ 6 trong 1 phút bị máy chủ từ chối kể cả gọi API thẳng ✅; bấm Khóa thì cookie cũ dùng lại → 401 ✅.
 - **Thử:** `test_admin_session.py` (cookie httpOnly không chứa khóa; thiếu header trang → 403; bảng không chứa khóa / token; 400 / 403 còn 4…0 / 429 lần 6; IP khác không bị ảnh hưởng; 29 phút còn, 31 phút hết; nhớ 30 ngày; Khóa; Đăng xuất mọi máy; đổi khóa; `/quan-tri` noindex). `test_monetization.py`: lần sai thứ 6 / phút → 429.
-- **Còn lại của Đợt 6:** 6.2 Việc cần làm, 6.3 tách Nội dung / Cài đặt (+ thẻ Phiên đăng nhập), 6.4 Đơn và tiền, 6.5 Số liệu theo nguồn thu.
+
+### Đợt 6.2–6.5 Trang quản trị 5 tab: xong (chưa deploy)
+
+Trang `/quan-tri` giờ có 5 tab: **✅ Việc cần làm · 💰 Đơn và tiền · 🧩 Nội dung · ⚙️ Cài đặt · 📊 Số liệu** (trước: Thống kê · Cấu hình kiếm tiền · Khách đặt QC · Nhóm PRO). Dữ liệu và API cũ giữ nguyên; máy chủ chỉ thêm những phần nhỏ dưới đây.
+
+- **6.2 Việc cần làm** (tab đầu, số đỏ): đơn PRO / quảng cáo / mở khóa giải đang **Mới** hoặc **Đã liên hệ**, ống cầu chờ giao (Tích cầu), tin Tìm kèo bị báo cáo trong 30 ngày, và cảnh báo "N thẻ sản phẩm chưa có hoa hồng". Mỗi việc có nút xử lý ngay tại chỗ (Đã nhận tiền, Đã liên hệ, Bỏ qua, Đã giao, Gỡ khỏi Tìm kèo, Tin ổn · bỏ qua báo cáo, Sửa ›); xử lý xong thì danh sách tải lại và việc đó biến mất, không cần tải lại trang. Số đỏ = đúng số việc trong danh sách. Phần "Việc nên làm" cũ (mẫu link Tư vấn, Google, TikTok, link mở tài khoản) nằm cuối tab dưới tiêu đề **"Khi rảnh"** và **không** tính vào số đỏ — đó là việc cài đặt một lần, không phải việc đang chờ.
+  - Máy chủ: `GET /api/admin/keo-reports` (tin bị báo cáo: tên lịch, nhóm, giờ, sân, số người báo theo lý do, đang ẩn hay không — không có IP / máy / tên người xin vào), `POST /api/admin/keo-reports/{id}/dismiss` (xóa báo cáo, tin hiện lại), `POST /api/admin/keo-reports/{id}/unlist` (gỡ khỏi Tìm kèo, từ chối các yêu cầu đang chờ; nhóm vẫn giữ lịch và danh sách tên).
+- **6.3 Nội dung / Cài đặt:** mỗi tab là một danh sách mục, mỗi dòng có tóm tắt (VD "8 thẻ đang hiện · ⚠️ 8 chưa có hoa hồng", "Chưa có nhà tài trợ (công tắc đang bật)", "CAKE · ••6248"); bấm vào là màn riêng của mục đó, có nút "‹ Nội dung / ‹ Cài đặt".
+  - **Nội dung:** Sản phẩm gợi ý, Banner tài trợ, Bảng giá quảng cáo, Ưu đãi đối tác, Tư vấn chọn vợt, Video bài tập, Kênh mạng xã hội, Mở tài khoản ngân hàng.
+  - **Cài đặt:** Gói PRO và công tắc, Giải đấu có lệ phí (tách khỏi mục PRO), Tài khoản nhận tiền, Google Search Console, Tính năng chờ kiểm tra, **Phiên đăng nhập** (Khóa ngay, Đăng xuất mọi máy), **Vùng cẩn thận**.
+  - Mỗi mục có thanh dưới cùng **"● x thay đổi chưa lưu · Hủy · 💾 Lưu"**. Lưu **chỉ gửi mục đó** (`PUT /api/admin/monetization` với một khóa; máy chủ giữ nguyên mọi mục không gửi — trước đây thiếu Mời cà phê / Tài trợ / Sản phẩm thì bị ghi rỗng). Hai mục dùng chung dữ liệu PRO (Gói PRO / Giải đấu) gửi giá trị đã lưu cho phần của mục kia.
+  - Rời mục khi chưa lưu (nút quay lại, đổi tab, nhảy từ Việc cần làm, Khóa) → hỏi "còn x thay đổi chưa lưu, bỏ?"; đóng / tải lại trang khi còn thay đổi → trình duyệt hỏi.
+  - **Về mặc định** chỉ còn ở Vùng cẩn thận, nút chỉ mở khi gõ **"về mặc định"** (có dấu hay không đều được); không còn nút này cạnh nút Lưu.
+- **6.4 Đơn và tiền:** một danh sách chung cho đơn PRO, quảng cáo, mở khóa giải; lọc theo loại (Tất cả / ⭐ PRO / 📣 Quảng cáo / 🏆 Mở khóa giải) và trạng thái (Đang chờ / ✅ Đã nhận tiền / 🟢 Đang chạy / ✖ Bỏ qua / Mọi trạng thái).
+  - "Đang chạy" = PRO của nhóm còn hạn; giải đã mở khóa; banner mở từ đơn quảng cáo còn hạn.
+  - Nút **"✅ Đã nhận tiền · mở banner +N ngày"** trên đơn quảng cáo mở thẳng Nội dung → Banner tài trợ với tên shop và hạn đúng số ngày của gói (giữ nguyên nội dung nếu cùng shop thì cộng nối hạn; banner đang chạy cho shop khác thì hỏi trước khi thay). Bấm Lưu → banner bật và đơn chuyển "Đang chạy" (cột mới `ad_requests.sponsor_until`).
+  - Giữ: bật PRO tay theo mã mời, danh sách nhóm PRO (+30 / +365 / Tắt PRO), đổi ống cầu.
+- **6.5 Số liệu:** 5 phễu theo nguồn thu — ⭐ Gói PRO (mở bảng giá → chọn gói → gửi yêu cầu → nhóm PRO đang chạy), 📣 Quảng cáo (mở bảng giá → chọn gói → gửi yêu cầu → đơn đã nhận tiền), ☕ Mời cà phê (mở QR → chọn mức → copy STK), 🛒 Sản phẩm gợi ý, 🌱 Lan tỏa (chia sẻ link → nhóm mới nhờ giới thiệu). Mỗi bước là **đúng bộ đếm cũ** (tổng · 7 ngày) kèm % so với bước trên; bảng sự kiện thô vẫn mở được (gập lại cuối tab). Mã kỹ thuật đổi sang chữ (shelf → kệ Ưu đãi, export → tải báo cáo, 15000 → 15.000đ…). Trạng thái tài trợ nói đúng lý do: "chưa có nhà tài trợ" (bật mà chưa có tên / link), "công tắc đang tắt", "hết hạn …", "đang chạy tới hết …" (`config_status.sponsor_state`).
+- **Tiêu chí:**
+  - số đỏ = số việc đang chờ; xử lý xong thì việc đó biến mất không cần tải lại ✅ (trình duyệt: 2 → 1 sau khi bật banner từ đơn);
+  - lưu một mục không đổi mục khác ✅ (test + trình duyệt: lưu Giải đấu, mục PRO giữ nguyên);
+  - rời mục khi chưa lưu thì được hỏi ✅;
+  - không còn Về mặc định cạnh nút Lưu ✅;
+  - đơn cũ hiện đúng trạng thái ✅ (`new` / `contacted` / `done` / `rejected` giữ nguyên ý nghĩa; `done` tách thành Đã nhận tiền / Đang chạy);
+  - bật PRO hay banner từ đây ra cùng kết quả cách cũ ✅ (cùng API);
+  - tổng từng phễu khớp bộ đếm cũ ✅ (cùng số `by_type`).
+- **Thử:** `test_admin_pages.py`:
+  - lý do trạng thái tài trợ;
+  - lưu riêng mục Tài trợ không đổi Mời cà phê / Sản phẩm / PRO / Đối tác / công tắc;
+  - đơn quảng cáo "Đang chạy" theo hạn banner, đổi trạng thái giữ hạn, ngày sai → 422;
+  - tin Tìm kèo bị báo cáo (không lộ IP), bỏ qua, gỡ tin, 404.
+
+  Trình duyệt máy dev (điện thoại 375 px + máy tính 1280 px): đơn thử → mở banner → điền link → Lưu → đơn "Đang chạy"; hỏi khi rời mục; Vùng cẩn thận chỉ mở nút khi gõ đủ chữ.
 
 ## Từ chối và lý do
 
