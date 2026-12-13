@@ -155,6 +155,29 @@ class AdvertiseConfigIn(BaseModel):
     packages: List[AdPackageIn] = Field(default_factory=list, max_length=MAX_AD_PACKAGES)
 
 
+class ProPromoIn(BaseModel):
+    """A PRO discount for an occasion (Đợt 5.8)."""
+
+    title: str = Field(default="", max_length=60)
+    percent: int = Field(default=0, ge=0, le=90)
+    starts_on: str = Field(default="", max_length=10)
+    ends_on: str = Field(default="", max_length=10)
+
+
+class PartnerOfferIn(BaseModel):
+    """A partner's offer, shown to owners of free groups as a notice labelled "Đối tác"."""
+
+    id: str = Field(default="", max_length=40)
+    enabled: bool = True
+    name: str = Field(default="", max_length=40)
+    title: str = Field(default="", max_length=80)
+    body: str = Field(default="", max_length=160)
+    url: str = Field(default="", max_length=500)
+    code: str = Field(default="", max_length=30)
+    starts_on: str = Field(default="", max_length=10)
+    ends_on: str = Field(default="", max_length=10)
+
+
 class ProConfigIn(BaseModel):
     enabled: bool = True
     title: str = Field(default="", max_length=80)
@@ -174,6 +197,9 @@ class ProConfigIn(BaseModel):
     # unlock price. Missing here before, so every admin save reset them to the defaults.
     tour_free_entries: int = Field(default=24, ge=0, le=512)
     tour_price: int = Field(default=199_000, ge=0, le=100_000_000)
+    promos: List[ProPromoIn] = Field(default_factory=list, max_length=6)
+    # Owner-only PRO suggestions at 25 evenings / after 3 sheets in a row with a no-show.
+    nudges: bool = True
 
 
 class ProRequestIn(BaseModel):
@@ -301,6 +327,7 @@ class MonetizationConfigIn(BaseModel):
     training: Optional[TrainingConfigIn] = None
     site: Optional[SiteConfigIn] = None
     features: Optional["FeaturesConfigIn"] = None
+    partners: Optional[List[PartnerOfferIn]] = Field(default=None, max_length=6)
 
 
 class FeaturesConfigIn(BaseModel):

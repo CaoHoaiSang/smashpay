@@ -884,6 +884,8 @@ def test_pro_config_is_admin_editable_and_free_groups_are_unchanged(monkeypatch)
             "autopay_pro_only": False,
             "tour_free_entries": 24,
             "tour_price": 199000,
+            "promos": [],
+            "nudges": True,
         }
 
         cfg = _full_config(

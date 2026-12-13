@@ -75,6 +75,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "open_tour_ref",
         "notice_show",
         "match_moment",
+        "partner_click",
         "notice_close",
         "notice_cta",
         "recap_story",
@@ -491,6 +492,10 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         # Giải mở có lệ phí: free registrations per tournament, then a one-off unlock.
         "tour_free_entries": count_of("tour_free_entries", DEFAULT_TOUR_FREE_ENTRIES, MAX_TOUR_FREE_ENTRIES, "số đăng ký miễn phí mỗi giải"),
         "tour_price": price_of("tour_price", DEFAULT_TOUR_PRICE, "giá mở khóa giải lớn"),
+        # Đợt 5.8: discounts with a first and last day (the site owner sets the %), and the
+        # owner-only PRO suggestions (25 evenings, 3 sheets in a row with a no-show).
+        "promos": _normalize_promos(pro_raw.get("promos"), strict),
+        "nudges": _as_bool(pro_raw.get("nudges"), True),
     }
 
     social_raw = raw.get("social") if isinstance(raw.get("social"), dict) else {}
@@ -543,7 +548,109 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "training": _normalize_training(raw.get("training"), url_of),
         "site": _normalize_site(raw.get("site"), strict),
         "features": _normalize_features(raw.get("features"), strict),
+        "partners": _normalize_partners(raw.get("partners"), url_of, strict),
     }
+
+
+MAX_PRO_PROMOS = 6
+MAX_PROMO_DAYS = 92
+MAX_PARTNERS = 6
+
+
+def _iso_day(raw: Any) -> str:
+    try:
+        return date.fromisoformat(str(raw or "").strip()[:10]).isoformat()
+    except ValueError:
+        return ""
+
+
+def _normalize_promos(raw: Any, strict: bool = False) -> List[Dict[str, Any]]:
+    """PRO discounts for an occasion (Tết, back to school…): title, % off, first and last day."""
+    out: List[Dict[str, Any]] = []
+    for item in (raw if isinstance(raw, list) else [])[:MAX_PRO_PROMOS]:
+        if not isinstance(item, dict):
+            continue
+        title = _text(item.get("title"), 60)
+        start, end = _iso_day(item.get("starts_on")), _iso_day(item.get("ends_on"))
+        try:
+            percent = int(item.get("percent") or 0)
+        except (TypeError, ValueError):
+            percent = 0
+        if not (title or percent or start or end):
+            continue  # blank row from the form
+        problem = ""
+        if not 5 <= percent <= 90:
+            problem = "mức giảm từ 5% tới 90%"
+        elif not start or not end:
+            problem = "cần ngày bắt đầu và ngày kết thúc"
+        elif end < start:
+            problem = "ngày kết thúc phải từ ngày bắt đầu trở đi"
+        elif (date.fromisoformat(end) - date.fromisoformat(start)).days > MAX_PROMO_DAYS:
+            problem = "mỗi đợt dài tối đa 3 tháng"
+        if problem:
+            if strict:
+                raise ValueError(f'Ưu đãi PRO "{title or "?"}": {problem}')
+            continue
+        out.append({"title": title or "Ưu đãi PRO", "percent": percent, "starts_on": start, "ends_on": end})
+    return out
+
+
+def _normalize_partners(raw: Any, url_of, strict: bool = False) -> List[Dict[str, Any]]:
+    """Partner offers shown to owners of free groups as a notice labelled "Đối tác"."""
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    for idx, item in enumerate((raw if isinstance(raw, list) else [])[:MAX_PARTNERS]):
+        if not isinstance(item, dict):
+            continue
+        name = _text(item.get("name"), 40)
+        title = _text(item.get("title"), 80)
+        url = url_of(item.get("url"), f"Ưu đãi đối tác {name or idx + 1}")
+        if not (name or title or url):
+            continue
+        start, end = _iso_day(item.get("starts_on")), _iso_day(item.get("ends_on"))
+        if strict and not (name and title and url):
+            raise ValueError(f"Ưu đãi đối tác {idx + 1}: cần tên đối tác, nội dung ưu đãi và link https://")
+        if strict and start and end and end < start:
+            raise ValueError(f"Ưu đãi đối tác {name}: ngày kết thúc phải từ ngày bắt đầu trở đi")
+        base = _slug(item.get("id")) or f"doi-tac-{idx + 1}"
+        pid, n = base, 2
+        while pid in seen:
+            pid, n = f"{base[:36]}-{n}", n + 1
+        seen.add(pid)
+        out.append(
+            {
+                "id": pid,
+                "enabled": _as_bool(item.get("enabled"), True),
+                "name": name,
+                "title": title,
+                "body": _text(item.get("body"), 160),
+                "url": url,
+                "code": _text(item.get("code"), 30),
+                "starts_on": start,
+                "ends_on": end,
+            }
+        )
+    return out
+
+
+def active_promo(pro: Dict[str, Any], today: Optional[date] = None) -> Optional[Dict[str, Any]]:
+    day = (today or today_vn()).isoformat()
+    for promo in pro.get("promos") or []:
+        if promo["starts_on"] <= day <= promo["ends_on"]:
+            return promo
+    return None
+
+
+def live_partner_offers(today: Optional[date] = None) -> List[Dict[str, Any]]:
+    cfg, _, _ = _effective_editable()
+    day = (today or today_vn()).isoformat()
+    return [
+        p
+        for p in cfg.get("partners") or []
+        if p["enabled"] and p["name"] and p["title"] and p["url"]
+        and (not p["starts_on"] or p["starts_on"] <= day)
+        and (not p["ends_on"] or day <= p["ends_on"])
+    ]
 
 
 # Features that are built but stay off until the owner has checked them (handoff doc,
@@ -810,15 +917,21 @@ def pro_settings() -> Dict[str, Any]:
     return cfg["pro"]
 
 
-def pro_plans(pro: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The month/year options the owner can buy (a price of 0 hides that option)."""
+def pro_plans(pro: Dict[str, Any], today: Optional[date] = None) -> List[Dict[str, Any]]:
+    """The month/year options the owner can buy (a price of 0 hides that option). During a
+    promo (Đợt 5.8) the price is the discounted one, rounded to 1.000đ, and full_price the
+    usual one, so the request and its VietQR ask for what the card shows."""
+    promo = active_promo(pro, today)
     plans = []
     for plan_id in ("month", "year"):
         price = int(pro.get(f"price_{plan_id}") or 0)
         if price > 0:
-            plans.append(
-                {"id": plan_id, "name": PRO_PLAN_NAMES[plan_id], "price": price, "days": PRO_PLAN_DAYS[plan_id]}
-            )
+            plan = {"id": plan_id, "name": PRO_PLAN_NAMES[plan_id], "price": price, "days": PRO_PLAN_DAYS[plan_id]}
+            if promo:
+                sale = max(1000, int(round(price * (100 - promo["percent"]) / 100 / 1000)) * 1000)
+                if sale < price:
+                    plan.update(price=sale, full_price=price, promo=promo["title"])
+            plans.append(plan)
     return plans
 
 
@@ -831,6 +944,9 @@ def _public_pro(pro: Dict[str, Any], tip: Dict[str, Any]) -> Optional[Dict[str, 
         "description": pro["description"],
         "note_prefix": pro["note_prefix"],
         "plans": plans,
+        "promo": (
+            {key: promo[key] for key in ("title", "percent", "ends_on")} if (promo := active_promo(pro)) else None
+        ),
         "trial_days": pro["trial_days"],
         "referral_days": pro["referral_days"],
         "referral_gift_sessions": pro["referral_gift_sessions"],

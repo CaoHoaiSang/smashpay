@@ -174,6 +174,7 @@
       ["sponsor", "Tài trợ"],
       ["advertise", "Quảng cáo"],
       ["pro", "PRO"],
+      ["partners", "Đối tác"],
       ["social", "Mạng xã hội"],
       ["bank", "Ngân hàng"],
       ["advisor", "Tư vấn"],
@@ -961,6 +962,82 @@
     return { level: "good", text: `✅ Đang chạy, còn ${left + 1} ngày (tới hết ${until}).` };
   }
 
+  // Đợt 5.8: PRO discounts with a first and last day, and partner offers for owners.
+  const MAX_ADMIN_PROMOS = 6;
+  const MAX_ADMIN_PARTNERS = 6;
+
+  function renderProPromos(pro) {
+    const rows = Array.isArray(pro.promos) ? pro.promos : [];
+    const today = adminState.today || "";
+    const cards = rows
+      .map((p, i) => {
+        const base = `pro.promos.${i}`;
+        const live = today && p.starts_on && p.ends_on && p.starts_on <= today && today <= p.ends_on;
+        return `
+          <div class="admin-pkg-card">
+            <div class="admin-section-head">
+              <strong>Đợt ${i + 1}${live ? ' · <span class="admin-live">đang chạy</span>' : ""}</strong>
+              <button type="button" class="btn btn-ghost-danger btn-xs" data-promo-remove="${i}" aria-label="Xóa đợt">🗑</button>
+            </div>
+            <div class="form-row admin-row-3">
+              ${adminInput(`${base}.title`, p.title, { label: "Tên đợt", maxlength: 60, placeholder: "Ưu đãi Tết" })}
+              ${adminInput(`${base}.percent`, p.percent || "", { label: "Giảm (%)", type: "number", extra: 'min="5" max="90" step="1" inputmode="numeric"' })}
+              <span></span>
+            </div>
+            <div class="form-row">
+              ${adminInput(`${base}.starts_on`, p.starts_on, { label: "Từ ngày", type: "date" })}
+              ${adminInput(`${base}.ends_on`, p.ends_on, { label: "Tới hết ngày", type: "date" })}
+            </div>
+          </div>`;
+      })
+      .join("");
+    return `
+      <h4 style="margin:14px 0 6px;">🎁 Ưu đãi PRO theo dịp</h4>
+      <p class="muted small" style="margin:0 0 8px;">Trong các ngày đã chọn, giá PRO giảm theo % bạn đặt (làm tròn 1.000đ) và chủ nhóm miễn phí thấy 1 thông báo "PRO giảm X%" ở trang chủ — không bao giờ cạnh mã VietQR hay lúc trả tiền. Mỗi đợt tối đa 3 tháng.</p>
+      ${cards || `<p class="muted small">Chưa có đợt ưu đãi nào.</p>`}
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-admin-promo-add" ${rows.length >= MAX_ADMIN_PROMOS ? "disabled" : ""}>＋ Thêm đợt ưu đãi</button>
+      <div style="margin-top:12px;">${adminSwitch("pro.nudges", pro.nudges !== false, "Gợi ý PRO cho chủ nhóm đúng lúc")}</div>
+      <p class="muted small" style="margin:4px 0 0;">Bật: chủ nhóm miễn phí thấy gợi ý khi nhóm đạt 25 buổi, hoặc khi 3 lịch đăng ký liền có người hủy muộn / vắng (gợi ý cọc giữ chỗ). Mỗi gợi ý tối đa 2 lần.</p>`;
+  }
+
+  function renderPartners(cfg) {
+    const rows = Array.isArray(cfg.partners) ? cfg.partners : [];
+    const cards = rows
+      .map((p, i) => {
+        const base = `partners.${i}`;
+        return `
+          <div class="admin-pkg-card">
+            <div class="admin-section-head">
+              <strong>Đối tác ${i + 1}</strong>
+              <span>${adminSwitch(`${base}.enabled`, p.enabled !== false, "Hiện")}
+              <button type="button" class="btn btn-ghost-danger btn-xs" data-partner-remove="${i}" aria-label="Xóa ưu đãi">🗑</button></span>
+            </div>
+            <div class="form-row">
+              ${adminInput(`${base}.name`, p.name, { label: "Tên đối tác", maxlength: 40, placeholder: "Shop cầu lông ABC" })}
+              ${adminInput(`${base}.title`, p.title, { label: "Ưu đãi", maxlength: 80, placeholder: "Giảm 10% đan cước cho nhóm SmashPay" })}
+            </div>
+            ${adminInput(`${base}.body`, p.body, { label: "Mô tả ngắn", maxlength: 160 })}
+            <div class="form-row admin-row-3">
+              ${adminInput(`${base}.url`, p.url, { label: "Link (https://)", type: "url", maxlength: 500, extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"' })}
+              ${adminInput(`${base}.code`, p.code, { label: "Mã giảm giá", maxlength: 30 })}
+              <span></span>
+            </div>
+            <div class="form-row">
+              ${adminInput(`${base}.starts_on`, p.starts_on, { label: "Từ ngày (trống = ngay)", type: "date" })}
+              ${adminInput(`${base}.ends_on`, p.ends_on, { label: "Tới hết ngày (trống = không hạn)", type: "date" })}
+            </div>
+          </div>`;
+      })
+      .join("");
+    return `
+      <section class="admin-config-section" id="admin-sec-partners">
+        <div class="admin-section-head"><h4>🤝 Ưu đãi đối tác (cho chủ nhóm)</h4></div>
+        <p class="muted small" style="margin:0 0 10px;">Hiện thành thông báo có nhãn <strong>"Đối tác"</strong> cho chủ nhóm miễn phí (nhóm PRO không thấy), tối đa 2 lần mỗi máy. Không bao giờ hiện cạnh mã VietQR hay trong lúc trả tiền, không có trong tin nhắn gửi nhóm. Bạn tự thỏa thuận với đối tác; SmashPay không gửi SĐT hay tên người chơi cho đối tác.</p>
+        ${cards || `<p class="muted small">Chưa có ưu đãi đối tác nào.</p>`}
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-admin-partner-add" ${rows.length >= MAX_ADMIN_PARTNERS ? "disabled" : ""}>＋ Thêm ưu đãi đối tác</button>
+      </section>`;
+  }
+
   function renderAdPackages(ad) {
     const pkgs = Array.isArray(ad.packages) ? ad.packages : [];
     const cards = pkgs
@@ -1167,10 +1244,13 @@
           ${adminInput("pro.tour_free_entries", pro.tour_free_entries ?? 24, { label: "Số đăng ký miễn phí mỗi giải (0 = không giới hạn)", type: "number", extra: 'min="0" max="512" step="1" inputmode="numeric"' })}
           ${adminInput("pro.tour_price", pro.tour_price ?? 199000, { label: "Giá mở khóa giải lớn (đ, 0 = miễn phí)", type: "number", extra: 'min="0" step="1000" inputmode="numeric"' })}
         </div>
-        <p class="muted small" style="margin:4px 0 0;">Ban tổ chức nhận miễn phí tới số đăng ký trên; muốn nhận thêm thì chuyển giá mở khóa vào tài khoản Tip (nội dung <strong>GIAI &lt;mã giải&gt;</strong>) và bạn bấm "Đã nhận tiền · mở khóa giải" ở tab ⭐ Nhóm PRO. Lệ phí của VĐV luôn vào thẳng tài khoản ban tổ chức.</p>
+        ${renderProPromos(pro)}
+        <p class="muted small" style="margin:12px 0 0;">Ban tổ chức nhận miễn phí tới số đăng ký trên; muốn nhận thêm thì chuyển giá mở khóa vào tài khoản Tip (nội dung <strong>GIAI &lt;mã giải&gt;</strong>) và bạn bấm "Đã nhận tiền · mở khóa giải" ở tab ⭐ Nhóm PRO. Lệ phí của VĐV luôn vào thẳng tài khoản ban tổ chức.</p>
       </section>`
           : ""
       }
+
+      ${renderPartners(cfg)}
 
       <section class="admin-config-section" id="admin-sec-social">
         <div class="admin-section-head">
@@ -1444,6 +1524,36 @@
       refreshUntilHint();
       return;
     }
+    if (e.target.closest("#btn-admin-promo-add") && cfg.pro) {
+      cfg.pro.promos = Array.isArray(cfg.pro.promos) ? cfg.pro.promos : [];
+      if (cfg.pro.promos.length >= MAX_ADMIN_PROMOS) return;
+      cfg.pro.promos.push({ title: "", percent: 20, starts_on: adminState.today || "", ends_on: "" });
+      setAdminDirty(true);
+      renderAdminConfigForm();
+      return;
+    }
+    const promoRemove = e.target.closest("[data-promo-remove]");
+    if (promoRemove && cfg.pro) {
+      cfg.pro.promos.splice(Number(promoRemove.dataset.promoRemove), 1);
+      setAdminDirty(true);
+      renderAdminConfigForm();
+      return;
+    }
+    if (e.target.closest("#btn-admin-partner-add")) {
+      cfg.partners = Array.isArray(cfg.partners) ? cfg.partners : [];
+      if (cfg.partners.length >= MAX_ADMIN_PARTNERS) return;
+      cfg.partners.push({ id: `dt-${Date.now().toString(36)}`, enabled: true, name: "", title: "", body: "", url: "", code: "", starts_on: "", ends_on: "" });
+      setAdminDirty(true);
+      renderAdminConfigForm();
+      return;
+    }
+    const partnerRemove = e.target.closest("[data-partner-remove]");
+    if (partnerRemove) {
+      cfg.partners.splice(Number(partnerRemove.dataset.partnerRemove), 1);
+      setAdminDirty(true);
+      renderAdminConfigForm();
+      return;
+    }
     if (e.target.closest("#btn-admin-pkg-add")) {
       cfg.advertise.packages = Array.isArray(cfg.advertise.packages) ? cfg.advertise.packages : [];
       if (cfg.advertise.packages.length >= MAX_ADMIN_AD_PACKAGES) return;
@@ -1543,8 +1653,14 @@
             referral_gift_sessions: Math.min(20, Math.max(0, Math.round(Number(cfg.pro.referral_gift_sessions ?? 3) || 0))),
             tour_free_entries: Math.min(512, Math.max(0, Math.round(Number(cfg.pro.tour_free_entries ?? 24) || 0))),
             tour_price: Math.max(0, Math.round(Number(cfg.pro.tour_price ?? 199000) || 0)),
+            promos: (Array.isArray(cfg.pro.promos) ? cfg.pro.promos : [])
+              .filter((p) => String(p.title || "").trim() || Number(p.percent) > 0 || p.starts_on || p.ends_on)
+              .map((p) => ({ ...p, percent: Math.round(Number(p.percent) || 0) })),
           }
         : undefined,
+      partners: (Array.isArray(cfg.partners) ? cfg.partners : [])
+        .filter((p) => String(p.name || "").trim() || String(p.title || "").trim() || String(p.url || "").trim())
+        .map((p) => ({ ...p })),
     };
   }
 

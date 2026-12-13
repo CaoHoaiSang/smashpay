@@ -13,13 +13,14 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 import milestones
+import offers
 import notices
 from api.routes_shuttles import _batches as shuttle_batches, _recent_usage as shuttle_recent
-from api.referral_gifts import recent_gifts
+from api.referral_gifts import gift_settings, recent_gifts
 from api.deps import require_access, require_owner
 from api.routes_discover import news_for
 from database import db_cursor
-from monetization import record_monetization_event
+from monetization import active_promo, live_partner_offers, pro_is_active, pro_plans, pro_settings, record_monetization_event
 
 router = APIRouter()
 
@@ -122,6 +123,50 @@ def _moments(cur, access: Dict[str, Any], today: date, since: Optional[date], me
     return {"notices": [n for n in found if n], "streak": streak}
 
 
+def _owner_offers(cur, access: Dict[str, Any], today: date) -> List[Optional[Dict[str, Any]]]:
+    """Đợt 5.8, owner only: a PRO promo while one runs, PRO suggestions (25 evenings, 3
+    sheets in a row with a no-show), partner offers (free groups only), and a thank-you
+    when a new group starts from this group's ?ref= link."""
+    group_id = access["group_id"]
+    out: List[Optional[Dict[str, Any]]] = []
+    pro = pro_settings()
+    selling = bool(pro.get("enabled")) and bool(pro_plans(pro))
+    cur.execute("SELECT plan, pro_until, pro_trial_until FROM groups WHERE id = ?", (group_id,))
+    g = cur.fetchone()
+    is_pro = bool(g) and pro_is_active(g["plan"], g["pro_until"])
+    on_trial = bool(g) and is_pro and g["pro_trial_until"] and g["pro_trial_until"] == g["pro_until"]
+    paid_pro = is_pro and not on_trial
+    if selling and not paid_pro:
+        out.append(offers.promo_notice(active_promo(pro, today)))
+    if selling and not is_pro and pro.get("nudges", True):
+        cur.execute(
+            "SELECT substr(created_at, 1, 10) AS created FROM sessions WHERE group_id = ? AND COALESCE(is_template, 0) = 0",
+            (group_id,),
+        )
+        out.append(offers.sessions_suggestion([r["created"] for r in cur.fetchall()], today))
+        if pro.get("deposit_pro_only", True):
+            cur.execute(
+                """
+                SELECT s.id, s.deposit,
+                       EXISTS (SELECT 1 FROM reliability_marks r WHERE r.signup_id = s.id AND r.removed_at IS NULL
+                               AND r.kind IN ('late_cancel', 'no_show')) AS flaked
+                FROM signups s
+                WHERE s.group_id = ? AND substr(s.starts_at, 1, 10) < ?
+                ORDER BY s.starts_at DESC, s.id DESC LIMIT ?
+                """,
+                (group_id, today.isoformat(), offers.NOSHOW_RUN),
+            )
+            out.append(offers.noshow_suggestion([dict(r) for r in cur.fetchall()]))
+    if not is_pro:
+        out.extend(offers.partner_notice(o) for o in live_partner_offers(today))
+    cur.execute(
+        "SELECT id, created_at FROM groups WHERE referred_by = ? AND created_at >= ? ORDER BY id DESC LIMIT 3",
+        (group_id, (today - timedelta(days=offers.WELCOME_DAYS)).isoformat()),
+    )
+    out.extend(offers.referral_welcome([dict(r) for r in cur.fetchall()], today, gift_settings()))
+    return out
+
+
 def _day(value: str) -> Optional[date]:
     try:
         return date.fromisoformat(value) if value else None
@@ -166,6 +211,8 @@ def list_notices(
             moments = _moments(cur, access, today, since_day if since_day and since_day < today else None, me or None)
             found.extend(moments["notices"])
             streak = moments["streak"]
+            if access["role"] == "owner":
+                found.extend(_owner_offers(cur, access, today))
     listed = notices.pick(found)
     # Hints for the "Tạo buổi" form (Tất niên, Trung thu) are not banners: they never take the
     # one-notice-per-open slot and show only to whoever is creating a session.

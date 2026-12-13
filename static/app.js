@@ -14930,7 +14930,9 @@ function renderProCard() {
     ? `<button type="button" class="btn btn-primary btn-gradient btn-sm" data-pro-trial>Dùng thử ${trial.days} ngày miễn phí</button>`
     : cfgPro && entry
     ? `<button type="button" class="btn ${isPro && !onTrial ? "btn-secondary" : "btn-primary btn-gradient"} btn-sm" data-open-pro="card">${
-        isPro && !onTrial ? "Gia hạn" : `Nâng cấp · ${vnd(entry.price)}/${entry.id === "year" ? "năm" : "tháng"}`
+        isPro && !onTrial
+          ? "Gia hạn"
+          : `Nâng cấp · ${vnd(entry.price)}/${entry.id === "year" ? "năm" : "tháng"}${entry.full_price ? ` (giảm ${cfgPro.promo?.percent || ""}%)` : ""}`
       }</button>`
     : "";
   const trialNote = canTrial && cfgPro && entry
@@ -15036,7 +15038,9 @@ function renderProPlans() {
       return `
         <button type="button" class="ads-package ${active ? "active" : ""}" role="radio" aria-checked="${active}" data-pro-plan="${escapeHtml(p.id)}">
           <span class="ads-package-name">${escapeHtml(p.name)}</span>
+          ${p.full_price ? `<s class="ads-package-was">${vnd(p.full_price)}</s>` : ""}
           <strong class="ads-package-price">${vnd(p.price)}</strong>
+          ${p.promo ? `<span class="ads-package-promo">${escapeHtml(p.promo)}</span>` : ""}
           <span class="ads-package-meta">${p.days} ngày · ${perMonth}</span>
           ${saving ? `<span class="ads-package-desc">${saving}</span>` : ""}
         </button>`;
@@ -16958,6 +16962,7 @@ function noticeInnerHtml(n) {
   return `
     ${n.icon ? `<img class="notice-ico" src="/static/img/icons/${escapeHtml(n.icon)}.svg" alt="" aria-hidden="true" />` : ""}
     <div class="notice-text">
+      ${n.badge ? `<em class="notice-badge${n.partner ? " is-partner" : ""}">${escapeHtml(n.badge)}</em>` : ""}
       <strong>${escapeHtml(n.title || "")}</strong>
       ${n.body ? `<span>${escapeHtml(n.body)}</span>` : ""}
     </div>
@@ -17009,7 +17014,12 @@ function runNoticeCta(n) {
   else if (action === "signup") document.getElementById("btn-signup-new")?.click();
   else if (action === "history") switchTab("history");
   else if (action === "tab" && n.cta.arg) switchTab(n.cta.arg);
-  else if (action === "shuttles") {
+  else if (action === "pro") openProModal("notice");
+  else if (action === "link" && /^https?:\/\//.test(n.cta.arg || "")) {
+    // Partner offer (Đợt 5.8): the address comes from the site owner's own config.
+    trackMonetizationEvent("partner_click", n.partner || "");
+    window.open(n.cta.arg, "_blank", "noopener,noreferrer");
+  } else if (action === "shuttles") {
     switchTab("members");
     setTimeout(() => document.getElementById("shuttle-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   }

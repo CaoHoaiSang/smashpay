@@ -83,8 +83,9 @@ def referral_thanks(gift: Dict[str, Any], group_id: int) -> Optional[Dict[str, A
         title = f"Quà chào nhóm mới: {days} ngày PRO 🎁"
         body = f"Nhóm đã chơi đủ buổi đầu — cảm ơn {gift.get('referrer_name') or 'nhóm đã mời bạn'} đã giới thiệu. Nhóm ấy cũng được quà."
     else:
-        title = f"Cảm ơn bạn đã giới thiệu SmashPay! 🎁"
-        body = f"{gift.get('referred_name') or 'Nhóm bạn mời'} đã chơi đủ buổi đầu — nhóm bạn được thêm {days} ngày PRO."
+        # No name of the other group: it never agreed to be named to anyone.
+        title = "Cảm ơn bạn đã giới thiệu SmashPay! 🎁"
+        body = f"Một nhóm bạn mời đã chơi đủ buổi đầu — nhóm bạn được thêm {days} ngày PRO."
     return _notice(
         f"qua-gioi-thieu-{gift.get('referred_group_id')}",
         "moment",

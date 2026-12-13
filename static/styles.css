@@ -14500,6 +14500,30 @@ button.ot-sched-m:hover {
   min-width: 0;
   flex: 1 1 auto;
 }
+.notice-badge {
+  align-self: flex-start;
+  font-style: normal;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+}
+.notice-badge.is-partner {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+.ads-package-was {
+  color: #a8a29e;
+  font-size: 0.8rem;
+}
+.ads-package-promo {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #be185d;
+}
 .notice-banner .notice-text strong {
   color: #9d174d;
   font-size: 1rem;
@@ -15916,4 +15940,9 @@ html::-webkit-scrollbar-track {
     scrollbar-color: #6ee7b7 #f0fdf4;
     scrollbar-width: thin;
   }
+}
+
+.admin-live {
+  color: #047857;
+  font-weight: 700;
 }
