@@ -9685,7 +9685,7 @@ function renderCheckin() {
     </div>`;
 }
 
-document.addEventListener("click", (e) => {
+function handleCheckinClick(e) {
   if (e.target.closest?.("[data-checkin-rotate]")) {
     if (confirm("Đổi mã điểm danh? Mã đang dán / chụp sẽ không dùng được nữa.")) openCheckinModal(true);
     return;
@@ -9703,7 +9703,9 @@ document.addEventListener("click", (e) => {
     closeModal("modal-checkin-public");
     if (!state.group) openGroupGate();
   }
-});
+}
+
+document.addEventListener("click", handleCheckinClick);
 
 async function checkinPublicApi(path, options = {}) {
   const res = await fetch(path, {
