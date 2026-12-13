@@ -284,3 +284,31 @@ def test_deleting_the_account_keeps_the_group_and_the_phone():
             cur.execute("SELECT COUNT(*) AS n FROM account_links WHERE group_id = ?", (group["id"],))
             assert cur.fetchone()["n"] == 0
         assert phone.get("/api/group", headers=_auth(owner_token)).json()["role"] == "owner"
+
+
+def test_using_the_app_keeps_the_phone_logged_in():
+    """Đợt 8.9: the server rolls the 180 days on use; the phone's cookie must roll with it."""
+    import time
+
+    from api.deps import LOGIN_SECONDS, login_session_id
+
+    with TestClient(app) as phone:
+        _login(phone, "google", "google-code-lan")
+        first = phone.get("/api/account")
+        assert first.status_code == 200 and "set-cookie" not in first.headers  # used just now: nothing to roll
+        me = login_session_id(phone.cookies.get("smashpay_login"))
+        with db_cursor() as cur:
+            cur.execute("UPDATE account_sessions SET last_seen = ?, expires_at = ? WHERE id = ?", (time.time() - 7200, time.time() + 86400, me))
+        later = phone.get("/api/account")
+        assert later.status_code == 200
+        cookie = later.headers.get("set-cookie", "")
+        assert "smashpay_login=" in cookie and f"Max-Age={LOGIN_SECONDS}" in cookie and "HttpOnly" in cookie and "Path=/api" in cookie
+        with db_cursor() as cur:
+            cur.execute("SELECT expires_at FROM account_sessions WHERE id = ?", (me,))
+            assert cur.fetchone()[0] > time.time() + LOGIN_SECONDS - 60
+        # Long unused (past the expiry): logged out cleanly, and logging in again finds the same account.
+        with db_cursor() as cur:
+            cur.execute("UPDATE account_sessions SET expires_at = ? WHERE id = ?", (time.time() - 1, me))
+        assert phone.get("/api/account").json().get("account") in (None, {})
+        _login(phone, "google", "google-code-lan")
+        assert phone.get("/api/account").json()["account"]["name"] == "Lan"

@@ -496,6 +496,29 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - không hiện ai đánh giá ai ✅: API chỉ trả số lượt và câu trả lời của chính máy đó. Máy lưu dạng băm, không lưu mã máy thô. Không có màn nào liệt kê người chấm, kể cả host.
 - **Thử:** `test_guest_levels.py` (2 unittest phép tính + 2 test API: 1 người 1 lượt, 1 máy 1 người, đổi ý vẫn 1 lượt, 2 lượt chưa đổi trình / 3 lượt đổi, sổ khách + phiếu đăng ký theo số đông, host không thấy ai chấm, tách nhóm, mở từ ngày đánh tới 14 ngày sau). Trình duyệt: buổi có 4 khách → chọn tên Hà → bấm "Cao hơn" cho Ngọc → "1 người đã đánh giá buổi này · bạn đã chọn".
 
+### Đợt 8.9 Chỉnh nhỏ cho mục đã có: xong (chưa deploy)
+
+- **Sổ độ tin cậy (4.2): hủy muộn tự hết hạn sau 30 ngày** ✅ (`LATE_CANCEL_DAYS = 30`).
+  - Vắng không báo vẫn tính 90 ngày: nặng hơn hủy muộn, và luật strike của ShuttleUp nói về hủy muộn. Muốn vắng cũng 30 ngày thì sửa 1 dòng.
+  - Ảnh hưởng tới mọi nơi dùng sổ: nhãn trên phiếu, "Mời lại được" ở Sổ khách, luật "chỉ người hủy muộn / vắng từ N lần mới phải cọc". Chữ trên giao diện đã đổi theo.
+- **Duyệt đăng ký: người quen tự vào, người lạ host duyệt** ✅. Áp dụng cho **Tìm kèo (5.5)**, nơi duy nhất có bước duyệt; phiếu đăng ký thường vẫn ghi tên thẳng như cũ.
+  - Người quen = **cùng máy** đã từng ghi tên đó trên phiếu của nhóm + tên đó đã chơi **≥ 3 buổi** với nhóm + **không có** hủy muộn (30 ngày) / vắng (90 ngày).
+  - Chỉ gõ trùng tên từ máy khác thì vẫn chờ duyệt (test có).
+  - Host thấy "tự nhận (người quen, không lỗi hẹn)" trong mục Đã trả lời. Người xin thấy "Nhóm biết bạn rồi — đã có chỗ luôn!".
+- **Thẻ 10 buổi (5.4): nhắc gia hạn khi còn 2 lượt** — đã có từ lúc làm 5.4 (`RENEW_WHEN_LEFT = 2`, nút "Nhắc gia hạn"). Bỏ qua.
+- **Tìm kèo (5.5): bộ lọc + giới hạn tin đăng** ✅
+  - **Còn chỗ:** danh sách vốn đã ẩn tin hết chỗ. Thêm "Còn ≥ 2 chỗ" / "Còn ≥ 4 chỗ" cho ai đi cùng bạn.
+  - **Ngày:** hôm nay … 7 ngày tới. **Giá:** ≤ 50k / 70k / 100k (giá khách).
+  - **Gần tôi:** app **không có tọa độ sân** (sân chỉ là chữ), nên "Gần tôi" = khu vực bạn gõ 1 lần (VD "Thủ Đức"), lưu trên máy, so với tên sân / tiêu đề tin (không dấu). App không hỏi vị trí điện thoại.
+    - Đề xuất về sau: host ghim sân trên bản đồ 1 lần, máy người xem tự tính khoảng cách, không gửi vị trí lên máy chủ.
+  - **Giới hạn:** mỗi nhóm đăng tối đa **3 tin mới / ngày** (429). Cột `signups.keo_listed_at`.
+- **Đăng nhập (Đợt 7): giữ phiên lâu + thử khôi phục** ✅. Có sửa **1 lỗi thật:**
+  - Máy chủ tự gia hạn phiên 180 ngày mỗi lần dùng, nhưng cookie trên điện thoại vẫn hết hạn đúng 180 ngày sau lần đăng nhập đầu. Người dùng đều đặn vẫn bị đăng xuất.
+  - Nay cookie được gửi lại với 180 ngày mới mỗi lần phiên được gia hạn (tối đa 1 lần / giờ; `refresh_login_cookie` + middleware trong `main.py`).
+  - App không có mật khẩu / OTP: đăng nhập qua Zalo / Facebook / Google, nên không có bước "lấy lại mật khẩu" để hỏng. Khôi phục = đăng nhập lại cùng cách trên máy mới → mở lại nhóm (test sẵn có `test_player_keeps_name_and_groups_on_a_new_phone`).
+  - Test mới: cookie được gia hạn khi dùng; phiên hết hạn thì đăng xuất gọn và đăng nhập lại ra đúng tài khoản cũ.
+- **Thử:** `test_tweaks_89.py` (bộ lọc, hủy muộn 40 ngày không tính / vắng 40 ngày vẫn tính, người quen tự vào, người lạ / mượn tên / có lỗi hẹn phải chờ, bộ lọc qua API, 3 tin / ngày), `test_auth.py::test_using_the_app_keeps_the_phone_logged_in`. Trình duyệt: Khám phá → Tìm kèo → "Gần tôi" gõ "Phú Thọ" → chỉ còn tin ở sân Phú Thọ.
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

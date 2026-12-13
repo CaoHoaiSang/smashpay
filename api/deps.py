@@ -103,7 +103,27 @@ def login_account_id(request: Request) -> Optional[int]:
                 "UPDATE account_sessions SET last_seen = ?, expires_at = ? WHERE id = ?",
                 (now, now + LOGIN_SECONDS, sid),
             )
+            # Đợt 8.9: the phone's cookie must roll too, or it still expires 180 days after
+            # the first login however often the app is used (refresh_login_cookie sends it).
+            request.state.smashpay_login_refresh = token
         return int(row["account_id"])
+
+
+def refresh_login_cookie(request: Request, response) -> None:
+    """Send the login cookie again with a fresh 180 days when the session was just rolled."""
+    token = getattr(request.state, "smashpay_login_refresh", None)
+    if not token:
+        return
+    proto = request.headers.get("x-forwarded-proto", "") or request.url.scheme
+    response.set_cookie(
+        LOGIN_COOKIE,
+        token,
+        max_age=LOGIN_SECONDS,
+        path=LOGIN_COOKIE_PATH,
+        httponly=True,
+        secure=proto.split(",")[0].strip() == "https",
+        samesite="lax",
+    )
 
 
 def group_claimed(cur, group_id: int) -> bool:

@@ -809,6 +809,13 @@ def _ensure_keo_tables(cur) -> None:
         );
         """
     )
+    # Đợt 8.9: known players let in without waiting; one day's postings per group.
+    cur.execute("PRAGMA table_info(keo_requests)")
+    if "auto" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE keo_requests ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
+    cur.execute("PRAGMA table_info(signups)")
+    if "keo_listed_at" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE signups ADD COLUMN keo_listed_at TEXT DEFAULT NULL")
 
 
 def _ensure_referral_gifts(cur) -> None:

@@ -16757,3 +16757,10 @@ html::-webkit-scrollbar-track {
 .level-vote-row { padding: 8px 0; border-top: 1px dashed #f0abfc; display: grid; gap: 6px; }
 .level-vote-name { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .session-levels-box .chip-container { margin: 0; }
+
+/* ===== Bộ lọc Tìm kèo (Đợt 8.9) ===== */
+.keo-filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+.discover-pane .keo-filters select, .keo-filters select { width: auto; flex: 1 1 28%; min-width: 0; margin: 0; padding: 6px 8px; border-radius: 999px; border: 1.5px solid #bbf7d0; background: #f0fdf4; font: inherit; font-size: 0.85rem; color: #065f46; }
+.keo-filters .chip { margin: 0; }
+.keo-area-form { display: flex; gap: 6px; margin: 4px 0; }
+.keo-area-form input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1.5px solid #bbf7d0; font: inherit; }

@@ -28,6 +28,25 @@ def matches(query: str, *fields: str) -> bool:
     return all(w in hay for w in words)
 
 
+KNOWN_MIN_SESSIONS = 3  # Đợt 8.9: played this many evenings with the group, no strikes → let in
+MAX_LISTINGS_PER_DAY = 3  # Đợt 8.9: a group puts up at most this many sheets a day
+
+
+def fits_filters(item: Dict[str, Any], day: str = "", max_fee: int = 0, area: str = "", min_seats: int = 0) -> bool:
+    """Đợt 8.9 filters on a public listing: a play day, a top guest price, an area name
+    matched in the court / title (no GPS: courts carry no map position), seats for a group."""
+    if day and str(item.get("starts_at") or "")[:10] != day:
+        return False
+    if max_fee and int(item.get("guest_fee") or 0) > max_fee:
+        return False
+    if area and not matches(area, str(item.get("venue") or ""), str(item.get("title") or "")):
+        return False
+    left = item.get("seats_left")
+    if min_seats and left is not None and left < min_seats:
+        return False
+    return True
+
+
 def host_record(sheets: Iterable[Dict[str, Any]], session_days: Set[str], today: date) -> Dict[str, int]:
     """How many of the group's past sheets (last RECORD_DAYS) became an evening of play.
 

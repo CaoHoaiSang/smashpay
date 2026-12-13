@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from api.deps import _client_ip, require_admin, require_admin_write, require_owner
 from api.routes_guests import zalo_url
 from api.routes_signups import (
+    _trust_book,
     TOKEN_ALPHABET,
     _add_entry,
     _cancel_hours,
@@ -32,7 +33,18 @@ from api.routes_signups import (
 )
 from api.schemas import Gender, LevelCode
 from database import db_cursor
-from keo import LIST_AHEAD_DAYS, RECORD_DAYS, REPORT_HIDE, host_record, matches, record_text, seats_left
+from keo import (
+    KNOWN_MIN_SESSIONS,
+    LIST_AHEAD_DAYS,
+    MAX_LISTINGS_PER_DAY,
+    RECORD_DAYS,
+    REPORT_HIDE,
+    fits_filters,
+    host_record,
+    matches,
+    record_text,
+    seats_left,
+)
 from monetization import VN_TZ, feature_on, record_monetization_event, today_vn
 from rate_limit import SlidingWindowLimiter
 
@@ -173,7 +185,7 @@ def _open_listing_row(cur, keo_token: str):
 
 
 @router.get("/api/keo")
-def list_keo(request: Request, q: str = ""):
+def list_keo(request: Request, q: str = "", day: str = "", max_fee: int = 0, area: str = "", min_seats: int = 0):
     _gate()
     if not _keo_read_limiter.hit(_client_ip(request)):
         raise HTTPException(status_code=429, detail="Tải nhiều quá, chờ một chút nhé.")
@@ -196,6 +208,8 @@ def list_keo(request: Request, q: str = ""):
         for r in rows:
             item = _listing(cur, r, records[r["group_id"]], r["group_name"])
             if item["seats_left"] == 0:
+                continue  # "Còn chỗ": a full listing never shows
+            if not fits_filters(item, day[:10], max(0, int(max_fee or 0)), area[:40], max(0, min(int(min_seats or 0), 20))):
                 continue
             items.append(item)
             if len(items) >= 30:
@@ -248,8 +262,42 @@ def ask_to_join(keo_token: str, payload: KeoRequestIn, request: Request):
         )
         new_id = cur.lastrowid
         record_monetization_event(cur, "keo", "request", row["group_id"])
+        if _known_player(cur, row["group_id"], payload.device_key, name_key(name)):
+            # Đợt 8.9: someone the group knows (same phone, same name, a few evenings, no
+            # late give-ups or no-shows) goes straight onto the list; strangers wait for the host.
+            cur.execute("SELECT * FROM keo_requests WHERE id = ?", (new_id,))
+            try:
+                _let_in(cur, cur.fetchone(), row)
+                cur.execute("UPDATE keo_requests SET auto = 1 WHERE id = ?", (new_id,))
+                record_monetization_event(cur, "keo", "auto_approve", row["group_id"])
+            except HTTPException:
+                pass  # a name clash: the host decides as usual
         cur.execute("SELECT * FROM keo_requests WHERE id = ?", (new_id,))
         return {"request": _mine_view(cur, cur.fetchone()), "duplicate": False}
+
+
+def _known_player(cur, group_id: int, device_key: str, key: str) -> bool:
+    """This phone already signed up with this name on the group's sheets, that name played
+    at least KNOWN_MIN_SESSIONS evenings with the group, and has no strikes."""
+    cur.execute(
+        """
+        SELECT 1 FROM signup_entries e JOIN signups s ON s.id = e.signup_id
+        WHERE s.group_id = ? AND e.device_key = ? AND e.name_key = ? LIMIT 1
+        """,
+        (group_id, device_key, key),
+    )
+    if not cur.fetchone():
+        return False
+    cur.execute("SELECT id, name FROM members WHERE group_id = ?", (group_id,))
+    ids = [int(r["id"]) for r in cur.fetchall() if name_key(r["name"]) == key]
+    if not ids:
+        return False
+    marks = ",".join("?" * len(ids))
+    cur.execute(f"SELECT COUNT(DISTINCT session_id) AS n FROM session_participants WHERE member_id IN ({marks})", ids)
+    if int(cur.fetchone()["n"]) < KNOWN_MIN_SESSIONS:
+        return False
+    trust = _trust_book(cur, group_id, {key}).get(key, {})
+    return not (int(trust.get("late", 0)) or int(trust.get("no_show", 0)))
 
 
 def _mine_view(cur, req) -> Dict[str, Any]:
@@ -336,6 +384,7 @@ def _request_host_view(r) -> Dict[str, Any]:
         "contact": r["contact"] or "",
         "zalo_url": zalo_url(r["contact"] or ""),
         "status": r["status"],
+        "auto": bool(r["auto"]),
         "created_at": r["created_at"],
         "decided_at": r["decided_at"],
     }
@@ -380,7 +429,20 @@ def list_sheet(signup_id: int, payload: KeoListIn, access: Dict[str, Any] = Depe
             if not str(row["venue"] or "").strip():
                 raise HTTPException(status_code=400, detail="Ghi sân trước khi đăng lên Tìm kèo nhé — người lạ cần biết chỗ.")
             if not row["keo_token"]:
-                cur.execute("UPDATE signups SET keo_token = ? WHERE id = ?", (_new_keo_token(cur), signup_id))
+                today = today_vn().isoformat()
+                cur.execute(
+                    "SELECT COUNT(*) AS n FROM signups WHERE group_id = ? AND substr(keo_listed_at, 1, 10) = ?",
+                    (access["group_id"], today),
+                )
+                if int(cur.fetchone()["n"]) >= MAX_LISTINGS_PER_DAY:
+                    raise HTTPException(
+                        status_code=429,
+                        detail=f"Mỗi nhóm đăng tối đa {MAX_LISTINGS_PER_DAY} tin Tìm kèo mỗi ngày (chống tin rác). Mai đăng tiếp nhé.",
+                    )
+                cur.execute(
+                    "UPDATE signups SET keo_token = ?, keo_listed_at = datetime('now', 'localtime') WHERE id = ?",
+                    (_new_keo_token(cur), signup_id),
+                )
                 record_monetization_event(cur, "keo", "list", access["group_id"])
         else:
             cur.execute("UPDATE signups SET keo_token = NULL WHERE id = ?", (signup_id,))
@@ -407,22 +469,27 @@ def approve_request(request_id: int, access: Dict[str, Any] = Depends(require_ow
     with db_cursor() as cur:
         req = _host_request(cur, request_id, access["group_id"])
         sheet = _signup_for_group(cur, req["signup_id"], access["group_id"])
-        if sheet["status"] != "open" or sheet["session_id"]:
-            raise HTTPException(status_code=409, detail="Lịch này đã đóng — mở lại đăng ký trước khi nhận người.")
-        name = req["name"]
-        result = _add_entry(cur, sheet, name, req["device_key"], req["gender"], req["level"])
-        if result["duplicate"]:
-            # Someone on the sheet has the same name: keep both apart.
-            name = f"{req['name'][:33]} (mới)"
-            result = _add_entry(cur, sheet, name, req["device_key"], req["gender"], req["level"])
-            if result["duplicate"]:
-                raise HTTPException(status_code=409, detail="Danh sách đã có tên này. Thêm tay với tên khác nhé.")
-        cur.execute(
-            "UPDATE keo_requests SET status = 'approved', entry_id = ?, decided_at = ? WHERE id = ?",
-            (result["entry_id"], _now(), request_id),
-        )
+        _let_in(cur, req, sheet)
         record_monetization_event(cur, "keo", "approve", access["group_id"])
         return _host_view(cur, access["group_id"])
+
+
+def _let_in(cur, req, sheet) -> None:
+    """Put the asker on the sheet and mark the request approved."""
+    if sheet["status"] != "open" or sheet["session_id"]:
+        raise HTTPException(status_code=409, detail="Lịch này đã đóng — mở lại đăng ký trước khi nhận người.")
+    name = req["name"]
+    result = _add_entry(cur, sheet, name, req["device_key"], req["gender"], req["level"])
+    if result["duplicate"]:
+        # Someone on the sheet has the same name: keep both apart.
+        name = f"{req['name'][:33]} (mới)"
+        result = _add_entry(cur, sheet, name, req["device_key"], req["gender"], req["level"])
+        if result["duplicate"]:
+            raise HTTPException(status_code=409, detail="Danh sách đã có tên này. Thêm tay với tên khác nhé.")
+    cur.execute(
+        "UPDATE keo_requests SET status = 'approved', entry_id = ?, decided_at = ? WHERE id = ?",
+        (result["entry_id"], _now(), req["id"]),
+    )
 
 
 @router.post("/api/keo/host/requests/{request_id}/decline")

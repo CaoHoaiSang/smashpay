@@ -45,6 +45,7 @@ from api import (
     routes_tournaments,
     routes_voice,
 )
+from api.deps import refresh_login_cookie
 from api.ledger import _prune_all_orphaned_expense_participants
 from database import backup_db_daily, db_cursor, init_db
 from monetization import load_dotenv, site_settings
@@ -70,6 +71,15 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="SmashPay - Chia Tiền Cầu Lông", version="1.1.0", lifespan=lifespan)
 
 app.add_middleware(GZipMiddleware, minimum_size=800)
+
+
+@app.middleware("http")
+async def roll_login_cookie(request, call_next):
+    """Đợt 8.9: keep a phone that uses the app logged in (the cookie rolls with the session)."""
+    response = await call_next(request)
+    refresh_login_cookie(request, response)
+    return response
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

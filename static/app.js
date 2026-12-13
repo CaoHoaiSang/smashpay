@@ -6339,7 +6339,7 @@ function signupTrustHtml(e) {
   if (t.no_show) parts.push(`vắng ${t.no_show}`);
   if (!parts.length) return "";
   const warn = t.late + t.no_show > 0;
-  return ` <span class="signup-trust-pill ${warn ? "is-warn" : ""}" title="Sổ tin cậy 90 ngày — chỉ bạn thấy">${escapeHtml(parts.join(" · "))}</span>`;
+  return ` <span class="signup-trust-pill ${warn ? "is-warn" : ""}" title="Sổ tin cậy: hủy muộn tính 30 ngày, vắng 90 ngày — chỉ bạn thấy">${escapeHtml(parts.join(" · "))}</span>`;
 }
 
 function signupBookHtml(s) {
@@ -6357,7 +6357,7 @@ function signupBookHtml(s) {
           </li>`
         )
         .join("")}</ul>
-      <p class="muted small">Bỏ ghi khi bạn ấy có lý do chính đáng (ốm, việc gấp…). Sổ chỉ tính 90 ngày gần nhất và không bao giờ hiện cho người khác.</p>
+      <p class="muted small">Bỏ ghi khi bạn ấy có lý do chính đáng (ốm, việc gấp…). Hủy muộn tự hết sau 30 ngày, vắng không báo sau 90 ngày. Sổ không bao giờ hiện cho người khác.</p>
     </details>`;
 }
 
@@ -6447,7 +6447,7 @@ function renderSignupManage() {
             <select name="to">${signupDepositReceiverOptions(s.deposit_member_id)}</select>
           </div>
         </div>
-        <label class="checkbox-inline"><input type="checkbox" name="strikes" ${s.deposit_strikes ? "checked" : ""} /> <span>Chỉ người đã hủy muộn / vắng từ 2 lần (90 ngày)</span></label>
+        <label class="checkbox-inline"><input type="checkbox" name="strikes" ${s.deposit_strikes ? "checked" : ""} /> <span>Chỉ người đã hủy muộn (30 ngày) / vắng (90 ngày) từ 2 lần</span></label>
         <div class="signup-deposit-edit-actions">
           <button type="submit" class="btn btn-primary btn-xs">Lưu</button>
           ${s.deposit ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-deposit-off>Tắt cọc</button>` : ""}
@@ -18034,7 +18034,7 @@ function guestFacts(g, days) {
         : `trả đủ · ${g.on_time}/${g.transfers} lần trong ${days} ngày`
     );
   }
-  if (g.late_or_absent) out.push(`${g.late_or_absent} lần hủy muộn / vắng (90 ngày)`);
+  if (g.late_or_absent) out.push(`${g.late_or_absent} lần hủy muộn (30 ngày) / vắng (90 ngày)`);
   return out.join(" · ");
 }
 
@@ -18176,6 +18176,103 @@ document.addEventListener("click", async (e) => {
 
 const KEO_NAME_KEY = "smashpay.keoName";
 const keoState = { items: null, loading: false, q: "", mine: null, asking: null, reportOpen: "", host: null, hostGroupId: null };
+// Đợt 8.9 filters. "Gần tôi" matches an area name the phone remembers (courts have no map pin).
+const KEO_AREA_KEY = "smashpay.keoArea";
+const keoFilter = { day: "", max_fee: 0, min_seats: 0, near: false, editingArea: false };
+
+function keoArea() {
+  return String(localStorage.getItem(KEO_AREA_KEY) || "").trim().slice(0, 40);
+}
+
+function keoQuery() {
+  const p = new URLSearchParams({ q: keoState.q });
+  if (keoFilter.day) p.set("day", keoFilter.day);
+  if (keoFilter.max_fee) p.set("max_fee", String(keoFilter.max_fee));
+  if (keoFilter.min_seats) p.set("min_seats", String(keoFilter.min_seats));
+  if (keoFilter.near && keoArea()) p.set("area", keoArea());
+  return p.toString();
+}
+
+function keoFiltersHtml() {
+  const vn = new Date(Date.now() + 7 * 3600 * 1000);
+  const days = [];
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(vn.getTime() + i * 86400000).toISOString().slice(0, 10);
+    const label = i === 0 ? "Hôm nay" : i === 1 ? "Ngày mai" : `${["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(d + "T00:00:00Z").getUTCDay()]} ${d.slice(8, 10)}/${d.slice(5, 7)}`;
+    days.push(`<option value="${d}" ${keoFilter.day === d ? "selected" : ""}>${label}</option>`);
+  }
+  const fees = [50000, 70000, 100000]
+    .map((f) => `<option value="${f}" ${keoFilter.max_fee === f ? "selected" : ""}>≤ ${vnd(f)}</option>`)
+    .join("");
+  const seats = [
+    [0, "Còn chỗ"],
+    [2, "Còn ≥ 2 chỗ"],
+    [4, "Còn ≥ 4 chỗ"],
+  ]
+    .map(([n, l]) => `<option value="${n}" ${keoFilter.min_seats === n ? "selected" : ""}>${l}</option>`)
+    .join("");
+  const area = keoArea();
+  const near = `<button type="button" class="chip${keoFilter.near && area ? " selected" : ""}" data-keo-near>📍 Gần tôi${area ? ` · ${escapeHtml(area)}` : ""}</button>`;
+  const areaForm = keoFilter.editingArea
+    ? `<form class="keo-area-form" data-keo-area-form>
+        <input type="text" name="area" maxlength="40" value="${escapeHtml(area)}" placeholder="Quận / phường bạn hay đánh (VD: Thủ Đức)" aria-label="Khu vực gần bạn" />
+        <button type="submit" class="btn btn-primary btn-sm">Lưu</button>
+      </form>
+      <p class="muted small">Chỉ lưu trên máy này, dùng để so với tên sân trong tin. App không hỏi vị trí điện thoại.</p>`
+    : "";
+  return `<div class="keo-filters">
+      ${near}
+      <select data-keo-filter="day" aria-label="Ngày đánh"><option value="">Mọi ngày</option>${days.join("")}</select>
+      <select data-keo-filter="max_fee" aria-label="Giá khách"><option value="0">Mọi giá</option>${fees}</select>
+      <select data-keo-filter="min_seats" aria-label="Số chỗ">${seats}</select>
+      ${area && !keoFilter.editingArea ? `<button type="button" class="link-btn" data-keo-area-edit>Đổi khu vực</button>` : ""}
+    </div>${areaForm}`;
+}
+
+function handleKeoFilterChange(e) {
+  const sel = e.target instanceof Element ? e.target.closest("[data-keo-filter]") : null;
+  if (!sel) return;
+  const key = sel.getAttribute("data-keo-filter");
+  keoFilter[key] = key === "day" ? sel.value : Number(sel.value) || 0;
+  keoState.items = null;
+  renderDiscoverKeo();
+}
+
+function handleKeoFilterClick(e) {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  if (t.closest("[data-keo-near]")) {
+    if (!keoArea()) {
+      keoFilter.editingArea = true;
+      renderDiscoverKeo();
+      document.querySelector("[data-keo-area-form] input")?.focus();
+      return;
+    }
+    keoFilter.near = !keoFilter.near;
+    keoState.items = null;
+    renderDiscoverKeo();
+  } else if (t.closest("[data-keo-area-edit]")) {
+    keoFilter.editingArea = true;
+    renderDiscoverKeo();
+  }
+}
+
+function handleKeoAreaSubmit(e) {
+  const form = e.target instanceof Element ? e.target.closest("[data-keo-area-form]") : null;
+  if (!form) return;
+  e.preventDefault();
+  const area = String(new FormData(form).get("area") || "").trim().slice(0, 40);
+  if (area) localStorage.setItem(KEO_AREA_KEY, area);
+  else localStorage.removeItem(KEO_AREA_KEY);
+  keoFilter.editingArea = false;
+  keoFilter.near = Boolean(area);
+  keoState.items = null;
+  renderDiscoverKeo();
+}
+
+document.addEventListener("change", handleKeoFilterChange);
+document.addEventListener("click", handleKeoFilterClick);
+document.addEventListener("submit", handleKeoAreaSubmit);
 const KEO_STATUS = {
   pending: "Chờ trưởng nhóm duyệt",
   approved: "Đã được nhận 🎉",
@@ -18192,7 +18289,7 @@ async function loadKeo() {
   keoState.loading = true;
   try {
     const [list, mine] = await Promise.all([
-      api(`/api/keo?q=${encodeURIComponent(keoState.q)}`),
+      api(`/api/keo?${keoQuery()}`),
       api("/api/keo/requests/mine", { method: "POST", body: JSON.stringify({ device_key: signupDeviceKey() }) }),
     ]);
     keoState.items = list.items || [];
@@ -18296,11 +18393,14 @@ function renderDiscoverKeo() {
       <input type="search" id="input-keo-search" placeholder="Khu vực, tên sân… (VD: Tao Đàn, Thủ Đức)" value="${escapeHtml(keoState.q)}" maxlength="60" aria-label="Tìm theo khu vực hoặc sân" />
       <button type="submit" class="btn btn-secondary btn-sm">Tìm</button>
     </form>
+    ${keoFiltersHtml()}
     ${keoMineHtml()}
     ${
       keoState.items.length
         ? keoState.items.map(keoCardHtml).join("")
-        : `<div class="discover-empty">Chưa có kèo nào còn chỗ trong 2 tuần tới${keoState.q ? ` ở “${escapeHtml(keoState.q)}”` : ""}.</div>`
+        : `<div class="discover-empty">Chưa có kèo nào còn chỗ trong 2 tuần tới${keoState.q ? ` ở “${escapeHtml(keoState.q)}”` : ""}${
+            keoFilter.day || keoFilter.max_fee || keoFilter.min_seats || keoFilter.near ? " với bộ lọc này — thử bỏ bớt lọc nhé" : ""
+          }.</div>`
     }
     <p class="discover-note">Tin do trưởng nhóm tự đăng. “Đúng hẹn” = lịch đăng ký của nhóm trong 6 tháng qua có thành buổi chơi thật. Trang này không hiện tên người đi hay số điện thoại.</p>`;
 }
@@ -18321,7 +18421,7 @@ function openKeoAsk(token) {
   fillLevelSelect("select-keo-level", profile.level || "", "Không ghi");
   document.getElementById("input-keo-note").value = "";
   document.getElementById("input-keo-contact").value = "";
-  document.getElementById("keo-request-promise").textContent = `Trưởng nhóm duyệt xong bạn mới có chỗ. Đã nhận là hứa với nhóm — bận thì bấm “Nhường chỗ” trước ${it.notice_hours || 6} tiếng nhé.`;
+  document.getElementById("keo-request-promise").textContent = `Trưởng nhóm duyệt xong bạn mới có chỗ (người quen của nhóm được nhận ngay). Đã nhận là hứa với nhóm — bận thì bấm “Nhường chỗ” trước ${it.notice_hours || 6} tiếng nhé.`;
   document.getElementById("keo-request-error").classList.add("hidden");
   openModal("modal-keo-request");
   trackMonetizationEvent("keo", "ask_open");
@@ -18349,13 +18449,17 @@ async function submitKeoAsk(e) {
   const btn = document.getElementById("btn-keo-request");
   btn.disabled = true;
   try {
-    await api(`/api/keo/${encodeURIComponent(it.keo_token)}/requests`, { method: "POST", body: JSON.stringify(body) });
+    const sent = await api(`/api/keo/${encodeURIComponent(it.keo_token)}/requests`, { method: "POST", body: JSON.stringify(body) });
     localStorage.setItem(KEO_NAME_KEY, name);
     try {
       localStorage.setItem(SIGNUP_PROFILE_KEY, JSON.stringify({ gender: body.gender, level: body.level }));
     } catch (_) {}
     closeModal("modal-keo-request");
-    showToast("Đã gửi! Trưởng nhóm duyệt xong sẽ hiện ở “Kèo bạn đã xin”.");
+    showToast(
+      sent?.request?.status === "approved"
+        ? "🎉 Nhóm biết bạn rồi — đã có chỗ luôn! Xem ở “Kèo bạn đã xin”."
+        : "Đã gửi! Trưởng nhóm duyệt xong sẽ hiện ở “Kèo bạn đã xin”."
+    );
     keoState.items = null;
     renderDiscoverKeo();
   } catch (ex) {
@@ -18444,7 +18548,12 @@ function keoManageHtml(s) {
       ${
         k.decided.length
           ? `<details class="keo-decided"><summary>Đã trả lời (${k.decided.length})</summary><ul>${k.decided
-              .map((r) => `<li>${escapeHtml(r.name)} · ${r.status === "approved" ? "đã nhận" : r.status === "cancelled" ? "tự hủy" : "không nhận"}</li>`)
+              .map(
+                (r) =>
+                  `<li>${escapeHtml(r.name)} · ${
+                    r.status === "approved" ? (r.auto ? "tự nhận (người quen, không lỗi hẹn)" : "đã nhận") : r.status === "cancelled" ? "tự hủy" : "không nhận"
+                  }</li>`
+              )
               .join("")}</ul></details>`
           : ""
       }
