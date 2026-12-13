@@ -5612,6 +5612,89 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+.court-queue {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.court-queue.hidden {
+  display: none;
+}
+
+.cq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cq-line {
+  margin: 0;
+  font-size: 14px;
+}
+
+.cq-line span {
+  display: inline-block;
+  min-width: 64px;
+  margin-right: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #047857;
+}
+
+.cq-line em {
+  font-style: normal;
+  color: #94a3b8;
+  margin: 0 4px;
+}
+
+.cq-next span {
+  color: #b45309;
+}
+
+.cq-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cq-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  font-size: 12.5px;
+}
+
+.cq-chip b {
+  margin-left: 2px;
+  color: #0f172a;
+}
+
+.cq-chip.is-on {
+  background: #dcfce7;
+}
+
+.cq-chip.is-low {
+  background: #fef3c7;
+  outline: 1px solid #f59e0b;
+}
+
+.cq-note {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.pairing-tonight {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .guest-book-card {
   display: flex;
   flex-wrap: wrap;

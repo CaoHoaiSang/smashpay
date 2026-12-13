@@ -1412,6 +1412,7 @@ function switchTab(tabName, opts = {}) {
   document.body.classList.toggle("on-scoreboard", tabName === "scoreboard" && navState.courtSub === "match");
   if (state.group) {
     if (tabName === "scoreboard" || tabName === "stats") loadRanking();
+    if (tabName === "scoreboard") renderCourtQueue();
     if (tabName === "session") loadDebts();
     if (tabName === "stats") {
       renderRecapCard();
@@ -9947,6 +9948,7 @@ function memberCardHtml(m, hidden) {
 
 function renderMembers() {
   renderGuestBookCard();
+  renderCourtQueue();
   const container = document.getElementById("members-list");
   const hidden = state.hiddenMembers || [];
   if (!state.members.length && !hidden.length) {
@@ -13459,7 +13461,72 @@ function renderPairing() {
   renderPairingResult(data);
 }
 
+// ----- Hàng chờ lên sân + số trận mỗi người (Đợt 5.2) -----
+// The same order the planner uses: on court now last, then who waited most rounds,
+// then who played fewest matches tonight.
+function pairingQueue(data) {
+  const onCourt = new Set(
+    data.locked && data.plan ? data.plan.courts.flatMap((c) => [...c.side_a, ...c.side_b].map((p) => Number(p.id))) : []
+  );
+  return data.present
+    .map((id) => ({
+      id,
+      name: pairingMemberName(id),
+      played: Number(data.played[id]) || 0,
+      waited: Number(data.sat_out[id]) || 0,
+      on: onCourt.has(id),
+    }))
+    .sort((a, b) => a.on - b.on || b.waited - a.waited || a.played - b.played || a.name.localeCompare(b.name, "vi"));
+}
+
+function pairingCountsHtml(queue) {
+  if (!queue.length) return "";
+  const least = Math.min(...queue.map((p) => p.played));
+  const most = Math.max(...queue.map((p) => p.played));
+  const chips = [...queue]
+    .sort((a, b) => a.name.localeCompare(b.name, "vi"))
+    .map(
+      (p) =>
+        `<span class="cq-chip ${most - least >= 2 && p.played === least ? "is-low" : ""} ${p.on ? "is-on" : ""}">${escapeHtml(p.name)} <b>${p.played}</b></span>`
+    )
+    .join("");
+  const gap =
+    most - least >= 2
+      ? `<p class="cq-note">Chênh ${most - least} trận: lượt sau app ưu tiên người đánh ít.</p>`
+      : `<p class="cq-note muted">Số trận mỗi người tối nay. Người chờ lâu, đánh ít lên sân trước.</p>`;
+  return `<div class="cq-counts">${chips}</div>${gap}`;
+}
+
+function renderCourtQueue() {
+  const box = document.getElementById("court-queue");
+  if (!box) return;
+  const data = readPairing();
+  if (!state.group || (!data.round && !data.plan)) {
+    box.classList.add("hidden");
+    return;
+  }
+  const queue = pairingQueue(data);
+  const perCourt = data.mode === "singles" ? 2 : 4;
+  const who = (side) => side.map((p) => escapeHtml(p.name || pairingMemberName(p.id))).join(" + ");
+  const courts = data.locked && data.plan ? data.plan.courts : [];
+  const next = queue.filter((p) => !p.on).slice(0, perCourt);
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <div class="cq-head"><strong>Tối nay · ${data.round ? `đã chốt ${data.round} lượt` : "chưa chốt lượt nào"}</strong>
+      <button type="button" class="link-btn" data-open-pairing>Chia cặp →</button></div>
+    ${courts.map((c) => `<p class="cq-line"><span>Sân ${c.court}</span>${who(c.side_a)} <em>vs</em> ${who(c.side_b)}</p>`).join("")}
+    ${
+      next.length
+        ? `<p class="cq-line cq-next"><span>Lên tiếp</span>${next
+            .map((p) => `${escapeHtml(p.name)}${p.waited ? ` <small>(chờ ${p.waited} lượt)</small>` : ""}`)
+            .join(", ")}</p>`
+        : ""
+    }
+    ${pairingCountsHtml(queue)}`;
+}
+
 function renderPairingResult(data) {
+  renderCourtQueue();
   const box = document.getElementById("pairing-result");
   const planBtn = document.getElementById("btn-pairing-plan");
   if (planBtn) {
@@ -13523,7 +13590,8 @@ function renderPairingResult(data) {
              <button type="button" class="btn btn-primary btn-sm" id="btn-pairing-lock">Chốt lượt này</button>`
       }
       <button type="button" class="btn btn-ghost btn-sm" id="btn-pairing-copy">Copy gửi Zalo</button>
-    </div>`;
+    </div>
+    ${data.round ? `<div class="pairing-tonight"><strong>Số trận tối nay</strong>${pairingCountsHtml(pairingQueue(data))}</div>` : ""}`;
 }
 
 async function requestPairing(seed) {
@@ -13612,6 +13680,9 @@ function copyPairingText() {
 
 function bindPairingEvents() {
   document.getElementById("btn-open-pairing")?.addEventListener("click", openPairingModal);
+  document.getElementById("court-queue")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-open-pairing]")) openPairingModal();
+  });
   document.getElementById("modal-pairing")?.addEventListener("click", (e) => {
     const member = e.target.closest("[data-pairing-member]");
     if (member) {

@@ -174,6 +174,12 @@ Lý do và cách thay thế ở bảng "Từ chối và lý do" bên dưới.
 - **Giao diện:** thẻ "Sổ khách vãng lai" ở tab Nhóm (chủ nhóm, khi có khách), popup 2 chip "Mời lại" / "Tất cả khách", mỗi khách: "Copy lời mời" (kèm link ghi tên của lịch **chưa bắt đầu** gần nhất còn chỗ, giá khách theo giới tính, `&src=moilai`), "Nhắn Zalo", "Sửa". Thẻ Đăng ký buổi tới có dòng **"Thiếu người? Mời lại khách quen →"** khi lịch sắp tới còn chỗ. Lời mời không có link quảng cáo. Sự kiện `guest_book` (`open`, `invite_copy`, `invite_copy_nolink`, `zalo`).
 - **Thử:** `test_guests.py` (link Zalo chỉ cho số điện thoại; máy thành viên → 403; SĐT không có trong `/api/members` hay buổi chơi của bất kỳ máy nào; đếm buổi / trả đúng hẹn / còn nợ; nhóm khác → 404; danh sách mời lại + lịch đang mở). Trình duyệt: lưu SĐT → nút "Nhắn Zalo" hiện, lịch đã bắt đầu / đã đủ chỗ không được chọn.
 
+### Đợt 5.2 Hàng chờ lên sân + số trận mỗi người: xong (chưa deploy)
+
+- **Code đã có:** Chia cặp (mục 2.15) đã đếm cho tối nay số trận (`played`) và số lượt ngồi chờ (`sat_out`) của từng người, và `pairing.plan_round` đã ưu tiên người chờ lâu, đánh ít. Thiếu: không hiện ra đâu cả, và phải mở popup mới biết sân nào đang đánh.
+- **Đã làm (chỉ giao diện):** thẻ **"Tối nay"** trong khung "Trước và sau trận" ở tab Trên sân (hiện khi tối nay đã xếp lượt): sân đang đánh (lượt đã chốt), **"Lên tiếp"** = đủ người cho 1 sân, theo đúng thứ tự app sẽ xếp (chờ nhiều lượt → đánh ít trận), kèm "(chờ 2 lượt)", và chip **số trận mỗi người** (người đang trên sân tô xanh; chênh ≥ 2 trận thì tô vàng người đánh ít + "lượt sau app ưu tiên người đánh ít"). Popup Chia cặp có thêm mục "Số trận tối nay". Dữ liệu vẫn ở máy (`localStorage["smashpay.pairing"]`, tự xóa qua ngày); hàng chờ chung giữa các máy là 8.5.
+- **Thử:** trình duyệt, 7 người 1 sân, chốt 3 lượt → "Lên tiếp: Khoa (chờ 2 lượt), Ngọc (chờ 2 lượt), Lan (chờ 1 lượt)", số trận 2/1/2/2/1/2/2.
+
 ### Đợt 5.3 Đồng host: xong (chưa deploy)
 
 - **Code đã có (Đợt 0):** mọi máy vào bằng **mã chủ** đều thành chủ nhóm (nhiều máy chủ cùng lúc được), danh sách máy + gỡ máy, không gỡ được máy chủ cuối cùng. Thiếu: cho một **máy đã duyệt** làm đồng host mà **không phải đưa mã chủ** (đưa mã chủ thì ai cầm mã cũng vào được, và muốn thu lại phải đổi mã cho cả nhóm), và hạ quyền.
