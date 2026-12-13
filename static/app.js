@@ -5404,6 +5404,15 @@ function renderSignupsCard() {
     )
     .join("");
   document.getElementById("signups-list").innerHTML = rows;
+  // Thiếu người cho buổi chưa bắt đầu ("YYYY-MM-DD HH:MM" giờ VN, so như chuỗi).
+  const nowVn = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16).replace("T", " ");
+  const short =
+    state.group.role === "owner" &&
+    list.some((s) => s.status === "open" && !s.session_id && signupSeatsLeft(s) > 0 && String(s.starts_at || "") > nowVn);
+  document.getElementById("signups-list").insertAdjacentHTML(
+    "beforeend",
+    short ? `<button type="button" class="link-btn signup-invite-guests" data-guest-book="invite">Thiếu người? Mời lại khách quen →</button>` : ""
+  );
   renderNavDot();
 }
 
@@ -9937,6 +9946,7 @@ function memberCardHtml(m, hidden) {
 }
 
 function renderMembers() {
+  renderGuestBookCard();
   const container = document.getElementById("members-list");
   const hidden = state.hiddenMembers || [];
   if (!state.members.length && !hidden.length) {
@@ -16878,6 +16888,200 @@ function runNoticeCta(n) {
     document.getElementById("signups-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
+
+// ---------- Sổ khách vãng lai · mời lại (Đợt 5.1, chỉ chủ nhóm) ----------
+
+const guestState = { data: null, filter: "invite", editing: 0, groupId: null };
+
+function renderGuestBookCard() {
+  const card = document.getElementById("guest-book-card");
+  if (!card) return;
+  const owner = state.group?.role === "owner";
+  const guests = [...(state.members || []), ...(state.hiddenMembers || [])].filter((m) => !Number(m.is_regular));
+  card.classList.toggle("hidden", !owner || !guests.length);
+  if (!owner || !guests.length) return;
+  card.innerHTML = `
+    <img class="guest-book-ico" src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" />
+    <div class="guest-book-text"><strong>Sổ khách vãng lai</strong>
+      <span class="muted small">${guests.length} khách · Zalo, trình, số lần đến, trả đúng hẹn — chỉ bạn thấy. Thiếu người thì mời lại nhanh.</span></div>
+    <button type="button" class="btn btn-secondary btn-sm" data-guest-book="all">Mở sổ</button>`;
+}
+
+async function openGuestBook(filter) {
+  if (state.group?.role !== "owner") return;
+  guestState.filter = filter === "all" ? "all" : "invite";
+  guestState.editing = 0;
+  openModal("modal-guest-book");
+  const body = document.getElementById("guest-book-body");
+  if (!guestState.data || guestState.groupId !== state.group.id) body.innerHTML = `<p class="muted small">Đang mở sổ…</p>`;
+  try {
+    guestState.data = await api("/api/guests");
+    guestState.groupId = state.group.id;
+  } catch (err) {
+    body.innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderGuestBook();
+}
+
+function guestInviteText(g, sheet) {
+  const first = String(g.name || "").trim().split(/\s+/).pop();
+  const group = state.group?.name || "nhóm";
+  if (!sheet) return `Chào ${first}! Lâu rồi chưa gặp bạn ở sân 🏸 Buổi tới nhóm ${group} rủ bạn đánh cùng nhé!`;
+  const parts = [signupWhen(sheet.starts_at), sheet.venue].filter(Boolean).join(" · ");
+  const fee = g.gender === "f" && sheet.fee_female ? sheet.fee_female : sheet.guest_fee;
+  return [
+    `Chào ${first}! Nhóm ${group} có buổi ${sheet.title}${parts ? ` (${parts})` : ""}${sheet.free ? `, còn ${sheet.free} chỗ` : ""}.`,
+    fee ? `Giá khách: ${vnd(fee)}.` : "",
+    `Bạn đi được thì ghi tên giữ chỗ ở đây nhé: ${signupLink(sheet.token, "moilai")}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function guestFacts(g, days) {
+  const out = [];
+  out.push(g.visits ? `Đến ${g.visits} buổi${g.last_visit ? ` · gần nhất ${formatDateVi(g.last_visit)}` : ""}` : "Chưa có buổi nào");
+  if (g.transfers) {
+    out.push(
+      g.unpaid
+        ? `còn ${g.unpaid} khoản chưa trả`
+        : g.on_time === g.transfers
+        ? "luôn trả đúng hẹn"
+        : `trả đủ · ${g.on_time}/${g.transfers} lần trong ${days} ngày`
+    );
+  }
+  if (g.late_or_absent) out.push(`${g.late_or_absent} lần hủy muộn / vắng (90 ngày)`);
+  return out.join(" · ");
+}
+
+function renderGuestBook() {
+  const body = document.getElementById("guest-book-body");
+  const d = guestState.data;
+  if (!body || !d) return;
+  const all = d.guests || [];
+  const list = guestState.filter === "invite" ? all.filter((g) => g.invite) : all;
+  const sheet = d.sheet;
+  const chips = `
+    <div class="pick-row">
+      <button type="button" class="pick-chip ${guestState.filter === "invite" ? "active" : ""}" data-guest-filter="invite">Mời lại (${all.filter((g) => g.invite).length})</button>
+      <button type="button" class="pick-chip ${guestState.filter === "all" ? "active" : ""}" data-guest-filter="all">Tất cả khách (${all.length})</button>
+    </div>`;
+  const sheetLine = sheet
+    ? `<p class="guest-sheet-line">Lời mời kèm link ghi tên <strong>${escapeHtml(sheet.title)}</strong>${sheet.free ? ` · còn ${sheet.free} chỗ` : ""}.</p>`
+    : `<p class="guest-sheet-line muted small">Chưa có lịch đăng ký đang mở: tạo lịch để lời mời có link ghi tên.</p>`;
+  const help =
+    guestState.filter === "invite"
+      ? `<p class="muted small">Khách đã đến trong 6 tháng, không còn khoản chưa trả, không hủy muộn / vắng gần đây. Zalo / SĐT chỉ bạn thấy.</p>`
+      : `<p class="muted small">Ghi Zalo / SĐT và trình của khách để lần sau mời nhanh. Chỉ bạn thấy, không hiện cho thành viên khác hay trên trang công khai.</p>`;
+  const rows = list
+    .map((g) => {
+      if (guestState.editing === g.id) {
+        return `
+        <div class="guest-row is-editing" data-guest-id="${g.id}">
+          <strong>${escapeHtml(g.name)}</strong>
+          <div class="form-row">
+            <label>Zalo / SĐT<input type="text" inputmode="tel" maxlength="60" data-guest-contact value="${escapeHtml(g.contact)}" placeholder="VD 0912 345 678" /></label>
+            <label>Trình<select data-guest-level>${levelOptions(g.level_from === "host" ? g.level : "", g.level && g.level_from === "sheet" ? `Theo phiếu: ${g.level}` : "Chưa rõ")}</select></label>
+          </div>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary btn-sm" data-guest-save="${g.id}">Lưu</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-guest-cancel>Thôi</button>
+          </div>
+        </div>`;
+      }
+      return `
+      <div class="guest-row" data-guest-id="${g.id}">
+        <div class="guest-row-head">
+          <strong>${escapeHtml(g.name)}</strong>
+          ${g.level ? `<span class="guest-level" title="${escapeHtml(LEVEL_NAMES[g.level] || "")}">${escapeHtml(g.level)}</span>` : ""}
+          ${g.gender === "f" ? `<span class="guest-tag">nữ</span>` : ""}
+          ${g.invite ? `<span class="guest-tag is-good">mời lại được</span>` : ""}
+        </div>
+        <div class="muted small">${escapeHtml(guestFacts(g, d.on_time_days || 3))}</div>
+        <div class="muted small">${g.contact ? `📞 ${escapeHtml(g.contact)}` : "Chưa có Zalo / SĐT"}</div>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary btn-sm" data-guest-copy="${g.id}">Copy lời mời</button>
+          ${g.zalo_url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(g.zalo_url)}" target="_blank" rel="noopener" data-guest-zalo="${g.id}">Nhắn Zalo</a>` : ""}
+          <button type="button" class="btn btn-secondary btn-sm" data-guest-edit="${g.id}">Sửa</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+  body.innerHTML = `${chips}${sheetLine}${help}<div class="guest-list">${
+    rows ||
+    `<p class="muted small">${
+      guestState.filter === "invite" ? "Chưa có khách nào hợp để mời lại. Xem “Tất cả khách”." : "Nhóm chưa có khách vãng lai."
+    }</p>`
+  }</div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const open = t.closest("[data-guest-book]");
+  if (open) return openGuestBook(open.dataset.guestBook);
+  if (!t.closest("#modal-guest-book")) return;
+  const d = guestState.data;
+  const find = (id) => (d?.guests || []).find((g) => g.id === Number(id));
+  const filter = t.closest("[data-guest-filter]");
+  if (filter) {
+    guestState.filter = filter.dataset.guestFilter;
+    guestState.editing = 0;
+    return renderGuestBook();
+  }
+  const copy = t.closest("[data-guest-copy]");
+  if (copy) {
+    const g = find(copy.dataset.guestCopy);
+    if (!g) return;
+    copyPlain(guestInviteText(g, d.sheet), copy, `Đã copy lời mời ${g.name} — dán vào Zalo nhé.`);
+    trackMonetizationEvent("guest_book", d.sheet ? "invite_copy" : "invite_copy_nolink");
+    return;
+  }
+  if (t.closest("[data-guest-zalo]")) {
+    trackMonetizationEvent("guest_book", "zalo");
+    return;
+  }
+  const edit = t.closest("[data-guest-edit]");
+  if (edit) {
+    guestState.editing = Number(edit.dataset.guestEdit);
+    renderGuestBook();
+    document.querySelector("#guest-book-body [data-guest-contact]")?.focus();
+    return;
+  }
+  if (t.closest("[data-guest-cancel]")) {
+    guestState.editing = 0;
+    return renderGuestBook();
+  }
+  const save = t.closest("[data-guest-save]");
+  if (save) {
+    const row = save.closest(".guest-row");
+    const contact = row.querySelector("[data-guest-contact]").value;
+    const level = row.querySelector("[data-guest-level]").value;
+    save.disabled = true;
+    try {
+      const res = await api(`/api/guests/${save.dataset.guestSave}`, { method: "PUT", body: JSON.stringify({ contact, level }) });
+      const g = find(save.dataset.guestSave);
+      if (g) {
+        g.contact = res.contact;
+        g.zalo_url = res.zalo_url;
+        if (res.level) {
+          g.level = res.level;
+          g.level_from = "host";
+        } else if (g.level_from === "host") {
+          g.level = "";
+          g.level_from = "";
+        }
+      }
+      guestState.editing = 0;
+      renderGuestBook();
+      showToast("Đã lưu vào sổ khách.");
+    } catch (err) {
+      save.disabled = false;
+      showToast(err.message);
+    }
+  }
+});
 
 // ---------- Cài lên màn hình điện thoại (PWA, Đợt 4.8) ----------
 // The worker (/sw.js) only adds an offline page: nothing about money is stored. Never ask

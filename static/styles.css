@@ -5612,6 +5612,94 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+.guest-book-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.guest-book-card.hidden {
+  display: none;
+}
+
+.guest-book-ico {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 auto;
+}
+
+.guest-book-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.guest-sheet-line {
+  margin: 10px 0 4px;
+}
+
+.guest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.guest-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.guest-row.is-editing {
+  border-color: #a7f3d0;
+  background: #f0fdf4;
+}
+
+.guest-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.guest-level,
+.guest-tag {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.guest-tag {
+  background: #fce7f3;
+  color: #9d174d;
+}
+
+.guest-tag.is-good {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.guest-row .action-row {
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.signup-invite-guests {
+  margin-top: 8px;
+  font-weight: 700;
+}
+
 .install-card {
   display: flex;
   flex-wrap: wrap;

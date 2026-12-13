@@ -191,6 +191,7 @@ def init_db() -> None:
         _ensure_recruit_columns(cur)
         _ensure_reliability(cur)
         _ensure_season_tables(cur)
+        _ensure_guest_book(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
         _ensure_open_tour_tables(cur)
@@ -705,6 +706,24 @@ def _ensure_signup_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_session_prepayments ON session_prepayments(session_id);
         """
     )
+
+
+def _ensure_guest_book(cur) -> None:
+    """Sổ khách vãng lai (Đợt 5.1): how the host reaches a guest and their level. A table of
+    its own so the contact never rides along with `SELECT m.*` to the other members."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS guest_book (
+            member_id INTEGER PRIMARY KEY,
+            group_id INTEGER NOT NULL,
+            contact TEXT NOT NULL DEFAULT '',
+            level TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_guest_book_group ON guest_book(group_id)")
 
 
 def _ensure_season_tables(cur) -> None:

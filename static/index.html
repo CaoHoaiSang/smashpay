@@ -653,6 +653,7 @@
         <!-- 4. Gói PRO của nhóm (chỉ chủ nhóm; nội dung do app.js vẽ) -->
         <div id="group-pro-card" class="group-pro-card owner-only hidden" aria-live="polite"></div>
       </div>
+      <div id="guest-book-card" class="card guest-book-card hidden" aria-live="polite"></div>
       <div id="autopay-card" class="card autopay-card hidden" aria-live="polite"></div>
       <div id="install-card" class="card install-card hidden" aria-live="polite"></div>
       <p class="tab-sec-label">Khác</p>
@@ -2059,6 +2060,16 @@
         <button class="icon-close" data-close-modal="modal-player" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body" id="player-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-guest-book" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Sổ khách vãng lai">
+    <div class="modal-card modal-lg guest-book-modal">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" /> Sổ khách vãng lai</h3>
+        <button class="icon-close" data-close-modal="modal-guest-book" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="guest-book-body"></div>
     </div>
   </div>
 
