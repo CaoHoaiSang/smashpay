@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from api.paycodes import attach_settlement_codes
 from api.schemas import ExpenseIn
 from calculator import calculate_session_summary, session_is_settled
-from session_passes import allocate as allocate_passes
+from session_passes import EARLIEST, allocate as allocate_passes, to_utc
 
 
 def _guard_fresh(updated_at: Optional[str], base_updated_at: Optional[str]) -> None:
@@ -304,7 +304,7 @@ def pass_allocation(cur, group_id: int):
     marks = ",".join("?" * len(holders))
     cur.execute(
         f"""
-        SELECT sp.session_id, sp.member_id, s.played_at, m.name
+        SELECT sp.session_id, sp.member_id, s.played_at, s.fund_applied_at, m.name
         FROM session_participants sp
         JOIN sessions s ON s.id = sp.session_id
         JOIN members m ON m.id = sp.member_id
@@ -318,10 +318,26 @@ def pass_allocation(cur, group_id: int):
     names: Dict[int, str] = {}
     for r in cur.fetchall():
         ev = attendance.setdefault(
-            r["session_id"], {"day": str(r["played_at"])[:10], "order": (str(r["played_at"]), r["session_id"]), "people": set()}
+            r["session_id"],
+            {
+                "day": str(r["played_at"])[:10],
+                "order": (str(r["played_at"]), r["session_id"]),
+                "people": set(),
+                "locked_at": to_utc(r["fund_applied_at"]),
+            },
         )
         ev["people"].add(r["member_id"])
         names[r["member_id"]] = r["name"]
+    if attendance:
+        # When each evening was first settled (a transfer ticked paid): a pass sold later skips it.
+        cur.execute(
+            f"SELECT session_id, paid_at FROM settlements WHERE is_paid = 1 AND session_id IN ({','.join('?' * len(attendance))})",
+            list(attendance),
+        )
+        for r in cur.fetchall():
+            ev = attendance[r["session_id"]]
+            when = to_utc(r["paid_at"]) or EARLIEST
+            ev["locked_at"] = when if ev["locked_at"] is None else min(ev["locked_at"], when)
     pass_ids = [p["id"] for p in passes]
     cur.execute(
         f"SELECT pass_id, session_id FROM session_pass_skips WHERE pass_id IN ({','.join('?' * len(pass_ids))})",

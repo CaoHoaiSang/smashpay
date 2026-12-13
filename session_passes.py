@@ -8,10 +8,26 @@ or back-dating an evening just shifts which evenings the pass covered.
 """
 
 import calendar
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 COUNT_CHOICES = (5, 8, 10, 12, 15, 20)
+VN = timezone(timedelta(hours=7))
+EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def to_utc(text: Optional[str]) -> Optional[datetime]:
+    """App timestamps come two ways: UTC "2026-12-13T12:00:00Z" (settlements.paid_at) and
+    VN local "2026-12-13 19:00:00" (datetime('now', 'localtime')). Both → aware UTC."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    utc = raw.endswith("Z")
+    try:
+        when = datetime.fromisoformat(raw.rstrip("Z").replace(" ", "T")[:19])
+    except ValueError:
+        return None
+    return when.replace(tzinfo=timezone.utc if utc else VN).astimezone(timezone.utc)
 RENEW_WHEN_LEFT = 2  # 8.9: remind the host to offer a new pass when 2 turns are left
 
 
@@ -36,6 +52,9 @@ def allocate(
     attendance: {session_id: {"day": "YYYY-MM-DD", "order": sortable, "people": set}}.
     skips: (pass_id, session_id) the host said not to charge to the pass.
     One evening is charged to at most one pass of the same holder (the older pass first).
+    An evening that was already settled when the pass was sold (attendance "locked_at":
+    first transfer marked paid / fund applied, as UTC) keeps its old sums: the pass skips it,
+    so selling a pass never re-opens a paid evening.
     """
     skipped: Set[Tuple[int, int]] = {(int(a), int(b)) for a, b in skips}
     taken: Set[Tuple[int, int]] = set()
@@ -45,6 +64,7 @@ def allocate(
         pid, holder, receiver = int(p["id"]), int(p["member_id"]), int(p["to_member_id"])
         limit: Optional[int] = int(p.get("uses") or 0) if p.get("kind") == "count" else None
         last = min(d for d in (p.get("ends_on"), p.get("closed_on")) if d) if (p.get("ends_on") or p.get("closed_on")) else None
+        sold = to_utc(p.get("created_at"))
         got: List[int] = []
         for sid, ev in evenings:
             if limit is not None and len(got) >= limit:
@@ -56,6 +76,9 @@ def allocate(
             if holder not in people or receiver not in people:
                 continue
             if (pid, int(sid)) in skipped or (holder, int(sid)) in taken:
+                continue
+            locked = ev.get("locked_at")
+            if locked is not None and sold is not None and locked <= sold:
                 continue
             got.append(int(sid))
             taken.add((holder, int(sid)))
