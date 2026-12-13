@@ -6781,6 +6781,57 @@ body.is-pro-group .tip-nudge {
   color: #334155;
 }
 
+/* ---------- Món hay dùng (Đợt 8.2) ---------- */
+.item-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0 10px;
+}
+
+.item-presets-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #0f766e;
+}
+
+.item-preset {
+  display: inline-flex;
+  align-items: center;
+}
+
+.item-preset .chip {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+}
+
+.item-preset-x {
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 1rem;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+.item-save-preset {
+  color: #d97706;
+  font-size: 1.05rem;
+  width: 30px;
+  height: 38px;
+  padding: 0 !important;
+}
+
+.item-row-top:has(.item-save-preset) {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto auto;
+  gap: 6px;
+}
+
+.item-row-top input {
+  min-width: 0;
+}
+
 /* ---------- Quỹ: số dư riêng (Đợt 8.1) ---------- */
 .fund-pick,
 .fund-mine {

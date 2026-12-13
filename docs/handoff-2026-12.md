@@ -384,6 +384,19 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
 - **Thử:** `test_fund_private.py` (2 test) và trình duyệt: máy thành viên thấy "Bạn là ai", chọn Khoa thì chỉ thấy "+50.000đ"; host vẫn thấy 10 người.
 - **Chưa làm:** SePay báo tiền về **nhiều hơn** số cần trả thì vẫn chỉ đánh dấu, phần dư chưa tự vào quỹ (cần thử với tiền thật).
 
+### Đợt 8.2 Món riêng từng người: phần còn thiếu xong (chưa deploy)
+
+- **Đã có, bỏ qua:** khoản chi "theo món". Mỗi món chọn người dùng, tính "mỗi người X" (người uống loại mắc hơn thì món đó giá cao hơn) hoặc "chia tổng". Tiền sân và tiền cầu vẫn chia chung.
+- **Mới — món hay dùng có giá lưu sẵn:**
+  - Host điền 1 món rồi bấm ☆ là lưu giá. Lần sau mở khoản chi theo món thì có hàng chip "Món hay dùng: + Nước suối · 10k, + Revive · 15k, + Thuê vợt · 30k".
+  - Chạm 1 chip, rồi chạm tên người dùng, là xong 1 món riêng. Chip điền vào dòng trống sẵn có, không thêm dòng thừa.
+  - Host bỏ món bằng ×. Tối đa 20 món / nhóm. Mọi máy trong nhóm dùng được chip, chỉ host sửa danh sách.
+  - Bảng mới `item_presets`, API `GET/PUT /api/item-presets` (`api/routes_items.py`). Giá chỉ là gợi ý điền sẵn, sửa được ngay trong dòng.
+- **Tiêu chí:**
+  - tổng tiền mọi người bằng tổng chi phí buổi ✅ (test: sân 200k chia 4 + nước 10k × 2 + Revive 17k + thuê vợt 30k → 60k / 60k / 67k / 80k, tổng 267k);
+  - buổi không có món riêng chia như cũ ✅ (không đổi máy tính tiền).
+- **Thử:** `test_item_presets.py`; trình duyệt 375px: chạm "Revive" rồi "Hà" ra "15.000đ/người × 1 người".
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

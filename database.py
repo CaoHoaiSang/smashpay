@@ -195,6 +195,7 @@ def init_db() -> None:
         _ensure_admin_sessions(cur)
         _ensure_ad_request_columns(cur)
         _ensure_account_tables(cur)
+        _ensure_item_preset_table(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -823,6 +824,25 @@ def _ensure_referral_gifts(cur) -> None:
     # came from a ?ref= link earlier keep the old reward (when they pay for PRO).
     cur.execute(
         "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('referral_gift_since', datetime('now', 'localtime'))"
+    )
+
+
+def _ensure_item_preset_table(cur) -> None:
+    """Đợt 8.2: the group's usual extras with their price (Revive 15k, thuê vợt 30k…), so the
+    host adds a per-person item at the end of a session in a couple of taps."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS item_presets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            amount INTEGER NOT NULL,
+            pricing_mode TEXT NOT NULL DEFAULT 'per_person',
+            sort INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_item_presets_group ON item_presets(group_id, sort, id);
+        """
     )
 
 

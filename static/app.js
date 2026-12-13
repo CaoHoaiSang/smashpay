@@ -10711,7 +10711,100 @@ window.toggleParkingChip = function (id) {
   renderParkingChips();
 };
 
+// ----- Đợt 8.2 Món lưu sẵn giá: tap a chip, pick who had it -----
+const itemPresetState = { groupId: null, items: [], loading: null };
+
+async function loadItemPresets(force = false) {
+  if (!state.group) return [];
+  if (!force && itemPresetState.groupId === state.group.id) return itemPresetState.items;
+  const groupId = state.group.id;
+  try {
+    const data = await api("/api/item-presets");
+    if (state.group && state.group.id === groupId) {
+      itemPresetState.groupId = groupId;
+      itemPresetState.items = data.items || [];
+    }
+  } catch (_) {}
+  return itemPresetState.items;
+}
+
+function renderItemPresets() {
+  const box = document.getElementById("item-presets");
+  if (!box) return;
+  const items = itemPresetState.groupId === state.group?.id ? itemPresetState.items : [];
+  const owner = state.group?.role === "owner";
+  if (!items.length && !owner) {
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML = items.length
+    ? `<span class="item-presets-label">Món hay dùng:</span>${items
+        .map(
+          (p) => `<span class="item-preset">
+            <button type="button" class="chip" data-item-preset="${Number(p.id)}">+ ${escapeHtml(p.name)} · ${vndShort(p.amount)}${
+            p.pricing_mode === "split_total" ? " (chia)" : ""
+          }</button>${owner ? `<button type="button" class="item-preset-x" data-item-preset-del="${Number(p.id)}" aria-label="Bỏ ${escapeHtml(p.name)} khỏi món hay dùng">&times;</button>` : ""}
+          </span>`
+        )
+        .join("")}`
+    : `<span class="muted small">Mẹo: điền 1 món rồi bấm ☆ để lưu giá, lần sau chỉ cần chạm.</span>`;
+}
+
+function addPresetRow(id) {
+  const p = itemPresetState.items.find((x) => Number(x.id) === Number(id));
+  if (!p) return;
+  // A row with no price and nobody ticked yet (even the default name) is free to take.
+  const empty = state.expenseDraft.items.findIndex((it) => !it.amount && !it.participant_ids.size);
+  const row = { item_name: p.name, amount: Number(p.amount), pricing_mode: p.pricing_mode || "per_person", participant_ids: new Set() };
+  if (empty >= 0) state.expenseDraft.items[empty] = row;
+  else state.expenseDraft.items.push(row);
+  renderItemizedRows();
+  showToast(`Đã thêm ${p.name} — chạm tên người dùng món này`);
+}
+
+async function savePresetList(list, okText) {
+  try {
+    const data = await api("/api/item-presets", {
+      method: "PUT",
+      body: JSON.stringify({ items: list.map((p) => ({ name: p.name, amount: Number(p.amount) || 0, pricing_mode: p.pricing_mode || "per_person" })) }),
+    });
+    itemPresetState.groupId = state.group.id;
+    itemPresetState.items = data.items || [];
+    renderItemPresets();
+    if (okText) showToast(okText);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+window.saveItemAsPreset = function (idx) {
+  const it = state.expenseDraft.items[idx];
+  const name = String(it?.item_name || "").trim();
+  if (!name || !(Number(it.amount) >= 0) || it.amount === "") return showToast("Điền tên món và giá trước nhé");
+  const rest = itemPresetState.items.filter((p) => p.name.toLowerCase() !== name.toLowerCase());
+  if (rest.length >= 20) return showToast("Đã đủ 20 món hay dùng — bỏ bớt 1 món trước");
+  savePresetList([...rest, { name, amount: Number(it.amount), pricing_mode: it.pricing_mode }], `Đã lưu ${name} vào món hay dùng ☆`);
+};
+
+function bindItemPresetEvents() {
+  const box = document.getElementById("item-presets");
+  if (!box || box.dataset.bound) return;
+  box.dataset.bound = "1";
+  box.addEventListener("click", (e) => {
+    const del = e.target.closest("[data-item-preset-del]");
+    if (del) {
+      const id = Number(del.dataset.itemPresetDel);
+      return savePresetList(itemPresetState.items.filter((p) => Number(p.id) !== id), "Đã bỏ khỏi món hay dùng");
+    }
+    const add = e.target.closest("[data-item-preset]");
+    if (add) addPresetRow(add.dataset.itemPreset);
+  });
+}
+
 function renderItemizedRows() {
+  bindItemPresetEvents();
+  renderItemPresets();
+  if (itemPresetState.groupId !== state.group?.id) loadItemPresets().then(renderItemPresets);
   const wrap = document.getElementById("itemized-rows");
   const participants = state.current?.participants || [];
   const sessionPids = sessionParticipantIdSet();
@@ -10736,6 +10829,11 @@ function renderItemizedRows() {
           <div class="item-row-top">
             <input type="text" value="${escapeHtml(item.item_name)}" placeholder="Tên món (VD: Bánh mì, Bạc xỉu)" oninput="updateItemField(${idx}, 'item_name', this.value)" />
             <input type="number" min="0" step="1000" value="${item.amount}" placeholder="Giá (VNĐ)" oninput="updateItemField(${idx}, 'amount', this.value)" />
+            ${
+              state.group?.role === "owner"
+                ? `<button type="button" class="btn btn-ghost btn-sm item-save-preset" onclick="saveItemAsPreset(${idx})" title="Lưu giá món này để lần sau chỉ cần chạm" aria-label="Lưu vào món hay dùng">☆</button>`
+                : ""
+            }
             <button type="button" class="btn btn-danger btn-sm" onclick="removeItemRow(${idx})" title="Xóa dòng">&times;</button>
           </div>
           <div class="mode-toggle">
