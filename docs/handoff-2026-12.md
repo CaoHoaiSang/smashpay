@@ -167,6 +167,13 @@ Lý do và cách thay thế ở bảng "Từ chối và lý do" bên dưới.
 - **Thông báo đẩy (Web Push) — CHƯA LÀM, chờ duyệt thư viện:** cần cài **`pywebpush`** (gửi Web Push từ server theo chuẩn VAPID; kéo theo `py-vapid`, `http-ece`, `cryptography`, `requests`) và tạo **cặp khóa VAPID** đặt ở biến môi trường trên Botkeep (`SMASHPAY_VAPID_PUBLIC`, `SMASHPAY_VAPID_PRIVATE`, `SMASHPAY_VAPID_SUBJECT` = mailto của chủ web) — **không** ghi vào code. Khi được duyệt: bảng `push_subscriptions` (theo nhóm + thành viên), nút "Nhắc mình khi có buổi mới" (chỉ lúc bấm mới hỏi quyền), 3 công tắc riêng (lời chúc / nhắc đăng ký buổi tới / nhắc khoản chưa trả), `sw.js` thêm `push` + `notificationclick`. iPhone chỉ nhận Web Push khi đã cài ra màn hình chính (iOS 16.4+).
 - **Thử:** `test_pwa.py` (manifest + icon đúng kích thước, maskable nền kín, icon iPhone 180 không trong suốt, `sw.js` ở gốc không dùng `caches` / `indexedDB`, không hỏi quyền thông báo). Trình duyệt: service worker đăng ký ở phạm vi `/`; giả lập sự kiện cài của Chrome → nút "Cài lên màn hình" gọi hộp cài 1 lần rồi ẩn; giả lập iPhone Safari → lời mời sau khi trả đủ hiện 1 lần, lần 2 bị chặn; giả lập Zalo → hướng dẫn mở bằng trình duyệt. **Chưa thử trên điện thoại thật** (Chrome Android "Cài đặt ứng dụng", iPhone "Thêm vào MH chính") — cần làm sau deploy.
 
+### Đợt 5.3 Đồng host: xong (chưa deploy)
+
+- **Code đã có (Đợt 0):** mọi máy vào bằng **mã chủ** đều thành chủ nhóm (nhiều máy chủ cùng lúc được), danh sách máy + gỡ máy, không gỡ được máy chủ cuối cùng. Thiếu: cho một **máy đã duyệt** làm đồng host mà **không phải đưa mã chủ** (đưa mã chủ thì ai cầm mã cũng vào được, và muốn thu lại phải đổi mã cho cả nhóm), và hạ quyền.
+- **Đã làm:** `POST /api/group/devices/{device_key}/role {role: owner|member}` (chỉ chủ nhóm). Popup "Máy đang vào nhóm": mỗi máy khác có nút **"Cho làm đồng host"** (hỏi lại: "có toàn quyền như chủ nhóm… chỉ chọn người bạn tin") / **"Bỏ quyền host"**; nhãn "Chủ nhóm / đồng host". Có hiệu lực ngay ở lần gọi tiếp theo của máy đó. Không tự đổi quyền chính máy mình (nhờ chủ khác), tối đa **6 máy chủ** (~ chủ nhóm + 2 đồng host, mỗi người 2 máy) → 409. Sự kiện `cohost` (`promote` / `demote`).
+- **Lưu ý cho chủ dự án:** mọi máy chủ ngang quyền (không có "chủ gốc"), nên đồng host cũng gỡ được máy của chủ nhóm. Muốn phân cấp (đồng host không gỡ được chủ, không xem mã chủ) thì cần thêm cột vai trò riêng — báo nếu cần.
+- **Thử:** `test_cohost.py` (nâng quyền có hiệu lực ngay, tự đổi quyền mình → 400, hạ quyền → mất quyền chủ, vai trò lạ → 422, máy nhóm khác → 404, giới hạn số máy chủ → 409). Trình duyệt: nâng "Máy của Minh" thành đồng host.
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

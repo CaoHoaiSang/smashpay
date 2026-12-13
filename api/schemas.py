@@ -99,6 +99,12 @@ class GroupJoin(BaseModel):
     code: str = Field(..., min_length=4, max_length=20)
 
 
+class DeviceRoleIn(BaseModel):
+    """Đồng host (Đợt 5.3): give an approved device the owner's rights, or take them back."""
+
+    role: Literal["owner", "member"]
+
+
 class GroupRequestIn(BaseModel):
     code: str = Field(..., min_length=4, max_length=20)
     display_name: str = Field(..., min_length=1, max_length=40)

@@ -808,9 +808,16 @@ function renderDeviceLists(requests, devices) {
         <div class="device-row">
           <div>
             <strong>${escapeHtml(d.label)}</strong>
-            <div class="muted small">${d.role === "owner" ? "Chủ nhóm" : "Thành viên"}${d.is_current ? " · Máy này" : ""}</div>
+            <div class="muted small">${d.role === "owner" ? "Chủ nhóm / đồng host" : "Thành viên"}${d.is_current ? " · Máy này" : ""}</div>
           </div>
-          ${d.is_current ? "" : `<button type="button" class="btn btn-danger btn-xs" data-revoke-device="${escapeHtml(d.device_key)}">Gỡ</button>`}
+          ${
+            d.is_current
+              ? ""
+              : `<div class="action-row">
+                  <button type="button" class="btn btn-secondary btn-xs" data-device-role="${d.role === "owner" ? "member" : "owner"}" data-device-key="${escapeHtml(d.device_key)}">${d.role === "owner" ? "Bỏ quyền host" : "Cho làm đồng host"}</button>
+                  <button type="button" class="btn btn-danger btn-xs" data-revoke-device="${escapeHtml(d.device_key)}">Gỡ</button>
+                </div>`
+          }
         </div>`).join("")
     : `<p class="muted small">Chưa có máy nào.</p>`;
 }
@@ -1250,8 +1257,21 @@ function bindGroupEvents() {
       const approve = e.target.closest("[data-approve-request]");
       const reject = e.target.closest("[data-reject-request]");
       const revoke = e.target.closest("[data-revoke-device]");
+      const roleBtn = e.target.closest("[data-device-role]");
       try {
-        if (approve) {
+        if (roleBtn) {
+          const promote = roleBtn.dataset.deviceRole === "owner";
+          const ask = promote
+            ? "Cho máy này làm đồng host? Máy đó có toàn quyền như chủ nhóm: sửa / xóa buổi, duyệt máy, quỹ, mã chủ. Chỉ chọn người bạn tin."
+            : "Bỏ quyền host của máy này? Máy vẫn ở trong nhóm như thành viên.";
+          if (!confirm(ask)) return;
+          await api(`/api/group/devices/${encodeURIComponent(roleBtn.dataset.deviceKey)}/role`, {
+            method: "POST",
+            body: JSON.stringify({ role: roleBtn.dataset.deviceRole }),
+          });
+          showToast(promote ? "Đã thêm đồng host. Máy đó mở lại app là có quyền." : "Đã bỏ quyền host.");
+          await openDevices();
+        } else if (approve) {
           await api(`/api/group/requests/${approve.dataset.approveRequest}/approve`, { method: "POST" });
           showToast("Đã duyệt máy này.");
           await openDevices();

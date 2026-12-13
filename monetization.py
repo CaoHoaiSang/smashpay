@@ -60,6 +60,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "khai_xuan",
         "shuttle_points",
         "pwa",
+        "cohost",
         "signup_remind",
         "reliability",
         "fund_link_view",

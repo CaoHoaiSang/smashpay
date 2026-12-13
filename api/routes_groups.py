@@ -19,9 +19,9 @@ from api.deps import (
     require_access,
     require_owner,
 )
-from api.schemas import GroupCreate, GroupJoin, GroupRequestIn
+from api.schemas import DeviceRoleIn, GroupCreate, GroupJoin, GroupRequestIn
 from database import DB_PATH, db_cursor, make_code
-from monetization import group_pro_status
+from monetization import group_pro_status, record_monetization_event
 from referrals import referral_summary, resolve_referrer
 
 router = APIRouter()
@@ -367,6 +367,42 @@ def revoke_device(device_key: str, access: Dict[str, Any] = Depends(require_owne
             (row["token"], access["group_id"]),
         )
         return {"ok": True}
+
+
+# Đồng host (Đợt 5.3): the owner and up to 2 co-hosts, about two devices each. Every owner
+# device has the same rights (there is no "first owner"), so the list shows who is host.
+MAX_OWNER_DEVICES = 6
+
+
+@router.post("/api/group/devices/{device_key}/role")
+def set_device_role(device_key: str, payload: DeviceRoleIn, access: Dict[str, Any] = Depends(require_owner)):
+    """Make an approved device a co-host without sharing the owner code, or take it back."""
+    key = _normalize_code(device_key)
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT token, role FROM access_tokens WHERE group_id = ? AND device_key = ? AND status = 'active'",
+            (access["group_id"], key),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không thấy máy này.")
+        if row["token"] == access["token"]:
+            raise HTTPException(status_code=400, detail="Không đổi quyền của chính máy này. Nhờ một chủ nhóm khác làm giúp.")
+        if row["role"] == payload.role:
+            return {"ok": True, "role": payload.role}
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM access_tokens WHERE group_id = ? AND role = 'owner' AND status = 'active'",
+            (access["group_id"],),
+        )
+        owners = int(cur.fetchone()["n"] or 0)
+        if payload.role == "owner" and owners >= MAX_OWNER_DEVICES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Nhóm đã có {MAX_OWNER_DEVICES} máy chủ nhóm. Bỏ quyền một máy cũ trước khi thêm đồng host.",
+            )
+        cur.execute("UPDATE access_tokens SET role = ? WHERE token = ?", (payload.role, row["token"]))
+        record_monetization_event(cur, "cohost", "promote" if payload.role == "owner" else "demote", group_id=access["group_id"])
+        return {"ok": True, "role": payload.role}
 
 
 @router.post("/api/group/invite/rotate")
