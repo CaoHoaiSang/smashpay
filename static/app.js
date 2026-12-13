@@ -1046,7 +1046,7 @@ function bindGroupEvents() {
         const res = await fetch("/api/groups", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(ref ? { name, ref } : { name }),
+          body: JSON.stringify(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -1472,6 +1472,8 @@ async function initApp() {
   if (refToken) openRefereePage(refToken);
   const fundToken = new URLSearchParams(window.location.search).get("quy");
   if (fundToken) openPublicFund(fundToken);
+  const payToken = new URLSearchParams(window.location.search).get("tra");
+  if (payToken) openPublicPay(payToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -4283,6 +4285,7 @@ function bindFundEvents() {
     true
   );
   bindPublicFundEvents();
+  bindPublicPayEvents();
   document.getElementById("session-fund-box")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-fund-apply]")) return applySessionFund();
     if (e.target.closest("[data-fund-undo]")) return undoSessionFund();
@@ -7793,6 +7796,8 @@ function renderCurrentSession() {
   const { session, participants, expenses, summary, settlements } = state.current;
   prefetchSessionHighlights(session);
   renderSessionHighlights();
+  if (!session.is_template) ensurePayLink(session.id);
+  renderZaloShortExtras();
 
   document.getElementById("sess-title").textContent = session.title;
   document.getElementById("sess-date-badge").textContent = session.played_at;
@@ -8024,6 +8029,7 @@ function renderSettlementsList(settlements) {
                     : `<span class="muted small text-amber">Chưa có STK ngân hàng của ${escapeHtml(s.to_name)}</span>`
                 }
               </div>
+              ${payClaimHtml(s)}
             </div>
           </div>
           <div class="settlement-right">
@@ -9090,7 +9096,8 @@ window.openQrModal = function (settlementId) {
   state.qrTarget = s;
 
   const sessDate = state.current.session.played_at.split("-").reverse().slice(0, 2).join("/");
-  const addInfo = withPayCode(s.pay_code, removeVietnameseTones(`Cau long ${sessDate} ${s.from_name} chuyen ${s.to_name}`));
+  // Short note with the evening's code ("CL 1312 Thao"): fits every bank's note box.
+  const addInfo = withPayCode(s.pay_code, removeVietnameseTones(`CL ${sessDate.replace("/", "")} ${s.from_name}`), 40);
   renderQrModal(s, addInfo, `${s.from_name} chuyển cho ${s.to_name}`);
 };
 
@@ -9128,6 +9135,7 @@ function renderQrModal(s, addInfo, subtitle) {
   btnPaid.textContent = s.is_paid ? `✓ Đã chuyển (${formatPaidTime(s.paid_at)})` : "✓ Đánh dấu đã chuyển";
   btnPaid.disabled = Boolean(s.is_paid);
   renderQrAutopay(s);
+  renderQrQuick(s, addInfo);
 
   openModal("modal-qr");
   startQrWatch();
@@ -9198,7 +9206,9 @@ function copyZaloSummary() {
   if (h?.next_signup) {
     lines.push(`📅 Buổi tới ${signupWhen(h.next_signup.starts_at)} — ghi tên giữ chỗ: ${signupLink(h.next_signup.token)}`);
   }
-  lines.push(`🔗 Xem chi tiết & quét mã VietQR: ${window.location.href}`);
+  const payLink = payLinks[session.id];
+  if (payLink) lines.push(`👉 Mỗi bạn bấm vào, chọn tên mình để lấy mã QR: ${payLink}`);
+  else lines.push(`🔗 Xem chi tiết & quét mã VietQR: ${window.location.href}`);
 
   const text = lines.join("\n");
   const btn = document.getElementById("btn-copy-zalo");
@@ -9515,6 +9525,8 @@ function bindEvents() {
   document.getElementById("btn-goto-members").addEventListener("click", () => switchTab("members"));
   document.getElementById("btn-add-member").addEventListener("click", openAddMemberModal);
   document.getElementById("btn-copy-zalo").addEventListener("click", copyZaloSummary);
+  document.getElementById("btn-zalo-short")?.addEventListener("click", copyZaloShort);
+  bindQrQuickEvents();
 
   const btnAddCouple = document.getElementById("btn-add-session-couple");
   if (btnAddCouple) {
@@ -13650,10 +13662,13 @@ function captureReferralFromUrl() {
   const url = new URL(window.location.href);
   const ref = (url.searchParams.get("ref") || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
   if (!url.searchParams.has("ref")) return;
+  const src = (url.searchParams.get("src") || "").replace(/[^a-z_]/gi, "").toLowerCase().slice(0, 16);
   if (ref.length >= 4 && ref.length <= 12) {
-    localStorage.setItem(REFERRAL_KEY, JSON.stringify({ code: ref, at: Date.now() }));
+    localStorage.setItem(REFERRAL_KEY, JSON.stringify({ code: ref, at: Date.now(), src }));
+    trackMonetizationEvent("ref_open", src || "link");
   }
   url.searchParams.delete("ref");
+  url.searchParams.delete("src");
   window.history.replaceState(null, "", url.pathname + url.search + url.hash);
 }
 
@@ -13664,6 +13679,15 @@ function pendingReferralCode() {
   } catch (_) {}
   localStorage.removeItem(REFERRAL_KEY);
   return "";
+}
+
+function pendingReferralSource() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REFERRAL_KEY) || "null");
+    return (saved && saved.src) || "";
+  } catch (_) {
+    return "";
+  }
 }
 
 async function loadReferral() {
@@ -15411,6 +15435,538 @@ function bindStoryEvents() {
     storyState.index = Math.max(0, Math.min(storyState.cards.length - 1, storyState.index + (dx < 0 ? 1 : -1)));
     renderRecapStory();
   }, { passive: true });
+}
+
+// ---------- Trang trả tiền của một buổi (/?tra=<token>) ----------
+// The link at the end of the short Zalo message. Whoever opens it picks their own name
+// and sees only their own transfers, with copy buttons, a QR to save and "Mình đã chuyển"
+// (a report a device of the group confirms). After paying: an invite to make their own
+// group (?ref=…&src=pay), never before or during the transfer.
+
+const PAY_ME_KEY = "smashpay.payMe";
+const BANK_APP_KEY = "smashpay.bankApp";
+const payPublic = { token: "", data: null, busy: false, qrFiles: {} };
+
+function payMeFor(token) {
+  try {
+    return Number(JSON.parse(localStorage.getItem(PAY_ME_KEY) || "{}")[token]) || 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function savePayMe(token, memberId) {
+  let all = {};
+  try {
+    all = JSON.parse(localStorage.getItem(PAY_ME_KEY) || "{}") || {};
+  } catch (_) {}
+  if (memberId) all[token] = memberId;
+  else delete all[token];
+  const keys = Object.keys(all);
+  if (keys.length > 40) delete all[keys[0]];
+  localStorage.setItem(PAY_ME_KEY, JSON.stringify(all));
+}
+
+async function payPublicApi(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { "Content-Type": "application/json", "X-Device-Key": signupDeviceKey(), ...(opts.headers || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(errorDetail(data, "Có lỗi xảy ra, thử lại nhé."));
+  return data;
+}
+
+function payPublicPath(extra = "") {
+  const me = payMeFor(payPublic.token);
+  return `/api/public/pay/${payPublic.token}${extra}${me ? `${extra.includes("?") ? "&" : "?"}me=${me}` : ""}`;
+}
+
+async function openPublicPay(token) {
+  payPublic.token = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  if (!payPublic.token) return;
+  openModal("modal-pay-public");
+  const body = document.getElementById("pay-public-body");
+  if (body && !payPublic.data) body.innerHTML = `<p class="muted small">Đang mở trang trả tiền…</p>`;
+  try {
+    payPublic.data = await payPublicApi(payPublicPath());
+    trackMonetizationEvent("pay_open", payPublic.data.me ? "me" : "pick");
+  } catch (err) {
+    payPublic.data = null;
+    if (body) body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderPublicPay();
+}
+
+function payShortDate(iso) {
+  const d = String(iso || "").slice(0, 10).split("-");
+  return d.length === 3 ? `${d[2]}/${d[1]}` : "";
+}
+
+function payInviteHtml(d) {
+  if (!d.ref_code) return "";
+  return `<div class="pay-invite">
+    ${iconImg("racket", "ico-lg")}
+    <div>
+      <p><strong>Nhóm bạn cũng chơi cầu?</strong> Tạo buổi chơi và chia tiền miễn phí — không cần cài app.</p>
+      <button type="button" class="btn btn-secondary btn-sm" data-pay-invite>Tạo nhóm của bạn</button>
+    </div>
+  </div>`;
+}
+
+function bankDeeplinkUrl(p, appId) {
+  const f = state.monetization?.features || {};
+  if (!f.bank_deeplink || !f.deeplink_template || !appId) return "";
+  const bank = (VIETQR_BANK_CODES[String(p.bank_id || "").toUpperCase()] || p.bank_id || "").toString();
+  return f.deeplink_template
+    .replace("{app}", encodeURIComponent(appId))
+    .replace("{account}", encodeURIComponent(p.account_no || ""))
+    .replace("{bank}", encodeURIComponent(bank))
+    .replace("{amount}", encodeURIComponent(String(Math.round(Number(p.amount) || 0))))
+    .replace("{note}", encodeURIComponent(p.note || ""));
+}
+
+function bankAppHtml(p, key) {
+  const f = state.monetization?.features || {};
+  if (!f.bank_deeplink || !(f.deeplink_apps || []).length || !p.account_no) return "";
+  const chosen = localStorage.getItem(BANK_APP_KEY) || "";
+  const url = bankDeeplinkUrl(p, chosen);
+  return `<div class="pay-bankapp">
+    <select data-bankapp-pick="${escapeHtml(key)}" aria-label="App ngân hàng của bạn">
+      <option value="">— App ngân hàng của bạn —</option>
+      ${f.deeplink_apps.map((a) => `<option value="${escapeHtml(a.id)}"${a.id === chosen ? " selected" : ""}>${escapeHtml(a.name)}</option>`).join("")}
+    </select>
+    ${url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(url)}" rel="noopener" data-bankapp-open>Mở app ngân hàng</a>` : ""}
+  </div>`;
+}
+
+function payCopyButtonsHtml(p, key, withAcc = true) {
+  return `<div class="pay-copy-row">
+    ${withAcc && p.account_no ? `<button type="button" class="btn btn-ghost btn-sm" data-pay-copy="acc" data-key="${escapeHtml(key)}">Chép STK</button>` : ""}
+    <button type="button" class="btn btn-ghost btn-sm" data-pay-copy="amount" data-key="${escapeHtml(key)}">Chép số tiền</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-pay-copy="note" data-key="${escapeHtml(key)}">Chép nội dung</button>
+  </div>`;
+}
+
+function renderPublicPay() {
+  const d = payPublic.data;
+  const body = document.getElementById("pay-public-body");
+  if (!d || !body) return;
+  const s = d.session;
+  const head = `<div class="pay-head">
+      ${iconImg("racket", "ico-lg")}
+      <div><small>${escapeHtml(d.group_name)}</small><h4>${escapeHtml(s.title)} · ${escapeHtml(payShortDate(s.played_at))}</h4></div>
+    </div>
+    <p class="pay-summary">👥 ${d.people} người${d.per_person ? ` · 💸 ~${vnd(d.per_person)}/người` : ""} · ✅ ${d.done}/${d.people} bạn đã xong</p>`;
+  if (!d.me) {
+    body.innerHTML = `${head}
+      <p class="pay-ask">Bạn là ai? Chọn tên mình để xem số tiền và mã QR của bạn.</p>
+      <div class="fundpub-names">${d.names
+        .map(
+          (n) => `<button type="button" class="fundpub-name" data-pay-pick="${n.id}">
+            <span class="avatar-sm" style="${getAvatarStyle(n.name, n.id)}">${getInitials(n.name)}</span>
+            <span>${escapeHtml(n.name)}</span>
+          </button>`
+        )
+        .join("")}</div>
+      <p class="fundpub-privacy">🔒 Trang này không ghi ai chưa trả. Mỗi người chỉ cần xem phần của mình.</p>`;
+    return;
+  }
+  const me = d.me;
+  const open = me.pays.filter((p) => !p.is_paid);
+  let main = "";
+  if (!me.pays.length) {
+    main = me.receive_count
+      ? `<div class="pay-done">🙌 Bạn đã ứng tiền buổi này — sẽ nhận <strong>${vnd(me.receive_total)}</strong> từ ${me.receive_count} bạn${
+          me.receive_open ? ` (còn chờ ${vnd(me.receive_open)})` : ", đã nhận đủ"
+        }.</div>`
+      : `<div class="pay-done">🎉 Bạn không phải chuyển cho ai buổi này.</div>`;
+  } else {
+    main = me.pays
+      .map((p, i) => {
+        const key = String(i);
+        if (p.is_paid) {
+          return `<div class="pay-card is-paid">✅ Đã trả <strong>${vnd(p.amount)}</strong> cho ${escapeHtml(p.to_name)}${
+            p.paid_at ? ` · ${escapeHtml(formatPaidTime(p.paid_at))}` : ""
+          }</div>`;
+        }
+        const qr = p.bank_id && p.account_no
+          ? `<img class="pay-qr" alt="Mã VietQR ${vnd(p.amount)}" src="${escapeHtml(
+              buildVietQrUrl({
+                bankId: p.bank_id,
+                accountNo: p.account_no,
+                accountName: p.account_name || removeVietnameseTones(p.to_name).toUpperCase(),
+                amount: p.amount,
+                addInfo: p.note,
+              })
+            )}" />`
+          : `<p class="muted small">${escapeHtml(p.to_name)} chưa thêm số tài khoản vào app — hỏi trong nhóm nhé.</p>`;
+        const claim = p.claim
+          ? `<p class="pay-claim">⏳ Đã báo chuyển ${escapeHtml(formatPaidTime(p.claim.created_at))} · chờ ${escapeHtml(p.to_name)} xác nhận${
+              p.claim.mine ? ` <button type="button" class="btn-link-tip" data-pay-cancel="${p.claim.id}">Hủy</button>` : ""
+            }</p>`
+          : `<button type="button" class="btn btn-primary pay-paid" data-pay-paid="${key}">Mình đã chuyển</button>
+             <small class="muted">Bấm sau khi chuyển xong — ${escapeHtml(p.to_name)} kiểm tra tài khoản rồi xác nhận.</small>`;
+        return `<div class="pay-card">
+          <div class="pay-card-head"><span>Chuyển cho <strong>${escapeHtml(p.to_name)}</strong></span><strong class="pay-amount">${vnd(p.amount)}</strong></div>
+          ${qr}
+          ${
+            p.account_no
+              ? `<p class="pay-acc"><strong>${escapeHtml(p.bank_id)} · ${escapeHtml(p.account_no)}</strong>${p.account_name ? ` · ${escapeHtml(p.account_name)}` : ""}<br><small>Nội dung: ${escapeHtml(p.note)}${p.autopay ? " · ⚡ tiền về là tự đánh dấu" : ""}</small></p>`
+              : ""
+          }
+          ${payCopyButtonsHtml(p, key)}
+          <div class="pay-tools">
+            ${p.bank_id && p.account_no ? `<button type="button" class="btn btn-secondary btn-sm" data-pay-saveqr="${key}">${iconImg("picture")} Lưu mã QR</button>` : ""}
+          </div>
+          ${bankAppHtml(p, key)}
+          ${claim}
+        </div>`;
+      })
+      .join("");
+  }
+  const showInvite = !open.length || open.some((p) => p.claim);
+  body.innerHTML = `${head}
+    <div class="fundpub-me">
+      <span class="avatar-sm" style="${getAvatarStyle(me.name, me.member_id)}">${getInitials(me.name)}</span>
+      <div><small>Phần của bạn${me.consumed ? `: ${vnd(me.consumed)}` : ""}</small><h4>${escapeHtml(me.name)}</h4></div>
+      <button type="button" class="btn-link-tip" data-pay-switch>Không phải bạn?</button>
+    </div>
+    ${main}
+    ${showInvite ? payInviteHtml(d) : ""}`;
+  prepareQrFiles(me.pays);
+}
+
+async function prepareQrFiles(pays) {
+  // Ready before the tap: iPhone only opens the share sheet straight from a tap.
+  payPublic.qrFiles = {};
+  const ref = payPublic.data?.ref_code;
+  const link = `${window.location.origin}/?ref=${encodeURIComponent(ref || "")}&src=qr`;
+  for (let i = 0; i < pays.length; i += 1) {
+    const p = pays[i];
+    if (p.is_paid || !p.bank_id || !p.account_no) continue;
+    try {
+      payPublic.qrFiles[String(i)] = await buildQrPicture({ ...p, toName: p.to_name }, ref ? link : window.location.origin);
+    } catch (_) {}
+  }
+}
+
+// A PNG of the VietQR with a small "Chia tiền bằng SmashPay" corner, drawn on the phone
+// (img.vietqr.io allows cross-origin reads of its SVG).
+async function buildQrPicture(p, refLink) {
+  const url = buildVietQrUrl({
+    bankId: p.bank_id,
+    accountNo: p.account_no,
+    accountName: p.account_name || removeVietnameseTones(p.toName || "").toUpperCase(),
+    amount: p.amount,
+    addInfo: p.note,
+  });
+  const res = await fetch(url, { mode: "cors" });
+  if (!res.ok) throw new Error("Không tải được mã QR.");
+  const svg = await res.blob();
+  const objectUrl = URL.createObjectURL(svg);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("Không vẽ được mã QR."));
+      im.src = objectUrl;
+    });
+    const W = 900;
+    const ratio = (img.naturalHeight || img.height || 1) / (img.naturalWidth || img.width || 1);
+    const qrW = 760;
+    const qrH = Math.round(qrW * ratio);
+    const H = 150 + qrH + 170;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#065f46";
+    ctx.textAlign = "center";
+    ctx.font = `800 42px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, `Chuyển cho ${p.toName || ""} · ${vnd(p.amount)}`, W - 80), W / 2, 70);
+    ctx.fillStyle = "#57534e";
+    ctx.font = `600 28px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, `Nội dung: ${p.note || ""}`, W - 80), W / 2, 116);
+    ctx.drawImage(img, (W - qrW) / 2, 140, qrW, qrH);
+    // Small corner: where the picture came from.
+    const y = H - 110;
+    ctx.fillStyle = "#ecfdf5";
+    roundRect(ctx, 40, y, W - 80, 80, 40);
+    ctx.fill();
+    ctx.fillStyle = "#047857";
+    ctx.font = `700 28px ${SHARE_FONT}`;
+    // A picture's link cannot be tapped: the site name is enough.
+    ctx.fillText(fitText(ctx, `Chia tiền bằng SmashPay · ${String(refLink || "").replace(/^https?:\/\//, "").split(/[/?#]/)[0]}`, W - 140), W / 2, y + 50);
+    ctx.textAlign = "left";
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("Trình duyệt không tạo được ảnh.");
+    return new File([blob], `ma-qr-${removeVietnameseTones(p.toName || "chuyen-khoan").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`, { type: "image/png" });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function shareOrDownloadFile(file, title) {
+  if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title });
+      return "native";
+    } catch (err) {
+      if (err && err.name === "AbortError") return "abort";
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return "download";
+}
+
+function flashCopied(btn, label = "Đã chép") {
+  if (!btn) return;
+  if (!btn.dataset.label) btn.dataset.label = btn.innerHTML;
+  btn.innerHTML = `✓ ${label}`;
+  btn.classList.add("is-copied");
+  clearTimeout(btn._copiedTimer);
+  btn._copiedTimer = setTimeout(() => {
+    btn.innerHTML = btn.dataset.label;
+    btn.classList.remove("is-copied");
+  }, 2000);
+}
+
+function copyPlain(text, btn, okToast) {
+  // Called straight from the tap (no await before it): iPhone refuses clipboard writes later.
+  const done = () => {
+    flashCopied(btn);
+    if (okToast) showToast(okToast);
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => {
+      window.prompt("Chép nội dung bên dưới:", text);
+      done();
+    });
+  } else {
+    window.prompt("Chép nội dung bên dưới:", text);
+    done();
+  }
+}
+
+function payCopyValue(p, what) {
+  if (what === "acc") return String(p.account_no || "").replace(/\s+/g, "");
+  if (what === "amount") return String(Math.round(Number(p.amount) || 0));
+  return String(p.note || "");
+}
+
+function bindPublicPayEvents() {
+  const body = document.getElementById("pay-public-body");
+  if (!body) return;
+  body.addEventListener("change", (e) => {
+    const pick = e.target.closest("[data-bankapp-pick]");
+    if (!pick) return;
+    if (pick.value) localStorage.setItem(BANK_APP_KEY, pick.value);
+    else localStorage.removeItem(BANK_APP_KEY);
+    renderPublicPay();
+  });
+  body.addEventListener("click", async (e) => {
+    const d = payPublic.data;
+    if (!d) return;
+    const pick = e.target.closest("[data-pay-pick]");
+    if (pick) {
+      savePayMe(payPublic.token, Number(pick.dataset.payPick));
+      return openPublicPay(payPublic.token);
+    }
+    if (e.target.closest("[data-pay-switch]")) {
+      savePayMe(payPublic.token, 0);
+      return openPublicPay(payPublic.token);
+    }
+    const copy = e.target.closest("[data-pay-copy]");
+    if (copy && d.me) {
+      const p = d.me.pays[Number(copy.dataset.key)];
+      if (!p) return;
+      trackMonetizationEvent("pay_copy", copy.dataset.payCopy);
+      return copyPlain(payCopyValue(p, copy.dataset.payCopy), copy);
+    }
+    const save = e.target.closest("[data-pay-saveqr]");
+    if (save && d.me) {
+      const file = payPublic.qrFiles[save.dataset.paySaveqr];
+      if (!file) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
+      trackMonetizationEvent("pay_copy", "save_qr");
+      const how = await shareOrDownloadFile(file, "Mã VietQR");
+      if (how === "download") showToast("Đã tải mã QR về máy.");
+      return;
+    }
+    if (e.target.closest("[data-bankapp-open]")) trackMonetizationEvent("pay_copy", "bank_app");
+    const paid = e.target.closest("[data-pay-paid]");
+    if (paid && d.me && !payPublic.busy) {
+      const p = d.me.pays[Number(paid.dataset.payPaid)];
+      if (!p) return;
+      payPublic.busy = true;
+      paid.disabled = true;
+      try {
+        payPublic.data = await payPublicApi(`/api/public/pay/${payPublic.token}/claims`, {
+          method: "POST",
+          body: JSON.stringify({ from_member_id: d.me.member_id, to_member_id: p.to_member_id, device_key: signupDeviceKey() }),
+        });
+        showToast(`Đã báo ${p.to_name}. Cảm ơn bạn! 🙏`);
+        renderPublicPay();
+      } catch (err) {
+        showToast(err.message);
+        paid.disabled = false;
+      } finally {
+        payPublic.busy = false;
+      }
+      return;
+    }
+    const cancel = e.target.closest("[data-pay-cancel]");
+    if (cancel) {
+      try {
+        payPublic.data = await payPublicApi(payPublicPath(`/claims/${Number(cancel.dataset.payCancel)}/cancel`), {
+          method: "POST",
+          body: JSON.stringify({ device_key: signupDeviceKey() }),
+        });
+        renderPublicPay();
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+    if (e.target.closest("[data-pay-invite]") && d.ref_code) {
+      localStorage.setItem(REFERRAL_KEY, JSON.stringify({ code: d.ref_code, at: Date.now(), src: "pay" }));
+      trackMonetizationEvent("ref_open", "pay");
+      closeModal("modal-pay-public");
+      await openGroupGate(true);
+      document.getElementById("group-create-name")?.focus();
+    }
+  });
+}
+
+// ---------- Trong app: báo "Mình đã chuyển", tin Zalo ngắn, chuyển khoản nhanh ----------
+
+window.confirmPayClaim = async function (claimId, ok) {
+  try {
+    state.current = await api(`/api/settlement-claims/${claimId}/${ok ? "confirm" : "dismiss"}`, { method: "POST" });
+    renderCurrentSession();
+    await loadSessions();
+    showToast(ok ? "Đã đánh dấu đã trả 👍" : "Đã bỏ lần báo này.");
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+function payClaimHtml(s) {
+  if (!s.claim || s.is_paid) return "";
+  return `<div class="claim-row">📩 <span><strong>${escapeHtml(s.from_name)}</strong> báo đã chuyển ${escapeHtml(formatPaidTime(s.claim.created_at))}</span>
+    <button type="button" class="btn btn-primary btn-xs" onclick="confirmPayClaim(${s.claim.id}, true)">Đã nhận</button>
+    <button type="button" class="btn btn-ghost btn-xs" onclick="confirmPayClaim(${s.claim.id}, false)">Chưa thấy</button>
+  </div>`;
+}
+
+const payLinks = {};
+
+async function ensurePayLink(sessionId) {
+  if (!sessionId || payLinks[sessionId]) return payLinks[sessionId] || "";
+  try {
+    const data = await api(`/api/sessions/${sessionId}/pay-link`, { method: "POST" });
+    payLinks[sessionId] = `${window.location.origin}/?tra=${encodeURIComponent(data.token)}`;
+  } catch (_) {}
+  return payLinks[sessionId] || "";
+}
+
+function zaloGreetingLine() {
+  const g = typeof noticeState === "object" ? noticeState.greeting : null;
+  return g && g.zalo_line ? String(g.zalo_line) : "";
+}
+
+function shortZaloText(includeGreeting) {
+  const { session, summary, settlements, participants } = state.current;
+  const people = (participants || []).length;
+  const owing = new Set(settlements.filter((s) => !s.is_paid).map((s) => Number(s.from_member_id)));
+  const done = (participants || []).filter((p) => !owing.has(Number(p.id))).length;
+  const per = people ? Math.round(summary.total_spent / people / 1000) * 1000 : 0;
+  const lines = [`🏸 ${session.title} · ${payShortDate(session.played_at)}`];
+  lines.push(`👥 ${people} người${per ? ` · 💸 ${vnd(per)}/người` : ""}`);
+  if (!settlements.length) lines.push("✅ Không ai phải chuyển khoản buổi này.");
+  else if (done >= people) lines.push("✅ Cả nhóm đã trả đủ, cảm ơn mọi người! 🎉");
+  else lines.push(`✅ ${done}/${people} bạn đã trả, còn ${people - done} bạn nhé!`);
+  const greeting = includeGreeting ? zaloGreetingLine() : "";
+  if (greeting) lines.push(greeting);
+  const link = payLinks[session.id] || "";
+  if (link) lines.push(`👉 ${link}`);
+  return lines.join("\n");
+}
+
+function renderZaloShortExtras() {
+  const box = document.getElementById("zalo-greeting-toggle");
+  if (!box) return;
+  const line = zaloGreetingLine();
+  box.classList.toggle("hidden", !line);
+  if (line) {
+    const label = box.querySelector("span");
+    if (label) label.textContent = `Kèm lời chúc: ${line}`;
+  }
+}
+
+function copyZaloShort() {
+  if (!state.current) return;
+  const btn = document.getElementById("btn-zalo-short");
+  const withGreeting = document.getElementById("zalo-greeting-check")?.checked !== false;
+  const text = shortZaloText(withGreeting);
+  trackMonetizationEvent("zalo_short", payLinks[state.current.session.id] ? "link" : "nolink");
+  copyPlain(text, btn, "Đã chép tin. Dán vào nhóm Zalo nhé!");
+  if (!payLinks[state.current.session.id]) ensurePayLink(state.current.session.id);
+}
+
+// QR popup in the app: copy amount / note, save the QR picture, open the bank app.
+let qrModalFile = null;
+
+async function renderQrQuick(s, addInfo) {
+  const box = document.getElementById("qr-quick");
+  if (!box) return;
+  qrModalFile = null;
+  const p = { bank_id: s.to_bank_id, account_no: s.to_account_no, account_name: s.to_account_name, amount: s.amount, note: addInfo, to_name: s.to_name };
+  state.qrQuick = p;
+  // "Copy STK" is already the popup's own button below.
+  box.innerHTML = `${payCopyButtonsHtml(p, "qr", false)}
+    ${s.to_bank_id && s.to_account_no ? `<div class="pay-tools"><button type="button" class="btn btn-secondary btn-sm" data-qr-save>${iconImg("picture")} Lưu mã QR</button></div>` : ""}
+    ${bankAppHtml(p, "qr")}`;
+  if (s.to_bank_id && s.to_account_no) {
+    try {
+      const ref = await loadReferral();
+      qrModalFile = await buildQrPicture({ ...p, toName: s.to_name }, ref?.ref_code ? `${window.location.origin}/?ref=${ref.ref_code}&src=qr` : window.location.origin);
+    } catch (_) {}
+  }
+}
+
+function bindQrQuickEvents() {
+  const box = document.getElementById("qr-quick");
+  if (!box) return;
+  box.addEventListener("click", async (e) => {
+    const p = state.qrQuick;
+    if (!p) return;
+    const copy = e.target.closest("[data-pay-copy]");
+    if (copy) return copyPlain(payCopyValue(p, copy.dataset.payCopy), copy);
+    if (e.target.closest("[data-qr-save]")) {
+      if (!qrModalFile) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
+      const how = await shareOrDownloadFile(qrModalFile, "Mã VietQR");
+      if (how === "download") showToast("Đã tải mã QR về máy.");
+    }
+  });
+  box.addEventListener("change", (e) => {
+    const pick = e.target.closest("[data-bankapp-pick]");
+    if (!pick || !state.qrQuick) return;
+    if (pick.value) localStorage.setItem(BANK_APP_KEY, pick.value);
+    else localStorage.removeItem(BANK_APP_KEY);
+    const holder = box.querySelector(".pay-bankapp");
+    if (holder) holder.outerHTML = bankAppHtml(state.qrQuick, "qr");
+  });
 }
 
 function bindGrowthEvents() {

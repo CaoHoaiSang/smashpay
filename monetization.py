@@ -67,6 +67,10 @@ ALLOWED_EVENT_TYPES = frozenset(
         "notice_close",
         "notice_cta",
         "recap_story",
+        "ref_open",
+        "pay_open",
+        "pay_copy",
+        "zalo_short",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -290,7 +294,7 @@ def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
         except json.JSONDecodeError:
             pass
     overlaid = {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
-    for section in ("advertise", "social", "bank_offer", "pro", "advisor", "training", "site"):
+    for section in ("advertise", "social", "bank_offer", "pro", "advisor", "training", "site", "features"):
         if isinstance(raw.get(section), dict):
             overlaid[section] = raw[section]
     return overlaid
@@ -523,7 +527,42 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "advisor": _normalize_advisor(raw.get("advisor"), strict),
         "training": _normalize_training(raw.get("training"), url_of),
         "site": _normalize_site(raw.get("site"), strict),
+        "features": _normalize_features(raw.get("features"), strict),
     }
+
+
+# Features that are built but stay off until the owner has checked them (handoff doc,
+# "Rủi ro cần xử lý trước khi bật"). Each switch defaults to off.
+FEATURE_SWITCHES = (
+    "bank_deeplink",  # "Mở app ngân hàng": link format only known from a third-party library
+    "prize_draw",  # draws that hand out prizes of value (shuttles, partner coupons)
+    "shuttle_redeem_orders",  # sending a real shuttle order to a shop for the group's points
+    "open_discovery",  # Tìm kèo open to people outside the group
+)
+DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
+DEEPLINK_APPS = (
+    # Apps that fill in account, amount and note from the link (per the VietQR.Deeplink
+    # client library); other banks only open their home or scan screen.
+    {"id": "bidv", "name": "BIDV SmartBanking"},
+    {"id": "mb", "name": "MB Bank"},
+    {"id": "ocb", "name": "OCB OMNI"},
+    {"id": "tpb", "name": "TPBank Mobile"},
+    {"id": "cake", "name": "Cake"},
+    {"id": "momo", "name": "MoMo"},
+    {"id": "zalopay", "name": "ZaloPay"},
+)
+
+
+def _normalize_features(raw: Any, strict: bool = False) -> Dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    out: Dict[str, Any] = {key: _as_bool(raw.get(key), False) for key in FEATURE_SWITCHES}
+    template = _text(raw.get("deeplink_template"), 300) or DEFAULT_DEEPLINK_TEMPLATE
+    if not (template.startswith("https://") and _safe_http_url(template.replace("{", "").replace("}", ""))):
+        if strict:
+            raise ValueError("Mẫu link mở app ngân hàng phải bắt đầu bằng https://")
+        template = DEFAULT_DEEPLINK_TEMPLATE
+    out["deeplink_template"] = template
+    return out
 
 
 def _normalize_training(raw: Any, url_of) -> Dict[str, Any]:
@@ -718,7 +757,21 @@ def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "pro": _public_pro(cfg["pro"], tip),
         # The template stays server-side: the advisor API returns ready-made links.
         "advisor": {"enabled": cfg["advisor"]["enabled"]},
+        "features": _public_features(cfg["features"]),
     }
+
+
+def _public_features(features: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {key: bool(features.get(key)) for key in FEATURE_SWITCHES}
+    if out["bank_deeplink"]:
+        out["deeplink_template"] = features["deeplink_template"]
+        out["deeplink_apps"] = list(DEEPLINK_APPS)
+    return out
+
+
+def feature_on(name: str) -> bool:
+    cfg, _, _ = _effective_editable()
+    return bool(cfg.get("features", {}).get(name))
 
 
 def advisor_settings() -> Dict[str, Any]:

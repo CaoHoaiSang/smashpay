@@ -83,6 +83,8 @@ class GroupCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
     # Referral code from a ?ref= link shared by another group (optional, never required).
     ref: Optional[str] = Field(default=None, max_length=16)
+    # Where that ?ref= link was opened from (pay page, QR picture, recap cards…), for the stats.
+    ref_src: Optional[str] = Field(default=None, max_length=16)
 
 
 class GroupJoin(BaseModel):
@@ -277,6 +279,20 @@ class MonetizationConfigIn(BaseModel):
     advisor: Optional[AdvisorConfigIn] = None
     training: Optional[TrainingConfigIn] = None
     site: Optional[SiteConfigIn] = None
+    features: Optional["FeaturesConfigIn"] = None
+
+
+class FeaturesConfigIn(BaseModel):
+    """Built but off until the owner has checked them (each defaults to off)."""
+
+    bank_deeplink: bool = False
+    prize_draw: bool = False
+    shuttle_redeem_orders: bool = False
+    open_discovery: bool = False
+    deeplink_template: str = Field(default="", max_length=300)
+
+
+MonetizationConfigIn.model_rebuild()
 
 
 class MatchIn(BaseModel):
@@ -364,6 +380,12 @@ class FundPickIn(BaseModel):
 class FundPaidIn(BaseModel):
     device_key: str = Field(..., min_length=16, max_length=64)
     amount: int = Field(..., ge=1_000, le=50_000_000)
+
+
+class PayClaimIn(BaseModel):
+    from_member_id: int
+    to_member_id: int
+    device_key: str = Field(..., min_length=16, max_length=64)
 
 
 class FundDeviceIn(BaseModel):

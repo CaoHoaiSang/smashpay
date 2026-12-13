@@ -195,6 +195,7 @@ def init_db() -> None:
         _ensure_autopay_tables(cur)
         _ensure_scale_indexes(cur)
         _ensure_referrals(cur)
+        _ensure_pay_link_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -210,6 +211,39 @@ def _ensure_referrals(cur) -> None:
             pass
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_ref_code ON groups(ref_code)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_groups_referred_by ON groups(referred_by)")
+
+
+def _ensure_pay_link_tables(cur) -> None:
+    """Trang trả tiền /?tra=<token>: one public link per evening, "Mình đã chuyển" reports,
+    and where a new group's ?ref= link came from (pay page, QR picture, recap cards…)."""
+    for stmt in (
+        "ALTER TABLE sessions ADD COLUMN pay_token TEXT",
+        "ALTER TABLE groups ADD COLUMN ref_source TEXT",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_pay_token ON sessions(pay_token)")
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS settlement_claims (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            from_member_id INTEGER NOT NULL,
+            to_member_id INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            device_hash TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_settlement_claims_session ON settlement_claims(session_id, status)")
 
 
 def _ensure_monetization_tables(cur) -> None:

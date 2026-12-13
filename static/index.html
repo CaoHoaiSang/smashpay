@@ -347,17 +347,21 @@
               <p class="muted small">Tự động gom gọn thành ít lượt chuyển nhất. Bấm quét VietQR tức thì.</p>
             </div>
             <div class="share-buttons">
+              <button class="btn btn-zalo btn-sm" id="btn-zalo-short" type="button" title="Tin ngắn: số người, số tiền, bao nhiêu bạn đã trả + link trả tiền">
+                <span>Gửi vào nhóm Zalo</span>
+              </button>
               <button class="btn btn-secondary btn-sm" id="btn-share-image" type="button" title="Tạo ảnh tổng kết để gửi nhóm">
                 <img class="ico" src="/static/img/icons/picture.svg" alt="" aria-hidden="true" /> <span>Ảnh gửi nhóm</span>
               </button>
-              <button class="btn btn-zalo btn-sm" id="btn-copy-zalo" type="button" title="Sao chép nội dung gửi Zalo">
+              <button class="btn btn-secondary btn-sm" id="btn-copy-zalo" type="button" title="Tin dài: chi tiết từng khoản và từng lượt chuyển">
                 <span class="btn-copy-icon">
                   <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
                 </span>
-                <span>Copy gửi Zalo</span>
+                <span>Tin chi tiết</span>
               </button>
             </div>
           </div>
+          <label id="zalo-greeting-toggle" class="zalo-greeting-toggle hidden"><input type="checkbox" id="zalo-greeting-check" checked /> <span></span></label>
           <div id="session-highlights" class="session-highlights hidden" aria-live="polite"></div>
           <div id="session-fund-box" class="session-fund-box hidden" aria-live="polite"></div>
           <div id="settlements-list" class="settlements-list"></div>
@@ -1126,6 +1130,7 @@
         <div id="qr-image-wrap" class="qr-image-wrap"></div>
         <div id="qr-details" class="qr-details"></div>
         <p id="qr-autopay" class="qr-autopay hidden" aria-live="polite"></p>
+        <div id="qr-quick" class="qr-quick"></div>
         <div class="qr-actions">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-stk">
             <span class="btn-copy-icon">
@@ -1783,6 +1788,16 @@
         <button class="icon-close" data-close-modal="modal-fund-public" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body" id="fund-public-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-pay-public" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Trả tiền buổi chơi">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/bank.svg" alt="" aria-hidden="true" /> Trả tiền buổi chơi</h3>
+        <button class="icon-close" data-close-modal="modal-pay-public" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="pay-public-body"></div>
     </div>
   </div>
 

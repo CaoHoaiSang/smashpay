@@ -981,3 +981,33 @@ def test_pro_trial_once_per_group_and_referral_reward_on_first_paid_pro(monkeypa
         assert client.post("/api/group/pro-trial", headers=_auth(fresh_owner)).status_code == 403
         too_long = _full_config(pro={"trial_days": 90})
         assert client.put("/api/admin/monetization", headers=ADMIN, json=too_long).status_code in (400, 422)
+
+
+def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
+    """Rút thăm quà, mở app ngân hàng, đổi ống cầu thật, Tìm kèo cho người lạ: built, off."""
+    import monetization
+
+    monkeypatch.delenv("SMASHPAY_MONETIZATION_FILE", raising=False)
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    with TestClient(app) as client:
+        client.delete("/api/admin/monetization", headers=ADMIN)
+        public = client.get("/api/monetization/config").json()
+        assert public["features"] == {
+            "bank_deeplink": False,
+            "prize_draw": False,
+            "shuttle_redeem_orders": False,
+            "open_discovery": False,
+        }
+        assert not any(monetization.feature_on(k) for k in monetization.FEATURE_SWITCHES)
+
+        cfg = _full_config()
+        cfg["features"] = {"bank_deeplink": True}
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=cfg).status_code == 200
+        on = client.get("/api/monetization/config").json()["features"]
+        assert on["bank_deeplink"] is True and on["prize_draw"] is False
+        assert on["deeplink_template"].startswith("https://") and on["deeplink_apps"]
+        assert monetization.feature_on("bank_deeplink") and not monetization.feature_on("open_discovery")
+
+        cfg["features"] = {"bank_deeplink": True, "deeplink_template": "javascript:alert(1)"}
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=cfg).status_code == 400
+        client.delete("/api/admin/monetization", headers=ADMIN)

@@ -21,6 +21,7 @@ from api import (
     routes_monetization,
     routes_notices,
     routes_open_tours,
+    routes_pay_link,
     routes_pro,
     routes_recap,
     routes_seo,
@@ -79,6 +80,7 @@ for module in (
     routes_shuttles,
     routes_recap,
     routes_notices,
+    routes_pay_link,
     routes_voice,
     routes_seo,
 ):

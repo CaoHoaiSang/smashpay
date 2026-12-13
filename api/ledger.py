@@ -192,6 +192,16 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
     settlements = [dict(r) for r in cur.fetchall()]
     # Receivers who linked their bank (SePay) get a payment code in the transfer note.
     attach_settlement_codes(cur, group_id, session_id, settlements)
+    # "Mình đã chuyển" reports from the public pay page, waiting for a device of the group.
+    cur.execute(
+        "SELECT id, from_member_id, to_member_id, created_at FROM settlement_claims WHERE session_id = ? AND status = 'pending' ORDER BY id",
+        (session_id,),
+    )
+    reports: Dict[Any, Dict[str, Any]] = {}
+    for r in cur.fetchall():
+        reports.setdefault((int(r["from_member_id"]), int(r["to_member_id"])), {"id": int(r["id"]), "created_at": r["created_at"]})
+    for st in settlements:
+        st["claim"] = None if int(st["is_paid"]) else reports.get((int(st["from_member_id"]), int(st["to_member_id"])))
 
     # Attach computed total to each expense for UI convenience
     computed_map = summary.get("expense_computed_totals", {})

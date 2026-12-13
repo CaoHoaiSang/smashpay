@@ -1,6 +1,7 @@
 """Groups: create/join, join requests, devices, invite codes and backups."""
 
 import os
+import re
 import sqlite3
 import tempfile
 from datetime import datetime
@@ -141,7 +142,11 @@ def create_group(payload: GroupCreate, request: Request):
                 resolve_referrer(cur, payload.ref),
             ),
         )
-        cur.execute("SELECT * FROM groups WHERE id = ?", (cur.lastrowid,))
+        new_id = cur.lastrowid
+        source = re.sub(r"[^a-z_]", "", str(payload.ref_src or "").lower())[:16]
+        if source:
+            cur.execute("UPDATE groups SET ref_source = ? WHERE id = ? AND referred_by IS NOT NULL", (source, new_id))
+        cur.execute("SELECT * FROM groups WHERE id = ?", (new_id,))
         return _group_login(cur, cur.fetchone(), "owner")
 
 

@@ -6,6 +6,13 @@
   "use strict";
 
   const ADMIN_KEY_STORAGE = "smashpay.adminKey";
+  const REF_SOURCE_LABELS = {
+    pay: "Trang trả tiền (sau khi trả xong)",
+    qr: "Ảnh mã QR đã lưu",
+    recap: "Bộ thẻ Nhìn lại",
+    fund: "Sổ quỹ 1 link",
+    zalo: "Tin gửi nhóm Zalo",
+  };
   const MAX_ADMIN_AFFILIATES = 12;
   const MAX_ADMIN_AD_PACKAGES = 4;
   const ADMIN_TABS = ["stats", "config", "ads", "pro"];
@@ -161,6 +168,7 @@
       ["advisor", "Tư vấn"],
       ["training", "Video bài tập"],
       ["site", "Google"],
+      ["features", "Chờ kiểm tra"],
       ["tip", "Cà phê"],
     ]
       .filter(([key]) => key !== "pro" || cfg.pro)
@@ -737,6 +745,16 @@
           <div class="admin-stat-box"><span>Nhóm đã lấy link giới thiệu</span><strong>${refs.groups_with_ref_link || 0}</strong></div>
         </div>
         ${refRows ? `<div class="admin-events-list">${refRows}</div>` : ""}
+        ${
+          (refs.by_source || []).length
+            ? `<p class="muted small" style="margin:8px 0 4px;">Link mở từ đâu → thành nhóm mới:</p>
+              <div class="admin-events-list">${refs.by_source
+                .map(
+                  (r) => `<div class="admin-event-row"><span>${escapeHtml(REF_SOURCE_LABELS[r.source] || r.source || "Link cũ / nút Giới thiệu")}</span><strong>${r.opens || 0} lượt mở · ${r.groups} nhóm mới</strong></div>`
+                )
+                .join("")}</div>`
+            : ""
+        }
         <h4 style="margin:12px 0 6px;">Sự kiện kiếm tiền &amp; tương tác</h4>
         <div class="admin-events-list">${eventRows}</div>
         <h4 style="margin:12px 0 6px;">Chi tiết theo mục / mức ủng hộ</h4>
@@ -1154,6 +1172,26 @@
         }</p>
       </section>
 
+      <section class="admin-config-section" id="admin-sec-features">
+        <div class="admin-section-head">
+          <h4>🧪 Tính năng đã làm, đang tắt chờ bạn kiểm tra</h4>
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">Mỗi công tắc mặc định <strong>tắt</strong>. Đọc lời nhắc bên dưới, thử trên máy thật rồi mới bật.</p>
+        ${[
+          ["bank_deeplink", "Nút “Mở app ngân hàng” (VietQR deeplink)", "Định dạng link lấy theo thư viện VietQR.Deeplink bên thứ ba, chưa có tài liệu chính thức của NAPAS. Chỉ vài app (BIDV, MB, OCB, TPBank…) tự điền số tiền + nội dung; app khác chỉ mở màn hình chính. Thử với app ngân hàng của bạn trước khi bật."],
+          ["prize_draw", "Rút thăm quà có giá trị", "Quà có giá trị (ống cầu, voucher đối tác) có thể bị coi là khuyến mại có thưởng — cần hỏi luật về thể lệ / đăng ký trước khi bật. Quay may mắn trong buổi (ai mua nước) không cần công tắc này."],
+          ["shuttle_redeem_orders", "Đổi điểm lấy ống cầu thật", "Bật là app gửi đơn đổi quà thật — cần có shop đồng ý giao, giá ống cầu và cách đối soát. Điểm tích vẫn chạy khi tắt."],
+          ["open_discovery", "Tìm kèo cho người lạ (ngoài nhóm)", "Người lạ thấy lịch đánh của nhóm và xin vào. Cần quy định chặn spam / báo xấu và đồng ý của trưởng nhóm trước khi bật."],
+        ]
+          .map(
+            ([key, label, note]) => `<div class="admin-feature-row">
+              ${adminSwitch(`features.${key}`, Boolean((cfg.features || {})[key]), label)}
+              <p class="muted small">${note}</p>
+            </div>`
+          )
+          .join("")}
+      </section>
+
       <section class="admin-config-section" id="admin-sec-training">
         <div class="admin-section-head">
           <h4>${iconImg("coach")} Video bài tập (Góc tập luyện)</h4>
@@ -1407,6 +1445,7 @@
       social: { ...(cfg.social || {}) },
       bank_offer: { ...(cfg.bank_offer || {}) },
       advisor: { enabled: true, link_template: "", ...(cfg.advisor || {}) },
+      features: { ...(cfg.features || {}) },
       training: {
         enabled: cfg.training?.enabled !== false,
         videos: Object.fromEntries(
