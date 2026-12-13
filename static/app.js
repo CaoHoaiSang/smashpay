@@ -1798,6 +1798,7 @@ function bindSessionActbarEvents() {
         { label: "Thêm khoản chi", sub: "Tiền sân, cầu, nước…", run: () => document.querySelector(".quick-add-grid")?.scrollIntoView({ block: "center", behavior: "smooth" }) },
         state.group?.role === "owner" && { label: "Điểm danh QR tại sân", sub: "Mọi người quét mã, chọn tên — tự vào buổi", run: () => openCheckinModal(false) },
         { label: "Ảnh tổng kết buổi", sub: "Ảnh gửi nhóm Zalo", run: () => clickById("btn-share-image") },
+        { label: "Nhật ký sửa tiền", sub: "Ai sửa gì, lúc nào — cả nhóm xem được", run: () => openMoneyLog("session") },
         { label: "Sửa buổi", sub: "Tên, ngày, ghi chú, giá khách", run: () => clickById("btn-edit-session") },
         { label: "Tạo buổi giống buổi này", run: () => clickById("btn-clone-session") },
       ]);
@@ -9618,6 +9619,164 @@ function checkinWindowText(w) {
   return w.timed ? `Mã dùng được từ ${w.from} tới ${w.to}` : `Mã dùng được cả ngày (tới ${w.to})`;
 }
 
+// ----- Đợt 8.7 Nhật ký sửa tiền và khóa buổi cũ -----
+
+const moneyLogState = { scope: "session", entries: [], loading: false, unlocking: false };
+
+function shortStamp(text) {
+  const m = String(text || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (!m) return "";
+  return m[4] ? `${m[4]}:${m[5]} ${m[3]}/${m[2]}` : `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function renderSessionLock() {
+  const box = document.getElementById("session-lock-box");
+  const s = state.current && state.current.session;
+  if (!box) return;
+  const until = s && s.unlocked_until && !s.locked ? String(s.unlocked_until) : "";
+  const open = until && until > new Date(Date.now() + 7 * 3600 * 1000).toISOString().replace("T", " ").slice(0, 19);
+  if (!s || (!s.locked && !open)) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const host = state.group?.role === "owner";
+  if (!s.locked) {
+    box.innerHTML = `<p>🔓 Buổi cũ đang mở để sửa tới <strong>${escapeHtml(shortStamp(until))}</strong>${
+      s.unlock_reason ? ` · lý do: ${escapeHtml(s.unlock_reason)}` : ""
+    }. Mọi lần sửa đều ghi vào nhật ký.</p>
+      <button type="button" class="link-btn" data-money-log="session">Xem nhật ký</button>`;
+  } else {
+    box.innerHTML = `<p><img class="ico" src="/static/img/icons/moneylog.svg" alt="" aria-hidden="true" /> <strong>Buổi đã khóa</strong> vì quá ${
+      Number(s.lock_days) || 7
+    } ngày — số tiền giữ nguyên. Vẫn bấm <em>Đã trả</em> được khi nhận tiền.</p>
+      <div class="lock-actions">
+        ${host ? `<button type="button" class="btn btn-secondary btn-sm" data-unlock-open>Mở khóa để sửa</button>` : ""}
+        <button type="button" class="link-btn" data-money-log="session">Xem nhật ký</button>
+      </div>
+      ${
+        host && moneyLogState.unlocking
+          ? `<form class="unlock-form" data-unlock-form>
+          <label>Lý do mở khóa (cả nhóm thấy trong nhật ký)
+            <input type="text" name="reason" maxlength="200" placeholder="VD: nhập nhầm tiền sân" required />
+          </label>
+          <button type="submit" class="btn btn-primary btn-sm">Mở khóa 24 giờ</button>
+        </form>`
+          : ""
+      }`;
+  }
+  box.classList.remove("hidden");
+}
+
+async function unlockSession(reason) {
+  const s = state.current && state.current.session;
+  if (!s) return;
+  try {
+    const full = await api(`/api/sessions/${s.id}/unlock`, { method: "POST", body: JSON.stringify({ reason }) });
+    moneyLogState.unlocking = false;
+    state.current = full;
+    renderCurrentSession();
+    showToast("🔓 Đã mở khóa 24 giờ — sửa xong là được");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function openMoneyLog(scope) {
+  moneyLogState.scope = scope === "group" || !(state.current && state.current.session) ? "group" : "session";
+  openModal("modal-money-log");
+  await loadMoneyLog();
+}
+
+async function loadMoneyLog() {
+  const s = state.current && state.current.session;
+  const url = moneyLogState.scope === "session" && s ? `/api/sessions/${s.id}/money-log` : "/api/money-log";
+  moneyLogState.loading = true;
+  renderMoneyLog();
+  try {
+    moneyLogState.entries = (await api(url)).entries || [];
+  } catch (err) {
+    moneyLogState.entries = [];
+    showToast(err.message);
+  }
+  moneyLogState.loading = false;
+  renderMoneyLog();
+}
+
+function renderMoneyLog() {
+  const body = document.getElementById("money-log-body");
+  if (!body) return;
+  const hasSession = !!(state.current && state.current.session);
+  const tabs = `<div class="chip-container money-log-tabs">
+    ${hasSession ? `<button type="button" class="chip${moneyLogState.scope === "session" ? " selected" : ""}" data-money-log="session">Buổi này</button>` : ""}
+    <button type="button" class="chip${moneyLogState.scope === "group" ? " selected" : ""}" data-money-log="group">Cả nhóm</button>
+  </div>`;
+  const intro = `<p class="muted small">Mỗi lần sửa số tiền, khoản chi, người trong buổi hay đánh dấu đã trả đều ghi ở đây: ai sửa, lúc nào, từ bao nhiêu thành bao nhiêu. Buổi quá 7 ngày tự khóa.</p>`;
+  if (moneyLogState.loading) {
+    body.innerHTML = tabs + intro + `<p class="muted">Đang tải…</p>`;
+    return;
+  }
+  if (!moneyLogState.entries.length) {
+    body.innerHTML =
+      tabs +
+      intro +
+      `<div class="empty-state small"><img class="ico-lg" src="/static/img/icons/moneylog.svg" alt="" aria-hidden="true" /><p>Chưa có lần sửa nào${
+        moneyLogState.scope === "session" ? " ở buổi này" : ""
+      }. 🙌</p></div>`;
+    return;
+  }
+  const rows = moneyLogState.entries
+    .map((e) => {
+      const where =
+        moneyLogState.scope === "group"
+          ? `<span class="money-log-where">${escapeHtml(e.session_title || "")}${e.played_at ? ` · ${escapeHtml(shortStamp(e.played_at))}` : ""}${
+              e.session_id ? "" : e.session_title === "Quỹ nhóm" ? "" : " · đã xóa"
+            }</span>`
+          : "";
+      return `<li class="money-log-item">
+        <div class="money-log-head"><strong>${escapeHtml(e.actor || "")}</strong><span>${escapeHtml(shortStamp(e.at))}</span></div>
+        ${where}
+        <ul>${(e.lines || []).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>
+      </li>`;
+    })
+    .join("");
+  body.innerHTML = tabs + intro + `<ol class="money-log-list">${rows}</ol>`;
+}
+
+function handleMoneyLogClick(e) {
+  const tab = e.target.closest("[data-money-log]");
+  if (tab) {
+    const scope = tab.getAttribute("data-money-log");
+    if (document.getElementById("modal-money-log")?.classList.contains("hidden")) {
+      openMoneyLog(scope);
+    } else {
+      moneyLogState.scope = scope;
+      loadMoneyLog();
+    }
+    return;
+  }
+  if (e.target.closest("[data-unlock-open]")) {
+    moneyLogState.unlocking = !moneyLogState.unlocking;
+    renderSessionLock();
+    document.querySelector("[data-unlock-form] input")?.focus();
+  }
+}
+
+function handleUnlockSubmit(e) {
+  const form = e.target.closest("[data-unlock-form]");
+  if (!form) return;
+  e.preventDefault();
+  const reason = String(new FormData(form).get("reason") || "").trim();
+  if (reason.length < 3) {
+    showToast("Ghi lý do mở khóa nhé (VD: nhập nhầm tiền sân)");
+    return;
+  }
+  unlockSession(reason);
+}
+
+document.addEventListener("click", handleMoneyLogClick);
+document.addEventListener("submit", handleUnlockSubmit);
+
 async function openCheckinModal(rotate = false) {
   if (!state.current) return;
   const sessionId = state.current.session.id;
@@ -9853,6 +10012,7 @@ function renderCurrentSessionInner() {
     progressFill.style.width = `${pct}%`;
   }
 
+  renderSessionLock();
   const guestNote = document.getElementById("session-guest-note");
   if (guestNote) {
     const gf = summary.guest_fee || {};

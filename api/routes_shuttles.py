@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.deps import require_access
 from api.ledger import _guard_fresh, _load_session_full, _session_participant_ids
 from api.schemas import SessionShuttlesIn, ShuttleBatchIn, ShuttleCloseIn
+from api.money_log import actor_of, guard_session
 from database import db_cursor
 from monetization import record_monetization_event, today_vn
 from shuttle_stock import allocate, estimate, quantity
@@ -257,6 +258,7 @@ def use_session_shuttles(session_id: int, payload: SessionShuttlesIn, access: Di
     with db_cursor() as cur:
         row = _session_row(cur, session_id, group_id)
         _guard_fresh(row["updated_at"], payload.base_updated_at)
+        guard_session(cur, session_id)
         participants = sorted(_session_participant_ids(cur, session_id))
         if payload.count and not participants:
             raise HTTPException(status_code=400, detail="Buổi chưa có người tham gia để chia tiền cầu.")
@@ -298,4 +300,4 @@ def use_session_shuttles(session_id: int, payload: SessionShuttlesIn, access: Di
                     )
             record_monetization_event(cur, "shuttle_use", str(payload.count), group_id=group_id)
         _touch_session(cur, session_id)
-        return {"session": _load_session_full(cur, session_id, group_id), "shuttles": _session_state(cur, session_id, group_id)}
+        return {"session": _load_session_full(cur, session_id, group_id, actor=actor_of(access)), "shuttles": _session_state(cur, session_id, group_id)}

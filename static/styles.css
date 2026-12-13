@@ -16717,3 +16717,28 @@ html::-webkit-scrollbar-track {
   color: #047857;
   font-weight: 700;
 }
+
+/* ===== Nhật ký sửa tiền (Đợt 8.7) ===== */
+.session-lock-box {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #eef2ff;
+  border: 1.5px dashed #a5b4fc;
+  color: #312e81;
+  font-size: 0.92rem;
+}
+.session-lock-box p { margin: 0 0 6px; line-height: 1.45; }
+.session-lock-box .ico { width: 20px; height: 20px; vertical-align: -4px; }
+.session-lock-box .lock-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.session-lock-box .unlock-form { display: grid; gap: 8px; margin-top: 8px; }
+.session-lock-box .unlock-form label { display: grid; gap: 4px; font-weight: 600; }
+.session-lock-box .unlock-form input { padding: 8px 10px; border-radius: 10px; border: 1.5px solid #c7d2fe; font: inherit; }
+.money-log-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.money-log-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.money-log-item { padding: 10px 12px; border-radius: 12px; background: #f8fafc; border: 1px solid #e2e8f0; }
+.money-log-head { display: flex; justify-content: space-between; gap: 8px; font-size: 0.9rem; }
+.money-log-head span { color: #64748b; white-space: nowrap; }
+.money-log-where { display: block; font-size: 0.82rem; color: #6366f1; margin-top: 2px; }
+.money-log-item ul { margin: 6px 0 0; padding-left: 18px; font-size: 0.9rem; line-height: 1.45; }
+#modal-money-log .empty-state .ico-lg { width: 64px; height: 64px; }

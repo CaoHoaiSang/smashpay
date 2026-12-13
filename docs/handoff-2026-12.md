@@ -463,6 +463,25 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
 - **Rủi ro:** ai có ảnh mã QR có thể điểm danh từ xa trong khung giờ. Host thấy tên lạ trong danh sách thì bỏ ở Sửa buổi và bấm Đổi mã.
 - **Thử:** `test_checkin.py` (khung giờ, quét trước giờ / trong giờ / sau giờ, quét 2 lần, tên mới, chia lại tiền sân, đổi mã, host bỏ người, tách nhóm, sổ tin cậy chặn ghi vắng), `test_qr.py`. Trình duyệt: mở mã, quét tên Minh → tiền sân 240k chia lại 4 × 60k, quét lại → "đã điểm danh".
 
+### Đợt 8.7 Nhật ký sửa tiền và khóa buổi cũ: xong (chưa deploy)
+
+- **Nhật ký:** mở buổi → **Thêm… → Nhật ký sửa tiền** (hoặc "Xem nhật ký" ở dải khóa). Hai chip: **Buổi này** / **Cả nhóm** (100 dòng mới nhất, kể cả buổi đã xóa và nộp / rút quỹ). Mọi máy trong nhóm đều xem được.
+  - Mỗi dòng: **ai sửa** (tên máy + host / thành viên; tiền về qua SePay ghi "Tự động (SePay)"; điểm danh QR ghi "Lan (điểm danh QR)"), **lúc nào** (giờ VN), **từ bao nhiêu thành bao nhiêu**. VD "“Tiền sân”: 300.000đ → 360.000đ", "Thêm người: Chi", "✓ Đã trả: Bình → An 100.000đ", "Bình → An đã trả 100.000đ, nay số tiền thành 120.000đ — cần đánh dấu lại".
+- **Cách chắc chắn không sót:** mỗi buổi lưu một "ảnh chụp" những gì quyết định tiền (khoản chi, người ứng, người trong buổi, giá khách, cọc, thẻ buổi, số trận chia cầu, lượt đã trả) trong bảng `money_snapshots`. Mỗi lần app tính lại buổi (sau mọi lệnh sửa **và** mỗi lần mở buổi), app so với ảnh chụp; khác thì ghi nhật ký rồi chụp lại.
+  - Lệnh sửa nào quên ghi tên người sửa thì vẫn bị bắt ở lần mở buổi kế tiếp, ghi "Tự tính lại". Test sửa thẳng DB rồi mở buổi để kiểm.
+  - Ảnh chụp đầu tiên của buổi (buổi cũ lần đầu mở sau khi deploy) chỉ làm mốc, không ghi dòng nào. Nhật ký bắt đầu từ lúc deploy, không dựng lại quá khứ.
+  - Xóa buổi: ghi 1 dòng "Xóa buổi (tổng chi …, N người)" vẫn giữ sau khi buổi mất. Nộp / rút quỹ bằng tay và xóa khoản nộp / rút cũng ghi.
+- **Khóa buổi cũ:** buổi khóa sau **7 ngày**, tính từ ngày muộn hơn giữa ngày đánh và ngày nhập (buổi nhập muộn vẫn có 7 ngày để điền).
+  - Khóa thì API trả **423** cho: sửa buổi (tên, ngày, người, giá khách, giờ), người trả kèm, chia cầu theo trận, dùng cầu kho, thêm / sửa / xóa khoản chi, bỏ khoản cọc, trừ / không trừ thẻ buổi, **xóa buổi**.
+  - **Vẫn cho:** đánh dấu đã trả / bỏ đánh dấu, trả qua link, SePay, trừ quỹ cho buổi. Nợ cũ hay được trả muộn; khóa chỗ này thì người ta không ghi nhận được tiền. Mọi thay đổi này đều vào nhật ký. Nếu bạn muốn khóa cả việc này thì nói, sửa 1 chỗ.
+  - Khi khóa, số liệu app tự suy ra từ chỗ khác được đóng băng theo ảnh chụp: thẻ 10 buổi dùng ở buổi đó, số trận để chia cầu, giới tính khách (giá nữ). Nhờ vậy nhập thêm trận cho ngày cũ hay tạo thẻ lùi ngày không làm đổi tiền buổi đã khóa (có test).
+  - **Mở khóa:** dải trên buổi "Buổi đã khóa…" → host bấm **Mở khóa để sửa** → ghi lý do (bắt buộc, cả nhóm thấy) → mở **24 giờ** (`POST /api/sessions/{id}/unlock`, `sessions.unlocked_until` / `unlock_reason`). Máy thành viên chỉ thấy dải khóa + "Xem nhật ký". Buổi chưa khóa mà bấm mở → 409.
+  - Không dùng trigger SQLite: lúc khởi động app tự dọn người thừa trong khoản chi và mỗi lần mở buổi app đồng bộ lượt chuyển, trigger sẽ chặn nhầm các việc này.
+- **Tiêu chí:**
+  - không có cách sửa tiền nào bỏ qua nhật ký ✅ (ghi theo ảnh chụp ở chỗ tính tiền chung, cả đường sửa thẳng DB cũng bị ghi khi mở buổi);
+  - buổi đã khóa không sửa được qua API ✅ (test gọi đủ 10 đường sửa → 423, tổng tiền giữ nguyên).
+- **Thử:** `test_money_log.py` (4 test: ghi ai / từ → thành, thành viên xem được, sửa ngoài luồng vẫn bị ghi, mở lại không thêm dòng, xóa buổi giữ dòng, tách nhóm; khóa 10 đường sửa, đánh dấu đã trả vẫn được, mở khóa chỉ host + có lý do; buổi nhập muộn, trận nhập sau không đổi buổi đã khóa; nộp / xóa quỹ). Trình duyệt: buổi 4/12 hiện "Buổi đã khóa", thêm khoản chi → báo khóa, mở khóa với lý do → thêm "Nước" 40k → nhật ký hiện đủ dòng.
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

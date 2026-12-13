@@ -200,6 +200,7 @@ def init_db() -> None:
         _ensure_pairing_rule_table(cur)
         _ensure_pairing_board_table(cur)
         _ensure_checkin_tables(cur)
+        _ensure_money_log_tables(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -864,6 +865,39 @@ def _ensure_checkin_tables(cur) -> None:
             FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
         );
         CREATE UNIQUE INDEX IF NOT EXISTS idx_checkins_device ON session_checkins(session_id, device_hash);
+        """
+    )
+
+
+def _ensure_money_log_tables(cur) -> None:
+    """Đợt 8.7: per-session money snapshot, the money log (kept after a session is deleted),
+    and the host's time-limited unlock of an old session."""
+    cur.execute("PRAGMA table_info(sessions)")
+    cols = {row[1] for row in cur.fetchall()}
+    if "unlocked_until" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN unlocked_until TEXT DEFAULT NULL")
+    if "unlock_reason" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN unlock_reason TEXT NOT NULL DEFAULT ''")
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS money_snapshots (
+            session_id INTEGER PRIMARY KEY,
+            data TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS money_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            session_id INTEGER,
+            session_title TEXT NOT NULL DEFAULT '',
+            played_at TEXT NOT NULL DEFAULT '',
+            at TEXT NOT NULL,
+            actor TEXT NOT NULL DEFAULT '',
+            lines TEXT NOT NULL DEFAULT '[]',
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_money_log_group ON money_log(group_id, id);
+        CREATE INDEX IF NOT EXISTS idx_money_log_session ON money_log(session_id, id);
         """
     )
 

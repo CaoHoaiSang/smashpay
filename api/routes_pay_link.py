@@ -24,6 +24,7 @@ from api.deps import _client_ip, _pay_link_limiter, require_access
 from api.ledger import _load_session_full
 from api.schemas import FundDeviceIn, PayClaimIn
 from autopay import note_with_code
+from api.money_log import actor_of
 from database import db_cursor
 from monetization import ascii_note, record_monetization_event
 from referrals import ensure_ref_code
@@ -266,7 +267,7 @@ def confirm_report(claim_id: int, access: Dict[str, Any] = Depends(require_acces
             (session_id,),
         )
         record_monetization_event(cur, "pay_link", "confirm", group_id=group_id)
-        return _load_session_full(cur, session_id, group_id)
+        return _load_session_full(cur, session_id, group_id, actor=actor_of(access))
 
 
 @router.post("/api/settlement-claims/{claim_id}/dismiss")

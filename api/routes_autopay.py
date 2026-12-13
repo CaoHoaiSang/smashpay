@@ -29,6 +29,7 @@ from api.routes_fund import _fund_access, _settings
 from api.routes_pro import _selling
 from api.schemas import AutopayHookIn
 from autopay import check_auth, cover_oldest, find_codes, parse_amount
+from api.money_log import SEPAY_ACTOR
 from database import db_cursor
 from monetization import pro_is_active, pro_settings, record_monetization_event, today_vn
 from open_tour import entry_name, pay_cover
@@ -208,7 +209,7 @@ def _apply_session(cur, group_id: int, hook_member: int, ref: str, amount: int) 
     if amount < int(open_st["amount"]):
         return "partial", f"{label}: nhận {_vnd(amount)}, cần {_vnd(open_st['amount'])} ({where}) — chưa đánh dấu"
     cur.execute("UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id = ?", (_paid_at(), open_st["id"]))
-    _load_session_full(cur, session_id, group_id)  # flips the session to "settled" when done
+    _load_session_full(cur, session_id, group_id, actor=SEPAY_ACTOR)  # flips the session to "settled" when done
     return "matched", f"{label} · {where}"
 
 
@@ -233,7 +234,7 @@ def _apply_debt(cur, group_id: int, hook_member: int, ref: str, amount: int) -> 
     cur.execute(f"UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id IN ({marks})", (_paid_at(), *ids))
     sessions = sorted({it["session_id"] for it in pair["items"] if it["settlement_id"] in ids})
     for sid in sessions:
-        _load_session_full(cur, sid, group_id)
+        _load_session_full(cur, sid, group_id, actor=SEPAY_ACTOR)
     left = len(pair["items"]) - len(ids)
     tail = f" · còn {left} buổi ({_vnd(pair['total'] - used)})" if left else ""
     extra = f" · dư {_vnd(amount - used)}" if amount > used and not left else ""

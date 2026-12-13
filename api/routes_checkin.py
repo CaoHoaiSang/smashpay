@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 import qr
 from api.deps import _checkin_limiter, _client_ip, require_access, require_owner
 from api.routes_autopay import _public_url
+from api.ledger import _load_session_full
 from api.routes_signups import name_key
 from database import db_cursor
 from monetization import VN_TZ, record_monetization_event
@@ -307,6 +308,7 @@ def check_in(token: str, payload: CheckinIn, request: Request, x_device_key: str
             (session["id"], member["id"], device, _now().strftime("%Y-%m-%d %H:%M:%S"), 1 if new_name else 0),
         )
         _join_session(cur, session, int(member["id"]))
+        _load_session_full(cur, int(session["id"]), group_id, actor=f"{member['name']} (điểm danh QR)")
         cur.execute(
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
             (session["id"],),

@@ -282,6 +282,7 @@
               </div>
             </div>
 
+            <div id="session-lock-box" class="session-lock-box hidden"></div>
             <div id="session-guest-note" class="guest-note hidden"></div>
             <div id="session-deposit-box" class="session-deposit-box hidden"></div>
             <div id="session-warnings" class="warning-banner hidden"></div>
@@ -2127,6 +2128,16 @@
         <button class="icon-close" data-close-modal="modal-checkin" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body" id="checkin-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-money-log" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Nhật ký sửa tiền">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/moneylog.svg" alt="" aria-hidden="true" /> Nhật ký sửa tiền</h3>
+        <button class="icon-close" data-close-modal="modal-money-log" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="money-log-body"></div>
     </div>
   </div>
 

@@ -55,6 +55,7 @@ from api.schemas import (
     SignupPaidIn,
     SignupUpdate,
 )
+from api.money_log import actor_of, guard_session
 from database import db_cursor
 from monetization import VN_TZ, pro_is_active, pro_settings, record_monetization_event, today_vn
 
@@ -933,7 +934,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
                 "INSERT INTO session_prepayments (session_id, from_member_id, to_member_id, amount, note) VALUES (?, ?, ?, ?, ?)",
                 [(session_id, d["from"], receiver["member_id"], d["amount"], "Cọc giữ chỗ") for d in deposits],
             )
-            full = _load_session_full(cur, session_id, group_id)
+            full = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         if signup.get("repeat_weekly"):
             row = _signup_for_group(cur, signup_id, group_id)
             nxt = _create_next(cur, row)
@@ -952,6 +953,7 @@ def delete_prepayment(session_id: int, prepayment_id: int, access: Dict[str, Any
     """Drop a deposit recorded by mistake (or refunded outside the app)."""
     with db_cursor() as cur:
         _load_session_full(cur, session_id, access["group_id"])  # 404 for another group's session
+        guard_session(cur, session_id)
         cur.execute("DELETE FROM session_prepayments WHERE id = ? AND session_id = ?", (prepayment_id, session_id))
         if not cur.rowcount:
             raise HTTPException(status_code=404, detail="Không tìm thấy khoản cọc này.")
@@ -959,7 +961,7 @@ def delete_prepayment(session_id: int, prepayment_id: int, access: Dict[str, Any
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
             (session_id,),
         )
-        return _load_session_full(cur, session_id, access["group_id"])
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
 # ---------- Public link ----------

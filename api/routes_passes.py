@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from api.deps import require_owner
 from api.ledger import _assert_members_in_group, _load_session_full, pass_allocation
+from api.money_log import actor_of, guard_session
 from database import db_cursor
 from monetization import record_monetization_event, today_vn
 from session_passes import month_end, pass_status
@@ -177,22 +178,24 @@ def skip_pass(session_id: int, pass_id: int, access: Dict[str, Any] = Depends(re
     """“Không trừ thẻ buổi này”: the holder pays this evening like everyone else."""
     with db_cursor() as cur:
         _load_session_full(cur, session_id, access["group_id"])  # 404 for another group's session
+        guard_session(cur, session_id)
         cur.execute("SELECT id FROM session_passes WHERE id = ? AND group_id = ?", (pass_id, access["group_id"]))
         if not cur.fetchone():
             raise HTTPException(status_code=404, detail="Không thấy thẻ này.")
         cur.execute("INSERT OR IGNORE INTO session_pass_skips (pass_id, session_id) VALUES (?, ?)", (pass_id, session_id))
         _touch(cur, session_id)
         record_monetization_event(cur, "session_pass", "skip", group_id=access["group_id"])
-        return _load_session_full(cur, session_id, access["group_id"])
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
 @router.delete("/api/sessions/{session_id}/passes/{pass_id}/skip")
 def unskip_pass(session_id: int, pass_id: int, access: Dict[str, Any] = Depends(require_owner)):
     with db_cursor() as cur:
         _load_session_full(cur, session_id, access["group_id"])
+        guard_session(cur, session_id)
         cur.execute(
             "DELETE FROM session_pass_skips WHERE pass_id = ? AND session_id = ? AND pass_id IN (SELECT id FROM session_passes WHERE group_id = ?)",
             (pass_id, session_id, access["group_id"]),
         )
         _touch(cur, session_id)
-        return _load_session_full(cur, session_id, access["group_id"])
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))

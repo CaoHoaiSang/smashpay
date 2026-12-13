@@ -21,6 +21,7 @@ from api.ledger import _load_session_full
 from api.paycodes import fund_codes
 from api.routes_pro import _selling
 from api.schemas import FundEntryIn, FundPickIn, FundSettingsIn
+from api.money_log import actor_of, add_log, fund_line
 from database import db_cursor
 from monetization import VN_TZ, pro_is_active, pro_settings, record_monetization_event, today_vn
 
@@ -473,7 +474,7 @@ def add_fund_entry(payload: FundEntryIn, access: Dict[str, Any] = Depends(fund_a
     _require_edit(access)
     group_id = access["group_id"]
     with db_cursor() as cur:
-        _member(cur, payload.member_id, group_id)
+        person = _member(cur, payload.member_id, group_id)
         amount = payload.amount if payload.kind == "deposit" else -payload.amount
         cur.execute(
             """
@@ -490,6 +491,7 @@ def add_fund_entry(payload: FundEntryIn, access: Dict[str, Any] = Depends(fund_a
             ),
         )
         record_monetization_event(cur, "fund_entry", payload.kind, group_id=group_id)
+        add_log(cur, group_id, None, "Quỹ nhóm", payload.entry_date or today_vn().isoformat(), actor_of(access), [fund_line("Ghi", payload.kind, person["name"], payload.amount, payload.note)])
         return _overview(cur, access)
 
 
@@ -498,11 +500,21 @@ def delete_fund_entry(entry_id: int, access: Dict[str, Any] = Depends(fund_acces
     _require_edit(access)
     with db_cursor() as cur:
         cur.execute(
+            """
+            SELECT f.kind, f.amount, f.note, f.entry_date, m.name FROM fund_entries f
+            LEFT JOIN members m ON m.id = f.member_id
+            WHERE f.id = ? AND f.group_id = ? AND f.kind IN ('deposit', 'withdraw')
+            """,
+            (entry_id, access["group_id"]),
+        )
+        gone = cur.fetchone()
+        cur.execute(
             "DELETE FROM fund_entries WHERE id = ? AND group_id = ? AND kind IN ('deposit', 'withdraw')",
             (entry_id, access["group_id"]),
         )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Không tìm thấy khoản nộp/rút này.")
+        add_log(cur, access["group_id"], None, "Quỹ nhóm", gone["entry_date"], actor_of(access), [fund_line("Xóa", gone["kind"], gone["name"] or "?", abs(int(gone["amount"])), gone["note"])])
         return _overview(cur, access)
 
 
@@ -572,7 +584,7 @@ def apply_session_fund(session_id: int, access: Dict[str, Any] = Depends(fund_ac
             (json.dumps(marked), session_id),
         )
         record_monetization_event(cur, "fund_session", "", group_id=group_id)
-        full = _load_session_full(cur, session_id, group_id)
+        full = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         return {"fund": _session_status(cur, full, access), "session": full}
 
 
@@ -596,5 +608,5 @@ def undo_session_fund(session_id: int, access: Dict[str, Any] = Depends(fund_acc
             "UPDATE sessions SET fund_applied_at = NULL, fund_marked_ids = '[]' WHERE id = ?",
             (session_id,),
         )
-        full = _load_session_full(cur, session_id, group_id)
+        full = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         return {"fund": _session_status(cur, full, access), "session": full}
