@@ -6781,6 +6781,76 @@ body.is-pro-group .tip-nudge {
   color: #334155;
 }
 
+/* ---------- Quỹ: số dư riêng (Đợt 8.1) ---------- */
+.fund-pick,
+.fund-mine {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f0fdfa;
+  border: 1px dashed #99f6e4;
+}
+
+.fund-pick p {
+  margin: 0 0 8px;
+}
+
+.fund-pick-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.fund-pick-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.fund-mine small {
+  display: block;
+  color: #0f766e;
+}
+
+.fund-mine strong {
+  display: block;
+  font-size: 1.6rem;
+  color: #065f46;
+}
+
+.fund-mine.is-neg {
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+
+.fund-mine.is-neg strong {
+  color: #c2410c;
+}
+
+.fund-mine p {
+  margin: 4px 0 10px;
+}
+
+.fund-diff {
+  margin-top: 6px;
+  font-size: 0.85rem;
+}
+
+.fund-diff summary {
+  cursor: pointer;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.fund-diff-row {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 4px;
+}
+
+.fund-diff-row input {
+  width: 120px;
+}
+
 /* ---------- Admin: tabs + editable monetization config ---------- */
 .admin-tabs {
   display: flex;

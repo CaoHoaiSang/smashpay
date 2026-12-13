@@ -30,6 +30,7 @@ from api.schemas import (
 )
 from api.paycodes import attach_debt_codes
 from database import db_cursor
+from monetization import today_vn
 
 router = APIRouter()
 
@@ -430,5 +431,51 @@ def toggle_settlement(settlement_id: int, payload: SettlementToggle, access: Dic
             "UPDATE settlements SET is_paid = ?, paid_at = ? WHERE id = ?",
             (1 if payload.is_paid else 0, paid_at, settlement_id),
         )
+        _fund_difference(cur, settlement_id, access["group_id"], payload.received if payload.is_paid else None)
 
         return _load_session_full(cur, session_id, access["group_id"])
+
+
+def _fund_difference(cur, settlement_id: int, group_id: int, received: Optional[int]) -> None:
+    """8.1: paid more or less than asked to the fund holder → the difference stays on the
+    payer's fund balance (credit for next time, or a negative balance) instead of
+    sending small change back and forth. Un-marking takes the row away again."""
+    cur.execute("DELETE FROM fund_entries WHERE settlement_id = ? AND group_id = ?", (settlement_id, group_id))
+    if received is None:
+        return
+    cur.execute(
+        """
+        SELECT st.amount, st.from_member_id, st.to_member_id, s.title, s.played_at
+        FROM settlements st JOIN sessions s ON s.id = st.session_id
+        WHERE st.id = ? AND s.group_id = ?
+        """,
+        (settlement_id, group_id),
+    )
+    st = cur.fetchone()
+    diff = int(received) - int(st["amount"])
+    if diff == 0:
+        return
+    cur.execute("SELECT holder_member_id FROM fund_settings WHERE group_id = ?", (group_id,))
+    row = cur.fetchone()
+    if not row or row["holder_member_id"] is None or int(row["holder_member_id"]) != int(st["to_member_id"]):
+        raise HTTPException(
+            status_code=400,
+            detail="Phần chuyển dư / thiếu chỉ ghi được vào quỹ khi người nhận là thủ quỹ. Nhóm chưa có quỹ thì đánh dấu đã trả như thường.",
+        )
+    when = str(st["played_at"] or "")[:10]
+    label = f"{st['title']} {when[8:10]}/{when[5:7]}" if len(when) == 10 else str(st["title"])
+    cur.execute(
+        """
+        INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date, settlement_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            group_id,
+            int(st["from_member_id"]),
+            "deposit" if diff > 0 else "withdraw",
+            diff,
+            f"{'Chuyển dư' if diff > 0 else 'Chuyển thiếu'} · {label}"[:120],
+            today_vn(),
+            settlement_id,
+        ),
+    )

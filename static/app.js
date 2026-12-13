@@ -425,7 +425,8 @@ async function api(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const writing = method !== "GET" && method !== "HEAD";
   if (writing) state.saving = true;
-  const headers = authHeaders({ "Content-Type": "application/json", ...(options.headers || {}) });
+  const phone = String(url).startsWith("/api/fund") ? { "X-Device-Key": signupDeviceKey() } : {};
+  const headers = authHeaders({ "Content-Type": "application/json", ...phone, ...(options.headers || {}) });
   let res;
   try {
     res = await fetch(url, { ...options, headers });
@@ -3268,6 +3269,10 @@ function renderFundCard() {
       }`;
     return;
   }
+  if (f.private_view) {
+    card.innerHTML = fundPrivateHtml(f);
+    return;
+  }
   const owing = f.members.filter((m) => m.balance < 0);
   const runningLow = f.members.filter((m) => m.status === "low");
   const fundLow = Boolean(f.outlook && f.outlook.low && f.outlook.avg_session_cost);
@@ -3331,6 +3336,74 @@ function renderFundCard() {
     </div>
     ${fundState.historyOpen ? fundHistoryHtml(f) : ""}
     ${f.can_edit ? "" : fundLockHtml()}`;
+}
+
+// 8.1: a member phone sees the fund total and its own balance; hosts and the holder see all.
+function fundPrivateHtml(f) {
+  const mine = f.members[0];
+  const head = `
+    <div class="fund-head">
+      ${iconImg("piggy", "ico-lg")}
+      <div class="fund-head-text">
+        <h3>Quỹ nhóm</h3>
+        <p class="muted small">${f.holder ? `Thủ quỹ: <strong>${escapeHtml(f.holder.name)}</strong>` : "Chưa chọn thủ quỹ"}${
+          f.monthly_amount ? ` · nộp ${vnd(f.monthly_amount)}/lần` : ""
+        }</p>
+      </div>
+      <div class="fund-cash">
+        <small>Quỹ đang giữ</small>
+        <strong class="${f.cash < 0 ? "is-neg" : ""}">${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}</strong>
+      </div>
+    </div>`;
+  if (!mine) {
+    const options = (f.names || [])
+      .map((n) => `<option value="${Number(n.member_id)}" ${n.taken ? "disabled" : ""}>${escapeHtml(n.name)}${n.taken ? " (đã có máy mở)" : ""}</option>`)
+      .join("");
+    return `${head}
+      <div class="fund-pick">
+        <p><strong>Bạn là ai trong nhóm?</strong> Chọn tên để xem số dư quỹ của bạn. Số dư từng người chỉ host và thủ quỹ xem hết; mỗi tên mở trên 1 máy.</p>
+        <div class="fund-pick-row">
+          <select id="fund-pick-name" aria-label="Tên của bạn"><option value="">Chọn tên…</option>${options}</select>
+          <button type="button" class="btn btn-primary btn-sm" data-fund-me>Đây là mình</button>
+        </div>
+        <p class="muted small">Chọn nhầm thì nhờ thủ quỹ bấm “Mở lại” ở Link sổ quỹ.</p>
+      </div>`;
+  }
+  const short = mine.balance < 0 ? -mine.balance : 0;
+  const advice = mine.suggest && (mine.status === "owing" || mine.status === "low")
+    ? `Nên nộp ${vnd(mine.suggest)}${mine.status === "low" ? " (sắp hết, chưa đủ buổi tới)" : ""}.`
+    : short
+    ? `Bạn đang thiếu ${vnd(short)}.`
+    : "Quỹ của bạn còn đủ.";
+  return `${head}
+    <div class="fund-mine ${mine.balance < 0 ? "is-neg" : ""}">
+      <small>Số dư của ${escapeHtml(mine.name)}</small>
+      <strong>${signedVnd(mine.balance)}</strong>
+      <p class="small">${advice}</p>
+      ${
+        f.share_token
+          ? `<button type="button" class="btn btn-primary btn-sm" data-fund-open-book>${short || mine.suggest ? "Nộp quỹ bằng mã QR" : "Xem sổ quỹ của bạn"}</button>`
+          : f.holder && f.holder.account_no
+          ? `<p class="muted small">Nộp cho thủ quỹ: ${escapeHtml(f.holder.bank_id || "")} ${escapeHtml(f.holder.account_no)}</p>`
+          : ""
+      }
+    </div>
+    <div class="fund-actions">
+      <button type="button" class="btn btn-ghost btn-sm" data-fund-history aria-expanded="${fundState.historyOpen}">${fundState.historyOpen ? "Ẩn lịch sử" : "Lịch sử của bạn"}</button>
+    </div>
+    ${fundState.historyOpen ? fundHistoryHtml(f) : ""}`;
+}
+
+async function pickMyFundName() {
+  const id = Number(document.getElementById("fund-pick-name")?.value) || 0;
+  if (!id) return showToast("Chọn tên của bạn trước nhé");
+  try {
+    fundState.data = await api("/api/fund/me", { method: "POST", body: JSON.stringify({ member_id: id, device_key: signupDeviceKey() }) });
+    renderFundCard();
+    showToast("Đã mở quỹ của bạn ✓");
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 function fundMemberOptions(selectedId) {
@@ -5023,6 +5096,12 @@ function bindFundEvents() {
       );
     }
     if (e.target.closest("[data-fund-settings]")) return openFundSettings();
+    if (e.target.closest("[data-fund-me]")) return pickMyFundName();
+    if (e.target.closest("[data-fund-open-book]")) {
+      const token = fundData()?.share_token;
+      if (token) return openPublicFund(token);
+      return;
+    }
     const claimOk = e.target.closest("[data-fund-claim-ok]");
     const claimNo = e.target.closest("[data-fund-claim-no]");
     if (claimOk || claimNo) {
@@ -9739,6 +9818,7 @@ function renderSettlementsList(settlements) {
                 }
               </div>
               ${payClaimHtml(s)}
+              ${fundDifferenceHtml(s)}
             </div>
           </div>
           <div class="settlement-right">
@@ -10806,6 +10886,39 @@ window.deleteExpense = async function (expenseId) {
 };
 
 // ---------- Settlements, VietQR SVG & Copy Zalo ----------
+
+// 8.1: someone paid the fund holder more or less than asked: the difference stays on their
+// fund balance (credit for next time, or a negative balance) instead of small change.
+function fundDifferenceHtml(s) {
+  const f = fundData();
+  if (s.is_paid || !f || !f.has_fund || !f.holder || Number(f.holder.member_id) !== Number(s.to_member_id)) return "";
+  return `<details class="fund-diff">
+    <summary>Nhận số khác?</summary>
+    <div class="fund-diff-row">
+      <input type="number" inputmode="numeric" min="0" step="1000" placeholder="${Number(s.amount)}" data-fund-diff-input="${s.id}" aria-label="Số tiền thủ quỹ đã nhận" />
+      <button type="button" class="btn btn-secondary btn-xs" onclick="markPaidWithDifference(${s.id})">Đã nhận</button>
+    </div>
+    <small class="muted">Dư thì thành số dư quỹ của ${escapeHtml(s.from_name)} cho buổi sau, thiếu thì ghi âm quỹ — khỏi chuyển lại tiền lẻ.</small>
+  </details>`;
+}
+
+window.markPaidWithDifference = async function (settlementId) {
+  const input = document.querySelector(`[data-fund-diff-input="${settlementId}"]`);
+  const received = Math.round(Number(input?.value));
+  if (!input || !input.value || !Number.isFinite(received) || received < 0) return showToast("Nhập số tiền thủ quỹ đã nhận");
+  try {
+    state.current = await api(`/api/settlements/${settlementId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_paid: true, paid_at: new Date().toISOString(), received }),
+    });
+    renderCurrentSession();
+    await loadSessions();
+    await loadFund();
+    showToast("Đã đánh dấu và ghi phần chênh vào quỹ ✓");
+  } catch (err) {
+    showToast(err.message);
+  }
+};
 
 window.toggleSettlementPaid = async function (settlementId, isPaid) {
   try {

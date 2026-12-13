@@ -79,6 +79,8 @@ class ExpenseIn(BaseModel):
 class SettlementToggle(BaseModel):
     is_paid: bool
     paid_at: Optional[str] = None
+    # 8.1: what the fund holder actually received, when it differs from the amount.
+    received: Optional[int] = Field(default=None, ge=0, le=100_000_000)
 
 
 class SettlementsPaidIn(BaseModel):

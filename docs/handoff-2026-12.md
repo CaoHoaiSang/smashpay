@@ -361,6 +361,29 @@ Sau khi điền biến môi trường, bấm Restart. Nút tự hiện theo nhà
 - Trang Chính sách quyền riêng tư / hướng dẫn xóa dữ liệu (chờ bạn duyệt nội dung).
 - Đăng nhập bằng số điện thoại / email.
 
+### Đợt 8 bước đầu: quỹ chung và khoản chi riêng đang lưu ra sao (đọc code 13/12)
+
+| Câu hỏi | Code hiện có |
+|---|---|
+| Quỹ chung lưu theo nhóm hay từng người? | **Đã theo từng người.** Mỗi dòng `fund_entries` là một số tiền có dấu, gắn `member_id`: nộp (+), rút (−), trừ quỹ cho buổi (mỗi người phần `net` của buổi). Dòng `member_id` NULL là tiền mặt thủ quỹ ứng ra. Tiền quỹ luôn bằng tổng số dư (đã có test). Đã có cảnh báo quỹ sắp cạn, số nên nộp từng người, nhắc nộp 2 tầng kèm VietQR đúng số, Sổ quỹ 1 link (mỗi máy chỉ thấy phần mình). |
+| Khoản chi gắn được cho riêng một người chưa? | **Đã có.** Khoản chi loại "theo món" (`split_type = itemized`) có nhiều món (`expense_items`), mỗi món chọn người dùng riêng (`expense_item_participants`) và cách tính "mỗi người X" hoặc "chia tổng". Nước / bánh mặc định là theo món. Ngoài ra còn có "người trả hộ" (`session_participants.payer_member_id`) và giá khách vãng lai. |
+
+Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại sổ quỹ hay cách chia.
+
+### Đợt 8.1 Số dư riêng trong quỹ chung: phần còn thiếu xong (chưa deploy)
+
+- **Đã có, bỏ qua:** số dư từng người, nộp quỹ, trừ quỹ cuối buổi, nhắc nộp kèm VietQR đúng số thiếu, tổng số dư = tiền quỹ.
+- **Mới — mỗi người chỉ thấy số dư của mình:** trước đây máy nào trong nhóm cũng thấy số dư của cả nhóm. Giờ chỉ **máy host** và **máy của thủ quỹ** thấy hết. Máy thành viên thấy tiền quỹ chung, và chọn tên 1 lần ("Bạn là ai trong nhóm?"). Từ đó máy chỉ thấy số dư, lịch sử, số nên nộp của mình, kèm nút "Nộp quỹ bằng mã QR" (mở Sổ quỹ link). Luật giống Sổ quỹ link: mỗi máy 1 tên, mỗi tên 1 máy, chọn nhầm thì thủ quỹ bấm "Mở lại". App và Sổ quỹ link dùng chung khóa máy, nên chọn ở đâu thì nơi kia cũng nhận ra.
+- **Mới — chuyển dư / chuyển thiếu:** ở lượt chuyển khoản **cho thủ quỹ** có "Nhận số khác?". Nhập số thủ quỹ thật sự nhận, rồi bấm "Đã nhận":
+  - dư thì phần dư thành số dư quỹ của người đó cho buổi sau (dòng "Chuyển dư · Cầu tối 11/12");
+  - thiếu thì ghi âm quỹ (dòng "Chuyển thiếu …"), không bắt chuyển lại tiền lẻ;
+  - bỏ đánh dấu thì dòng đó tự mất; sửa lại số thì dòng cũ được thay.
+
+  Lượt chuyển cho người không phải thủ quỹ thì không ghi chênh (400), vì tiền không vào quỹ.
+- **Tiêu chí:** tổng số dư luôn bằng tiền quỹ ✅ (test sau mỗi lần dư / thiếu / bỏ đánh dấu). Nhóm đang có quỹ không lệch số ✅ (không đổi dòng cũ, chỉ thêm cột `fund_entries.settlement_id`). Mỗi người chỉ thấy của mình, host thấy hết ✅.
+- **Thử:** `test_fund_private.py` (2 test) và trình duyệt: máy thành viên thấy "Bạn là ai", chọn Khoa thì chỉ thấy "+50.000đ"; host vẫn thấy 10 người.
+- **Chưa làm:** SePay báo tiền về **nhiều hơn** số cần trả thì vẫn chỉ đánh dấu, phần dư chưa tự vào quỹ (cần thử với tiền thật).
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

@@ -499,6 +499,13 @@ def _ensure_fund_tables(cur) -> None:
         );
         """
     )
+    # 8.1: a transfer to the holder that came in more / less than asked leaves the
+    # difference on the payer's balance; settlement_id ties that row to the transfer
+    # so un-marking it takes the row away again.
+    cur.execute("PRAGMA table_info(fund_entries)")
+    if "settlement_id" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE fund_entries ADD COLUMN settlement_id INTEGER DEFAULT NULL")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_fund_settlement ON fund_entries(settlement_id)")
     for column, ddl in (
         ("fund_applied_at", "ALTER TABLE sessions ADD COLUMN fund_applied_at TEXT DEFAULT NULL"),
         ("fund_marked_ids", "ALTER TABLE sessions ADD COLUMN fund_marked_ids TEXT NOT NULL DEFAULT '[]'"),
