@@ -1465,6 +1465,7 @@ function setSessionView(view) {
 }
 
 function showSessionHome() {
+  refreshKeoHost();
   tabScrollPositions["session:detail"] = 0;
   setSessionView("home");
   const url = new URL(window.location.href);
@@ -1935,7 +1936,7 @@ const discoverState = { news: null, newsLoading: false, tours: null, toursLoadin
 function discoverSubs() {
   const features = (state.monetization && state.monetization.features) || {};
   return [
-    { id: "keo", on: false && Boolean(features.open_discovery) }, // Tìm kèo: Đợt 5.5, still off
+    { id: "keo", on: Boolean(features.open_discovery) }, // Tìm kèo cho người lạ (Đợt 5.5): off until the site owner switches it on
     { id: "giai", on: true },
     { id: "tin", on: true },
     { id: "uu", on: !groupIsPro() },
@@ -1950,6 +1951,7 @@ function setDiscoverSub(sub) {
     b.setAttribute("aria-selected", b.dataset.discover === navState.discoverSub ? "true" : "false");
   });
   document.querySelectorAll(".discover-pane").forEach((p) => p.classList.toggle("hidden", p.id !== `discover-pane-${navState.discoverSub}`));
+  if (navState.discoverSub === "keo") renderDiscoverKeo();
   if (navState.discoverSub === "giai") renderDiscoverTours();
   if (navState.discoverSub === "tin") renderDiscoverNews();
   if (navState.discoverSub === "uu") renderDiscoverDeals();
@@ -5391,6 +5393,7 @@ async function loadSignups() {
   } catch (_) {}
   renderSignupsCard();
   if (signupState.manageId) renderSignupManage();
+  if (keoOn() && state.group?.role === "owner") loadKeoHost();
 }
 
 function renderSignupsCard() {
@@ -5412,7 +5415,7 @@ function renderSignupsCard() {
         </span>
         <span class="signup-row-seats">${escapeHtml(signupSeatsText(s))}${s.session_id ? " · đã tạo buổi" : s.status !== "open" ? " · đã đóng" : ""}${
           signupFreshPromotions(s).length ? ` <span class="signup-promo-pill">${signupFreshPromotions(s).length} vừa có chỗ</span>` : ""
-        }</span>
+        }${keoPendingPill(s)}</span>
       </button>`
     )
     .join("");
@@ -6283,6 +6286,7 @@ function signupRuleRowHtml(s) {
 
 function openSignupManage(id) {
   signupState.manageId = id;
+  refreshKeoHost(true);
   signupState.depositEdit = false;
   signupState.vibeOpen = false;
   signupState.recruitOpen = false;
@@ -6406,6 +6410,7 @@ function renderSignupManage() {
       <button type="button" class="btn btn-ghost btn-sm" data-signup-toggle>${s.status === "open" ? "Đóng đăng ký" : "Mở lại đăng ký"}</button>
     </div>
     ${signupRuleRowHtml(s)}
+    ${keoManageHtml(s)}
     <div class="signup-weekly">
       <label class="checkbox-inline">
         <input type="checkbox" data-signup-repeat ${s.repeat_weekly ? "checked" : ""} />
@@ -17177,6 +17182,371 @@ document.addEventListener("click", async (e) => {
     }
   }
 });
+
+// ---------- Tìm kèo cho người lạ (Đợt 5.5, công tắc features.open_discovery) ----------
+// Strangers see listed sheets (no names, no contacts), ask to join; the group owner approves.
+
+const KEO_NAME_KEY = "smashpay.keoName";
+const keoState = { items: null, loading: false, q: "", mine: null, asking: null, reportOpen: "", host: null, hostGroupId: null };
+const KEO_STATUS = {
+  pending: "Chờ trưởng nhóm duyệt",
+  approved: "Đã được nhận 🎉",
+  declined: "Lần này chưa nhận",
+  cancelled: "Bạn đã hủy",
+};
+
+function keoOn() {
+  return Boolean(state.monetization?.features?.open_discovery);
+}
+
+async function loadKeo() {
+  if (keoState.loading || !keoOn()) return;
+  keoState.loading = true;
+  try {
+    const [list, mine] = await Promise.all([
+      api(`/api/keo?q=${encodeURIComponent(keoState.q)}`),
+      api("/api/keo/requests/mine", { method: "POST", body: JSON.stringify({ device_key: signupDeviceKey() }) }),
+    ]);
+    keoState.items = list.items || [];
+    keoState.mine = mine.requests || [];
+  } catch (err) {
+    keoState.items = keoState.items || [];
+    keoState.error = err.message;
+  } finally {
+    keoState.loading = false;
+  }
+  if (navState.discoverSub === "keo") renderDiscoverKeo();
+}
+
+function keoHostChip(host) {
+  if (!host) return "";
+  const good = host.total && host.kept / host.total >= 0.8;
+  return `<span class="keo-chip ${good ? "is-good" : host.total ? "" : "is-new"}" title="Lịch đăng ký của nhóm trong 6 tháng qua có thành buổi chơi thật không">${
+    good ? "✅ " : ""
+  }${escapeHtml(host.text)}</span>`;
+}
+
+function keoCardHtml(it) {
+  const mine = (keoState.mine || []).find((r) => r.keo_token === it.keo_token && ["pending", "approved"].includes(r.status));
+  const price = signupPriceText(it);
+  const level = recruitLevelText(it);
+  const left = it.seats_left === null ? "" : `còn ${it.seats_left} chỗ`;
+  const chips = [
+    keoHostChip(it.host),
+    it.host?.sessions_90d ? `<span class="keo-chip">${it.host.sessions_90d} buổi trong 3 tháng</span>` : "",
+    level ? `<span class="keo-chip">Trình ${escapeHtml(level)}</span>` : "",
+    ...signupVibeParts(it).map((t) => `<span class="keo-chip is-vibe">${escapeHtml(t)}</span>`),
+    it.deposit ? `<span class="keo-chip">Cọc giữ chỗ ${vnd(it.deposit)}</span>` : "",
+  ].filter(Boolean);
+  const reporting = keoState.reportOpen === it.keo_token;
+  return `
+    <div class="card keo-card">
+      <div class="keo-card-head">
+        <strong>${escapeHtml(it.title)}</strong>
+        ${left ? `<span class="keo-seats">${left}</span>` : ""}
+      </div>
+      <p class="keo-when">${escapeHtml(signupWhen(it.starts_at))} · ${escapeHtml(it.venue)}</p>
+      <p class="muted small">${escapeHtml(it.group_name)}${price ? ` · ${escapeHtml(price)}` : ""}${it.includes ? ` (gồm ${escapeHtml(it.includes)})` : ""}</p>
+      <div class="keo-chips">${chips.join("")}</div>
+      <div class="keo-actions">
+        ${
+          mine
+            ? `<span class="keo-mine-pill is-${mine.status}">${escapeHtml(KEO_STATUS[mine.status])}</span>`
+            : `<button type="button" class="btn btn-primary btn-sm" data-keo-ask="${escapeHtml(it.keo_token)}">Xin vào</button>`
+        }
+        <button type="button" class="link-btn keo-report-btn" data-keo-report-open="${escapeHtml(it.keo_token)}">Báo tin này</button>
+      </div>
+      ${
+        reporting
+          ? `<div class="keo-report-row"><span class="muted small">Tin này có vấn đề gì?</span>
+              <button type="button" class="btn btn-ghost btn-xs" data-keo-report="${escapeHtml(it.keo_token)}" data-reason="fake">Giả / lừa đảo</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-keo-report="${escapeHtml(it.keo_token)}" data-reason="spam">Spam</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-keo-report="${escapeHtml(it.keo_token)}" data-reason="rude">Khiếm nhã</button></div>`
+          : ""
+      }
+    </div>`;
+}
+
+function keoMineHtml() {
+  const list = (keoState.mine || []).filter((r) => r.status !== "cancelled");
+  if (!list.length) return "";
+  return `
+    <div class="card keo-mine">
+      <strong>Kèo bạn đã xin</strong>
+      <ul>
+        ${list
+          .map(
+            (r) => `<li>
+              <span><b>${escapeHtml(r.title)}</b> · ${escapeHtml(signupWhen(r.starts_at))}<br /><small class="muted">${escapeHtml(r.group_name)} · ${escapeHtml(
+              KEO_STATUS[r.status] || r.status
+            )}</small></span>
+              ${
+                r.status === "approved" && r.token
+                  ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(signupLink(r.token, "timkeo"))}">Xem kèo</a>`
+                  : r.status === "pending"
+                  ? `<button type="button" class="btn btn-ghost btn-xs" data-keo-cancel="${r.id}">Hủy</button>`
+                  : ""
+              }
+            </li>`
+          )
+          .join("")}
+      </ul>
+      ${list.some((r) => r.status === "declined") ? `<p class="muted small">Kèo nào chưa nhận thường là đã đủ người quen — thử kèo khác nhé.</p>` : ""}
+    </div>`;
+}
+
+function renderDiscoverKeo() {
+  const pane = document.getElementById("discover-pane-keo");
+  if (!pane) return;
+  if (keoState.items === null) {
+    pane.innerHTML = `<p class="muted small discover-loading">Đang tìm kèo…</p>`;
+    loadKeo();
+    return;
+  }
+  pane.innerHTML = `
+    <form class="keo-search" data-keo-search>
+      <input type="search" id="input-keo-search" placeholder="Khu vực, tên sân… (VD: Tao Đàn, Thủ Đức)" value="${escapeHtml(keoState.q)}" maxlength="60" aria-label="Tìm theo khu vực hoặc sân" />
+      <button type="submit" class="btn btn-secondary btn-sm">Tìm</button>
+    </form>
+    ${keoMineHtml()}
+    ${
+      keoState.items.length
+        ? keoState.items.map(keoCardHtml).join("")
+        : `<div class="discover-empty">Chưa có kèo nào còn chỗ trong 2 tuần tới${keoState.q ? ` ở “${escapeHtml(keoState.q)}”` : ""}.</div>`
+    }
+    <p class="discover-note">Tin do trưởng nhóm tự đăng. “Đúng hẹn” = lịch đăng ký của nhóm trong 6 tháng qua có thành buổi chơi thật. Trang này không hiện tên người đi hay số điện thoại.</p>`;
+}
+
+function openKeoAsk(token) {
+  const it = (keoState.items || []).find((x) => x.keo_token === token);
+  if (!it) return;
+  keoState.asking = it;
+  let profile = {};
+  try {
+    profile = JSON.parse(localStorage.getItem(SIGNUP_PROFILE_KEY) || "{}") || {};
+  } catch (_) {}
+  document.getElementById("keo-request-summary").innerHTML = `<strong>${escapeHtml(it.title)}</strong><span>${escapeHtml(signupWhen(it.starts_at))} · ${escapeHtml(
+    it.venue
+  )}</span><span class="muted small">${escapeHtml(it.group_name)}${signupPriceText(it) ? ` · ${escapeHtml(signupPriceText(it))}` : ""}</span>`;
+  document.getElementById("input-keo-name").value = localStorage.getItem(KEO_NAME_KEY) || "";
+  document.getElementById("select-keo-gender").value = profile.gender || "";
+  fillLevelSelect("select-keo-level", profile.level || "", "Không ghi");
+  document.getElementById("input-keo-note").value = "";
+  document.getElementById("input-keo-contact").value = "";
+  document.getElementById("keo-request-promise").textContent = `Trưởng nhóm duyệt xong bạn mới có chỗ. Đã nhận là hứa với nhóm — bận thì bấm “Nhường chỗ” trước ${it.notice_hours || 6} tiếng nhé.`;
+  document.getElementById("keo-request-error").classList.add("hidden");
+  openModal("modal-keo-request");
+  trackMonetizationEvent("keo", "ask_open");
+}
+
+async function submitKeoAsk(e) {
+  e.preventDefault();
+  const it = keoState.asking;
+  const err = document.getElementById("keo-request-error");
+  const name = document.getElementById("input-keo-name").value.trim();
+  if (!it) return;
+  if (!name) {
+    err.textContent = "Ghi tên để trưởng nhóm biết bạn là ai nhé.";
+    err.classList.remove("hidden");
+    return;
+  }
+  const body = {
+    name,
+    device_key: signupDeviceKey(),
+    gender: document.getElementById("select-keo-gender").value,
+    level: document.getElementById("select-keo-level").value,
+    note: document.getElementById("input-keo-note").value.trim(),
+    contact: document.getElementById("input-keo-contact").value.trim(),
+  };
+  const btn = document.getElementById("btn-keo-request");
+  btn.disabled = true;
+  try {
+    await api(`/api/keo/${encodeURIComponent(it.keo_token)}/requests`, { method: "POST", body: JSON.stringify(body) });
+    localStorage.setItem(KEO_NAME_KEY, name);
+    try {
+      localStorage.setItem(SIGNUP_PROFILE_KEY, JSON.stringify({ gender: body.gender, level: body.level }));
+    } catch (_) {}
+    closeModal("modal-keo-request");
+    showToast("Đã gửi! Trưởng nhóm duyệt xong sẽ hiện ở “Kèo bạn đã xin”.");
+    keoState.items = null;
+    renderDiscoverKeo();
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// --- Trưởng nhóm: đăng lịch lên Tìm kèo, duyệt người xin vào ---
+
+async function loadKeoHost() {
+  if (!keoOn() || state.group?.role !== "owner") {
+    keoState.host = null;
+    return;
+  }
+  const groupId = state.group.id;
+  try {
+    const data = await api("/api/keo/host");
+    if (state.group?.id !== groupId) return;
+    keoState.host = data.enabled ? data : null;
+    keoState.hostGroupId = groupId;
+  } catch (_) {
+    keoState.host = null;
+  }
+  renderSignupsCard();
+  if (signupState.manageId) renderSignupManage();
+}
+
+var keoHostCheckedAt = 0; // var: showSessionHome may run before this line is reached
+function refreshKeoHost(force = false) {
+  // New join requests: on opening a sheet, coming back to the app, or the sessions home (≤ 1/min).
+  if (!keoOn() || state.group?.role !== "owner") return;
+  if (!force && Date.now() - keoHostCheckedAt < 60000) return;
+  keoHostCheckedAt = Date.now();
+  loadKeoHost();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refreshKeoHost();
+});
+
+function keoSheet(id) {
+  return keoState.hostGroupId === state.group?.id ? keoState.host?.sheets?.[String(id)] || null : null;
+}
+
+function keoPendingPill(s) {
+  const n = keoSheet(s.id)?.pending?.length || 0;
+  return n ? ` <span class="signup-promo-pill keo-pending-pill">${n} xin vào</span>` : "";
+}
+
+function keoManageHtml(s) {
+  if (!keoOn() || !s.is_owner || s.session_id) return "";
+  const k = keoSheet(s.id) || { listed: false, pending: [], decided: [] };
+  const rec = keoState.host?.record;
+  const who = (r) =>
+    `<b>${escapeHtml(r.name)}</b>${
+      r.gender || r.level ? ` <span class="signup-level-pill">${escapeHtml([r.gender === "f" ? "Nữ" : r.gender === "m" ? "Nam" : "", r.level].filter(Boolean).join(" · "))}</span>` : ""
+    }`;
+  return `
+    <div class="keo-host-box">
+      <label class="checkbox-inline">
+        <input type="checkbox" data-keo-list ${k.listed ? "checked" : ""} ${s.status !== "open" ? "disabled" : ""} />
+        <span>Đăng lên <b>Tìm kèo</b> <small class="muted">— người ngoài nhóm thấy giờ, sân, giá, số chỗ còn${rec ? ` và “${escapeHtml(rec.text)}”` : ""}; họ xin vào, bạn duyệt. Không hiện tên người đi.</small></span>
+      </label>
+      ${
+        k.pending.length
+          ? `<ul class="keo-requests">${k.pending
+              .map(
+                (r) => `<li>
+                  <span>${who(r)}${r.note ? `<br /><small>“${escapeHtml(r.note)}”</small>` : ""}${r.contact ? `<br /><small class="muted">${escapeHtml(r.contact)}</small>` : ""}</span>
+                  <span class="keo-request-actions">
+                    ${r.zalo_url ? `<a class="btn btn-ghost btn-xs" href="${escapeHtml(r.zalo_url)}" target="_blank" rel="noopener">Zalo</a>` : ""}
+                    <button type="button" class="btn btn-primary btn-xs" data-keo-approve="${r.id}">Nhận</button>
+                    <button type="button" class="btn btn-ghost btn-xs" data-keo-decline="${r.id}">Không nhận</button>
+                    <button type="button" class="btn btn-ghost btn-xs" data-keo-decline="${r.id}" data-block="1" title="Không nhận và chặn máy này xin vào nhóm">Chặn</button>
+                  </span>
+                </li>`
+              )
+              .join("")}</ul>`
+          : k.listed
+          ? `<p class="muted small">Chưa có ai xin vào. Người được nhận sẽ vào danh sách như người ghi tên qua link.</p>`
+          : ""
+      }
+      ${
+        k.decided.length
+          ? `<details class="keo-decided"><summary>Đã trả lời (${k.decided.length})</summary><ul>${k.decided
+              .map((r) => `<li>${escapeHtml(r.name)} · ${r.status === "approved" ? "đã nhận" : r.status === "cancelled" ? "tự hủy" : "không nhận"}</li>`)
+              .join("")}</ul></details>`
+          : ""
+      }
+    </div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const ask = t.closest("[data-keo-ask]");
+  if (ask) return openKeoAsk(ask.dataset.keoAsk);
+  const repOpen = t.closest("[data-keo-report-open]");
+  if (repOpen) {
+    keoState.reportOpen = keoState.reportOpen === repOpen.dataset.keoReportOpen ? "" : repOpen.dataset.keoReportOpen;
+    return renderDiscoverKeo();
+  }
+  const rep = t.closest("[data-keo-report]");
+  if (rep) {
+    try {
+      await api(`/api/keo/${encodeURIComponent(rep.dataset.keoReport)}/report`, { method: "POST", body: JSON.stringify({ reason: rep.dataset.reason }) });
+      showToast("Cảm ơn bạn đã báo. Tin bị nhiều người báo sẽ tự ẩn.");
+    } catch (err) {
+      showToast(err.message);
+    }
+    keoState.reportOpen = "";
+    return renderDiscoverKeo();
+  }
+  const cancel = t.closest("[data-keo-cancel]");
+  if (cancel) {
+    try {
+      const data = await api(`/api/keo/requests/${cancel.dataset.keoCancel}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ device_key: signupDeviceKey() }),
+      });
+      keoState.mine = data.requests || [];
+      renderDiscoverKeo();
+    } catch (err) {
+      showToast(err.message);
+    }
+    return;
+  }
+  const approve = t.closest("[data-keo-approve]");
+  const decline = t.closest("[data-keo-decline]");
+  if (approve || decline) {
+    const block = decline?.dataset.block === "1";
+    if (block && !confirm("Không nhận và chặn máy này xin vào nhóm bạn nữa?")) return;
+    try {
+      keoState.host = approve
+        ? await api(`/api/keo/host/requests/${approve.dataset.keoApprove}/approve`, { method: "POST" })
+        : await api(`/api/keo/host/requests/${decline.dataset.keoDecline}/decline`, { method: "POST", body: JSON.stringify({ block }) });
+      keoState.hostGroupId = state.group?.id;
+      if (approve) {
+        await loadSignups();
+        showToast("Đã nhận — tên đã vào danh sách. Họ sẽ thấy “Đã được nhận” ở Tìm kèo.");
+      } else {
+        renderSignupManage();
+        renderSignupsCard();
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+});
+
+document.addEventListener("change", async (e) => {
+  const box = e.target instanceof Element ? e.target.closest("[data-keo-list]") : null;
+  if (!box) return;
+  const s = currentSignup();
+  if (!s) return;
+  try {
+    keoState.host = await api(`/api/signups/${s.id}/keo`, { method: "PUT", body: JSON.stringify({ listed: box.checked }) });
+    keoState.hostGroupId = state.group?.id;
+    showToast(box.checked ? "Đã đăng lên Tìm kèo. Có người xin vào sẽ hiện ở đây." : "Đã gỡ khỏi Tìm kèo.");
+  } catch (err) {
+    box.checked = !box.checked;
+    showToast(err.message);
+  }
+  renderSignupManage();
+  renderSignupsCard();
+});
+
+document.addEventListener("submit", (e) => {
+  const form = e.target instanceof Element ? e.target.closest("[data-keo-search]") : null;
+  if (!form) return;
+  e.preventDefault();
+  keoState.q = document.getElementById("input-keo-search").value.trim();
+  keoState.items = null;
+  renderDiscoverKeo();
+});
+document.getElementById("form-keo-request")?.addEventListener("submit", submitKeoAsk);
 
 // ---------- Thẻ 10 buổi / gói tháng cho khách quen (Đợt 5.4, chủ nhóm) ----------
 

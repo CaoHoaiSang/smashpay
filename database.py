@@ -194,6 +194,7 @@ def init_db() -> None:
         _ensure_guest_book(cur)
         _ensure_admin_sessions(cur)
         _ensure_session_passes(cur)
+        _ensure_keo_tables(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
         _ensure_open_tour_tables(cur)
@@ -740,6 +741,54 @@ def _ensure_session_passes(cur) -> None:
             PRIMARY KEY (pass_id, session_id),
             FOREIGN KEY (pass_id) REFERENCES session_passes(id) ON DELETE CASCADE,
             FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        """
+    )
+
+
+def _ensure_keo_tables(cur) -> None:
+    """Tìm kèo cho người lạ (Đợt 5.5): listed sheets, join requests, blocks, reports."""
+    cur.execute("PRAGMA table_info(signups)")
+    if "keo_token" not in {row["name"] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE signups ADD COLUMN keo_token TEXT DEFAULT NULL")
+    cur.executescript(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_signups_keo_token ON signups(keo_token) WHERE keo_token IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS keo_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            signup_id INTEGER NOT NULL,
+            group_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL,
+            gender TEXT NOT NULL DEFAULT '',
+            level TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            contact TEXT NOT NULL DEFAULT '',
+            device_key TEXT NOT NULL,
+            device_hash TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            entry_id INTEGER DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            decided_at TEXT DEFAULT NULL,
+            FOREIGN KEY (signup_id) REFERENCES signups(id) ON DELETE CASCADE,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_keo_requests_sheet ON keo_requests(signup_id, status);
+        CREATE INDEX IF NOT EXISTS idx_keo_requests_device ON keo_requests(device_hash, status);
+        CREATE TABLE IF NOT EXISTS keo_blocks (
+            group_id INTEGER NOT NULL,
+            device_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            PRIMARY KEY (group_id, device_hash),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS keo_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            signup_id INTEGER NOT NULL,
+            ip_hash TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT 'other',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (signup_id) REFERENCES signups(id) ON DELETE CASCADE
         );
         """
     )

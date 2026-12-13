@@ -1,0 +1,444 @@
+"""Tìm kèo cho người lạ (Đợt 5.5) — off until the site owner turns on features.open_discovery.
+
+A host (group owner) lists one of the group's sign-up sheets. Anyone, in a group or not,
+sees listed sheets in Khám phá → Tìm kèo (time, place, price, wanted level, places left,
+and the host's record: how many recent sheets really became an evening). A stranger asks
+to join; the host approves (the name goes on the sheet, tied to the stranger's phone so
+they can give up the place like everyone else) or declines (optionally blocking that phone
+for the group). Listings never show who is going, contacts or device keys. A listing that
+people on 3 different networks report in 30 days is hidden.
+"""
+
+import hashlib
+import secrets
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from api.deps import _client_ip, require_owner
+from api.routes_guests import zalo_url
+from api.routes_signups import (
+    TOKEN_ALPHABET,
+    _add_entry,
+    _cancel_hours,
+    _entries,
+    _has_started,
+    _recruit_fields,
+    _signup_for_group,
+    _tag_list,
+    name_key,
+)
+from api.schemas import Gender, LevelCode
+from database import db_cursor
+from keo import LIST_AHEAD_DAYS, RECORD_DAYS, REPORT_HIDE, host_record, matches, record_text, seats_left
+from monetization import VN_TZ, feature_on, record_monetization_event, today_vn
+from rate_limit import SlidingWindowLimiter
+
+router = APIRouter()
+
+_keo_read_limiter = SlidingWindowLimiter(limit=240, window_seconds=600)
+_keo_request_limiter = SlidingWindowLimiter(limit=10, window_seconds=3600)
+_keo_report_limiter = SlidingWindowLimiter(limit=5, window_seconds=3600)
+
+MAX_PENDING_PER_DEVICE = 5
+MAX_PENDING_PER_SHEET = 30
+
+
+def reset_keo_limiters() -> None:
+    for limiter in (_keo_read_limiter, _keo_request_limiter, _keo_report_limiter):
+        limiter.clear()
+
+
+class KeoListIn(BaseModel):
+    listed: bool
+
+
+class KeoRequestIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=40)
+    device_key: str = Field(..., min_length=8, max_length=64)
+    gender: Gender = ""
+    level: LevelCode = ""
+    note: str = Field(default="", max_length=120)
+    contact: str = Field(default="", max_length=60)
+
+
+class KeoDeviceIn(BaseModel):
+    device_key: str = Field(..., min_length=8, max_length=64)
+
+
+class KeoDeclineIn(BaseModel):
+    block: bool = False
+
+
+class KeoReportIn(BaseModel):
+    reason: Literal["spam", "fake", "rude", "other"] = "other"
+
+
+def _gate() -> None:
+    if not feature_on("open_discovery"):
+        raise HTTPException(status_code=403, detail="Tìm kèo cho người ngoài nhóm chưa mở.")
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()[:16]
+
+
+def _now() -> str:
+    return datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _new_keo_token(cur) -> str:
+    for _ in range(20):
+        token = "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(10))
+        cur.execute("SELECT 1 FROM signups WHERE keo_token = ? OR token = ?", (token, token))
+        if not cur.fetchone():
+            return token
+    raise HTTPException(status_code=500, detail="Không tạo được tin. Thử lại.")
+
+
+def _records(cur, group_ids: List[int]) -> Dict[int, Dict[str, Any]]:
+    if not group_ids:
+        return {}
+    today = today_vn()
+    since = (today - timedelta(days=RECORD_DAYS)).isoformat()
+    marks = ",".join("?" * len(group_ids))
+    cur.execute(
+        f"SELECT group_id, substr(starts_at, 1, 10) AS day, session_id FROM signups WHERE group_id IN ({marks}) AND substr(starts_at, 1, 10) >= ?",
+        (*group_ids, since),
+    )
+    sheets: Dict[int, List[Dict[str, Any]]] = {}
+    for r in cur.fetchall():
+        sheets.setdefault(r["group_id"], []).append({"day": r["day"], "session_id": r["session_id"]})
+    cur.execute(
+        f"SELECT group_id, substr(played_at, 1, 10) AS day FROM sessions WHERE group_id IN ({marks}) AND substr(played_at, 1, 10) >= ?",
+        (*group_ids, since),
+    )
+    days: Dict[int, set] = {}
+    for r in cur.fetchall():
+        days.setdefault(r["group_id"], set()).add(r["day"])
+    ninety = (today - timedelta(days=90)).isoformat()
+    out = {}
+    for gid in group_ids:
+        rec = host_record(sheets.get(gid, []), days.get(gid, set()), today)
+        rec["sessions_90d"] = sum(1 for d in days.get(gid, set()) if ninety <= d <= today.isoformat())
+        rec["text"] = record_text(rec)
+        out[gid] = rec
+    return out
+
+
+def _hidden_by_reports(cur, signup_id: int) -> bool:
+    since = (today_vn() - timedelta(days=30)).isoformat()
+    cur.execute(
+        "SELECT COUNT(DISTINCT ip_hash) AS n FROM keo_reports WHERE signup_id = ? AND created_at >= ?",
+        (signup_id, since),
+    )
+    return int(cur.fetchone()["n"]) >= REPORT_HIDE
+
+
+def _listing(cur, row, record: Dict[str, Any], group_name: str) -> Optional[Dict[str, Any]]:
+    """What a stranger sees: no names, contacts or device keys."""
+    lists = _entries(cur, dict(row))
+    left = seats_left(row["slots"], len(lists["going"]))
+    return {
+        "keo_token": row["keo_token"],
+        "title": row["title"],
+        "starts_at": row["starts_at"],
+        "venue": row["venue"],
+        "group_name": group_name,
+        "slots": int(row["slots"] or 0),
+        "going": len(lists["going"]),
+        "seats_left": left,
+        "guest_fee": int(row["guest_fee"] or 0),
+        "deposit": int(row["deposit"] or 0),
+        "notice_hours": _cancel_hours(row),
+        "level": row["level"] or "",
+        "tags": _tag_list(row["tags"]),
+        **_recruit_fields(dict(row)),
+        "host": record,
+    }
+
+
+def _open_listing_row(cur, keo_token: str):
+    code = str(keo_token or "").strip().upper()
+    cur.execute("SELECT * FROM signups WHERE keo_token = ?", (code,))
+    row = cur.fetchone()
+    if not row or row["status"] != "open" or row["session_id"] or _has_started(row) or _hidden_by_reports(cur, row["id"]):
+        raise HTTPException(status_code=404, detail="Tin này đã hết hạn hoặc đã gỡ.")
+    return row
+
+
+# ---------- Public: list, ask to join, my requests, report ----------
+
+
+@router.get("/api/keo")
+def list_keo(request: Request, q: str = ""):
+    _gate()
+    if not _keo_read_limiter.hit(_client_ip(request)):
+        raise HTTPException(status_code=429, detail="Tải nhiều quá, chờ một chút nhé.")
+    today = today_vn()
+    until = (today + timedelta(days=LIST_AHEAD_DAYS)).isoformat()
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT s.*, g.name AS group_name FROM signups s JOIN groups g ON g.id = s.group_id
+            WHERE s.keo_token IS NOT NULL AND s.status = 'open' AND s.session_id IS NULL
+              AND substr(s.starts_at, 1, 10) BETWEEN ? AND ?
+            ORDER BY s.starts_at ASC, s.id ASC LIMIT 200
+            """,
+            (today.isoformat(), until),
+        )
+        rows = [r for r in cur.fetchall() if not _has_started(r) and matches(q[:60], r["venue"], r["title"], r["group_name"])]
+        rows = [r for r in rows if not _hidden_by_reports(cur, r["id"])]
+        records = _records(cur, sorted({r["group_id"] for r in rows}))
+        items = []
+        for r in rows:
+            item = _listing(cur, r, records[r["group_id"]], r["group_name"])
+            if item["seats_left"] == 0:
+                continue
+            items.append(item)
+            if len(items) >= 30:
+                break
+        return {"items": items, "ahead_days": LIST_AHEAD_DAYS}
+
+
+@router.post("/api/keo/{keo_token}/requests", status_code=201)
+def ask_to_join(keo_token: str, payload: KeoRequestIn, request: Request):
+    _gate()
+    device = _hash(payload.device_key)
+    with db_cursor() as cur:
+        row = _open_listing_row(cur, keo_token)
+        cur.execute(
+            "SELECT * FROM keo_requests WHERE signup_id = ? AND device_hash = ? AND status IN ('pending', 'approved')",
+            (row["id"], device),
+        )
+        existing = cur.fetchone()
+        if existing:
+            return {"request": _mine_view(cur, existing), "duplicate": True}
+        if not _keo_request_limiter.hit(_client_ip(request)):
+            raise HTTPException(status_code=429, detail="Máy này đã xin vào nhiều kèo trong 1 giờ. Thử lại sau nhé.")
+        cur.execute("SELECT 1 FROM keo_blocks WHERE group_id = ? AND device_hash = ?", (row["group_id"], device))
+        if cur.fetchone():
+            raise HTTPException(status_code=409, detail="Kèo này hiện không nhận thêm người. Hẹn bạn kèo khác nhé.")
+        cur.execute("SELECT COUNT(*) AS n FROM keo_requests WHERE device_hash = ? AND status = 'pending'", (device,))
+        if int(cur.fetchone()["n"]) >= MAX_PENDING_PER_DEVICE:
+            raise HTTPException(status_code=409, detail="Bạn đang chờ duyệt 5 kèo rồi. Đợi trưởng nhóm trả lời hoặc hủy bớt nhé.")
+        cur.execute("SELECT COUNT(*) AS n FROM keo_requests WHERE signup_id = ? AND status = 'pending'", (row["id"],))
+        if int(cur.fetchone()["n"]) >= MAX_PENDING_PER_SHEET:
+            raise HTTPException(status_code=409, detail="Kèo này đang có nhiều người xin vào. Thử kèo khác nhé.")
+        name = " ".join(payload.name.split())[:40]
+        cur.execute(
+            """
+            INSERT INTO keo_requests (signup_id, group_id, name, name_key, gender, level, note, contact, device_key, device_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                row["id"],
+                row["group_id"],
+                name,
+                name_key(name),
+                payload.gender,
+                payload.level,
+                " ".join(payload.note.split()),
+                payload.contact.strip(),
+                payload.device_key,
+                device,
+            ),
+        )
+        new_id = cur.lastrowid
+        record_monetization_event(cur, "keo", "request", row["group_id"])
+        cur.execute("SELECT * FROM keo_requests WHERE id = ?", (new_id,))
+        return {"request": _mine_view(cur, cur.fetchone()), "duplicate": False}
+
+
+def _mine_view(cur, req) -> Dict[str, Any]:
+    cur.execute("SELECT s.*, g.name AS group_name FROM signups s JOIN groups g ON g.id = s.group_id WHERE s.id = ?", (req["signup_id"],))
+    sheet = cur.fetchone()
+    view = {
+        "id": int(req["id"]),
+        "name": req["name"],
+        "status": req["status"],
+        "created_at": req["created_at"],
+        "title": sheet["title"] if sheet else "",
+        "starts_at": sheet["starts_at"] if sheet else "",
+        "venue": sheet["venue"] if sheet else "",
+        "group_name": sheet["group_name"] if sheet else "",
+        "keo_token": sheet["keo_token"] if sheet else None,
+    }
+    if req["status"] == "approved" and sheet:
+        # Only the phone that asked learns the sheet link, so it can see its place and give it up.
+        view["token"] = sheet["token"]
+    return view
+
+
+@router.post("/api/keo/requests/mine")
+def my_requests(payload: KeoDeviceIn):
+    _gate()
+    with db_cursor() as cur:
+        return _mine_list(cur, payload.device_key)
+
+
+@router.post("/api/keo/requests/{request_id}/cancel")
+def cancel_request(request_id: int, payload: KeoDeviceIn):
+    _gate()
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM keo_requests WHERE id = ? AND device_hash = ?", (request_id, _hash(payload.device_key)))
+        req = cur.fetchone()
+        if not req:
+            raise HTTPException(status_code=404, detail="Không thấy yêu cầu này trên máy bạn.")
+        if req["status"] == "approved":
+            raise HTTPException(status_code=409, detail="Trưởng nhóm đã nhận bạn rồi — mở kèo và bấm “Nhường chỗ” nếu bận nhé.")
+        if req["status"] == "pending":
+            cur.execute("UPDATE keo_requests SET status = 'cancelled', decided_at = ? WHERE id = ?", (_now(), request_id))
+        return _mine_list(cur, payload.device_key)
+
+
+def _mine_list(cur, device_key: str) -> Dict[str, Any]:
+    since = (today_vn() - timedelta(days=30)).isoformat()
+    cur.execute(
+        "SELECT * FROM keo_requests WHERE device_hash = ? AND created_at >= ? ORDER BY id DESC LIMIT 20",
+        (_hash(device_key), since),
+    )
+    return {"requests": [_mine_view(cur, r) for r in cur.fetchall()]}
+
+
+@router.post("/api/keo/{keo_token}/report")
+def report_listing(keo_token: str, payload: KeoReportIn, request: Request):
+    _gate()
+    ip = _client_ip(request)
+    if not _keo_report_limiter.hit(ip):
+        raise HTTPException(status_code=429, detail="Bạn đã báo nhiều tin rồi. Cảm ơn bạn!")
+    with db_cursor() as cur:
+        code = str(keo_token or "").strip().upper()
+        cur.execute("SELECT id, group_id FROM signups WHERE keo_token = ?", (code,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Tin này đã gỡ.")
+        cur.execute(
+            "INSERT INTO keo_reports (signup_id, ip_hash, reason) VALUES (?, ?, ?)",
+            (row["id"], _hash(ip), payload.reason),
+        )
+        record_monetization_event(cur, "keo", f"report_{payload.reason}", row["group_id"])
+    return {"ok": True}
+
+
+# ---------- Host: list a sheet, approve / decline ----------
+
+
+def _request_host_view(r) -> Dict[str, Any]:
+    return {
+        "id": int(r["id"]),
+        "name": r["name"],
+        "gender": r["gender"] or "",
+        "level": r["level"] or "",
+        "note": r["note"] or "",
+        "contact": r["contact"] or "",
+        "zalo_url": zalo_url(r["contact"] or ""),
+        "status": r["status"],
+        "created_at": r["created_at"],
+        "decided_at": r["decided_at"],
+    }
+
+
+def _host_view(cur, group_id: int) -> Dict[str, Any]:
+    cur.execute(
+        "SELECT id, keo_token FROM signups WHERE group_id = ? AND substr(starts_at, 1, 10) >= ?",
+        (group_id, (today_vn() - timedelta(days=2)).isoformat()),
+    )
+    sheets = {int(r["id"]): {"listed": bool(r["keo_token"]), "pending": [], "decided": []} for r in cur.fetchall()}
+    if sheets:
+        marks = ",".join("?" * len(sheets))
+        cur.execute(f"SELECT * FROM keo_requests WHERE signup_id IN ({marks}) ORDER BY id ASC", list(sheets))
+        for r in cur.fetchall():
+            bucket = "pending" if r["status"] == "pending" else "decided"
+            sheets[int(r["signup_id"])][bucket].append(_request_host_view(r))
+        for s in sheets.values():
+            s["decided"] = s["decided"][-10:]
+    record = _records(cur, [group_id])[group_id]
+    return {"enabled": True, "sheets": sheets, "record": record}
+
+
+@router.get("/api/keo/host")
+def host_overview(access: Dict[str, Any] = Depends(require_owner)):
+    if not feature_on("open_discovery"):
+        return {"enabled": False, "sheets": {}, "record": None}
+    with db_cursor() as cur:
+        return _host_view(cur, access["group_id"])
+
+
+@router.put("/api/signups/{signup_id}/keo")
+def list_sheet(signup_id: int, payload: KeoListIn, access: Dict[str, Any] = Depends(require_owner)):
+    _gate()
+    with db_cursor() as cur:
+        row = _signup_for_group(cur, signup_id, access["group_id"])
+        if payload.listed:
+            if row["status"] != "open" or row["session_id"] or _has_started(row):
+                raise HTTPException(status_code=409, detail="Chỉ đăng được lịch đang mở và chưa tới giờ.")
+            if len(str(row["starts_at"] or "")) < 16:
+                raise HTTPException(status_code=400, detail="Ghi giờ đánh trước khi đăng lên Tìm kèo nhé.")
+            if not str(row["venue"] or "").strip():
+                raise HTTPException(status_code=400, detail="Ghi sân trước khi đăng lên Tìm kèo nhé — người lạ cần biết chỗ.")
+            if not row["keo_token"]:
+                cur.execute("UPDATE signups SET keo_token = ? WHERE id = ?", (_new_keo_token(cur), signup_id))
+                record_monetization_event(cur, "keo", "list", access["group_id"])
+        else:
+            cur.execute("UPDATE signups SET keo_token = NULL WHERE id = ?", (signup_id,))
+            cur.execute(
+                "UPDATE keo_requests SET status = 'declined', decided_at = ? WHERE signup_id = ? AND status = 'pending'",
+                (_now(), signup_id),
+            )
+        return _host_view(cur, access["group_id"])
+
+
+def _host_request(cur, request_id: int, group_id: int):
+    cur.execute("SELECT * FROM keo_requests WHERE id = ? AND group_id = ?", (request_id, group_id))
+    req = cur.fetchone()
+    if not req:
+        raise HTTPException(status_code=404, detail="Không thấy yêu cầu này.")
+    if req["status"] != "pending":
+        raise HTTPException(status_code=409, detail="Yêu cầu này đã được trả lời rồi.")
+    return req
+
+
+@router.post("/api/keo/host/requests/{request_id}/approve")
+def approve_request(request_id: int, access: Dict[str, Any] = Depends(require_owner)):
+    _gate()
+    with db_cursor() as cur:
+        req = _host_request(cur, request_id, access["group_id"])
+        sheet = _signup_for_group(cur, req["signup_id"], access["group_id"])
+        if sheet["status"] != "open" or sheet["session_id"]:
+            raise HTTPException(status_code=409, detail="Lịch này đã đóng — mở lại đăng ký trước khi nhận người.")
+        name = req["name"]
+        result = _add_entry(cur, sheet, name, req["device_key"], req["gender"], req["level"])
+        if result["duplicate"]:
+            # Someone on the sheet has the same name: keep both apart.
+            name = f"{req['name'][:33]} (mới)"
+            result = _add_entry(cur, sheet, name, req["device_key"], req["gender"], req["level"])
+            if result["duplicate"]:
+                raise HTTPException(status_code=409, detail="Danh sách đã có tên này. Thêm tay với tên khác nhé.")
+        cur.execute(
+            "UPDATE keo_requests SET status = 'approved', entry_id = ?, decided_at = ? WHERE id = ?",
+            (result["entry_id"], _now(), request_id),
+        )
+        record_monetization_event(cur, "keo", "approve", access["group_id"])
+        return _host_view(cur, access["group_id"])
+
+
+@router.post("/api/keo/host/requests/{request_id}/decline")
+def decline_request(request_id: int, payload: KeoDeclineIn, access: Dict[str, Any] = Depends(require_owner)):
+    _gate()
+    with db_cursor() as cur:
+        req = _host_request(cur, request_id, access["group_id"])
+        cur.execute("UPDATE keo_requests SET status = 'declined', decided_at = ? WHERE id = ?", (_now(), request_id))
+        if payload.block:
+            cur.execute(
+                "INSERT OR IGNORE INTO keo_blocks (group_id, device_hash) VALUES (?, ?)",
+                (access["group_id"], req["device_hash"]),
+            )
+            cur.execute(
+                "UPDATE keo_requests SET status = 'declined', decided_at = ? WHERE group_id = ? AND device_hash = ? AND status = 'pending'",
+                (_now(), access["group_id"], req["device_hash"]),
+            )
+        record_monetization_event(cur, "keo", "block" if payload.block else "decline", access["group_id"])
+        return _host_view(cur, access["group_id"])

@@ -63,6 +63,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "cohost",
         "guest_book",
         "session_pass",
+        "keo",
         "signup_remind",
         "reliability",
         "fund_link_view",

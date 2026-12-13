@@ -1962,6 +1962,8 @@ input[type="text"],
 input[type="number"],
 input[type="date"],
 input[type="time"],
+input[type="tel"],
+input[type="search"],
 textarea {
   width: 100%;
   padding: 9px 12px;
@@ -5610,6 +5612,168 @@ body.is-pro-group .tip-nudge {
   .moment-nudge {
     bottom: 96px;
   }
+}
+
+.keo-search {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.keo-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.keo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.keo-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.keo-seats {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #047857;
+  background: #d1fae5;
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.keo-when {
+  margin: 0;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.keo-card p {
+  margin: 0;
+}
+
+.keo-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.keo-chip {
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.keo-chip.is-good {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.keo-chip.is-new {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.keo-chip.is-vibe {
+  background: #fce7f3;
+  color: #9d174d;
+}
+
+.keo-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.keo-report-btn {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.keo-report-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.keo-mine-pill {
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.keo-mine-pill.is-approved {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.keo-mine ul,
+.keo-requests,
+.keo-decided ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.keo-mine li,
+.keo-requests li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.keo-request-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f0fdf4;
+  margin-bottom: 10px;
+}
+
+.keo-host-box {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px dashed #a7f3d0;
+  background: #f0fdfa;
+}
+
+.keo-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.keo-decided summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: #64748b;
+  margin-top: 6px;
+}
+
+.keo-pending-pill {
+  background: #fde68a;
+  color: #92400e;
 }
 
 .passes-card {

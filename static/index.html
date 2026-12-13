@@ -2080,6 +2080,31 @@
     </div>
   </div>
 
+  <div id="modal-keo-request" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Xin vào kèo">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/pairs.svg" alt="" aria-hidden="true" /> Xin vào kèo</h3>
+        <button class="icon-close" data-close-modal="modal-keo-request" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-keo-request" class="modal-body" novalidate>
+        <div id="keo-request-summary" class="keo-request-summary"></div>
+        <label class="field">Tên của bạn<input type="text" id="input-keo-name" maxlength="40" autocomplete="nickname" required /></label>
+        <div class="form-row">
+          <label class="field">Giới tính<select id="select-keo-gender"><option value="">Không ghi</option><option value="m">Nam</option><option value="f">Nữ</option></select></label>
+          <label class="field">Trình của bạn<select id="select-keo-level"></select></label>
+        </div>
+        <label class="field">Lời nhắn cho trưởng nhóm <small class="muted">(không bắt buộc)</small><input type="text" id="input-keo-note" maxlength="120" placeholder="VD: đánh đôi được, đi 2 người" /></label>
+        <label class="field">Zalo / SĐT <small class="muted">(không bắt buộc · chỉ trưởng nhóm thấy)</small><input type="tel" id="input-keo-contact" maxlength="60" inputmode="tel" /></label>
+        <p id="keo-request-promise" class="muted small"></p>
+        <p id="keo-request-error" class="error-text hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-keo-request">Thôi</button>
+          <button type="submit" class="btn btn-primary" id="btn-keo-request">Gửi xin vào</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="modal-pass-new" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Bán thẻ buổi">
     <div class="modal-card">
       <div class="modal-head">
