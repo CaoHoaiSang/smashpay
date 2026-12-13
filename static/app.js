@@ -621,6 +621,7 @@ async function enterGroup() {
   renderGroupSwitcherBadge();
   renderTabPlaceholders();
   if (typeof renderLoginUi === "function") renderLoginUi();
+  startBoardPolling();
   closeGroupGate();
   showGroupError("");
   onRankingGroupChange();
@@ -13713,13 +13714,119 @@ function readPairing() {
   return out;
 }
 
-function writePairing(data) {
+function writePairing(data, opts = {}) {
   if (!state.group) return;
   try {
     const all = JSON.parse(localStorage.getItem(PAIRING_KEY) || "{}") || {};
     all[state.group.id] = data;
     localStorage.setItem(PAIRING_KEY, JSON.stringify(all));
   } catch (_) {}
+  if (!opts.fromServer) pushPairingBoard();
+}
+
+// ----- Đợt 8.5 Hàng chờ chung trên mọi máy, "Đến lượt bạn" -----
+const boardState = { groupId: null, version: 0, timer: null, pushTimer: null, busy: false, told: "" };
+
+function boardHeaders() {
+  return authHeaders({ "Content-Type": "application/json" });
+}
+
+function pushPairingBoard() {
+  if (!state.group) return;
+  clearTimeout(boardState.pushTimer);
+  boardState.pushTimer = setTimeout(sendPairingBoard, 300);
+}
+
+async function sendPairingBoard() {
+  if (!state.group) return;
+  const groupId = state.group.id;
+  const data = readPairing();
+  try {
+    const res = await fetch("/api/pairing-board", {
+      method: "PUT",
+      headers: boardHeaders(),
+      body: JSON.stringify({ data, base_version: boardState.groupId === groupId ? boardState.version : 0 }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!state.group || state.group.id !== groupId) return;
+    if (res.ok) {
+      boardState.groupId = groupId;
+      boardState.version = Number(body.version) || boardState.version;
+    } else if (res.status === 409 && body.board) {
+      adoptPairingBoard(body.board);
+      showToast("Máy khác vừa đổi hàng chờ — đã cập nhật theo máy đó");
+    }
+  } catch (_) {}
+}
+
+function adoptPairingBoard(board) {
+  if (!state.group || !board) return;
+  boardState.groupId = state.group.id;
+  boardState.version = Number(board.version) || 0;
+  if (board.data && typeof board.data === "object") {
+    writePairing({ ...readPairing(), ...board.data }, { fromServer: true });
+    renderCourtQueue();
+    if (!document.getElementById("modal-pairing")?.classList.contains("hidden")) renderPairing();
+    tellMyTurn();
+  }
+}
+
+async function syncPairingBoard() {
+  if (!state.group || boardState.busy || document.hidden) return;
+  const groupId = state.group.id;
+  boardState.busy = true;
+  try {
+    const res = await fetch("/api/pairing-board", { headers: boardHeaders() });
+    if (!res.ok) return;
+    const board = await res.json();
+    if (!state.group || state.group.id !== groupId) return;
+    const fresh = boardState.groupId !== groupId;
+    if (board.data && (fresh || Number(board.version) > boardState.version)) {
+      adoptPairingBoard(board);
+    } else if (fresh) {
+      boardState.groupId = groupId;
+      boardState.version = Number(board.version) || 0;
+      // This phone ran tonight's rotation before the queue was shared: share it now.
+      const local = readPairing();
+      if (!board.data && (local.round || local.plan)) pushPairingBoard();
+    }
+  } catch (_) {
+  } finally {
+    boardState.busy = false;
+  }
+}
+
+// "Đến lượt bạn lên Sân 2": in the app, for the name this phone chose (Bạn là ai).
+// Phones that are closed get nothing until Web Push is approved (pywebpush, Đợt 4.8).
+function tellMyTurn() {
+  const me = getMe();
+  const data = readPairing();
+  if (!me || !data.locked || !data.plan) return;
+  const court = (data.plan.courts || []).find((c) => [...c.side_a, ...c.side_b].some((p) => Number(p.id) === me));
+  if (!court) return;
+  const key = `${state.group.id}:${data.day}:${data.round}:${court.court}`;
+  if (boardState.told === key || sessionStorage.getItem("smashpay.toldTurn") === key) return;
+  boardState.told = key;
+  sessionStorage.setItem("smashpay.toldTurn", key);
+  showToast(`🏸 Đến lượt bạn lên Sân ${court.court}!`);
+  try {
+    navigator.vibrate?.([120, 60, 120]);
+  } catch (_) {}
+}
+
+function boardPollDelay() {
+  const onCourtTab = document.getElementById("tab-scoreboard")?.classList.contains("active");
+  const popupOpen = !document.getElementById("modal-pairing")?.classList.contains("hidden");
+  return onCourtTab || popupOpen ? 4000 : 20000;
+}
+
+function startBoardPolling() {
+  clearTimeout(boardState.timer);
+  const tick = async () => {
+    await syncPairingBoard();
+    boardState.timer = setTimeout(tick, boardPollDelay());
+  };
+  boardState.timer = setTimeout(tick, 600);
 }
 
 function openPairingModal() {

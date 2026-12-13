@@ -425,6 +425,20 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - Khi hết cách thì **giữ cặp ghim trước**, chỉ báo phần tách. Thuật toán chỉ đổi 1 lượt mỗi sân, không vét cạn, nên luôn xong ngay.
 - **Thử:** `test_pairing_rules.py` (chạy được cả `unittest`); trình duyệt: ghim Hà – Khoa → xếp 8 người 2 sân ra "Hà + Khoa vs Minh + Tuấn".
 
+### Đợt 8.5 Hàng chờ chung trên mọi máy, "Đến lượt bạn": xong phần trong app; thông báo đẩy chờ duyệt thư viện (chưa deploy)
+
+- **Trước đây:** hàng chờ 5.2 (ai có mặt, lượt, số trận, sân đang đánh) chỉ nằm trên máy người bấm Chia cặp.
+- **Giờ:**
+  - Nhóm có 1 **bảng tối nay** ở máy chủ (`pairing_boards`, `GET/PUT /api/pairing-board`). Máy nào trong nhóm cũng chạy được lượt như trước; mỗi lần chốt / đổi, app gửi bảng kèm số phiên bản đã thấy. Hai máy đổi cùng lúc thì máy sau nhận 409 kèm bảng mới, tự vẽ lại và báo "Máy khác vừa đổi hàng chờ". Không ghi đè mù.
+  - Máy đang mở tab Trên sân hoặc popup Chia cặp đọc lại 4 giây / lần; tab khác 20 giây / lần; máy ẩn (khóa màn hình) không đọc.
+  - Bảng chỉ cho hôm nay theo giờ VN. Hôm sau đọc ra trống. Máy đã chạy lượt từ trước bản này thì tự đưa bảng của mình lên lần đầu.
+- **"Đến lượt bạn":** khi lượt được chốt có tên mà máy đã chọn ở "Bạn là ai", máy đang mở app hiện "🏸 Đến lượt bạn lên Sân 2!" và rung nhẹ, mỗi lượt 1 lần.
+- **Chưa làm — thông báo đẩy khi máy không mở app:** cần thư viện `pywebpush` + khóa VAPID ở biến môi trường. Thư viện này đang chờ bạn duyệt (Đợt 4.8). Duyệt xong thì gửi "Đến lượt bạn" qua Web Push, chỉ cho máy đã bấm cho phép (không bao giờ tự hỏi quyền khi mở trang).
+- **Tiêu chí:**
+  - hai máy thấy cùng thứ tự trong vài giây ✅ (trình duyệt: máy thứ hai chốt lượt 4, máy host thấy sau ~5 giây, có thông báo "Đến lượt bạn");
+  - không gửi thông báo cho người chưa cho phép ✅ (chưa gửi thông báo đẩy nào; báo trong app chỉ hiện khi đang mở).
+- **Thử:** `test_pairing_board.py` (2 máy, 409 + bảng mới, quá lớn → 413, tách nhóm, bảng hôm qua đọc ra trống).
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

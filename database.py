@@ -198,6 +198,7 @@ def init_db() -> None:
         _ensure_item_preset_table(cur)
         _ensure_shuttle_split_column(cur)
         _ensure_pairing_rule_table(cur)
+        _ensure_pairing_board_table(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -851,6 +852,24 @@ def _ensure_pairing_rule_table(cur) -> None:
             FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
             FOREIGN KEY (a_id) REFERENCES members(id) ON DELETE CASCADE,
             FOREIGN KEY (b_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        """
+    )
+
+
+def _ensure_pairing_board_table(cur) -> None:
+    """Đợt 8.5: tonight's Chia cặp state (who is here, rounds, sat-out / played counts, the
+    locked courts), one row per group, so every phone sees the same queue. `version` goes up
+    on every write; a phone writing over a newer board gets 409 and reloads."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_boards (
+            group_id INTEGER PRIMARY KEY,
+            day TEXT NOT NULL,
+            data TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
         );
         """
     )
