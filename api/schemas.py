@@ -347,6 +347,7 @@ class FeaturesConfigIn(BaseModel):
     shuttle_redeem_orders: bool = False
     open_discovery: bool = False
     host_login: bool = False
+    autopay: bool = False
     deeplink_template: str = Field(default="", max_length=300)
 
 
@@ -407,6 +408,8 @@ class SignupIn(BaseModel):
     deposit_strikes: int = Field(default=0, ge=0, le=5)
     includes: str = Field(default="", max_length=80)
     shuttle: str = Field(default="", max_length=60)
+    # Đợt 8.10: the calculator inputs when the price came from "Tính giá mỗi người".
+    price_plan: Optional[Dict[str, float]] = None
 
 
 class SignupUpdate(BaseModel):
@@ -439,6 +442,8 @@ class SignupEntryIn(BaseModel):
     # Chosen by the player: shown to the organiser only (who is off the wanted level).
     gender: Gender = ""
     level: LevelCode = ""
+    # Đợt 8.10: friends coming along (names may be blank: "Bạn của <tên>"). One seat each.
+    companions: List[str] = Field(default_factory=list, max_length=3)
 
 
 class SignupCancelIn(BaseModel):

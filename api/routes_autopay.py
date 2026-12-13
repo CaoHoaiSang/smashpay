@@ -31,7 +31,7 @@ from api.schemas import AutopayHookIn
 from autopay import check_auth, cover_oldest, find_codes, parse_amount
 from api.money_log import SEPAY_ACTOR
 from database import db_cursor
-from monetization import pro_is_active, pro_settings, record_monetization_event, today_vn
+from monetization import feature_on, pro_is_active, pro_settings, record_monetization_event, today_vn
 from open_tour import entry_name, pay_cover
 
 router = APIRouter()
@@ -58,9 +58,15 @@ def _short_date(iso: str) -> str:
 
 
 def _access_gate(plan: Any, pro_until: Any) -> Dict[str, bool]:
+    """Đợt 8.10: new connections wait for the site owner's switch `features.autopay` (off by
+    default); groups already connected keep working, so nobody's set-up breaks."""
     pro = pro_settings()
     pro_only = bool(pro.get("autopay_pro_only")) and _selling(pro)
-    return {"pro_only": pro_only, "can_use": (not pro_only) or pro_is_active(plan, pro_until)}
+    return {
+        "enabled": feature_on("autopay"),
+        "pro_only": pro_only,
+        "can_use": (not pro_only) or pro_is_active(plan, pro_until),
+    }
 
 
 # ---------- Group: connect a receiving member ----------
@@ -143,6 +149,8 @@ def get_autopay(access: Dict[str, Any] = Depends(require_access)):
 @router.post("/api/autopay/hooks")
 def create_hook(payload: AutopayHookIn, access: Dict[str, Any] = Depends(require_owner)):
     group_id = access["group_id"]
+    if not feature_on("autopay"):
+        raise HTTPException(status_code=403, detail="Tự đánh dấu khi tiền về đang tắt — chủ web chưa mở tính năng này.")
     if not _access_gate(access.get("plan"), access.get("pro_until"))["can_use"]:
         raise HTTPException(status_code=402, detail="Tự đánh dấu khi tiền về dành cho nhóm PRO (có dùng thử).")
     with db_cursor() as cur:

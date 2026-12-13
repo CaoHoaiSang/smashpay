@@ -4868,10 +4868,15 @@ function renderAutopayCard() {
     card.classList.add("hidden");
     return;
   }
-  card.classList.remove("hidden");
   const d = autopayData();
   const isOwner = state.group.role === "owner";
   const hooks = d?.hooks || [];
+  if (d && !d.enabled && !hooks.length) {
+    // Đợt 8.10: off until the site owner switches it on; connected groups keep it.
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
   const head = `
     <div class="fund-head">
       ${iconImg("autopay", "ico-lg")}
@@ -5082,7 +5087,7 @@ function renderQrAutopay(s) {
   let html = "";
   if (s.pay_code && !s.is_paid) {
     html = `<span class="qr-autopay-dot" aria-hidden="true"></span><span>Nội dung có mã <strong>${escapeHtml(s.pay_code)}</strong> — tiền về là app tự đánh dấu. Giữ nguyên nội dung khi chuyển nhé.</span>`;
-  } else if (!s.is_paid && state.group?.role === "owner" && autopayData() && !autopayData().hooks.length && autopayData().can_use) {
+  } else if (!s.is_paid && state.group?.role === "owner" && autopayData() && autopayData().enabled && !autopayData().hooks.length && autopayData().can_use) {
     html = `<span>Mệt vì phải tự bấm “Đã chuyển”?</span> <button type="button" class="btn-link" data-autopay-goto>Cho app tự đánh dấu khi tiền về</button>`;
   }
   box.innerHTML = html;
@@ -5537,6 +5542,7 @@ function openSignupCreate() {
   const last = signupState.list[signupState.list.length - 1];
   document.getElementById("input-signup-date").value = iso;
   document.getElementById("input-signup-time").value = (last?.starts_at || "").split(" ")[1] || "19:00";
+  beState.plan = null;
   signupState.autoTitle = signupAutoTitle(iso);
   document.getElementById("input-signup-title").value = signupState.autoTitle;
   document.getElementById("input-signup-venue").value = last?.venue || "";
@@ -5780,6 +5786,39 @@ function signupProfile() {
   }
 }
 
+// Đợt 8.10: sign up with friends — a seat each, their money goes onto your share.
+const MAX_SIGNUP_FRIENDS = 3;
+
+function signupFriendsHtml(count = 0, names = []) {
+  const inputs = Array.from(
+    { length: count },
+    (_, i) =>
+      `<input type="text" maxlength="40" data-friend-name value="${escapeHtml(names[i] || "")}" placeholder="Tên bạn ${i + 1} (để trống = “Bạn của …”)" aria-label="Tên bạn đi cùng ${i + 1}" />`
+  ).join("");
+  return `<div class="signup-friends" data-signup-friends data-count="${count}">
+      <div class="signup-friends-row">
+        <span>Đi cùng bạn bè?</span>
+        <button type="button" class="pick-chip" data-friends-step="-1" aria-label="Bớt 1 bạn" ${count ? "" : "disabled"}>−</button>
+        <b>${count}</b>
+        <button type="button" class="pick-chip" data-friends-step="1" aria-label="Thêm 1 bạn" ${count >= MAX_SIGNUP_FRIENDS ? "disabled" : ""}>+</button>
+      </div>
+      ${inputs}
+      ${count ? `<small class="muted">Mỗi bạn giữ 1 chỗ. Tiền sân / cầu của bạn ấy tính vào phần của bạn.</small>` : ""}
+    </div>`;
+}
+
+function handleSignupFriendsClick(e) {
+  const btn = e.target instanceof Element ? e.target.closest("[data-friends-step]") : null;
+  if (!btn) return;
+  const box = btn.closest("[data-signup-friends]");
+  if (!box) return;
+  const names = [...box.querySelectorAll("[data-friend-name]")].map((el) => el.value);
+  const count = Math.max(0, Math.min(MAX_SIGNUP_FRIENDS, Number(box.dataset.count || 0) + Number(btn.dataset.friendsStep)));
+  box.outerHTML = signupFriendsHtml(count, names);
+  if (Number(btn.dataset.friendsStep) > 0) document.querySelectorAll("[data-signup-friends] [data-friend-name]")[count - 1]?.focus();
+}
+document.addEventListener("click", handleSignupFriendsClick);
+
 function signupProfileHtml(s) {
   if (!signupWantsProfile(s)) return "";
   const p = signupProfile();
@@ -5800,8 +5839,8 @@ const beState = { buffer: 5000, femaleOff: 0, target: "" };
 
 // Court + shuttles → break-even per person, then a price rounded up to 5.000đ with the
 // buffer hosts usually add (5–15k). Female price = male price minus the chosen discount.
-function breakEvenPrice({ courts, hours, hourPrice, tubes, tubePrice, people, buffer = 0, femaleOff = 0, step = 5000 }) {
-  const court = Math.round(Math.max(0, courts) * Math.max(0, hours) * Math.max(0, hourPrice));
+function breakEvenPrice({ courts, hours, hourPrice, tubes, tubePrice, people, buffer = 0, femaleOff = 0, step = 5000, courtTotal = null }) {
+  const court = courtTotal != null ? Math.round(courtTotal) : Math.round(Math.max(0, courts) * Math.max(0, hours) * Math.max(0, hourPrice));
   const shuttle = Math.round(Math.max(0, tubes) * Math.max(0, tubePrice));
   const cost = court + shuttle;
   const n = Math.max(0, Math.floor(people || 0));
@@ -5814,7 +5853,7 @@ function breakEvenPrice({ courts, hours, hourPrice, tubes, tubePrice, people, bu
 
 function beRead() {
   const num = (id) => Number(document.getElementById(id).value) || 0;
-  return {
+  const input = {
     courts: num("be-courts"),
     hours: num("be-hours"),
     hourPrice: num("be-hour-price"),
@@ -5823,7 +5862,107 @@ function beRead() {
     people: num("be-people"),
     buffer: beState.buffer,
     femaleOff: beState.femaleOff,
+    start: document.getElementById("be-start").value || "",
   };
+  const rates = courtRatesState.rates;
+  if (rates?.normal) {
+    // Đợt 8.10: the saved court prices decide the court cost by the minutes in each band.
+    beState.cost = courtCost(rates, document.getElementById("be-day").value, document.getElementById("be-start").value, input.hours, input.courts);
+    input.courtTotal = beState.cost.total;
+  } else {
+    beState.cost = null;
+  }
+  return input;
+}
+
+// ----- Đợt 8.10: giá sân theo khung giờ (same sums as court_rates.py) -----
+const courtRatesState = { rates: null, groupId: null };
+
+function clockMinutes(v) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(v || ""));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function courtIsPeak(rates, weekday, minute) {
+  if (!rates.peak) return false;
+  if (rates.weekend_peak && (weekday === 0 || weekday === 6)) return true;
+  const a = clockMinutes(rates.peak_from);
+  const b = clockMinutes(rates.peak_to);
+  if (a == null || b == null) return false;
+  return a < b ? minute >= a && minute < b : minute >= a || minute < b;
+}
+
+// Cost of the courts from `start` on `dayIso`; no start time → normal price, timed: false.
+function courtCost(rates, dayIso, start, hours, courts) {
+  const minutes = Math.max(0, Math.round((Number(hours) || 0) * 60));
+  const n = Math.max(0, Math.floor(Number(courts) || 0));
+  if (!rates?.normal || !minutes || !n) return { total: 0, peakHours: 0, normalHours: 0, timed: false };
+  const begin = clockMinutes(start);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(dayIso || "") ? new Date(`${dayIso}T00:00:00Z`).getUTCDay() : null;
+  if (begin == null || day == null) return { total: Math.round((rates.normal * minutes * n) / 60), peakHours: 0, normalHours: minutes / 60, timed: false };
+  let peak = 0;
+  for (let i = 0; i < minutes; i++) {
+    const m = begin + i;
+    if (courtIsPeak(rates, (day + Math.floor(m / 1440)) % 7, m % 1440)) peak++;
+  }
+  const normal = minutes - peak;
+  return { total: Math.round(((rates.normal * normal + (rates.peak || rates.normal) * peak) / 60) * n), peakHours: peak / 60, normalHours: normal / 60, timed: true };
+}
+
+async function loadCourtRates() {
+  if (!state.group) return null;
+  if (courtRatesState.groupId === state.group.id) return courtRatesState.rates;
+  try {
+    const res = await api("/api/group/court-rates");
+    courtRatesState.rates = res.rates && res.rates.normal ? res.rates : null;
+    courtRatesState.groupId = state.group.id;
+  } catch (_) {}
+  return courtRatesState.rates;
+}
+
+function fillCourtRatesForm() {
+  const r = courtRatesState.rates || {};
+  const set = (id, v) => (document.getElementById(id).value = v || "");
+  set("be-rate-normal", r.normal);
+  set("be-rate-peak", r.peak);
+  set("be-rate-from", r.peak_from);
+  set("be-rate-to", r.peak_to);
+  document.getElementById("be-rate-weekend").checked = Boolean(r.weekend_peak);
+  const owner = state.group?.role === "owner";
+  document.getElementById("be-rates").classList.toggle("hidden", !state.group || (!owner && !r.normal));
+  document.querySelectorAll("#be-rates input").forEach((el) => (el.disabled = !owner));
+  document.getElementById("btn-be-rates-save").classList.toggle("hidden", !owner);
+  document.getElementById("be-rates-state").textContent = r.normal
+    ? `· ${vndShort(r.normal)}${r.peak ? ` / vàng ${vndShort(r.peak)}` : ""}`
+    : "· chưa lưu";
+  document.getElementById("be-hour-price").closest(".form-group").classList.toggle("hidden", Boolean(r.normal));
+}
+
+async function saveCourtRates() {
+  const num = (id) => Number(document.getElementById(id).value) || 0;
+  const btn = document.getElementById("btn-be-rates-save");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/group/court-rates", {
+      method: "PUT",
+      body: JSON.stringify({
+        normal: num("be-rate-normal"),
+        peak: num("be-rate-peak"),
+        peak_from: document.getElementById("be-rate-from").value || "",
+        peak_to: document.getElementById("be-rate-to").value || "",
+        weekend_peak: document.getElementById("be-rate-weekend").checked,
+      }),
+    });
+    courtRatesState.rates = res.rates && res.rates.normal ? res.rates : null;
+    courtRatesState.groupId = state.group?.id || null;
+    fillCourtRatesForm();
+    renderBreakEven();
+    showToast(courtRatesState.rates ? "Đã lưu giá sân cho nhóm." : "Đã xóa giá sân đã lưu.");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function bePickChips() {
@@ -5848,8 +5987,18 @@ function renderBreakEven() {
   document.getElementById("btn-be-use").disabled = false;
   const fewer = Math.max(1, input.people - 2);
   const fewerResult = r.price * fewer - r.cost;
+  const c = beState.cost;
+  const band = c
+    ? c.timed
+      ? c.peakHours && c.normalHours
+        ? ` (${String(c.normalHours).replace(".", ",")} giờ thường + ${String(c.peakHours).replace(".", ",")} giờ vàng)`
+        : c.peakHours
+        ? " (giờ vàng)"
+        : " (giờ thường)"
+      : " (giá giờ thường — chọn giờ bắt đầu để tính giờ vàng)"
+    : "";
   box.innerHTML = `
-    <div class="be-cost">Chi phí dự kiến <strong>${vnd(r.cost)}</strong> <span>sân ${vnd(r.court)}${r.shuttle ? ` · cầu ${vnd(r.shuttle)}` : ""}</span></div>
+    <div class="be-cost">Chi phí dự kiến <strong>${vnd(r.cost)}</strong> <span>sân ${vnd(r.court)}${escapeHtml(band)}${r.shuttle ? ` · cầu ${vnd(r.shuttle)}` : ""}</span></div>
     <div class="be-price">
       <span>Giá gợi ý</span>
       <strong>${r.priceF !== r.price ? `Nam ${vndShort(r.price)} · Nữ ${vndShort(r.priceF)}` : `${vndShort(r.price)}/người`}</strong>
@@ -5876,6 +6025,14 @@ function openBreakEven(target = "") {
   set("be-tubes", saved.tubes || 1);
   set("be-tube-price", saved.tubePrice || lastTubePrice() || "");
   set("be-people", (fromForm && Number(document.getElementById("input-signup-slots").value)) || saved.people || 12);
+  const todayIso = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  set("be-day", (fromForm && document.getElementById("input-signup-date").value) || todayIso);
+  set("be-start", (fromForm && document.getElementById("input-signup-time").value) || saved.start || "19:00");
+  fillCourtRatesForm();
+  loadCourtRates().then(() => {
+    fillCourtRatesForm();
+    renderBreakEven();
+  });
   beState.buffer = Number.isFinite(saved.buffer) ? saved.buffer : 5000;
   beState.femaleOff = Number.isFinite(saved.femaleOff) ? saved.femaleOff : 0;
   document.getElementById("btn-be-use").textContent = fromForm ? "Dùng giá này" : "Sao chép giá";
@@ -5898,6 +6055,11 @@ function useBreakEven(e) {
   if (beState.target === "signup") {
     document.getElementById("input-signup-fee").value = r.price;
     document.getElementById("input-signup-fee-female").value = r.priceF !== r.price ? r.priceF : "";
+    // Kept with the sheet so a weekly sheet is priced again from the saved court prices.
+    const p = beRead();
+    beState.plan = courtRatesState.rates
+      ? { price: r.price, courts: p.courts, hours: p.hours, tubes: p.tubes, tube_price: p.tubePrice, people: p.people, buffer: p.buffer, female_off: p.femaleOff }
+      : null;
     closeModal("modal-breakeven");
     showToast(`Đã điền giá ${r.priceF !== r.price ? `nam ${vndShort(r.price)}, nữ ${vndShort(r.priceF)}` : vndShort(r.price)}.`);
     return;
@@ -6028,6 +6190,7 @@ function bindHostPnlEvents() {
     }
   });
   document.getElementById("form-breakeven")?.addEventListener("submit", useBreakEven);
+  document.getElementById("btn-be-rates-save")?.addEventListener("click", saveCourtRates);
   document.getElementById("form-breakeven")?.addEventListener("input", renderBreakEven);
   document.getElementById("form-breakeven")?.addEventListener("click", (e) => {
     const buf = e.target.closest("[data-be-buffer]");
@@ -6065,6 +6228,14 @@ function signupDepositPayload() {
   return deposit > 0 ? { deposit, deposit_member_id: to, deposit_strikes: strikes } : {};
 }
 
+// The calculator's inputs go with the sheet only while the fee is still the one it gave.
+function signupPricePlan() {
+  const plan = beState.plan;
+  if (!plan || readMoneyInput("input-signup-fee", 0) !== plan.price) return {};
+  const { price, ...rest } = plan;
+  return { price_plan: rest };
+}
+
 async function submitSignupCreate(e) {
   e.preventDefault();
   const date = document.getElementById("input-signup-date").value;
@@ -6090,6 +6261,7 @@ async function submitSignupCreate(e) {
         shuttle: document.getElementById("input-signup-shuttle").value.trim(),
         note: document.getElementById("input-signup-note").value.trim(),
         repeat_weekly: document.getElementById("input-signup-repeat").checked,
+        ...signupPricePlan(),
         ...readSignupVibe(document.getElementById("signup-vibe-new")),
         ...signupDepositPayload(),
       }),
@@ -6410,7 +6582,9 @@ function renderSignupManage() {
   const person = (e, i, waiting) => `
     <li>
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
-      <span class="signup-person">${escapeHtml(e.name)}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}${
+      <span class="signup-person">${escapeHtml(e.name)}${e.with ? ` <small class="signup-with">· đi cùng ${escapeHtml(e.with)}</small>` : ""}${
+        e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""
+      }${
         e.gender || e.level
           ? ` <span class="signup-level-pill ${e.off_level ? "is-off" : ""}" title="${e.off_level ? "Lệch trình buổi này" : "Trình tự chọn"}">${escapeHtml(
               [e.gender === "f" ? "Nữ" : e.gender === "m" ? "Nam" : "", e.level].filter(Boolean).join(" · ")
@@ -9180,7 +9354,9 @@ function renderPublicSignup(highlightId = 0) {
   const row = (e, i, waiting) => `
     <li class="${e.id === highlightId ? "is-new" : ""}">
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
-      <span class="signup-person">${escapeHtml(e.name)}${mine.has(e.id) ? ` <small>(bạn)</small>` : ""}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
+      <span class="signup-person">${escapeHtml(e.name)}${mine.has(e.id) && !e.with ? ` <small>(bạn)</small>` : ""}${
+        e.with ? ` <small class="signup-with">· đi cùng ${escapeHtml(e.with)}</small>` : ""
+      }${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
       ${paidOf(e) ? `<span class="signup-paid-pill">✓ đã cọc</span>` : ""}
       ${
         mine.has(e.id) && s.status === "open" && !paidOf(e)
@@ -9277,6 +9453,7 @@ function renderPublicSignup(highlightId = 0) {
             <input type="text" maxlength="40" placeholder="Tên của bạn" aria-label="Tên của bạn" autocomplete="nickname" />
             <button type="submit" class="btn btn-primary">${full ? "Vào danh sách chờ" : "Mình đi!"}</button>
             ${signupProfileHtml(s)}
+            ${signupFriendsHtml()}
           </form>`
         : `<p class="warning-banner">Lịch này đã đóng đăng ký.</p>`
     }
@@ -9307,21 +9484,26 @@ async function submitPublicSignup(input) {
   if (gender || level) localStorage.setItem(SIGNUP_PROFILE_KEY, JSON.stringify({ gender, level }));
   signupState.busy = true;
   try {
+    const companions = [...(form?.querySelectorAll("[data-friend-name]") || [])].map((el) => el.value.trim());
     const res = await api(`/api/public/signups/${s.token}/entries`, {
       method: "POST",
-      body: JSON.stringify({ name, device_key: signupDeviceKey(), gender, level }),
+      body: JSON.stringify({ name, device_key: signupDeviceKey(), gender, level, companions }),
     });
     signupState.publicData = res;
     signupState.gaveUp = null;
-    if (!res.duplicate) setSignupMine(s.token, [...signupMine(s.token), res.entry_id]);
+    if (!res.duplicate) setSignupMine(s.token, [...signupMine(s.token), res.entry_id, ...(res.companion_ids || [])]);
     setSignupMineInfo(res.mine);
     renderPublicSignup(res.entry_id);
+    const friends = (res.companion_ids || []).length;
+    const friendsWaiting = friends - (res.companions_going || 0);
     showToast(
       res.duplicate
         ? `Tên "${name}" đã có trong danh sách rồi.`
         : res.place
-        ? `Đã giữ chỗ số ${res.place} cho ${name}. Hẹn gặp ở sân! 🏸`
-        : `Đã hết chỗ — ${name} đứng thứ ${res.waitlist_place} trong danh sách chờ.`
+        ? `Đã giữ chỗ số ${res.place} cho ${name}${friends ? ` + ${friends} bạn đi cùng` : ""}.${
+            friendsWaiting ? ` ${friendsWaiting} bạn đang ở danh sách chờ.` : " Hẹn gặp ở sân! 🏸"
+          }`
+        : `Đã hết chỗ — ${name}${friends ? ` và ${friends} bạn` : ""} vào danh sách chờ (${name} thứ ${res.waitlist_place}).`
     );
   } catch (err) {
     showToast(err.message);
@@ -9335,11 +9517,15 @@ async function cancelPublicSignup(entryId) {
   if (!s) return;
   const waiting = s.waitlist.some((e) => e.id === entryId);
   const next = s.waitlist[0];
-  const question = waiting
-    ? "Rời danh sách chờ?"
-    : next
-    ? `Nhường chỗ cho ${next.name} (đang chờ số 1)?`
-    : "Nhường chỗ của bạn? Chỗ sẽ mở lại cho người khác.";
+  const me = [...s.going, ...s.waitlist].find((e) => e.id === entryId);
+  const mineIds = new Set(signupMine(s.token));
+  const friends = me && !me.with ? [...s.going, ...s.waitlist].filter((e) => e.with === me.name && mineIds.has(e.id)).length : 0;
+  const question =
+    (waiting
+      ? "Rời danh sách chờ?"
+      : next
+      ? `Nhường chỗ cho ${next.name} (đang chờ số 1)?`
+      : "Nhường chỗ của bạn? Chỗ sẽ mở lại cho người khác.") + (friends ? `\n${friends} bạn đi cùng cũng sẽ rời danh sách.` : "");
   if (!confirm(question)) return;
   try {
     const res = await api(`/api/public/signups/${s.token}/entries/${entryId}/cancel`, {
@@ -13930,7 +14116,7 @@ function renderPlayerProfile() {
           d.provisional ? ` <span class="badge badge-neutral rank-new">Mới</span>` : ""
         }</div>
         <div class="player-hero-stats">
-          <span><strong>${d.rating}</strong> điểm</span>
+          <span><strong>${d.rating}</strong> điểm${rankRow?.level ? ` · trình ~${escapeHtml(rankRow.level)}` : ""}</span>
           <span class="${change >= 0 ? "pts-up" : "pts-down"}">${change >= 0 ? "+" : "−"}${Math.abs(change)} từ đầu</span>
           <span>Cao nhất ${d.peak}</span>
         </div>
@@ -13951,6 +14137,45 @@ function renderPlayerProfile() {
     </div>
     ${recent ? `<h4 class="player-recent-title">Trận gần đây</h4><ol class="player-recent">${recent}</ol>` : ""}`;
 }
+
+// Đợt 8.10: the level next to Elo. Elo is relative to the group (everyone starts at 1000),
+// so 1000 stands for the group's usual level; each 100 points is one step on the scale.
+function rankLevelNoteHtml(data) {
+  const a = data.level_anchor;
+  if (!a || !(data.ratings || []).some((r) => r.level)) return "";
+  const from = a.from === "host" ? "trưởng nhóm chọn" : a.from === "sheet" ? "theo phiếu đăng ký gần nhất" : "mặc định";
+  const bands = (a.bands || [])
+    .map((b) => `${escapeHtml(b.level)} ${b.from == null ? `< ${b.to + 1}` : b.to == null ? `≥ ${b.from}` : `${b.from}–${b.to}`}`)
+    .join(" · ");
+  const pick =
+    state.group?.role === "owner"
+      ? `<label class="rank-anchor-pick">Trình chuẩn của nhóm
+          <select data-level-anchor>
+            <option value="" ${a.from !== "host" ? "selected" : ""}>Tự động${a.from !== "host" ? ` (${escapeHtml(a.level)})` : ""}</option>
+            ${LEVEL_SCALE.map((l) => `<option value="${l}" ${a.from === "host" && a.level === l ? "selected" : ""}>${l}</option>`).join("")}
+          </select></label>`
+      : "";
+  return `<div class="rank-level-note">
+      <p class="muted small">Nhãn <strong>~${escapeHtml(a.level)}</strong> là trình ước theo Elo: 1000 điểm = trình chuẩn của nhóm (<strong>${escapeHtml(a.level)}</strong>, ${from}), mỗi 100 điểm lên / xuống một bậc. Chỉ hiện sau ${data.provisional_matches} trận.</p>
+      <p class="muted small rank-bands">${bands}</p>
+      ${pick}
+    </div>`;
+}
+
+async function handleLevelAnchorChange(e) {
+  const sel = e.target instanceof Element ? e.target.closest("[data-level-anchor]") : null;
+  if (!sel) return;
+  sel.disabled = true;
+  try {
+    await api("/api/group/level-anchor", { method: "PUT", body: JSON.stringify({ level: sel.value }) });
+    showToast("Đã đổi trình chuẩn của nhóm");
+    await loadRanking();
+  } catch (err) {
+    showToast(err.message);
+    sel.disabled = false;
+  }
+}
+document.addEventListener("change", handleLevelAnchorChange);
 
 function renderRanking() {
   const body = document.getElementById("ranking-body");
@@ -13997,7 +14222,9 @@ function renderRanking() {
             }</span>
             <span class="rank-meta">${r.matches} trận · ${r.win_rate}% thắng <span class="rank-form" title="Phong độ ${(r.form || []).length} trận gần nhất (mới nhất bên phải)">${form}</span></span>
           </span>
-          <strong class="rank-rating" title="Điểm cao nhất: ${r.peak}">${r.rating}</strong>
+          <span class="rank-score"><strong class="rank-rating" title="Điểm cao nhất: ${r.peak}">${r.rating}</strong>${
+            r.level ? `<span class="rank-level" title="Trình ước theo điểm Elo, so với trình chuẩn của nhóm">~${escapeHtml(r.level)}</span>` : ""
+          }</span>
           <span class="rank-chevron" aria-hidden="true">›</span>
         </li>`;
     })
@@ -14031,7 +14258,7 @@ function renderRanking() {
       ? `<p class="muted small prog-note">Ai cũng bắt đầu từ 0 trong ${data.progress_days} ngày này: người mới và người đánh lâu năm so với nhau bằng mức <strong>tiến bộ</strong>, không phải trình độ. Thắng đội mạnh hơn mình được cộng nhiều nhất.</p>
         <ol class="rank-list prog-list">${progressRows}</ol>
         ${idleCount > 0 ? `<p class="muted small ranking-unranked">${idleCount} người chưa đánh trận nào trong ${data.progress_days} ngày qua.</p>` : ""}`
-      : `<ol class="rank-list">${rows}</ol>`;
+      : `<ol class="rank-list">${rows}</ol>${rankLevelNoteHtml(data)}`;
   const names = (side) => side.map((p) => escapeHtml(p.name)).join(" & ");
   let nextUndoExpiry = 0;
   const matchAction = (m) => {
@@ -17433,6 +17660,7 @@ function renderRecap() {
     { value: vnd(m.total), label: m.sessions ? `tổng chi · ~${vnd(m.avg_session)}/buổi` : "tổng chi" },
   ];
   if (g.matches) stats.push({ value: g.matches, label: `trận đã lưu · ${g.players} người` });
+  if (m.hours?.minutes) stats.push({ value: playHoursText(m.hours.minutes), label: "trên sân" });
   if (d.shuttles) stats.push({ value: d.shuttles, label: "quả cầu trong kho" });
   const hero = `
     <div class="recap-hero">
@@ -17468,7 +17696,7 @@ function renderRecap() {
               <span class="recap-rank rank-${i + 1}">${i + 1}</span>
               <span class="recap-present-name">${escapeHtml(p.name)}</span>
               <span class="recap-present-bar" aria-hidden="true"><i style="width:${Math.max(6, p.rate)}%"></i></span>
-              <span class="recap-present-count">${p.sessions}/${m.sessions} buổi</span>
+              <span class="recap-present-count">${p.sessions}/${m.sessions} buổi${p.minutes ? ` · ${playHoursText(p.minutes)}` : ""}</span>
             </li>`
             )
             .join("")}
@@ -17546,7 +17774,7 @@ function renderRecap() {
     d.period.kind === "month" && isOwner && m.sessions && (groupIsPro() || state.monetization?.pro)
       ? `<button type="button" class="btn btn-secondary" data-recap-report>${groupIsPro() ? "Tải báo cáo Excel" : "🔒 Báo cáo Excel (PRO)"}</button>`
       : "";
-  body.innerHTML = `${hero}${present}${highlightHtml}${money}
+  body.innerHTML = `${hero}${present}${recapHoursHtml(d)}${highlightHtml}${money}
     <div class="recap-actions">
       ${m.sessions ? `<button type="button" class="btn btn-primary" data-recap-story>${iconImg("recap")} Bộ thẻ ${d.period.kind === "year" ? `Nhìn lại ${escapeHtml(d.period.key)}` : "gửi Zalo"}</button>` : ""}
       <button type="button" class="btn ${m.sessions ? "btn-secondary" : "btn-primary"}" data-recap-image>${iconImg("picture")} Ảnh gửi nhóm</button>
@@ -17555,10 +17783,49 @@ function renderRecap() {
     </div>`;
 }
 
+// Đợt 8.10: hours on court, only from sessions with a start and an end time.
+function playHoursText(minutes) {
+  const n = Number(minutes) || 0;
+  if (n < 60) return `${n} phút`;
+  const h = Math.round((n / 60) * 2) / 2;
+  return `${String(h).replace(".", ",")} giờ`;
+}
+
+function recapHoursHtml(d) {
+  const h = d.money?.hours;
+  if (!h || !d.money.sessions) return "";
+  const missing = h.untimed_sessions
+    ? `<p class="muted small">${h.untimed_sessions} buổi chưa ghi giờ kết thúc nên chưa tính${
+        state.group?.role === "owner" ? " — mở buổi → Sửa buổi → Giờ bắt đầu / kết thúc" : ""
+      }.</p>`
+    : "";
+  if (!h.minutes) {
+    return `<section class="recap-section"><h5>Giờ trên sân</h5><p class="muted small">Chưa buổi nào có đủ giờ bắt đầu và kết thúc, nên app chưa tính giờ chơi (không đoán).</p>${
+      state.group?.role === "owner" ? `<p class="muted small">Ghi giờ ở Sửa buổi → Giờ bắt đầu / kết thúc.</p>` : ""
+    }</section>`;
+  }
+  const top = Math.max(...h.by.map((b) => b.minutes), 1);
+  return `<section class="recap-section">
+      <h5>Giờ trên sân · ${playHoursText(h.minutes)}</h5>
+      <ol class="recap-hours">
+        ${h.by
+          .map(
+            (b) => `<li><span>${escapeHtml(d.period.kind === "year" ? b.label : `Tuần ${b.label}`)}</span><span class="recap-present-bar" aria-hidden="true"><i style="width:${Math.max(
+              6,
+              Math.round((100 * b.minutes) / top)
+            )}%"></i></span><span>${playHoursText(b.minutes)} · ${b.sessions} buổi</span></li>`
+          )
+          .join("")}
+      </ol>
+      ${missing}
+    </section>`;
+}
+
 function recapShareLines(d) {
   const m = d.money;
   const lines = [`✨ ${d.period.kind === "year" ? "Tổng kết" : "Nhìn lại"} ${d.period.label.toLowerCase()} · ${d.group_name || state.group?.name || ""}`];
   if (m.sessions) lines.push(`🏸 ${m.sessions} buổi · tổng chi ${vnd(m.total)} (~${vnd(m.avg_session)}/buổi)`);
+  if (m.hours?.minutes) lines.push(`⏱️ ${playHoursText(m.hours.minutes)} trên sân${m.hours.untimed_sessions ? ` (${m.hours.timed_sessions} buổi có ghi giờ)` : ""}`);
   if (m.most_present?.length) lines.push(`🙋 Chăm nhất: ${m.most_present.map((p) => `${p.name} ${p.sessions}/${m.sessions}`).join(", ")}`);
   recapHighlights(d).forEach((h) => lines.push(`• ${h.label}: ${h.value} (${h.note})`));
   return lines;

@@ -12,9 +12,21 @@ from typing import Any, Dict, Iterable, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from api.deps import require_access
+from api.deps import require_access, require_owner
 from database import db_cursor
-from guest_levels import CROWD_DAYS, LEVEL_SCALE, MIN_VOTES, VOTE_DAYS, VOTES, crowd_level, implied_level
+from guest_levels import (
+    CROWD_DAYS,
+    DEFAULT_ANCHOR,
+    LEVEL_SCALE,
+    LEVEL_STEP,
+    MIN_VOTES,
+    VOTE_DAYS,
+    VOTES,
+    crowd_level,
+    implied_level,
+    level_bands,
+    sheet_anchor,
+)
 from monetization import record_monetization_event, today_vn
 
 router = APIRouter()
@@ -205,3 +217,41 @@ def vote_guest_level(session_id: int, guest_id: int, payload: LevelVoteIn, acces
         if old is None:
             record_monetization_event(cur, "guest_level", payload.vote if payload.vote in VOTES else "pick", group_id=group_id)
         return _view(cur, session, group_id, access)
+
+
+# ---------- Đợt 8.10: trình chuẩn của nhóm (mốc cho nhãn trình cạnh Elo) ----------
+
+
+def group_anchor(cur, group_id: int) -> Dict[str, Any]:
+    """{level, from: host|sheet|default, step, bands} for the label next to Elo."""
+    cur.execute("SELECT level_anchor FROM groups WHERE id = ?", (group_id,))
+    row = cur.fetchone()
+    level, source = (row["level_anchor"] if row else "") or "", "host"
+    if level not in LEVEL_SCALE:
+        cur.execute(
+            """
+            SELECT level_min, level_max FROM signups
+            WHERE group_id = ? AND (COALESCE(level_min, '') != '' OR COALESCE(level_max, '') != '')
+            ORDER BY id DESC LIMIT 1
+            """,
+            (group_id,),
+        )
+        sheet = cur.fetchone()
+        level, source = (sheet_anchor(sheet["level_min"] or "", sheet["level_max"] or "") if sheet else ""), "sheet"
+    if level not in LEVEL_SCALE:
+        level, source = DEFAULT_ANCHOR, "default"
+    return {"level": level, "from": source, "step": LEVEL_STEP, "bands": level_bands(level)}
+
+
+class LevelAnchorIn(BaseModel):
+    level: str = Field(default="", max_length=4)  # '' = back to automatic
+
+
+@router.put("/api/group/level-anchor")
+def set_level_anchor(payload: LevelAnchorIn, access: Dict[str, Any] = Depends(require_owner)):
+    level = payload.level.strip()
+    if level and level not in LEVEL_SCALE:
+        raise HTTPException(status_code=400, detail="Trình không hợp lệ.")
+    with db_cursor() as cur:
+        cur.execute("UPDATE groups SET level_anchor = ? WHERE id = ?", (level, access["group_id"]))
+        return group_anchor(cur, access["group_id"])

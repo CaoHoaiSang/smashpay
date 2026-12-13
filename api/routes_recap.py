@@ -31,6 +31,8 @@ def _session_input(full: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": int(full["session"]["id"]),
         "date": full["session"]["played_at"],
+        "start_time": full["session"].get("start_time") or "",
+        "end_time": full["session"].get("end_time") or "",
         "total": int(summary.get("total_spent") or 0),
         "categories": summary.get("category_totals") or {},
         "members": [

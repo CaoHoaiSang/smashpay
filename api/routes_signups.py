@@ -27,6 +27,7 @@ sign up; only the organiser's view shows them, with off_level set for anyone out
 wanted range. The recruit post (image + text) is drawn in the browser from these fields.
 """
 
+import json
 import os
 import re
 import secrets
@@ -37,6 +38,8 @@ from typing import Any, Dict, List, Optional, Set
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
+
+from court_rates import clean_plan, clean_rates, court_cost, plan_price
 
 from api.deps import _client_ip, _signup_entry_limiter, require_access, require_owner
 from api.ledger import _load_session_full
@@ -95,7 +98,7 @@ def _new_token(cur) -> str:
 def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     cur.execute(
         """
-        SELECT id, name, name_key, device_key, created_at, promoted_at, paid_amount, gender, level, confirmed_at
+        SELECT id, name, name_key, device_key, created_at, promoted_at, paid_amount, gender, level, confirmed_at, with_entry_id
         FROM signup_entries WHERE signup_id = ? ORDER BY created_at ASC, id ASC
         """,
         (signup["id"],),
@@ -110,12 +113,16 @@ def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
             "gender": r["gender"] or "",
             "level": r["level"] or "",
             "confirmed": bool(r["confirmed_at"]),
+            "with_id": int(r["with_entry_id"]) if r["with_entry_id"] else None,
             # Internal only: the views below copy the fields they show, never these two.
             "name_key": r["name_key"] or name_key(r["name"]),
             "device_key": r["device_key"] or "",
         }
         for r in cur.fetchall()
     ]
+    names = {r["id"]: r["name"] for r in rows}
+    for r in rows:  # "đi cùng Hoa" while Hoa is still on the sheet
+        r["with_name"] = names.get(r["with_id"]) if r["with_id"] else None
     slots = int(signup["slots"] or 0)
     if slots <= 0:
         return {"going": rows, "waitlist": []}
@@ -266,15 +273,18 @@ def _mine(cur, signup, device_key: str) -> List[Dict[str, Any]]:
     if len(key) < 8:
         return []
     signup = dict(signup)
-    mine = [e for e in _entries(cur, signup)["going"] if e["device_key"] == key]
+    lists = _entries(cur, signup)
+    mine = [e for e in lists["going"] if e["device_key"] == key]
     if not mine:
         return []
+    keys = {e["id"]: e["name_key"] for e in lists["going"] + lists["waitlist"]}
+    trust_key = lambda e: keys.get(e["with_id"], e["name_key"]) if e["with_id"] else e["name_key"]  # noqa: E731
     rule = int(signup["deposit_strikes"] or 0)
-    trust = _trust_book(cur, int(signup["group_id"]), {e["name_key"] for e in mine}) if rule else {}
+    trust = _trust_book(cur, int(signup["group_id"]), {trust_key(e) for e in mine}) if rule else {}
     receiver = _deposit_receiver(cur, signup)
     out, due = [], []
     for e in mine:
-        needs = bool(receiver) and _needs_deposit(signup, trust.get(e["name_key"]))
+        needs = bool(receiver) and _needs_deposit(signup, trust.get(trust_key(e)))
         out.append({"id": e["id"], "confirmed": e["confirmed"], "paid": e["paid_amount"] > 0, "needs_deposit": needs})
         if needs and not e["paid_amount"]:
             due.append(e["id"])
@@ -360,12 +370,16 @@ def _public_view(cur, signup) -> Dict[str, Any]:
                 "id": e["id"],
                 "name": e["name"],
                 "promoted": e["promoted"],
+                **({"with": e["with_name"]} if e["with_name"] else {}),
                 **paid(e),
                 **({"pay_code": codes[int(e["id"])]} if int(e["id"]) in codes else {}),
             }
             for e in lists["going"]
         ],
-        "waitlist": [{"id": e["id"], "name": e["name"], **paid(e)} for e in lists["waitlist"]],
+        "waitlist": [
+            {"id": e["id"], "name": e["name"], **({"with": e["with_name"]} if e["with_name"] else {}), **paid(e)}
+            for e in lists["waitlist"]
+        ],
         "deposit": deposit,
         "deposit_to": receiver,
         "deposit_strikes": rule,
@@ -556,8 +570,34 @@ def _create_next(cur, signup):
     )
     next_id = int(cur.lastrowid)
     cur.execute("UPDATE signups SET next_id = ? WHERE id = ?", (next_id, signup["id"]))
+    _reprice(cur, signup, next_id, new_day, time_part.strip())
     cur.execute("SELECT * FROM signups WHERE id = ?", (next_id,))
     return cur.fetchone()
+
+
+def _reprice(cur, signup, next_id: int, day: date, clock: str) -> None:
+    """Đợt 8.10: a sheet priced with the calculator carries its inputs to next week; with the
+    group's court prices saved, next week's price follows them (VD the court raised the
+    peak price). A sheet priced by hand keeps its price."""
+    try:
+        plan = clean_plan(json.loads(signup["price_plan"] or "{}"))
+    except (KeyError, IndexError, ValueError):
+        plan = {}
+    if not plan:
+        return
+    cur.execute("SELECT court_rates FROM groups WHERE id = ?", (signup["group_id"],))
+    row = cur.fetchone()
+    try:
+        rates = clean_rates(json.loads((row["court_rates"] if row else "") or "{}"))
+    except ValueError:
+        rates = {}
+    cur.execute("UPDATE signups SET price_plan = ? WHERE id = ?", (json.dumps(plan), next_id))
+    if not rates:
+        return
+    cost = court_cost(rates, day, clock, plan["hours"], int(plan["courts"]))
+    price = plan_price(plan, cost["total"])
+    if price["price"]:
+        cur.execute("UPDATE signups SET guest_fee = ?, fee_female = ? WHERE id = ?", (price["price"], price["price_female"], next_id))
 
 
 def _roll_weekly(cur, signup):
@@ -610,6 +650,41 @@ def _add_entry(cur, signup, name: str, device_key: str, gender: str = "", level:
         (signup["id"], cleaned, key, str(device_key or "")[:64], gender, level),
     )
     return {"entry_id": int(cur.lastrowid), "duplicate": False}
+
+
+MAX_COMPANIONS = 3
+
+
+def _add_companions(cur, signup, entry_id: int, names: List[str], device_key: str) -> List[int]:
+    """Đợt 8.10: friends coming with entry_id's person — a seat each (after them in line, so
+    some may land on the waiting list), same phone, marked with_entry_id. A blank name
+    becomes "Bạn của <tên>"; a name already on the sheet gets a number."""
+    cur.execute("SELECT name FROM signup_entries WHERE id = ?", (entry_id,))
+    owner = cur.fetchone()
+    if not owner:
+        return []
+    cur.execute("SELECT name_key FROM signup_entries WHERE signup_id = ?", (signup["id"],))
+    taken = {r["name_key"] for r in cur.fetchall()}
+    cur.execute("SELECT COUNT(*) AS n FROM signup_entries WHERE signup_id = ?", (signup["id"],))
+    room = MAX_ENTRIES - int(cur.fetchone()["n"])
+    added: List[int] = []
+    for raw in list(names)[:MAX_COMPANIONS]:
+        if room <= 0:
+            break
+        raw = " ".join(str(raw or "").split())
+        base = _clean_name(raw) if raw else _clean_name(f"Bạn của {owner['name']}")[:40]
+        name, n = base, 1
+        while name_key(name) in taken:
+            n += 1
+            name = _clean_name(f"{base} {n}")
+        taken.add(name_key(name))
+        cur.execute(
+            "INSERT INTO signup_entries (signup_id, name, name_key, device_key, with_entry_id) VALUES (?, ?, ?, ?, ?)",
+            (signup["id"], name, name_key(name), str(device_key or "")[:64], entry_id),
+        )
+        added.append(int(cur.lastrowid))
+        room -= 1
+    return added
 
 
 # ---------- Group side ----------
@@ -710,6 +785,9 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
             ),
         )
         signup_id = int(cur.lastrowid)
+        plan = clean_plan(payload.price_plan)
+        if plan:
+            cur.execute("UPDATE signups SET price_plan = ? WHERE id = ?", (json.dumps(plan), signup_id))
         record_monetization_event(cur, "signup_create", "deposit" if deposit else "", group_id=access["group_id"])
         return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]), _is_owner(access))
 
@@ -792,7 +870,9 @@ def add_signup_entry_by_group(signup_id: int, payload: SignupEntryIn, access: Di
     """The organiser adds someone who answered in the chat instead of using the link."""
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
-        _add_entry(cur, row, payload.name, "", payload.gender, payload.level)
+        result = _add_entry(cur, row, payload.name, "", payload.gender, payload.level)
+        if payload.companions and not result["duplicate"]:
+            _add_companions(cur, row, result["entry_id"], payload.companions, "")
         return _group_view(cur, row, _is_owner(access))
 
 
@@ -909,6 +989,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
         participant_ids: List[int] = []
         added: List[str] = []
         deposits: List[Dict[str, int]] = []
+        member_of: Dict[int, int] = {}  # entry id -> member id
         receiver = _deposit_receiver(cur, signup)
         for entry in going:
             member = by_key.get(name_key(entry["name"]))
@@ -930,8 +1011,16 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
                 )
             if member["id"] not in participant_ids:
                 participant_ids.append(int(member["id"]))
-            if receiver and entry["paid_amount"] > 0 and int(member["id"]) != receiver["member_id"]:
-                deposits.append({"from": int(member["id"]), "amount": entry["paid_amount"]})
+            member_of[entry["id"]] = int(member["id"])
+        covered: Dict[int, int] = {}  # friend's member id -> registrant's member id
+        for entry in going:
+            host_member = member_of.get(entry["with_id"]) if entry["with_id"] else None
+            if host_member and host_member != member_of[entry["id"]]:
+                covered[member_of[entry["id"]]] = host_member
+        for entry in going:
+            payer = covered.get(member_of[entry["id"]], member_of[entry["id"]])
+            if receiver and entry["paid_amount"] > 0 and payer != receiver["member_id"]:
+                deposits.append({"from": payer, "amount": entry["paid_amount"]})
     full = create_session(
         SessionCreate(
             title=signup["title"],
@@ -951,11 +1040,17 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             "UPDATE signups SET session_id = ?, status = 'closed' WHERE id = ?",
             (session_id, signup_id),
         )
+        if covered:
+            cur.executemany(
+                "UPDATE session_participants SET payer_member_id = ? WHERE session_id = ? AND member_id = ?",
+                [(payer, session_id, friend) for friend, payer in covered.items()],
+            )
         if deposits:
             cur.executemany(
                 "INSERT INTO session_prepayments (session_id, from_member_id, to_member_id, amount, note) VALUES (?, ?, ?, ?, ?)",
                 [(session_id, d["from"], receiver["member_id"], d["amount"], "Cọc giữ chỗ") for d in deposits],
             )
+        if covered or deposits:
             full = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         if signup.get("repeat_weekly"):
             row = _signup_for_group(cur, signup_id, group_id)
@@ -1015,11 +1110,23 @@ def public_add_entry(token: str, payload: SignupEntryIn, request: Request):
         if not _signup_entry_limiter.hit(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Máy này đã đăng ký nhiều tên trong 1 giờ. Thử lại sau.")
         result = _add_entry(cur, row, payload.name, payload.device_key, payload.gender, payload.level)
+        friends: List[int] = []
+        if payload.companions and not result["duplicate"]:
+            friends = _add_companions(cur, row, result["entry_id"], payload.companions, payload.device_key)
         view = _public_view(cur, row)
         view["mine"] = _mine(cur, row, payload.device_key)
     place = next((i + 1 for i, e in enumerate(view["going"]) if e["id"] == result["entry_id"]), 0)
     wait = next((i + 1 for i, e in enumerate(view["waitlist"]) if e["id"] == result["entry_id"]), 0)
-    return {**view, "entry_id": result["entry_id"], "duplicate": result["duplicate"], "place": place, "waitlist_place": wait}
+    going_ids = {e["id"] for e in view["going"]}
+    return {
+        **view,
+        "entry_id": result["entry_id"],
+        "duplicate": result["duplicate"],
+        "place": place,
+        "waitlist_place": wait,
+        "companion_ids": friends,
+        "companions_going": sum(1 for f in friends if f in going_ids),
+    }
 
 
 @router.post("/api/public/signups/{token}/entries/{entry_id}/cancel")
@@ -1027,22 +1134,31 @@ def public_cancel_entry(token: str, entry_id: int, payload: SignupCancelIn):
     with db_cursor() as cur:
         row = _public_signup(cur, token)
         cur.execute(
-            "SELECT name, device_key, paid_amount FROM signup_entries WHERE id = ? AND signup_id = ?",
+            "SELECT name, device_key, paid_amount, with_entry_id FROM signup_entries WHERE id = ? AND signup_id = ?",
             (entry_id, row["id"]),
         )
         entry = cur.fetchone()
         if not entry or not entry["device_key"] or entry["device_key"] != payload.device_key:
             raise HTTPException(status_code=403, detail="Chỉ máy đã đăng ký tên này mới hủy được. Nhờ trưởng nhóm xóa giúp nhé.")
-        if int(entry["paid_amount"] or 0) > 0:
+        # Đợt 8.10: giving up your place gives up your friends' places too (same phone).
+        cur.execute(
+            "SELECT id, paid_amount FROM signup_entries WHERE signup_id = ? AND with_entry_id = ? AND device_key = ?",
+            (row["id"], entry_id, payload.device_key),
+        )
+        friends = [dict(r) for r in cur.fetchall()]
+        if int(entry["paid_amount"] or 0) > 0 or any(int(f["paid_amount"] or 0) > 0 for f in friends):
             # The organiser keeps the deposit book: they cancel and hand the deposit back.
             raise HTTPException(status_code=409, detail="Bạn đã cọc rồi — nhắn trưởng nhóm để hủy và nhận lại tiền cọc nhé.")
         waiting = _waiting_ids(cur, row)
         was_going = entry_id not in waiting
         cur.execute("DELETE FROM signup_entries WHERE id = ?", (entry_id,))
+        if friends:
+            cur.executemany("DELETE FROM signup_entries WHERE id = ?", [(f["id"],) for f in friends])
         moved_up = _promote(cur, row, waiting)
         hours = hours_before_start(row["starts_at"])
         late = was_going and hours is not None and hours < _cancel_hours(row)
-        if was_going:
+        # A friend's place given back is the registrant's business: only their own counts.
+        if was_going and not entry["with_entry_id"]:
             # Early and late give-ups are both written down, differently: only late ones count.
             _record_mark(cur, row, entry_id, entry["name"], "late_cancel" if late else "early_cancel", hours)
         record_monetization_event(

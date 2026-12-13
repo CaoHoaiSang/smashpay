@@ -12,7 +12,10 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 import host_pnl
-from api.deps import require_owner
+import json
+from court_rates import clean_rates
+from pydantic import BaseModel, Field
+from api.deps import require_access, require_owner
 from api.ledger import _load_session_full
 from database import db_cursor
 from monetization import today_vn
@@ -55,3 +58,39 @@ def host_profit(
         session_ids = [int(r["id"]) for r in cur.fetchall()]
         rows = [host_pnl.session_pnl(_load_session_full(cur, sid, group_id), member_id) for sid in session_ids]
     return {"member_id": member_id, "member_name": member["name"], "month": month, "months": months, **host_pnl.month_pnl(rows)}
+
+
+# ---------- Đợt 8.10: giá sân theo khung giờ ----------
+
+
+class CourtRatesIn(BaseModel):
+    normal: int = Field(default=0, ge=0, le=5_000_000)  # 0 = forget the prices
+    peak: int = Field(default=0, ge=0, le=5_000_000)
+    peak_from: str = Field(default="", max_length=5)
+    peak_to: str = Field(default="", max_length=5)
+    weekend_peak: bool = False
+
+
+def _rates(cur, group_id: int) -> Dict[str, Any]:
+    cur.execute("SELECT court_rates FROM groups WHERE id = ?", (group_id,))
+    row = cur.fetchone()
+    try:
+        return clean_rates(json.loads((row["court_rates"] if row else "") or "{}"))
+    except ValueError:
+        return {}
+
+
+@router.get("/api/group/court-rates")
+def get_court_rates(access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        return {"rates": _rates(cur, access["group_id"])}
+
+
+@router.put("/api/group/court-rates")
+def put_court_rates(payload: CourtRatesIn, access: Dict[str, Any] = Depends(require_owner)):
+    rates = clean_rates(payload.model_dump())
+    if payload.peak and payload.peak != payload.normal and not rates.get("peak"):
+        raise HTTPException(status_code=400, detail="Giờ vàng cần khung giờ (VD 17:00–21:00) hoặc chọn “cả ngày cuối tuần”.")
+    with db_cursor() as cur:
+        cur.execute("UPDATE groups SET court_rates = ? WHERE id = ?", (json.dumps(rates) if rates else "", access["group_id"]))
+        return {"rates": rates}

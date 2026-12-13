@@ -17,6 +17,58 @@ TOP_PRESENT = 3
 MIN_PAIR_MATCHES = 3  # a doubles pair needs this many matches together to be "ăn ý nhất"
 MIN_STREAK = 3  # shorter win streaks are not worth a line
 MIN_WEEKDAY_SESSIONS = 3
+CLOCK_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+MIN_PLAY_MINUTES = 15  # shorter: a typo, not an evening
+MAX_PLAY_MINUTES = 8 * 60  # longer: a typo too (a whole-day tournament is not an evening)
+
+
+def play_minutes(start: Any, end: Any) -> Optional[int]:
+    """Minutes on court from the session's own start and end ("HH:MM"); None when either is
+    missing or the pair makes no sense. An end before the start means after midnight."""
+    a, b = CLOCK_RE.match(str(start or "")), CLOCK_RE.match(str(end or ""))
+    if not a or not b:
+        return None
+    minutes = (int(b.group(1)) * 60 + int(b.group(2))) - (int(a.group(1)) * 60 + int(a.group(2)))
+    if minutes <= 0:
+        minutes += 24 * 60
+    return minutes if MIN_PLAY_MINUTES <= minutes <= MAX_PLAY_MINUTES else None
+
+
+def play_hours(sessions: Sequence[Dict[str, Any]], kind: str = "month") -> Dict[str, Any]:
+    """Đợt 8.10: hours on court by week (a month's recap) or by month (a year's), and per
+    person. Only sessions with both a start and an end time count — nothing is guessed."""
+    total = 0
+    timed = 0
+    buckets: Dict[str, Dict[str, Any]] = {}
+    people: Dict[int, int] = {}
+    for s in sessions:
+        minutes = play_minutes(s.get("start_time"), s.get("end_time"))
+        day = _day(s.get("date"))
+        if minutes is None or not day:
+            continue
+        timed += 1
+        total += minutes
+        if kind == "year":
+            key, label = day.strftime("%Y-%m"), f"Tháng {day.month}"
+        else:
+            monday = day - timedelta(days=day.weekday())
+            sunday = monday + timedelta(days=6)
+            key = monday.isoformat()
+            label = f"{monday.day}/{monday.month}–{sunday.day}/{sunday.month}"
+        row = buckets.setdefault(key, {"key": key, "label": label, "minutes": 0, "sessions": 0})
+        row["minutes"] += minutes
+        row["sessions"] += 1
+        for m in s.get("members") or []:
+            if m.get("present"):
+                mid = int(m["member_id"])
+                people[mid] = people.get(mid, 0) + minutes
+    return {
+        "minutes": total,
+        "timed_sessions": timed,
+        "untimed_sessions": len(sessions) - timed,
+        "by": [buckets[k] for k in sorted(buckets)],
+        "people": people,
+    }
 
 
 def parse_period(period: str, today: date) -> Dict[str, Any]:
@@ -79,9 +131,11 @@ def money_recap(sessions: Sequence[Dict[str, Any]], kind: str = "month") -> Dict
         (r for r in people.values() if r["sessions"] or r["consumed"] or r["paid"]),
         key=lambda r: (-r["sessions"], -r["consumed"], str(r["name"]).lower(), r["member_id"]),
     )
+    hours = play_hours(sessions, kind)
     for r in members:
         r["avg"] = round(r["consumed"] / r["sessions"]) if r["sessions"] else 0
         r["rate"] = round(100 * r["sessions"] / count) if count else 0
+        r["minutes"] = hours["people"].get(r["member_id"], 0)
 
     backer = max((r for r in members if r["paid"] > 0), key=lambda r: (r["paid"], -r["member_id"]), default=None)
     weekday = None
@@ -107,6 +161,7 @@ def money_recap(sessions: Sequence[Dict[str, Any]], kind: str = "month") -> Dict
         "top_backer": backer,
         "favourite_weekday": weekday,
         "busiest_month": busiest,
+        "hours": {k: v for k, v in hours.items() if k != "people"},
     }
 
 

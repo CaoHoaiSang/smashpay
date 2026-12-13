@@ -519,6 +519,32 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - Test mới: cookie được gia hạn khi dùng; phiên hết hạn thì đăng xuất gọn và đăng nhập lại ra đúng tài khoản cũ.
 - **Thử:** `test_tweaks_89.py` (bộ lọc, hủy muộn 40 ngày không tính / vắng 40 ngày vẫn tính, người quen tự vào, người lạ / mượn tên / có lỗi hẹn phải chờ, bộ lọc qua API, 3 tin / ngày), `test_auth.py::test_using_the_app_keeps_the_phone_logged_in`. Trình duyệt: Khám phá → Tìm kèo → "Gần tôi" gõ "Phú Thọ" → chỉ còn tin ở sân Phú Thọ.
 
+### Đợt 8.10 Bảy cải tiến ngày 13/12: xong (chưa deploy)
+
+Đọc code trước: 3 mục đã có, bỏ qua — **Kho cầu tự trừ khi chốt buổi** (Kho cầu mục 2.24: nhập số quả của buổi → tự tạo khoản cầu, trừ ống cũ trước, dùng quá kho bị chặn 400 nên **tồn kho không âm**), **Xuất Excel giữ dấu tiếng Việt** (mọi CSV có BOM UTF-8 từ trước), và phần "nhắc gia hạn thẻ 10 buổi" ở 8.9.
+
+- **Tự xác nhận đã trả qua SePay: để tắt sẵn** ✅ — công tắc mới `features.autopay` (trang quản trị → Cài đặt → Tính năng đang tắt), **mặc định tắt**.
+  - Thực tế khác mô tả: SePay **không** chỉ dùng cho PRO. Mục 2.30 đã cho mọi nhóm tự kết nối từ 12/12 (công tắc `pro.autopay_pro_only` mặc định tắt). Nay thêm công tắc của chủ web đứng trước.
+  - **Tắt:** thẻ "Tự đánh dấu khi tiền về" ẩn, nhóm mới không kết nối được (403), QR không có mã `SP…`, luồng trả tiền như cũ (bấm "Đã trả"). Nhóm **đã** kết nối trước đó vẫn chạy (không làm hỏng việc người ta đã cài).
+  - **Một khoản tiền về chỉ đánh dấu một người:** mỗi mã `SP…` gắn với 1 lượt chuyển / 1 người; chống trùng theo (kết nối, mã giao dịch SePay) — có sẵn từ 2.30, test sẵn có.
+  - **Chi phí:** SmashPay không trả gì (mỗi host dùng tài khoản SePay của chính họ, app chỉ nhận webhook). Phía host, theo trang bảng giá SePay (tra 13/12/2026): gói **Miễn phí 50 giao dịch / tháng** có webhook; các gói trả phí ghi khác nhau giữa các nguồn (khoảng 84.000–120.000đ / tháng cho ~180 giao dịch), gói rẻ không giới hạn thì **không có webhook** nên không dùng được — host nên xem thẳng sepay.vn/bang-gia.html. SePay có thể đếm **mọi** tiền vào tài khoản đã liên kết (không chỉ khoản có mã), nên khuyên dùng tài khoản riêng cho tiền cầu.
+  - **Mỗi host tự nối (việc của host, app không làm hộ):** (1) mở tài khoản trên my.sepay.vn và tự chấp nhận điều khoản của SePay; (2) tự liên kết tài khoản ngân hàng nhận tiền trong SePay — app không bao giờ hỏi mật khẩu ngân hàng; (3) trong SePay: cấu hình mã thanh toán tiền tố `SP` + 8 số; WebHooks → sự kiện "Có tiền vào", bật "Bỏ qua nếu không có Code thanh toán", chứng thực **API Key**, kiểu JSON, dán link webhook + API Key app đưa ở thẻ "Tự đánh dấu khi tiền về"; (4) chuyển thử 2.000đ → thẻ hiện "Đã nhận tín hiệu".
+- **Đăng ký kèm người đi cùng** ✅ — trang đăng ký có "Đi cùng bạn bè? − 0 +" (tối đa 3).
+  - Mỗi bạn **1 chỗ**, xếp ngay sau người đăng ký (hết chỗ thì bạn vào hàng chờ); tên để trống = "Bạn của Hoa", trùng tên thì thêm số.
+  - Danh sách ghi "Tuấn · đi cùng Hoa". Cùng máy nên tự rút được từng bạn; người đăng ký nhường chỗ thì bạn đi cùng cũng rời (hỏi trước).
+  - **Tiền:** "Tạo buổi chơi từ danh sách" ghi bạn đi cùng là khách, **Hoa trả thay** (dùng chuỗi trả chung sẵn có): Hoa chuyển 1 lượt gồm phần mình + phần các bạn. Cọc của bạn đi cùng cũng tính vào Hoa.
+  - Sổ tin cậy chỉ ghi người đăng ký (bạn đi cùng không có tên thật để ghi).
+- **Nhãn trình cạnh Elo** ✅ — bảng Elo và hồ sơ hiện "~TB+" cạnh điểm, chỉ sau 5 trận (trước đó là "Mới").
+  - **Mốc đề xuất:** Elo trong app là **tương đối trong nhóm** (ai cũng bắt đầu 1000), nên 1000 = **trình chuẩn của nhóm**, mỗi **100 điểm** lên / xuống 1 bậc (hơn 100 điểm ≈ thắng 64% số trận, gần với "hơn nửa trình"). Với trình chuẩn TB: Y < 850 · TBY 850–949 · TB 950–1049 · TB+ 1050–1149 · TBK 1150–1249 · K ≥ 1250.
+  - Trình chuẩn: host chọn ở cuối bảng Elo; chưa chọn thì lấy giữa khoảng trình của phiếu đăng ký gần nhất; không có thì TB. Một con số Elo không thể ra trình tuyệt đối giữa các nhóm — đổi bước ở `guest_levels.LEVEL_STEP`.
+- **Giá sân theo khung giờ** ✅ — trong "Tính giá mỗi người" có mục "Giá sân theo khung giờ" (host lưu 1 lần cho nhóm): giá giờ thường, giờ vàng, khung giờ vàng (qua nửa đêm được), "Thứ 7, Chủ nhật giờ vàng cả ngày".
+  - Máy tính thêm ô Ngày + Bắt đầu lúc, tính sân **theo từng phút** trong mỗi khung ("1 giờ thường + 1 giờ vàng"); thiếu giờ bắt đầu thì dùng giá thường và ghi rõ, không đoán.
+  - **Lịch lặp:** phiếu đã lấy giá từ máy tính giữ lại số liệu; tuần sau app tính lại giá theo giá sân đang lưu (VD sân tăng giá giờ vàng). Phiếu tự gõ giá thì giữ nguyên.
+- **Tổng giờ chơi trong Nhìn lại** ✅ — ô "x giờ trên sân", mục "Giờ trên sân" theo tuần (Nhìn lại tháng) / theo tháng (Tổng kết năm), giờ của từng người trong "Chăm đi nhất", dòng ⏱️ trong tin Zalo.
+  - **Chỉ** buổi có cả giờ bắt đầu và giờ kết thúc (15 phút – 8 giờ; kết thúc trước bắt đầu = qua nửa đêm). Buổi thiếu giờ ghi "N buổi chưa ghi giờ kết thúc nên chưa tính", không đoán.
+  - Lưu ý: buổi tạo từ phiếu đăng ký chỉ có giờ bắt đầu (phiếu không có giờ kết thúc), nên host cần điền giờ kết thúc ở Sửa buổi.
+- **Thử:** `test_improvements_810.py` (người đi cùng: chỗ, hàng chờ, tên tự đặt, rút từng bạn, nhường chỗ kéo theo bạn, không ghi sổ, Hoa trả thay 300.000đ; giờ vàng: tách khung, qua nửa đêm, cuối tuần, không giờ = giá thường; lịch lặp lấy giá mới, phiếu giá tay giữ nguyên; thành viên không sửa giá sân), `test_autopay_api.py::test_switch_off_blocks_new_links_but_connected_groups_keep_working`, `test_guest_levels.py` (mốc trình + trình chuẩn), `test_recap.py::test_play_hours_only_from_a_start_and_an_end`.
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

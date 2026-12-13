@@ -1916,6 +1916,16 @@
         <button class="icon-close" data-close-modal="modal-breakeven" aria-label="Đóng">&times;</button>
       </div>
       <form id="form-breakeven" class="modal-body">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="be-day">Ngày đánh</label>
+            <input type="date" id="be-day" />
+          </div>
+          <div class="form-group">
+            <label for="be-start">Bắt đầu lúc</label>
+            <input type="time" id="be-start" />
+          </div>
+        </div>
         <div class="form-row form-row-3">
           <div class="form-group">
             <label for="be-courts">Số sân</label>
@@ -1961,6 +1971,34 @@
             <button type="button" class="pick-chip" data-be-off="10000">−10k</button>
           </div>
         </div>
+        <details id="be-rates" class="be-rates">
+          <summary>Giá sân theo khung giờ <span id="be-rates-state" class="muted small"></span></summary>
+          <p class="muted small">Lưu 1 lần cho nhóm: máy tính này và lịch lặp hằng tuần tự lấy đúng giá theo giờ chơi.</p>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="be-rate-normal">Giờ thường (1 giờ/sân)</label>
+              <input type="number" id="be-rate-normal" min="0" step="10000" inputmode="numeric" placeholder="VD: 100000" />
+            </div>
+            <div class="form-group">
+              <label for="be-rate-peak">Giờ vàng (1 giờ/sân)</label>
+              <input type="number" id="be-rate-peak" min="0" step="10000" inputmode="numeric" placeholder="VD: 150000" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="be-rate-from">Giờ vàng từ</label>
+              <input type="time" id="be-rate-from" />
+            </div>
+            <div class="form-group">
+              <label for="be-rate-to">đến</label>
+              <input type="time" id="be-rate-to" />
+            </div>
+          </div>
+          <label class="check-row"><input type="checkbox" id="be-rate-weekend" /> Thứ 7, Chủ nhật tính giờ vàng cả ngày</label>
+          <div class="be-rates-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-be-rates-save">Lưu giá sân cho nhóm</button>
+          </div>
+        </details>
         <div id="be-result" class="be-result" aria-live="polite"></div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="modal-breakeven">Đóng</button>

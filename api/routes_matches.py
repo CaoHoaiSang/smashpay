@@ -136,14 +136,20 @@ def list_matches(
     access: Dict[str, Any] = Depends(require_access),
 ):
     group_id = access["group_id"]
+    from api.routes_levels import group_anchor
+    from guest_levels import level_from_elo
+
     with db_cursor() as cur:
         matches = _load_matches(cur, group_id)
         members = _member_names(cur, group_id)
         undo = _undoable(cur, group_id, access.get("device_key"))
+        anchor = group_anchor(cur, group_id)
     result = compute_ratings(matches)
     # Hidden members keep shaping everyone's rating but leave the table.
     active_players = {mid: stats for mid, stats in result["players"].items() if members.get(mid, {}).get("is_active")}
     ratings = leaderboard(active_players, {mid: info["name"] for mid, info in members.items()})
+    for row in ratings:  # Đợt 8.10: no label until the rating has settled a little
+        row["level"] = "" if row.get("provisional") else level_from_elo(row["rating"], anchor["level"])
     # Bảng tiến bộ: points gained in the last 30 days, so a newer or weaker player who
     # keeps improving can top it.
     since = (_now_vn() - timedelta(days=PROGRESS_DAYS)).strftime(_TIME_FMT)
@@ -176,6 +182,7 @@ def list_matches(
         "base_rating": BASE_RATING,
         "k_factor": K_FACTOR,
         "provisional_matches": PROVISIONAL_MATCHES,
+        "level_anchor": anchor,
     }
 
 

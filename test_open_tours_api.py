@@ -272,7 +272,7 @@ def _send(client, hook, content, amount):
     return client.post(path, content=json.dumps(body), headers={"Authorization": f"Apikey {hook['api_key']}", "Content-Type": "application/json"})
 
 
-def test_fees_marked_when_the_money_arrives():
+def test_fees_marked_when_the_money_arrives(monkeypatch):
     with TestClient(app) as client:
         token, ids = _group(client, "CLB Lệ Phí Tự Ghi")
         tour = _tour(client, token, ids["Tú"])
@@ -283,6 +283,9 @@ def test_fees_marked_when_the_money_arrives():
         public = client.get(f"/api/public/open-tours/{link}").json()
         assert all("pay_code" not in e for ev in public["events"] for e in ev["entries"])
 
+        import api.routes_autopay as routes_autopay
+
+        monkeypatch.setattr(routes_autopay, "feature_on", lambda name: name == "autopay")
         res = client.post("/api/autopay/hooks", headers=_auth(token), json={"member_id": ids["Tú"]})
         hook = next(h for h in res.json()["hooks"] if h["member_id"] == ids["Tú"])
         public = client.get(f"/api/public/open-tours/{link}").json()

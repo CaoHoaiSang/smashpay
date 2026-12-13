@@ -700,6 +700,10 @@ def _ensure_signup_tables(cur) -> None:
     # records those as session_prepayments, which count toward what each player owes.
     if "paid_amount" not in entry_columns:
         cur.execute("ALTER TABLE signup_entries ADD COLUMN paid_amount INTEGER NOT NULL DEFAULT 0")
+    # Đợt 8.10: a friend someone signed up with them (one seat each; their money goes onto
+    # the registrant's bill). Points at the registrant's entry.
+    if "with_entry_id" not in entry_columns:
+        cur.execute("ALTER TABLE signup_entries ADD COLUMN with_entry_id INTEGER DEFAULT NULL")
     if "deposit" not in columns:
         cur.execute("ALTER TABLE signups ADD COLUMN deposit INTEGER NOT NULL DEFAULT 0")
     if "deposit_member_id" not in columns:
@@ -930,6 +934,18 @@ def _ensure_level_vote_table(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_level_votes_guest ON level_votes(guest_member_id);
         """
     )
+    # Đợt 8.10: the group's usual level, the anchor for the level shown next to Elo, and
+    # the court's normal / peak prices (JSON, court_rates.clean_rates).
+    cur.execute("PRAGMA table_info(groups)")
+    group_cols = {r[1] for r in cur.fetchall()}
+    if "level_anchor" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN level_anchor TEXT NOT NULL DEFAULT ''")
+    if "court_rates" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN court_rates TEXT NOT NULL DEFAULT ''")
+    # A sheet priced with the calculator keeps its inputs, so next week's copy is priced again.
+    cur.execute("PRAGMA table_info(signups)")
+    if "price_plan" not in {r[1] for r in cur.fetchall()}:
+        cur.execute("ALTER TABLE signups ADD COLUMN price_plan TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_pairing_rule_table(cur) -> None:

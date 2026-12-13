@@ -16764,3 +16764,30 @@ html::-webkit-scrollbar-track {
 .keo-filters .chip { margin: 0; }
 .keo-area-form { display: flex; gap: 6px; margin: 4px 0; }
 .keo-area-form input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1.5px solid #bbf7d0; font: inherit; }
+
+/* ===== Giờ trên sân trong Nhìn lại (Đợt 8.10) ===== */
+.recap-hours { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+.recap-hours li { display: grid; grid-template-columns: minmax(90px, auto) 1fr auto; gap: 8px; align-items: center; font-size: 0.86rem; }
+
+/* ===== Nhãn trình cạnh Elo (Đợt 8.10) ===== */
+.rank-score { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.1; }
+.rank-level { font-size: 0.72rem; font-weight: 700; color: #be185d; background: #fce7f3; border-radius: 999px; padding: 1px 7px; margin-top: 2px; }
+.rank-level-note { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #f0fdf4; }
+.rank-level-note p { margin: 0 0 4px; }
+.rank-anchor-pick { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #065f46; }
+.rank-anchor-pick select { width: auto; margin: 0; padding: 4px 8px; border-radius: 999px; }
+
+/* ===== Đi cùng bạn bè (Đợt 8.10) ===== */
+.signup-friends { flex-basis: 100%; display: grid; gap: 6px; margin-top: 4px; }
+.signup-friends-row { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: #065f46; }
+.signup-friends-row .pick-chip { min-width: 34px; justify-content: center; }
+.signup-friends input { width: 100%; }
+.signup-with { color: #64748b; }
+
+/* ===== Giá sân theo khung giờ (Đợt 8.10) ===== */
+.be-rates { margin: 8px 0 10px; padding: 8px 12px; border-radius: 12px; background: #f0fdf4; border: 1.5px solid #bbf7d0; }
+.be-rates summary { cursor: pointer; font-weight: 700; color: #065f46; }
+.be-rates p { margin: 6px 0; }
+.be-rates .check-row { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; margin: 4px 0 8px; }
+.be-rates .check-row input { width: auto; margin: 0; }
+.be-rates-actions { display: flex; justify-content: flex-end; }

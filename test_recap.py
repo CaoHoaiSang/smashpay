@@ -28,6 +28,32 @@ def _match(mid, day, side_a, side_b, winner, sets=None):
 
 
 class PeriodTests(unittest.TestCase):
+    def test_play_hours_only_from_a_start_and_an_end(self):
+        from recap import play_hours, play_minutes
+
+        self.assertEqual(play_minutes("19:00", "21:30"), 150)
+        self.assertEqual(play_minutes("21:00", "00:30"), 210)  # after midnight
+        self.assertIsNone(play_minutes("19:00", ""))
+        self.assertIsNone(play_minutes("19:00", "19:05"))  # too short: a typo
+        self.assertIsNone(play_minutes("06:00", "23:00"))  # too long
+        self.assertIsNone(play_minutes("7pm", "9pm"))
+        people = [{"member_id": 1, "present": True}, {"member_id": 2, "present": False}]
+        sessions = [
+            {"date": "2026-12-01", "start_time": "19:00", "end_time": "21:00", "members": people},
+            {"date": "2026-12-03", "start_time": "19:00", "end_time": "20:30", "members": people},
+            {"date": "2026-12-09", "start_time": "18:00", "end_time": "", "members": people},  # no end: not counted
+            {"date": "2026-12-10", "start_time": "", "end_time": "", "members": people},
+        ]
+        month = play_hours(sessions, "month")
+        self.assertEqual((month["minutes"], month["timed_sessions"], month["untimed_sessions"]), (210, 2, 2))
+        self.assertEqual([(b["label"], b["minutes"], b["sessions"]) for b in month["by"]], [("30/11–6/12", 210, 2)])
+        self.assertEqual(month["people"], {1: 210})
+        year = play_hours(sessions, "year")
+        self.assertEqual([(b["label"], b["minutes"]) for b in year["by"]], [("Tháng 12", 210)])
+        recap = money_recap(sessions, "month")
+        self.assertEqual(recap["hours"]["minutes"], 210)
+        self.assertNotIn("people", recap["hours"])
+
     def test_month_year_and_default(self):
         today = date(2026, 12, 12)
         month = parse_period("2026-02", today)

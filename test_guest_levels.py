@@ -31,6 +31,31 @@ class LevelMathTests(unittest.TestCase):
         self.assertEqual(tie["votes"], 5)
 
 
+class EloLevelTests(unittest.TestCase):
+    """Đợt 8.10: the level next to Elo — 1000 = the group's usual level, 100 points a step."""
+
+    def test_steps_and_bounds(self):
+        from guest_levels import level_bands, level_from_elo, sheet_anchor
+
+        self.assertEqual(level_from_elo(1000, "TB"), "TB")
+        self.assertEqual(level_from_elo(1049, "TB"), "TB")
+        self.assertEqual(level_from_elo(1050, "TB"), "TB+")
+        self.assertEqual(level_from_elo(950, "TB"), "TB")
+        self.assertEqual(level_from_elo(949, "TB"), "TBY")
+        self.assertEqual(level_from_elo(849, "TB"), "Y")
+        self.assertEqual(level_from_elo(600, "TB"), "Y")  # clamped
+        self.assertEqual(level_from_elo(1400, "TB"), "K")
+        self.assertEqual(level_from_elo(1000, "TBK"), "TBK")
+        self.assertEqual(level_from_elo(1000, "??"), "TB")
+        bands = level_bands("TB")
+        self.assertEqual(bands[0], {"level": "Y", "from": None, "to": 849})
+        self.assertEqual(bands[2], {"level": "TB", "from": 950, "to": 1049})
+        self.assertEqual(bands[-1], {"level": "K", "from": 1250, "to": None})
+        self.assertEqual(sheet_anchor("TBY", "TB+"), "TB")
+        self.assertEqual(sheet_anchor("", "TBK"), "TBK")
+        self.assertEqual(sheet_anchor("", ""), "")
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -144,3 +169,37 @@ def test_rating_opens_on_the_day_and_closes_after_two_weeks():
         with db_cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM level_votes WHERE session_id = ?", (made["tuần trước"],))
             assert cur.fetchone()[0] == 1
+
+
+def test_level_next_to_elo_follows_the_group_anchor():
+    with TestClient(app) as client:
+        owner = client.post("/api/groups", json={"name": "CLB Trình Elo"}).json()
+        token = owner["token"]
+        ids = {n: client.post("/api/members", headers=_auth(token), json={"name": n}).json()["id"] for n in ("An", "Bảo", "Cúc")}
+        for n in range(5, 11):  # An beats Bảo six times; Cúc plays once
+            res = client.post("/api/matches", headers=_auth(token), json={"side_a": [ids["An"]], "side_b": [ids["Bảo"]], "set_scores": [[21, n], [21, n]]})
+            assert res.status_code == 201, res.text
+        client.post("/api/matches", headers=_auth(token), json={"side_a": [ids["Cúc"]], "side_b": [ids["Bảo"]], "set_scores": [[21, 3], [21, 4]]})
+
+        table = client.get("/api/matches", headers=_auth(token)).json()
+        assert table["level_anchor"]["level"] == "TB" and table["level_anchor"]["from"] == "default"
+        rows = {r["name"]: r for r in table["ratings"]}
+        assert rows["An"]["rating"] > 1050 and rows["An"]["level"] == "TB+"
+        assert rows["Bảo"]["level"] in ("TBY", "Y")
+        assert rows["Cúc"]["level"] == ""  # one match: no label yet
+
+        # The latest sheet's level range sets the anchor until the host picks one.
+        client.post("/api/signups", headers=_auth(token), json={"title": "Kèo", "date": "2027-01-10", "level_min": "TB+", "level_max": "TBK"})
+        table = client.get("/api/matches", headers=_auth(token)).json()
+        assert table["level_anchor"]["from"] == "sheet" and table["level_anchor"]["level"] == "TB+"
+        assert {r["name"]: r["level"] for r in table["ratings"]}["An"] == "TBK"
+
+        assert client.put("/api/group/level-anchor", headers=_auth(token), json={"level": "Z"}).status_code == 400
+        picked = client.put("/api/group/level-anchor", headers=_auth(token), json={"level": "TBY"}).json()
+        assert picked["from"] == "host" and picked["level"] == "TBY"
+        assert {r["name"]: r["level"] for r in client.get("/api/matches", headers=_auth(token)).json()["ratings"]}["An"] == "TB"
+        auto = client.put("/api/group/level-anchor", headers=_auth(token), json={"level": ""}).json()
+        assert auto["from"] == "sheet"
+
+        member = _member_token(client, token, owner["group"]["invite_code"], "Máy Cúc")
+        assert client.put("/api/group/level-anchor", headers=_auth(member), json={"level": "K"}).status_code == 403

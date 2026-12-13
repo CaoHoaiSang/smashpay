@@ -1010,6 +1010,7 @@ def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
             "shuttle_redeem_orders": False,
             "open_discovery": False,
             "host_login": False,
+            "autopay": False,
         }
         assert not any(monetization.feature_on(k) for k in monetization.FEATURE_SWITCHES)
 

@@ -662,6 +662,7 @@ FEATURE_SWITCHES = (
     "shuttle_redeem_orders",  # sending a real shuttle order to a shop for the group's points
     "open_discovery",  # Tìm kèo open to people outside the group
     "host_login",  # Đợt 7: a host who logged in once must be logged in for owner actions
+    "autopay",  # Đợt 8.10: new SePay connections (groups already connected keep working)
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 DEEPLINK_APPS = (
