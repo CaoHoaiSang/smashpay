@@ -398,11 +398,15 @@ def _group_view(cur, signup, owner: bool = False) -> Dict[str, Any]:
             (signup["id"],),
         )
         absent = {int(r["entry_id"]) for r in cur.fetchall() if r["entry_id"]}
+        checked = _checked_in_keys(cur, signup)
+        view["checkins"] = None if checked is None else len(checked)
         for entry in view["going"] + view["waitlist"]:
-            trust = book.get(extra.get(entry["id"], {}).get("name_key", ""))
+            key = extra.get(entry["id"], {}).get("name_key", "")
+            trust = book.get(key)
             entry["trust"] = trust
             entry["needs_deposit"] = _needs_deposit(signup, trust)
             entry["no_show"] = entry["id"] in absent
+            entry["checked_in"] = bool(checked and key in checked)
         view["marks"] = _marks_for(cur, group_id, keys)
     view["off_level"] = sum(1 for e in view["going"] + view["waitlist"] if e["off_level"])
     view["id"] = int(signup["id"])
@@ -807,6 +811,19 @@ def mark_signup_paid(signup_id: int, entry_id: int, payload: SignupPaidIn, acces
         return _group_view(cur, row, _is_owner(access))
 
 
+def _checked_in_keys(cur, signup):
+    """Đợt 8.6: names (name_key) checked in by QR at the session made from this sheet; None
+    when nobody used the QR (then the host's list is the only source, as before)."""
+    if not signup["session_id"]:
+        return None
+    cur.execute(
+        "SELECT m.name FROM session_checkins c JOIN members m ON m.id = c.member_id WHERE c.session_id = ?",
+        (signup["session_id"],),
+    )
+    names = [r["name"] for r in cur.fetchall()]
+    return {name_key(n) for n in names} if names else None
+
+
 @router.post("/api/signups/{signup_id}/entries/{entry_id}/no-show")
 def mark_no_show(signup_id: int, entry_id: int, payload: SignupNoShowIn, access: Dict[str, Any] = Depends(require_owner)):
     """Sổ độ tin cậy: the owner marks (or un-marks) someone on the list who did not come."""
@@ -820,6 +837,9 @@ def mark_no_show(signup_id: int, entry_id: int, payload: SignupNoShowIn, access:
             raise HTTPException(status_code=409, detail="Người trong danh sách chờ không có chỗ nên không tính vắng.")
         if not _has_started(row):
             raise HTTPException(status_code=409, detail="Chưa tới giờ chơi — tới giờ rồi mới ghi được “không đến”.")
+        checked = _checked_in_keys(cur, row)
+        if payload.no_show and checked and name_key(entry["name"]) in checked:
+            raise HTTPException(status_code=409, detail=f"{entry['name']} đã điểm danh QR tại sân — không ghi vắng được.")
         cur.execute(
             "SELECT id FROM reliability_marks WHERE signup_id = ? AND entry_id = ? AND kind = 'no_show' AND removed_at IS NULL",
             (signup_id, entry_id),
@@ -893,6 +913,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
         SessionCreate(
             title=signup["title"],
             played_at=signup["starts_at"][:10],
+            start_time=signup["starts_at"][11:16] if TIME_RE.match(signup["starts_at"][11:16]) else "",
             guest_fee=int(signup["guest_fee"] or 0),
             guest_fee_female=int(signup.get("fee_female") or 0),
             notes=signup["venue"],

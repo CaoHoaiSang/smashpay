@@ -45,6 +45,12 @@ def list_sessions(access: Dict[str, Any] = Depends(require_access)):
         return _history_cards(cur, access["group_id"])
 
 
+def _clock(value):
+    from api.routes_checkin import clean_clock
+
+    return clean_clock(value)
+
+
 def _guest_ids(cur, member_ids) -> set:
     """Members marked "Vãng lai" right now; copied onto the session when they join it."""
     ids = [int(mid) for mid in member_ids]
@@ -63,8 +69,8 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
         cur.execute(
             """
             INSERT INTO sessions (title, played_at, parking_fee, guest_fee, guest_fee_female, notes, group_id,
-                                  guest_exact)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                                  guest_exact, start_time, end_time)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             """,
             (
                 payload.title.strip(),
@@ -74,6 +80,8 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
                 payload.guest_fee_female,
                 payload.notes.strip(),
                 access["group_id"],
+                _clock(payload.start_time) or "",
+                _clock(payload.end_time) or "",
             ),
         )
         session_id = cur.lastrowid
@@ -146,6 +154,16 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
         )
         notes = payload.notes.strip() if payload.notes is not None else row["notes"]
         status = payload.status if payload.status is not None else row["status"]
+        start_time = _clock(payload.start_time)
+        end_time = _clock(payload.end_time)
+        cur.execute(
+            "UPDATE sessions SET start_time = ?, end_time = ? WHERE id = ?",
+            (
+                row["start_time"] if start_time is None else start_time,
+                row["end_time"] if end_time is None else end_time,
+                session_id,
+            ),
+        )
 
         cur.execute(
             """
@@ -173,6 +191,11 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
             new_guests = _guest_ids(cur, pids - set(existing_guest))
 
             cur.execute("DELETE FROM session_participants WHERE session_id = ?", (session_id,))
+            # Someone the host took out is no longer "checked in"; scanning again puts them back.
+            removed = set(existing_guest) - pids
+            if removed:
+                marks = ",".join("?" for _ in removed)
+                cur.execute(f"DELETE FROM session_checkins WHERE session_id = ? AND member_id IN ({marks})", (session_id, *removed))
             for mid in pids:
                 if payload.participant_payers is not None and mid in payload.participant_payers:
                     payer = payload.participant_payers[mid]

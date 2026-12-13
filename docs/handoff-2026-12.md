@@ -439,6 +439,30 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - không gửi thông báo cho người chưa cho phép ✅ (chưa gửi thông báo đẩy nào; báo trong app chỉ hiện khi đang mở).
 - **Thử:** `test_pairing_board.py` (2 máy, 409 + bảng mới, quá lớn → 413, tách nhóm, bảng hôm qua đọc ra trống).
 
+### Đợt 8.6 Điểm danh bằng QR tại sân: xong (chưa deploy)
+
+- **Host:** mở buổi → **Thêm… → Điểm danh QR tại sân** → mã QR to trên màn hình.
+  - Popup có khung giờ mã dùng được, số người đã điểm danh + giờ quét (tự cập nhật 5 giây / lần), "Copy link" và "Đổi mã" (mã cũ chết ngay).
+  - Form **Tạo / Sửa buổi** có thêm ô **Giờ bắt đầu / Giờ kết thúc** (tùy chọn). Buổi tạo từ phiếu đăng ký tự lấy giờ của phiếu.
+- **Người chơi:** quét bằng camera điện thoại → trang `/?diemdanh=<mã>` (không cần vào nhóm):
+  - chạm tên mình (người trong buổi lên trước, thành viên khác gập lại), hoặc gõ tên mới → thành khách vãng lai của nhóm (tối đa 20 tên mới / buổi);
+  - xong hiện "Đã điểm danh: Lan · lúc 19:05".
+- **Dùng cho:**
+  - **chia tiền:** người điểm danh tự vào buổi và vào các khoản "chia đều" đang chia cho cả buổi, nên tổng tiền không đổi;
+  - **sổ tin cậy (4.2):** phiếu đăng ký hiện "✓ điểm danh" cạnh tên, ẩn nút "Vắng?" cho người đó, API trả 409 nếu vẫn ghi vắng;
+  - **tích cầu (4.5):** người điểm danh là người trong buổi nên tự tính vào luật ≥ 4 người. Không đổi luật tích cầu.
+  - Đề xuất khi bật đổi điểm lấy cầu thật: có thể đòi ≥ 4 người **điểm danh QR** để chống khai khống. Chưa làm, chờ bạn quyết.
+- **Host vẫn sửa tay:** bỏ ai khỏi buổi ở Sửa buổi thì điểm danh của người đó cũng mất; quét lại thì vào lại.
+- **Mã QR:** app tự vẽ (`qr.py`, Python thuần, không thêm thư viện).
+  - `test_qr.py` so từng ô với thư viện chuẩn `qrcode` (10 cỡ × 8 kiểu mặt nạ) và đọc ngược bằng ZXing.
+  - Hai thư viện này chỉ dùng trong test, test tự bỏ qua nếu máy không có. Thử thêm bằng OpenCV: đọc đúng.
+- **Tiêu chí:**
+  - mã chỉ dùng được trong khung giờ buổi ✅. Có giờ: từ 1 tiếng trước giờ bắt đầu tới 1 tiếng sau giờ kết thúc (không ghi giờ kết thúc thì bắt đầu + 3 tiếng; qua nửa đêm vẫn đúng). Không ghi giờ: cả ngày chơi tới 02:00 hôm sau. Ngoài giờ → 403 và trang không hiện danh sách tên.
+  - quét hai lần không tính hai lần ✅. Một máy chỉ điểm danh 1 tên / buổi (quét lại trả "đã điểm danh"); một tên chỉ 1 lần (máy khác chọn tên đó → 409).
+- **Riêng tư:** trang quét chỉ có tên (không số tiền, không SĐT); mã máy lưu dạng băm `sha256(...)[:16]`. Giới hạn 120 lần / 10 phút / IP (cả sân chung wifi).
+- **Rủi ro:** ai có ảnh mã QR có thể điểm danh từ xa trong khung giờ. Host thấy tên lạ trong danh sách thì bỏ ở Sửa buổi và bấm Đổi mã.
+- **Thử:** `test_checkin.py` (khung giờ, quét trước giờ / trong giờ / sau giờ, quét 2 lần, tên mới, chia lại tiền sân, đổi mã, host bỏ người, tách nhóm, sổ tin cậy chặn ghi vắng), `test_qr.py`. Trình duyệt: mở mã, quét tên Minh → tiền sân 240k chia lại 4 × 60k, quét lại → "đã điểm danh".
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

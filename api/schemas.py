@@ -29,6 +29,8 @@ class SessionCreate(BaseModel):
     guest_fee: int = Field(default=0, ge=0, le=10_000_000)
     guest_fee_female: int = Field(default=0, ge=0, le=10_000_000)  # 0 = same price as guest_fee
     notes: str = Field(default="", max_length=500)
+    start_time: str = Field(default="", max_length=5)  # "19:30" or '' (Đợt 8.6)
+    end_time: str = Field(default="", max_length=5)
     participant_ids: List[int] = Field(default_factory=list)
     participant_payers: Dict[int, Optional[int]] = Field(default_factory=dict)
     template_session_id: Optional[int] = None
@@ -46,6 +48,8 @@ class SessionUpdate(BaseModel):
     guest_fee_female: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     notes: Optional[str] = Field(default=None, max_length=500)
     status: Optional[str] = Field(default=None, pattern="^(open|settled)$")
+    start_time: Optional[str] = Field(default=None, max_length=5)  # '' clears
+    end_time: Optional[str] = Field(default=None, max_length=5)
     participant_ids: Optional[List[int]] = None
     participant_payers: Optional[Dict[int, Optional[int]]] = None
     base_updated_at: Optional[str] = None

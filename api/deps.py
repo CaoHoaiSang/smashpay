@@ -38,6 +38,8 @@ _pay_link_limiter = SlidingWindowLimiter(limit=30, window_seconds=3600)
 _autopay_failures = SlidingWindowLimiter(limit=20, window_seconds=600)
 # Đăng nhập nhanh (Đợt 7): starting a login with Zalo / Facebook / Google, per IP.
 _login_start_limiter = SlidingWindowLimiter(limit=30, window_seconds=600)
+# Điểm danh QR (Đợt 8.6): a whole court on one wifi scans within minutes.
+_checkin_limiter = SlidingWindowLimiter(limit=120, window_seconds=600)
 MIN_ADMIN_KEY_LEN_FOR_WRITE = 12
 
 
@@ -58,6 +60,7 @@ def reset_limiters() -> None:
         _open_tour_ref_limiter,
         _fund_link_limiter,
         _pay_link_limiter,
+        _checkin_limiter,
         _autopay_failures,
         _login_start_limiter,
     ):

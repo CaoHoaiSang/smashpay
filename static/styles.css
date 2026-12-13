@@ -6781,6 +6781,119 @@ body.is-pro-group .tip-nudge {
   color: #334155;
 }
 
+/* ---------- Điểm danh QR (Đợt 8.6) ---------- */
+.checkin-lead {
+  margin: 0 0 10px;
+}
+
+.checkin-qr {
+  width: min(280px, 78vw);
+  margin: 0 auto 8px;
+  padding: 10px;
+  border-radius: 18px;
+  background: #fff;
+  border: 2px solid #99f6e4;
+  box-shadow: 0 6px 18px rgba(15, 118, 110, 0.12);
+}
+
+.checkin-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.checkin-window {
+  text-align: center;
+  font-weight: 600;
+  color: #0f766e;
+  margin: 4px 0;
+}
+
+.checkin-window.is-off {
+  color: #b45309;
+}
+
+.checkin-count {
+  margin: 10px 0 4px;
+}
+
+.checkin-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.checkin-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px dashed #e2e8f0;
+}
+
+.checkin-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.checkin-pub-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+
+.checkin-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.checkin-name {
+  font-size: 1rem;
+  padding: 10px 14px;
+}
+
+.checkin-name.is-here {
+  opacity: 0.55;
+}
+
+.checkin-more summary {
+  cursor: pointer;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.checkin-typed {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+
+.checkin-typed input {
+  flex: 1;
+  min-width: 0;
+}
+
+.checkin-done {
+  text-align: center;
+  padding: 12px 0;
+}
+
+.checkin-done p {
+  margin: 8px 0 2px;
+  font-size: 1.15rem;
+}
+
+.checkin-done .ico-lg {
+  width: 72px;
+  height: 72px;
+}
+
 /* ---------- Ghim cặp / tách người (Đợt 8.4) ---------- */
 .pairing-rules {
   margin: 10px 0;

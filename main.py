@@ -20,6 +20,7 @@ from api import (
     routes_auth,
     routes_items,
     routes_board,
+    routes_checkin,
     routes_guests,
     routes_matches,
     routes_passes,
@@ -105,6 +106,7 @@ for module in (
     routes_auth,
     routes_items,
     routes_board,
+    routes_checkin,
 ):
     app.include_router(module.router)
 

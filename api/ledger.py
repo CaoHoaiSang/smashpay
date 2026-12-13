@@ -10,6 +10,12 @@ from calculator import calculate_session_summary, session_is_settled
 from session_passes import EARLIEST, allocate as allocate_passes, to_utc
 
 
+def _session_checkins(cur, session_id: int) -> Dict[str, str]:
+    """Đợt 8.6: {member id: "HH:MM"} of people who checked in by QR."""
+    cur.execute("SELECT member_id, checked_at FROM session_checkins WHERE session_id = ?", (session_id,))
+    return {str(r["member_id"]): str(r["checked_at"])[11:16] for r in cur.fetchall()}
+
+
 def _guard_fresh(updated_at: Optional[str], base_updated_at: Optional[str]) -> None:
     if base_updated_at and updated_at and base_updated_at != updated_at:
         raise HTTPException(
@@ -269,6 +275,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
             "guest_fee": summary["guest_fee"],
         },
         "shuttle_matches": match_counts.get(session_id),
+        "checkins": _session_checkins(cur, session_id),
         "settlements": settlements,
         "prepayments": prepayments,
         "pass_uses": summary["pass_uses"],

@@ -1796,6 +1796,7 @@ function bindSessionActbarEvents() {
     } else if (act === "more") {
       openActionSheet("Thêm cho buổi này", [
         { label: "Thêm khoản chi", sub: "Tiền sân, cầu, nước…", run: () => document.querySelector(".quick-add-grid")?.scrollIntoView({ block: "center", behavior: "smooth" }) },
+        state.group?.role === "owner" && { label: "Điểm danh QR tại sân", sub: "Mọi người quét mã, chọn tên — tự vào buổi", run: () => openCheckinModal(false) },
         { label: "Ảnh tổng kết buổi", sub: "Ảnh gửi nhóm Zalo", run: () => clickById("btn-share-image") },
         { label: "Sửa buổi", sub: "Tên, ngày, ghi chú, giá khách", run: () => clickById("btn-edit-session") },
         { label: "Tạo buổi giống buổi này", run: () => clickById("btn-clone-session") },
@@ -2296,6 +2297,8 @@ async function initApp() {
   if (fundToken) openPublicFund(fundToken);
   const payToken = new URLSearchParams(window.location.search).get("tra");
   if (payToken) openPublicPay(payToken);
+  const checkinToken = new URLSearchParams(window.location.search).get("diemdanh");
+  if (checkinToken) openPublicCheckin(checkinToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -6416,8 +6419,9 @@ function renderSignupManage() {
         s.is_owner ? signupTrustHtml(e) : ""
       }${s.deposit_strikes && e.needs_deposit && !e.paid && !waiting ? ` <span class="signup-trust-pill is-warn">cần cọc</span>` : ""}</span>
       ${s.deposit_strikes && !e.needs_deposit && !e.paid ? "" : paidBtn(e)}
+      ${e.checked_in ? `<span class="signup-confirm-pill" title="Đã quét mã QR tại sân">✓ điểm danh</span>` : ""}
       ${
-        s.is_owner && !waiting && signupGiveUpDeadline(s)?.started
+        s.is_owner && !waiting && !e.checked_in && signupGiveUpDeadline(s)?.started
           ? `<button type="button" class="btn btn-ghost btn-xs ${e.no_show ? "is-on" : ""}" data-signup-noshow="${e.id}" data-on="${e.no_show ? 1 : 0}" aria-pressed="${
               e.no_show ? "true" : "false"
             }">${e.no_show ? "✗ Vắng" : "Vắng?"}</button>`
@@ -9605,6 +9609,179 @@ document.addEventListener("change", (e) => {
   if (box) setShuttleSplit(box.checked);
 });
 
+// ----- Đợt 8.6 Điểm danh bằng QR tại sân -----
+const checkinState = { data: null, timer: null, sessionId: null };
+const checkinPublic = { token: "", data: null };
+
+function checkinWindowText(w) {
+  if (!w) return "";
+  return w.timed ? `Mã dùng được từ ${w.from} tới ${w.to}` : `Mã dùng được cả ngày (tới ${w.to})`;
+}
+
+async function openCheckinModal(rotate = false) {
+  if (!state.current) return;
+  const sessionId = state.current.session.id;
+  checkinState.sessionId = sessionId;
+  openModal("modal-checkin");
+  const body = document.getElementById("checkin-body");
+  if (!checkinState.data || checkinState.data.session_id !== sessionId) body.innerHTML = `<p class="muted small">Đang mở mã…</p>`;
+  try {
+    checkinState.data = await api(`/api/sessions/${sessionId}/checkin`, {
+      method: "POST",
+      body: JSON.stringify({ rotate, origin: location.origin }),
+    });
+    renderCheckin();
+    if (rotate) showToast("Đã đổi mã — mã cũ không dùng được nữa");
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  clearInterval(checkinState.timer);
+  checkinState.timer = setInterval(refreshCheckin, 5000);
+}
+
+async function refreshCheckin() {
+  const modal = document.getElementById("modal-checkin");
+  if (!modal || modal.classList.contains("hidden") || document.hidden) {
+    if (modal?.classList.contains("hidden")) clearInterval(checkinState.timer);
+    return;
+  }
+  try {
+    const before = checkinState.data?.checkins?.length || 0;
+    const fresh = await api(`/api/sessions/${checkinState.sessionId}/checkin?origin=${encodeURIComponent(location.origin)}`);
+    checkinState.data = fresh;
+    renderCheckin();
+    if ((fresh.checkins || []).length !== before && state.current?.session.id === checkinState.sessionId) {
+      state.current = await api(`/api/sessions/${checkinState.sessionId}`);
+      renderCurrentSession();
+    }
+  } catch (_) {}
+}
+
+function renderCheckin() {
+  const d = checkinState.data;
+  const body = document.getElementById("checkin-body");
+  if (!d || !body) return;
+  const w = d.window || {};
+  const stateText = w.state === "open" ? "" : w.state === "early" ? " · chưa tới giờ" : " · đã hết giờ";
+  const list = (d.checkins || [])
+    .map((c) => `<li><span>✅ ${escapeHtml(c.name)}${c.new_name ? ` <small class="muted">(tên mới)</small>` : ""}</span><small class="muted">${escapeHtml(c.at)}</small></li>`)
+    .join("");
+  body.innerHTML = `
+    <p class="checkin-lead">Mọi người mở <strong>camera điện thoại</strong> quét mã → chọn tên mình → xong. Quét lại không tính 2 lần.</p>
+    <div class="checkin-qr">${d.svg || ""}</div>
+    <p class="checkin-window ${w.state === "open" ? "" : "is-off"}">${escapeHtml(checkinWindowText(w))}${stateText}</p>
+    ${
+      w.timed
+        ? ""
+        : `<p class="muted small">Thêm giờ chơi ở <strong>Sửa buổi</strong> để mã chỉ dùng trong giờ đó.</p>`
+    }
+    <div class="checkin-count"><strong>${(d.checkins || []).length}</strong> người đã điểm danh · buổi có ${d.participants} người</div>
+    ${list ? `<ul class="checkin-list">${list}</ul>` : `<p class="muted small">Chưa ai quét. Người quét mã được thêm vào buổi và vào các khoản đang chia đều cho cả buổi.</p>`}
+    <p class="muted small">Ai không có điện thoại / quét nhầm: sửa tay ở <strong>Sửa buổi</strong> như mọi khi.</p>
+    <div class="checkin-actions">
+      <button type="button" class="btn btn-ghost btn-sm" data-checkin-copy>Copy link</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-checkin-rotate>Đổi mã</button>
+    </div>`;
+}
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest?.("[data-checkin-rotate]")) {
+    if (confirm("Đổi mã điểm danh? Mã đang dán / chụp sẽ không dùng được nữa.")) openCheckinModal(true);
+    return;
+  }
+  const copyBtn = e.target.closest?.("[data-checkin-copy]");
+  if (copyBtn && checkinState.data?.url) return copyPlain(checkinState.data.url, copyBtn, "Đã copy link điểm danh");
+  const pick = e.target.closest?.("[data-checkin-me]");
+  if (pick) return sendCheckin({ member_id: Number(pick.dataset.checkinMe) });
+  if (e.target.closest?.("[data-checkin-typed]")) {
+    const name = document.getElementById("checkin-typed-name")?.value.trim();
+    if (!name) return showToast("Gõ tên của bạn nhé");
+    return sendCheckin({ name });
+  }
+  if (e.target.closest?.("[data-checkin-cta]")) {
+    closeModal("modal-checkin-public");
+    if (!state.group) openGroupGate();
+  }
+});
+
+async function checkinPublicApi(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { "Content-Type": "application/json", "X-Device-Key": signupDeviceKey(), ...(options.headers || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(errorDetail(data, "Có lỗi xảy ra, thử lại nhé."));
+  return data;
+}
+
+async function openPublicCheckin(token) {
+  checkinPublic.token = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  if (!checkinPublic.token) return;
+  openModal("modal-checkin-public");
+  const body = document.getElementById("checkin-public-body");
+  body.innerHTML = `<p class="muted small">Đang mở…</p>`;
+  try {
+    checkinPublic.data = await checkinPublicApi(`/api/public/checkin/${checkinPublic.token}`);
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderPublicCheckin();
+}
+
+async function sendCheckin(choice) {
+  try {
+    checkinPublic.data = await checkinPublicApi(`/api/public/checkin/${checkinPublic.token}`, {
+      method: "POST",
+      body: JSON.stringify(choice),
+    });
+    renderPublicCheckin();
+    try {
+      navigator.vibrate?.(80);
+    } catch (_) {}
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderPublicCheckin() {
+  const d = checkinPublic.data;
+  const body = document.getElementById("checkin-public-body");
+  if (!d || !body) return;
+  const day = String(d.played_at || "").slice(0, 10).split("-").reverse().slice(0, 2).join("/");
+  const time = d.start_time ? ` · ${d.start_time}${d.end_time ? `–${d.end_time}` : ""}` : "";
+  const head = `<div class="checkin-pub-head"><strong>${escapeHtml(d.title)}</strong><span class="muted">${escapeHtml(d.group_name)} · ${escapeHtml(day)}${escapeHtml(time)}</span></div>`;
+  const foot = state.group
+    ? ""
+    : `<div class="signup-cta"><p>Nhóm bạn cũng chia tiền sân, cầu… bằng <strong>SmashPay</strong> — miễn phí.</p>
+        <div class="signup-cta-actions"><button type="button" class="btn btn-secondary btn-sm" data-checkin-cta>Tạo nhóm của bạn</button></div></div>`;
+  if (d.mine) {
+    body.innerHTML = `${head}
+      <div class="checkin-done">${iconImg("qrcheck", "ico-lg")}<p><strong>Đã điểm danh: ${escapeHtml(d.mine.name)}</strong></p>
+        <span class="muted">lúc ${escapeHtml(d.mine.at)} · ${d.count} người đã có mặt. Chơi vui nhé! 🏸</span></div>${foot}`;
+    return;
+  }
+  const w = d.window || {};
+  if (w.state !== "open") {
+    body.innerHTML = `${head}<p class="warning-banner">Mã điểm danh ${w.state === "early" ? "chưa tới giờ" : "đã hết giờ"} — dùng được từ ${escapeHtml(w.from)} tới ${escapeHtml(w.to)}.</p>${foot}`;
+    return;
+  }
+  const chip = (n) =>
+    `<button type="button" class="chip checkin-name ${n.here ? "is-here" : ""}" data-checkin-me="${n.member_id}" ${n.here ? "disabled" : ""}>${escapeHtml(n.name)}${n.here ? " ✓" : ""}</button>`;
+  const inSession = (d.names || []).filter((n) => n.in_session);
+  const others = (d.names || []).filter((n) => !n.in_session);
+  body.innerHTML = `${head}
+    <p class="checkin-lead">Bạn là ai? Chạm tên của bạn — <strong>mỗi máy điểm danh 1 tên</strong>.</p>
+    ${inSession.length ? `<div class="checkin-names">${inSession.map(chip).join("")}</div>` : ""}
+    ${others.length ? `<details class="checkin-more" ${inSession.length ? "" : "open"}><summary>Thành viên khác của nhóm</summary><div class="checkin-names">${others.map(chip).join("")}</div></details>` : ""}
+    <div class="checkin-typed">
+      <input type="text" id="checkin-typed-name" maxlength="40" placeholder="Không có tên? Gõ tên bạn" />
+      <button type="button" class="btn btn-secondary btn-sm" data-checkin-typed>Điểm danh</button>
+    </div>
+    <p class="muted small">${d.count} người đã điểm danh · ${escapeHtml(checkinWindowText(w))}.</p>${foot}`;
+}
+
 function renderCurrentSession() {
   renderCurrentSessionInner();
   renderShuttleSplit();
@@ -10279,6 +10456,8 @@ async function openNewSessionModal(sourceSessionId) {
   const { today, title } = todaySessionTitle();
   document.getElementById("input-session-date").value = today;
   document.getElementById("input-session-title").value = title;
+  document.getElementById("input-session-start").value = "";
+  document.getElementById("input-session-end").value = "";
 
   let source = null;
   try {
@@ -10337,6 +10516,8 @@ function openEditSessionModal() {
   document.getElementById("session-template-id").value = "";
   document.getElementById("input-session-title").value = session.title;
   document.getElementById("input-session-date").value = session.played_at;
+  document.getElementById("input-session-start").value = session.start_time || "";
+  document.getElementById("input-session-end").value = session.end_time || "";
   renderSessionOccasionHint();
   document.getElementById("input-session-parking").value = session.parking_fee;
   document.getElementById("input-session-guest-fee").value = Number(session.guest_fee) > 0 ? session.guest_fee : "";
@@ -10526,6 +10707,8 @@ async function submitSessionForm(e) {
     guest_fee: readMoneyInput("input-session-guest-fee", 0),
     guest_fee_female: readMoneyInput("input-session-guest-fee-female", 0),
     notes: document.getElementById("input-session-notes").value.trim(),
+    start_time: document.getElementById("input-session-start").value || "",
+    end_time: document.getElementById("input-session-end").value || "",
     participant_ids: Array.from(state.sessionParticipantIds),
     participant_payers: Object.fromEntries(state.sessionCouplePairs),
   };

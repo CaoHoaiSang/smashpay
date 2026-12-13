@@ -1003,6 +1003,16 @@
             <input type="number" id="input-session-parking" min="0" step="1000" value="5000" />
           </div>
         </div>
+        <div class="form-row session-times">
+          <div class="form-group">
+            <label for="input-session-start">Giờ bắt đầu (tùy chọn)</label>
+            <input type="time" id="input-session-start" />
+          </div>
+          <div class="form-group">
+            <label for="input-session-end">Giờ kết thúc (tùy chọn)</label>
+            <input type="time" id="input-session-end" />
+          </div>
+        </div>
         <div class="form-group guest-fee-group">
           <span class="field-label">Giá khách vãng lai (đ/người · tiền sân + cầu)</span>
           <div class="form-row guest-fee-pair">
@@ -2107,6 +2117,26 @@
         <button class="icon-close" data-close-modal="modal-fund-public" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body" id="fund-public-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-checkin" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Điểm danh QR">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/qrcheck.svg" alt="" aria-hidden="true" /> Điểm danh tại sân</h3>
+        <button class="icon-close" data-close-modal="modal-checkin" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="checkin-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-checkin-public" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Điểm danh">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/qrcheck.svg" alt="" aria-hidden="true" /> Điểm danh</h3>
+        <button class="icon-close" data-close-modal="modal-checkin-public" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="checkin-public-body"></div>
     </div>
   </div>
 

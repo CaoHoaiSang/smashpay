@@ -199,6 +199,7 @@ def init_db() -> None:
         _ensure_shuttle_split_column(cur)
         _ensure_pairing_rule_table(cur)
         _ensure_pairing_board_table(cur)
+        _ensure_checkin_tables(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -835,6 +836,36 @@ def _ensure_shuttle_split_column(cur) -> None:
     cur.execute("PRAGMA table_info(sessions)")
     if "shuttle_by_matches" not in {row[1] for row in cur.fetchall()}:
         cur.execute("ALTER TABLE sessions ADD COLUMN shuttle_by_matches INTEGER NOT NULL DEFAULT 0")
+
+
+def _ensure_checkin_tables(cur) -> None:
+    """Đợt 8.6: optional play times on a session ("HH:MM", '' = not set; they bound the QR
+    check-in window and give Nhìn lại real hours played) and the QR check-ins themselves.
+    One row per person per session; device_hash = sha256(device key)[:16], one phone one name."""
+    cur.execute("PRAGMA table_info(sessions)")
+    cols = {row[1] for row in cur.fetchall()}
+    if "start_time" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN start_time TEXT NOT NULL DEFAULT ''")
+    if "end_time" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN end_time TEXT NOT NULL DEFAULT ''")
+    if "checkin_token" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN checkin_token TEXT DEFAULT NULL")
+    cur.executescript(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_checkin_token ON sessions(checkin_token);
+        CREATE TABLE IF NOT EXISTS session_checkins (
+            session_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            device_hash TEXT NOT NULL,
+            checked_at TEXT NOT NULL,
+            new_name INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (session_id, member_id),
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_checkins_device ON session_checkins(session_id, device_hash);
+        """
+    )
 
 
 def _ensure_pairing_rule_table(cur) -> None:
