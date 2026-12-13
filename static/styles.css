@@ -5562,6 +5562,88 @@ body.is-pro-group .tip-nudge {
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
 }
 
+/* Above the floating "Tạo buổi" button (95500) and the session action bar, below modals. */
+.moment-nudge {
+  position: fixed;
+  left: 50%;
+  bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 95600;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: min(560px, calc(100vw - 24px));
+  padding: 10px 40px 10px 12px;
+  border-radius: 16px;
+  background: linear-gradient(120deg, #fdf2f8 0%, #fef9c3 60%, #ecfdf5 100%);
+  border: 1px solid #fbcfe8;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+}
+
+.moment-nudge-ico {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+}
+
+.moment-nudge-text {
+  flex: 1 1 200px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #9d174d;
+  line-height: 1.35;
+}
+
+.moment-nudge .btn {
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+.moment-nudge .icon-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+@media (min-width: 769px) {
+  .moment-nudge {
+    bottom: 96px;
+  }
+}
+
+.streak-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: linear-gradient(120deg, #fff7ed 0%, #fef3c7 100%);
+  border: 1px solid #fed7aa;
+}
+
+.streak-chip.hidden {
+  display: none;
+}
+
+.streak-flame {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+}
+
+.streak-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.streak-text strong {
+  color: #9a3412;
+}
+
 .tip-nudge-text {
   flex: 1;
   font-size: 13px;

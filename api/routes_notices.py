@@ -6,13 +6,16 @@ holidays.json); how often a phone shows them is decided on the phone (static/app
 ("Lời chúc & kỷ niệm"); system notices about money are never switched off.
 """
 
-from typing import Any, Dict
+from datetime import date, timedelta
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
+import milestones
 import notices
 from api.deps import require_access, require_owner
+from api.routes_discover import news_for
 from database import db_cursor
 from monetization import record_monetization_event
 
@@ -32,9 +35,88 @@ def _device_age_minutes(cur, token: str) -> float:
     return float(row["age"]) if row and row["age"] is not None else 1e9
 
 
+def _moments(cur, access: Dict[str, Any], today: date, since: Optional[date], me: Optional[int]) -> Dict[str, Any]:
+    """Milestones, coming back and the weekly streak (Đợt 4.7) for this group and device."""
+    group_id = access["group_id"]
+    group = access.get("name") or ""
+    role = access["role"]
+    cur.execute(
+        """
+        SELECT s.id, substr(s.played_at, 1, 10) AS played, substr(s.created_at, 1, 10) AS created,
+               COALESCE((SELECT SUM(e.total_amount) FROM expenses e WHERE e.session_id = s.id), 0) AS total
+        FROM sessions s WHERE s.group_id = ?
+        """,
+        (group_id,),
+    )
+    sessions = [dict(r) for r in cur.fetchall()]
+    week_end = milestones.week_start(today) + timedelta(days=6)
+    cur.execute(
+        "SELECT substr(starts_at, 1, 10) AS day FROM signups WHERE group_id = ? AND status = 'open' AND substr(starts_at, 1, 10) >= ?",
+        (group_id, today.isoformat()),
+    )
+    upcoming = [r["day"] for r in cur.fetchall()]
+    found: List[Optional[Dict[str, Any]]] = [
+        milestones.session_milestone(sessions, today, group, role),
+        milestones.money_milestone(sessions, today, group),
+    ]
+    cur.execute("SELECT created_at FROM groups WHERE id = ?", (group_id,))
+    row = cur.fetchone()
+    found.append(milestones.anniversary(row["created_at"] if row else None, today, group, role, len(sessions)))
+    streak = milestones.weekly_streak([s["played"] for s in sessions], today)
+    found.extend(
+        milestones.streak_notices(streak, today, group, role, any(d <= week_end.isoformat() for d in upcoming))
+    )
+    last_created = max((s["created"] for s in sessions), default=None)
+    found.append(milestones.group_comeback(last_created, today, bool(upcoming), role))
+
+    unpaid: Optional[int] = None
+    if me:
+        cur.execute("SELECT 1 FROM members WHERE id = ? AND group_id = ?", (me, group_id))
+        if cur.fetchone():
+            cur.execute(
+                """
+                SELECT substr(s.created_at, 1, 10) AS created FROM session_participants sp
+                JOIN sessions s ON s.id = sp.session_id
+                WHERE sp.member_id = ? AND s.group_id = ?
+                """,
+                (me, group_id),
+            )
+            found.append(milestones.personal_milestone(me, [r["created"] for r in cur.fetchall()], today))
+            cur.execute(
+                """
+                SELECT COUNT(DISTINCT st.session_id) AS n FROM settlements st
+                JOIN sessions s ON s.id = st.session_id
+                WHERE s.group_id = ? AND st.from_member_id = ? AND st.is_paid = 0
+                """,
+                (group_id, me),
+            )
+            unpaid = int(cur.fetchone()["n"] or 0)
+    if since:
+        since_iso = since.isoformat()
+        count = sum(1 for s in sessions if (s["created"] or "") > since_iso)
+        news = [n for n in news_for(today.isoformat()) if n["kind"] == "feature"]
+        found.append(milestones.device_comeback(since, today, count, unpaid, news))
+    return {"notices": [n for n in found if n], "streak": streak}
+
+
+def _day(value: str) -> Optional[date]:
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
 @router.get("/api/notices")
-def list_notices(access: Dict[str, Any] = Depends(require_access)):
+def list_notices(
+    since: str = Query(default="", max_length=10),
+    me: int = Query(default=0, ge=0),
+    access: Dict[str, Any] = Depends(require_access),
+):
+    """`since`: the day this device last opened the app (kept on the phone), `me`: the
+    member this device said it is. Both optional; they only add "welcome back" and the
+    personal milestone."""
     today = notices.vn_today()
+    streak = None
     group_id = access["group_id"]
     found = []
     with db_cursor() as cur:
@@ -57,6 +139,10 @@ def list_notices(access: Dict[str, Any] = Depends(require_access)):
             )
             facts = {"weekly_signups": bool(cur.fetchone())}
             found.extend(notices.occasion_notices(today, access.get("name") or "", access["role"], facts=facts))
+            since_day = _day(since)
+            moments = _moments(cur, access, today, since_day if since_day and since_day < today else None, me or None)
+            found.extend(moments["notices"])
+            streak = moments["streak"]
     listed = notices.pick(found)
     # Hints for the "Tạo buổi" form (Tất niên, Trung thu) are not banners: they never take the
     # one-notice-per-open slot and show only to whoever is creating a session.
@@ -70,6 +156,8 @@ def list_notices(access: Dict[str, Any] = Depends(require_access)):
         "quiet": quiet,
         "notices": listed,
         "session_hints": hints,
+        # "🔥 N tuần liền" on Buổi chơi and Thành tích (hidden with the switch and in the holdout).
+        "streak": streak if streak and streak["weeks"] >= milestones.STREAK_MIN else None,
         # A line for the message sent to the group on Zalo (the owner can untick it there).
         "greeting": {"id": greeting["id"], "zalo_line": greeting["zalo_line"]} if greeting else None,
     }

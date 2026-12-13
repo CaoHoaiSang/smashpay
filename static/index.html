@@ -130,6 +130,7 @@
       <div id="session-home" class="session-home">
         <div id="me-todo" class="card me-todo hidden" aria-live="polite"></div>
         <div id="notice-banner" class="notice-banner hidden" role="region" aria-live="polite" aria-label="Thông báo"></div>
+        <div id="streak-home" class="streak-chip hidden" aria-live="polite"></div>
         <div id="signups-card" class="card signups-card hidden">
           <div class="signups-head">
             <img class="ico-lg" src="/static/img/icons/calendar.svg" alt="" aria-hidden="true" />
@@ -457,6 +458,7 @@
           <button type="button" class="btn btn-primary btn-sm" data-recap-open="year" id="btn-recap-year">Cả năm</button>
         </div>
       </div>
+      <div id="streak-stats" class="streak-chip hidden" aria-live="polite"></div>
       <div id="khai-xuan-card" class="card khai-xuan-card hidden" aria-live="polite"></div>
       <div id="shuttle-points-card" class="card shuttle-points-card hidden" aria-live="polite"></div>
       <div class="card ranking-card" id="ranking-card">
@@ -926,6 +928,12 @@
 
 
     <!-- AFTER-SETTLE COFFEE NUDGE (shown at most once per 14 days per device) -->
+    <div id="moment-nudge" class="moment-nudge hidden" role="status" aria-live="polite">
+      <img class="moment-nudge-ico" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" />
+      <span class="moment-nudge-text" id="moment-nudge-text"></span>
+      <button type="button" id="btn-moment-nudge-action" class="btn btn-primary btn-sm hidden"></button>
+      <button type="button" id="btn-moment-nudge-close" class="icon-close" aria-label="Đóng">&times;</button>
+    </div>
     <div id="tip-nudge" class="tip-nudge hidden" role="status" aria-live="polite">
       <span class="tip-nudge-text">🎉 Buổi này đã trả đủ! SmashPay giúp nhóm đỡ việc thì mời tác giả ly cà phê nhé.</span>
       <button type="button" id="btn-tip-nudge-open" class="btn btn-primary btn-sm"><img class="ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời cà phê</button>

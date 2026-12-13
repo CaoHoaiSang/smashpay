@@ -10751,7 +10751,7 @@ window.toggleSettlementPaid = async function (settlementId, isPaid) {
     renderCurrentSession();
     await loadSessions();
     showToast(isPaid ? "Đã đánh dấu hoàn tất chuyển khoản." : "Đã bỏ đánh dấu chuyển khoản.");
-    if (isPaid && !wasSettled && state.current?.session?.status === "settled") maybeShowTipNudge();
+    if (isPaid && !wasSettled && state.current?.session?.status === "settled" && !maybeShowSettleMoment()) maybeShowTipNudge();
   } catch (err) {
     showToast(err.message);
   }
@@ -15286,6 +15286,7 @@ function bindMonetizationEvents() {
     openTipCoffeeModal();
   });
   document.getElementById("btn-tip-nudge-close")?.addEventListener("click", hideTipNudge);
+  document.getElementById("btn-moment-nudge-close")?.addEventListener("click", hideMomentNudge);
 
   const proCard = document.getElementById("group-pro-card");
   proCard?.addEventListener("click", (e) => {
@@ -16706,25 +16707,67 @@ function noticeShownThisLoad() {
   return Boolean(noticeState.shownId);
 }
 
+// The day (Vietnam time) this device last opened the group, for "Lâu rồi không gặp" (Đợt 4.7).
+// Reloads on the same day keep the day before, so the welcome stays until it is shown.
+const LAST_OPEN_KEY = "smashpay.lastOpen";
+
+function vnDayIso(ms = Date.now()) {
+  return new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function noticeSince(groupId) {
+  if (!groupId) return "";
+  let store = {};
+  try {
+    store = JSON.parse(localStorage.getItem(LAST_OPEN_KEY) || "{}") || {};
+  } catch (_) {}
+  const today = vnDayIso();
+  const rec = store[groupId] || {};
+  if (rec.day !== today) {
+    store[groupId] = { day: today, prev: rec.day || "" };
+    try {
+      localStorage.setItem(LAST_OPEN_KEY, JSON.stringify(store));
+    } catch (_) {}
+    return rec.day || "";
+  }
+  return rec.prev || "";
+}
+
 async function loadNotices() {
   noticeState.list = [];
   noticeState.greeting = null;
+  noticeState.streak = null;
   noticeState.groupId = state.group?.id || null;
   renderNoticeBanner();
+  renderStreakChips();
   if (!state.group) return;
   try {
-    const data = await api("/api/notices");
+    const params = new URLSearchParams();
+    const since = noticeSince(state.group.id);
+    if (since) params.set("since", since);
+    // The members list may not be loaded yet: send the id this device chose, the server
+    // checks it belongs to the group.
+    let me = 0;
+    try {
+      me = Number((JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {})[state.group.id] || 0);
+    } catch (_) {}
+    if (me > 0) params.set("me", String(me));
+    const qs = params.toString();
+    const data = await api(`/api/notices${qs ? `?${qs}` : ""}`);
     if ((state.group?.id || null) !== noticeState.groupId) return;
     noticeState.list = Array.isArray(data.notices) ? data.notices : [];
     noticeState.enabled = data.enabled !== false;
     noticeState.quiet = Boolean(data.quiet);
     noticeState.greeting = data.greeting || null;
     noticeState.hints = Array.isArray(data.session_hints) ? data.session_hints : [];
+    noticeState.streak = data.streak || null;
+    noticeState.holdout = Boolean(data.holdout);
   } catch (_) {
     noticeState.list = [];
     noticeState.hints = [];
   }
   renderNoticeBanner();
+  renderStreakChips();
   renderNoticeSwitch();
   if (typeof renderZaloShortExtras === "function") renderZaloShortExtras();
 }
@@ -16803,11 +16846,97 @@ function runNoticeCta(n) {
   if (action === "recap") openRecap(n.cta.arg || "year");
   else if (action === "rules") openAdvisor("notice", "rules");
   else if (action === "signup") document.getElementById("btn-signup-new")?.click();
+  else if (action === "history") switchTab("history");
+  else if (action === "tab" && n.cta.arg) switchTab(n.cta.arg);
   else if (action === "signups") {
     switchTab("session");
     setSessionView("home");
     document.getElementById("signups-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
+}
+
+// ---------- Chuỗi tuần, mốc khi trả đủ (Đợt 4.7) ----------
+
+function renderStreakChips() {
+  const s = noticeState.streak;
+  for (const id of ["streak-home", "streak-stats"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.classList.toggle("hidden", !s);
+    if (!s) {
+      el.innerHTML = "";
+      continue;
+    }
+    const off = [];
+    if (s.tet_weeks) off.push(`nghỉ Tết ${s.tet_weeks} tuần`);
+    if (s.leave_used) off.push(`nghỉ phép ${s.leave_used} tuần`);
+    const note = s.this_week
+      ? "Tuần này đã có buổi ✓"
+      : `Tuần này chưa có buổi${s.leave_left ? ` · năm nay còn ${s.leave_left} tuần nghỉ phép, chuỗi vẫn giữ` : ""}`;
+    el.innerHTML = `
+      <img class="streak-flame" src="/static/img/icons/flame.svg" alt="" aria-hidden="true" />
+      <span class="streak-text"><strong>Nhóm đã chơi ${s.weeks} tuần liền</strong>
+      <span class="muted small">${escapeHtml(note)}${off.length ? ` · ${escapeHtml(off.join(", "))}` : ""}</span></span>`;
+  }
+}
+
+function hideMomentNudge() {
+  clearTimeout(hideMomentNudge._t);
+  document.getElementById("moment-nudge")?.classList.add("hidden");
+}
+
+function showMomentNudge(text, action) {
+  const box = document.getElementById("moment-nudge");
+  if (!box) return;
+  document.getElementById("moment-nudge-text").textContent = text;
+  const btn = document.getElementById("btn-moment-nudge-action");
+  btn.classList.toggle("hidden", !action);
+  btn.textContent = action?.label || "";
+  btn.onclick = action
+    ? () => {
+        hideMomentNudge();
+        action.run();
+      }
+    : null;
+  box.classList.remove("hidden");
+  clearTimeout(hideMomentNudge._t);
+  hideMomentNudge._t = setTimeout(hideMomentNudge, 15000);
+}
+
+// Right after the last transfer of a session is marked paid: the group's first fully paid
+// session (owner: "Đặt làm mẫu") or a group that paid within 2 hours. Each once per device;
+// it takes the place of the coffee nudge that time. Returns true when something was shown.
+function maybeShowSettleMoment() {
+  try {
+    if (!state.group || !state.current || noticeState.enabled === false || noticeState.holdout) return false;
+    const session = state.current.session;
+    const log = noticeLog();
+    const settled = (state.sessions || []).filter((s) => s.status === "settled");
+    if (state.group.role === "owner" && settled.length === 1 && settled[0].id === session.id && !log["moc-tra-du-dau"]) {
+      log["moc-tra-du-dau"] = { views: 1, last: new Date().toISOString() };
+      saveNoticeLog(log);
+      const name = state.group.name || "nhóm";
+      const template = Number(session.is_template) === 1;
+      showMomentNudge(
+        template
+          ? `🎉 Buổi đầu tiên của ${name} đã trả đủ! Quá gọn.`
+          : `🎉 Buổi đầu tiên của ${name} đã trả đủ! Bấm "Đặt làm mẫu" để buổi sau khỏi nhập lại tiền sân.`,
+        template ? null : { label: "Đặt làm mẫu", run: () => window.toggleSessionTemplate(session.id, true) }
+      );
+      trackMonetizationEvent("notice_show", "moc-tra-du-dau");
+      return true;
+    }
+    const age = Number(session.age_minutes);
+    const key = `nhanh-${session.id}`;
+    if (Number.isFinite(age) && age >= 0 && age < 120 && !log[key]) {
+      log[key] = { views: 1, last: new Date().toISOString() };
+      saveNoticeLog(log);
+      showToast("⚡ Cả nhóm trả đủ trong chưa tới 2 giờ. Quá gọn!");
+      trackMonetizationEvent("notice_show", "nhanh-2-gio");
+      return true;
+    }
+  } catch (_) {}
+  return false;
 }
 
 // ---------- Gợi ý theo dịp trong form "Tạo buổi" (Đợt 4.6) ----------

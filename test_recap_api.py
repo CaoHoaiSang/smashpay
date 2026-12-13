@@ -189,5 +189,6 @@ def test_year_review_notice_follows_the_vietnam_calendar(monkeypatch):
         # A group with no evening in 2026 has nothing to look back on.
         assert client.get("/api/notices", headers=_auth(empty_token)).json()["notices"] == []
         monkeypatch.setattr(notices, "vn_today", lambda now=None: date(2027, 1, 11))
-        assert client.get("/api/notices", headers=_auth(token)).json()["notices"] == []
+        later = [n["id"] for n in client.get("/api/notices", headers=_auth(token)).json()["notices"]]
+        assert "year_review_2026" not in later  # (the owner may get "nhóm nghỉ … tuần rồi", Đợt 4.7)
         assert client.get("/api/notices").status_code == 401

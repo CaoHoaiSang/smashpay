@@ -87,7 +87,12 @@ def _prune_all_orphaned_expense_participants(cur, session_id: Optional[int] = No
 
 
 def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
-    cur.execute("SELECT * FROM sessions WHERE id = ? AND group_id = ?", (session_id, group_id))
+    # age_minutes: both sides in the server's clock, for "cả nhóm trả đủ trong 2 giờ" (Đợt 4.7).
+    cur.execute(
+        "SELECT *, CAST((julianday('now', 'localtime') - julianday(created_at)) * 1440 AS INTEGER) AS age_minutes"
+        " FROM sessions WHERE id = ? AND group_id = ?",
+        (session_id, group_id),
+    )
     sess_row = cur.fetchone()
     if not sess_row:
         raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")

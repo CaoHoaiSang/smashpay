@@ -97,3 +97,37 @@ def test_tet_hints_and_pause_suggestion(monkeypatch):
         assert res.status_code in (200, 201), res.text
         data = client.get("/api/notices", headers=_auth(token)).json()
         assert "nghi-tet-2027" in [n["id"] for n in data["notices"]]
+
+
+def test_streak_comeback_and_my_evening_count(monkeypatch):
+    monkeypatch.setattr(notices, "vn_today", lambda now=None: date(2027, 4, 28))  # a Wednesday
+    with TestClient(app) as client:
+        token = client.post("/api/groups", json={"name": "CLB Chuỗi Tuần"}).json()["token"]
+        _age_device(token)
+        lan = client.post("/api/members", headers=_auth(token), json={"name": "Lan"}).json()["id"]
+        days = ["2027-03-31", "2027-04-07", "2027-04-14", "2027-04-21"]
+        for day in days:
+            res = client.post(
+                "/api/sessions", headers=_auth(token), json={"title": f"Cầu {day}", "played_at": day, "participant_ids": [lan]}
+            )
+            assert res.status_code in (200, 201), res.text
+            with db_cursor() as cur:
+                cur.execute("UPDATE sessions SET created_at = ? WHERE id = ?", (f"{day} 21:00:00", res.json()["session"]["id"]))
+        data = client.get("/api/notices", headers=_auth(token)).json()
+        assert data["streak"]["weeks"] == 4 and data["streak"]["this_week"] is False
+        ids = [n["id"] for n in data["notices"]]
+        assert "chuoi-nhac-2027-04-26" in ids  # owner, mid-week, nothing planned this week
+        # This device was last here on 1 April and says it is Lan.
+        data = client.get("/api/notices?since=2027-04-01&me=%d" % lan, headers=_auth(token)).json()
+        welcome = next(n for n in data["notices"] if n["id"] == "quay-lai-2027-04-01")
+        assert welcome["body"] == "Nhóm đã chơi 3 buổi từ lần cuối bạn ghé. Bạn đã trả hết các buổi trước 👍"
+        # A member id from another group is ignored, a bad date too.
+        other = client.post("/api/groups", json={"name": "CLB Khác"}).json()["token"]
+        stranger = client.post("/api/members", headers=_auth(other), json={"name": "X"}).json()["id"]
+        data = client.get("/api/notices?since=2027-04-01&me=%d" % stranger, headers=_auth(token)).json()
+        welcome = next(n for n in data["notices"] if n["id"] == "quay-lai-2027-04-01")
+        assert "trả hết" not in welcome["body"]
+        assert client.get("/api/notices?since=hom-qua", headers=_auth(token)).status_code == 200
+        # The owner switch hides the streak too.
+        client.put("/api/group/notices", headers=_auth(token), json={"enabled": False})
+        assert client.get("/api/notices", headers=_auth(token)).json()["streak"] is None
