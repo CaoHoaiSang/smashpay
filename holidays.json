@@ -1,0 +1,8 @@
+{
+  "_doc": "Thông báo theo dịp. Mỗi dòng là một dịp: thêm dịp mới = thêm một dòng. date: solar [tháng, ngày] (năm nào cũng dùng lại), lunar [tháng âm, ngày âm] (đổi sang dương theo giờ Việt Nam, lunar.py), hoặc from/to ngày cụ thể. show_from / show_to: số ngày trước (âm) / sau ngày đó. audience: all / owner. place: banner / modal. {group} = tên nhóm, {year} = năm dương của dịp. zalo_line: dòng chúc thêm vào tin gửi nhóm Zalo (để trống = không thêm). enabled: false = tắt dòng đó.",
+  "occasions": [
+    {"id": "noel", "kind": "greeting", "date": {"solar": [12, 25]}, "show_from": -3, "show_to": 0, "audience": "all", "place": "banner", "max_views": 1, "icon": "gift", "title": "Giáng sinh an lành! 🎄", "body": "Trời lạnh rồi, ra sân đánh vài set là ấm liền.", "zalo_line": "🎄 Giáng sinh an lành cả nhóm!", "enabled": true},
+    {"id": "new-year", "kind": "greeting", "date": {"solar": [1, 1]}, "show_from": -2, "show_to": 1, "audience": "all", "place": "banner", "max_views": 1, "icon": "calendar", "title": "Chào {year}! 🎆", "body": "Chúc {group} năm mới nhiều trận hay, ít bùng kèo, chia tiền nhanh gọn.", "zalo_line": "🎆 Chúc mừng năm mới {year}! Nhiều trận hay, ít bùng kèo nhé!", "enabled": true},
+    {"id": "luat-3x15", "kind": "news", "date": {"from": "2026-12-28", "to": "2027-01-10"}, "audience": "all", "place": "banner", "max_views": 2, "icon": "rulebook", "title": "Luật 3×15 áp dụng từ 4/1/2027 📢", "body": "Ván 15 điểm, 14–14 phải hơn 2, chạm 21 là thắng. Bảng điểm đã có chế độ 15 điểm.", "cta": {"label": "Xem luật mới", "action": "rules"}, "source": "https://bwfbadminton.com/news-single/2026/04/25/bwf-members-approve-3x15-scoring-system", "enabled": true}
+  ]
+}

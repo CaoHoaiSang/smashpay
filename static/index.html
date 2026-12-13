@@ -563,6 +563,12 @@
           </div>
         </div>
 
+        <!-- Lời chúc & kỷ niệm (chỉ chủ nhóm): tắt cho cả nhóm -->
+        <label id="notice-switch" class="notice-switch owner-only hidden">
+          <input type="checkbox" id="notice-switch-input" checked />
+          <span><strong>Lời chúc &amp; kỷ niệm</strong><small>Lời chúc ngày lễ, mốc của nhóm trên tab Buổi chơi và trong tin gửi Zalo. Tắt là tắt cho cả nhóm.</small></span>
+        </label>
+
         <!-- 4. Gói PRO của nhóm (chỉ chủ nhóm; nội dung do app.js vẽ) -->
         <div id="group-pro-card" class="group-pro-card owner-only hidden" aria-live="polite"></div>
       </div>
@@ -1788,6 +1794,16 @@
         <button class="icon-close" data-close-modal="modal-fund-public" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body" id="fund-public-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-notice" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Thông báo">
+    <div class="modal-card notice-modal-card">
+      <div class="modal-head">
+        <h3>SmashPay 🎉</h3>
+        <button class="icon-close" data-close-modal="modal-notice" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="notice-modal-body"></div>
     </div>
   </div>
 

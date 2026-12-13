@@ -219,6 +219,8 @@ def _ensure_pay_link_tables(cur) -> None:
     for stmt in (
         "ALTER TABLE sessions ADD COLUMN pay_token TEXT",
         "ALTER TABLE groups ADD COLUMN ref_source TEXT",
+        # "Lời chúc & kỷ niệm" switched off by the owner (notices by occasion).
+        "ALTER TABLE groups ADD COLUMN notices_off INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             cur.execute(stmt)

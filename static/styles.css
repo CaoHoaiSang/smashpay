@@ -14020,6 +14020,53 @@ button.ot-sched-m:hover {
   white-space: nowrap;
 }
 
+.notice-switch {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 12px 0 0;
+  padding: 12px;
+  border-radius: 14px;
+  background: #f0fdf4;
+  cursor: pointer;
+}
+.notice-switch.hidden {
+  display: none;
+}
+.notice-switch input {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  accent-color: #059669;
+}
+.notice-switch span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.notice-switch small {
+  color: #57534e;
+}
+.notice-modal-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.notice-modal-inner .notice-ico {
+  width: 72px;
+  height: 72px;
+}
+.notice-modal-inner .notice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.notice-modal-inner .notice-cta {
+  min-height: 44px;
+}
+
 /* =========================================
    Cute, stand-out headings: deep green text on a soft pastel highlighter,
    with a tiny pink sparkle. Keep the marker as ::after (z-index -1) so

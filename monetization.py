@@ -71,6 +71,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "pay_open",
         "pay_copy",
         "zalo_short",
+        "notice_switch",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]

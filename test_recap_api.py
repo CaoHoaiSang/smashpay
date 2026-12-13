@@ -174,6 +174,7 @@ def test_year_story_cards_fastest_payer_and_companions():
 def test_year_review_notice_follows_the_vietnam_calendar(monkeypatch):
     import notices
     from datetime import date
+    monkeypatch.setattr(notices, "HOLDOUT_PERCENT", 0)
     with TestClient(app) as client:
         token, ids = _group(client, name="CLB Banner")
         _session(client, token, [ids["An"], ids["Bình"]], ids["An"], 200_000, "2026-06-01")

@@ -9147,6 +9147,8 @@ function copyZaloSummary() {
   const c = summary.category_totals;
 
   const lines = [`🏸 SMASHPAY · TỔNG KẾT ${session.title.toUpperCase()} (${session.played_at})`];
+  const greetingLine = document.getElementById("zalo-greeting-check")?.checked === false ? "" : zaloGreetingLine();
+  if (greetingLine) lines.push(greetingLine);
   // Peak first, money after: the evening's best moments lead the message.
   const h = cachedSessionHighlights(session.id);
   const moments = sessionHighlightLines(h);
@@ -13341,6 +13343,8 @@ function hideTipNudge() {
 function maybeShowTipNudge() {
   try {
     if (!state.monetization?.tip || groupIsPro()) return;
+    // Lowest priority: not in the same app open as a greeting or milestone.
+    if (typeof noticeShownThisLoad === "function" && noticeShownThisLoad()) return;
     if (msSinceStored(TIP_NUDGE_KEY) < TIP_NUDGE_EVERY_MS) return;
     if (msSinceStored(TIP_OPENED_KEY) < TIP_OPENED_QUIET_MS) return;
     const el = document.getElementById("tip-nudge");
@@ -14940,7 +14944,10 @@ function bindRecapEvents() {
 // again after ×, never over the VietQR screen or while scoring a match.
 
 const NOTICE_STORE = "smashpay.notices";
-const noticeState = { list: [], groupId: null, counted: new Set() };
+const NOTICE_MODAL_EVERY_MS = 7 * 24 * 3600 * 1000; // "tối đa 1 modal mỗi 7 ngày mỗi máy"
+// One proactive notice per app open: the first one shown keeps the slot for this page
+// load, even after it is closed (toasts after an action do not count).
+const noticeState = { list: [], groupId: null, counted: new Set(), enabled: true, quiet: false, greeting: null, shownId: "", shownAt: 0 };
 
 function noticeLog() {
   try {
@@ -14957,11 +14964,13 @@ function saveNoticeLog(log) {
   } catch (_) {}
 }
 
+// Not on the VietQR screens, the public pay / fund pages, while scoring, or off the
+// Buổi chơi tab (the banner lives at its top, above the transfer table).
 function noticeContextBlocked() {
   const body = document.body.classList;
   if (body.contains("on-scoreboard") || body.contains("in-fullscreen") || body.contains("gate-open")) return true;
   if (currentActiveTab !== "session") return true;
-  return ["modal-qr", "modal-scoreboard-full"].some((id) => {
+  return ["modal-qr", "modal-scoreboard-full", "modal-pay-public", "modal-fund-public", "modal-tip-coffee"].some((id) => {
     const el = document.getElementById(id);
     return el && !el.classList.contains("hidden");
   });
@@ -14971,11 +14980,18 @@ function noticeAllowed(n, log) {
   const rec = log[n.id] || {};
   if (rec.dismissed) return false;
   if (noticeState.counted.has(n.id)) return true; // already counted on this page load
-  return (rec.views || 0) < (n.max_views || 1);
+  if ((rec.views || 0) >= (n.max_views || 1)) return false;
+  if (n.place === "modal" && Date.now() - Number(log._modalAt || 0) < NOTICE_MODAL_EVERY_MS) return false;
+  return true;
+}
+
+function noticeShownThisLoad() {
+  return Boolean(noticeState.shownId);
 }
 
 async function loadNotices() {
   noticeState.list = [];
+  noticeState.greeting = null;
   noticeState.groupId = state.group?.id || null;
   renderNoticeBanner();
   if (!state.group) return;
@@ -14983,59 +14999,129 @@ async function loadNotices() {
     const data = await api("/api/notices");
     if ((state.group?.id || null) !== noticeState.groupId) return;
     noticeState.list = Array.isArray(data.notices) ? data.notices : [];
+    noticeState.enabled = data.enabled !== false;
+    noticeState.quiet = Boolean(data.quiet);
+    noticeState.greeting = data.greeting || null;
   } catch (_) {
     noticeState.list = [];
   }
   renderNoticeBanner();
+  renderNoticeSwitch();
+  if (typeof renderZaloShortExtras === "function") renderZaloShortExtras();
+}
+
+function pickNotice(log) {
+  if (noticeState.quiet || noticeContextBlocked()) return null;
+  if (noticeState.shownId) {
+    // The slot of this page load is taken: keep that notice, or nothing once it is closed.
+    const kept = noticeState.list.find((x) => x.id === noticeState.shownId);
+    return kept && !(log[kept.id] || {}).dismissed ? kept : null;
+  }
+  return noticeState.list.find((x) => noticeAllowed(x, log)) || null;
+}
+
+function countNoticeView(n, log) {
+  if (noticeState.counted.has(n.id)) return;
+  noticeState.counted.add(n.id);
+  noticeState.shownId = n.id;
+  noticeState.shownAt = Date.now();
+  log[n.id] = { ...(log[n.id] || {}), views: ((log[n.id] || {}).views || 0) + 1, last: new Date().toISOString() };
+  if (n.place === "modal") log._modalAt = Date.now();
+  saveNoticeLog(log);
+  trackMonetizationEvent("notice_show", n.id);
+}
+
+function noticeInnerHtml(n) {
+  return `
+    ${n.icon ? `<img class="notice-ico" src="/static/img/icons/${escapeHtml(n.icon)}.svg" alt="" aria-hidden="true" />` : ""}
+    <div class="notice-text">
+      <strong>${escapeHtml(n.title || "")}</strong>
+      ${n.body ? `<span>${escapeHtml(n.body)}</span>` : ""}
+    </div>
+    ${n.cta ? `<button type="button" class="btn btn-primary btn-sm notice-cta" data-notice-cta>${escapeHtml(n.cta.label)}</button>` : ""}`;
 }
 
 function renderNoticeBanner() {
   const el = document.getElementById("notice-banner");
   if (!el) return;
   const log = noticeLog();
-  const n = noticeContextBlocked() ? null : noticeState.list.find((x) => x.place === "session_top" && noticeAllowed(x, log));
-  if (!n) {
+  const n = pickNotice(log);
+  if (!n || n.place === "modal") {
     el.classList.add("hidden");
+    // A modal opens once per page load; closing it must not bring it back.
+    if (n && n.place === "modal" && !noticeState.counted.has(n.id)) showNoticeModal(n, log);
     return;
   }
-  if (!noticeState.counted.has(n.id)) {
-    noticeState.counted.add(n.id);
-    log[n.id] = { ...(log[n.id] || {}), views: ((log[n.id] || {}).views || 0) + 1, last: new Date().toISOString() };
-    saveNoticeLog(log);
-    trackMonetizationEvent("notice_show", n.id);
-  }
+  countNoticeView(n, log);
   el.dataset.noticeId = n.id;
-  el.innerHTML = `
-    ${n.icon ? `<img class="notice-ico" src="/static/img/icons/${escapeHtml(n.icon)}.svg" alt="" aria-hidden="true" />` : ""}
-    <div class="notice-text">
-      <strong>${escapeHtml(n.title || "")}</strong>
-      ${n.body ? `<span>${escapeHtml(n.body)}</span>` : ""}
-    </div>
-    ${n.cta ? `<button type="button" class="btn btn-primary btn-sm notice-cta" data-notice-cta>${escapeHtml(n.cta.label)}</button>` : ""}
+  el.innerHTML = `${noticeInnerHtml(n)}
     <button type="button" class="notice-close" data-notice-close aria-label="Tắt thông báo này">&times;</button>`;
   el.classList.remove("hidden");
+}
+
+function showNoticeModal(n, log) {
+  const modal = document.getElementById("modal-notice");
+  const body = document.getElementById("notice-modal-body");
+  if (!modal || !body || !modal.classList.contains("hidden")) return;
+  countNoticeView(n, log);
+  body.dataset.noticeId = n.id;
+  body.innerHTML = `<div class="notice-modal-inner">${noticeInnerHtml(n)}</div>`;
+  openModal("modal-notice");
 }
 
 function closeNotice(id, how) {
   const log = noticeLog();
   log[id] = { ...(log[id] || {}), dismissed: how };
   saveNoticeLog(log);
-  trackMonetizationEvent("notice_" + (how === "cta" ? "cta" : "close"), id);
+  // A × within 2 seconds of showing means the notice got in the way.
+  const fast = how === "x" && noticeState.shownId === id && Date.now() - noticeState.shownAt < 2000;
+  trackMonetizationEvent("notice_" + (how === "cta" ? "cta" : "close"), fast ? `${id}:fast` : id);
   renderNoticeBanner();
 }
 
+function runNoticeCta(n) {
+  const action = n.cta?.action;
+  if (action === "recap") openRecap(n.cta.arg || "year");
+  else if (action === "rules") openAdvisor("notice", "rules");
+  else if (action === "signup") document.getElementById("btn-signup-new")?.click();
+}
+
+function renderNoticeSwitch() {
+  const box = document.getElementById("notice-switch");
+  if (!box) return;
+  const owner = state.group?.role === "owner";
+  box.classList.toggle("hidden", !owner);
+  const input = document.getElementById("notice-switch-input");
+  if (input) input.checked = noticeState.enabled;
+}
+
+async function setNoticesEnabled(enabled) {
+  try {
+    await api("/api/group/notices", { method: "PUT", body: JSON.stringify({ enabled }) });
+    showToast(enabled ? "Đã bật lời chúc & kỷ niệm cho cả nhóm 🎉" : "Đã tắt lời chúc & kỷ niệm cho cả nhóm.");
+    await loadNotices();
+  } catch (err) {
+    showToast(err.message);
+    renderNoticeSwitch();
+  }
+}
+
 function bindNoticeEvents() {
-  document.getElementById("notice-banner")?.addEventListener("click", (e) => {
-    const el = e.currentTarget;
-    const n = noticeState.list.find((x) => x.id === el.dataset.noticeId);
+  const onClick = (e) => {
+    const holder = e.currentTarget;
+    const n = noticeState.list.find((x) => x.id === holder.dataset.noticeId);
     if (!n) return;
     if (e.target.closest("[data-notice-close]")) {
       closeNotice(n.id, "x");
     } else if (e.target.closest("[data-notice-cta]")) {
       closeNotice(n.id, "cta");
-      if (n.cta?.action === "recap") openRecap(n.cta.arg || "year");
+      if (holder.id === "notice-modal-body") closeModal("modal-notice");
+      runNoticeCta(n);
     }
-  });
+  };
+  document.getElementById("notice-banner")?.addEventListener("click", onClick);
+  document.getElementById("notice-modal-body")?.addEventListener("click", onClick);
+  document.getElementById("notice-switch-input")?.addEventListener("change", (e) => setNoticesEnabled(e.target.checked));
 }
 
 // ---------- Bộ thẻ "Nhìn lại" (thẻ dọc khổ điện thoại, lưu ảnh gửi Zalo) ----------
@@ -15881,8 +15967,8 @@ async function ensurePayLink(sessionId) {
 }
 
 function zaloGreetingLine() {
-  const g = typeof noticeState === "object" ? noticeState.greeting : null;
-  return g && g.zalo_line ? String(g.zalo_line) : "";
+  const g = noticeState.greeting;
+  return g && g.zalo_line && noticeState.enabled ? String(g.zalo_line) : "";
 }
 
 function shortZaloText(includeGreeting) {

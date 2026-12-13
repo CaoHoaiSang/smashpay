@@ -2,6 +2,7 @@
 import unittest
 from datetime import date, datetime, timedelta, timezone
 
+import lunar
 import notices
 
 UTC = timezone.utc
@@ -48,6 +49,92 @@ class YearReviewWindowTests(unittest.TestCase):
         a = {"id": "b", "priority": 40}
         b = {"id": "a", "priority": 30}
         self.assertEqual(notices.pick([None, a, b]), [b, a])
+
+
+
+
+class LunarCalendarTests(unittest.TestCase):
+    """Hồ Ngọc Đức's algorithm at UTC+7 against the table in the handoff doc."""
+
+    def test_table_2027_and_2028(self):
+        table = {
+            (1, 1): (date(2027, 2, 6), date(2028, 1, 26)),  # Tết
+            (1, 15): (date(2027, 2, 20), date(2028, 2, 9)),  # Rằm tháng Giêng
+            (3, 10): (date(2027, 4, 16), date(2028, 4, 4)),  # Giỗ Tổ
+            (8, 15): (date(2027, 9, 15), date(2028, 10, 3)),  # Trung thu
+        }
+        for (month, day), (y2027, y2028) in table.items():
+            self.assertEqual(lunar.lunar_to_solar(day, month, 2027), y2027)
+            self.assertEqual(lunar.lunar_to_solar(day, month, 2028), y2028)
+
+    def test_vietnam_time_zone_not_china(self):
+        # Tết 2007: 17/2 in Vietnam, 18/2 with a Chinese (UTC+8) calendar.
+        self.assertEqual(lunar.lunar_to_solar(1, 1, 2007), date(2007, 2, 17))
+        self.assertEqual(lunar.lunar_to_solar(1, 1, 2007, tz=8), date(2007, 2, 18))
+
+    def test_round_trip_and_leap_month(self):
+        self.assertEqual(lunar.solar_to_lunar(date(2027, 2, 6)), (1, 1, 2027, False))
+        # 2025 (Ất Tỵ) has a leap 6th month: nhuận 6 starts 25/7/2025.
+        self.assertEqual(lunar.lunar_to_solar(1, 6, 2025, leap=True), date(2025, 7, 25))
+        self.assertIsNone(lunar.lunar_to_solar(1, 5, 2025, leap=True))
+        for day in (date(2026, 12, 13), date(2025, 8, 1), date(2028, 1, 26)):
+            d, m, y, leap = lunar.solar_to_lunar(day)
+            self.assertEqual(lunar.lunar_to_solar(d, m, y, leap), day)
+
+
+class OccasionTests(unittest.TestCase):
+    def ids(self, today, role="member", rows=None):
+        return [n["id"] for n in notices.occasion_notices(today, "CLB Test", role, rows)]
+
+    def test_noel_22_to_25_december(self):
+        self.assertNotIn("noel-2026", self.ids(date(2026, 12, 21)))
+        for day in (22, 23, 24, 25):
+            self.assertIn("noel-2026", self.ids(date(2026, 12, day)))
+        self.assertNotIn("noel-2026", self.ids(date(2026, 12, 26)))
+
+    def test_new_year_30_december_to_2_january_with_zalo_line(self):
+        self.assertNotIn("new-year-2027", self.ids(date(2026, 12, 29)))
+        found = notices.occasion_notices(date(2026, 12, 30), "CLB Test", "member")
+        new_year = next(n for n in found if n["id"] == "new-year-2027")
+        self.assertEqual(new_year["title"], "Chào 2027! 🎆")
+        self.assertIn("CLB Test", new_year["body"])
+        self.assertIn("2027", new_year["zalo_line"])
+        self.assertIn("new-year-2027", self.ids(date(2027, 1, 2)))
+        self.assertNotIn("new-year-2027", self.ids(date(2027, 1, 3)))
+
+    def test_rules_banner_from_28_december_to_10_january(self):
+        self.assertNotIn("luat-3x15-2026", self.ids(date(2026, 12, 27)))
+        self.assertIn("luat-3x15-2026", self.ids(date(2026, 12, 28)))
+        self.assertIn("luat-3x15-2026", self.ids(date(2027, 1, 10)))
+        self.assertNotIn("luat-3x15-2026", self.ids(date(2027, 1, 11)))
+
+    def test_one_more_line_is_one_more_occasion(self):
+        rows = [
+            {"id": "tet", "kind": "greeting", "date": {"lunar": [1, 1]}, "show_from": 0, "show_to": 8, "title": "Chúc mừng năm mới {group}!"},
+            {"id": "chu-nhom", "date": {"solar": [4, 13]}, "show_to": 2, "audience": "owner", "title": "Nghỉ 3 ngày"},
+            {"id": "tat", "date": {"solar": [6, 1]}, "enabled": False, "title": "x"},
+            {"id": "hong", "date": {"solar": [2, 30]}, "title": "ngày không có thật"},
+        ]
+        self.assertEqual(self.ids(date(2027, 2, 14), rows=rows), ["tet-2027"])
+        self.assertEqual(self.ids(date(2027, 2, 15), rows=rows), [])
+        self.assertEqual(self.ids(date(2027, 4, 14), rows=rows), [])
+        self.assertEqual(self.ids(date(2027, 4, 14), role="owner", rows=rows), ["chu-nhom-2027"])
+        self.assertEqual(self.ids(date(2027, 6, 1), rows=rows), [])
+        tet = notices.occasion_notices(date(2027, 2, 6), "CLB Test", "member", rows)[0]
+        self.assertEqual((tet["title"], tet["priority"], tet["max_views"]), ("Chúc mừng năm mới CLB Test!", notices.PRIORITY_GREETING, 3))
+
+    def test_priority_order_moment_before_news_before_greeting(self):
+        listed = notices.pick(
+            notices.occasion_notices(date(2026, 12, 30), "CLB", "member")
+            + [notices.year_review_notice(date(2026, 12, 30), 4)]
+        )
+        self.assertEqual([n["id"] for n in listed], ["year_review_2026", "luat-3x15-2026", "new-year-2027"])
+
+    def test_holdout_is_stable_and_about_ten_percent(self):
+        held = [g for g in range(1, 2001) if notices.in_holdout(g)]
+        self.assertTrue(150 <= len(held) <= 250, len(held))
+        self.assertEqual(held[:5], [g for g in range(1, 2001) if notices.in_holdout(g)][:5])
+        self.assertFalse(any(notices.in_holdout(g, percent=0) for g in range(1, 200)))
 
 
 if __name__ == "__main__":
