@@ -207,6 +207,17 @@ Lý do và cách thay thế ở bảng "Từ chối và lý do" bên dưới.
 - **Thử:** `test_keo.py` (tắt → 403; tin không lộ tên / mã máy / link lịch; tìm không dấu; xin trùng trả yêu cầu cũ; máy thành viên không thấy SĐT người xin… chủ nhóm thấy; nhận → máy người xin có chỗ trên lịch và mới thấy link; đủ chỗ thì tin ẩn; chặn → xin lại 409; nhóm khác → 404; 3 mạng báo → ẩn; gỡ tin → yêu cầu chờ bị từ chối). Trình duyệt (máy dev, bật công tắc tạm): đăng lịch → người lạ xin vào → chủ nhóm thấy "1 xin vào" → Nhận → người xin thấy "Đã được nhận 🎉 · Xem kèo".
 - **Trước khi bật (việc của chủ dự án):** quy định nội dung tin + cách xử lý báo xấu (hiện chỉ tự ẩn, chưa có màn xem báo cáo trong trang quản trị — sẽ đưa vào Đợt 6.2 "Việc cần làm"), và thử trên điện thoại thật.
 
+### Đợt 5.6 Mời nhóm khác, cả hai được quà: xong (chưa deploy)
+
+- **Đã có từ trước:** link `?ref=` riêng cho mỗi nhóm (không lộ mã mời), nút "Gửi link", và quà một phía: nhóm được mời **trả tiền** PRO lần đầu thì nhóm giới thiệu được `pro.referral_days` ngày.
+- **Thêm:** nhóm mới tạo từ link mời chơi đủ **`pro.referral_gift_sessions` buổi thật** (mặc định 3) thì **cả 2 nhóm** được `pro.referral_days` ngày PRO (mặc định 30 ≈ 1 tháng). Không thưởng tiền mặt. Không cần ai trả tiền.
+- **Chống nhóm ảo:** một buổi chỉ tính khi có **≥ 4 người** và **có chi tiền**, ngày chơi không ở tương lai, và các buổi phải **nhập ở các ngày khác nhau** (nhập 3 buổi trong 1 tối chỉ tính 1). Mỗi nhóm được mời chỉ nhận quà **1 lần** (bảng `referral_gifts`, khóa theo nhóm được mời — 2 máy mở cùng lúc cũng chỉ 1 lần). Nhóm giới thiệu nhận tối đa **6 lần / 365 ngày**; nếu nhóm đó đã được cảm ơn qua đường cũ (nhóm được mời trả PRO trước) thì không nhận thêm lần nữa cho cùng nhóm.
+- **Chỉ nhóm mới:** nhóm tạo từ link mời **trước** ngày bản này chạy lần đầu (mốc `app_settings.referral_gift_since`, ghi lúc khởi động đầu tiên) không thuộc chương trình — tránh tặng PRO hàng loạt cho nhóm cũ khi deploy; các nhóm đó vẫn giữ quà cũ khi trả PRO.
+- **Khi nào xét:** mỗi lần một máy của nhóm được mời mở app (`GET /api/group`) hoặc chủ nhóm mở thẻ PRO — không cần việc chạy nền.
+- **Giao diện:** thẻ PRO (tab Nhóm, chủ nhóm) ghi "Mời nhóm khác dùng SmashPay: khi nhóm đó chơi đủ 3 buổi, cả 2 nhóm được 30 ngày PRO" + "Đã mời N nhóm · nhận quà M lần"; nhóm được mời thấy "Nhóm bạn đến từ lời mời của **X**… đã 1/3, còn 2 buổi" + thanh tiến độ. Nhận quà → chủ nhóm 2 bên thấy lời cảm ơn trong Thông báo ("Cảm ơn bạn đã giới thiệu SmashPay! 🎁" / "Quà chào nhóm mới") — chỉ chủ nhóm, không có tên người.
+- **Cấu hình:** trang quản trị → Gói PRO → "Quà giới thiệu: số ngày PRO tặng" và "Nhóm được mời chơi đủ mấy buổi thật…" (0 = tắt quà 2 bên, quay về quà cũ khi trả PRO). Chỉ chạy khi đang bán PRO.
+- **Thử:** `test_referral_gift.py` (buổi < 4 người / 0đ / tương lai / cùng ngày không tính; 2/3 chưa quà; đủ 3 → cả 2 nhóm PRO; buổi thứ 4 không cộng lại; lời cảm ơn 2 bên; nhóm cũ trước mốc không tham gia; nhóm không có người mời không có gì). Trình duyệt (máy dev): nhóm thử từ link mời thấy "đã 1/3, còn 2 buổi" + thanh tiến độ.
+
 ### Đợt 6.1 Trang quản trị riêng + màn khóa + phiên: xong (chưa deploy) — làm sớm theo lời dặn
 
 - **Trước:** khóa gốc nằm ở ô nhập thường trong popup và ở `sessionStorage["smashpay.adminKey"]` (JavaScript đọc được), gửi kèm header `X-Admin-Key` mọi lần gọi; máy chủ chặn 10 lần sai / 10 phút; không có phiên.

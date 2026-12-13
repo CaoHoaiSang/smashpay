@@ -164,6 +164,9 @@ class ProConfigIn(BaseModel):
     note_prefix: str = Field(default="", max_length=20)
     trial_days: int = Field(default=14, ge=0, le=60)
     referral_days: int = Field(default=30, ge=0, le=365)
+    # Đợt 5.6: both groups get referral_days of PRO once the invited group plays this many
+    # real evenings (≥ 4 players, money spent, entered on different days). 0 = off.
+    referral_gift_sessions: int = Field(default=3, ge=0, le=20)
     fund_pro_only: bool = False
     deposit_pro_only: bool = True
     autopay_pro_only: bool = False

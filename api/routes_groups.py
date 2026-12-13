@@ -11,6 +11,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
+from api.referral_gifts import maybe_grant
 from api.deps import (
     _client_ip,
     _code_failures,
@@ -244,6 +245,11 @@ def claim_legacy():
 
 @router.get("/api/group")
 def get_current_group(access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        # Đợt 5.6: an invited group that just became real gives both groups their PRO month.
+        gift = maybe_grant(cur, access["group_id"])
+    if gift:
+        access = {**access, "plan": "pro", "pro_until": gift["pro_until"]}
     return _public_group(access)
 
 

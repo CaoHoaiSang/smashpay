@@ -76,6 +76,26 @@ def _recap_year(today: date) -> str:
     return str(today.year if today.month >= 7 else today.year - 1)
 
 
+def referral_thanks(gift: Dict[str, Any], group_id: int) -> Optional[Dict[str, Any]]:
+    """Đợt 5.6: both groups got a PRO month because an invited group played its first evenings."""
+    days = int(gift.get("days") or 0)
+    if int(gift.get("referred_group_id") or 0) == int(group_id):
+        title = f"Quà chào nhóm mới: {days} ngày PRO 🎁"
+        body = f"Nhóm đã chơi đủ buổi đầu — cảm ơn {gift.get('referrer_name') or 'nhóm đã mời bạn'} đã giới thiệu. Nhóm ấy cũng được quà."
+    else:
+        title = f"Cảm ơn bạn đã giới thiệu SmashPay! 🎁"
+        body = f"{gift.get('referred_name') or 'Nhóm bạn mời'} đã chơi đủ buổi đầu — nhóm bạn được thêm {days} ngày PRO."
+    return _notice(
+        f"qua-gioi-thieu-{gift.get('referred_group_id')}",
+        "moment",
+        title,
+        body,
+        None,
+        icon="gift",
+        audience="owner",
+    )
+
+
 # ---------- Group milestones ----------
 
 

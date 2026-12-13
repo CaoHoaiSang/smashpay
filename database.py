@@ -195,6 +195,7 @@ def init_db() -> None:
         _ensure_admin_sessions(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
+        _ensure_referral_gifts(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
         _ensure_open_tour_tables(cur)
@@ -791,6 +792,28 @@ def _ensure_keo_tables(cur) -> None:
             FOREIGN KEY (signup_id) REFERENCES signups(id) ON DELETE CASCADE
         );
         """
+    )
+
+
+def _ensure_referral_gifts(cur) -> None:
+    """Mời nhóm khác, cả hai được quà (Đợt 5.6): one row per invited group, ever."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS referral_gifts (
+            referred_group_id INTEGER PRIMARY KEY,
+            referrer_group_id INTEGER NOT NULL,
+            days INTEGER NOT NULL,
+            granted_at TEXT NOT NULL,
+            referred_until TEXT NOT NULL DEFAULT '',
+            referrer_until TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_referral_gifts_referrer ON referral_gifts(referrer_group_id, granted_at)")
+    # Only groups created from the day this version first ran count as "new": groups that
+    # came from a ?ref= link earlier keep the old reward (when they pay for PRO).
+    cur.execute(
+        "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('referral_gift_since', datetime('now', 'localtime'))"
     )
 
 

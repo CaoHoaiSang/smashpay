@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 import milestones
 import notices
+from api.referral_gifts import recent_gifts
 from api.deps import require_access, require_owner
 from api.routes_discover import news_for
 from database import db_cursor
@@ -68,6 +69,10 @@ def _moments(cur, access: Dict[str, Any], today: date, since: Optional[date], me
     )
     last_created = max((s["created"] for s in sessions), default=None)
     found.append(milestones.group_comeback(last_created, today, bool(upcoming), role))
+    if role == "owner":
+        # Đợt 5.6 / 5.8: thank the owner when an invited group earned both groups a PRO month.
+        for gift in recent_gifts(cur, group_id):
+            found.append(milestones.referral_thanks(gift, group_id))
 
     unpaid: Optional[int] = None
     if me:

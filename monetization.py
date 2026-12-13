@@ -480,6 +480,7 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "note_prefix": ascii_note(_text(pro_raw.get("note_prefix"), 20), 20) or DEFAULT_PRO_NOTE,
         "trial_days": days_of("trial_days", DEFAULT_PRO_TRIAL_DAYS, MAX_PRO_TRIAL_DAYS, "số ngày dùng thử"),
         "referral_days": days_of("referral_days", DEFAULT_PRO_REFERRAL_DAYS, MAX_PRO_REFERRAL_DAYS, "số ngày tặng khi giới thiệu"),
+        "referral_gift_sessions": count_of("referral_gift_sessions", 3, 20, "số buổi nhóm được mời cần chơi để 2 nhóm nhận quà"),
         # When on, only PRO groups can add to the group fund (everyone can still read it).
         "fund_pro_only": _as_bool(pro_raw.get("fund_pro_only"), False),
         # Cọc giữ chỗ on sign-up sheets: a PRO tool for organisers unless switched off.
@@ -831,6 +832,7 @@ def _public_pro(pro: Dict[str, Any], tip: Dict[str, Any]) -> Optional[Dict[str, 
         "plans": plans,
         "trial_days": pro["trial_days"],
         "referral_days": pro["referral_days"],
+        "referral_gift_sessions": pro["referral_gift_sessions"],
         "fund_pro_only": pro["fund_pro_only"],
         "deposit_pro_only": pro["deposit_pro_only"],
         "autopay_pro_only": pro["autopay_pro_only"],

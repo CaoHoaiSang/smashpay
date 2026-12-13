@@ -1152,7 +1152,8 @@
         </div>
         <div class="form-row">
           ${adminInput("pro.trial_days", pro.trial_days ?? 14, { label: "Dùng thử miễn phí (ngày, 0 = tắt)", type: "number", extra: 'min="0" max="60" step="1" inputmode="numeric"' })}
-          ${adminInput("pro.referral_days", pro.referral_days ?? 30, { label: "Tặng nhóm giới thiệu khi nhóm được mời trả PRO (ngày, 0 = tắt)", type: "number", extra: 'min="0" max="365" step="1" inputmode="numeric"' })}
+          ${adminInput("pro.referral_days", pro.referral_days ?? 30, { label: "Quà giới thiệu: số ngày PRO tặng (ngày, 0 = tắt)", type: "number", extra: 'min="0" max="365" step="1" inputmode="numeric"' })}
+          ${adminInput("pro.referral_gift_sessions", pro.referral_gift_sessions ?? 3, { label: "Nhóm được mời chơi đủ mấy buổi thật (≥ 4 người, có chi tiền, nhập ở các ngày khác nhau) thì CẢ 2 nhóm nhận quà (0 = chỉ tặng nhóm giới thiệu khi nhóm được mời trả PRO)", type: "number", extra: 'min="0" max="20" step="1" inputmode="numeric"' })}
         </div>
         <p class="muted small" style="margin:0;">Mỗi nhóm chỉ dùng thử 1 lần (nhóm từng có PRO thì không). Ngày tặng giới thiệu chỉ cộng 1 lần khi bạn bật PRO trả phí từ 30 ngày trở lên cho nhóm được mời.</p>
         <div style="margin-top:10px;">${adminSwitch("pro.fund_pro_only", pro.fund_pro_only, "Quỹ nhóm chỉ dành cho nhóm PRO")}</div>
@@ -1539,6 +1540,7 @@
             price_year: Math.max(0, Math.round(Number(cfg.pro.price_year) || 0)),
             trial_days: Math.min(60, Math.max(0, Math.round(Number(cfg.pro.trial_days ?? 14) || 0))),
             referral_days: Math.min(365, Math.max(0, Math.round(Number(cfg.pro.referral_days ?? 30) || 0))),
+            referral_gift_sessions: Math.min(20, Math.max(0, Math.round(Number(cfg.pro.referral_gift_sessions ?? 3) || 0))),
             tour_free_entries: Math.min(512, Math.max(0, Math.round(Number(cfg.pro.tour_free_entries ?? 24) || 0))),
             tour_price: Math.max(0, Math.round(Number(cfg.pro.tour_price ?? 199000) || 0)),
           }

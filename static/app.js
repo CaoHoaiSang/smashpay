@@ -14930,9 +14930,27 @@ function renderProCard() {
       )}/${entry.id === "year" ? "năm" : "tháng"}</button></p>`
     : "";
   const refDays = state.pro?.groupId === state.group?.id ? Number(state.pro?.referral_days) || 0 : 0;
-  const referralHtml = refDays
-    ? `<div class="group-pro-referral">${iconImg("gift", "ico")}<span>Giới thiệu nhóm khác dùng SmashPay: khi nhóm đó lên PRO, nhóm bạn được <strong>tặng ${refDays} ngày PRO</strong>.</span><button type="button" class="btn btn-secondary btn-xs" data-pro-referral>Gửi link</button></div>`
-    : "";
+  const ref = state.pro?.groupId === state.group?.id ? state.pro?.referral || null : null;
+  let referralHtml = "";
+  if (ref?.gift_sessions && ref.gift_days) {
+    // Đợt 5.6: both groups get the gift once the invited group has played a few real evenings.
+    const mine = ref.mine;
+    const mineHtml =
+      mine && !mine.rewarded
+        ? `<div class="group-pro-referral is-progress">${iconImg("gift", "ico")}<span>Nhóm bạn đến từ lời mời của <strong>${escapeHtml(mine.from_name)}</strong>. Chơi đủ <strong>${
+            mine.need
+          } buổi</strong> (từ 4 người) là <strong>cả 2 nhóm được ${mine.days} ngày PRO</strong> — ${
+            mine.done ? `đã ${mine.done}/${mine.need}, ` : ""
+          }còn ${mine.need - mine.done} buổi.</span><span class="pro-gift-bar" aria-hidden="true"><span style="width:${Math.round((mine.done / mine.need) * 100)}%"></span></span></div>`
+        : "";
+    referralHtml = `${mineHtml}<div class="group-pro-referral">${iconImg("gift", "ico")}<span>Mời nhóm khác dùng SmashPay: khi nhóm đó chơi đủ ${
+      ref.gift_sessions
+    } buổi, <strong>cả 2 nhóm được ${ref.gift_days} ngày PRO</strong>. Không cần ai trả tiền.${
+      ref.invited ? ` <small class="muted">Đã mời ${ref.invited} nhóm${ref.gifts ? ` · nhận quà ${ref.gifts} lần` : ""}.</small>` : ""
+    }</span><button type="button" class="btn btn-secondary btn-xs" data-pro-referral>Gửi link</button></div>`;
+  } else if (refDays) {
+    referralHtml = `<div class="group-pro-referral">${iconImg("gift", "ico")}<span>Giới thiệu nhóm khác dùng SmashPay: khi nhóm đó lên PRO, nhóm bạn được <strong>tặng ${refDays} ngày PRO</strong>.</span><button type="button" class="btn btn-secondary btn-xs" data-pro-referral>Gửi link</button></div>`;
+  }
   const pendingHtml = pending
     ? `<p class="group-pro-pending">⏳ Đã gửi yêu cầu <strong>#${pending.id}</strong> (${escapeHtml(pending.plan_label || "")} · ${vnd(
         pending.price
