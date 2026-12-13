@@ -110,6 +110,7 @@ function getSavedGroups() {
 function saveGroupRecord(group, token, role) {
   if (!group || !token) return;
   let list = getSavedGroups();
+  const isNewToken = !list.some((g) => g.token === token);
   list = list.filter((g) => g.id !== group.id && g.token !== token);
   list.unshift({
     id: group.id,
@@ -121,6 +122,7 @@ function saveGroupRecord(group, token, role) {
   if (list.length > 30) list = list.slice(0, 30);
   localStorage.setItem(SAVED_GROUPS_KEY, JSON.stringify(list));
   renderGroupSwitcherBadge();
+  if (isNewToken && typeof scheduleLoginLink === "function") scheduleLoginLink();
 }
 
 function removeSavedGroup(groupId) {
@@ -228,6 +230,7 @@ function renderGateSavedGroups() {
   const listContainer = document.getElementById("group-gate-saved-list");
   if (!section || !listContainer) return;
   const list = getSavedGroups();
+  if (typeof renderGateLogin === "function") renderGateLogin();
   if (list.length === 0) {
     section.classList.add("hidden");
     return;
@@ -447,6 +450,12 @@ async function api(url, options = {}) {
     }
     throw conflict;
   }
+  if (res.status === 403 && res.headers.get("X-SmashPay-Login") === "host") {
+    const errBody = await res.json().catch(() => ({}));
+    // Only for something the person just did; a background load never pops the sheet.
+    if (writing && typeof openLogin === "function") openLogin(String(url) === "/api/groups" ? "create" : "host");
+    throw new Error(errorDetail(errBody, "Việc này cần đăng nhập."));
+  }
   if (!res.ok) {
     let msg = "Có lỗi xảy ra";
     try {
@@ -610,6 +619,7 @@ async function enterGroup() {
   renderGroupBar();
   renderGroupSwitcherBadge();
   renderTabPlaceholders();
+  if (typeof renderLoginUi === "function") renderLoginUi();
   closeGroupGate();
   showGroupError("");
   onRankingGroupChange();
@@ -1514,6 +1524,7 @@ function setMe(memberId) {
   if (memberId) all[state.group.id] = Number(memberId);
   else delete all[state.group.id];
   localStorage.setItem(ME_KEY, JSON.stringify(all));
+  if (memberId && typeof scheduleLoginLink === "function") scheduleLoginLink();
   renderSessionHome();
   renderSessionActbar();
 }
@@ -2265,9 +2276,11 @@ async function initApp() {
   bindEvents();
   bindGroupEvents();
   bindMonetizationEvents();
+  bindLoginEvents();
   initScoreboard();
   renderTabPlaceholders();
   loadMonetizationConfig();
+  loadLoginState().then(handleLoginReturn);
   checkAdminStatsHash();
   checkAdvisorHash();
   captureReferralFromUrl();
@@ -19766,5 +19779,386 @@ document.addEventListener("submit", (e) => {
       btn.disabled = false;
     });
 });
+
+// ---------- Đăng nhập nhanh (Đợt 7) ----------
+// Optional. Paying, signing up and reading a group never need it: it keeps this phone's
+// groups and "bạn là ai" names when someone changes phones, and (only when the owner turns
+// on features.host_login) it is what makes a host a host. Buttons appear only for the
+// providers the owner registered, so nothing shows before that. The session lives in an
+// httpOnly cookie; the page never sees it.
+const LOGIN_OFFER_KEY = "smashpay.loginOfferHidden"; // ms until which the Thành tích offer stays hidden
+const LOGIN_OFFER_SNOOZE_MS = 30 * 86400000;
+const LOGIN_REASONS = {
+  account: "Đăng nhập để giữ nhóm và tên của bạn khi đổi máy hoặc dùng nhiều máy.",
+  gate: "Đăng nhập bằng cách bạn đã dùng trên máy cũ để mở lại nhóm và tên của bạn.",
+  host: "Nhóm này cần host đăng nhập để sửa buổi, đánh dấu đã thu và cài đặt. Đăng nhập 1 lần, đổi máy vẫn là host.",
+  create: "Tạo nhóm mới cần đăng nhập để nhóm không mất khi đổi máy.",
+  stats: "Đổi điện thoại vẫn giữ thành tích, điểm và tích cầu của bạn.",
+  add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
+};
+const loginState = { loaded: false, providers: [], hostLogin: false, account: null, groups: [], reason: "", linkTimer: null };
+
+async function loginApi(url, options = {}) {
+  const res = await fetch(url, {
+    credentials: "same-origin",
+    ...options,
+    headers: { "Content-Type": "application/json", "X-SmashPay-App": "1", ...(options.headers || {}) },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(errorDetail(body, "Có lỗi xảy ra"));
+  return body;
+}
+
+// Zalo and Messenger open links in their own browser. Put their own login first there, and
+// never send Google's login into it (Google refuses embedded browsers).
+function inAppBrowser() {
+  const ua = navigator.userAgent || "";
+  if (/Zalo/i.test(ua)) return "zalo";
+  if (/Messenger|Orca-Android|FB_IAB\/MESSENGER/i.test(ua)) return "messenger";
+  if (/FBAN|FBAV|FB_IAB|Instagram/i.test(ua)) return "facebook";
+  return "";
+}
+
+function loginProviderOrder(list) {
+  const rank = { zalo: 0, facebook: 1, google: 2 };
+  const app = inAppBrowser();
+  if (app === "messenger" || app === "facebook") rank.facebook = -1;
+  return [...(list || [])].sort((a, b) => (rank[a.id] ?? 9) - (rank[b.id] ?? 9));
+}
+
+function loginAvailable() {
+  return loginState.loaded && loginState.providers.length > 0;
+}
+
+async function loadLoginState() {
+  try {
+    const p = await loginApi("/api/auth/providers", { method: "GET" });
+    loginState.providers = Array.isArray(p.providers) ? p.providers : [];
+    loginState.hostLogin = Boolean(p.host_login);
+    const me = await loginApi("/api/account", { method: "GET" });
+    loginState.account = me.account || null;
+    loginState.groups = Array.isArray(me.groups) ? me.groups : [];
+  } catch (_) {}
+  loginState.loaded = true;
+  renderLoginUi();
+}
+
+function openLogin(reason = "account") {
+  loginState.reason = reason;
+  const have = new Set((loginState.account?.methods || []).map((m) => m.provider));
+  const list = loginProviderOrder(loginState.providers).filter((p) => reason !== "add" || !have.has(p.id));
+  document.getElementById("login-title").textContent = reason === "add" ? "Thêm cách đăng nhập" : "Đăng nhập";
+  document.getElementById("login-reason").textContent = LOGIN_REASONS[reason] || LOGIN_REASONS.account;
+  document.getElementById("login-google-inapp")?.classList.add("hidden");
+  document.getElementById("login-buttons").innerHTML = list.length
+    ? list
+        .map(
+          (p) => `<button type="button" class="btn login-btn login-btn-${escapeHtml(p.id)}" data-login-provider="${escapeHtml(p.id)}">
+            <span class="login-btn-mark" aria-hidden="true">${escapeHtml(p.label.charAt(0))}</span>Tiếp tục với ${escapeHtml(p.label)}
+          </button>`
+        )
+        .join("")
+    : `<p class="muted small">${
+        reason === "add" ? "Bạn đã nối đủ các cách đăng nhập đang mở." : "Chưa mở cách đăng nhập nào. Chủ web cần đăng ký app với Zalo / Facebook / Google trước."
+      }</p>`;
+  trackMonetizationEvent("login", `open_${reason}`);
+  openModal("modal-login");
+}
+
+function loginReturnPath() {
+  const params = new URLSearchParams(location.search);
+  params.delete("dang-nhap");
+  const q = params.toString();
+  return location.pathname + (q ? `?${q}` : "") + location.hash;
+}
+
+async function startLogin(provider) {
+  const app = inAppBrowser();
+  if (provider === "google" && app) {
+    document.getElementById("login-inapp-app").textContent = app === "zalo" ? "Zalo" : "Messenger / Facebook";
+    document.getElementById("login-google-inapp").classList.remove("hidden");
+    trackMonetizationEvent("login", "google_inapp");
+    return;
+  }
+  try {
+    const tokens = getSavedGroups().map((g) => g.token).filter(Boolean);
+    const body = await loginApi("/api/auth/start", {
+      method: "POST",
+      body: JSON.stringify({ provider, next: loginReturnPath(), tokens }),
+    });
+    trackMonetizationEvent("login", `start_${provider}`);
+    location.href = body.url;
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// Tie this phone's groups (and the name picked in "Bạn là ai") to the account.
+async function linkThisDevice() {
+  if (!loginState.account) return;
+  let meMap = {};
+  try {
+    meMap = JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {};
+  } catch (_) {}
+  const devices = getSavedGroups()
+    .filter((g) => g.token)
+    .map((g) => ({ token: g.token, member_id: Number(meMap[g.id]) || null }));
+  if (!devices.length) return;
+  try {
+    const body = await loginApi("/api/account/link-device", { method: "POST", body: JSON.stringify({ devices }) });
+    loginState.account = body.account || loginState.account;
+    loginState.groups = Array.isArray(body.groups) ? body.groups : loginState.groups;
+    renderLoginUi();
+  } catch (_) {}
+}
+
+function scheduleLoginLink() {
+  if (!loginState.account) return;
+  clearTimeout(loginState.linkTimer);
+  loginState.linkTimer = setTimeout(linkThisDevice, 800);
+}
+
+function restorableGroups() {
+  const here = new Set(getSavedGroups().map((g) => Number(g.id)));
+  return loginState.groups.filter((g) => !here.has(Number(g.group_id)));
+}
+
+async function enterAccountGroup(groupId, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const body = await loginApi(`/api/account/groups/${Number(groupId)}/enter`, { method: "POST" });
+    saveGroupRecord(body.group, body.token, body.group.role);
+    if (body.member_id) {
+      let all = {};
+      try {
+        all = JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {};
+      } catch (_) {}
+      all[body.group.id] = Number(body.member_id);
+      localStorage.setItem(ME_KEY, JSON.stringify(all));
+    }
+    localStorage.setItem(GROUP_TOKEN_KEY, body.token);
+    closeModal("modal-login");
+    closeGroupGate();
+    await enterGroup();
+    showToast(`Đã mở lại nhóm ${body.group.name} ✓`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function openMergeQuestion() {
+  try {
+    const q = await loginApi("/api/auth/merge", { method: "GET" });
+    const into = q.into || { name: "", methods: [] };
+    const ways = (acc) => (acc?.methods || []).map((m) => m.label).join(", ");
+    const who = (acc) => `<strong>${escapeHtml(acc?.name || "chưa đặt tên")}</strong> (${escapeHtml(ways(acc))})`;
+    const text = q.other
+      ? `Bạn vừa đăng nhập bằng <strong>${escapeHtml(q.provider_label)}</strong>. ${escapeHtml(q.provider_label)} này đang là một tài khoản riêng: ${who(q.other)}. Máy này lại đang dùng tài khoản ${who(into)}. Hai tài khoản là cùng một người?`
+      : `Bạn vừa đăng nhập bằng <strong>${escapeHtml(q.provider_label)}</strong> (${escapeHtml(q.name || "")}). Máy này đã dùng tài khoản ${who(into)}. Đây có phải cùng một người?`;
+    document.getElementById("login-merge-text").innerHTML = text;
+    document.getElementById("btn-login-merge-no").textContent = q.other ? "Không, giữ 2 tài khoản riêng" : "Không, tạo tài khoản mới";
+    openModal("modal-login-merge");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function answerMerge(accept) {
+  try {
+    const body = await loginApi("/api/auth/merge", { method: "POST", body: JSON.stringify({ accept }) });
+    loginState.account = body.account || null;
+    loginState.groups = Array.isArray(body.groups) ? body.groups : [];
+    closeModal("modal-login-merge");
+    // A "no" may be a shared phone: its groups stay with the other account.
+    if (accept) await linkThisDevice();
+    renderLoginUi();
+    if (state.group) enterGroup().catch(() => {}); // host rights may have changed
+    showToast(accept ? "Đã gộp làm một tài khoản ✓" : `Đã đăng nhập: ${loginState.account?.name || "tài khoản riêng"} ✓`);
+    if (!state.group && restorableGroups().length) openGroupGate();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function logoutLogin() {
+  if (!confirm("Đăng xuất tài khoản trên máy này? Các nhóm trên máy vẫn còn như cũ.")) return;
+  try {
+    await loginApi("/api/auth/logout", { method: "POST" });
+  } catch (_) {}
+  loginState.account = null;
+  loginState.groups = [];
+  renderLoginUi();
+  showToast("Đã đăng xuất");
+  if (state.group) enterGroup().catch(() => {}); // host rights may need the login again
+}
+
+async function deleteLoginAccount() {
+  const ok = confirm(
+    "Xóa tài khoản đăng nhập? SmashPay xóa tên và mã tài khoản Zalo / Facebook / Google đã lưu. Nhóm, tên trong nhóm, tiền và trận đấu vẫn giữ nguyên; máy này vẫn ở trong các nhóm như cũ."
+  );
+  if (!ok) return;
+  try {
+    await loginApi("/api/account", { method: "DELETE" });
+    loginState.account = null;
+    loginState.groups = [];
+    renderLoginUi();
+    showToast("Đã xóa tài khoản đăng nhập");
+    if (state.group) enterGroup().catch(() => {});
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function handleLoginReturn() {
+  const flag = new URLSearchParams(location.search).get("dang-nhap");
+  if (!flag) return;
+  history.replaceState(null, "", loginReturnPath());
+  if (flag === "ok" || flag === "them") {
+    await linkThisDevice();
+    showToast(flag === "them" ? "Đã thêm cách đăng nhập ✓" : `Đã đăng nhập ✓ ${loginState.account?.name || ""}`.trim());
+    if (!state.group && restorableGroups().length) openGroupGate();
+    if (state.group) enterGroup().catch(() => {}); // host rights may have changed
+  } else if (flag === "gop") {
+    openMergeQuestion();
+  } else if (flag === "huy") {
+    showToast("Bạn đã hủy đăng nhập.");
+  } else if (flag === "het-han") {
+    showToast("Lượt đăng nhập đã hết hạn. Bấm Đăng nhập lại nhé.");
+  } else {
+    showToast("Chưa đăng nhập được. Thử lại hoặc chọn cách khác nhé.");
+  }
+}
+
+function loginGroupsHtml(groups) {
+  return groups
+    .map(
+      (g) => `<div class="account-group-row">
+        <span><strong>${escapeHtml(g.name)}</strong> <small class="muted">${g.role === "owner" ? "host" : "thành viên"}${
+          g.member_name ? ` · ${escapeHtml(g.member_name)}` : ""
+        }</small></span>
+        <button type="button" class="btn btn-secondary btn-xs" data-login-enter="${Number(g.group_id)}">Mở lại</button>
+      </div>`
+    )
+    .join("");
+}
+
+function renderGateLogin() {
+  const box = document.getElementById("gate-login-box");
+  if (!box) return;
+  box.classList.toggle("hidden", !loginAvailable());
+  if (!loginAvailable()) return;
+  const acc = loginState.account;
+  const groups = restorableGroups();
+  if (!acc) {
+    box.innerHTML = `${iconImg("key")}<span>Đổi máy? Đăng nhập để mở lại các nhóm của bạn.</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-open-login="gate">Đăng nhập</button>`;
+    return;
+  }
+  box.innerHTML = `${iconImg("key")}<span>Đã đăng nhập: <strong>${escapeHtml(acc.name || "bạn")}</strong>${
+    groups.length ? ` · ${groups.length} nhóm chưa mở trên máy này` : ""
+  }</span>${groups.length ? `<div class="account-groups">${loginGroupsHtml(groups)}</div>` : ""}`;
+}
+
+function renderAccountCard() {
+  const el = document.getElementById("account-card");
+  if (!el) return;
+  const show = loginAvailable() && Boolean(state.group);
+  el.classList.toggle("hidden", !show);
+  if (!show) return;
+  const acc = loginState.account;
+  const host = state.group.role === "owner" || state.group.host_needs_login;
+  if (!acc) {
+    el.innerHTML = `<div class="account-head">${iconImg("key", "ico-title")}<div>
+        <h3>${host ? "Giữ quyền host khi đổi máy" : "Giữ tên và thành tích khi đổi máy"}</h3>
+        <p class="muted small">${
+          host
+            ? "Đăng nhập 1 lần bằng Zalo, Facebook hoặc Google: đổi điện thoại vẫn là host, không cần mã chủ."
+            : "Không bắt buộc, trả tiền vẫn như cũ. Đăng nhập thì máy mới nhận ra bạn ngay: giữ nhóm, tên, điểm và tích cầu."
+        }</p></div></div>
+      <button type="button" class="btn btn-primary btn-sm" data-open-login="account">Đăng nhập</button>`;
+    return;
+  }
+  const have = new Set((acc.methods || []).map((m) => m.provider));
+  const more = loginState.providers.some((p) => !have.has(p.id));
+  const groups = restorableGroups();
+  el.innerHTML = `<div class="account-head">${iconImg("key", "ico-title")}<div>
+      <h3>Tài khoản: ${escapeHtml(acc.name || "bạn")}</h3>
+      <p class="muted small">Đăng nhập bằng ${(acc.methods || []).map((m) => `<span class="account-method">${escapeHtml(m.label)}</span>`).join(" ")}</p>
+    </div></div>
+    ${groups.length ? `<p class="small" style="margin:8px 0 4px;">Nhóm của bạn chưa mở trên máy này:</p><div class="account-groups">${loginGroupsHtml(groups)}</div>` : ""}
+    <div class="account-actions">
+      ${more ? `<button type="button" class="btn btn-secondary btn-sm" data-open-login="add">+ Thêm cách đăng nhập</button>` : ""}
+      <button type="button" class="btn btn-ghost btn-sm" data-login-logout>Đăng xuất</button>
+      <button type="button" class="btn btn-ghost btn-sm account-delete" data-login-delete>Xóa tài khoản</button>
+    </div>`;
+}
+
+function renderLoginOffer() {
+  const el = document.getElementById("login-offer-stats");
+  if (!el) return;
+  const snoozed = Date.now() < Number(localStorage.getItem(LOGIN_OFFER_KEY) || 0);
+  const show = loginAvailable() && Boolean(state.group) && !loginState.account && !snoozed;
+  el.classList.toggle("hidden", !show);
+  if (!show) return;
+  el.innerHTML = `${iconImg("medal", "ico-lg")}<div class="login-offer-text">
+      <strong>Đổi điện thoại vẫn giữ thành tích</strong>
+      <p class="muted small">Điểm, tiến bộ và tích cầu tính theo tên của bạn trong nhóm. Đăng nhập để máy mới nhận ra bạn ngay. Không bắt buộc.</p>
+    </div>
+    <div class="login-offer-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-open-login="stats">Đăng nhập</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-login-offer-later>Để sau</button>
+    </div>`;
+}
+
+function renderLoginUi() {
+  document.getElementById("host-login-bar")?.classList.toggle("hidden", !(state.group && state.group.host_needs_login));
+  renderAccountCard();
+  renderLoginOffer();
+  renderGateLogin();
+}
+
+function bindLoginEvents() {
+  document.addEventListener("click", (e) => {
+    const open = e.target.closest("[data-open-login]");
+    if (open) {
+      openLogin(open.dataset.openLogin);
+      return;
+    }
+    const provider = e.target.closest("[data-login-provider]");
+    if (provider) {
+      startLogin(provider.dataset.loginProvider);
+      return;
+    }
+    const merge = e.target.closest("[data-login-merge]");
+    if (merge) {
+      answerMerge(merge.dataset.loginMerge === "yes");
+      return;
+    }
+    const enter = e.target.closest("[data-login-enter]");
+    if (enter) {
+      enterAccountGroup(enter.dataset.loginEnter, enter);
+      return;
+    }
+    if (e.target.closest("[data-login-logout]")) {
+      logoutLogin();
+      return;
+    }
+    if (e.target.closest("[data-login-delete]")) {
+      deleteLoginAccount();
+      return;
+    }
+    if (e.target.closest("[data-login-offer-later]")) {
+      localStorage.setItem(LOGIN_OFFER_KEY, String(Date.now() + LOGIN_OFFER_SNOOZE_MS));
+      trackMonetizationEvent("login", "offer_later");
+      renderLoginOffer();
+      return;
+    }
+    if (e.target.closest("#btn-login-copy-link")) {
+      copyGroupText(location.href, "Đã sao chép link. Dán vào Chrome / Safari rồi đăng nhập nhé.");
+    }
+  });
+}
 
 document.addEventListener("DOMContentLoaded", initApp);

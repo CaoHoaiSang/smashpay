@@ -11,18 +11,21 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
+from api import accounts
 from api.referral_gifts import maybe_grant
 from api.deps import (
     _client_ip,
     _code_failures,
     _group_create_limiter,
     _join_request_limiter,
+    login_account_id,
+    login_required_error,
     require_access,
     require_owner,
 )
 from api.schemas import DeviceRoleIn, GroupCreate, GroupJoin, GroupRequestIn
 from database import DB_PATH, db_cursor, make_code
-from monetization import group_pro_status, record_monetization_event
+from monetization import feature_on, group_pro_status, record_monetization_event
 from referrals import referral_summary, resolve_referrer
 
 router = APIRouter()
@@ -38,6 +41,8 @@ def _public_group(access: Dict[str, Any]) -> Dict[str, Any]:
     }
     if access["role"] == "owner":
         group["owner_code"] = access["owner_code"]
+    if access.get("host_needs_login"):
+        group["host_needs_login"] = True
     return group
 
 
@@ -129,6 +134,9 @@ def create_group(payload: GroupCreate, request: Request):
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Hãy nhập tên nhóm.")
+    account_id = login_account_id(request)
+    if feature_on("host_login") and not account_id:
+        raise login_required_error("Tạo nhóm mới cần đăng nhập (Zalo, Facebook hoặc Google) để nhóm không mất khi đổi máy.")
     if not _group_create_limiter.hit(_client_ip(request)):
         raise HTTPException(status_code=429, detail="Máy này vừa tạo quá nhiều nhóm. Thử lại sau ít phút.")
     with db_cursor() as cur:
@@ -148,7 +156,10 @@ def create_group(payload: GroupCreate, request: Request):
         if source:
             cur.execute("UPDATE groups SET ref_source = ? WHERE id = ? AND referred_by IS NOT NULL", (source, new_id))
         cur.execute("SELECT * FROM groups WHERE id = ?", (new_id,))
-        return _group_login(cur, cur.fetchone(), "owner")
+        body = _group_login(cur, cur.fetchone(), "owner")
+        if account_id:
+            accounts.link_token(cur, account_id, {"token": body["token"], "group_id": new_id, "role": "owner"})
+        return body
 
 
 @router.get("/api/groups/lookup")
@@ -172,7 +183,11 @@ def join_group(payload: GroupJoin, request: Request):
                 status_code=400,
                 detail="Mã mời cần gõ tên và chờ chủ nhóm duyệt.",
             )
-        return _group_login(cur, row, "owner")
+        body = _group_login(cur, row, "owner")
+        account_id = login_account_id(request)
+        if account_id:
+            accounts.link_token(cur, account_id, {"token": body["token"], "group_id": row["id"], "role": "owner"})
+        return body
 
 
 @router.post("/api/groups/requests", status_code=202)
@@ -318,7 +333,7 @@ def list_devices(access: Dict[str, Any] = Depends(require_owner)):
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT device_key, label, role, created_at, token
+            SELECT device_key, label, role, created_at, token, account_id
             FROM access_tokens
             WHERE group_id = ? AND status = 'active'
             ORDER BY created_at ASC, rowid ASC
@@ -337,6 +352,7 @@ def list_devices(access: Dict[str, Any] = Depends(require_owner)):
                     "role": row["role"],
                     "created_at": row["created_at"],
                     "is_current": row["token"] == access["token"],
+                    "logged_in": bool(row["account_id"]),
                 }
             )
         return devices
@@ -348,7 +364,7 @@ def revoke_device(device_key: str, access: Dict[str, Any] = Depends(require_owne
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT token, role FROM access_tokens
+            SELECT token, role, group_id, account_id FROM access_tokens
             WHERE group_id = ? AND device_key = ? AND status = 'active'
             """,
             (access["group_id"], key),
@@ -372,6 +388,7 @@ def revoke_device(device_key: str, access: Dict[str, Any] = Depends(require_owne
             "DELETE FROM access_tokens WHERE token = ? AND group_id = ?",
             (row["token"], access["group_id"]),
         )
+        accounts.device_removed(cur, dict(row))
         return {"ok": True}
 
 
@@ -386,7 +403,7 @@ def set_device_role(device_key: str, payload: DeviceRoleIn, access: Dict[str, An
     key = _normalize_code(device_key)
     with db_cursor() as cur:
         cur.execute(
-            "SELECT token, role FROM access_tokens WHERE group_id = ? AND device_key = ? AND status = 'active'",
+            "SELECT token, role, group_id, account_id FROM access_tokens WHERE group_id = ? AND device_key = ? AND status = 'active'",
             (access["group_id"], key),
         )
         row = cur.fetchone()
@@ -394,6 +411,8 @@ def set_device_role(device_key: str, payload: DeviceRoleIn, access: Dict[str, An
             raise HTTPException(status_code=404, detail="Không thấy máy này.")
         if row["token"] == access["token"]:
             raise HTTPException(status_code=400, detail="Không đổi quyền của chính máy này. Nhờ một chủ nhóm khác làm giúp.")
+        if row["account_id"] and row["account_id"] == access.get("account_id"):
+            raise HTTPException(status_code=400, detail="Máy này cùng tài khoản với bạn. Nhờ một chủ nhóm khác đổi quyền giúp.")
         if row["role"] == payload.role:
             return {"ok": True, "role": payload.role}
         cur.execute(
@@ -407,6 +426,7 @@ def set_device_role(device_key: str, payload: DeviceRoleIn, access: Dict[str, An
                 detail=f"Nhóm đã có {MAX_OWNER_DEVICES} máy chủ nhóm. Bỏ quyền một máy cũ trước khi thêm đồng host.",
             )
         cur.execute("UPDATE access_tokens SET role = ? WHERE token = ?", (payload.role, row["token"]))
+        accounts.device_role_changed(cur, dict(row), payload.role)
         record_monetization_event(cur, "cohost", "promote" if payload.role == "owner" else "demote", group_id=access["group_id"])
         return {"ok": True, "role": payload.role}
 

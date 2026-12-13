@@ -194,6 +194,7 @@ def init_db() -> None:
         _ensure_guest_book(cur)
         _ensure_admin_sessions(cur)
         _ensure_ad_request_columns(cur)
+        _ensure_account_tables(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -816,6 +817,74 @@ def _ensure_referral_gifts(cur) -> None:
     cur.execute(
         "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('referral_gift_since', datetime('now', 'localtime'))"
     )
+
+
+def _ensure_account_tables(cur) -> None:
+    """Đăng nhập nhanh (Đợt 7). An account hangs on what already exists: the devices that
+    were in a group (`access_tokens.account_id`) and the player's name in each group
+    (`account_links.member_id`). Nothing old is rewritten. Session and state ids are sha256
+    of the browser's token; times are epoch seconds."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS accounts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            last_login_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS account_identities (
+            provider TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            name TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            last_login_at TEXT,
+            PRIMARY KEY (provider, subject)
+        );
+        CREATE INDEX IF NOT EXISTS idx_account_identities_account ON account_identities(account_id);
+        CREATE TABLE IF NOT EXISTS account_sessions (
+            id TEXT PRIMARY KEY,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            created_at REAL NOT NULL,
+            last_seen REAL NOT NULL,
+            expires_at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_account_sessions_account ON account_sessions(account_id);
+        CREATE TABLE IF NOT EXISTS auth_states (
+            id TEXT PRIMARY KEY,
+            provider TEXT NOT NULL,
+            verifier TEXT NOT NULL,
+            current_account_id INTEGER,
+            hint_account_id INTEGER,
+            next TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS auth_merges (
+            id TEXT PRIMARY KEY,
+            provider TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            into_account_id INTEGER NOT NULL,
+            from_account_id INTEGER,
+            started_logged_in INTEGER NOT NULL DEFAULT 0,
+            next TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS account_links (
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            role TEXT NOT NULL DEFAULT 'member',
+            member_id INTEGER,
+            linked_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            PRIMARY KEY (account_id, group_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_account_links_group ON account_links(group_id, role);
+        """
+    )
+    cur.execute("PRAGMA table_info(access_tokens)")
+    if "account_id" not in {row["name"] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE access_tokens ADD COLUMN account_id INTEGER")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_access_tokens_account ON access_tokens(account_id)")
 
 
 def _ensure_ad_request_columns(cur) -> None:

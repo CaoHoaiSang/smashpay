@@ -61,6 +61,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "shuttle_points",
         "pwa",
         "cohost",
+        "login",
         "guest_book",
         "session_pass",
         "keo",
@@ -660,6 +661,7 @@ FEATURE_SWITCHES = (
     "prize_draw",  # draws that hand out prizes of value (shuttles, partner coupons)
     "shuttle_redeem_orders",  # sending a real shuttle order to a shop for the group's points
     "open_discovery",  # Tìm kèo open to people outside the group
+    "host_login",  # Đợt 7: a host who logged in once must be logged in for owner actions
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 DEEPLINK_APPS = (

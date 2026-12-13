@@ -288,6 +288,79 @@ Trang `/quan-tri` giờ có 5 tab: **✅ Việc cần làm · 💰 Đơn và ti�
 
   Trình duyệt máy dev (điện thoại 375 px + máy tính 1280 px): đơn thử → mở banner → điền link → Lưu → đơn "Đang chạy"; hỏi khi rời mục; Vùng cẩn thận chỉ mở nút khi gõ đủ chữ.
 
+### Đợt 7 bước đầu: app đang nhận ra người chơi và chủ nhóm bằng gì (đọc code 13/12)
+
+Hiện **không có tài khoản**. App nhận ra 4 thứ, mỗi thứ một cách:
+
+| Thứ cần nhận ra | Cách hiện nay | Nằm ở đâu | Đổi máy / xóa dữ liệu trình duyệt thì |
+|---|---|---|---|
+| **Nhóm** | Mã mời `groups.invite_code` (phải chờ duyệt) và mã chủ `groups.owner_code` (ai có mã là vào thẳng làm chủ, không giới hạn số máy) | Máy chủ | Còn nguyên |
+| **Máy trong nhóm** (quyền vào) | Mỗi lần vào nhóm máy chủ cấp 1 dòng `access_tokens`: `token` ngẫu nhiên (gửi `Authorization: Bearer`), `role` owner / member, `label` (tên gõ lúc xin vào), `device_key` (để chủ nhóm gỡ máy / đổi quyền), `status` active / revoked | Máy chủ + `localStorage` (`smashpay.groupToken`, `smashpay.savedGroups` tối đa 30 nhóm) | **Mất quyền vào**, phải nhập lại mã và chờ duyệt lại |
+| **Chủ nhóm / đồng host** | Là **máy** có `role = owner`: máy vào bằng mã chủ, hoặc máy được "Cho làm đồng host" (≤ 6 máy chủ, 5.3). Không gắn với người | Máy chủ | Máy mới phải có mã chủ; ai cầm mã chủ đều là chủ |
+| **Người chơi ("bạn là ai")** | Một dòng `members` của nhóm (tên, STK, giới tính, cố định / khách). **Máy chủ không biết máy nào là ai**: lựa chọn "Bạn là ai" chỉ nằm trên điện thoại `smashpay.me` = {nhóm: member id}, gửi kèm khi cần (`/api/notices?me=`, dư / bù host) | Điện thoại | Phải chọn lại tên; **tích cầu, Elo, thành tích, lịch sử không mất** vì tính theo member trong nhóm |
+| **Người dùng trang công khai** (đăng ký buổi, giải mở, trọng tài, sổ quỹ link, trang trả tiền, Tìm kèo) | Một mã máy ngẫu nhiên khác `smashpay.signupDevice`, gửi trong body hoặc header `X-Device-Key` (không bao giờ trong URL). Lưu thô ở `signup_entries`, `open_tour_entries`, `fund_viewers`; lưu băm `sha256[:16]` ở `settlement_claims`, `keo_blocks`, tỷ số trọng tài | Máy chủ + điện thoại | Không tự hủy được tên đã ghi, không thấy lại "Đăng ký của bạn", sổ quỹ link phải nhờ thủ quỹ "Mở lại tên" |
+| Hoàn tác trận 10 phút | `matches.saved_by` = `device_key` của máy đã lưu | Máy chủ | Hết hoàn tác (chỉ chủ nhóm xóa) |
+| Chủ web | Khóa quản trị → cookie httpOnly (6.1) | Máy chủ | Dán khóa lại |
+
+**Hệ quả cho cách gắn tài khoản vào dữ liệu cũ:** không phải đổi dữ liệu nào. Tài khoản gắn vào 2 thứ đã có: (1) **máy** (`access_tokens.account_id`) và (2) **tên trong nhóm** (bảng liên kết tài khoản – nhóm – member, lấy từ `smashpay.me` của máy lúc đăng nhập). Chủ nhóm hiện tại = máy có `role = owner` → đăng nhập từ máy đó thì nhóm gắn vào tài khoản. Mã chủ vẫn chạy (đường khôi phục khi mất tài khoản).
+
+### Đợt 7 Đăng nhập nhanh Zalo / Facebook / Google: xong phần code, **chưa hiện gì** tới khi bạn đăng ký app (chưa deploy)
+
+- **Nguyên tắc giữ nguyên:** vào buổi, xem số tiền, quét VietQR, "Mình đã chuyển", đăng ký buổi, trang giải… **không bao giờ cần đăng nhập**. Không có nhà cung cấp nào được cấu hình thì không có nút nào hiện ra, app chạy y như bây giờ.
+- **Cách gắn vào dữ liệu cũ (theo báo cáo bước đầu ở trên):** đăng nhập xong, app gửi các "máy trong nhóm" đang có trên điện thoại + tên đã chọn ở "Bạn là ai" → máy chủ ghi `access_tokens.account_id` và bảng `account_links` (tài khoản – nhóm – vai trò – member). Không đổi dòng dữ liệu nào của nhóm. Máy chủ nhóm đăng nhập lần đầu = nhóm **gắn vào tài khoản đó** ("đã có chủ đăng nhập").
+- **7.1 Host:**
+  - Công tắc mới `features.host_login` (Cài đặt → Tính năng chờ kiểm tra, **mặc định tắt**).
+  - Khi bật: tạo nhóm mới cần đăng nhập; nhóm nào host đã đăng nhập 1 lần thì mọi việc của host cần đăng nhập. Máy chủ nhóm chưa đăng nhập tạm được phục vụ như máy thành viên: không thấy mã chủ, sổ tin cậy, khóa SePay… vì mọi chỗ kiểm tra "chủ nhóm" đều đi qua `require_access`. Máy đó vẫn ở trong nhóm, thấy thanh vàng "Nhóm này cần host đăng nhập", bấm một việc của host thì hiện popup đăng nhập. Lỗi trả **403** kèm header `X-SmashPay-Login: host`, không phải 401, vì 401 làm app quên nhóm.
+  - **Nhóm cũ không mất chủ:** nhóm chưa có host nào đăng nhập vẫn chạy như cũ dù công tắc bật. Mã chủ vẫn vào được và là đường khôi phục.
+  - **Đồng host theo tài khoản:** "Cho làm đồng host" trên một máy đã đăng nhập thì người đó là host trên mọi máy của họ (máy thường của tài khoản host cũng được quyền host khi đang đăng nhập). "Bỏ quyền host" thì bỏ trên mọi máy của tài khoản đó. "Gỡ" máy cuối cùng của một tài khoản thì tài khoản đó rời nhóm (không "Mở lại" được nữa). Không đổi quyền được tài khoản của chính mình.
+- **7.2 Người chơi (tùy chọn):**
+  - Lời mời đặt ở chỗ có lý do rõ: tab **Thành tích** ("Đổi điện thoại vẫn giữ thành tích", có nút "Để sau" ẩn 30 ngày), thẻ **Tài khoản** ở tab Nhóm, và màn vào nhóm ("Đổi máy? Đăng nhập để mở lại các nhóm của bạn"). Không bao giờ chặn ngang lúc trả tiền: popup chỉ tự mở khi chính người dùng bấm một việc cần quyền host, không mở khi app tải ngầm.
+  - Lần đầu đăng nhập: gộp tên đang chọn trên máy vào tài khoản. Máy mới đăng nhập → danh sách "Nhóm của bạn chưa mở trên máy này" → **Mở lại** (cấp máy mới đúng vai trò cũ, nhận lại tên → tích cầu, Elo, thành tích theo tên đó).
+- **Hai cách đăng nhập của một người:** máy đã thuộc tài khoản A (hoặc đang đăng nhập A) mà đăng nhập bằng cách khác thì app **hỏi "Cùng một người?"**, không tự tạo tài khoản thứ hai. Có 2 trường hợp:
+  - cách mới chưa có tài khoản → gộp vào A, hoặc tạo tài khoản mới;
+  - cách đó đã là tài khoản B → gộp B vào A (chuyển cả nhóm, máy, phiên), hoặc giữ riêng.
+
+  Chọn "không" thì nhóm của máy **không** tự gắn sang tài khoản kia (có thể là máy dùng chung). Đang đăng nhập có nút "+ Thêm cách đăng nhập". Giới hạn: 2 người dùng 2 cách khác nhau trên 2 máy chưa từng chung nhóm nào thì app không đoán được là một người; khi đó họ tự thêm cách đăng nhập.
+- **7.3 Nút và trình duyệt trong app:** thứ tự Zalo → Facebook → Google; mở từ Messenger / Facebook thì Facebook lên đầu (nhận theo user agent: `Zalo`, `Messenger` / `Orca-Android` / `FB_IAB/MESSENGER`, `FBAN` / `FBAV` / `FB_IAB`). Đang trong Zalo / Messenger mà bấm Google: không mở màn Google, hiện hướng dẫn "••• → Mở bằng trình duyệt" + nút **Sao chép link trang**. Nút chỉ là chữ + màu, không dùng logo của hãng.
+- **Bảo mật:** khóa bí mật chỉ ở biến môi trường máy chủ; trình duyệt chỉ nhận đường dẫn đăng nhập. OAuth có `state` dùng 1 lần trong 10 phút (lưu băm). Zalo và Google dùng thêm PKCE S256, Facebook gửi `appsecret_proof`. Phiên đăng nhập là cookie **httpOnly** `smashpay_login` (`Path=/api`, `SameSite=Lax` vì quay về từ trang của nhà cung cấp, `Secure` khi https), 180 ngày tính từ lần dùng cuối. Bảng chỉ lưu băm của cookie. Mọi lệnh ghi cần header `X-SmashPay-App: 1`, nên form trang lạ không gửi được. Đường quay về `next` chỉ nhận đường dẫn trong trang (chặn `//trang-khác`). Bắt đầu đăng nhập giới hạn 30 lần / 10 phút / IP. Chỉ lấy **mã tài khoản + tên** (Zalo `id,name`; Facebook `public_profile`; Google `openid profile`), không lấy email / SĐT / danh bạ. Có nút **Xóa tài khoản**: xóa tên + mã tài khoản đã lưu, giữ nguyên nhóm, tiền, trận.
+- **Thư viện:** không thêm. Gọi Zalo / Facebook / Google bằng `urllib` có sẵn của Python.
+- **Tiêu chí:**
+  - người chưa đăng nhập vẫn trả được tiền như nay ✅ (test + trình duyệt: công tắc bật, máy thành viên và máy host chưa đăng nhập vẫn xem buổi, không bị đẩy khỏi nhóm, không tự hiện popup);
+  - hai cách đăng nhập được hỏi gộp, không tự tạo 2 tài khoản ✅ (cùng máy; giới hạn ghi ở trên);
+  - nhóm cũ không mất chủ ✅;
+  - **thử đủ 3 nút trong Zalo, Messenger, Chrome Android, Safari iPhone: ❌ chưa làm được.** Cần app đã đăng ký và điện thoại thật. Đã thử trên máy dev với nhà cung cấp giả: thứ tự nút theo 6 user agent, hướng dẫn Google trong Zalo, đăng nhập → gắn 3 nhóm, "máy mới" mở lại nhóm đúng vai trò + tên, bật công tắc → host chưa đăng nhập thành máy thành viên → đăng nhập lại có quyền host, đăng xuất / đăng nhập Google → hỏi gộp → gộp.
+- **Thử:** `test_auth.py` (9 test, nhà cung cấp giả, không gọi mạng):
+  - chỉ hiện nút của nhà cung cấp đã cấu hình, không lộ khóa;
+  - cookie httpOnly, bảng không có cookie thô, đăng xuất;
+  - `state` sai / dùng lại / `next` trang lạ / mã sai;
+  - nhóm cũ giữ chủ, host đăng nhập lần đầu nhận nhóm, công tắc bật / tắt;
+  - người chơi đổi máy giữ nhóm + tên;
+  - hỏi gộp: đồng ý thì 1 tài khoản 2 cách, từ chối thì 2 tài khoản;
+  - đồng host / bỏ quyền / gỡ máy theo tài khoản;
+  - xóa tài khoản giữ nhóm.
+
+**Việc của bạn: đăng ký app (miễn phí cả 3).**
+
+Trước hết đặt biến môi trường `SMASHPAY_PUBLIC_URL` = địa chỉ trang thật. Đường quay về luôn là `<địa chỉ>/api/auth/<zalo|facebook|google>/callback`, phải khớp từng ký tự với ô "Callback / Redirect URI" ở mỗi nơi.
+
+1. **Zalo** (làm trước): vào developers.zalo.me → Tạo ứng dụng → thêm sản phẩm **Đăng nhập (Social API)**. Điền Callback URL như trên, lấy **App ID** + **Khóa bí mật (Secret key)**, rồi kích hoạt ứng dụng. Zalo có thể đòi xác thực tên miền (thẻ meta hoặc tệp); khi đó nhờ phiên code thêm, giống thẻ Google đã có. Biến môi trường: `SMASHPAY_ZALO_APP_ID`, `SMASHPAY_ZALO_APP_SECRET`.
+2. **Facebook**: vào developers.facebook.com → Create App → loại "Xác thực người dùng bằng Facebook Login". Điền Valid OAuth Redirect URIs như trên, lấy **App ID** + **App Secret**. Muốn chuyển sang chế độ **Live** (người ngoài đăng nhập được), Meta đòi **link Chính sách quyền riêng tư** và **hướng dẫn xóa dữ liệu**. App chưa có 2 trang này: bạn duyệt nội dung thì phiên code dựng trang tĩnh. Chỉ xin quyền `public_profile` nên thường không cần App Review, nhưng Meta có thể đòi xác minh doanh nghiệp. Biến môi trường: `SMASHPAY_FACEBOOK_APP_ID`, `SMASHPAY_FACEBOOK_APP_SECRET`.
+3. **Google**: vào console.cloud.google.com → tạo dự án → OAuth consent screen (External, tên app, email hỗ trợ, link chính sách quyền riêng tư, **Authorized domain**) → Credentials → OAuth client ID loại **Web application**, Authorized redirect URI như trên. Biến môi trường: `SMASHPAY_GOOGLE_CLIENT_ID`, `SMASHPAY_GOOGLE_CLIENT_SECRET`.
+   - **Rủi ro:** Google đòi khai báo tên miền gốc (`bot-keep.xyz`), mà tên miền đó là của Botkeep, bạn không xác minh được. Rất có thể phải gắn **tên miền riêng** trước (việc này đã ghi ở mục 2.22 cho Search Console). Trước khi có tên miền, Google chỉ dùng được ở chế độ Testing (≤ 100 tài khoản thử).
+
+Sau khi điền biến môi trường, bấm Restart. Nút tự hiện theo nhà cung cấp đã đủ ID + khóa.
+
+**Đề xuất bật đăng nhập cho host (câu hỏi mở của tài liệu):**
+- Để công tắc **tắt** tới khi Zalo chạy thật trên điện thoại.
+- Khi bật thì **không ép nhóm cũ**: nhóm mới phải đăng nhập khi tạo. Nhóm cũ tự chuyển khi host của nhóm đó đăng nhập lần đầu (thẻ "Giữ quyền host khi đổi máy" mời họ).
+- Theo dõi bộ đếm sự kiện `login` (`start_*`, `open_*`, `restore_group`, `merge`), vài tuần sau mới cân nhắc nhắc mạnh hơn.
+- Ép nhóm cũ ngay có rủi ro: host chưa quen thì kẹt giữa buổi đánh, trong khi mã chủ đã đủ làm đường khôi phục.
+
+**Chưa làm:**
+- Trang đăng ký công khai (đăng ký buổi, giải mở, sổ quỹ link) vẫn nhận máy bằng `smashpay.signupDevice`, nên đổi máy thì chưa thấy lại "đăng ký của bạn".
+- Trang Chính sách quyền riêng tư / hướng dẫn xóa dữ liệu (chờ bạn duyệt nội dung).
+- Đăng nhập bằng số điện thoại / email.
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

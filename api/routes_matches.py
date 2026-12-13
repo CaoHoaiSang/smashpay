@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from api.deps import require_access
+from api.deps import login_required_error, require_access
 from api.ledger import _assert_members_in_group
 from api.schemas import MatchIn, PairingIn
 from database import db_cursor
@@ -429,6 +429,8 @@ def delete_match(match_id: int, access: Dict[str, Any] = Depends(require_access)
             raise HTTPException(status_code=404, detail="Không tìm thấy trận này.")
         undo = _undo_seconds_left(row["saved_by"], row["saved_at"], access.get("device_key")) > 0
         if access["role"] != "owner" and not undo:
+            if access.get("host_needs_login"):
+                raise login_required_error()
             raise HTTPException(
                 status_code=403,
                 detail=(

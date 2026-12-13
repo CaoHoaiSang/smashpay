@@ -340,6 +340,7 @@ class FeaturesConfigIn(BaseModel):
     prize_draw: bool = False
     shuttle_redeem_orders: bool = False
     open_discovery: bool = False
+    host_login: bool = False
     deeplink_template: str = Field(default="", max_length=300)
 
 

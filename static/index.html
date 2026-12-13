@@ -31,6 +31,11 @@
         <span class="group-saved-title">Nhóm đã tham gia trên máy này:</span>
         <div id="group-gate-saved-list" class="group-saved-list"></div>
       </div>
+      <div id="gate-login-box" class="gate-login-box hidden">
+        <img class="ico" src="/static/img/icons/key.svg" alt="" aria-hidden="true" />
+        <span id="gate-login-text">Đổi máy? Đăng nhập để mở lại các nhóm của bạn.</span>
+        <button type="button" class="btn btn-secondary btn-sm" data-open-login="gate">Đăng nhập</button>
+      </div>
       <button id="btn-gate-cancel" class="btn btn-secondary btn-sm w-full hidden" type="button" style="margin-bottom:12px;">
         ← Quay lại nhóm đang dùng (<span id="gate-current-group-name"></span>)
       </button>
@@ -125,6 +130,11 @@
 
   <main class="container">
     <button id="pending-banner" class="pending-banner hidden" type="button"></button>
+    <div id="host-login-bar" class="host-login-bar hidden" role="status">
+      <img class="ico" src="/static/img/icons/key.svg" alt="" aria-hidden="true" />
+      <span>Nhóm này cần host <strong>đăng nhập</strong> để sửa buổi, đánh dấu đã thu và cài đặt. Xem và trả tiền vẫn như cũ.</span>
+      <button type="button" class="btn btn-primary btn-sm" data-open-login="host">Đăng nhập</button>
+    </div>
     <!-- TAB 1: ACTIVE SESSION -->
     <section id="tab-session" class="tab-panel active">
       <div id="session-home" class="session-home">
@@ -447,6 +457,7 @@
         <p class="muted">Xếp hạng, tiến bộ 30 ngày và Nhìn lại tháng / năm được tính từ buổi chơi và trận đấu của nhóm.</p>
         <button type="button" class="btn btn-primary btn-gradient btn-open-gate-trigger">Tham gia hoặc tạo nhóm</button>
       </div>
+      <div id="login-offer-stats" class="card login-offer hidden"></div>
       <div id="recap-card" class="card recap-card hidden">
         <img class="recap-card-ico" src="/static/img/icons/recap.svg" alt="" aria-hidden="true" />
         <div class="recap-card-text">
@@ -539,6 +550,7 @@
       </div>
 
       <div id="group-summary" class="card group-summary hidden" aria-live="polite"></div>
+      <div id="account-card" class="card account-card hidden" aria-live="polite"></div>
 
       <div id="members-content-box" class="card">
         <div class="section-head">
@@ -1155,6 +1167,49 @@
           <button type="button" class="btn btn-secondary hidden" id="btn-share-image-copy">Sao chép chữ</button>
         </div>
         <p class="muted small hidden" id="share-image-text-note">Zalo trên iPhone hay bỏ chữ khi gửi kèm ảnh: gửi ảnh trước, rồi bấm "Sao chép chữ" và dán vào tin nhắn.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ĐĂNG NHẬP NHANH (Đợt 7) -->
+  <div id="modal-login" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <div class="modal-card login-card">
+      <div class="modal-head">
+        <h3 id="login-title">Đăng nhập</h3>
+        <button class="icon-close" data-close-modal="modal-login" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="login-hero">
+          <img class="ico-lg" src="/static/img/icons/key.svg" alt="" aria-hidden="true" />
+          <p id="login-reason" class="login-reason"></p>
+        </div>
+        <div id="login-buttons" class="login-buttons"></div>
+        <div id="login-google-inapp" class="login-inapp hidden">
+          <p><strong>Google không cho đăng nhập trong <span id="login-inapp-app">Zalo</span>.</strong> Mở trang này bằng Chrome hoặc Safari rồi bấm Google lại nhé:</p>
+          <ol>
+            <li>Bấm <strong>•••</strong> (góc trên) → <strong>Mở bằng trình duyệt</strong>.</li>
+            <li>Hoặc sao chép link rồi dán vào Chrome / Safari.</li>
+          </ol>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-login-copy-link">Sao chép link trang</button>
+        </div>
+        <p class="muted small login-fineprint">Không bắt buộc. Vào buổi, xem số tiền, quét mã QR và bấm "Mình đã chuyển" vẫn không cần đăng nhập. SmashPay chỉ lấy <strong>tên</strong> và mã tài khoản của bạn ở Zalo / Facebook / Google, không lấy danh bạ, không đăng gì thay bạn.</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-login-merge" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="login-merge-title">
+    <div class="modal-card login-card">
+      <div class="modal-head">
+        <h3 id="login-merge-title">Cùng một người?</h3>
+        <button class="icon-close" data-close-modal="modal-login-merge" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="login-merge-text"></p>
+        <div class="login-merge-actions">
+          <button type="button" class="btn btn-primary btn-gradient" data-login-merge="yes">Đúng, gộp làm một</button>
+          <button type="button" class="btn btn-secondary" data-login-merge="no" id="btn-login-merge-no">Không, tách riêng</button>
+        </div>
+        <p class="muted small" style="margin-top:10px;">Gộp thì đăng nhập bằng cách nào cũng ra cùng một tài khoản, giữ đủ nhóm và tên của bạn.</p>
       </div>
     </div>
   </div>

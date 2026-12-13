@@ -1217,7 +1217,7 @@
       case "site":
         return cfg.site?.google_verification ? "Đã có thẻ xác minh" : "Chưa xác minh";
       case "features": {
-        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery"];
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login"];
         const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
         return `${on}/${keys.length} đang bật`;
       }
@@ -1875,6 +1875,7 @@
           ["prize_draw", "Rút thăm quà có giá trị", "Quà có giá trị (ống cầu, voucher đối tác) có thể bị coi là khuyến mại có thưởng — cần hỏi luật về thể lệ / đăng ký trước khi bật. Quay may mắn trong buổi (ai mua nước) không cần công tắc này."],
           ["shuttle_redeem_orders", "Đổi điểm lấy ống cầu thật", "Bật là app gửi đơn đổi quà thật — cần có shop đồng ý giao, giá ống cầu và cách đối soát. Điểm tích vẫn chạy khi tắt."],
           ["open_discovery", "Tìm kèo cho người lạ (ngoài nhóm)", "Người lạ thấy lịch đánh của nhóm và xin vào. Cần quy định chặn spam / báo xấu và đồng ý của trưởng nhóm trước khi bật."],
+          ["host_login", "Bắt host đăng nhập (Zalo / Facebook / Google)", "Chỉ bật sau khi đã đăng ký app với Zalo / Meta / Google và điền khóa ở biến môi trường máy chủ (xem tài liệu bàn giao, Đợt 7). Bật thì: tạo nhóm mới cần đăng nhập; nhóm nào host đã đăng nhập 1 lần thì việc của host (sửa buổi, đánh dấu đã thu, cài đặt) cần đăng nhập — máy chủ nhóm chưa đăng nhập tạm thành máy thành viên. Nhóm cũ chưa ai đăng nhập vẫn chạy như cũ. Người chơi không bao giờ phải đăng nhập để trả tiền."],
         ]
           .map(
             ([key, label, note]) => `<div class="admin-feature-row">

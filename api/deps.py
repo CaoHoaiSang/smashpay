@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 from fastapi import Depends, Header, HTTPException, Request
 
 from database import db_cursor
-from monetization import get_admin_key, pro_is_active
+from monetization import feature_on, get_admin_key, pro_is_active
 from rate_limit import SlidingWindowLimiter
 
 # One process serves every group, so throttle the anonymous endpoints per client IP.
@@ -36,6 +36,8 @@ _fund_link_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 _pay_link_limiter = SlidingWindowLimiter(limit=30, window_seconds=3600)
 # SePay webhook calls with a wrong token or key, per IP (stops guessing).
 _autopay_failures = SlidingWindowLimiter(limit=20, window_seconds=600)
+# Đăng nhập nhanh (Đợt 7): starting a login with Zalo / Facebook / Google, per IP.
+_login_start_limiter = SlidingWindowLimiter(limit=30, window_seconds=600)
 MIN_ADMIN_KEY_LEN_FOR_WRITE = 12
 
 
@@ -57,18 +59,79 @@ def reset_limiters() -> None:
         _fund_link_limiter,
         _pay_link_limiter,
         _autopay_failures,
+        _login_start_limiter,
     ):
         limiter.clear()
 
 
-def require_access(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+# ---------- Đăng nhập nhanh (Đợt 7) ----------
+# An optional login, kept in an httpOnly cookie like the admin page (6.1). Paying, signing up
+# and reading a group never need it. With `features.host_login` on, a group whose host has
+# logged in once ("claimed") needs a logged-in host for owner actions: an owner device that
+# is not logged in is served as a member, so every owner check in the app follows.
+LOGIN_COOKIE = "smashpay_login"
+LOGIN_COOKIE_PATH = "/api"
+LOGIN_SECONDS = 180 * 86400
+LOGIN_TOUCH_SECONDS = 3600  # refresh last_seen / expiry at most once an hour
+LOGIN_HEADER = "X-SmashPay-Login"  # on a 403: "host" = log in to do this
+
+
+def login_session_id(token: str) -> str:
+    return hashlib.sha256(f"login\n{token}".encode()).hexdigest()
+
+
+def login_account_id(request: Request) -> Optional[int]:
+    """The logged-in account of this browser, or None. Rolls the 180-day expiry on use."""
+    token = request.cookies.get(LOGIN_COOKIE, "")
+    if not token or len(token) > 200:
+        return None
+    sid = login_session_id(token)
+    now = time.time()
+    with db_cursor() as cur:
+        cur.execute("SELECT account_id, last_seen, expires_at FROM account_sessions WHERE id = ?", (sid,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        if float(row["expires_at"]) <= now:
+            cur.execute("DELETE FROM account_sessions WHERE id = ?", (sid,))
+            return None
+        if now - float(row["last_seen"]) > LOGIN_TOUCH_SECONDS:
+            cur.execute(
+                "UPDATE account_sessions SET last_seen = ?, expires_at = ? WHERE id = ?",
+                (now, now + LOGIN_SECONDS, sid),
+            )
+        return int(row["account_id"])
+
+
+def group_claimed(cur, group_id: int) -> bool:
+    """A host of this group has logged in at least once."""
+    cur.execute("SELECT 1 FROM account_links WHERE group_id = ? AND role = 'owner' LIMIT 1", (group_id,))
+    return cur.fetchone() is not None
+
+
+def is_group_host(cur, account_id: Optional[int], group_id: int) -> bool:
+    if not account_id:
+        return False
+    cur.execute(
+        "SELECT 1 FROM account_links WHERE account_id = ? AND group_id = ? AND role = 'owner'",
+        (account_id, group_id),
+    )
+    return cur.fetchone() is not None
+
+
+def login_required_error(detail: str = "Việc này cần host đăng nhập. Bấm Đăng nhập rồi làm lại nhé.") -> HTTPException:
+    # 403, not 401: a 401 makes the app forget the group on this phone.
+    return HTTPException(status_code=403, detail=detail, headers={LOGIN_HEADER: "host"})
+
+
+def require_access(request: Request, authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Hãy vào nhóm trước.")
     token = authorization.split(" ", 1)[1].strip()
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT t.token, t.role, t.group_id, t.label, t.device_key, t.status,
+            SELECT t.token, t.role, t.group_id, t.label, t.device_key, t.status, t.account_id,
                    g.name, g.invite_code, g.owner_code, g.plan, g.pro_until
             FROM access_tokens t
             JOIN groups g ON g.id = t.group_id
@@ -79,7 +142,24 @@ def require_access(authorization: Optional[str] = Header(default=None)) -> Dict[
         row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=401, detail="Phiên nhóm không còn. Hãy vào lại bằng mã nhóm.")
-    return dict(row)
+    access = dict(row)
+    access["host_needs_login"] = False
+    group_id = int(access["group_id"])
+    if access["role"] == "owner":
+        if feature_on("host_login"):
+            account_id = login_account_id(request)
+            with db_cursor() as cur:
+                if group_claimed(cur, group_id) and not is_group_host(cur, account_id, group_id):
+                    access["role"] = "member"
+                    access["host_needs_login"] = True
+    elif access.get("account_id") and request.cookies.get(LOGIN_COOKIE):
+        # Đồng host follows the account: a logged-in host is host on any of their phones.
+        account_id = login_account_id(request)
+        if account_id and account_id == access["account_id"]:
+            with db_cursor() as cur:
+                if is_group_host(cur, account_id, group_id):
+                    access["role"] = "owner"
+    return access
 
 
 def _optional_group_id(authorization: Optional[str]) -> Optional[int]:
@@ -99,6 +179,8 @@ def _optional_group_id(authorization: Optional[str]) -> Optional[int]:
 
 def require_owner(access: Dict[str, Any] = Depends(require_access)) -> Dict[str, Any]:
     if access["role"] != "owner":
+        if access.get("host_needs_login"):
+            raise login_required_error()
         raise HTTPException(status_code=403, detail="Chỉ chủ nhóm làm được việc này.")
     return access
 
