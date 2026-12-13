@@ -73,6 +73,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "zalo_short",
         "notice_switch",
         "discover_open",
+        "host_tool",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]

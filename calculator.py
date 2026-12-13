@@ -98,39 +98,90 @@ def _reshape(member: Dict[str, Any], cats: Dict[str, int], new_total: int) -> in
     return delta
 
 
+def _signed_split(total: int, weights: List[int]) -> List[int]:
+    """_proportional for a total that may be negative (a refund spreads like a cost)."""
+    if total >= 0:
+        return _proportional(total, weights)
+    return [-part for part in _proportional(-total, weights)]
+
+
+def _add_spread(member: Dict[str, Any], weights: Dict[str, int], delta: int) -> None:
+    """Add `delta` (any sign) to a member's consumption, spread over `weights`' categories."""
+    keys = list(weights.keys()) or ["court"]
+    parts = _signed_split(delta, [weights.get(k, 0) for k in keys])
+    for key, part in zip(keys, parts):
+        member["breakdown"][key] += part
+    member["consumed"] += delta
+
+
 def _apply_guest_fee(
     member_map: Dict[int, Dict[str, Any]],
     shared: Dict[int, Dict[str, int]],
     guest_ids: set,
     guest_fee: int,
     warnings: List[str],
+    guest_fee_female: int = 0,
+    genders: Optional[Dict[int, str]] = None,
+    exact: bool = False,
+    shared_paid: Optional[Dict[int, Dict[str, int]]] = None,
 ) -> Dict[str, Any]:
     """Drop-in players pay a fixed amount for the court and shuttles split evenly;
     regular members share what is left. Drinks, food and parking are not touched.
 
-    The guests' total is capped at the whole shared pool so regulars never go below zero.
+    guest_fee is the price for everyone; guest_fee_female (> 0) replaces it for guests
+    marked female. A guest whose price is 0 splits evenly like a regular. Old sessions
+    only have guest_fee, so they stay exactly as before.
+
+    Old sessions (exact=False): the guests' total is capped at the whole shared pool so
+    regulars never go below zero, and a session of guests only is split evenly.
+
+    Sessions made since the guest prices for men and women (exact=True, sessions.guest_exact):
+    every guest pays exactly their price. What is left of the court and shuttle cost, which
+    may be negative when guests pay more, goes to the regular players in proportion to their
+    share; with no regular player it goes to whoever paid the court and shuttles (a host
+    running an evening for drop-in players keeps the difference or covers the gap).
     """
-    info: Dict[str, Any] = {"fee": max(0, int(guest_fee or 0)), "per_guest": 0, "guest_ids": [], "applied": False}
-    if info["fee"] <= 0:
+    fee = max(0, int(guest_fee or 0))
+    fee_f = max(0, int(guest_fee_female or 0))
+    genders = genders or {}
+    info: Dict[str, Any] = {
+        "fee": fee,
+        "fee_female": fee_f,
+        "per_guest": 0,
+        "guest_ids": [],
+        "applied": False,
+    }
+
+    def price(pid: int) -> int:
+        return fee_f if fee_f > 0 and genders.get(pid) == "f" else fee
+
+    if fee <= 0 and fee_f <= 0:
         return info
-    guests = sorted(pid for pid, cats in shared.items() if pid in guest_ids and sum(cats.values()) > 0)
-    regulars = sorted(pid for pid, cats in shared.items() if pid not in guest_ids and sum(cats.values()) > 0)
+    guests = sorted(
+        pid for pid, cats in shared.items() if pid in guest_ids and sum(cats.values()) > 0 and price(pid) > 0
+    )
+    regulars = sorted(pid for pid, cats in shared.items() if pid not in guests and sum(cats.values()) > 0)
     if not guests:
         return info
     info["guest_ids"] = guests
+    pool = sum(sum(cats.values()) for cats in shared.values())
+    if exact:
+        payers = {pid: cats for pid, cats in (shared_paid or {}).items() if sum(cats.values()) > 0}
+        if regulars or payers:
+            return _apply_exact_guest_prices(member_map, shared, guests, regulars, payers, price, info)
     if not regulars:
         warnings.append("Buổi này chỉ có khách vãng lai nên vẫn chia đều, chưa áp giá cố định cho khách.")
         return info
 
-    pool = sum(sum(cats.values()) for cats in shared.values())
-    if info["fee"] * len(guests) > pool:
-        guest_totals = _split_integer_evenly(pool, len(guests))
+    wanted = [price(pid) for pid in guests]
+    if sum(wanted) > pool:
+        guest_totals = _proportional(pool, wanted)
         warnings.append(
-            f"Giá khách vãng lai ({_format_vnd(info['fee'])}/người) vượt tổng tiền sân + cầu của buổi — "
-            f"mỗi khách chỉ tính {_format_vnd(max(guest_totals))}."
+            "Giá khách vãng lai vượt tổng tiền sân + cầu của buổi — "
+            f"mỗi khách chỉ tính tối đa {_format_vnd(max(guest_totals))}."
         )
     else:
-        guest_totals = [info["fee"]] * len(guests)
+        guest_totals = wanted
 
     guest_delta = 0
     for pid, total in zip(guests, guest_totals):
@@ -142,6 +193,42 @@ def _apply_guest_fee(
         _reshape(member_map[pid], shared[pid], total)
 
     info["per_guest"] = max(guest_totals)
+    info["prices"] = {str(pid): total for pid, total in zip(guests, guest_totals)}
+    info["applied"] = True
+    return info
+
+
+def _apply_exact_guest_prices(
+    member_map: Dict[int, Dict[str, Any]],
+    shared: Dict[int, Dict[str, int]],
+    guests: List[int],
+    regulars: List[int],
+    payers: Dict[int, Dict[str, int]],
+    price,
+    info: Dict[str, Any],
+) -> Dict[str, Any]:
+    guest_delta = 0
+    prices = {}
+    for pid in guests:
+        prices[str(pid)] = price(pid)
+        guest_delta += _reshape(member_map[pid], shared[pid], price(pid))
+    if regulars:
+        old = [sum(shared[pid].values()) for pid in regulars]
+        new = _signed_split(sum(old) - guest_delta, old)
+        for pid, before, after in zip(regulars, old, new):
+            _add_spread(member_map[pid], shared[pid], after - before)
+        info["absorbed_by"] = regulars
+    else:
+        ids = sorted(payers)
+        parts = _signed_split(-guest_delta, [sum(payers[pid].values()) for pid in ids])
+        for pid, part in zip(ids, parts):
+            _add_spread(member_map[pid], payers[pid], part)
+        info["absorbed_by"] = ids
+    info["per_guest"] = max(prices.values())
+    info["prices"] = prices
+    # > 0: guests paid more than an even share (the regulars or the host keep it); < 0: they cover it.
+    info["margin"] = guest_delta
+    info["exact"] = True
     info["applied"] = True
     return info
 
@@ -262,6 +349,8 @@ def calculate_session_summary(
     expenses: List[Dict[str, Any]],
     guest_fee: int = 0,
     prepayments: Optional[List[Dict[str, Any]]] = None,
+    guest_fee_female: int = 0,
+    guest_exact: bool = False,
 ) -> Dict[str, Any]:
     """
     Calculate per-member breakdown, net balances, and minimum transfers.
@@ -293,11 +382,15 @@ def calculate_session_summary(
 
     guest_fee > 0: drop-in players (is_regular falsy) pay exactly that amount for the
     court and shuttle costs split evenly; regular members share the rest (see _apply_guest_fee).
+    guest_fee_female > 0: the price for guests whose member gender is "f".
+    guest_exact: guests pay exactly their price, uncapped (sessions made since Đợt 3.3).
     """
     member_map: Dict[int, Dict[str, Any]] = {}
     guest_ids = set()
+    genders: Dict[int, str] = {}
     for m in participants:
         mid = int(m["id"])
+        genders[mid] = str(m.get("gender") or "")
         # A session snapshot (is_guest) wins over the member's current label.
         is_guest = bool(m["is_guest"]) if "is_guest" in m and m["is_guest"] is not None else not m.get("is_regular", 1)
         if is_guest:
@@ -357,6 +450,7 @@ def calculate_session_summary(
     }
     warnings: List[str] = []
     shared: Dict[int, Dict[str, int]] = {}
+    shared_paid: Dict[int, Dict[str, int]] = {}  # who paid the court / shuttles, by category
     expense_computed_totals: Dict[int, int] = {}
     expense_meta: Dict[int, Dict[str, int]] = {}
 
@@ -448,6 +542,9 @@ def calculate_session_summary(
                 if cat in GUEST_FEE_CATEGORIES:
                     bucket = shared.setdefault(pid, {})
                     bucket[cat] = bucket.get(cat, 0) + share
+            if cat in GUEST_FEE_CATEGORIES and payer_id is not None and splittable_amount > 0:
+                paid_bucket = shared_paid.setdefault(payer_id, {})
+                paid_bucket[cat] = paid_bucket.get(cat, 0) + splittable_amount
 
             category_totals[cat] += splittable_amount
             expense_computed_totals[exp_id] = splittable_amount
@@ -522,7 +619,9 @@ def calculate_session_summary(
             expense_meta[exp_id] = blank_meta(invoice_total)
 
     # 2b. Fixed price for drop-in players
-    guest_info = _apply_guest_fee(member_map, shared, guest_ids, guest_fee, warnings)
+    guest_info = _apply_guest_fee(
+        member_map, shared, guest_ids, guest_fee, warnings, guest_fee_female, genders, guest_exact, shared_paid
+    )
     for mid, info in member_map.items():
         info["is_guest"] = mid in guest_ids
 

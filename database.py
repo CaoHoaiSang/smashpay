@@ -188,6 +188,7 @@ def init_db() -> None:
         _ensure_monetization_tables(cur)
         _ensure_match_tables(cur)
         _ensure_signup_tables(cur)
+        _ensure_recruit_columns(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
         _ensure_open_tour_tables(cur)
@@ -702,6 +703,30 @@ def _ensure_signup_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_session_prepayments ON session_prepayments(session_id);
         """
     )
+
+
+def _ensure_recruit_columns(cur) -> None:
+    """Tuyển vãng lai (Đợt 3.2–3.3): male / female price, wanted level range, courts, what the
+    price covers and the shuttle on a signup sheet; gender + level a player picks when signing
+    up; a female drop-in price on sessions and a gender on members. Safe on every startup."""
+    for stmt in (
+        "ALTER TABLE signups ADD COLUMN fee_female INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE signups ADD COLUMN level_min TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signups ADD COLUMN level_max TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signups ADD COLUMN courts INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE signups ADD COLUMN includes TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signups ADD COLUMN shuttle TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signup_entries ADD COLUMN gender TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signup_entries ADD COLUMN level TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE sessions ADD COLUMN guest_fee_female INTEGER NOT NULL DEFAULT 0",
+        # 0 for every session made before Đợt 3.3, so their money never changes; new sessions get 1.
+        "ALTER TABLE sessions ADD COLUMN guest_exact INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE members ADD COLUMN gender TEXT NOT NULL DEFAULT ''",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
 
 
 def _ensure_guest_fee_columns(cur) -> None:

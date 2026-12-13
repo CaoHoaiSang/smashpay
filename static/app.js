@@ -289,6 +289,14 @@ function vnd(n) {
   return num.toLocaleString("vi-VN") + "đ";
 }
 
+// Short price for posts and chips: 60000 → "60k", 62500 → "62,5k", 1500000 → "1,5tr".
+function vndShort(n) {
+  const num = Math.round(Number(n) || 0);
+  if (Math.abs(num) >= 1000000) return `${(num / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 2 })}tr`;
+  if (Math.abs(num) >= 1000) return `${(num / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}k`;
+  return vnd(num);
+}
+
 function formatSigned(n) {
   const num = Number(n) || 0;
   return (num > 0 ? "+" : "") + vnd(num);
@@ -1389,6 +1397,7 @@ function switchTab(tabName, opts = {}) {
       loadFund();
       loadShuttles();
       loadAutopay();
+      loadHostPnl();
     }
   }
   if (tabName === "discover") renderDiscover();
@@ -5128,8 +5137,10 @@ function signupWhen(startsAt) {
   return `${weekday}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}${time ? ` · ${time}` : ""}`;
 }
 
-function signupLink(token) {
-  return `${window.location.origin}/?dk=${encodeURIComponent(token)}`;
+// src marks where the link was shared from (tuyen = recruit post, conslot = "còn 2 chỗ"),
+// so the owner can see which post brings people (signup_view src_<src>).
+function signupLink(token, src = "") {
+  return `${window.location.origin}/?dk=${encodeURIComponent(token)}${src ? `&src=${encodeURIComponent(src)}` : ""}`;
 }
 
 function signupSeatsText(s) {
@@ -5380,6 +5391,13 @@ function openSignupCreate() {
   document.getElementById("input-signup-venue").value = last?.venue || "";
   document.getElementById("input-signup-slots").value = last?.slots || 12;
   document.getElementById("input-signup-fee").value = last?.guest_fee || "";
+  document.getElementById("input-signup-fee-female").value = last?.fee_female || "";
+  document.getElementById("input-signup-courts").value = last?.courts || "";
+  document.getElementById("input-signup-includes").value = last?.includes || "";
+  document.getElementById("input-signup-shuttle").value = last?.shuttle || "";
+  fillLevelSelect("select-signup-level-min", last?.level_min || "", "Mọi trình");
+  fillLevelSelect("select-signup-level-max", last?.level_max || "", "Mọi trình");
+  document.getElementById("signup-recruit-fields").open = Boolean(last?.level_min || last?.level_max || last?.includes || last?.shuttle);
   document.getElementById("input-signup-note").value = "";
   document.getElementById("signup-vibe-new").innerHTML = signupVibeInputsHtml(last?.level || "", last?.tags || [], "select-signup");
   document.getElementById("input-signup-repeat").checked = Boolean(last?.repeat_weekly);
@@ -5389,6 +5407,488 @@ function openSignupCreate() {
   document.getElementById("input-signup-deposit").value = !locked && last?.deposit ? last.deposit : "";
   document.getElementById("select-signup-deposit-to").innerHTML = signupDepositReceiverOptions(last?.deposit_member_id);
   openModal("modal-signup-new");
+}
+
+// ----- Tuyển vãng lai (Đợt 3.2–3.3) -----
+// Levels on the scale groups already use in their Zalo posts, weakest first.
+const LEVEL_SCALE = ["Y", "TBY", "TB", "TB+", "TBK", "K"];
+const LEVEL_NAMES = { Y: "Yếu", TBY: "Trung bình yếu", TB: "Trung bình", "TB+": "Trung bình +", TBK: "Trung bình khá", K: "Khá" };
+const SIGNUP_PROFILE_KEY = "smashpay.signupProfile"; // {gender, level} the player picked last time
+
+function levelOptions(value, emptyLabel) {
+  return (
+    `<option value="">${escapeHtml(emptyLabel)}</option>` +
+    LEVEL_SCALE.map((l) => `<option value="${l}" ${l === value ? "selected" : ""}>${l} · ${escapeHtml(LEVEL_NAMES[l])}</option>`).join("")
+  );
+}
+
+function fillLevelSelect(id, value, emptyLabel) {
+  const el = document.getElementById(id);
+  if (el) el.innerHTML = levelOptions(value, emptyLabel);
+}
+
+function recruitLevelText(s) {
+  const lo = s.level_min || "";
+  const hi = s.level_max || "";
+  if (!lo && !hi) return "";
+  if (lo && hi) return lo === hi ? lo : `${lo} → ${hi}`;
+  return lo ? `từ ${lo}` : `đến ${hi}`;
+}
+
+// Free places from the list itself (never a typed number), so the post can't promise a place that is gone.
+function signupSeatsLeft(s) {
+  if (!s.slots) return null;
+  return Math.max(0, s.slots - (s.going || []).length);
+}
+
+function signupWantsProfile(s) {
+  return Boolean(Number(s.fee_female) > 0 || s.level_min || s.level_max);
+}
+
+function signupPriceText(s, short = true) {
+  return guestPriceText({ fee: s.guest_fee, fee_female: s.fee_female }, short);
+}
+
+function recruitIsLastCall(s) {
+  const left = signupSeatsLeft(s);
+  return left !== null && left > 0 && left <= 2;
+}
+
+function recruitText(s) {
+  const left = signupSeatsLeft(s);
+  const lastCall = recruitIsLastCall(s);
+  const price = signupPriceText(s);
+  const place = [s.venue, Number(s.courts) > 0 ? `${s.courts} sân` : ""].filter(Boolean).join(" · ");
+  const lines = [
+    lastCall ? `🔥 CÒN ${left} CHỖ · ${s.title}` : `🏸 TUYỂN VÃNG LAI · ${s.title}`,
+    `🗓️ ${signupWhen(s.starts_at)}`,
+    ...(place ? [`📍 ${place}`] : []),
+    ...(recruitLevelText(s) ? [`🎯 Trình: ${recruitLevelText(s)}`] : []),
+    ...(price ? [`💰 ${price}${s.includes ? ` (gồm ${s.includes})` : ""}`] : s.includes ? [`💰 Gồm ${s.includes}`] : []),
+    ...(s.shuttle ? [`🪶 Cầu: ${s.shuttle}`] : []),
+    left === null
+      ? `👥 Đã có ${(s.going || []).length} người — ai đánh ghi tên nhé`
+      : left > 0
+        ? `👥 Còn ${left} chỗ (đã có ${(s.going || []).length}/${s.slots})`
+        : `👥 Đã đủ ${s.slots} người — ghi tên vào danh sách chờ, ai nhường chỗ là bạn được lên`,
+    ...(s.deposit ? [`🎟️ Cọc giữ chỗ ${vndShort(s.deposit)} — trừ vào tiền buổi`] : []),
+    `👉 Ghi tên giữ chỗ: ${signupLink(s.token, lastCall ? "conslot" : "tuyen")}`,
+  ];
+  return lines.join("\n");
+}
+
+async function drawRecruitImage(canvas, s) {
+  const W = 1080;
+  const PAD = 72;
+  const ROW = 88;
+  const left = signupSeatsLeft(s);
+  const lastCall = recruitIsLastCall(s);
+  const [racket, cal, court, chart, piggy, tube, ticket] = await Promise.all(
+    ["racket", "calendar", "scorecard", "chart", "piggy", "tube", "ticket"].map(storyIcon)
+  );
+  const place = [s.venue, Number(s.courts) > 0 ? `${s.courts} sân` : ""].filter(Boolean).join(" · ");
+  const rows = [
+    [cal, signupWhen(s.starts_at), false],
+    [court, place, false],
+    [chart, recruitLevelText(s) ? `Trình ${recruitLevelText(s)}` : "", false],
+    [piggy, signupPriceText(s), true],
+    [ticket, s.includes ? `Gồm ${s.includes}` : "", false],
+    [tube, s.shuttle ? `Cầu ${s.shuttle}` : "", false],
+  ].filter(([, text]) => text);
+
+  // Lay out first, then size the canvas (4:5 at least, taller only when the post needs it).
+  const ctx = canvas.getContext("2d");
+  ctx.font = `800 70px ${SHARE_FONT}`;
+  const titleLines = wrapLines(ctx, s.title || "Buổi cầu lông", W - PAD * 2).slice(0, 2);
+  const TITLE_Y = 280;
+  const cardY = TITLE_Y + (titleLines.length - 1) * 80 + 56;
+  const cardH = rows.length * ROW + 40;
+  const badgeY = cardY + cardH + 44;
+  const subY = badgeY + 166;
+  const FOOT_H = 116;
+  const H = Math.max(1350, subY + 46 + FOOT_H + 40);
+  const footY = H - FOOT_H - 40;
+  canvas.width = W;
+  canvas.height = H;
+
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, lastCall ? "#fff1f2" : "#ecfdf5");
+  bg.addColorStop(1, lastCall ? "#fef3c7" : "#fdf2f8");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  // Soft blobs and sparkles, like the rest of the app's art.
+  [["#bbf7d0", 960, 150, 190], ["#fbcfe8", 90, H - 170, 220], ["#fde68a", 1000, H - 130, 120]].forEach(([c, x, y, r]) => {
+    ctx.fillStyle = c;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  const sparkle = (x, y, r) => {
+    ctx.fillStyle = "#facc15";
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.quadraticCurveTo(x, y, x, y + r);
+    ctx.quadraticCurveTo(x, y, x - r, y);
+    ctx.quadraticCurveTo(x, y, x, y - r);
+    ctx.fill();
+  };
+  sparkle(900, 90, 22);
+  sparkle(980, 300, 14);
+  sparkle(140, footY - 60, 16);
+
+  // Header: kicker + group, then the title.
+  if (racket) ctx.drawImage(racket, PAD, 64, 120, 120);
+  ctx.fillStyle = lastCall ? "#be123c" : "#047857";
+  ctx.font = `800 44px ${SHARE_FONT}`;
+  ctx.fillText(lastCall ? `CÒN ${left} CHỖ!` : "TUYỂN VÃNG LAI", PAD + 144, 112);
+  ctx.fillStyle = "#475569";
+  ctx.font = `600 32px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, state.group?.name || "Nhóm cầu lông", W - PAD * 2 - 144), PAD + 144, 162);
+  ctx.fillStyle = "#0f172a";
+  ctx.font = `800 70px ${SHARE_FONT}`;
+  titleLines.forEach((line, i) => ctx.fillText(fitText(ctx, line, W - PAD * 2), PAD, TITLE_Y + i * 80));
+
+  // Facts card.
+  roundRect(ctx, PAD - 8, cardY, W - PAD * 2 + 16, cardH, 40);
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.fill();
+  ctx.strokeStyle = lastCall ? "#fecdd3" : "#a7f3d0";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  rows.forEach(([icon, text, strong], i) => {
+    const ry = cardY + 20 + i * ROW;
+    if (icon) ctx.drawImage(icon, PAD + 20, ry + 10, 64, 64);
+    ctx.fillStyle = "#1e293b";
+    ctx.font = `${strong ? 800 : 650} ${strong ? 44 : 38}px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, text, W - PAD * 2 - 140), PAD + 108, ry + 56);
+  });
+
+  // Seats badge: counted from the list, never typed.
+  const going = (s.going || []).length;
+  const seatText = left === null ? `Đã có ${going} người` : left > 0 ? `Còn ${left} chỗ` : "Đã đủ — ghi tên chờ";
+  const sub = left === null ? "ghi tên giữ chỗ" : `${going}/${s.slots} đã ghi tên`;
+  ctx.font = `800 64px ${SHARE_FONT}`;
+  const bw = Math.min(W - PAD * 2, ctx.measureText(seatText).width + 120);
+  roundRect(ctx, (W - bw) / 2, badgeY, bw, 120, 60);
+  const warm = lastCall || left === 0;
+  const badge = ctx.createLinearGradient(0, badgeY, 0, badgeY + 120);
+  badge.addColorStop(0, warm ? "#fb7185" : "#34d399");
+  badge.addColorStop(1, warm ? "#e11d48" : "#059669");
+  ctx.fillStyle = badge;
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.fillText(seatText, W / 2, badgeY + 82);
+  ctx.fillStyle = "#475569";
+  ctx.font = `600 32px ${SHARE_FONT}`;
+  ctx.fillText(sub, W / 2, subY);
+  ctx.textAlign = "left";
+
+  // Footer: where to sign up.
+  roundRect(ctx, PAD - 8, footY, W - PAD * 2 + 16, FOOT_H, 32);
+  ctx.fillStyle = "#0f766e";
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `700 34px ${SHARE_FONT}`;
+  ctx.fillText("Ghi tên giữ chỗ tại link trong tin nhắn", PAD + 28, footY + 50);
+  ctx.font = `500 28px ${SHARE_FONT}`;
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.fillText(fitText(ctx, `${window.location.host}/?dk=${s.token} · SmashPay`, W - PAD * 2 - 56), PAD + 28, footY + 92);
+}
+
+async function openRecruitPost(s) {
+  const lastCall = recruitIsLastCall(s);
+  const text = recruitText(s);
+  trackMonetizationEvent("signup_share", lastCall ? "recruit_last" : "recruit");
+  try {
+    const canvas = document.createElement("canvas");
+    await drawRecruitImage(canvas, s);
+    await presentShareImage(canvas, {
+      fileName: `tuyen-vang-lai-${String(s.starts_at || "").slice(0, 10)}.png`,
+      text,
+      title: lastCall ? `Báo còn ${signupSeatsLeft(s)} chỗ` : "Bài tuyển vãng lai",
+      hint: "Gửi ảnh vào nhóm Zalo / Facebook tuyển giao lưu, kèm chữ có link ghi tên. Số chỗ còn lấy từ danh sách đăng ký lúc này.",
+      source: lastCall ? "recruit_last" : "recruit",
+    });
+  } catch (err) {
+    showToast(err.message || "Không tạo được ảnh.");
+  }
+}
+
+function signupProfile() {
+  try {
+    const p = JSON.parse(localStorage.getItem(SIGNUP_PROFILE_KEY) || "{}");
+    return { gender: ["m", "f"].includes(p.gender) ? p.gender : "", level: LEVEL_SCALE.includes(p.level) ? p.level : "" };
+  } catch (_) {
+    return { gender: "", level: "" };
+  }
+}
+
+function signupProfileHtml(s) {
+  if (!signupWantsProfile(s)) return "";
+  const p = signupProfile();
+  const chip = (attr, value, label, on) =>
+    `<button type="button" class="pick-chip ${on ? "active" : ""}" data-${attr}="${value}" aria-pressed="${on ? "true" : "false"}">${label}</button>`;
+  return `<div class="signup-profile">
+      <div class="pick-row" data-profile-gender>${chip("pg", "m", "Nam", p.gender === "m")}${chip("pg", "f", "Nữ", p.gender === "f")}</div>
+      <div class="pick-row pick-row-scroll" data-profile-level>${LEVEL_SCALE.map((l) => chip("pl", l, l, p.level === l)).join("")}</div>
+      <small class="muted">Trình của bạn (tự chọn, chỉ trưởng nhóm thấy) · ${escapeHtml(
+        recruitLevelText(s) ? `buổi này tuyển ${recruitLevelText(s)}` : "chọn để nhóm chia cặp cân sức"
+      )}</small>
+    </div>`;
+}
+
+// ----- Đợt 3.4: giá hòa vốn và dư / bù của host -----
+const BREAKEVEN_KEY = "smashpay.breakeven"; // last inputs on this phone
+const beState = { buffer: 5000, femaleOff: 0, target: "" };
+
+// Court + shuttles → break-even per person, then a price rounded up to 5.000đ with the
+// buffer hosts usually add (5–15k). Female price = male price minus the chosen discount.
+function breakEvenPrice({ courts, hours, hourPrice, tubes, tubePrice, people, buffer = 0, femaleOff = 0, step = 5000 }) {
+  const court = Math.round(Math.max(0, courts) * Math.max(0, hours) * Math.max(0, hourPrice));
+  const shuttle = Math.round(Math.max(0, tubes) * Math.max(0, tubePrice));
+  const cost = court + shuttle;
+  const n = Math.max(0, Math.floor(people || 0));
+  if (!n || !cost) return { court, shuttle, cost, breakEven: 0, price: 0, priceF: 0, minPeople: 0, surplus: 0 };
+  const breakEven = Math.ceil(cost / n);
+  const price = Math.ceil((breakEven + Math.max(0, buffer)) / step) * step;
+  const priceF = Math.max(0, price - Math.max(0, femaleOff));
+  return { court, shuttle, cost, breakEven, price, priceF, minPeople: Math.ceil(cost / price), surplus: price * n - cost };
+}
+
+function beRead() {
+  const num = (id) => Number(document.getElementById(id).value) || 0;
+  return {
+    courts: num("be-courts"),
+    hours: num("be-hours"),
+    hourPrice: num("be-hour-price"),
+    tubes: num("be-tubes"),
+    tubePrice: num("be-tube-price"),
+    people: num("be-people"),
+    buffer: beState.buffer,
+    femaleOff: beState.femaleOff,
+  };
+}
+
+function bePickChips() {
+  document.querySelectorAll("#be-buffer [data-be-buffer]").forEach((b) => b.classList.toggle("active", Number(b.dataset.beBuffer) === beState.buffer));
+  document.querySelectorAll("#be-female-off [data-be-off]").forEach((b) => b.classList.toggle("active", Number(b.dataset.beOff) === beState.femaleOff));
+}
+
+function renderBreakEven() {
+  const input = beRead();
+  const r = breakEvenPrice(input);
+  const box = document.getElementById("be-result");
+  if (!box) return;
+  bePickChips();
+  try {
+    localStorage.setItem(BREAKEVEN_KEY, JSON.stringify(input));
+  } catch (_) {}
+  if (!r.cost || !input.people) {
+    box.innerHTML = `<p class="muted small">Nhập tiền sân, cầu và số người dự kiến để xem giá mỗi người.</p>`;
+    document.getElementById("btn-be-use").disabled = true;
+    return;
+  }
+  document.getElementById("btn-be-use").disabled = false;
+  const fewer = Math.max(1, input.people - 2);
+  const fewerResult = r.price * fewer - r.cost;
+  box.innerHTML = `
+    <div class="be-cost">Chi phí dự kiến <strong>${vnd(r.cost)}</strong> <span>sân ${vnd(r.court)}${r.shuttle ? ` · cầu ${vnd(r.shuttle)}` : ""}</span></div>
+    <div class="be-price">
+      <span>Giá gợi ý</span>
+      <strong>${r.priceF !== r.price ? `Nam ${vndShort(r.price)} · Nữ ${vndShort(r.priceF)}` : `${vndShort(r.price)}/người`}</strong>
+      <small>hòa vốn ${vnd(r.breakEven)}/người · làm tròn lên 5k</small>
+    </div>
+    <ul class="be-lines">
+      <li>Đủ ${input.people} người (giá nam): ${r.surplus >= 0 ? `dư ~${vnd(r.surplus)}` : `bù ${vnd(-r.surplus)}`}</li>
+      <li>Hòa vốn khi có từ <strong>${r.minPeople} người</strong></li>
+      ${fewer < input.people ? `<li>Chỉ ${fewer} người: ${fewerResult >= 0 ? `vẫn dư ${vnd(fewerResult)}` : `bù ${vnd(-fewerResult)}`}</li>` : ""}
+    </ul>`;
+}
+
+function openBreakEven(target = "") {
+  beState.target = target; // "signup" fills the sheet form's prices
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(BREAKEVEN_KEY) || "{}") || {};
+  } catch (_) {}
+  const fromForm = target === "signup";
+  const set = (id, v) => (document.getElementById(id).value = v || v === 0 ? v : "");
+  set("be-courts", (fromForm && Number(document.getElementById("input-signup-courts").value)) || saved.courts || 2);
+  set("be-hours", saved.hours || 2);
+  set("be-hour-price", saved.hourPrice || "");
+  set("be-tubes", saved.tubes || 1);
+  set("be-tube-price", saved.tubePrice || lastTubePrice() || "");
+  set("be-people", (fromForm && Number(document.getElementById("input-signup-slots").value)) || saved.people || 12);
+  beState.buffer = Number.isFinite(saved.buffer) ? saved.buffer : 5000;
+  beState.femaleOff = Number.isFinite(saved.femaleOff) ? saved.femaleOff : 0;
+  document.getElementById("btn-be-use").textContent = fromForm ? "Dùng giá này" : "Sao chép giá";
+  renderBreakEven();
+  trackMonetizationEvent("host_tool", `breakeven_${target || "card"}`);
+  openModal("modal-breakeven");
+}
+
+// Price of one tube from the shuttle stock, when the group keeps one.
+function lastTubePrice() {
+  const batches = shuttleState.data?.batches || [];
+  const b = batches.find((x) => Number(x.price_per_tube) > 0);
+  return b ? Number(b.price_per_tube) : 0;
+}
+
+function useBreakEven(e) {
+  e.preventDefault();
+  const r = breakEvenPrice(beRead());
+  if (!r.price) return;
+  if (beState.target === "signup") {
+    document.getElementById("input-signup-fee").value = r.price;
+    document.getElementById("input-signup-fee-female").value = r.priceF !== r.price ? r.priceF : "";
+    closeModal("modal-breakeven");
+    showToast(`Đã điền giá ${r.priceF !== r.price ? `nam ${vndShort(r.price)}, nữ ${vndShort(r.priceF)}` : vndShort(r.price)}.`);
+    return;
+  }
+  const text = `Giá mỗi người: ${r.priceF !== r.price ? `Nam ${vndShort(r.price)} · Nữ ${vndShort(r.priceF)}` : vndShort(r.price)} (chi phí ${vnd(r.cost)})`;
+  (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => showToast("Đã sao chép giá."))
+    .catch(() => window.prompt("Giá mỗi người:", text));
+}
+
+const hostPnlState = { month: "", data: null, loading: false };
+
+async function loadHostPnl() {
+  const card = document.getElementById("host-pnl-card");
+  if (!card) return;
+  if (!state.group || state.group.role !== "owner") {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  const me = getMe();
+  if (!me) {
+    hostPnlState.data = null;
+    return renderHostPnl();
+  }
+  hostPnlState.loading = true;
+  try {
+    const q = new URLSearchParams({ member_id: String(me) });
+    if (hostPnlState.month) q.set("month", hostPnlState.month);
+    hostPnlState.data = await api(`/api/host/pnl?${q}`);
+  } catch (err) {
+    hostPnlState.data = { error: err.message };
+  } finally {
+    hostPnlState.loading = false;
+  }
+  renderHostPnl();
+}
+
+function pnlWord(n) {
+  if (n > 0) return `Dư ${vnd(n)}`;
+  if (n < 0) return `Bù ${vnd(-n)}`;
+  return "Hòa vốn";
+}
+
+function renderHostPnl() {
+  const card = document.getElementById("host-pnl-card");
+  if (!card || card.classList.contains("hidden")) return;
+  const head = `<div class="section-head"><h3>${iconImg("piggy", "ico-title")} Dư / bù của bạn</h3></div>`;
+  const me = getMe();
+  if (!me) {
+    const options = state.members
+      .filter((m) => m.is_active !== 0)
+      .map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`)
+      .join("");
+    card.innerHTML = `${head}
+      <p class="muted small">Bạn đặt sân, mua cầu rồi thu tiền mọi người? Chọn tên bạn để xem mỗi buổi dư hay bù, cộng theo tháng. Chỉ máy chủ nhóm thấy.</p>
+      <div class="host-pnl-me"><select id="host-pnl-me-select" aria-label="Bạn là ai trong nhóm"><option value="">Bạn là ai?</option>${options}</select>
+      <button type="button" class="btn btn-ghost btn-sm" data-host-breakeven>Tính giá hòa vốn</button></div>`;
+    return;
+  }
+  const d = hostPnlState.data;
+  if (!d) {
+    card.innerHTML = `${head}<p class="muted small">Đang tính…</p>`;
+    return;
+  }
+  if (d.error) {
+    card.innerHTML = `${head}<p class="warning-banner">${escapeHtml(d.error)}</p>`;
+    return;
+  }
+  const months = d.months && d.months.length ? d.months : [d.month];
+  const monthSel = `<select id="host-pnl-month" aria-label="Tháng">${[...new Set([d.month, ...months])]
+    .sort()
+    .reverse()
+    .map((m) => `<option value="${m}" ${m === d.month ? "selected" : ""}>Tháng ${Number(m.slice(5))}/${m.slice(0, 4)}</option>`)
+    .join("")}</select>`;
+  const rows = d.sessions
+    .map(
+      (r) => `<li>
+        <button type="button" class="host-pnl-row" data-host-session="${r.session_id}">
+          <span class="host-pnl-title">${escapeHtml(r.title)} <small>${escapeHtml(r.played_at.split("-").reverse().slice(0, 2).join("/"))} · ${r.players} người</small></span>
+          <span class="host-pnl-nums">chi ${vndShort(r.spent)} · thu ${vndShort(r.collected)}${r.pending > 0 ? ` · chờ ${vndShort(r.pending)}` : ""}</span>
+          <strong class="${r.projected > 0 ? "is-pos" : r.projected < 0 ? "is-neg" : ""}">${escapeHtml(pnlWord(r.projected))}</strong>
+        </button>
+      </li>`
+    )
+    .join("");
+  card.innerHTML = `${head}
+    <div class="host-pnl-top">${monthSel}<button type="button" class="btn btn-ghost btn-sm" data-host-breakeven>Tính giá hòa vốn</button></div>
+    ${
+      d.count
+        ? `<div class="host-pnl-big ${d.projected > 0 ? "is-pos" : d.projected < 0 ? "is-neg" : ""}">
+            <strong>${escapeHtml(pnlWord(d.projected))}</strong>
+            <span>${d.count} buổi bạn ứng tiền${d.pending > 0 ? ` · tính cả ${vnd(d.pending)} còn chờ thu` : " · đã thu đủ"}</span>
+          </div>
+          <div class="host-pnl-stats">
+            <span>Đã chi <b>${vnd(d.spent)}</b></span>
+            <span>Đã thu <b>${vnd(d.collected)}</b></span>
+            <span>${d.pnl < 0 ? `Bạn đang ứng <b>${vnd(-d.pnl)}</b>` : d.pnl > 0 ? `Đã dư <b>${vnd(d.pnl)}</b>` : "Đã hòa vốn"}</span>
+          </div>
+          <ul class="host-pnl-list">${rows}</ul>`
+        : `<p class="muted small">Tháng này ${escapeHtml(d.member_name)} chưa ứng tiền buổi nào.</p>`
+    }
+    <p class="muted small host-pnl-foot">${escapeHtml(d.member_name)} · đã chi = tiền bạn trả sân, cầu… + tiền bạn chuyển cho người khác; đã thu = lượt chuyển cho bạn đã đánh dấu + tiền cọc. Bạn cũng chơi thì phần của bạn nằm trong số bù. <button type="button" class="link-btn" data-host-me-reset>Không phải bạn?</button></p>`;
+}
+
+function bindHostPnlEvents() {
+  const card = document.getElementById("host-pnl-card");
+  card?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-host-breakeven]")) return openBreakEven("card");
+    if (e.target.closest("[data-host-me-reset]")) {
+      setMe(0);
+      hostPnlState.data = null;
+      renderSessionHome();
+      return loadHostPnl();
+    }
+    const row = e.target.closest("[data-host-session]");
+    if (row) openSession(Number(row.dataset.hostSession));
+  });
+  card?.addEventListener("change", (e) => {
+    if (e.target.id === "host-pnl-me-select" && e.target.value) {
+      setMe(Number(e.target.value));
+      renderSessionHome();
+      return loadHostPnl();
+    }
+    if (e.target.id === "host-pnl-month") {
+      hostPnlState.month = e.target.value;
+      return loadHostPnl();
+    }
+  });
+  document.getElementById("form-breakeven")?.addEventListener("submit", useBreakEven);
+  document.getElementById("form-breakeven")?.addEventListener("input", renderBreakEven);
+  document.getElementById("form-breakeven")?.addEventListener("click", (e) => {
+    const buf = e.target.closest("[data-be-buffer]");
+    if (buf) {
+      beState.buffer = Number(buf.dataset.beBuffer);
+      return renderBreakEven();
+    }
+    const off = e.target.closest("[data-be-off]");
+    if (off) {
+      beState.femaleOff = Number(off.dataset.beOff);
+      return renderBreakEven();
+    }
+  });
+  document.getElementById("btn-signup-breakeven")?.addEventListener("click", () => openBreakEven("signup"));
 }
 
 function signupAutoTitle(iso) {
@@ -5427,6 +5927,12 @@ async function submitSignupCreate(e) {
         venue: document.getElementById("input-signup-venue").value.trim(),
         slots: readMoneyInput("input-signup-slots", 0),
         guest_fee: readMoneyInput("input-signup-fee", 0),
+        fee_female: readMoneyInput("input-signup-fee-female", 0),
+        courts: readMoneyInput("input-signup-courts", 0),
+        level_min: document.getElementById("select-signup-level-min").value,
+        level_max: document.getElementById("select-signup-level-max").value,
+        includes: document.getElementById("input-signup-includes").value.trim(),
+        shuttle: document.getElementById("input-signup-shuttle").value.trim(),
         note: document.getElementById("input-signup-note").value.trim(),
         repeat_weekly: document.getElementById("input-signup-repeat").checked,
         ...readSignupVibe(document.getElementById("signup-vibe-new")),
@@ -5626,7 +6132,7 @@ function signupShareText(s) {
       ? `🤝 Ghi tên là đi nhé — bận thì vào link bấm "Nhường chỗ" trước ${signupNoticeHours(s)} tiếng để bạn đang chờ vào thay`
       : `🤝 Ghi tên là đi nhé — bận thì vào link bấm "Nhường chỗ" sớm để nhóm biết số người`,
   ];
-  if (s.guest_fee) lines.push(`🎟️ Khách vãng lai: ${vnd(s.guest_fee)}/người`);
+  if (s.guest_fee || s.fee_female) lines.push(`🎟️ Khách vãng lai: ${signupPriceText(s, false)}`);
   if (s.note) lines.push(`📝 ${s.note}`);
   lines.push(`👉 ${signupLink(s.token)}`);
   if (s.repeat_weekly) lines.push("🔁 Lịch hằng tuần — link này dùng được mọi tuần, ghim lại nhé!");
@@ -5657,6 +6163,7 @@ function openSignupManage(id) {
   signupState.manageId = id;
   signupState.depositEdit = false;
   signupState.vibeOpen = false;
+  signupState.recruitOpen = false;
   renderSignupManage();
   openModal("modal-signup-manage");
 }
@@ -5680,7 +6187,13 @@ function renderSignupManage() {
   const person = (e, i, waiting) => `
     <li>
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
-      <span class="signup-person">${escapeHtml(e.name)}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
+      <span class="signup-person">${escapeHtml(e.name)}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}${
+        e.gender || e.level
+          ? ` <span class="signup-level-pill ${e.off_level ? "is-off" : ""}" title="${e.off_level ? "Lệch trình buổi này" : "Trình tự chọn"}">${escapeHtml(
+              [e.gender === "f" ? "Nữ" : e.gender === "m" ? "Nam" : "", e.level].filter(Boolean).join(" · ")
+            )}${e.off_level ? " · lệch trình" : ""}</span>`
+          : ""
+      }</span>
       ${paidBtn(e)}
       <button type="button" class="btn btn-ghost btn-xs" data-signup-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">Xóa</button>
     </li>`;
@@ -5737,8 +6250,20 @@ function renderSignupManage() {
       <span>${escapeHtml(signupWhen(s.starts_at))}${s.venue ? ` · ${escapeHtml(s.venue)}` : ""}</span>
       <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
     </div>
+    ${
+      s.off_level
+        ? `<p class="signup-off-note">${s.off_level} người ghi trình ngoài khoảng ${escapeHtml(recruitLevelText(s))} — xem trước khi chốt danh sách.</p>`
+        : ""
+    }
     <div class="signup-actions">
       <button type="button" class="btn btn-primary btn-sm" data-signup-share>Gửi link vào Zalo</button>
+      ${
+        s.status === "open" && !s.session_id
+          ? `<button type="button" class="btn ${recruitIsLastCall(s) ? "btn-danger-soft" : "btn-secondary"} btn-sm" data-signup-recruit>${
+              recruitIsLastCall(s) ? `Báo còn ${signupSeatsLeft(s)} chỗ` : "Tạo bài tuyển"
+            }</button>`
+          : ""
+      }
       ${
         s.session_id
           ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openSession(${s.session_id}); closeModal('modal-signup-manage')">Mở buổi đã tạo</button>`
@@ -5765,6 +6290,32 @@ function renderSignupManage() {
               signupVibeParts(s).length ? escapeHtml(signupVibeParts(s).join(" · ")) : "chưa ghi — giúp người mới dám đến"
             }</span></summary>
             <div class="signup-vibe-inputs" data-signup-vibe-box>${signupVibeInputsHtml(s.level, s.tags, "signup-manage")}</div>
+          </details>`
+    }
+    ${
+      s.session_id
+        ? ""
+        : `<details class="signup-recruit-edit" ${signupState.recruitOpen ? "open" : ""}>
+            <summary><strong>Giá và thông tin tuyển</strong> <span>${escapeHtml(
+              [signupPriceText(s), recruitLevelText(s) ? `trình ${recruitLevelText(s)}` : "", s.shuttle ? `cầu ${s.shuttle}` : ""].filter(Boolean).join(" · ") ||
+                "chưa ghi — hiện trên ảnh tuyển"
+            )}</span></summary>
+            <form data-signup-recruit-form>
+              <div class="form-row form-row-3">
+                <div class="form-group"><label>Giá nam</label><input type="number" name="guest_fee" min="0" step="1000" inputmode="numeric" value="${s.guest_fee || ""}" placeholder="Trống = chia đều" /></div>
+                <div class="form-group"><label>Giá nữ</label><input type="number" name="fee_female" min="0" step="1000" inputmode="numeric" value="${s.fee_female || ""}" placeholder="Như nam" /></div>
+                <div class="form-group"><label>Số sân</label><input type="number" name="courts" min="0" max="20" inputmode="numeric" value="${s.courts || ""}" /></div>
+              </div>
+              <div class="form-row">
+                <div class="form-group"><label>Trình từ</label><select name="level_min">${levelOptions(s.level_min, "Mọi trình")}</select></div>
+                <div class="form-group"><label>đến</label><select name="level_max">${levelOptions(s.level_max, "Mọi trình")}</select></div>
+              </div>
+              <div class="form-row">
+                <div class="form-group"><label>Giá gồm</label><input type="text" name="includes" maxlength="80" value="${escapeHtml(s.includes || "")}" placeholder="sân + cầu + nước" /></div>
+                <div class="form-group"><label>Loại cầu</label><input type="text" name="shuttle" maxlength="60" value="${escapeHtml(s.shuttle || "")}" list="signup-shuttle-names" /></div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-xs">Lưu</button>
+            </form>
           </details>`
     }
     ${depositBox ? `<div class="signup-deposit">${depositBox}</div>` : ""}
@@ -5819,6 +6370,7 @@ function bindSignupEvents() {
     const s = currentSignup();
     if (!s) return;
     if (e.target.closest("[data-signup-share]")) return shareSignup(s);
+    if (e.target.closest("[data-signup-recruit]")) return openRecruitPost(s);
     if (e.target.closest("[data-signup-notify]")) return notifySignupPromotions(s);
     if (e.target.closest("[data-signup-deposit-lock]")) return openDepositUpgrade();
     if (e.target.closest("[data-signup-deposit-edit]")) {
@@ -5902,6 +6454,31 @@ function bindSignupEvents() {
       });
     }
   });
+  manage?.addEventListener("submit", (e) => {
+    const form = e.target.closest("[data-signup-recruit-form]");
+    const s = currentSignup();
+    if (!form || !s) return;
+    e.preventDefault();
+    const f = new FormData(form);
+    const num = (k) => Math.max(0, Number(f.get(k)) || 0);
+    signupState.recruitOpen = true;
+    signupAction(
+      () =>
+        api(`/api/signups/${s.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            guest_fee: num("guest_fee"),
+            fee_female: num("fee_female"),
+            courts: num("courts"),
+            level_min: String(f.get("level_min") || ""),
+            level_max: String(f.get("level_max") || ""),
+            includes: String(f.get("includes") || "").trim(),
+            shuttle: String(f.get("shuttle") || "").trim(),
+          }),
+        }),
+      "Đã lưu — trang đăng ký và ảnh tuyển dùng thông tin mới."
+    );
+  });
   manage?.addEventListener("change", (e) => {
     const vibeBox = e.target.closest("[data-signup-vibe-box]");
     if (vibeBox && currentSignup()) {
@@ -5954,6 +6531,21 @@ function bindSignupEvents() {
     submitPublicSignup(e.target.querySelector("input"));
   });
   pub?.addEventListener("click", (e) => {
+    const pick = e.target.closest("[data-pg], [data-pl]");
+    if (pick) {
+      // One choice per row; tapping the chosen one again clears it.
+      const row = pick.parentElement;
+      const was = pick.classList.contains("active");
+      row.querySelectorAll(".pick-chip").forEach((b) => {
+        b.classList.remove("active");
+        b.setAttribute("aria-pressed", "false");
+      });
+      if (!was) {
+        pick.classList.add("active");
+        pick.setAttribute("aria-pressed", "true");
+      }
+      return;
+    }
     const cancel = e.target.closest("[data-signup-cancel]");
     if (cancel) return cancelPublicSignup(Number(cancel.dataset.signupCancel));
     if (e.target.closest("[data-signup-gaveup-share]")) return shareSignupGaveUp();
@@ -8190,7 +8782,8 @@ async function openPublicSignup(token) {
   document.getElementById("signup-public-body").innerHTML = `<p class="muted small">Đang mở danh sách…</p>`;
   try {
     signupState.publicData = await api(`/api/public/signups/${signupState.publicToken}`);
-    trackMonetizationEvent("signup_view", "link");
+    const src = (new URLSearchParams(window.location.search).get("src") || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 16);
+    trackMonetizationEvent("signup_view", src ? `src_${src.toLowerCase()}` : "link");
   } catch (err) {
     signupState.publicData = null;
     document.getElementById("signup-public-body").innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
@@ -8269,7 +8862,11 @@ function renderPublicSignup(highlightId = 0) {
     </div>
     <div class="signup-facts">
       <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
-      ${s.guest_fee ? `<span class="signup-fee-pill">Khách vãng lai: ${vnd(s.guest_fee)}/người</span>` : ""}
+      ${s.guest_fee || s.fee_female ? `<span class="signup-fee-pill">Khách vãng lai: ${escapeHtml(signupPriceText(s, false))}</span>` : ""}
+      ${recruitLevelText(s) ? `<span class="signup-fee-pill">Trình ${escapeHtml(recruitLevelText(s))}</span>` : ""}
+      ${Number(s.courts) > 0 ? `<span class="signup-vibe-pill">${s.courts} sân</span>` : ""}
+      ${s.includes ? `<span class="signup-vibe-pill">Gồm ${escapeHtml(s.includes)}</span>` : ""}
+      ${s.shuttle ? `<span class="signup-vibe-pill">Cầu ${escapeHtml(s.shuttle)}</span>` : ""}
       ${s.deposit ? `<span class="signup-fee-pill">Cọc giữ chỗ: ${vnd(s.deposit)}</span>` : ""}
       ${signupVibeParts(s).map((p) => `<span class="signup-vibe-pill">${escapeHtml(p)}</span>`).join("")}
     </div>
@@ -8285,6 +8882,7 @@ function renderPublicSignup(highlightId = 0) {
         ? `<form class="signup-add signup-add-public" data-signup-public-add>
             <input type="text" maxlength="40" placeholder="Tên của bạn" aria-label="Tên của bạn" autocomplete="nickname" />
             <button type="submit" class="btn btn-primary">${full ? "Vào danh sách chờ" : "Mình đi!"}</button>
+            ${signupProfileHtml(s)}
           </form>`
         : `<p class="warning-banner">Lịch này đã đóng đăng ký.</p>`
     }
@@ -8305,11 +8903,19 @@ async function submitPublicSignup(input) {
   const s = signupState.publicData;
   const name = (input?.value || "").trim();
   if (!s || !name || signupState.busy) return;
+  const form = input.closest("form");
+  const gender = form?.querySelector("[data-pg].active")?.dataset.pg || "";
+  const level = form?.querySelector("[data-pl].active")?.dataset.pl || "";
+  if (signupWantsProfile(s) && Number(s.fee_female) > 0 && !gender) {
+    showToast("Chọn Nam hoặc Nữ giúp nhóm tính đúng giá nhé.");
+    return;
+  }
+  if (gender || level) localStorage.setItem(SIGNUP_PROFILE_KEY, JSON.stringify({ gender, level }));
   signupState.busy = true;
   try {
     const res = await api(`/api/public/signups/${s.token}/entries`, {
       method: "POST",
-      body: JSON.stringify({ name, device_key: signupDeviceKey() }),
+      body: JSON.stringify({ name, device_key: signupDeviceKey(), gender, level }),
     });
     signupState.publicData = res;
     signupState.gaveUp = null;
@@ -8627,7 +9233,14 @@ function renderCurrentSessionInner() {
     const gf = summary.guest_fee || {};
     if (gf.applied) {
       const count = (gf.guest_ids || []).length;
-      guestNote.innerHTML = `${iconImg("ticket", "ico")} <span><strong>Giá khách vãng lai: ${vnd(gf.per_guest)}/người</strong> (sân + cầu) · ${count} khách · thành viên cố định chia phần còn lại.</span>`;
+      const margin = Number(gf.margin) || 0;
+      const keep =
+        gf.exact && margin > 0
+          ? ` Khách trả dư ${vnd(margin)} so với chia đều — phần này giảm cho ${guestAbsorberNames(gf)}.`
+          : gf.exact && margin < 0 && !summaryHasRegulars(gf)
+            ? ` Giá khách thấp hơn chi phí ${vnd(-margin)} — ${guestAbsorberNames(gf)} bù phần này.`
+            : "";
+      guestNote.innerHTML = `${iconImg("ticket", "ico")} <span><strong>Giá khách vãng lai: ${escapeHtml(guestPriceText(gf))}</strong> (sân + cầu) · ${count} khách · thành viên cố định chia phần còn lại.${escapeHtml(keep)}</span>`;
       guestNote.classList.remove("hidden");
     } else {
       guestNote.classList.add("hidden");
@@ -8834,6 +9447,31 @@ function renderSettlementsList(settlements) {
       `;
     })
     .join("");
+}
+
+// "60.000đ/người" or "Nam 60.000đ · Nữ 50.000đ" from a guest_fee block (summary or sheet).
+function guestPriceText(gf, short = false) {
+  const money = short ? vndShort : vnd;
+  const fee = Number(gf?.fee ?? gf?.guest_fee) || 0;
+  const feeF = Number(gf?.fee_female) || 0;
+  if (fee && feeF && feeF !== fee) return `Nam ${money(fee)} · Nữ ${money(feeF)}`;
+  if (fee) return `${money(fee)}/người`;
+  if (feeF) return `Nữ ${money(feeF)}`;
+  return "";
+}
+
+function guestAbsorberNames(gf) {
+  const ids = gf?.absorbed_by || [];
+  const rows = state.current?.summary?.member_summaries || [];
+  const names = ids.map((id) => rows.find((r) => r.member_id === id)?.name).filter(Boolean);
+  if (!names.length) return "thành viên cố định";
+  return names.length > 3 ? `${names.slice(0, 3).join(", ")}…` : names.join(", ");
+}
+
+// True when the price difference lands on regular players (not on a host who does not play).
+function summaryHasRegulars(gf) {
+  const playing = new Set((state.current?.participants || []).map((p) => p.id));
+  return (gf?.absorbed_by || []).some((id) => playing.has(id));
 }
 
 function guestBadgeHtml(row) {
@@ -9132,6 +9770,7 @@ function todaySessionTitle() {
 function applyBlankSessionDefaults() {
   document.getElementById("input-session-parking").value = 5000;
   document.getElementById("input-session-guest-fee").value = "";
+  document.getElementById("input-session-guest-fee-female").value = "";
   document.getElementById("input-session-notes").value = "";
   state.sessionParticipantIds = new Set(state.members.filter((m) => m.is_regular).map((m) => m.id));
   state.sessionCouplePairs = new Map();
@@ -9158,6 +9797,8 @@ function applyTemplateSource(full) {
   });
   document.getElementById("input-session-parking").value = moneyOrFallback(full.session.parking_fee, 5000);
   document.getElementById("input-session-guest-fee").value = Number(full.session.guest_fee) > 0 ? full.session.guest_fee : "";
+  document.getElementById("input-session-guest-fee-female").value =
+    Number(full.session.guest_fee_female) > 0 ? full.session.guest_fee_female : "";
   document.getElementById("input-session-notes").value = full.session.notes || "";
 }
 
@@ -9244,6 +9885,8 @@ function openEditSessionModal() {
   document.getElementById("input-session-date").value = session.played_at;
   document.getElementById("input-session-parking").value = session.parking_fee;
   document.getElementById("input-session-guest-fee").value = Number(session.guest_fee) > 0 ? session.guest_fee : "";
+  document.getElementById("input-session-guest-fee-female").value =
+    Number(session.guest_fee_female) > 0 ? session.guest_fee_female : "";
   document.getElementById("input-session-notes").value = session.notes || "";
 
   state.sessionParticipantIds = new Set(participants.map((p) => p.id));
@@ -9300,14 +9943,19 @@ function renderGuestFeeHint() {
   const guests = sessionFormGuestIds();
   const picked = state.members.filter((m) => guests.has(m.id) && state.sessionParticipantIds.has(m.id));
   const fee = readMoneyInput("input-session-guest-fee", 0);
+  const feeF = readMoneyInput("input-session-guest-fee-female", 0);
   if (!picked.length) {
     hint.textContent = "Chưa có khách vãng lai trong buổi. Khách là người được đánh dấu \"Vãng lai\" khi thêm thành viên.";
     return;
   }
-  const names = picked.map((m) => m.name).join(", ");
-  hint.textContent = fee
-    ? `${picked.length} khách (${names}) mỗi người trả ${vnd(fee)} tiền sân + cầu; thành viên cố định chia phần còn lại.`
-    : `${picked.length} khách (${names}) đang chia đều như mọi người. Nhập giá nếu nhóm thu khách giá cố định.`;
+  const priceOf = (m) => (feeF > 0 && m.gender === "f" ? feeF : fee);
+  const names = picked.map((m) => `${m.name}${priceOf(m) ? ` ${vndShort(priceOf(m))}` : ""}`).join(", ");
+  const unknown = feeF > 0 ? picked.filter((m) => !m.gender).length : 0;
+  hint.textContent =
+    fee || feeF
+      ? `${picked.length} khách: ${names}. Thành viên cố định chia phần còn lại; khách trả dư thì phần dư về thành viên cố định (hoặc người trả tiền sân nếu buổi toàn khách).` +
+        (unknown ? ` ${unknown} khách chưa ghi giới tính, đang tính giá nam — sửa ở thẻ thành viên.` : "")
+      : `${picked.length} khách (${names}) đang chia đều như mọi người. Nhập giá nếu nhóm thu khách giá cố định.`;
 }
 
 window.toggleSessionParticipant = function (id) {
@@ -9421,6 +10069,7 @@ async function submitSessionForm(e) {
     played_at: document.getElementById("input-session-date").value,
     parking_fee: readMoneyInput("input-session-parking", 5000),
     guest_fee: readMoneyInput("input-session-guest-fee", 0),
+    guest_fee_female: readMoneyInput("input-session-guest-fee-female", 0),
     notes: document.getElementById("input-session-notes").value.trim(),
     participant_ids: Array.from(state.sessionParticipantIds),
     participant_payers: Object.fromEntries(state.sessionCouplePairs),
@@ -9947,7 +10596,7 @@ function copyZaloSummary() {
   if (c.other) catParts.push(`Khác ${vnd(c.other)}`);
   if (catParts.length) lines.push(`📌 Chi tiết: ${catParts.join(" · ")}`);
   if (summary.guest_fee && summary.guest_fee.applied) {
-    lines.push(`🎟️ Khách vãng lai: ${vnd(summary.guest_fee.per_guest)}/người (sân + cầu), cố định chia phần còn lại`);
+    lines.push(`🎟️ Khách vãng lai: ${guestPriceText(summary.guest_fee)} (sân + cầu), cố định chia phần còn lại`);
   }
 
   const deposits = state.current?.prepayments || [];
@@ -10180,6 +10829,7 @@ function openAddMemberModal() {
   document.getElementById("input-member-accno").value = "";
   document.getElementById("input-member-accname").value = "";
   document.getElementById("input-member-regular").checked = true;
+  setMemberGender("");
   isMemberAccNameManual = false;
   populateDefaultPayerSelect(0, null);
   updateMemberBankOffer();
@@ -10196,11 +10846,24 @@ window.openEditMember = function (memberId) {
   document.getElementById("input-member-accno").value = m.account_no || "";
   document.getElementById("input-member-accname").value = toVietnameseUpperNoTones(m.account_name || "");
   document.getElementById("input-member-regular").checked = Boolean(m.is_regular);
+  setMemberGender(m.gender || "");
   isMemberAccNameManual = Boolean(m.account_name);
   populateDefaultPayerSelect(m.id, m.default_payer_id);
   updateMemberBankOffer();
   openModal("modal-member");
 };
+
+function setMemberGender(value) {
+  document.querySelectorAll("#member-gender-choice [data-gender]").forEach((btn) => {
+    const on = btn.dataset.gender === value;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  });
+}
+
+function memberFormGender() {
+  return document.querySelector("#member-gender-choice .active")?.dataset.gender || "";
+}
 
 async function submitMemberForm(e) {
   e.preventDefault();
@@ -10213,6 +10876,7 @@ async function submitMemberForm(e) {
     account_name: toVietnameseUpperNoTones(document.getElementById("input-member-accname").value).trim(),
     is_regular: document.getElementById("input-member-regular").checked,
     default_payer_id: defPayerVal ? Number(defPayerVal) : null,
+    gender: memberFormGender(),
   };
   try {
     if (editId) {
@@ -10263,6 +10927,7 @@ function bindEvents() {
     });
   });
   bindNavEvents();
+  bindHostPnlEvents();
 
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
     btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
@@ -10349,6 +11014,11 @@ function bindEvents() {
   });
 
   document.getElementById("input-session-guest-fee").addEventListener("input", renderGuestFeeHint);
+  document.getElementById("input-session-guest-fee-female").addEventListener("input", renderGuestFeeHint);
+  document.getElementById("member-gender-choice").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-gender]");
+    if (btn) setMemberGender(btn.dataset.gender);
+  });
 
   document.getElementById("btn-session-select-all").addEventListener("click", () => {
     state.members.forEach((m) => state.sessionParticipantIds.add(m.id));
@@ -14748,6 +15418,10 @@ async function presentShareImage(canvas, { fileName, text, title, hint, source }
   download.download = fileName;
   const canShareFile = Boolean(navigator.canShare && navigator.canShare({ files: [state.shareImageFile] }));
   document.getElementById("btn-share-image-native").classList.toggle("hidden", !canShareFile);
+  // The text carries the link: a separate copy button, since Zalo on iPhone often drops text sent with a photo.
+  const hasText = Boolean(text && /https?:\/\//.test(text));
+  document.getElementById("btn-share-image-copy").classList.toggle("hidden", !hasText);
+  document.getElementById("share-image-text-note").classList.toggle("hidden", !hasText);
   trackMonetizationEvent("share_image", source);
   openModal("modal-share-image");
 }
@@ -16864,6 +17538,12 @@ function bindGrowthEvents() {
   document.getElementById("btn-footer-referral")?.addEventListener("click", shareReferral);
   document.getElementById("btn-share-image")?.addEventListener("click", openShareImage);
   document.getElementById("btn-share-image-native")?.addEventListener("click", shareImageNative);
+  document.getElementById("btn-share-image-copy")?.addEventListener("click", () => {
+    const text = state.shareImageText || "";
+    (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+      .then(() => showToast("Đã sao chép chữ kèm link. Dán vào tin nhắn nhé!"))
+      .catch(() => window.prompt("Sao chép chữ:", text));
+  });
   document.getElementById("btn-share-image-download")?.addEventListener("click", () =>
     trackMonetizationEvent("share_image", "download")
   );

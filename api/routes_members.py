@@ -51,6 +51,8 @@ def create_member(payload: MemberIn, access: Dict[str, Any] = Depends(require_ac
             ),
         )
         member_id = cur.lastrowid
+        if payload.gender:
+            cur.execute("UPDATE members SET gender = ? WHERE id = ?", (payload.gender, member_id))
         cur.execute("SELECT m.*, mp.name AS default_payer_name FROM members m LEFT JOIN members mp ON mp.id = m.default_payer_id WHERE m.id = ?", (member_id,))
         return dict(cur.fetchone())
 
@@ -81,6 +83,8 @@ def update_member(member_id: int, payload: MemberIn, access: Dict[str, Any] = De
                 access["group_id"],
             ),
         )
+        if payload.gender is not None:
+            cur.execute("UPDATE members SET gender = ? WHERE id = ?", (payload.gender, member_id))
         cur.execute("SELECT m.*, mp.name AS default_payer_name FROM members m LEFT JOIN members mp ON mp.id = m.default_payer_id WHERE m.id = ?", (member_id,))
         return dict(cur.fetchone())
 

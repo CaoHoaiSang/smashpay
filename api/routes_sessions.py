@@ -60,14 +60,16 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
         _assert_members_in_group(cur, list(pids), access["group_id"])
         cur.execute(
             """
-            INSERT INTO sessions (title, played_at, parking_fee, guest_fee, notes, group_id)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO sessions (title, played_at, parking_fee, guest_fee, guest_fee_female, notes, group_id,
+                                  guest_exact)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
             """,
             (
                 payload.title.strip(),
                 payload.played_at.strip(),
                 payload.parking_fee,
                 payload.guest_fee,
+                payload.guest_fee_female,
                 payload.notes.strip(),
                 access["group_id"],
             ),
@@ -137,17 +139,20 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
         played_at = payload.played_at.strip() if payload.played_at is not None else row["played_at"]
         parking_fee = payload.parking_fee if payload.parking_fee is not None else row["parking_fee"]
         guest_fee = payload.guest_fee if payload.guest_fee is not None else row["guest_fee"]
+        guest_fee_female = (
+            payload.guest_fee_female if payload.guest_fee_female is not None else row["guest_fee_female"]
+        )
         notes = payload.notes.strip() if payload.notes is not None else row["notes"]
         status = payload.status if payload.status is not None else row["status"]
 
         cur.execute(
             """
             UPDATE sessions
-            SET title = ?, played_at = ?, parking_fee = ?, guest_fee = ?, notes = ?, status = ?,
-                updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')
+            SET title = ?, played_at = ?, parking_fee = ?, guest_fee = ?, guest_fee_female = ?, notes = ?,
+                status = ?, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')
             WHERE id = ? AND group_id = ?
             """,
-            (title, played_at, parking_fee, guest_fee, notes, status, session_id, access["group_id"]),
+            (title, played_at, parking_fee, guest_fee, guest_fee_female, notes, status, session_id, access["group_id"]),
         )
 
         if payload.participant_ids is not None:

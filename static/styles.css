@@ -14373,6 +14373,234 @@ body.in-fullscreen .court-tools { display: none !important; }
 }
 
 /* =========================================
+   Đợt 3.2–3.4: tuyển vãng lai, giá nam / nữ, giá hòa vốn, dư / bù của host
+   ========================================= */
+.field-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--text-main, #1e293b);
+  margin-bottom: 6px;
+}
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: #047857;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.guest-fee-pair .form-group { margin-bottom: 0; }
+.form-row.guest-fee-pair { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+/* Short number boxes stay side by side on phones too (the phone rule stacks .form-row with !important). */
+.form-row.form-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 8px; }
+.form-row-3 label { font-size: 0.8rem; }
+.pick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pick-row-scroll {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.pick-row-scroll::-webkit-scrollbar { display: none; }
+.pick-chip {
+  flex: none;
+  min-height: 44px;
+  min-width: 52px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1.5px solid #d1fae5;
+  background: #ffffff;
+  color: #065f46;
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.pick-chip.active {
+  background: #10b981;
+  border-color: #059669;
+  color: #ffffff;
+}
+.signup-recruit-fields,
+.signup-recruit-edit {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+.signup-recruit-fields summary,
+.signup-recruit-edit summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  min-height: 32px;
+}
+.signup-recruit-edit summary span {
+  color: #64748b;
+  font-size: 0.82rem;
+}
+.signup-recruit-fields[open] summary,
+.signup-recruit-edit[open] summary { margin-bottom: 10px; }
+.signup-level-pill {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #ecfeff;
+  color: #0e7490;
+  font-size: 0.7rem;
+  font-weight: 700;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.signup-level-pill.is-off {
+  background: #fff7ed;
+  color: #c2410c;
+}
+.signup-off-note {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.btn-danger-soft {
+  background: #ffe4e6;
+  color: #be123c;
+  border: 1px solid #fecdd3;
+}
+.signup-add-public { flex-wrap: wrap; }
+.signup-add-public input { flex: 1 1 160px; }
+.signup-add-public > .btn { flex: none; }
+.signup-profile {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+.share-image-actions #btn-share-image-copy { min-height: 44px; }
+
+.be-result {
+  margin: 6px 0 4px;
+  padding: 14px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #ecfdf5, #fdf2f8);
+  border: 1px solid #d1fae5;
+}
+.be-cost {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  font-size: 0.9rem;
+  color: #334155;
+}
+.be-cost span { color: #64748b; font-size: 0.82rem; }
+.be-price {
+  display: grid;
+  gap: 2px;
+  margin: 10px 0;
+}
+.be-price span { color: #64748b; font-size: 0.82rem; font-weight: 600; }
+.be-price strong { font-size: 1.5rem; color: #047857; line-height: 1.2; }
+.be-price small { color: #64748b; }
+.be-lines {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.88rem;
+  color: #334155;
+}
+
+.host-pnl-card .section-head h3 { display: flex; align-items: center; gap: 8px; }
+.host-pnl-card .btn { min-height: 44px; }
+.host-pnl-top,
+.host-pnl-me {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.host-pnl-top select,
+.host-pnl-me select { min-height: 44px; max-width: 100%; }
+.host-pnl-big {
+  display: grid;
+  gap: 2px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.host-pnl-big strong { font-size: 1.45rem; color: #334155; }
+.host-pnl-big span { font-size: 0.82rem; color: #64748b; }
+.host-pnl-big.is-pos { background: #ecfdf5; border-color: #a7f3d0; }
+.host-pnl-big.is-pos strong { color: #047857; }
+.host-pnl-big.is-neg { background: #fff7ed; border-color: #fed7aa; }
+.host-pnl-big.is-neg strong { color: #c2410c; }
+.host-pnl-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 10px 0;
+  font-size: 0.85rem;
+  color: #475569;
+}
+.host-pnl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.host-pnl-row {
+  width: 100%;
+  min-height: 56px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "title value" "nums value";
+  gap: 2px 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.host-pnl-title { grid-area: title; font-weight: 700; color: #1e293b; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host-pnl-title small { font-weight: 500; color: #64748b; }
+.host-pnl-nums { grid-area: nums; font-size: 0.78rem; color: #64748b; }
+.host-pnl-row strong { grid-area: value; font-size: 0.92rem; color: #334155; white-space: nowrap; }
+.host-pnl-row strong.is-pos { color: #047857; }
+.host-pnl-row strong.is-neg { color: #c2410c; }
+.host-pnl-foot { margin-top: 10px; }
+
+/* =========================================
    Cute, stand-out headings: deep green text on a soft pastel highlighter,
    with a tiny pink sparkle. Keep the marker as ::after (z-index -1) so
    it sits behind the text; do not switch these to gradient text.

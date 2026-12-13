@@ -19,6 +19,12 @@ asks a deposit per place, paid by VietQR straight to one member's account. The o
 ticks who paid; turning the sheet into a session records those deposits as prepayments,
 so each player's transfer is lower by what they already paid (calculator._apply_prepayments).
 The app never holds money.
+
+Tuyển vãng lai (Đợt 3.2–3.3): a sheet can carry a male (guest_fee) and female (fee_female)
+drop-in price, the wanted level range on the usual scale (Y … K), the number of courts,
+what the price covers and the shuttle. Players pick their own gender and level when they
+sign up; only the organiser's view shows them, with off_level set for anyone outside the
+wanted range. The recruit post (image + text) is drawn in the browser from these fields.
 """
 
 import os
@@ -37,7 +43,15 @@ from api.ledger import _load_session_full
 from api.paycodes import deposit_codes
 from api.routes_pro import _selling
 from api.routes_sessions import create_session
-from api.schemas import SessionCreate, SignupCancelIn, SignupEntryIn, SignupIn, SignupPaidIn, SignupUpdate
+from api.schemas import (
+    LEVEL_SCALE,
+    SessionCreate,
+    SignupCancelIn,
+    SignupEntryIn,
+    SignupIn,
+    SignupPaidIn,
+    SignupUpdate,
+)
 from database import db_cursor
 from monetization import VN_TZ, pro_is_active, pro_settings, record_monetization_event, today_vn
 
@@ -77,7 +91,7 @@ def _new_token(cur) -> str:
 def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     cur.execute(
         """
-        SELECT id, name, created_at, promoted_at, paid_amount
+        SELECT id, name, created_at, promoted_at, paid_amount, gender, level
         FROM signup_entries WHERE signup_id = ? ORDER BY created_at ASC, id ASC
         """,
         (signup["id"],),
@@ -89,6 +103,8 @@ def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
             "created_at": r["created_at"],
             "promoted": bool(r["promoted_at"]),
             "paid_amount": int(r["paid_amount"] or 0),
+            "gender": r["gender"] or "",
+            "level": r["level"] or "",
         }
         for r in cur.fetchall()
     ]
@@ -147,6 +163,35 @@ def _tag_list(value) -> List[str]:
     return [t for t in str(value or "").split(",") if t in SIGNUP_TAGS]
 
 
+def level_range(low: str, high: str):
+    """(min index, max index) on LEVEL_SCALE, or None when the sheet wants any level."""
+    if low not in LEVEL_SCALE and high not in LEVEL_SCALE:
+        return None
+    lo = LEVEL_SCALE.index(low) if low in LEVEL_SCALE else 0
+    hi = LEVEL_SCALE.index(high) if high in LEVEL_SCALE else len(LEVEL_SCALE) - 1
+    return (min(lo, hi), max(lo, hi))
+
+
+def off_level(level: str, low: str, high: str) -> bool:
+    """True when a player gave a level outside the wanted range (no level given = not flagged)."""
+    rng = level_range(low, high)
+    if rng is None or level not in LEVEL_SCALE:
+        return False
+    idx = LEVEL_SCALE.index(level)
+    return idx < rng[0] or idx > rng[1]
+
+
+def _recruit_fields(signup: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "fee_female": int(signup.get("fee_female") or 0),
+        "level_min": signup.get("level_min") or "",
+        "level_max": signup.get("level_max") or "",
+        "courts": int(signup.get("courts") or 0),
+        "includes": signup.get("includes") or "",
+        "shuttle": signup.get("shuttle") or "",
+    }
+
+
 def _public_view(cur, signup) -> Dict[str, Any]:
     signup = dict(signup)
     lists = _entries(cur, signup)
@@ -186,11 +231,22 @@ def _public_view(cur, signup) -> Dict[str, Any]:
         "notice_hours": GIVE_UP_NOTICE_HOURS,
         "level": signup.get("level") or "",
         "tags": _tag_list(signup.get("tags")),
+        **_recruit_fields(signup),
     }
 
 
 def _group_view(cur, signup) -> Dict[str, Any]:
     view = _public_view(cur, signup)
+    # Gender and level are for the organiser only: the public page never lists them per person.
+    lists = _entries(cur, dict(signup))
+    extra = {e["id"]: e for e in lists["going"] + lists["waitlist"]}
+    low, high = signup["level_min"] or "", signup["level_max"] or ""
+    for entry in view["going"] + view["waitlist"]:
+        src = extra.get(entry["id"], {})
+        entry["gender"] = src.get("gender", "")
+        entry["level"] = src.get("level", "")
+        entry["off_level"] = off_level(entry["level"], low, high)
+    view["off_level"] = sum(1 for e in view["going"] + view["waitlist"] if e["off_level"])
     view["id"] = int(signup["id"])
     view["session_id"] = signup["session_id"]
     view["deposit_member_id"] = signup["deposit_member_id"]
@@ -251,8 +307,9 @@ def _create_next(cur, signup):
     cur.execute(
         """
         INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
-                             deposit, deposit_member_id, level, tags)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             deposit, deposit_member_id, level, tags,
+                             fee_female, level_min, level_max, courts, includes, shuttle)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             signup["group_id"],
@@ -268,6 +325,12 @@ def _create_next(cur, signup):
             signup["deposit_member_id"],
             signup["level"] or "",
             signup["tags"] or "",
+            int(signup["fee_female"] or 0),
+            signup["level_min"] or "",
+            signup["level_max"] or "",
+            int(signup["courts"] or 0),
+            signup["includes"] or "",
+            signup["shuttle"] or "",
         ),
     )
     next_id = int(cur.lastrowid)
@@ -309,19 +372,21 @@ def _promote(cur, signup, waiting_before: Set[int]) -> List[str]:
     return [e["name"] for e in moved]
 
 
-def _add_entry(cur, signup, name: str, device_key: str) -> Dict[str, Any]:
+def _add_entry(cur, signup, name: str, device_key: str, gender: str = "", level: str = "") -> Dict[str, Any]:
     cleaned = _clean_name(name)
     key = name_key(cleaned)
     cur.execute("SELECT id FROM signup_entries WHERE signup_id = ? AND name_key = ?", (signup["id"], key))
     existing = cur.fetchone()
     if existing:
         return {"entry_id": int(existing["id"]), "duplicate": True}
+    gender = gender if gender in ("m", "f") else ""
+    level = level if level in LEVEL_SCALE else ""
     cur.execute("SELECT COUNT(*) AS n FROM signup_entries WHERE signup_id = ?", (signup["id"],))
     if int(cur.fetchone()["n"]) >= MAX_ENTRIES:
         raise HTTPException(status_code=409, detail="Danh sách đã quá dài, nhờ trưởng nhóm kiểm tra lại.")
     cur.execute(
-        "INSERT INTO signup_entries (signup_id, name, name_key, device_key) VALUES (?, ?, ?, ?)",
-        (signup["id"], cleaned, key, str(device_key or "")[:64]),
+        "INSERT INTO signup_entries (signup_id, name, name_key, device_key, gender, level) VALUES (?, ?, ?, ?, ?, ?)",
+        (signup["id"], cleaned, key, str(device_key or "")[:64], gender, level),
     )
     return {"entry_id": int(cur.lastrowid), "duplicate": False}
 
@@ -394,8 +459,9 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
         cur.execute(
             """
             INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
-                                 deposit, deposit_member_id, level, tags)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 deposit, deposit_member_id, level, tags,
+                                 fee_female, level_min, level_max, courts, includes, shuttle)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 access["group_id"],
@@ -411,6 +477,12 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
                 receiver,
                 payload.level,
                 clean_tags(payload.tags),
+                payload.fee_female,
+                payload.level_min,
+                payload.level_max,
+                payload.courts,
+                payload.includes.strip(),
+                payload.shuttle.strip(),
             ),
         )
         signup_id = int(cur.lastrowid)
@@ -436,13 +508,34 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
             )
         level = payload.level if payload.level is not None else (row["level"] or "")
         tags = clean_tags(payload.tags) if payload.tags is not None else (row["tags"] or "")
+
+        def keep(value, column):
+            return value if value is not None else row[column]
+
         cur.execute(
             """
             UPDATE signups SET status = ?, slots = ?, repeat_weekly = ?, deposit = ?, deposit_member_id = ?,
-                               level = ?, tags = ?
+                               level = ?, tags = ?, guest_fee = ?, fee_female = ?, level_min = ?, level_max = ?,
+                               courts = ?, includes = ?, shuttle = ?
             WHERE id = ?
             """,
-            (status, slots, repeat, deposit, receiver, level, tags, signup_id),
+            (
+                status,
+                slots,
+                repeat,
+                deposit,
+                receiver,
+                level,
+                tags,
+                keep(payload.guest_fee, "guest_fee"),
+                keep(payload.fee_female, "fee_female"),
+                keep(payload.level_min, "level_min"),
+                keep(payload.level_max, "level_max"),
+                keep(payload.courts, "courts"),
+                payload.includes.strip() if payload.includes is not None else row["includes"],
+                payload.shuttle.strip() if payload.shuttle is not None else row["shuttle"],
+                signup_id,
+            ),
         )
         _promote(cur, row, waiting)
         return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
@@ -473,7 +566,7 @@ def add_signup_entry_by_group(signup_id: int, payload: SignupEntryIn, access: Di
     """The organiser adds someone who answered in the chat instead of using the link."""
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
-        _add_entry(cur, row, payload.name, "")
+        _add_entry(cur, row, payload.name, "", payload.gender, payload.level)
         return _group_view(cur, row)
 
 
@@ -532,14 +625,20 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             member = by_key.get(name_key(entry["name"]))
             if member is None:
                 cur.execute(
-                    "INSERT INTO members (name, is_regular, group_id) VALUES (?, 0, ?)",
-                    (entry["name"], group_id),
+                    "INSERT INTO members (name, is_regular, group_id, gender) VALUES (?, 0, ?, ?)",
+                    (entry["name"], group_id, entry["gender"]),
                 )
                 member = {"id": int(cur.lastrowid), "name": entry["name"], "is_active": 1}
                 by_key[name_key(entry["name"])] = member
                 added.append(entry["name"])
             elif not int(member["is_active"]):
                 cur.execute("UPDATE members SET is_active = 1 WHERE id = ?", (member["id"],))
+            if entry["gender"]:
+                # Fill a missing gender only: never overwrite what the group set itself.
+                cur.execute(
+                    "UPDATE members SET gender = ? WHERE id = ? AND COALESCE(gender, '') = ''",
+                    (entry["gender"], member["id"]),
+                )
             if member["id"] not in participant_ids:
                 participant_ids.append(int(member["id"]))
             if receiver and entry["paid_amount"] > 0 and int(member["id"]) != receiver["member_id"]:
@@ -549,6 +648,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             title=signup["title"],
             played_at=signup["starts_at"][:10],
             guest_fee=int(signup["guest_fee"] or 0),
+            guest_fee_female=int(signup.get("fee_female") or 0),
             notes=signup["venue"],
             participant_ids=participant_ids,
         ),
@@ -623,7 +723,7 @@ def public_add_entry(token: str, payload: SignupEntryIn, request: Request):
             raise HTTPException(status_code=409, detail="Lịch này đã đóng đăng ký.")
         if not _signup_entry_limiter.hit(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Máy này đã đăng ký nhiều tên trong 1 giờ. Thử lại sau.")
-        result = _add_entry(cur, row, payload.name, payload.device_key)
+        result = _add_entry(cur, row, payload.name, payload.device_key, payload.gender, payload.level)
         view = _public_view(cur, row)
     place = next((i + 1 for i, e in enumerate(view["going"]) if e["id"] == result["entry_id"]), 0)
     wait = next((i + 1 for i, e in enumerate(view["waitlist"]) if e["id"] == result["entry_id"]), 0)

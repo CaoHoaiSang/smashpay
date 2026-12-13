@@ -144,7 +144,12 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
 
     prepayments = session_prepayments(cur, [session_id]).get(session_id, [])
     summary = calculate_session_summary(
-        participants, expenses, guest_fee=session.get("guest_fee") or 0, prepayments=prepayments
+        participants,
+        expenses,
+        guest_fee=session.get("guest_fee") or 0,
+        prepayments=prepayments,
+        guest_fee_female=session.get("guest_fee_female") or 0,
+        guest_exact=bool(session.get("guest_exact")),
     )
 
     # Sync settlements only when transfer set actually changes, preserving stable IDs and is_paid flags
@@ -357,6 +362,8 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             session_expenses,
             guest_fee=session.get("guest_fee") or 0,
             prepayments=prepaid.get(session_id, []),
+            guest_fee_female=session.get("guest_fee_female") or 0,
+            guest_exact=bool(session.get("guest_exact")),
         )
         paid_map = paid_by_session.get(session_id, {})
         settlement_view = [

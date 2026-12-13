@@ -6,6 +6,11 @@ from pydantic import BaseModel, Field
 
 from monetization import MAX_AD_PACKAGES, MAX_AFFILIATES
 
+# Trình độ theo thang các nhóm hay dùng khi tuyển vãng lai, từ yếu tới khá.
+LEVEL_SCALE = ("Y", "TBY", "TB", "TB+", "TBK", "K")
+LevelCode = Literal["", "Y", "TBY", "TB", "TB+", "TBK", "K"]
+Gender = Literal["", "m", "f"]
+
 
 class MemberIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
@@ -14,6 +19,7 @@ class MemberIn(BaseModel):
     account_name: str = Field(default="", max_length=80)
     is_regular: bool = True
     default_payer_id: Optional[int] = None
+    gender: Optional[Gender] = None  # None = keep what is saved (older apps do not send it)
 
 
 class SessionCreate(BaseModel):
@@ -21,6 +27,7 @@ class SessionCreate(BaseModel):
     played_at: str = Field(..., min_length=4, max_length=30)
     parking_fee: int = Field(default=5000, ge=0)
     guest_fee: int = Field(default=0, ge=0, le=10_000_000)
+    guest_fee_female: int = Field(default=0, ge=0, le=10_000_000)  # 0 = same price as guest_fee
     notes: str = Field(default="", max_length=500)
     participant_ids: List[int] = Field(default_factory=list)
     participant_payers: Dict[int, Optional[int]] = Field(default_factory=dict)
@@ -36,6 +43,7 @@ class SessionUpdate(BaseModel):
     played_at: Optional[str] = Field(default=None, min_length=4, max_length=30)
     parking_fee: Optional[int] = Field(default=None, ge=0)
     guest_fee: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    guest_fee_female: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     notes: Optional[str] = Field(default=None, max_length=500)
     status: Optional[str] = Field(default=None, pattern="^(open|settled)$")
     participant_ids: Optional[List[int]] = None
@@ -334,6 +342,13 @@ class SignupIn(BaseModel):
     # Không khí nhóm: helps newcomers dare to come (level + a few known tags).
     level: Literal["", "any", "new", "mid", "good"] = ""
     tags: List[str] = Field(default_factory=list, max_length=8)
+    # Tuyển vãng lai: giá nam (guest_fee) / nữ, trình cần tuyển, số sân, tiền gồm gì, loại cầu.
+    fee_female: int = Field(default=0, ge=0, le=10_000_000)  # 0 = same as guest_fee
+    level_min: LevelCode = ""
+    level_max: LevelCode = ""
+    courts: int = Field(default=0, ge=0, le=20)
+    includes: str = Field(default="", max_length=80)
+    shuttle: str = Field(default="", max_length=60)
 
 
 class SignupUpdate(BaseModel):
@@ -344,6 +359,13 @@ class SignupUpdate(BaseModel):
     deposit_member_id: Optional[int] = None
     level: Optional[Literal["", "any", "new", "mid", "good"]] = None
     tags: Optional[List[str]] = Field(default=None, max_length=8)
+    guest_fee: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    fee_female: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    level_min: Optional[LevelCode] = None
+    level_max: Optional[LevelCode] = None
+    courts: Optional[int] = Field(default=None, ge=0, le=20)
+    includes: Optional[str] = Field(default=None, max_length=80)
+    shuttle: Optional[str] = Field(default=None, max_length=60)
 
 
 class SignupPaidIn(BaseModel):
@@ -354,6 +376,9 @@ class SignupEntryIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=40)
     # Random id the browser keeps, so the same phone can cancel its own entry.
     device_key: str = Field(default="", max_length=64)
+    # Chosen by the player: shown to the organiser only (who is off the wanted level).
+    gender: Gender = ""
+    level: LevelCode = ""
 
 
 class SignupCancelIn(BaseModel):

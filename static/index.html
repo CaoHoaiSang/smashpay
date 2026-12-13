@@ -556,6 +556,9 @@
       <!-- Kho cầu (nội dung do app.js vẽ) -->
       <div id="shuttle-card" class="card shuttle-card hidden" aria-live="polite"></div>
 
+      <!-- Dư / bù của host (Đợt 3.4, chỉ máy chủ nhóm) -->
+      <div id="host-pnl-card" class="card host-pnl-card owner-only hidden" aria-live="polite"></div>
+
       <p class="tab-sec-label group-only">Mã mời, thiết bị và công cụ chủ nhóm</p>
       <!-- THẺ QUẢN LÝ NHÓM & CÀI ĐẶT (Nằm trong Trang Thành viên, bên dưới Danh sách) -->
       <div id="group-bar" class="card group-card-box hidden">
@@ -972,8 +975,17 @@
           </div>
         </div>
         <div class="form-group guest-fee-group">
-          <label for="input-session-guest-fee">Giá khách vãng lai (đ/người · tiền sân + cầu)</label>
-          <input type="number" id="input-session-guest-fee" min="0" step="5000" inputmode="numeric" placeholder="Để trống = chia đều như mọi người" />
+          <span class="field-label">Giá khách vãng lai (đ/người · tiền sân + cầu)</span>
+          <div class="form-row guest-fee-pair">
+            <div class="form-group">
+              <label for="input-session-guest-fee">Nam</label>
+              <input type="number" id="input-session-guest-fee" min="0" step="5000" inputmode="numeric" placeholder="Trống = chia đều" />
+            </div>
+            <div class="form-group">
+              <label for="input-session-guest-fee-female">Nữ</label>
+              <input type="number" id="input-session-guest-fee-female" min="0" step="5000" inputmode="numeric" placeholder="Trống = như nam" />
+            </div>
+          </div>
           <small class="muted" id="guest-fee-hint">Khách trả đúng số này, thành viên cố định chia phần còn lại. Nước, bánh, gửi xe vẫn tính riêng.</small>
         </div>
         <div class="form-group">
@@ -1124,7 +1136,9 @@
         <div class="share-image-actions">
           <button type="button" class="btn btn-primary" id="btn-share-image-native">📤 Chia sẻ ảnh</button>
           <a class="btn btn-secondary" id="btn-share-image-download" href="#" download="smashpay.png">⬇️ Tải ảnh</a>
+          <button type="button" class="btn btn-secondary hidden" id="btn-share-image-copy">Sao chép chữ</button>
         </div>
+        <p class="muted small hidden" id="share-image-text-note">Zalo trên iPhone hay bỏ chữ khi gửi kèm ảnh: gửi ảnh trước, rồi bấm "Sao chép chữ" và dán vào tin nhắn.</p>
       </div>
     </div>
   </div>
@@ -1179,6 +1193,14 @@
           <input type="checkbox" id="input-member-regular" checked />
           <span>Thành viên cố định (tự chọn sẵn khi tạo buổi đánh mới)</span>
         </label>
+        <div class="form-group member-gender-field">
+          <span class="field-label">Giới tính <small class="muted">— chỉ để tính giá khách nam / nữ</small></span>
+          <div class="pick-row" id="member-gender-choice" role="radiogroup" aria-label="Giới tính">
+            <button type="button" class="pick-chip" data-gender="" role="radio">Không ghi</button>
+            <button type="button" class="pick-chip" data-gender="m" role="radio">Nam</button>
+            <button type="button" class="pick-chip" data-gender="f" role="radio">Nữ</button>
+          </div>
+        </div>
         <div class="form-group" style="margin-top: 12px;">
           <label>Người thanh toán chung mặc định (tùy chọn)</label>
           <input type="hidden" id="input-member-default-payer" value="" />
@@ -1686,10 +1708,53 @@
             <input type="number" id="input-signup-slots" min="0" max="200" inputmode="numeric" />
           </div>
           <div class="form-group">
-            <label for="input-signup-fee">Giá khách vãng lai (đ)</label>
-            <input type="number" id="input-signup-fee" min="0" step="1000" inputmode="numeric" placeholder="Để trống nếu chia đều" />
+            <label for="input-signup-courts">Số sân</label>
+            <input type="number" id="input-signup-courts" min="0" max="20" inputmode="numeric" placeholder="VD: 2" />
           </div>
         </div>
+        <div class="form-group">
+          <span class="field-label">Giá khách vãng lai (đ/người) <button type="button" class="link-btn" id="btn-signup-breakeven">Tính giá hòa vốn</button></span>
+          <div class="form-row guest-fee-pair">
+            <div class="form-group">
+              <label for="input-signup-fee">Nam</label>
+              <input type="number" id="input-signup-fee" min="0" step="1000" inputmode="numeric" placeholder="Trống = chia đều" />
+            </div>
+            <div class="form-group">
+              <label for="input-signup-fee-female">Nữ</label>
+              <input type="number" id="input-signup-fee-female" min="0" step="1000" inputmode="numeric" placeholder="Trống = như nam" />
+            </div>
+          </div>
+        </div>
+        <details class="signup-recruit-fields" id="signup-recruit-fields">
+          <summary><strong>Thông tin tuyển vãng lai</strong> <span class="muted small">trình, tiền gồm gì, loại cầu — hiện trên ảnh tuyển</span></summary>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="select-signup-level-min">Trình từ</label>
+              <select id="select-signup-level-min"></select>
+            </div>
+            <div class="form-group">
+              <label for="select-signup-level-max">đến</label>
+              <select id="select-signup-level-max"></select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="input-signup-includes">Giá gồm</label>
+              <input type="text" id="input-signup-includes" maxlength="80" placeholder="VD: sân + cầu + nước" />
+            </div>
+            <div class="form-group">
+              <label for="input-signup-shuttle">Loại cầu</label>
+              <input type="text" id="input-signup-shuttle" maxlength="60" placeholder="VD: Thành Công" list="signup-shuttle-names" />
+            </div>
+          </div>
+          <datalist id="signup-shuttle-names">
+            <option value="Thành Công"></option>
+            <option value="Hải Yến S70"></option>
+            <option value="Vina Star"></option>
+            <option value="Yonex AS30"></option>
+            <option value="Lining A+60"></option>
+          </datalist>
+        </details>
         <div id="signup-deposit-field" class="signup-deposit-field">
           <div class="form-row">
             <div class="form-group">
@@ -1722,6 +1787,67 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="modal-signup-new">Hủy</button>
           <button type="submit" class="btn btn-primary" id="btn-signup-create">Tạo &amp; gửi link</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-breakeven" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tính giá mỗi người">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/piggy.svg" alt="" aria-hidden="true" /> Tính giá mỗi người</h3>
+        <button class="icon-close" data-close-modal="modal-breakeven" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-breakeven" class="modal-body">
+        <div class="form-row form-row-3">
+          <div class="form-group">
+            <label for="be-courts">Số sân</label>
+            <input type="number" id="be-courts" min="0" max="20" inputmode="numeric" />
+          </div>
+          <div class="form-group">
+            <label for="be-hours">Số giờ</label>
+            <input type="number" id="be-hours" min="0" max="12" step="0.5" inputmode="decimal" />
+          </div>
+          <div class="form-group">
+            <label for="be-hour-price">Giá 1 giờ/sân</label>
+            <input type="number" id="be-hour-price" min="0" step="10000" inputmode="numeric" placeholder="VD: 120000" />
+          </div>
+        </div>
+        <div class="form-row form-row-3">
+          <div class="form-group">
+            <label for="be-tubes">Số ống cầu</label>
+            <input type="number" id="be-tubes" min="0" max="20" step="0.5" inputmode="decimal" />
+          </div>
+          <div class="form-group">
+            <label for="be-tube-price">Giá 1 ống</label>
+            <input type="number" id="be-tube-price" min="0" step="5000" inputmode="numeric" placeholder="VD: 270000" />
+          </div>
+          <div class="form-group">
+            <label for="be-people">Số người</label>
+            <input type="number" id="be-people" min="1" max="200" inputmode="numeric" />
+          </div>
+        </div>
+        <div class="form-group">
+          <span class="field-label">Cộng dự phòng mỗi người <small class="muted">— phòng thiếu người, cầu hỏng</small></span>
+          <div class="pick-row" id="be-buffer">
+            <button type="button" class="pick-chip" data-be-buffer="0">0</button>
+            <button type="button" class="pick-chip" data-be-buffer="5000">5k</button>
+            <button type="button" class="pick-chip" data-be-buffer="10000">10k</button>
+            <button type="button" class="pick-chip" data-be-buffer="15000">15k</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <span class="field-label">Giá nữ bớt</span>
+          <div class="pick-row" id="be-female-off">
+            <button type="button" class="pick-chip" data-be-off="0">Như nam</button>
+            <button type="button" class="pick-chip" data-be-off="5000">−5k</button>
+            <button type="button" class="pick-chip" data-be-off="10000">−10k</button>
+          </div>
+        </div>
+        <div id="be-result" class="be-result" aria-live="polite"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-breakeven">Đóng</button>
+          <button type="submit" class="btn btn-primary" id="btn-be-use">Dùng giá này</button>
         </div>
       </form>
     </div>
