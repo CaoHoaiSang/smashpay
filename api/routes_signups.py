@@ -38,7 +38,7 @@ from typing import Any, Dict, List, Optional, Set
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
-from api.deps import _client_ip, _signup_entry_limiter, require_access
+from api.deps import _client_ip, _signup_entry_limiter, require_access, require_owner
 from api.ledger import _load_session_full
 from api.paycodes import deposit_codes
 from api.routes_pro import _selling
@@ -46,9 +46,12 @@ from api.routes_sessions import create_session
 from api.schemas import (
     LEVEL_SCALE,
     SessionCreate,
+    MarkRemoveIn,
     SignupCancelIn,
     SignupEntryIn,
     SignupIn,
+    SignupMineIn,
+    SignupNoShowIn,
     SignupPaidIn,
     SignupUpdate,
 )
@@ -91,7 +94,7 @@ def _new_token(cur) -> str:
 def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     cur.execute(
         """
-        SELECT id, name, created_at, promoted_at, paid_amount, gender, level
+        SELECT id, name, name_key, device_key, created_at, promoted_at, paid_amount, gender, level, confirmed_at
         FROM signup_entries WHERE signup_id = ? ORDER BY created_at ASC, id ASC
         """,
         (signup["id"],),
@@ -105,6 +108,10 @@ def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
             "paid_amount": int(r["paid_amount"] or 0),
             "gender": r["gender"] or "",
             "level": r["level"] or "",
+            "confirmed": bool(r["confirmed_at"]),
+            # Internal only: the views below copy the fields they show, never these two.
+            "name_key": r["name_key"] or name_key(r["name"]),
+            "device_key": r["device_key"] or "",
         }
         for r in cur.fetchall()
     ]
@@ -148,6 +155,130 @@ def hours_before_start(starts_at: str, now: Optional[datetime] = None) -> Option
         return None
     now = now or datetime.now(VN_TZ)
     return (start - now).total_seconds() / 3600
+
+
+# ---------- Hạn báo bận + sổ độ tin cậy (Đợt 4.1–4.2) ----------
+# The book only looks back this far, so one bad month is forgiven.
+STRIKE_DAYS = 90
+MARK_FIELDS = {"late_cancel": "late", "no_show": "no_show", "early_cancel": "early"}
+
+
+def _is_owner(access: Dict[str, Any]) -> bool:
+    return access.get("role") == "owner"
+
+
+def _now_text() -> str:
+    return datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _cancel_hours(signup) -> int:
+    try:
+        return max(1, int(signup["cancel_hours"] or GIVE_UP_NOTICE_HOURS))
+    except (KeyError, IndexError, TypeError, ValueError):
+        return GIVE_UP_NOTICE_HOURS
+
+
+def _has_started(signup) -> bool:
+    hours = hours_before_start(signup["starts_at"])
+    if hours is not None:
+        return hours < 0
+    day = _sheet_date(signup)
+    return day is not None and day <= today_vn()
+
+
+def _record_mark(cur, signup, entry_id: int, name: str, kind: str, hours: Optional[float]) -> None:
+    cur.execute(
+        """
+        INSERT INTO reliability_marks (group_id, signup_id, entry_id, name, name_key, kind, hours_before, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            signup["group_id"],
+            signup["id"],
+            entry_id,
+            name,
+            name_key(name),
+            kind,
+            None if hours is None else round(hours, 2),
+            _now_text(),
+        ),
+    )
+
+
+def _trust_book(cur, group_id: int, keys: Set[str]) -> Dict[str, Dict[str, int]]:
+    """Per name key, last 90 days: late give-ups, no-shows, early give-ups, and how many
+    evenings they kept (on the list when it started, not marked absent) of those promised."""
+    keys = {k for k in keys if k}
+    if not keys:
+        return {}
+    since = (today_vn() - timedelta(days=STRIKE_DAYS)).isoformat()
+    book = {k: {"late": 0, "no_show": 0, "early": 0, "kept": 0, "promised": 0} for k in keys}
+    marks = ",".join("?" * len(keys))
+    cur.execute(
+        f"""
+        SELECT name_key, kind, COUNT(*) AS n FROM reliability_marks
+        WHERE group_id = ? AND removed_at IS NULL AND substr(created_at, 1, 10) >= ? AND name_key IN ({marks})
+        GROUP BY name_key, kind
+        """,
+        (group_id, since, *keys),
+    )
+    for r in cur.fetchall():
+        if r["kind"] in MARK_FIELDS:
+            book[r["name_key"]][MARK_FIELDS[r["kind"]]] = int(r["n"])
+    cur.execute(
+        "SELECT * FROM signups WHERE group_id = ? AND substr(starts_at, 1, 10) >= ? AND substr(starts_at, 1, 10) <= ?",
+        (group_id, since, today_vn().isoformat()),
+    )
+    for sheet in cur.fetchall():
+        if not _has_started(sheet):
+            continue
+        for e in _entries(cur, dict(sheet))["going"]:
+            if e["name_key"] in book:
+                book[e["name_key"]]["promised"] += 1
+                book[e["name_key"]]["kept"] += 1
+    for b in book.values():
+        b["promised"] += b["late"]
+        b["kept"] = max(0, b["kept"] - b["no_show"])
+    return book
+
+
+def _strikes(trust: Optional[Dict[str, int]]) -> int:
+    return int((trust or {}).get("late", 0)) + int((trust or {}).get("no_show", 0))
+
+
+def _needs_deposit(signup, trust: Optional[Dict[str, int]]) -> bool:
+    """Everyone pays the deposit, or (rule on) only players with enough strikes."""
+    if not int(signup["deposit"] or 0):
+        return False
+    limit = int(signup["deposit_strikes"] or 0)
+    return not limit or _strikes(trust) >= limit
+
+
+def _mine(cur, signup, device_key: str) -> List[Dict[str, Any]]:
+    """This phone's places on the sheet: confirmed?, deposit owed?, its pay code. Only the
+    phone itself learns whether the "2 lần thì phải cọc" rule caught it."""
+    key = str(device_key or "")
+    if len(key) < 8:
+        return []
+    signup = dict(signup)
+    mine = [e for e in _entries(cur, signup)["going"] if e["device_key"] == key]
+    if not mine:
+        return []
+    rule = int(signup["deposit_strikes"] or 0)
+    trust = _trust_book(cur, int(signup["group_id"]), {e["name_key"] for e in mine}) if rule else {}
+    receiver = _deposit_receiver(cur, signup)
+    out, due = [], []
+    for e in mine:
+        needs = bool(receiver) and _needs_deposit(signup, trust.get(e["name_key"]))
+        out.append({"id": e["id"], "confirmed": e["confirmed"], "paid": e["paid_amount"] > 0, "needs_deposit": needs})
+        if needs and not e["paid_amount"]:
+            due.append(e["id"])
+    if due and signup["status"] == "open":
+        codes = deposit_codes(cur, int(signup["group_id"]), receiver["member_id"], due)
+        for item in out:
+            if item["id"] in codes:
+                item["pay_code"] = codes[item["id"]]
+    return out
 
 
 # Không khí nhóm: tags the organiser can show, in display order.
@@ -199,11 +330,15 @@ def _public_view(cur, signup) -> Dict[str, Any]:
     group = cur.fetchone()
     receiver = _deposit_receiver(cur, signup)
     deposit = int(signup.get("deposit") or 0) if receiver else 0
+    # With "bùng N lần thì phải cọc" the public list says nothing about deposits: who owes
+    # one would tell everyone who cancelled late. Each phone asks for its own (_mine).
+    rule = int(signup.get("deposit_strikes") or 0) if deposit else 0
     codes = (
         deposit_codes(cur, int(signup["group_id"]), receiver["member_id"], [e["id"] for e in lists["going"] if not e["paid_amount"]])
-        if deposit and signup.get("status") == "open"
+        if deposit and not rule and signup.get("status") == "open"
         else {}
     )
+    paid = (lambda e: {}) if rule else (lambda e: {"paid": e["paid_amount"] > 0})
     return {
         "token": signup["token"],
         "title": signup["title"],
@@ -220,22 +355,24 @@ def _public_view(cur, signup) -> Dict[str, Any]:
                 "id": e["id"],
                 "name": e["name"],
                 "promoted": e["promoted"],
-                "paid": e["paid_amount"] > 0,
+                **paid(e),
                 **({"pay_code": codes[int(e["id"])]} if int(e["id"]) in codes else {}),
             }
             for e in lists["going"]
         ],
-        "waitlist": [{"id": e["id"], "name": e["name"], "paid": e["paid_amount"] > 0} for e in lists["waitlist"]],
+        "waitlist": [{"id": e["id"], "name": e["name"], **paid(e)} for e in lists["waitlist"]],
         "deposit": deposit,
         "deposit_to": receiver,
-        "notice_hours": GIVE_UP_NOTICE_HOURS,
+        "deposit_strikes": rule,
+        "notice_hours": _cancel_hours(signup),
+        "confirmed_count": sum(1 for e in lists["going"] if e["confirmed"]),
         "level": signup.get("level") or "",
         "tags": _tag_list(signup.get("tags")),
         **_recruit_fields(signup),
     }
 
 
-def _group_view(cur, signup) -> Dict[str, Any]:
+def _group_view(cur, signup, owner: bool = False) -> Dict[str, Any]:
     view = _public_view(cur, signup)
     # Gender and level are for the organiser only: the public page never lists them per person.
     lists = _entries(cur, dict(signup))
@@ -246,6 +383,27 @@ def _group_view(cur, signup) -> Dict[str, Any]:
         entry["gender"] = src.get("gender", "")
         entry["level"] = src.get("level", "")
         entry["off_level"] = off_level(entry["level"], low, high)
+        entry["confirmed"] = bool(src.get("confirmed"))
+        entry["paid"] = int(src.get("paid_amount") or 0) > 0
+    view["cancel_hours"] = _cancel_hours(signup)
+    view["deposit_strikes"] = int(signup["deposit_strikes"] or 0)
+    view["is_owner"] = owner
+    if owner:
+        # Sổ độ tin cậy: only the group owner's phone ever receives it.
+        group_id = int(signup["group_id"])
+        keys = {e["name_key"] for e in lists["going"] + lists["waitlist"]}
+        book = _trust_book(cur, group_id, keys)
+        cur.execute(
+            "SELECT entry_id FROM reliability_marks WHERE signup_id = ? AND kind = 'no_show' AND removed_at IS NULL",
+            (signup["id"],),
+        )
+        absent = {int(r["entry_id"]) for r in cur.fetchall() if r["entry_id"]}
+        for entry in view["going"] + view["waitlist"]:
+            trust = book.get(extra.get(entry["id"], {}).get("name_key", ""))
+            entry["trust"] = trust
+            entry["needs_deposit"] = _needs_deposit(signup, trust)
+            entry["no_show"] = entry["id"] in absent
+        view["marks"] = _marks_for(cur, group_id, keys)
     view["off_level"] = sum(1 for e in view["going"] + view["waitlist"] if e["off_level"])
     view["id"] = int(signup["id"])
     view["session_id"] = signup["session_id"]
@@ -255,6 +413,39 @@ def _group_view(cur, signup) -> Dict[str, Any]:
     nxt = _existing_next(cur, signup)
     view["next"] = {"id": int(nxt["id"]), "starts_at": nxt["starts_at"]} if nxt else None
     return view
+
+
+def _marks_for(cur, group_id: int, keys: Set[str]) -> List[Dict[str, Any]]:
+    """The late give-ups and no-shows behind the counts, newest first, so the owner can
+    take one back when there was a good reason."""
+    keys = {k for k in keys if k}
+    if not keys:
+        return []
+    since = (today_vn() - timedelta(days=STRIKE_DAYS)).isoformat()
+    marks = ",".join("?" * len(keys))
+    cur.execute(
+        f"""
+        SELECT m.id, m.name, m.kind, m.created_at, m.hours_before, s.title, s.starts_at
+        FROM reliability_marks m LEFT JOIN signups s ON s.id = m.signup_id
+        WHERE m.group_id = ? AND m.removed_at IS NULL AND m.kind IN ('late_cancel', 'no_show')
+          AND substr(m.created_at, 1, 10) >= ? AND m.name_key IN ({marks})
+        ORDER BY m.created_at DESC, m.id DESC
+        LIMIT 30
+        """,
+        (group_id, since, *keys),
+    )
+    return [
+        {
+            "id": int(r["id"]),
+            "name": r["name"],
+            "kind": r["kind"],
+            "created_at": r["created_at"],
+            "hours_before": r["hours_before"],
+            "sheet": r["title"] or "",
+            "starts_at": r["starts_at"] or "",
+        }
+        for r in cur.fetchall()
+    ]
 
 
 def _signup_for_group(cur, signup_id: int, group_id: int):
@@ -308,8 +499,9 @@ def _create_next(cur, signup):
         """
         INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
                              deposit, deposit_member_id, level, tags,
-                             fee_female, level_min, level_max, courts, includes, shuttle)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             fee_female, level_min, level_max, courts, includes, shuttle,
+                             cancel_hours, deposit_strikes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             signup["group_id"],
@@ -331,6 +523,8 @@ def _create_next(cur, signup):
             int(signup["courts"] or 0),
             signup["includes"] or "",
             signup["shuttle"] or "",
+            _cancel_hours(signup),
+            int(signup["deposit_strikes"] or 0),
         ),
     )
     next_id = int(cur.lastrowid)
@@ -446,7 +640,7 @@ def list_signups(access: Dict[str, Any] = Depends(require_access)):
             """,
             (access["group_id"], since),
         )
-        return [_group_view(cur, row) for row in cur.fetchall()]
+        return [_group_view(cur, row, _is_owner(access)) for row in cur.fetchall()]
 
 
 @router.post("/api/signups", status_code=201)
@@ -460,8 +654,9 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
             """
             INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
                                  deposit, deposit_member_id, level, tags,
-                                 fee_female, level_min, level_max, courts, includes, shuttle)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 fee_female, level_min, level_max, courts, includes, shuttle,
+                                 cancel_hours, deposit_strikes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 access["group_id"],
@@ -483,11 +678,13 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
                 payload.courts,
                 payload.includes.strip(),
                 payload.shuttle.strip(),
+                payload.cancel_hours,
+                payload.deposit_strikes,
             ),
         )
         signup_id = int(cur.lastrowid)
         record_monetization_event(cur, "signup_create", "deposit" if deposit else "", group_id=access["group_id"])
-        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
+        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]), _is_owner(access))
 
 
 @router.patch("/api/signups/{signup_id}")
@@ -516,7 +713,7 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
             """
             UPDATE signups SET status = ?, slots = ?, repeat_weekly = ?, deposit = ?, deposit_member_id = ?,
                                level = ?, tags = ?, guest_fee = ?, fee_female = ?, level_min = ?, level_max = ?,
-                               courts = ?, includes = ?, shuttle = ?
+                               courts = ?, includes = ?, shuttle = ?, cancel_hours = ?, deposit_strikes = ?
             WHERE id = ?
             """,
             (
@@ -534,11 +731,13 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
                 keep(payload.courts, "courts"),
                 payload.includes.strip() if payload.includes is not None else row["includes"],
                 payload.shuttle.strip() if payload.shuttle is not None else row["shuttle"],
+                keep(payload.cancel_hours, "cancel_hours"),
+                keep(payload.deposit_strikes, "deposit_strikes"),
                 signup_id,
             ),
         )
         _promote(cur, row, waiting)
-        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]))
+        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]), _is_owner(access))
 
 
 @router.post("/api/signups/{signup_id}/next", status_code=201)
@@ -549,7 +748,7 @@ def next_week_signup(signup_id: int, access: Dict[str, Any] = Depends(require_ac
         nxt = _create_next(cur, row)
         if nxt is None:
             raise HTTPException(status_code=409, detail="Nhóm đang mở 10 lịch đăng ký. Đóng bớt lịch cũ trước nhé.")
-        return _group_view(cur, nxt)
+        return _group_view(cur, nxt, _is_owner(access))
 
 
 @router.delete("/api/signups/{signup_id}")
@@ -567,17 +766,24 @@ def add_signup_entry_by_group(signup_id: int, payload: SignupEntryIn, access: Di
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
         _add_entry(cur, row, payload.name, "", payload.gender, payload.level)
-        return _group_view(cur, row)
+        return _group_view(cur, row, _is_owner(access))
 
 
 @router.delete("/api/signups/{signup_id}/entries/{entry_id}")
-def remove_signup_entry(signup_id: int, entry_id: int, access: Dict[str, Any] = Depends(require_access)):
+def remove_signup_entry(
+    signup_id: int, entry_id: int, late: bool = False, access: Dict[str, Any] = Depends(require_access)
+):
+    """late=1: the owner removes someone who told them after the deadline (goes in the book)."""
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
         waiting = _waiting_ids(cur, row)
+        cur.execute("SELECT name FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
+        entry = cur.fetchone()
+        if entry and late and _is_owner(access) and entry_id not in waiting:
+            _record_mark(cur, row, entry_id, entry["name"], "late_cancel", hours_before_start(row["starts_at"]))
         cur.execute("DELETE FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
         _promote(cur, row, waiting)
-        return _group_view(cur, row)
+        return _group_view(cur, row, _is_owner(access))
 
 
 @router.post("/api/signups/{signup_id}/entries/{entry_id}/paid")
@@ -598,7 +804,47 @@ def mark_signup_paid(signup_id: int, entry_id: int, payload: SignupPaidIn, acces
             raise HTTPException(status_code=404, detail="Không tìm thấy tên này trong danh sách.")
         if payload.paid:
             record_monetization_event(cur, "signup_deposit", "paid", group_id=access["group_id"])
-        return _group_view(cur, row)
+        return _group_view(cur, row, _is_owner(access))
+
+
+@router.post("/api/signups/{signup_id}/entries/{entry_id}/no-show")
+def mark_no_show(signup_id: int, entry_id: int, payload: SignupNoShowIn, access: Dict[str, Any] = Depends(require_owner)):
+    """Sổ độ tin cậy: the owner marks (or un-marks) someone on the list who did not come."""
+    with db_cursor() as cur:
+        row = _signup_for_group(cur, signup_id, access["group_id"])
+        cur.execute("SELECT name FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
+        entry = cur.fetchone()
+        if not entry:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tên này trong danh sách.")
+        if entry_id in _waiting_ids(cur, row):
+            raise HTTPException(status_code=409, detail="Người trong danh sách chờ không có chỗ nên không tính vắng.")
+        if not _has_started(row):
+            raise HTTPException(status_code=409, detail="Chưa tới giờ chơi — tới giờ rồi mới ghi được “không đến”.")
+        cur.execute(
+            "SELECT id FROM reliability_marks WHERE signup_id = ? AND entry_id = ? AND kind = 'no_show' AND removed_at IS NULL",
+            (signup_id, entry_id),
+        )
+        existing = cur.fetchone()
+        if payload.no_show and not existing:
+            _record_mark(cur, row, entry_id, entry["name"], "no_show", hours_before_start(row["starts_at"]))
+            record_monetization_event(cur, "reliability", "no_show", group_id=access["group_id"])
+        elif not payload.no_show and existing:
+            cur.execute("DELETE FROM reliability_marks WHERE id = ?", (existing["id"],))
+        return _group_view(cur, row, True)
+
+
+@router.post("/api/reliability/marks/{mark_id}/remove")
+def remove_reliability_mark(mark_id: int, payload: MarkRemoveIn, access: Dict[str, Any] = Depends(require_owner)):
+    """Take a late give-up / no-show back (ốm, kẹt việc gấp…): kept with the reason, no longer counted."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE reliability_marks SET removed_at = ?, removed_note = ? WHERE id = ? AND group_id = ? AND removed_at IS NULL",
+            (_now_text(), payload.note.strip(), mark_id, access["group_id"]),
+        )
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ghi chú này.")
+        record_monetization_event(cur, "reliability", "remove", group_id=access["group_id"])
+        return {"ok": True}
 
 
 @router.post("/api/signups/{signup_id}/session")
@@ -671,7 +917,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             row = _signup_for_group(cur, signup_id, group_id)
             nxt = _create_next(cur, row)
             if nxt is not None:
-                next_view = _group_view(cur, nxt)
+                next_view = _group_view(cur, nxt, _is_owner(access))
     return {
         "session": full,
         "new_members": added,
@@ -725,6 +971,7 @@ def public_add_entry(token: str, payload: SignupEntryIn, request: Request):
             raise HTTPException(status_code=429, detail="Máy này đã đăng ký nhiều tên trong 1 giờ. Thử lại sau.")
         result = _add_entry(cur, row, payload.name, payload.device_key, payload.gender, payload.level)
         view = _public_view(cur, row)
+        view["mine"] = _mine(cur, row, payload.device_key)
     place = next((i + 1 for i, e in enumerate(view["going"]) if e["id"] == result["entry_id"]), 0)
     wait = next((i + 1 for i, e in enumerate(view["waitlist"]) if e["id"] == result["entry_id"]), 0)
     return {**view, "entry_id": result["entry_id"], "duplicate": result["duplicate"], "place": place, "waitlist_place": wait}
@@ -735,7 +982,7 @@ def public_cancel_entry(token: str, entry_id: int, payload: SignupCancelIn):
     with db_cursor() as cur:
         row = _public_signup(cur, token)
         cur.execute(
-            "SELECT device_key, paid_amount FROM signup_entries WHERE id = ? AND signup_id = ?",
+            "SELECT name, device_key, paid_amount FROM signup_entries WHERE id = ? AND signup_id = ?",
             (entry_id, row["id"]),
         )
         entry = cur.fetchone()
@@ -749,11 +996,48 @@ def public_cancel_entry(token: str, entry_id: int, payload: SignupCancelIn):
         cur.execute("DELETE FROM signup_entries WHERE id = ?", (entry_id,))
         moved_up = _promote(cur, row, waiting)
         hours = hours_before_start(row["starts_at"])
-        late = was_going and hours is not None and hours < GIVE_UP_NOTICE_HOURS
+        late = was_going and hours is not None and hours < _cancel_hours(row)
+        if was_going:
+            # Early and late give-ups are both written down, differently: only late ones count.
+            _record_mark(cur, row, entry_id, entry["name"], "late_cancel" if late else "early_cancel", hours)
         record_monetization_event(
             cur, "signup_cancel", "wait" if not was_going else "late" if late else "early", row["group_id"]
         )
-        return {**_public_view(cur, row), "gave_up": {"was_going": was_going, "late": late, "moved_up": moved_up}}
+        return {
+            **_public_view(cur, row),
+            "mine": _mine(cur, row, payload.device_key),
+            "gave_up": {"was_going": was_going, "late": late, "moved_up": moved_up},
+        }
+
+
+@router.post("/api/public/signups/{token}/mine")
+def public_signup_mine(token: str, payload: SignupMineIn):
+    """This phone's own places (confirmed, deposit owed): the key stays in the body, never the URL."""
+    with db_cursor() as cur:
+        row = _public_signup(cur, token)
+        return {"token": row["token"], "mine": _mine(cur, row, payload.device_key)}
+
+
+@router.post("/api/public/signups/{token}/entries/{entry_id}/confirm")
+def public_confirm_entry(token: str, entry_id: int, payload: SignupCancelIn):
+    """"Mình vẫn đi": the player answers the organiser's reminder before the deadline."""
+    with db_cursor() as cur:
+        row = _public_signup(cur, token)
+        cur.execute(
+            "SELECT device_key, confirmed_at FROM signup_entries WHERE id = ? AND signup_id = ?",
+            (entry_id, row["id"]),
+        )
+        entry = cur.fetchone()
+        if not entry or not entry["device_key"] or entry["device_key"] != payload.device_key:
+            raise HTTPException(status_code=403, detail="Chỉ máy đã đăng ký tên này mới xác nhận được.")
+        if entry_id in _waiting_ids(cur, row):
+            raise HTTPException(status_code=409, detail="Bạn đang ở danh sách chờ — có chỗ rồi mới cần xác nhận.")
+        if _has_started(row):
+            raise HTTPException(status_code=409, detail="Buổi đã bắt đầu rồi.")
+        if not entry["confirmed_at"]:
+            cur.execute("UPDATE signup_entries SET confirmed_at = ? WHERE id = ?", (_now_text(), entry_id))
+            record_monetization_event(cur, "signup_confirm", "ok", row["group_id"])
+        return {**_public_view(cur, row), "mine": _mine(cur, row, payload.device_key)}
 
 
 # ---------- Calendar file (Thêm vào lịch) ----------

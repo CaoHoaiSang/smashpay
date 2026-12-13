@@ -347,6 +347,11 @@ class SignupIn(BaseModel):
     level_min: LevelCode = ""
     level_max: LevelCode = ""
     courts: int = Field(default=0, ge=0, le=20)
+    # Hạn báo bận (Đợt 4.1): hours before the start; giving the place up later counts as late.
+    cancel_hours: int = Field(default=6, ge=1, le=72)
+    # "Bùng 2 lần thì phải cọc" (Đợt 4.2): 0 = everyone pays the deposit (as before);
+    # N = only players with N or more late cancels / no-shows in 90 days.
+    deposit_strikes: int = Field(default=0, ge=0, le=5)
     includes: str = Field(default="", max_length=80)
     shuttle: str = Field(default="", max_length=60)
 
@@ -366,6 +371,8 @@ class SignupUpdate(BaseModel):
     courts: Optional[int] = Field(default=None, ge=0, le=20)
     includes: Optional[str] = Field(default=None, max_length=80)
     shuttle: Optional[str] = Field(default=None, max_length=60)
+    cancel_hours: Optional[int] = Field(default=None, ge=1, le=72)
+    deposit_strikes: Optional[int] = Field(default=None, ge=0, le=5)
 
 
 class SignupPaidIn(BaseModel):
@@ -383,6 +390,18 @@ class SignupEntryIn(BaseModel):
 
 class SignupCancelIn(BaseModel):
     device_key: str = Field(..., min_length=8, max_length=64)
+
+
+class SignupMineIn(BaseModel):
+    device_key: str = Field(default="", max_length=64)
+
+
+class SignupNoShowIn(BaseModel):
+    no_show: bool = True
+
+
+class MarkRemoveIn(BaseModel):
+    note: str = Field(default="", max_length=120)
 
 
 class FundEntryIn(BaseModel):

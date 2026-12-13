@@ -1767,6 +1767,10 @@
             </div>
           </div>
           <p class="muted small">Người ghi tên quét VietQR chuyển cọc thẳng vào tài khoản này. Đến buổi, cọc tự trừ vào tiền phải chuyển — bùng kèo thì mất cọc.</p>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="input-signup-deposit-strikes" />
+            <span>Chỉ thu cọc với người đã <strong>hủy muộn / vắng từ 2 lần</strong> (90 ngày) — người đúng hẹn khỏi cọc</span>
+          </label>
         </div>
         <button type="button" id="btn-signup-deposit-lock" class="signup-deposit-lock hidden">
           <span>🔒 Thu cọc giữ chỗ chống bùng kèo</span><span class="signup-pro-chip">PRO</span>
@@ -1779,6 +1783,16 @@
             <label for="input-signup-note">Ghi chú (tùy chọn)</label>
             <input type="text" id="input-signup-note" maxlength="300" placeholder="VD: Mang giày sân, có cầu Thành Công" />
           </div>
+        <div class="form-group">
+          <label for="select-signup-cancel-hours">Hạn báo bận <small class="muted">— hủy sau hạn được ghi là hủy muộn</small></label>
+          <select id="select-signup-cancel-hours">
+            <option value="2">2 giờ trước giờ chơi</option>
+            <option value="6" selected>6 giờ trước giờ chơi</option>
+            <option value="12">12 giờ trước giờ chơi</option>
+            <option value="24">24 giờ trước giờ chơi</option>
+            <option value="48">48 giờ trước giờ chơi</option>
+          </select>
+        </div>
         <label class="checkbox-inline signup-repeat-toggle">
           <input type="checkbox" id="input-signup-repeat" />
           <span><strong>Lặp lại hằng tuần</strong> — link giữ nguyên, qua buổi là tự mở lịch tuần sau. Ghim link 1 lần trong nhóm Zalo là xong.</span>
