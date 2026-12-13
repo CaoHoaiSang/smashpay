@@ -123,6 +123,50 @@ class OccasionTests(unittest.TestCase):
         tet = notices.occasion_notices(date(2027, 2, 6), "CLB Test", "member", rows)[0]
         self.assertEqual((tet["title"], tet["priority"], tet["max_views"]), ("Chúc mừng năm mới CLB Test!", notices.PRIORITY_GREETING, 3))
 
+    def test_tet_season_2027(self):
+        self.assertEqual(self.ids(date(2027, 1, 29)), [])
+        hint = next(n for n in notices.occasion_notices(date(2027, 1, 30), "CLB Test", "member") if n["id"] == "tat-nien-2027")
+        self.assertEqual((hint["place"], hint["suggest_title"]), ("session_create", "Tất niên 2027"))
+        self.assertIn("tat-nien-2027", self.ids(date(2027, 2, 5)))
+        self.assertNotIn("tat-nien-2027", self.ids(date(2027, 2, 6)))
+        tet = next(n for n in notices.occasion_notices(date(2027, 2, 6), "CLB Test", "member") if n["id"] == "tet-2027")
+        self.assertIn("Đinh Mùi", tet["body"])
+        self.assertIn("tet-2027", self.ids(date(2027, 2, 14)))
+        self.assertNotIn("tet-2027", self.ids(date(2027, 2, 15)))
+        self.assertEqual(notices.can_chi(2028), "Mậu Thân")
+
+    def test_pause_weekly_sheets_only_for_owners_with_one(self):
+        day = date(2027, 2, 2)
+        self.assertNotIn("nghi-tet-2027", self.ids(day, role="owner"))
+        owner = [n["id"] for n in notices.occasion_notices(day, "CLB", "owner", facts={"weekly_signups": True})]
+        member = [n["id"] for n in notices.occasion_notices(day, "CLB", "member", facts={"weekly_signups": True})]
+        self.assertIn("nghi-tet-2027", owner)
+        self.assertNotIn("nghi-tet-2027", member)
+        self.assertNotIn("nghi-tet-2027", self.ids(date(2027, 1, 31), role="owner"))
+
+    def test_only_one_occasion_when_valentine_falls_in_tet(self):
+        on_14 = self.ids(date(2027, 2, 14))
+        self.assertIn("tet-2027", on_14)
+        self.assertNotIn("valentine-2027", on_14)
+        self.assertEqual(self.ids(date(2028, 2, 14)), ["valentine-2028"])
+
+    def test_rest_of_2027(self):
+        expect = {
+            date(2027, 3, 7): "phu-nu-8-3-2027",
+            date(2027, 4, 30): "le-30-4-2027",
+            date(2027, 9, 2): "quoc-khanh-2027",
+            date(2027, 9, 13): "trung-thu-2027",
+            date(2027, 10, 19): "phu-nu-vn-2027",
+            date(2027, 11, 20): "nha-giao-2027",
+        }
+        for day, occasion in expect.items():
+            self.assertIn(occasion, self.ids(day), day)
+        for day in (date(2027, 4, 13), date(2027, 4, 27), date(2027, 8, 30)):
+            self.assertEqual(self.ids(day), [], day)  # suggestions to organise are for the owner
+            self.assertEqual(len(self.ids(day, role="owner")), 1, day)
+        self.assertIn("trung-thu-buoi-2027", self.ids(date(2027, 9, 15)))
+        self.assertNotIn("trung-thu-2027", self.ids(date(2027, 9, 16)))
+
     def test_priority_order_moment_before_news_before_greeting(self):
         listed = notices.pick(
             notices.occasion_notices(date(2026, 12, 30), "CLB", "member")

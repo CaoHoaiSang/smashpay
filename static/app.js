@@ -10097,6 +10097,7 @@ async function openNewSessionModal(sourceSessionId) {
   else applyBlankSessionDefaults();
   const kxTitle = khaiXuanTitleSuggestion();
   if (kxTitle) document.getElementById("input-session-title").value = kxTitle;
+  renderSessionOccasionHint();
 
   renderSessionParticipantChips();
   renderSessionCouplePairs();
@@ -10135,6 +10136,7 @@ function openEditSessionModal() {
   document.getElementById("session-template-id").value = "";
   document.getElementById("input-session-title").value = session.title;
   document.getElementById("input-session-date").value = session.played_at;
+  renderSessionOccasionHint();
   document.getElementById("input-session-parking").value = session.parking_fee;
   document.getElementById("input-session-guest-fee").value = Number(session.guest_fee) > 0 ? session.guest_fee : "";
   document.getElementById("input-session-guest-fee-female").value =
@@ -16662,7 +16664,7 @@ const NOTICE_STORE = "smashpay.notices";
 const NOTICE_MODAL_EVERY_MS = 7 * 24 * 3600 * 1000; // "tối đa 1 modal mỗi 7 ngày mỗi máy"
 // One proactive notice per app open: the first one shown keeps the slot for this page
 // load, even after it is closed (toasts after an action do not count).
-const noticeState = { list: [], groupId: null, counted: new Set(), enabled: true, quiet: false, greeting: null, shownId: "", shownAt: 0 };
+const noticeState = { list: [], hints: [], groupId: null, counted: new Set(), enabled: true, quiet: false, greeting: null, shownId: "", shownAt: 0 };
 
 function noticeLog() {
   try {
@@ -16717,8 +16719,10 @@ async function loadNotices() {
     noticeState.enabled = data.enabled !== false;
     noticeState.quiet = Boolean(data.quiet);
     noticeState.greeting = data.greeting || null;
+    noticeState.hints = Array.isArray(data.session_hints) ? data.session_hints : [];
   } catch (_) {
     noticeState.list = [];
+    noticeState.hints = [];
   }
   renderNoticeBanner();
   renderNoticeSwitch();
@@ -16799,7 +16803,65 @@ function runNoticeCta(n) {
   if (action === "recap") openRecap(n.cta.arg || "year");
   else if (action === "rules") openAdvisor("notice", "rules");
   else if (action === "signup") document.getElementById("btn-signup-new")?.click();
+  else if (action === "signups") {
+    switchTab("session");
+    setSessionView("home");
+    document.getElementById("signups-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
+
+// ---------- Gợi ý theo dịp trong form "Tạo buổi" (Đợt 4.6) ----------
+// Tất niên, Trung thu (holidays.json, place "session_create") and the Khai xuân session: a
+// card inside the form, never a banner, only for whoever is creating a session.
+
+function sessionOccasionHint() {
+  const kx = khaiXuanTitleSuggestion();
+  if (kx) {
+    const d = khaiXuanState.data;
+    return {
+      id: `khai-xuan-${d.season.year}`,
+      icon: "mai",
+      title: `${d.season.name} của ${state.group?.name || "nhóm"}! 🌸`,
+      body: "Chúc cả nhóm một năm đánh cầu thật vui. Ai có mặt cũng được một bao lì xì lời chúc.",
+      suggest_title: kx,
+    };
+  }
+  return (noticeState.hints || [])[0] || null;
+}
+
+function renderSessionOccasionHint() {
+  const box = document.getElementById("session-occasion-hint");
+  if (!box) return;
+  const editing = Boolean(document.getElementById("session-edit-id")?.value);
+  const h = editing ? null : sessionOccasionHint();
+  box.classList.toggle("hidden", !h);
+  if (!h) {
+    box.innerHTML = "";
+    return;
+  }
+  const using = h.suggest_title && document.getElementById("input-session-title").value.trim() === h.suggest_title;
+  box.dataset.hintId = h.id;
+  box.innerHTML = `
+    ${h.icon ? `<img class="notice-ico" src="/static/img/icons/${escapeHtml(h.icon)}.svg" alt="" aria-hidden="true" />` : ""}
+    <div class="notice-text"><strong>${escapeHtml(h.title || "")}</strong>${h.body ? `<span>${escapeHtml(h.body)}</span>` : ""}</div>
+    ${
+      h.suggest_title && !using
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-occasion-title="${escapeHtml(h.suggest_title)}">Đặt tên “${escapeHtml(h.suggest_title)}”</button>`
+        : ""
+    }`;
+  if (!noticeState.counted.has(`hint:${h.id}`)) {
+    noticeState.counted.add(`hint:${h.id}`);
+    trackMonetizationEvent("notice_show", `hint:${h.id}`);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest("[data-occasion-title]") : null;
+  if (!btn) return;
+  document.getElementById("input-session-title").value = btn.dataset.occasionTitle;
+  trackMonetizationEvent("notice_cta", `hint:${document.getElementById("session-occasion-hint")?.dataset.hintId || ""}`);
+  renderSessionOccasionHint();
+});
 
 function renderNoticeSwitch() {
   const box = document.getElementById("notice-switch");

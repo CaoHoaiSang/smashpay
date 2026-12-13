@@ -136,6 +136,14 @@ Lý do và cách thay thế ở bảng "Từ chối và lý do" bên dưới.
 - **Để chủ dự án xem lại:** (1) ai giao ống cầu và chi phí — công tắc đang tắt tới khi có shop đồng ý giao; (2) mốc bắt đầu tính quả 1/1/2027; (3) số quả quà nhóm mới / giới thiệu (2 quả). (4) Nhóm đã nhận PRO Khai xuân thì không còn "dùng thử 14 ngày" (dùng thử chỉ cho nhóm chưa từng có hạn PRO) — muốn cho cả hai thì sửa điều kiện dùng thử.
 - **Deploy:** `app.js` đã lớn hơn — khi tải qua mục Files nên chia `python tools/split_app.py <thư mục> --parts 4`.
 
+### Đợt 4.6 Lời chúc Tết và các dịp năm 2027: xong (chưa deploy)
+
+- Thêm 14 dòng vào `holidays.json` (vẫn mỗi dịp một dòng): **Tất niên** (30/1 – 5/2, thẻ gợi ý trong form Tạo buổi + nút "Đặt tên “Tất niên 2027”"), **Nhóm nghỉ Tết mấy tuần?** (1/2 – 5/2, chỉ chủ nhóm **có lịch đăng ký lặp hằng tuần**, nút "Xem lịch đăng ký"), **Tết** (mùng 1 – mùng 9 = 6/2 – 14/2, có dòng chúc trong tin Zalo; tên năm âm lịch tự điền `{can_chi}` = Đinh Mùi / Mậu Thân…), **Valentine** 14/2 (nút "Xem cặp đôi" mở Nhìn lại; năm 2027 rơi vào mùng 9 Tết nên **chỉ hiện Tết** — khóa `skip_if_active`), **8/3**, **Giỗ Tổ** (gợi ý chủ nhóm 13 – 15/4/2027 "được nghỉ 3 ngày, rủ nhóm làm thêm một buổi?"), **30/4 – 1/5** (gợi ý chủ nhóm 27 – 29/4, chúc cả nhóm 30/4 – 1/5), **Quốc khánh** (gợi ý 30/8 – 1/9, chúc 2/9), **Trung thu** (âm lịch 15/8, chúc 13 – 15/9/2027 + thẻ trong form Tạo buổi "thêm khoản Bánh"), **20/10**, **20/11**. Noel, Năm mới, Nhìn lại năm, Luật 3×15 đã có từ Đợt 2.4.
+- Gợi ý chủ nhóm có ngày nghỉ riêng của năm 2027 (thứ trong tuần khác mỗi năm) ghi bằng `from` / `to`; năm sau thêm dòng mới. Dịp âm lịch tự tính mỗi năm.
+- **Buổi Khai xuân** dùng cùng thẻ trong form Tạo buổi ("Buổi Khai xuân của … 🌸", tên tự điền) — lấy từ Đợt 4.4.
+- Thẻ trong form Tạo buổi **không chiếm suất "1 thông báo mỗi lần mở app"**, không hiện khi sửa buổi; API trả riêng `session_hints`. Đo: `notice_show` / `notice_cta` với id `hint:<dịp>`.
+- **Thử:** `test_notices.py` thêm 4 bài (mùa Tết 2027, nghỉ Tết chỉ cho chủ nhóm có lịch lặp, Valentine trùng Tết, các dịp còn lại 2027), `test_notices_api.py` thêm 1 bài. Trình duyệt (máy thử giả ngày 2/2/2027): form Tạo buổi hiện thẻ Tất niên, bấm thì ô tên thành "Tất niên 2027".
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

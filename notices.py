@@ -133,15 +133,43 @@ def occasion_window(row: Dict[str, Any], today: date) -> Optional[Tuple[date, da
     return None
 
 
+CAN = ("Canh", "Tân", "Nhâm", "Quý", "Giáp", "Ất", "Bính", "Đinh", "Mậu", "Kỷ")
+CHI = ("Thân", "Dậu", "Tuất", "Hợi", "Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi")
+
+
+def can_chi(lunar_year: int) -> str:
+    """Name of a lunar year, e.g. 2027 -> "Đinh Mùi" (for {can_chi} in holidays.json)."""
+    return f"{CAN[lunar_year % 10]} {CHI[lunar_year % 12]}"
+
+
 def occasion_notices(
-    today: date, group_name: str, role: str, rows: Optional[List[Dict[str, Any]]] = None
+    today: date,
+    group_name: str,
+    role: str,
+    rows: Optional[List[Dict[str, Any]]] = None,
+    facts: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
-    """Greetings and news from holidays.json that a device of this role may see today."""
+    """Greetings and news from holidays.json that a device of this role may see today.
+
+    A row may also say:
+    - "condition": a fact about the group that must hold (e.g. "weekly_signups": the group has
+      a sheet repeating every week), passed in `facts`;
+    - "skip_if_active": ids of occasions that win when both fall on the same day (Valentine
+      on mùng 9 Tết: only Tết shows);
+    - "place": "session_create" for a hint card in the "Tạo buổi" form instead of a banner,
+      with an optional "suggest_title" for the session name.
+    """
+    facts = facts or {}
+    source = [r for r in (load_occasions() if rows is None else rows) if r.get("enabled", True) is not False]
+    active = {str(r["id"]) for r in source if occasion_window(r, today)}
     out = []
-    for row in load_occasions() if rows is None else rows:
-        if row.get("enabled", True) is False:
-            continue
+    for row in source:
         if row.get("audience", "all") == "owner" and role != "owner":
+            continue
+        condition = str(row.get("condition") or "")
+        if condition and not facts.get(condition):
+            continue
+        if active.intersection(str(x) for x in row.get("skip_if_active") or []):
             continue
         window = occasion_window(row, today)
         if not window:
@@ -149,7 +177,12 @@ def occasion_notices(
         _start, end, when = window
 
         def fill(text: Any) -> str:
-            return str(text or "").replace("{group}", group_name or "nhóm").replace("{year}", str(when.year))
+            return (
+                str(text or "")
+                .replace("{group}", group_name or "nhóm")
+                .replace("{year}", str(when.year))
+                .replace("{can_chi}", can_chi(when.year))
+            )
 
         kind = str(row.get("kind") or "greeting")
         cta = row.get("cta") if isinstance(row.get("cta"), dict) else None
@@ -157,7 +190,7 @@ def occasion_notices(
             {
                 "id": f"{row['id']}-{when.year}",
                 "kind": kind,
-                "place": "modal" if row.get("place") == "modal" else "session_top",
+                "place": row.get("place") if row.get("place") in ("modal", "session_create") else "session_top",
                 "priority": int(row.get("priority") or KIND_PRIORITY.get(kind, PRIORITY_GREETING)),
                 "max_views": max(1, min(int(row.get("max_views") or BANNER_MAX_VIEWS), BANNER_MAX_VIEWS)),
                 "icon": str(row.get("icon") or ""),
@@ -167,6 +200,7 @@ def occasion_notices(
                 if cta and cta.get("label")
                 else None,
                 "zalo_line": fill(row.get("zalo_line")),
+                "suggest_title": fill(row.get("suggest_title")),
                 "until": end.isoformat(),
             }
         )

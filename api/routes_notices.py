@@ -51,8 +51,17 @@ def list_notices(access: Dict[str, Any] = Depends(require_access)):
                     (group_id, str(window["year"])),
                 )
                 found.append(notices.year_review_notice(today, int(cur.fetchone()["n"] or 0)))
-            found.extend(notices.occasion_notices(today, access.get("name") or "", access["role"]))
+            cur.execute(
+                "SELECT 1 FROM signups WHERE group_id = ? AND repeat_weekly = 1 AND status = 'open' LIMIT 1",
+                (group_id,),
+            )
+            facts = {"weekly_signups": bool(cur.fetchone())}
+            found.extend(notices.occasion_notices(today, access.get("name") or "", access["role"], facts=facts))
     listed = notices.pick(found)
+    # Hints for the "Tạo buổi" form (Tất niên, Trung thu) are not banners: they never take the
+    # one-notice-per-open slot and show only to whoever is creating a session.
+    hints = [n for n in listed if n.get("place") == "session_create"]
+    listed = [n for n in listed if n.get("place") != "session_create"]
     greeting = next((n for n in listed if n.get("zalo_line")), None)
     return {
         "today": today.isoformat(),
@@ -60,6 +69,7 @@ def list_notices(access: Dict[str, Any] = Depends(require_access)):
         "holdout": holdout,
         "quiet": quiet,
         "notices": listed,
+        "session_hints": hints,
         # A line for the message sent to the group on Zalo (the owner can untick it there).
         "greeting": {"id": greeting["id"], "zalo_line": greeting["zalo_line"]} if greeting else None,
     }

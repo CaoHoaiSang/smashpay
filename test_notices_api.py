@@ -76,3 +76,24 @@ def test_holdout_groups_see_nothing(monkeypatch):
         token = client.post("/api/groups", json={"name": "CLB Đối Chứng"}).json()["token"]
         data = client.get("/api/notices", headers=_auth(token)).json()
         assert data["holdout"] is True and data["notices"] == [] and data["greeting"] is None
+
+
+def test_tet_hints_and_pause_suggestion(monkeypatch):
+    monkeypatch.setattr(notices, "vn_today", lambda now=None: date(2027, 2, 2))
+    with TestClient(app) as client:
+        token = client.post("/api/groups", json={"name": "CLB Tất Niên"}).json()["token"]
+        _age_device(token)
+        data = client.get("/api/notices", headers=_auth(token)).json()
+        # The Tất niên card belongs to the "Tạo buổi" form, not the banner slot.
+        assert [h["id"] for h in data["session_hints"]] == ["tat-nien-2027"]
+        assert data["session_hints"][0]["suggest_title"] == "Tất niên 2027"
+        assert all(n["place"] != "session_create" for n in data["notices"])
+        assert "nghi-tet-2027" not in [n["id"] for n in data["notices"]]  # no weekly sheet yet
+        res = client.post(
+            "/api/signups",
+            headers=_auth(token),
+            json={"title": "Cầu tối thứ 5", "date": "2027-02-04", "slots": 8, "repeat_weekly": True},
+        )
+        assert res.status_code in (200, 201), res.text
+        data = client.get("/api/notices", headers=_auth(token)).json()
+        assert "nghi-tet-2027" in [n["id"] for n in data["notices"]]

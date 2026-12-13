@@ -13684,6 +13684,39 @@ button.ot-sched-m:hover {
   border: 1px solid #fbcfe8;
   box-shadow: 0 6px 18px rgba(236, 72, 153, 0.12);
 }
+.session-occasion-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border-radius: 16px;
+  background: linear-gradient(120deg, #fff1f2 0%, #fef9c3 100%);
+  border: 1px solid #fecaca;
+}
+.session-occasion-hint .notice-ico {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+}
+.session-occasion-hint .notice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.session-occasion-hint .notice-text strong {
+  color: #9f1239;
+}
+.session-occasion-hint .notice-text span {
+  color: #57534e;
+  font-size: 0.86rem;
+}
+.session-occasion-hint .btn {
+  min-height: 44px;
+}
 .notice-banner .notice-ico {
   width: 46px;
   height: 46px;
