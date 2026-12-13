@@ -7,7 +7,7 @@ who came most, who fronted the most money, and the stand-out moments on court.
 """
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
@@ -239,3 +239,118 @@ def session_thanks(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
             rec["items"].append(word)
     ordered = sorted(payers.values(), key=lambda r: (-r["amount"], r["member_id"]))
     return ordered[:MAX_THANKS]
+
+
+# ---------- Story cards ("Nhìn lại 2026" thẻ dọc gửi Zalo) ----------
+# Only praise, never blame: there is no "slowest payer" or "most losses" card. Every
+# number comes from what the group saved; a card whose number the app does not have is
+# left out rather than guessed.
+
+QUICK_DAYS = 1  # paid on the evening itself or the next day counts as "trả nhanh"
+MIN_PAYMENTS = 3  # fewer transfers say nothing about how fast someone pays
+MIN_QUICK_RATE = 50  # a "fastest payer" who is mostly late is no praise
+REGULAR_RATE = 90  # "Chiến thần chuyên cần": at more than 90% of the evenings
+MIN_REGULAR_SESSIONS = 6
+MAX_REGULARS = 3
+TOP_COMPANIONS = 3
+VN_OFFSET = timedelta(hours=7)
+
+
+def vn_day(stamp: Any) -> Optional[date]:
+    """Vietnam calendar day of a stored paid_at ('...Z' UTC; a bare stamp is taken as UTC too)."""
+    text = str(stamp or "").strip()
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00").replace(" ", "T"))
+    except ValueError:
+        return None
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(timezone.utc).replace(tzinfo=None)
+    return (moment + VN_OFFSET).date()
+
+
+def fastest_payer(payments: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Who settles up quickest: rows of {"member_id", "played_at", "paid_at"} (paid transfers
+    the person made themselves; transfers the group fund covered are left out by the caller).
+    """
+    people: Dict[int, Dict[str, int]] = {}
+    for row in payments:
+        played, paid = _day(row.get("played_at")), vn_day(row.get("paid_at"))
+        if not played or not paid or not row.get("member_id"):
+            continue
+        late = max(0, (paid - played).days)
+        rec = people.setdefault(int(row["member_id"]), {"payments": 0, "quick": 0, "days": 0})
+        rec["payments"] += 1
+        rec["quick"] += int(late <= QUICK_DAYS)
+        rec["days"] += late
+    ranked = []
+    for mid, rec in people.items():
+        if rec["payments"] < MIN_PAYMENTS:
+            continue
+        rate = round(100 * rec["quick"] / rec["payments"])
+        if rate < MIN_QUICK_RATE:
+            continue
+        ranked.append(
+            {
+                "member_id": mid,
+                "payments": rec["payments"],
+                "quick": rec["quick"],
+                "quick_rate": rate,
+                "avg_days": round(rec["days"] / rec["payments"], 1),
+            }
+        )
+    ranked.sort(key=lambda r: (-r["quick_rate"], r["avg_days"], -r["payments"], r["member_id"]))
+    return ranked[0] if ranked else None
+
+
+def companions(sessions: Sequence[Dict[str, Any]]) -> Dict[int, List[Dict[str, int]]]:
+    """For each member, who was at the same evenings most often (top 3, at least 2 together)."""
+    pairs: Dict[int, Dict[int, int]] = {}
+    for s in sessions:
+        present = sorted({int(m["member_id"]) for m in s.get("members") or [] if m.get("present")})
+        for a in present:
+            row = pairs.setdefault(a, {})
+            for b in present:
+                if a != b:
+                    row[b] = row.get(b, 0) + 1
+    out: Dict[int, List[Dict[str, int]]] = {}
+    for a, row in pairs.items():
+        best = sorted(((b, n) for b, n in row.items() if n >= 2), key=lambda kv: (-kv[1], kv[0]))[:TOP_COMPANIONS]
+        if best:
+            out[a] = [{"member_id": b, "sessions": n} for b, n in best]
+    return out
+
+
+def story_titles(money: Dict[str, Any], games: Dict[str, Any], fastest: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Rare-card titles, praise only. Each: {"member_id", "key", "title", "note"}."""
+    titles: List[Dict[str, Any]] = []
+    total = int(money.get("sessions") or 0)
+    if total >= MIN_REGULAR_SESSIONS:
+        regulars = [r for r in money.get("members") or [] if r["sessions"] * 100 > REGULAR_RATE * total]
+        for r in regulars[:MAX_REGULARS]:
+            titles.append(
+                {"member_id": r["member_id"], "key": "regular", "title": "Chiến thần chuyên cần", "note": f"Có mặt {r['sessions']}/{total} buổi"}
+            )
+    if fastest:
+        titles.append(
+            {
+                "member_id": fastest["member_id"],
+                "key": "fast_payer",
+                "title": "Thần tốc chuyển khoản",
+                "note": f"{fastest['quick']}/{fastest['payments']} lần trả xong trong ngày hoặc sáng hôm sau",
+            }
+        )
+    backer = money.get("top_backer")
+    if backer and total >= 2:
+        titles.append({"member_id": backer["member_id"], "key": "backer", "title": "Người giữ lửa", "note": "Ứng tiền trước cho cả nhóm nhiều nhất"})
+    most = games.get("most_wins")
+    if most and most.get("wins", 0) >= 3:
+        titles.append({"member_id": most["member_id"], "key": "wins", "title": "Cỗ máy chiến thắng", "note": f"Thắng {most['wins']} trận"})
+    climber = games.get("climber")
+    if climber and climber.get("change", 0) > 0:
+        titles.append({"member_id": climber["member_id"], "key": "climber", "title": "Ngôi sao tiến bộ", "note": f"+{climber['change']} điểm Elo"})
+    streak = games.get("best_streak")
+    if streak:
+        titles.append({"member_id": streak["member_id"], "key": "streak", "title": "Chuỗi thắng rực lửa", "note": f"{streak['best_streak']} trận thắng liền"})
+    return titles

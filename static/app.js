@@ -581,6 +581,7 @@ function dropGroupAccess() {
   loadFund();
   loadShuttles();
   loadAutopay();
+  loadNotices();
   const url = new URL(window.location.href);
   if (url.searchParams.has("session")) {
     url.searchParams.delete("session");
@@ -606,6 +607,7 @@ async function enterGroup() {
   loadFund();
   loadShuttles();
   loadAutopay();
+  loadNotices();
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
     ? openSession(requestedId).catch(() => null)
@@ -1318,6 +1320,7 @@ function openModal(id) {
   if (!el) return;
   el.classList.remove("hidden");
   updateBodyScrollLock();
+  if (typeof renderNoticeBanner === "function") renderNoticeBanner();
 }
 
 function closeModal(id) {
@@ -1325,6 +1328,7 @@ function closeModal(id) {
   if (!el) return;
   el.classList.add("hidden");
   updateBodyScrollLock();
+  if (typeof renderNoticeBanner === "function") renderNoticeBanner();
 }
 
 let currentActiveTab = "session";
@@ -1373,6 +1377,7 @@ function switchTab(tabName) {
     }
   }
   renderTabPlaceholders();
+  if (typeof renderNoticeBanner === "function") renderNoticeBanner();
 
   const targetScroll = tabScrollPositions[tabName] || 0;
   requestAnimationFrame(() => {
@@ -14447,15 +14452,21 @@ async function shareImageNative() {
 
 const recapState = { period: "", data: null, loading: false };
 
+function vnNowParts() {
+  // The calendar in Vietnam (UTC+7), whatever time zone the phone is set to.
+  const vn = new Date(Date.now() + 7 * 3600 * 1000);
+  return { year: vn.getUTCFullYear(), month: vn.getUTCMonth(), day: vn.getUTCDate() };
+}
+
 function recapYearKey() {
   // In January the year worth looking back on is the one that just ended.
-  const now = new Date();
-  return String(now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear());
+  const now = vnNowParts();
+  return String(now.month === 0 ? now.year - 1 : now.year);
 }
 
 function recapMonthKey() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const now = vnNowParts();
+  return `${now.year}-${String(now.month + 1).padStart(2, "0")}`;
 }
 
 function renderRecapCard() {
@@ -14464,7 +14475,7 @@ function renderRecapCard() {
   const show = Boolean(state.group) && Array.isArray(state.sessions) && state.sessions.length > 0;
   card.classList.toggle("hidden", !show);
   if (!show) return;
-  const month = new Date().getMonth();
+  const month = vnNowParts().month;
   const yearBtn = document.getElementById("btn-recap-year");
   if (yearBtn) yearBtn.textContent = `Năm ${recapYearKey()}`;
   // December and January: the year in review is the star of the card.
@@ -14684,7 +14695,8 @@ function renderRecap() {
       : "";
   body.innerHTML = `${hero}${present}${highlightHtml}${money}
     <div class="recap-actions">
-      <button type="button" class="btn btn-primary" data-recap-image>${iconImg("picture")} Ảnh gửi nhóm</button>
+      ${m.sessions ? `<button type="button" class="btn btn-primary" data-recap-story>${iconImg("recap")} Bộ thẻ ${d.period.kind === "year" ? `Nhìn lại ${escapeHtml(d.period.key)}` : "gửi Zalo"}</button>` : ""}
+      <button type="button" class="btn ${m.sessions ? "btn-secondary" : "btn-primary"}" data-recap-image>${iconImg("picture")} Ảnh gửi nhóm</button>
       <button type="button" class="btn btn-secondary" data-recap-copy>Copy gửi Zalo</button>
       ${report}
     </div>`;
@@ -14890,11 +14902,515 @@ function bindRecapEvents() {
     if (!e.target.closest("#modal-recap")) return;
     if (e.target.closest("[data-recap-image]")) openRecapImage();
     else if (e.target.closest("[data-recap-copy]")) copyRecapText();
+    else if (e.target.closest("[data-recap-story]")) openRecapStory();
     else if (e.target.closest("[data-recap-report]")) downloadMonthReport(recapState.data?.period?.key || "");
   });
   document.addEventListener("change", (e) => {
     if (e.target && e.target.id === "recap-period") loadRecap(e.target.value);
   });
+}
+
+// ---------- Thông báo theo dịp (banner đầu tab Buổi chơi) ----------
+// The server says which notices apply today by the Vietnam calendar (GET /api/notices).
+// This phone decides whether to show one now: at most `max_views` page loads, never
+// again after ×, never over the VietQR screen or while scoring a match.
+
+const NOTICE_STORE = "smashpay.notices";
+const noticeState = { list: [], groupId: null, counted: new Set() };
+
+function noticeLog() {
+  try {
+    const log = JSON.parse(localStorage.getItem(NOTICE_STORE) || "{}");
+    return log && typeof log === "object" ? log : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveNoticeLog(log) {
+  try {
+    localStorage.setItem(NOTICE_STORE, JSON.stringify(log));
+  } catch (_) {}
+}
+
+function noticeContextBlocked() {
+  const body = document.body.classList;
+  if (body.contains("on-scoreboard") || body.contains("in-fullscreen") || body.contains("gate-open")) return true;
+  if (currentActiveTab !== "session") return true;
+  return ["modal-qr", "modal-scoreboard-full"].some((id) => {
+    const el = document.getElementById(id);
+    return el && !el.classList.contains("hidden");
+  });
+}
+
+function noticeAllowed(n, log) {
+  const rec = log[n.id] || {};
+  if (rec.dismissed) return false;
+  if (noticeState.counted.has(n.id)) return true; // already counted on this page load
+  return (rec.views || 0) < (n.max_views || 1);
+}
+
+async function loadNotices() {
+  noticeState.list = [];
+  noticeState.groupId = state.group?.id || null;
+  renderNoticeBanner();
+  if (!state.group) return;
+  try {
+    const data = await api("/api/notices");
+    if ((state.group?.id || null) !== noticeState.groupId) return;
+    noticeState.list = Array.isArray(data.notices) ? data.notices : [];
+  } catch (_) {
+    noticeState.list = [];
+  }
+  renderNoticeBanner();
+}
+
+function renderNoticeBanner() {
+  const el = document.getElementById("notice-banner");
+  if (!el) return;
+  const log = noticeLog();
+  const n = noticeContextBlocked() ? null : noticeState.list.find((x) => x.place === "session_top" && noticeAllowed(x, log));
+  if (!n) {
+    el.classList.add("hidden");
+    return;
+  }
+  if (!noticeState.counted.has(n.id)) {
+    noticeState.counted.add(n.id);
+    log[n.id] = { ...(log[n.id] || {}), views: ((log[n.id] || {}).views || 0) + 1, last: new Date().toISOString() };
+    saveNoticeLog(log);
+    trackMonetizationEvent("notice_show", n.id);
+  }
+  el.dataset.noticeId = n.id;
+  el.innerHTML = `
+    ${n.icon ? `<img class="notice-ico" src="/static/img/icons/${escapeHtml(n.icon)}.svg" alt="" aria-hidden="true" />` : ""}
+    <div class="notice-text">
+      <strong>${escapeHtml(n.title || "")}</strong>
+      ${n.body ? `<span>${escapeHtml(n.body)}</span>` : ""}
+    </div>
+    ${n.cta ? `<button type="button" class="btn btn-primary btn-sm notice-cta" data-notice-cta>${escapeHtml(n.cta.label)}</button>` : ""}
+    <button type="button" class="notice-close" data-notice-close aria-label="Tắt thông báo này">&times;</button>`;
+  el.classList.remove("hidden");
+}
+
+function closeNotice(id, how) {
+  const log = noticeLog();
+  log[id] = { ...(log[id] || {}), dismissed: how };
+  saveNoticeLog(log);
+  trackMonetizationEvent("notice_" + (how === "cta" ? "cta" : "close"), id);
+  renderNoticeBanner();
+}
+
+function bindNoticeEvents() {
+  document.getElementById("notice-banner")?.addEventListener("click", (e) => {
+    const el = e.currentTarget;
+    const n = noticeState.list.find((x) => x.id === el.dataset.noticeId);
+    if (!n) return;
+    if (e.target.closest("[data-notice-close]")) {
+      closeNotice(n.id, "x");
+    } else if (e.target.closest("[data-notice-cta]")) {
+      closeNotice(n.id, "cta");
+      if (n.cta?.action === "recap") openRecap(n.cta.arg || "year");
+    }
+  });
+}
+
+// ---------- Bộ thẻ "Nhìn lại" (thẻ dọc khổ điện thoại, lưu ảnh gửi Zalo) ----------
+// Praise only: there is no "slowest payer" card. A card whose number the group never
+// saved (shuttles without the shuttle stock, a fastest payer with too few transfers) is
+// left out, never guessed. Each card carries a small SmashPay link in its corner.
+
+const STORY_W = 1080;
+const STORY_H = 1920;
+const STORY_THEMES = [
+  { top: "#ecfdf5", bottom: "#a7f3d0", ink: "#065f46", soft: "#047857", accent: "#10b981", blob: "rgba(16,185,129,0.16)" },
+  { top: "#fdf2f8", bottom: "#fbcfe8", ink: "#831843", soft: "#9d174d", accent: "#ec4899", blob: "rgba(236,72,153,0.14)" },
+  { top: "#eff6ff", bottom: "#bfdbfe", ink: "#1e3a8a", soft: "#1d4ed8", accent: "#3b82f6", blob: "rgba(59,130,246,0.14)" },
+  { top: "#fffbeb", bottom: "#fde68a", ink: "#78350f", soft: "#92400e", accent: "#f59e0b", blob: "rgba(245,158,11,0.16)" },
+  { top: "#f5f3ff", bottom: "#ddd6fe", ink: "#4c1d95", soft: "#5b21b6", accent: "#8b5cf6", blob: "rgba(139,92,246,0.14)" },
+];
+const storyState = { cards: [], files: [], urls: [], index: 0, period: "", building: false };
+const storyIconCache = {};
+
+function recapMeKey() {
+  return `smashpay.recapMe.${state.group?.id || 0}`;
+}
+
+function recapMe() {
+  const id = Number(localStorage.getItem(recapMeKey()) || 0);
+  return id > 0 ? id : 0;
+}
+
+function storyIcon(name) {
+  if (!storyIconCache[name]) {
+    storyIconCache[name] = new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = `/static/img/icons/${name}.svg`;
+    });
+  }
+  return storyIconCache[name];
+}
+
+function storyCards(d, meId) {
+  const m = d.money;
+  const story = d.story || {};
+  const year = d.period.kind === "year";
+  const span = year ? `năm ${d.period.key}` : d.period.label.toLowerCase();
+  const kicker = `Nhìn lại ${span}`;
+  const cards = [];
+  const titles = story.titles || [];
+  const titleOf = (key, id) => titles.find((t) => t.key === key && t.member_id === id);
+  cards.push({
+    key: "cover",
+    icon: "recap",
+    kicker,
+    big: d.group_name || state.group?.name || "Nhóm cầu",
+    bigSmall: true,
+    lines: [m.sessions ? `${m.sessions} buổi cầu cùng nhau` : "Cùng nhìn lại nhé!", "Vuốt để xem từng thẻ →"],
+  });
+  if (m.sessions) {
+    const lines = [];
+    if (m.favourite_weekday) lines.push(`Hay đánh nhất: ${m.favourite_weekday.label}`);
+    if (m.busiest_month) lines.push(`Sôi động nhất: ${m.busiest_month.label} (${m.busiest_month.sessions} buổi)`);
+    cards.push({ key: "sessions", icon: "calendar", kicker: year ? "Cả năm nhóm đã chơi" : "Nhóm đã chơi", big: String(m.sessions), title: "buổi cầu", lines });
+  }
+  if (d.shuttles > 0) {
+    const tubes = Math.round(d.shuttles / 12);
+    cards.push({
+      key: "shuttles",
+      icon: "tube",
+      kicker: "Cả nhóm đã đánh hết",
+      big: String(d.shuttles),
+      title: "quả cầu",
+      lines: tubes >= 1 ? [`≈ ${tubes} ống 12 quả`] : [],
+    });
+  }
+  const regular = (m.most_present || [])[0];
+  if (regular && m.sessions >= 2) {
+    const t = titleOf("regular", regular.member_id);
+    cards.push({
+      key: "regular",
+      icon: "medal",
+      kicker: "Đi đều nhất",
+      big: regular.name,
+      bigSmall: true,
+      lines: [`Có mặt ${regular.sessions}/${m.sessions} buổi`],
+      badge: t ? t.title : "",
+    });
+  }
+  const fast = story.fastest_payer;
+  if (fast) {
+    cards.push({
+      key: "fast",
+      icon: "bank",
+      kicker: "Trả tiền nhanh nhất",
+      big: fast.name,
+      bigSmall: true,
+      lines: [`${fast.quick}/${fast.payments} lần chuyển xong`, "ngay trong ngày hoặc sáng hôm sau"],
+      badge: "Thần tốc chuyển khoản",
+    });
+  }
+  const mine = meId ? (story.companions || {})[String(meId)] : null;
+  const meName = meId ? (m.members || []).find((p) => p.member_id === meId)?.name : "";
+  if (mine && mine.length) {
+    cards.push({
+      key: "buddy",
+      icon: "pairs",
+      kicker: `${meName ? `${meName} ơi, ` : ""}người chơi cùng bạn nhiều nhất`,
+      big: mine[0].name,
+      bigSmall: true,
+      lines: [`${mine[0].sessions} buổi cùng sân`, ...(mine[1] ? [`Theo sau: ${mine[1].name} (${mine[1].sessions} buổi)`] : [])],
+    });
+  }
+  const others = titles.filter((t) => t.key !== "regular" && t.key !== "fast_payer").slice(0, 4);
+  if (others.length) {
+    cards.push({ key: "titles", icon: "cup", kicker: "Danh hiệu hiếm", big: "", title: "", rows: others.map((t) => ({ name: t.name, title: t.title, note: t.note })) });
+  }
+  cards.push({
+    key: "outro",
+    icon: "racket",
+    kicker: "Cảm ơn cả nhóm",
+    big: year ? `Hẹn ${Number(d.period.key) + 1}!` : "Hẹn buổi tới!",
+    bigSmall: true,
+    lines: ["Chia tiền sân, cầu trong 1 phút", "bằng SmashPay · miễn phí"],
+  });
+  return cards.map((c, i) => ({ ...c, theme: STORY_THEMES[i % STORY_THEMES.length], page: i + 1, pages: 0, groupName: d.group_name || "", kickerTop: kicker }));
+}
+
+function drawStoryBadge(ctx, text, cx, y, theme) {
+  const label = `✦ ${text} ✦`;
+  ctx.font = `800 44px ${SHARE_FONT}`;
+  const w = Math.min(STORY_W - 160, ctx.measureText(label).width + 90);
+  const x = cx - w / 2;
+  const grad = ctx.createLinearGradient(x, y, x + w, y + 92);
+  grad.addColorStop(0, "#fde68a");
+  grad.addColorStop(0.5, "#fbcfe8");
+  grad.addColorStop(1, "#c4b5fd");
+  ctx.fillStyle = grad;
+  roundRect(ctx, x, y, w, 92, 46);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "rgba(255,255,255,0.9)";
+  ctx.stroke();
+  ctx.fillStyle = theme.ink;
+  ctx.textAlign = "center";
+  ctx.fillText(fitText(ctx, label, w - 40), cx, y + 62);
+  drawSparkle(ctx, x + 6, y + 8, 16, "#facc15");
+  drawSparkle(ctx, x + w - 8, y + 84, 12, "#f472b6");
+}
+
+async function drawStoryCard(canvas, card, refLink) {
+  canvas.width = STORY_W;
+  canvas.height = STORY_H;
+  const ctx = canvas.getContext("2d");
+  const t = card.theme;
+  const cx = STORY_W / 2;
+  const bg = ctx.createLinearGradient(0, 0, 0, STORY_H);
+  bg.addColorStop(0, t.top);
+  bg.addColorStop(1, t.bottom);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, STORY_W, STORY_H);
+  // Soft blobs and sparkles, the same pastel look as the app's own pictures.
+  ctx.fillStyle = t.blob;
+  [[160, 260, 220], [930, 520, 260], [120, 1500, 240], [960, 1700, 200]].forEach(([x, y, r]) => {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  [[880, 200, 22, "#facc15"], [180, 720, 16, "#f472b6"], [900, 1240, 18, "#facc15"], [220, 1660, 14, "#ffffff"]].forEach(([x, y, r, c]) =>
+    drawSparkle(ctx, x, y, r, c)
+  );
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = t.soft;
+  ctx.font = `700 40px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, `${card.kickerTop}${card.groupName ? ` · ${card.groupName}` : ""}`, STORY_W - 160), cx, 150);
+
+  const icon = await storyIcon(card.icon || "recap");
+  const iconSize = 280;
+  let y = card.rows ? 300 : 460;
+  if (icon) {
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.beginPath();
+    ctx.arc(cx, y + iconSize / 2, iconSize / 2 + 40, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.drawImage(icon, cx - iconSize / 2, y, iconSize, iconSize);
+  }
+  y += iconSize + 150;
+
+  ctx.fillStyle = t.soft;
+  ctx.font = `700 54px ${SHARE_FONT}`;
+  wrapLines(ctx, card.kicker, STORY_W - 180).slice(0, 2).forEach((line) => {
+    ctx.fillText(line, cx, y);
+    y += 70;
+  });
+  y += 40;
+
+  if (card.rows) {
+    card.rows.forEach((row) => {
+      ctx.fillStyle = "rgba(255,255,255,0.82)";
+      roundRect(ctx, 110, y, STORY_W - 220, 200, 36);
+      ctx.fill();
+      ctx.fillStyle = t.accent;
+      ctx.font = `800 40px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, `✦ ${row.title} ✦`, STORY_W - 300), cx, y + 62);
+      ctx.fillStyle = t.ink;
+      ctx.font = `800 52px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, row.name, STORY_W - 300), cx, y + 128);
+      ctx.fillStyle = t.soft;
+      ctx.font = `600 34px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, row.note, STORY_W - 300), cx, y + 178);
+      y += 230;
+    });
+  } else {
+    if (card.big) {
+      ctx.fillStyle = t.ink;
+      let size = card.bigSmall ? 120 : 260;
+      ctx.font = `900 ${size}px ${SHARE_FONT}`;
+      while (size > 64 && ctx.measureText(card.big).width > STORY_W - 160) {
+        size -= 8;
+        ctx.font = `900 ${size}px ${SHARE_FONT}`;
+      }
+      y += size * 0.8;
+      ctx.fillText(card.big, cx, y);
+      y += card.bigSmall ? 70 : 40;
+    }
+    if (card.title) {
+      ctx.fillStyle = t.soft;
+      ctx.font = `800 64px ${SHARE_FONT}`;
+      ctx.fillText(card.title, cx, y + 40);
+      y += 110;
+    }
+    if (card.badge) {
+      y += 10;
+      drawStoryBadge(ctx, card.badge, cx, y, t);
+      y += 140;
+    }
+    ctx.fillStyle = t.ink;
+    ctx.font = `600 46px ${SHARE_FONT}`;
+    (card.lines || []).forEach((line) => {
+      wrapLines(ctx, line, STORY_W - 200).slice(0, 2).forEach((part) => {
+        ctx.fillText(part, cx, y + 30);
+        y += 64;
+      });
+    });
+  }
+
+  // Page dots and the small SmashPay link in the corner.
+  const dots = card.pages;
+  for (let i = 0; i < dots; i += 1) {
+    ctx.fillStyle = i === card.page - 1 ? t.accent : "rgba(255,255,255,0.8)";
+    ctx.beginPath();
+    ctx.arc(cx - (dots - 1) * 18 + i * 36, STORY_H - 190, 9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.textAlign = "right";
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  const linkText = refLink.replace(/^https?:\/\//, "");
+  ctx.font = `700 30px ${SHARE_FONT}`;
+  const lw = Math.min(STORY_W - 120, ctx.measureText(linkText).width + 150);
+  roundRect(ctx, STORY_W - 60 - lw, STORY_H - 130, lw, 72, 36);
+  ctx.fill();
+  ctx.fillStyle = t.soft;
+  ctx.fillText(fitText(ctx, `🏸 ${linkText}`, lw - 40), STORY_W - 84, STORY_H - 82);
+  ctx.textAlign = "left";
+}
+
+async function buildRecapStory() {
+  const d = recapState.data;
+  if (!d || storyState.building) return;
+  storyState.building = true;
+  const body = document.getElementById("recap-story-body");
+  if (body) body.innerHTML = `<p class="muted small">Đang vẽ bộ thẻ…</p>`;
+  try {
+    const ref = await loadReferral();
+    const refLink = referralUrl(ref);
+    const cards = storyCards(d, recapMe());
+    cards.forEach((c) => (c.pages = cards.length));
+    storyState.urls.forEach((u) => URL.revokeObjectURL(u));
+    storyState.cards = cards;
+    storyState.files = [];
+    storyState.urls = [];
+    for (const card of cards) {
+      const canvas = document.createElement("canvas");
+      await drawStoryCard(canvas, card, refLink);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("Trình duyệt không tạo được ảnh.");
+      storyState.files.push(new File([blob], `smashpay-nhin-lai-${d.period.key}-${card.page}.png`, { type: "image/png" }));
+      storyState.urls.push(URL.createObjectURL(blob));
+    }
+    storyState.index = Math.min(storyState.index, cards.length - 1);
+    storyState.period = d.period.key;
+    renderRecapStory();
+  } catch (err) {
+    if (body) body.innerHTML = `<p class="muted small">${escapeHtml(err.message || "Không vẽ được bộ thẻ.")}</p>`;
+  } finally {
+    storyState.building = false;
+  }
+}
+
+function renderRecapStory() {
+  const body = document.getElementById("recap-story-body");
+  const d = recapState.data;
+  if (!body || !d) return;
+  const i = storyState.index;
+  const people = (d.money.members || []).filter((p) => p.sessions > 0);
+  const me = recapMe();
+  body.innerHTML = `
+    <div class="story-stage">
+      <button type="button" class="story-nav story-prev" data-story-step="-1" aria-label="Thẻ trước"${i === 0 ? " disabled" : ""}>‹</button>
+      <img class="story-img" src="${storyState.urls[i] || ""}" alt="Thẻ ${i + 1}/${storyState.cards.length}" />
+      <button type="button" class="story-nav story-next" data-story-step="1" aria-label="Thẻ sau"${i >= storyState.cards.length - 1 ? " disabled" : ""}>›</button>
+    </div>
+    <div class="story-dots">${storyState.cards.map((_, k) => `<button type="button" class="story-dot${k === i ? " is-on" : ""}" data-story-go="${k}" aria-label="Thẻ ${k + 1}"></button>`).join("")}</div>
+    ${
+      people.length >= 2
+        ? `<label class="story-me">Bạn là ai? <small class="muted">(để có thẻ "người chơi cùng bạn nhiều nhất", máy này nhớ)</small>
+            <select id="recap-story-me">
+              <option value="">— Chọn tên của bạn —</option>
+              ${people.map((p) => `<option value="${p.member_id}"${p.member_id === me ? " selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+            </select>
+          </label>`
+        : ""
+    }
+    <div class="story-actions">
+      <button type="button" class="btn btn-primary" data-story-save="one">${iconImg("picture")} Lưu thẻ này</button>
+      <button type="button" class="btn btn-secondary" data-story-save="all">Lưu cả bộ (${storyState.cards.length} thẻ)</button>
+    </div>
+    <p class="muted small story-hint">Điện thoại không có nút chia sẻ thì ảnh được tải về máy. Có thể nhấn giữ ảnh để lưu.</p>`;
+}
+
+async function saveStoryFiles(which) {
+  const files = which === "all" ? storyState.files : [storyState.files[storyState.index]].filter(Boolean);
+  if (!files.length) return;
+  trackMonetizationEvent("recap_story", which === "all" ? "save_all" : "save_one");
+  if (navigator.canShare && navigator.share && navigator.canShare({ files })) {
+    try {
+      await navigator.share({ files, title: "Nhìn lại cùng nhóm" });
+      trackMonetizationEvent("recap_story", "native");
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  files.forEach((file, k) => {
+    setTimeout(() => {
+      const url = URL.createObjectURL(file);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }, k * 400);
+  });
+  trackMonetizationEvent("recap_story", "download");
+  showToast(files.length > 1 ? `Đang tải ${files.length} ảnh về máy…` : "Đã tải ảnh về máy.");
+}
+
+function openRecapStory() {
+  if (!recapState.data) return;
+  trackMonetizationEvent("recap_story", "open");
+  storyState.index = 0;
+  openModal("modal-recap-story");
+  buildRecapStory();
+}
+
+function bindStoryEvents() {
+  const modal = document.getElementById("modal-recap-story");
+  if (!modal) return;
+  modal.addEventListener("click", (e) => {
+    const step = e.target.closest("[data-story-step]");
+    const go = e.target.closest("[data-story-go]");
+    const save = e.target.closest("[data-story-save]");
+    if (step || go) {
+      const next = go ? Number(go.dataset.storyGo) : storyState.index + Number(step.dataset.storyStep);
+      storyState.index = Math.max(0, Math.min(storyState.cards.length - 1, next));
+      renderRecapStory();
+    } else if (save) {
+      saveStoryFiles(save.dataset.storySave);
+    }
+  });
+  modal.addEventListener("change", (e) => {
+    if (e.target.id !== "recap-story-me") return;
+    if (e.target.value) localStorage.setItem(recapMeKey(), e.target.value);
+    else localStorage.removeItem(recapMeKey());
+    buildRecapStory();
+  });
+  let startX = null;
+  modal.addEventListener("touchstart", (e) => {
+    if (e.target.closest(".story-stage")) startX = e.touches[0].clientX;
+  }, { passive: true });
+  modal.addEventListener("touchend", (e) => {
+    if (startX === null) return;
+    const dx = e.changedTouches[0].clientX - startX;
+    startX = null;
+    if (Math.abs(dx) < 40) return;
+    storyState.index = Math.max(0, Math.min(storyState.cards.length - 1, storyState.index + (dx < 0 ? 1 : -1)));
+    renderRecapStory();
+  }, { passive: true });
 }
 
 function bindGrowthEvents() {
@@ -14907,6 +15423,8 @@ function bindGrowthEvents() {
   bindMatchUndoEvents();
   bindTournamentEvents();
   bindRecapEvents();
+  bindNoticeEvents();
+  bindStoryEvents();
   bindAffiliateCarousel();
   document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-open-advisor]");

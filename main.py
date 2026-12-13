@@ -19,6 +19,7 @@ from api import (
     routes_matches,
     routes_members,
     routes_monetization,
+    routes_notices,
     routes_open_tours,
     routes_pro,
     routes_recap,
@@ -77,6 +78,7 @@ for module in (
     routes_open_tours,
     routes_shuttles,
     routes_recap,
+    routes_notices,
     routes_voice,
     routes_seo,
 ):

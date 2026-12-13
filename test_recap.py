@@ -2,7 +2,17 @@ import unittest
 from datetime import date
 
 from rating import compute_ratings
-from recap import match_recap, money_recap, night_highlights, parse_period, session_thanks
+from recap import (
+    companions,
+    fastest_payer,
+    match_recap,
+    money_recap,
+    night_highlights,
+    parse_period,
+    session_thanks,
+    story_titles,
+    vn_day,
+)
 
 
 def _session(day, total, members, categories=None):
@@ -121,6 +131,68 @@ class NightTests(unittest.TestCase):
         self.assertEqual([(t["member_id"], t["items"]) for t in thanks], [(1, ["sân"]), (2, ["cầu", "nước"])])
         self.assertEqual(thanks[1]["amount"], 130000)
         self.assertEqual(session_thanks([]), [])
+
+
+class StoryTests(unittest.TestCase):
+    def _pay(self, mid, played, paid):
+        return {"member_id": mid, "played_at": played, "paid_at": paid}
+
+    def test_paid_at_is_read_in_vietnam_time(self):
+        self.assertEqual(vn_day("2026-12-12T16:59:00Z"), date(2026, 12, 12))
+        self.assertEqual(vn_day("2026-12-12T17:00:00.123Z"), date(2026, 12, 13))
+        self.assertIsNone(vn_day("hôm qua"))
+        self.assertIsNone(vn_day(None))
+
+    def test_fastest_payer_needs_enough_transfers_and_mostly_on_time(self):
+        rows = [
+            # An: 3 transfers, all the same evening (21:00 VN = 14:00 UTC).
+            self._pay(1, "2026-03-01", "2026-03-01T14:00:00Z"),
+            self._pay(1, "2026-03-08", "2026-03-08T14:00:00Z"),
+            self._pay(1, "2026-03-15", "2026-03-16T02:00:00Z"),  # next morning: still quick
+            # Bình: always on time but only twice: not enough to say.
+            self._pay(2, "2026-03-01", "2026-03-01T14:00:00Z"),
+            self._pay(2, "2026-03-08", "2026-03-08T14:00:00Z"),
+            # Chi: 3 transfers, mostly a week late: never praised as fast.
+            self._pay(3, "2026-03-01", "2026-03-09T14:00:00Z"),
+            self._pay(3, "2026-03-08", "2026-03-15T14:00:00Z"),
+            self._pay(3, "2026-03-15", "2026-03-15T14:00:00Z"),
+        ]
+        best = fastest_payer(rows)
+        self.assertEqual((best["member_id"], best["payments"], best["quick"], best["quick_rate"]), (1, 3, 3, 100))
+        self.assertIsNone(fastest_payer([r for r in rows if r["member_id"] == 3]))
+        self.assertIsNone(fastest_payer([]))
+
+    def test_ties_go_to_the_quicker_average(self):
+        rows = [self._pay(1, "2026-03-0%d" % d, "2026-03-0%dT14:00:00Z" % (d + 1)) for d in (1, 2, 3)]
+        rows += [self._pay(2, "2026-03-0%d" % d, "2026-03-0%dT14:00:00Z" % d) for d in (1, 2, 3)]
+        self.assertEqual(fastest_payer(rows)["member_id"], 2)
+
+    def test_companions_count_evenings_together(self):
+        sessions = [
+            _session("2026-03-01", 0, [_m(1, "An", 0), _m(2, "Bình", 0), _m(3, "Chi", 0)]),
+            _session("2026-03-08", 0, [_m(1, "An", 0), _m(2, "Bình", 0), _m(3, "Chi", 0, present=False)]),
+            _session("2026-03-15", 0, [_m(1, "An", 0), _m(2, "Bình", 0)]),
+        ]
+        out = companions(sessions)
+        self.assertEqual(out[1], [{"member_id": 2, "sessions": 3}])  # Chi only once with An: left out
+        self.assertNotIn(3, out)
+
+    def test_titles_only_praise(self):
+        members = [
+            {"member_id": 1, "name": "An", "sessions": 10, "consumed": 0, "paid": 0},
+            {"member_id": 2, "name": "Bình", "sessions": 9, "consumed": 0, "paid": 0},
+            {"member_id": 3, "name": "Chi", "sessions": 2, "consumed": 0, "paid": 0},
+        ]
+        money = {"sessions": 10, "members": members, "top_backer": {"member_id": 3, "paid": 900_000}}
+        games = {"most_wins": {"member_id": 2, "wins": 5}, "climber": {"member_id": 3, "change": 40}, "best_streak": None}
+        fast = {"member_id": 3, "payments": 4, "quick": 4, "quick_rate": 100, "avg_days": 0}
+        titles = story_titles(money, games, fast)
+        keys = [(t["key"], t["member_id"]) for t in titles]
+        # 9/10 is exactly 90%: "more than 90%" is not met.
+        self.assertEqual(keys, [("regular", 1), ("fast_payer", 3), ("backer", 3), ("wins", 2), ("climber", 3)])
+        for t in titles:
+            self.assertNotIn("đ", t["note"].replace("điểm", ""))  # no money amounts in titles
+        self.assertEqual(story_titles({"sessions": 3, "members": members[:1]}, {}, None), [])
 
 
 if __name__ == "__main__":

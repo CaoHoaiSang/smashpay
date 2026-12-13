@@ -77,6 +77,31 @@ def _side_names(ids, names: Dict[int, Dict[str, Any]]) -> str:
     return " & ".join(names.get(int(i), {}).get("name", "?") for i in ids)
 
 
+def _own_payments(cur, group_id: int, start: str, end: str) -> List[Dict[str, Any]]:
+    """Transfers each person marked as paid in the period, minus those the group fund covered."""
+    cur.execute(
+        """
+        SELECT st.id, st.from_member_id, st.paid_at, s.played_at, s.fund_marked_ids
+        FROM settlements st
+        JOIN sessions s ON s.id = st.session_id
+        WHERE s.group_id = ? AND s.is_template = 0 AND st.is_paid = 1 AND st.paid_at IS NOT NULL
+          AND substr(s.played_at, 1, 10) BETWEEN ? AND ?
+        LIMIT 20000
+        """,
+        (group_id, start, end),
+    )
+    rows = []
+    for r in cur.fetchall():
+        try:
+            by_fund = {int(i) for i in json.loads(r["fund_marked_ids"] or "[]")}
+        except (TypeError, ValueError):
+            by_fund = set()
+        if int(r["id"]) in by_fund:
+            continue
+        rows.append({"member_id": int(r["from_member_id"]), "played_at": r["played_at"], "paid_at": r["paid_at"]})
+    return rows
+
+
 @router.get("/api/group/recap")
 def group_recap(
     period: str = Query(default="", max_length=7),
@@ -133,6 +158,7 @@ def group_recap(
             if view["champion"]:
                 tournaments.append({"title": view["title"], "champion": view["champion"]["name"], "format": view["format"]})
         available = _available(cur, group_id, today)
+        payments = _own_payments(cur, group_id, span["start"], span["end"])
 
     money = recap.money_recap(sessions, span["kind"])
     for row in money["members"]:
@@ -146,6 +172,18 @@ def group_recap(
     if games["thriller"]:
         t = games["thriller"]
         t["a_name"], t["b_name"] = _side_names(t["side_a"], names), _side_names(t["side_b"], names)
+    fastest = recap.fastest_payer(payments)
+    story = {
+        "fastest_payer": _named(fastest, names),
+        "companions": {
+            str(mid): [{**c, "name": names.get(c["member_id"], {}).get("name", "")} for c in rows]
+            for mid, rows in recap.companions(sessions).items()
+        },
+        "titles": [
+            {**t, "name": names.get(t["member_id"], {}).get("name", "")}
+            for t in recap.story_titles(money, games, fastest)
+        ],
+    }
     return {
         "period": span,
         "group_name": access.get("name", ""),
@@ -155,6 +193,7 @@ def group_recap(
         "shuttles": shuttles,
         "tournaments": tournaments,
         "available": available,
+        "story": story,
     }
 
 

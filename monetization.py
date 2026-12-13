@@ -63,6 +63,10 @@ ALLOWED_EVENT_TYPES = frozenset(
         "open_tour_view",
         "open_tour_share",
         "open_tour_ref",
+        "notice_show",
+        "notice_close",
+        "notice_cta",
+        "recap_story",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]

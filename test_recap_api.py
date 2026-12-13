@@ -148,3 +148,45 @@ def test_evening_highlights_lead_with_the_fun_part():
         assert quiet["matches"] == 0 and quiet["thriller"] is None and quiet["most_wins"] is None
         other_token, _ = _group(client, name="CLB Khác Tối Nay", names=("Giang",))
         assert client.get(f"/api/sessions/{tonight}/highlights", headers=_auth(other_token)).status_code == 404
+
+
+def test_year_story_cards_fastest_payer_and_companions():
+    today = today_vn()
+    days = [(today - timedelta(days=d)).isoformat() for d in (1, 2, 3)]
+    days = [d for d in days if d[:4] == str(today.year)] or [today.isoformat()]
+    with TestClient(app) as client:
+        token, ids = _group(client, name="CLB Thẻ")
+        people = [ids["An"], ids["Bình"], ids["Chi"]]
+        for day in days * (3 // len(days) or 1):
+            sid = _session(client, token, people, ids["An"], 300_000, day)
+            full = client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()
+            for st in full["settlements"]:
+                paid_at = f"{day}T13:00:00Z"  # 20:00 the same evening in Vietnam
+                res = client.patch(f"/api/settlements/{st['id']}", headers=_auth(token), json={"is_paid": True, "paid_at": paid_at})
+                assert res.status_code == 200, res.text
+        story = client.get(f"/api/group/recap?period={today.year}", headers=_auth(token)).json()["story"]
+        fast = story["fastest_payer"]
+        assert fast and fast["name"] in ("Bình", "Chi") and fast["quick_rate"] == 100
+        assert story["companions"][str(ids["An"])][0]["sessions"] == 3
+        assert any(t["key"] == "fast_payer" for t in story["titles"])
+
+
+def test_year_review_notice_follows_the_vietnam_calendar(monkeypatch):
+    import notices
+    from datetime import date
+    with TestClient(app) as client:
+        token, ids = _group(client, name="CLB Banner")
+        _session(client, token, [ids["An"], ids["Bình"]], ids["An"], 200_000, "2026-06-01")
+        empty_token, _ = _group(client, name="CLB Trống", names=("Giang",))
+
+        monkeypatch.setattr(notices, "vn_today", lambda now=None: date(2026, 12, 19))
+        assert client.get("/api/notices", headers=_auth(token)).json()["notices"] == []
+        monkeypatch.setattr(notices, "vn_today", lambda now=None: date(2026, 12, 20))
+        listed = client.get("/api/notices", headers=_auth(token)).json()
+        assert [n["id"] for n in listed["notices"]] == ["year_review_2026"]
+        assert listed["notices"][0]["cta"]["arg"] == "2026"
+        # A group with no evening in 2026 has nothing to look back on.
+        assert client.get("/api/notices", headers=_auth(empty_token)).json()["notices"] == []
+        monkeypatch.setattr(notices, "vn_today", lambda now=None: date(2027, 1, 11))
+        assert client.get("/api/notices", headers=_auth(token)).json()["notices"] == []
+        assert client.get("/api/notices").status_code == 401
