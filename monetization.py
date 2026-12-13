@@ -74,6 +74,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "open_tour_share",
         "open_tour_ref",
         "notice_show",
+        "match_moment",
         "notice_close",
         "notice_cta",
         "recap_story",

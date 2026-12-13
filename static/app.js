@@ -12638,7 +12638,13 @@ async function submitSaveMatch(e) {
   try {
     const data = await api("/api/matches", {
       method: "POST",
-      body: JSON.stringify({ side_a: sideA, side_b: sideB, set_scores: setScores, played_on: playedOn }),
+      body: JSON.stringify({
+        side_a: sideA,
+        side_b: sideB,
+        set_scores: setScores,
+        played_on: playedOn,
+        points: manual ? 0 : Number(scoreState.maxPoints) || 0,
+      }),
     });
     writeMatchLineup({ mode, a: sideA, b: sideB });
     closeModal("modal-save-match");
@@ -12652,9 +12658,12 @@ async function submitSaveMatch(e) {
       scoreState.savedSignature = JSON.stringify(setScores);
     }
     renderMatchSaveButtons();
-    const moves = (data.players || [])
+    // Khoảnh khắc (Đợt 5.7): a line under "Đã lưu", only after saving, never during play.
+    const moment = (data.moments || []).map((m) => m.text).filter(Boolean).slice(0, 2).join("\n");
+    const moves = `${(data.players || [])
       .map((p) => `${p.name} ${p.points >= 0 ? "+" : "−"}${Math.abs(p.points)}`)
-      .join(" · ");
+      .join(" · ")}${moment ? `\n${moment}` : ""}`;
+    if (moment) trackMonetizationEvent("match_moment", (data.moments || []).map((m) => m.kind).join("+"));
     const matchId = Number(data.match && data.match.id);
     if (matchId) {
       rankingState.lastSaved = { id: matchId, signature: JSON.stringify(setScores), context: rankingState.saveContext };
@@ -17000,6 +17009,10 @@ function runNoticeCta(n) {
   else if (action === "signup") document.getElementById("btn-signup-new")?.click();
   else if (action === "history") switchTab("history");
   else if (action === "tab" && n.cta.arg) switchTab(n.cta.arg);
+  else if (action === "shuttles") {
+    switchTab("members");
+    setTimeout(() => document.getElementById("shuttle-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  }
   else if (action === "signups") {
     switchTab("session");
     setSessionView("home");

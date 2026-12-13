@@ -11,6 +11,8 @@ from api.deps import require_access
 from api.ledger import _assert_members_in_group
 from api.schemas import MatchIn, PairingIn
 from database import db_cursor
+import milestones
+import notices
 from monetization import VN_TZ, pro_is_active, record_monetization_event
 from pairing import plan_round
 from training import PROGRESS_DAYS, coach_notes, progress_board
@@ -337,7 +339,41 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
         )
         match_id = int(cur.lastrowid)
         record_monetization_event(cur, "match_save", "doubles" if len(side_a) == 2 else "singles", group_id=group_id)
-        return {**_match_response(cur, group_id, match_id, device_key), "duplicate": False}
+        response = _match_response(cur, group_id, match_id, device_key)
+        moments = [] if backdated else _match_moments(cur, group_id, match_id, summary["set_scores"], payload.points)
+        return {**response, "duplicate": False, "moments": moments}
+
+
+def _match_moments(cur, group_id: int, match_id: int, set_scores, points: int) -> List[Dict[str, Any]]:
+    """Đợt 5.7: a game tied at the last point, a player passing 1100 / 1200 / 1300 for the
+    first time. Shown as a line in the "Đã lưu" bar, never as a banner during play. Off with
+    the group's "Lời chúc & kỷ niệm" switch and in the comparison group."""
+    cur.execute("SELECT notices_off FROM groups WHERE id = ?", (group_id,))
+    row = cur.fetchone()
+    if (row and int(row["notices_off"] or 0)) or notices.in_holdout(group_id):
+        return []
+    out: List[Dict[str, Any]] = []
+    tight = milestones.thriller(set_scores, points)
+    if tight:
+        a, b = tight["score"]
+        tie = tight["tie"]
+        label = f"ván {tight['set']}" if len(set_scores) > 1 else "ván đấu"
+        out.append({"kind": "thriller", "text": f"🔥 Trận nghẹt thở: {label} hòa {tie}-{tie} rồi mới ngã ngũ {a}-{b}!"})
+    matches = _load_matches(cur, group_id)
+    index = next((i for i, m in enumerate(matches) if m["id"] == match_id), -1)
+    if index == len(matches) - 1:
+        before = compute_ratings(matches[:index])["players"]
+        after = compute_ratings(matches)["players"]
+        match = matches[index]
+        ids = [*match["side_a"], *match["side_b"]]
+        members = _member_names(cur, group_id)
+        peaks = {pid: before[pid]["peak"] for pid in ids if pid in before}
+        now = {pid: after[pid]["rating"] for pid in ids if pid in after}
+        for hit in milestones.elo_marks(peaks, now):
+            name = members.get(hit["id"], {}).get("name", "")
+            if name:
+                out.append({"kind": "elo_mark", "member_id": hit["id"], "text": f"🎉 {name} lần đầu chạm mốc {hit['mark']} điểm!"})
+    return out
 
 
 @router.post("/api/matches/pairing")

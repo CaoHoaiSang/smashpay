@@ -320,6 +320,9 @@ class MatchIn(BaseModel):
     set_scores: List[List[int]] = Field(..., min_length=1, max_length=5)
     # Typed in by hand after the evening: the day it was played (empty = now).
     played_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    # Points per game on the scoreboard (11 / 15 / 21; 0 = unknown). Not stored: it only
+    # tells a game "tied at the last point" apart from a normal close finish (Đợt 5.7).
+    points: int = Field(default=0, ge=0, le=30)
 
 
 class PairingIn(BaseModel):

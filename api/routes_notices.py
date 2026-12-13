@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 import milestones
 import notices
+from api.routes_shuttles import _batches as shuttle_batches, _recent_usage as shuttle_recent
 from api.referral_gifts import recent_gifts
 from api.deps import require_access, require_owner
 from api.routes_discover import news_for
@@ -44,8 +45,9 @@ def _moments(cur, access: Dict[str, Any], today: date, since: Optional[date], me
     cur.execute(
         """
         SELECT s.id, substr(s.played_at, 1, 10) AS played, substr(s.created_at, 1, 10) AS created,
-               COALESCE((SELECT SUM(e.total_amount) FROM expenses e WHERE e.session_id = s.id), 0) AS total
-        FROM sessions s WHERE s.group_id = ?
+               COALESCE((SELECT SUM(e.total_amount) FROM expenses e WHERE e.session_id = s.id), 0) AS total,
+               (SELECT COUNT(*) FROM session_participants sp WHERE sp.session_id = s.id) AS people
+        FROM sessions s WHERE s.group_id = ? AND COALESCE(s.is_template, 0) = 0
         """,
         (group_id,),
     )
@@ -69,6 +71,22 @@ def _moments(cur, access: Dict[str, Any], today: date, since: Optional[date], me
     )
     last_created = max((s["created"] for s in sessions), default=None)
     found.append(milestones.group_comeback(last_created, today, bool(upcoming), role))
+    # Khoảnh khắc cầu lông (Đợt 5.7).
+    found.append(milestones.record_crowd(sessions, today))
+    found.append(milestones.month_recap(sessions, today))
+    if role == "owner":
+        saturday = today + timedelta(days=5 - today.weekday())
+        weekend_planned = any(d in (saturday.isoformat(), (saturday + timedelta(days=1)).isoformat()) for d in upcoming)
+        nudged = any(n and str(n.get("id", "")).startswith("chuoi-nhac-") for n in found)
+        if not nudged:
+            found.append(milestones.weekend_nudge([s["played"] for s in sessions], today, role, weekend_planned))
+        batches = shuttle_batches(cur, group_id)
+        if batches:
+            recent = shuttle_recent(cur, group_id, 1)
+            used_recently = bool(recent) and str(recent[0]["played_at"] or "")[:10] >= (today - timedelta(days=30)).isoformat()
+            found.append(
+                milestones.shuttle_low(sum(b["remaining"] for b in batches), True, used_recently, role, today)
+            )
     if role == "owner":
         # Đợt 5.6 / 5.8: thank the owner when an invited group earned both groups a PRO month.
         for gift in recent_gifts(cur, group_id):

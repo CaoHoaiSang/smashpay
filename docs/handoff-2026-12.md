@@ -218,6 +218,20 @@ Lý do và cách thay thế ở bảng "Từ chối và lý do" bên dưới.
 - **Cấu hình:** trang quản trị → Gói PRO → "Quà giới thiệu: số ngày PRO tặng" và "Nhóm được mời chơi đủ mấy buổi thật…" (0 = tắt quà 2 bên, quay về quà cũ khi trả PRO). Chỉ chạy khi đang bán PRO.
 - **Thử:** `test_referral_gift.py` (buổi < 4 người / 0đ / tương lai / cùng ngày không tính; 2/3 chưa quà; đủ 3 → cả 2 nhóm PRO; buổi thứ 4 không cộng lại; lời cảm ơn 2 bên; nhóm cũ trước mốc không tham gia; nhóm không có người mời không có gì). Trình duyệt (máy dev): nhóm thử từ link mời thấy "đã 1/3, còn 2 buổi" + thanh tiến độ.
 
+### Đợt 5.7 Khoảnh khắc cầu lông: xong (chưa deploy)
+
+- **Đã có từ Đợt 4.7 (không làm lại):** mốc 10 / 25 / 50… buổi, mốc tổng tiền, tròn năm, mốc cá nhân, chuỗi tuần + nhắc giữa tuần, chào quay lại. Banner đã không hiện trên tab Trên sân / Bảng điểm / toàn màn hình / VietQR (`noticeContextBlocked`).
+- **Thêm vào Thông báo (`milestones.py`, ghép trong `/api/notices`, cùng công tắc "Lời chúc & kỷ niệm" và nhóm đối chứng 10%):**
+  - **Rủ lên kèo cuối tuần** — chủ nhóm, thứ 5 / thứ 6, nhóm có ≥ 60% trong 8 buổi gần nhất vào thứ 7 / CN (cần ≥ 4 buổi), chưa có lịch đăng ký cho thứ 7 / CN này, không trùng tuần với lời nhắc chuỗi tuần, không trong Tết. Nút "Tạo lịch đăng ký".
+  - **Buổi đông kỷ lục** — buổi mới nhất (≤ 3 ngày) đông hơn mọi buổi trước (≥ 6 người, nhóm ≥ 5 buổi). Mọi người thấy; không có tên ai.
+  - **Kho cầu dưới 1 ống** — chủ nhóm, nhóm có dùng Kho cầu trong 30 ngày, còn < 12 quả; mỗi tuần 1 lần. Nút "Xem kho cầu" mở thẻ Kho cầu (link mua cầu có nhãn nằm ở thẻ đó, **không** nằm trong thông báo).
+  - **Tổng kết cuối tháng** — 3 ngày cuối tháng (và 3 ngày đầu tháng sau cho tháng vừa qua), tháng có ≥ 3 buổi. Nút "Nhìn lại tháng".
+- **Toast sau khi lưu trận** (không bao giờ là banner lúc đang đánh): dòng thứ hai trong thanh "✅ Đã lưu!":
+  - **Trận nghẹt thở** — có ván hòa ở điểm cuối (20-20 ván 21 điểm, 14-14 ván 15, 10-10 ván 11). App gửi số điểm mỗi ván của Bảng điểm (`points`, không lưu); trận nhập tay đoán theo điểm thắng (21-19 không tính, 22-20 / 30-29 tính).
+  - **Lên mốc 1100 / 1200 / 1300** — người lần đầu vượt mốc (so với điểm cao nhất trước trận). Chỉ trận vừa đánh (trận nhập ngày cũ không báo).
+  - Tắt theo công tắc "Lời chúc & kỷ niệm" và nhóm đối chứng. Sự kiện `match_moment`.
+- **Thử:** `test_moments.py` (8 test: rủ kèo chỉ thứ 5–6 / chủ nhóm / nhóm hay chơi cuối tuần / chưa có lịch; kỷ lục mới mới báo, bằng kỷ lục không báo; kho cầu < 1 ống, không có link trong thông báo; cuối / đầu tháng; ván hòa điểm cuối theo 11 / 15 / 21 và nhập tay; mốc Elo chỉ lần đầu; API trả `moments` và tắt theo công tắc). Trình duyệt (máy dev): nhập trận 30-29 → thanh "Đã lưu" có dòng "🔥 Trận nghẹt thở: ván đấu hòa 20-20 rồi mới ngã ngũ 30-29!".
+
 ### Đợt 6.1 Trang quản trị riêng + màn khóa + phiên: xong (chưa deploy) — làm sớm theo lời dặn
 
 - **Trước:** khóa gốc nằm ở ô nhập thường trong popup và ở `sessionStorage["smashpay.adminKey"]` (JavaScript đọc được), gửi kèm header `X-Admin-Key` mọi lần gọi; máy chủ chặn 10 lần sai / 10 phút; không có phiên.

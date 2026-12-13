@@ -2572,6 +2572,7 @@ textarea:focus {
 
 /* Toast Notification */
 .toast {
+  white-space: pre-line;
   position: fixed;
   bottom: 24px;
   left: 50%;
@@ -10068,6 +10069,7 @@ body.is-pro-group .tip-nudge {
 .undo-bar-text {
   flex: 1 1 auto;
   min-width: 0;
+  white-space: pre-line;
 }
 .undo-bar-btn {
   flex: 0 0 auto;

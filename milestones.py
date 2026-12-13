@@ -350,6 +350,141 @@ def group_comeback(last_created: Any, today: date, has_upcoming: bool, role: str
     )
 
 
+# ---------- Khoảnh khắc cầu lông (Đợt 5.7) ----------
+
+WEEKEND_SHARE = 0.6  # "hay chơi cuối tuần": at least 60% of the recent evenings on T7 / CN
+WEEKEND_MIN_SESSIONS = 4
+WEEKEND_RECENT = 8
+RECORD_MIN_PEOPLE = 6
+RECORD_MIN_SESSIONS = 5
+RECORD_DAYS = 3
+SHUTTLE_TUBE = 12
+MONTH_RECAP_MIN = 3
+ELO_MARKS = (1100, 1200, 1300)
+GAME_TARGETS = (11, 15, 21)
+
+
+def weekend_nudge(play_days: Iterable[Any], today: date, role: str, weekend_planned: bool) -> Optional[Dict[str, Any]]:
+    """Thứ 5 / thứ 6, a group that mostly plays at the weekend and has nothing set for this
+    one yet: the owner gets one nudge to put up a sign-up sheet."""
+    if role != "owner" or weekend_planned or today.weekday() not in (3, 4) or tet_window(today):
+        return None
+    days = sorted({d for d in (_d(x) for x in play_days) if d and d <= today}, reverse=True)[:WEEKEND_RECENT]
+    if len(days) < WEEKEND_MIN_SESSIONS:
+        return None
+    weekend = sum(1 for d in days if d.weekday() >= 5)
+    if weekend / len(days) < WEEKEND_SHARE:
+        return None
+    saturday = today + timedelta(days=5 - today.weekday())
+    return _notice(
+        f"keo-cuoi-tuan-{saturday.isoformat()}",
+        "moment",
+        "Cuối tuần lên kèo không? 🏸",
+        "Nhóm hay đánh thứ 7, chủ nhật. Tạo lịch rồi gửi link vào Zalo để mọi người ghi tên.",
+        {"label": "Tạo lịch đăng ký", "action": "signup"},
+        icon="calendar",
+    )
+
+
+def record_crowd(sessions: Sequence[Dict[str, Any]], today: date) -> Optional[Dict[str, Any]]:
+    """The newest evening (played in the last 3 days) has more players than any before it."""
+    rows = [s for s in _ordered(sessions) if int(s.get("people") or 0) > 0]
+    if len(rows) < RECORD_MIN_SESSIONS:
+        return None
+    last = rows[-1]
+    played = _d(last.get("played")) or _d(last.get("created"))
+    people = int(last.get("people") or 0)
+    if not played or not 0 <= (today - played).days <= RECORD_DAYS or people < RECORD_MIN_PEOPLE:
+        return None
+    if people <= max(int(s.get("people") or 0) for s in rows[:-1]):
+        return None
+    return _notice(
+        f"dong-ky-luc-{last.get('id')}",
+        "moment",
+        f"Buổi đông nhất từ trước tới giờ: {people} người! 🎉",
+        "Kỷ lục mới của nhóm. Lần tới đông vậy nhớ đặt thêm sân nhé.",
+        {"label": "Nhìn lại", "action": "recap", "arg": "month"},
+        icon="pairs",
+    )
+
+
+def shuttle_low(stock: int, has_batches: bool, used_recently: bool, role: str, today: date) -> Optional[Dict[str, Any]]:
+    """The shuttle stock is under one tube while the group still uses it. Owner only; the
+    card it opens carries the labelled shop link, the notice itself never does."""
+    if role != "owner" or not has_batches or not used_recently or stock >= SHUTTLE_TUBE:
+        return None
+    week = week_start(today)
+    title = "Kho cầu hết rồi 🏸" if stock <= 0 else f"Kho cầu còn {stock} quả — chưa tới 1 ống"
+    return _notice(
+        f"kho-cau-thap-{week.isoformat()}",
+        "moment",
+        title,
+        "Mua thêm trước buổi tới để khỏi thiếu cầu nhé.",
+        {"label": "Xem kho cầu", "action": "shuttles"},
+        icon="tube",
+    )
+
+
+def month_recap(sessions: Sequence[Dict[str, Any]], today: date) -> Optional[Dict[str, Any]]:
+    """Last 3 days of a month (or the first 3 of the next, for the month just gone) with at
+    least 3 evenings: an invitation to look back on it."""
+    next_month = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+    if (next_month - today).days <= 3:
+        month = today.replace(day=1)
+    elif today.day <= 3:
+        month = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+    else:
+        return None
+    key = month.isoformat()[:7]
+    count = sum(1 for s in sessions if str(s.get("played") or "")[:7] == key)
+    if count < MONTH_RECAP_MIN:
+        return None
+    return _notice(
+        f"tong-ket-thang-{key}",
+        "moment",
+        f"Tháng {month.month} nhóm chơi {count} buổi! 🏸",
+        "Ai chăm nhất, trận nào kịch tính nhất? Xem rồi gửi ảnh vào nhóm.",
+        {"label": "Nhìn lại tháng", "action": "recap", "arg": key},
+        icon="recap",
+    )
+
+
+def _target(winner: int, points: int) -> int:
+    if points in GAME_TARGETS:
+        return points
+    # Typed in by hand: the usual game length the winning score fits.
+    for target in sorted(GAME_TARGETS, reverse=True):
+        if winner >= target:
+            return target
+    return 0
+
+
+def thriller(set_scores: Sequence[Sequence[int]], points: int = 0) -> Optional[Dict[str, Any]]:
+    """The first game tied at the last point (20-20 in a 21-point game, 14-14 at 15…)."""
+    for index, pair in enumerate(set_scores or []):
+        try:
+            a, b = int(pair[0]), int(pair[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        winner, loser = max(a, b), min(a, b)
+        target = _target(winner, points)
+        if target and a != b and loser >= target - 1 and winner > loser:
+            return {"set": index + 1, "score": [a, b], "tie": target - 1}
+    return None
+
+
+def elo_marks(before: Dict[int, int], after: Dict[int, int]) -> List[Dict[str, int]]:
+    """Players whose rating passes 1100 / 1200 / 1300 for the first time.
+    before: each player's highest rating before this match; after: rating now."""
+    reached = []
+    for pid, rating in after.items():
+        peak = int(before.get(pid, 1000))
+        crossed = [m for m in ELO_MARKS if peak < m <= int(rating)]
+        if crossed:
+            reached.append({"id": int(pid), "mark": max(crossed)})
+    return reached
+
+
 def device_comeback(
     since: Any,
     today: date,
