@@ -201,6 +201,7 @@ def init_db() -> None:
         _ensure_pairing_board_table(cur)
         _ensure_checkin_tables(cur)
         _ensure_money_log_tables(cur)
+        _ensure_level_vote_table(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -898,6 +899,28 @@ def _ensure_money_log_tables(cur) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_money_log_group ON money_log(group_id, id);
         CREATE INDEX IF NOT EXISTS idx_money_log_session ON money_log(session_id, id);
+        """
+    )
+
+
+def _ensure_level_vote_table(cur) -> None:
+    """Đợt 8.8: how people who played with a guest rated the level shown for them."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS level_votes (
+            session_id INTEGER NOT NULL,
+            guest_member_id INTEGER NOT NULL,
+            voter_member_id INTEGER NOT NULL,
+            device_hash TEXT NOT NULL,
+            shown_level TEXT NOT NULL DEFAULT '',
+            vote TEXT NOT NULL,
+            implied TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (session_id, guest_member_id, voter_member_id),
+            UNIQUE (session_id, guest_member_id, device_hash),
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_level_votes_guest ON level_votes(guest_member_id);
         """
     )
 

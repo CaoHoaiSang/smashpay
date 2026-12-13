@@ -9619,6 +9619,137 @@ function checkinWindowText(w) {
   return w.timed ? `Mã dùng được từ ${w.from} tới ${w.to}` : `Mã dùng được cả ngày (tới ${w.to})`;
 }
 
+// ----- Đợt 8.8 Trình khách theo số đông -----
+
+const guestLevelState = { sessionId: 0, data: null, busy: false, pickMe: false };
+const LEVEL_VOTE_LABELS = { right: "Đúng trình", higher: "Cao hơn", lower: "Thấp hơn" };
+const LEVEL_FROM_LABELS = { crowd: "theo số đông", host: "host ghi", sheet: "tự khai", self: "tự khai" };
+
+async function loadGuestLevels(force = false) {
+  const s = state.current && state.current.session;
+  const box = document.getElementById("session-levels-box");
+  if (!box) return;
+  const hasGuests = !!(state.current && (state.current.participants || []).some((p) => p.is_guest));
+  if (!s || !hasGuests) {
+    guestLevelState.sessionId = 0;
+    guestLevelState.data = null;
+    renderGuestLevels();
+    return;
+  }
+  if (!force && guestLevelState.sessionId === s.id && guestLevelState.data) {
+    renderGuestLevels();
+    return;
+  }
+  guestLevelState.sessionId = s.id;
+  try {
+    guestLevelState.data = await api(`/api/sessions/${s.id}/guest-levels`);
+  } catch (_) {
+    guestLevelState.data = null;
+  }
+  if (state.current && state.current.session && state.current.session.id === s.id) renderGuestLevels();
+}
+
+function renderGuestLevels() {
+  const box = document.getElementById("session-levels-box");
+  if (!box) return;
+  const d = guestLevelState.data;
+  const s = state.current && state.current.session;
+  if (!d || !s || guestLevelState.sessionId !== s.id || !d.open || !d.guests.length) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const people = state.current.participants || [];
+  const me = getMe();
+  const meHere = people.some((p) => Number(p.id) === me);
+  const head = `<div class="session-levels-head">${iconImg("pairs", "session-levels-ico")}
+    <div><strong>Trình của khách hôm nay</strong><small>Ẩn danh — không ai thấy bạn chọn gì. Trình hiện theo số đông, không theo tự khai.</small></div></div>`;
+  if (!meHere || guestLevelState.pickMe) {
+    const chips = people
+      .map((p) => `<button type="button" class="chip${Number(p.id) === me ? " selected" : ""}" data-level-me="${p.id}">${escapeHtml(p.name)}</button>`)
+      .join("");
+    box.innerHTML = `${head}<p class="small">Bạn là ai trong buổi này? Chọn tên để đánh giá (mỗi người 1 lần / khách).</p><div class="chip-container">${chips}</div>`;
+    box.classList.remove("hidden");
+    return;
+  }
+  const rows = d.guests
+    .filter((g) => Number(g.member_id) !== me)
+    .map((g) => {
+      const source = g.level
+        ? `<span class="guest-level" title="${escapeHtml(LEVEL_NAMES[g.level] || "")}">${escapeHtml(g.level)}</span> <small class="muted">${escapeHtml(
+            LEVEL_FROM_LABELS[g.level_from] || ""
+          )}${g.level_from === "crowd" ? ` · ${g.crowd_votes} lượt` : ""}</small>`
+        : `<small class="muted">chưa rõ trình</small>`;
+      const choices = g.level
+        ? Object.keys(LEVEL_VOTE_LABELS)
+            .map(
+              (v) =>
+                `<button type="button" class="chip${g.mine === v ? " selected" : ""}" data-level-vote="${g.member_id}" data-vote="${v}" ${
+                  guestLevelState.busy ? "disabled" : ""
+                }>${LEVEL_VOTE_LABELS[v]}</button>`
+            )
+            .join("")
+        : LEVEL_SCALE.map(
+            (l) =>
+              `<button type="button" class="chip${g.mine === l ? " selected" : ""}" data-level-vote="${g.member_id}" data-vote="${l}" title="${escapeHtml(
+                LEVEL_NAMES[l]
+              )}" ${guestLevelState.busy ? "disabled" : ""}>${l}</button>`
+          ).join("");
+      const count = g.votes_here ? `${g.votes_here} người đã đánh giá buổi này` : "Chưa ai đánh giá buổi này";
+      return `<div class="level-vote-row">
+        <div class="level-vote-name"><strong>${escapeHtml(g.name)}</strong> ${source}</div>
+        <div class="chip-container">${choices}</div>
+        <small class="muted">${count}${g.mine ? " · bạn đã chọn, bấm lại để đổi" : ""}</small>
+      </div>`;
+    })
+    .join("");
+  const who = people.find((p) => Number(p.id) === me);
+  box.innerHTML = `${head}${rows || `<p class="small muted">Buổi này chỉ có bạn là khách 🙂</p>`}
+    <p class="small muted">Bạn đang chọn với tên <strong>${escapeHtml(who ? who.name : "")}</strong> · <button type="button" class="link-btn" data-level-me-change>Không phải bạn?</button> · Cần ${
+      d.min_votes
+    } lượt trở lên mới đổi trình hiển thị.</p>`;
+  box.classList.remove("hidden");
+}
+
+async function voteGuestLevel(guestId, vote) {
+  const s = state.current && state.current.session;
+  if (!s || guestLevelState.busy) return;
+  guestLevelState.busy = true;
+  renderGuestLevels();
+  try {
+    guestLevelState.data = await api(`/api/sessions/${s.id}/guest-levels/${guestId}`, {
+      method: "POST",
+      body: JSON.stringify({ voter_member_id: getMe(), vote }),
+    });
+    showToast("Đã ghi — cảm ơn bạn 🙏");
+  } catch (err) {
+    showToast(err.message);
+  }
+  guestLevelState.busy = false;
+  renderGuestLevels();
+}
+
+function handleGuestLevelClick(e) {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t || !t.closest("#session-levels-box")) return;
+  const pick = t.closest("[data-level-me]");
+  if (pick) {
+    guestLevelState.pickMe = false;
+    setMe(Number(pick.getAttribute("data-level-me")));
+    renderGuestLevels();
+    return;
+  }
+  if (t.closest("[data-level-me-change]")) {
+    guestLevelState.pickMe = true;
+    renderGuestLevels();
+    return;
+  }
+  const vote = t.closest("[data-level-vote]");
+  if (vote) voteGuestLevel(Number(vote.getAttribute("data-level-vote")), vote.getAttribute("data-vote"));
+}
+
+document.addEventListener("click", handleGuestLevelClick);
+
 // ----- Đợt 8.7 Nhật ký sửa tiền và khóa buổi cũ -----
 
 const moneyLogState = { scope: "session", entries: [], loading: false, unlocking: false };
@@ -9967,6 +10098,7 @@ function renderCurrentSessionInner() {
   const { session, participants, expenses, summary, settlements } = state.current;
   prefetchSessionHighlights(session);
   renderSessionHighlights();
+  loadGuestLevels();
   renderSessionKhaiXuan();
   maybeLoadKhaiXuan(session);
   if (!session.is_template) ensurePayLink(session.id);
@@ -17946,6 +18078,11 @@ function renderGuestBook() {
         <div class="guest-row-head">
           <strong>${escapeHtml(g.name)}</strong>
           ${g.level ? `<span class="guest-level" title="${escapeHtml(LEVEL_NAMES[g.level] || "")}">${escapeHtml(g.level)}</span>` : ""}
+          ${
+            g.level_from === "crowd"
+              ? `<small class="muted">số đông · ${g.crowd_votes} lượt${g.own_level && g.own_level !== g.level ? ` (tự khai ${escapeHtml(g.own_level)})` : ""}</small>`
+              : ""
+          }
           ${g.gender === "f" ? `<span class="guest-tag">nữ</span>` : ""}
           ${g.invite ? `<span class="guest-tag is-good">mời lại được</span>` : ""}
         </div>

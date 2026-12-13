@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from api.deps import require_owner
 from api.routes_signups import _has_started, _trust_book, name_key
 from api.schemas import LevelCode
+from api.routes_levels import crowd_levels
 from database import db_cursor
 from monetization import record_monetization_event, today_vn
 
@@ -110,6 +111,7 @@ def guest_book(access: Dict[str, Any] = Depends(require_owner)):
             (group_id,),
         )
         sheet_levels = {r["name_key"]: r["level"] for r in cur.fetchall()}  # the latest wins
+        crowd = crowd_levels(cur, group_id, ids)
         keys = {g["id"]: name_key(g["name"]) for g in guests}
         trust = _trust_book(cur, group_id, set(keys.values()))
         sheet = _open_sheet(cur, group_id)
@@ -143,7 +145,14 @@ def guest_book(access: Dict[str, Any] = Depends(require_owner)):
             "zalo_url": zalo_url(b.get("contact") or ""),
             "level": level,
             "level_from": "host" if b.get("level") else ("sheet" if level else ""),
+            "own_level": level,
+            "crowd_votes": 0,
         }
+        if g["id"] in crowd:
+            # Đợt 8.8: what the people who played with them say wins over what was declared.
+            row["level"] = crowd[g["id"]]["level"]
+            row["level_from"] = "crowd"
+            row["crowd_votes"] = crowd[g["id"]]["votes"]
         # "Mời lại": came at least once in the last six months, nothing left to pay, no late
         # give-up or no-show in the last 90 days.
         row["invite"] = bool(row["visits"] and row["last_visit"] >= recent and not row["unpaid"] and not late)

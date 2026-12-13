@@ -16742,3 +16742,18 @@ html::-webkit-scrollbar-track {
 .money-log-where { display: block; font-size: 0.82rem; color: #6366f1; margin-top: 2px; }
 .money-log-item ul { margin: 6px 0 0; padding-left: 18px; font-size: 0.9rem; line-height: 1.45; }
 #modal-money-log .empty-state .ico-lg { width: 64px; height: 64px; }
+
+/* ===== Trình khách theo số đông (Đợt 8.8) ===== */
+.session-levels-box {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 16px;
+  background: #fdf4ff;
+  border: 1.5px solid #f5d0fe;
+}
+.session-levels-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.session-levels-head small { display: block; color: #86198f; font-size: 0.8rem; line-height: 1.35; }
+.session-levels-ico { width: 40px; height: 40px; flex: none; }
+.level-vote-row { padding: 8px 0; border-top: 1px dashed #f0abfc; display: grid; gap: 6px; }
+.level-vote-name { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.session-levels-box .chip-container { margin: 0; }

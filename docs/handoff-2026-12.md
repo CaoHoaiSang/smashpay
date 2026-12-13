@@ -482,6 +482,20 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - buổi đã khóa không sửa được qua API ✅ (test gọi đủ 10 đường sửa → 423, tổng tiền giữ nguyên).
 - **Thử:** `test_money_log.py` (4 test: ghi ai / từ → thành, thành viên xem được, sửa ngoài luồng vẫn bị ghi, mở lại không thêm dòng, xóa buổi giữ dòng, tách nhóm; khóa 10 đường sửa, đánh dấu đã trả vẫn được, mở khóa chỉ host + có lý do; buổi nhập muộn, trận nhập sau không đổi buổi đã khóa; nộp / xóa quỹ). Trình duyệt: buổi 4/12 hiện "Buổi đã khóa", thêm khoản chi → báo khóa, mở khóa với lý do → thêm "Nước" 40k → nhật ký hiện đủ dòng.
 
+### Đợt 8.8 Trình khách theo số đông: xong (chưa deploy)
+
+- **Người chơi:** mở buổi (từ ngày đánh tới 14 ngày sau) → hộp **"Trình của khách hôm nay"** dưới "Tối nay có gì". Chỉ hiện khi buổi có khách vãng lai.
+  - Máy chưa chọn tên (hoặc tên không có trong buổi) → chọn tên mình trước (dùng chung "Bạn là ai" của máy, `smashpay.me`).
+  - Mỗi khách: trình đang hiện + nguồn ("theo số đông · 5 lượt" / "host ghi" / "tự khai" / "chưa rõ") và 3 nút **Đúng trình / Cao hơn / Thấp hơn**. Khách chưa có trình thì chọn thẳng 1 mức (Y … K).
+  - Bấm lại để đổi ý; vẫn chỉ tính 1 lượt.
+- **Trình hiển thị lấy theo số đông:** mỗi lượt bấm được hiểu thành 1 mức (mức đang hiện, trên 1 bậc hoặc dưới 1 bậc). Đủ **3 lượt** trở lên (trong 365 ngày) thì trình hiện = mức được nhiều lượt nhất (hòa thì lấy mức gần lượt giữa nhất). Chưa đủ thì vẫn hiện trình host ghi / tự khai, có ghi rõ nguồn.
+  - Dùng ở: hộp trong buổi, **Sổ khách** của host ("số đông · 3 lượt (tự khai TB)"), danh sách người ghi tên trên phiếu của nhóm (`level` = số đông, `self_level` = tự khai, nhãn "lệch trình" tính theo số đông).
+- **Tin Tìm kèo hiện số buổi host tổ chức đúng hẹn:** đã có từ 5.5 ("Đúng hẹn x/y" = lịch 180 ngày qua thành buổi chơi). Không làm lại.
+- **Tiêu chí:**
+  - một người chỉ đánh giá một lần mỗi buổi ✅: khóa chính (buổi, khách, người chấm). Thêm: một máy chỉ chấm thay 1 người (409 "mỗi người một máy nhé"), tên đã chấm từ máy khác → 409. Chỉ người có trong buổi mới chấm, không tự chấm mình.
+  - không hiện ai đánh giá ai ✅: API chỉ trả số lượt và câu trả lời của chính máy đó. Máy lưu dạng băm, không lưu mã máy thô. Không có màn nào liệt kê người chấm, kể cả host.
+- **Thử:** `test_guest_levels.py` (2 unittest phép tính + 2 test API: 1 người 1 lượt, 1 máy 1 người, đổi ý vẫn 1 lượt, 2 lượt chưa đổi trình / 3 lượt đổi, sổ khách + phiếu đăng ký theo số đông, host không thấy ai chấm, tách nhóm, mở từ ngày đánh tới 14 ngày sau). Trình duyệt: buổi có 4 khách → chọn tên Hà → bấm "Cao hơn" cho Ngọc → "1 người đã đánh giá buổi này · bạn đã chọn".
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

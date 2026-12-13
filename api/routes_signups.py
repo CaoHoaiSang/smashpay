@@ -373,16 +373,32 @@ def _public_view(cur, signup) -> Dict[str, Any]:
     }
 
 
+def _crowd_by_name(cur, group_id: int) -> Dict[str, Dict[str, Any]]:
+    from api.routes_levels import crowd_levels
+
+    rated = crowd_levels(cur, group_id)
+    if not rated:
+        return {}
+    marks = ",".join("?" * len(rated))
+    cur.execute(f"SELECT id, name FROM members WHERE group_id = ? AND id IN ({marks})", (group_id, *rated))
+    return {name_key(r["name"]): rated[int(r["id"])] for r in cur.fetchall()}
+
+
 def _group_view(cur, signup, owner: bool = False) -> Dict[str, Any]:
     view = _public_view(cur, signup)
     # Gender and level are for the organiser only: the public page never lists them per person.
     lists = _entries(cur, dict(signup))
     extra = {e["id"]: e for e in lists["going"] + lists["waitlist"]}
     low, high = signup["level_min"] or "", signup["level_max"] or ""
+    crowd = _crowd_by_name(cur, int(signup["group_id"]))
     for entry in view["going"] + view["waitlist"]:
         src = extra.get(entry["id"], {})
         entry["gender"] = src.get("gender", "")
-        entry["level"] = src.get("level", "")
+        entry["self_level"] = src.get("level", "")
+        rated = crowd.get(src.get("name_key", ""))
+        # Đợt 8.8: the crowd's level (once enough people rated) over the ticked one.
+        entry["level"] = rated["level"] if rated else entry["self_level"]
+        entry["level_from"] = "crowd" if rated else ("self" if entry["self_level"] else "")
         entry["off_level"] = off_level(entry["level"], low, high)
         entry["confirmed"] = bool(src.get("confirmed"))
         entry["paid"] = int(src.get("paid_amount") or 0) > 0
