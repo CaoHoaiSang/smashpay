@@ -333,12 +333,17 @@ function moneyOrFallback(value, fallback) {
 }
 
 function netOriginHtml(r) {
+  const pass = Number(r.pass_covered)
+    ? `<div class="net-origin">Thẻ buổi đã trả ${vnd(r.pass_covered)} sân + cầu</div>`
+    : Number(r.pass_received)
+    ? `<div class="net-origin">Đã nhận trước ${vnd(r.pass_received)} tiền thẻ buổi</div>`
+    : "";
   const deposit = Number(r.prepaid_out)
     ? `<div class="net-origin">Gồm ${vnd(r.prepaid_out)} đã cọc trước</div>`
     : Number(r.prepaid_in)
     ? `<div class="net-origin">Đã nhận ${vnd(r.prepaid_in)} tiền cọc</div>`
     : "";
-  return depositlessNetOrigin(r) + deposit;
+  return depositlessNetOrigin(r) + deposit + pass;
 }
 
 function depositlessNetOrigin(r) {
@@ -5260,15 +5265,22 @@ function renderSessionDeposits() {
   const box = document.getElementById("session-deposit-box");
   if (!box) return;
   const list = state.current?.prepayments || [];
-  if (!list.length) {
+  const passes = sessionPassesHtml();
+  if (!list.length && !passes) {
     box.classList.add("hidden");
     box.innerHTML = "";
+    return;
+  }
+  if (!list.length) {
+    box.innerHTML = `${iconImg("ticket", "session-deposit-ico")}<div class="session-deposit-main">${passes}</div>`;
+    box.classList.remove("hidden");
     return;
   }
   const total = list.reduce((sum, p) => sum + Number(p.amount || 0), 0);
   box.innerHTML = `
     ${iconImg("piggy", "session-deposit-ico")}
     <div class="session-deposit-main">
+      ${passes}
       <strong>Đã cọc trước ${vnd(total)}</strong>
       <span class="muted small">Đã trừ vào tiền phải chuyển của từng người bên dưới.</span>
       <ul>
@@ -9948,6 +9960,8 @@ function memberCardHtml(m, hidden) {
 
 function renderMembers() {
   renderGuestBookCard();
+  renderPassesCard();
+  if (state.group?.role === "owner" && passState.groupId !== state.group.id) loadPasses();
   renderCourtQueue();
   const container = document.getElementById("members-list");
   const hidden = state.hiddenMembers || [];
@@ -17163,6 +17177,291 @@ document.addEventListener("click", async (e) => {
     }
   }
 });
+
+// ---------- Thẻ 10 buổi / gói tháng cho khách quen (Đợt 5.4, chủ nhóm) ----------
+
+const passState = { list: null, groupId: null, kind: "count", uses: 10, presetMember: 0 };
+
+async function loadPasses(force = false) {
+  if (state.group?.role !== "owner") return null;
+  if (!force && passState.list && passState.groupId === state.group.id) return passState.list;
+  try {
+    const data = await api("/api/passes");
+    passState.list = data.passes || [];
+    passState.groupId = state.group.id;
+  } catch (_) {
+    passState.list = passState.list || [];
+  }
+  renderPassesCard();
+  return passState.list;
+}
+
+function passLabel(p) {
+  if (p.kind === "month") return `Gói tháng ${formatDateVi(p.starts_on).slice(0, 5)} – ${formatDateVi(p.ends_on).slice(0, 5)}`;
+  return `Thẻ ${p.total} buổi`;
+}
+
+function passLeftText(p) {
+  if (p.closed_on) return `đã đóng · dùng ${p.used} buổi`;
+  if (p.kind === "month") return p.active ? `còn ${p.left} ngày · đã đi ${p.used} buổi` : `hết hạn · đã đi ${p.used} buổi`;
+  return p.left ? `còn ${p.left}/${p.total} lượt` : `đã dùng hết ${p.total} lượt`;
+}
+
+function activePassFor(memberId) {
+  return (passState.list || []).find((p) => p.member_id === Number(memberId) && p.active) || null;
+}
+
+function passRenewText(p) {
+  const first = String(p.member_name || "").trim().split(/\s+/).pop();
+  const what = p.kind === "month" ? `gói tháng còn ${p.left} ngày` : `thẻ còn ${p.left} buổi`;
+  return `Chào ${first}! ${what.charAt(0).toUpperCase() + what.slice(1)} rồi nhé 🏸 Bạn muốn gia hạn thêm thì báo mình, mình giữ giá cũ ${vnd(p.price)}.`;
+}
+
+function passPayText(p) {
+  const receiver = (state.members || []).find((m) => Number(m.id) === p.to_member_id);
+  const qr = receiver?.account_no
+    ? buildVietQrUrl({
+        bankId: receiver.bank_id,
+        accountNo: receiver.account_no,
+        accountName: receiver.account_name || removeVietnameseTones(receiver.name).toUpperCase(),
+        amount: p.price,
+        addInfo: removeVietnameseTones(`THE ${p.member_name}`).toUpperCase().slice(0, 25),
+      }).replace("-compact2.svg?", "-compact2.png?")
+    : "";
+  return [
+    `🎫 ${passLabel(p)} của ${p.member_name} ở nhóm ${state.group?.name || ""}: ${vnd(p.price)}.`,
+    "Mỗi buổi bạn đi, app tự trừ 1 lượt — không phải chuyển tiền sân, cầu từng buổi nữa.",
+    qr ? `📲 Mã QR chuyển ${vnd(p.price)} cho ${receiver.name}: ${qr}` : `Chuyển cho ${p.to_name} nhé.`,
+  ].join("\n");
+}
+
+function renderPassesCard() {
+  const card = document.getElementById("passes-card");
+  if (!card) return;
+  const owner = state.group?.role === "owner";
+  const list = passState.groupId === state.group?.id ? passState.list || [] : [];
+  const guests = (state.members || []).filter((m) => !Number(m.is_regular)).length;
+  card.classList.toggle("hidden", !owner || (!list.length && !guests));
+  if (!owner || (!list.length && !guests)) return;
+  const active = list.filter((p) => p.active);
+  const done = list.filter((p) => !p.active).slice(0, 4);
+  const row = (p) => {
+    const pct = p.kind === "count" && p.total ? Math.round((p.used / p.total) * 100) : 0;
+    return `
+      <div class="pass-row ${p.active ? "" : "is-done"}">
+        <div class="pass-row-main">
+          <strong>${escapeHtml(p.member_name)}</strong>
+          <span class="muted small">${escapeHtml(passLabel(p))} · ${escapeHtml(passLeftText(p))}${p.paid ? "" : ` · <b class="pass-unpaid">chưa nhận ${vnd(p.price)}</b>`}</span>
+          ${p.kind === "count" ? `<span class="pass-bar" aria-hidden="true"><span style="width:${pct}%"></span></span>` : ""}
+        </div>
+        <div class="action-row">
+          ${p.renew ? `<button type="button" class="btn btn-primary btn-xs" data-pass-renew="${p.id}">Nhắc gia hạn</button>` : ""}
+          ${!p.paid && p.price ? `<button type="button" class="btn btn-secondary btn-xs" data-pass-send="${p.id}">Gửi QR</button>` : ""}
+          ${!p.paid ? `<button type="button" class="btn btn-secondary btn-xs" data-pass-paid="${p.id}">Đã nhận tiền</button>` : ""}
+          ${
+            p.active
+              ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-close="${p.id}">Đóng thẻ</button>`
+              : p.closed_on
+              ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-reopen="${p.id}">Mở lại</button>`
+              : ""
+          }
+          ${!p.used ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-delete="${p.id}">Xóa</button>` : ""}
+        </div>
+      </div>`;
+  };
+  card.innerHTML = `
+    <div class="passes-head">
+      <img class="guest-book-ico" src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" />
+      <div class="guest-book-text"><strong>Thẻ buổi · gói tháng</strong>
+        <span class="muted small">Khách quen trả trước, mỗi buổi có mặt app tự trừ 1 lượt. Chỉ bạn thấy số lượt còn lại.</span></div>
+      <button type="button" class="btn btn-secondary btn-sm" data-pass-new>+ Bán thẻ</button>
+    </div>
+    ${active.length ? `<div class="pass-list">${active.map(row).join("")}</div>` : `<p class="muted small">Chưa có thẻ nào đang chạy.</p>`}
+    ${done.length ? `<details class="pass-done"><summary>Thẻ đã xong (${list.length - active.length})</summary>${done.map(row).join("")}</details>` : ""}`;
+}
+
+function fillPassSelects(memberId) {
+  const members = state.members || [];
+  const me = getMe();
+  const opts = (list, selected) =>
+    list.map((m) => `<option value="${m.id}" ${Number(m.id) === Number(selected) ? "selected" : ""}>${escapeHtml(m.name)}${m.is_regular ? "" : " (vãng lai)"}</option>`).join("");
+  const guests = [...members].sort((a, b) => Number(a.is_regular) - Number(b.is_regular) || a.name.localeCompare(b.name, "vi"));
+  document.getElementById("select-pass-member").innerHTML = opts(guests, memberId || guests[0]?.id);
+  const receivers = [...members].sort((a, b) => Boolean(b.account_no) - Boolean(a.account_no));
+  const receiver = me || receivers.find((m) => m.account_no)?.id || receivers[0]?.id;
+  document.getElementById("select-pass-receiver").innerHTML = opts(receivers, receiver);
+}
+
+function passPrice() {
+  // "900.000", "900k", "900000" → 900000
+  const raw = String(document.getElementById("input-pass-price").value || "").trim().toLowerCase();
+  const k = /k$/.test(raw);
+  const num = Number(raw.replace(/[^0-9]/g, "")) || 0;
+  return k ? num * 1000 : num;
+}
+
+function renderPassForm() {
+  document.querySelectorAll("#pass-kind-chips [data-pass-kind]").forEach((b) => {
+    const on = b.dataset.passKind === passState.kind && (passState.kind === "month" || String(b.dataset.passUses) === String(passState.usesChip));
+    b.classList.toggle("active", on);
+  });
+  document.getElementById("pass-uses-field").classList.toggle("hidden", !(passState.kind === "count" && passState.usesChip === ""));
+  const price = passPrice();
+  const uses = passState.kind === "count" ? Number(document.getElementById("input-pass-uses").value) || 0 : 0;
+  document.getElementById("pass-price-hint").textContent =
+    price && uses ? `≈ ${vnd(Math.round(price / uses))} mỗi buổi.` : passState.kind === "month" ? "Gói tháng: mọi buổi trong 1 tháng kể từ ngày bắt đầu." : "";
+}
+
+function openPassNew(memberId = 0) {
+  if (state.group?.role !== "owner") return;
+  passState.kind = "count";
+  passState.usesChip = "10";
+  document.getElementById("input-pass-uses").value = "10";
+  document.getElementById("input-pass-price").value = "";
+  document.getElementById("input-pass-paid").checked = false;
+  document.getElementById("input-pass-start").value = vnDayIso();
+  document.getElementById("pass-new-error").classList.add("hidden");
+  fillPassSelects(memberId);
+  renderPassForm();
+  openModal("modal-pass-new");
+}
+
+async function submitPassNew(e) {
+  e.preventDefault();
+  const err = document.getElementById("pass-new-error");
+  const btn = document.getElementById("btn-pass-create");
+  const body = {
+    member_id: Number(document.getElementById("select-pass-member").value),
+    to_member_id: Number(document.getElementById("select-pass-receiver").value),
+    kind: passState.kind,
+    uses: Number(document.getElementById("input-pass-uses").value) || 10,
+    price: passPrice() || 0,
+    starts_on: document.getElementById("input-pass-start").value || null,
+    paid: document.getElementById("input-pass-paid").checked,
+  };
+  btn.disabled = true;
+  try {
+    const data = await api("/api/passes", { method: "POST", body: JSON.stringify(body) });
+    passState.list = data.passes || [];
+    passState.groupId = state.group.id;
+    renderPassesCard();
+    closeModal("modal-pass-new");
+    const p = passState.list.find((x) => x.id === data.created_id);
+    showToast(p && !p.paid && p.price ? `Đã bán thẻ. Bấm “Gửi QR” để nhắn ${p.member_name} chuyển ${vnd(p.price)}.` : "Đã bán thẻ. Buổi tới app tự trừ lượt.");
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function passAction(id, body, method = "PATCH") {
+  try {
+    const data = await api(`/api/passes/${id}`, { method, body: body ? JSON.stringify(body) : undefined });
+    passState.list = data.passes || [];
+    renderPassesCard();
+    if (state.current?.session) await reloadCurrentSessionQuietly();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function reloadCurrentSessionQuietly() {
+  try {
+    state.current = await api(`/api/sessions/${state.current.session.id}`);
+    renderCurrentSession();
+  } catch (_) {}
+}
+
+function sessionPassesHtml() {
+  const uses = state.current?.pass_uses || [];
+  const skips = state.current?.pass_skips || [];
+  if (!uses.length && !skips.length) return "";
+  const owner = state.group?.role === "owner";
+  return `
+    <div class="session-pass-list">
+      <strong>Thẻ buổi</strong>
+      <ul>
+        ${uses
+          .map(
+            (u) => `<li><span>${escapeHtml(u.from_name)} dùng ${
+              !owner ? "thẻ buổi" : u.total ? `lượt ${u.turn}/${u.total}` : "gói tháng"
+            }: sân + cầu <b>${vnd(u.amount)}</b> do ${escapeHtml(u.to_name)} đã nhận trước</span>
+            ${owner ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-skip="${u.pass_id}">Không trừ thẻ buổi này</button>` : ""}</li>`
+          )
+          .join("")}
+        ${skips
+          .map(
+            (k) => `<li><span>${escapeHtml(k.from_name)}: buổi này không trừ thẻ</span>
+            ${owner ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-unskip="${k.pass_id}">Trừ lại</button>` : ""}</li>`
+          )
+          .join("")}
+      </ul>
+    </div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const newBtn = t.closest("[data-pass-new]");
+  if (newBtn) return openPassNew(Number(newBtn.dataset.passNew) || 0);
+  const kind = t.closest("#pass-kind-chips [data-pass-kind]");
+  if (kind) {
+    passState.kind = kind.dataset.passKind;
+    passState.usesChip = kind.dataset.passUses ?? "";
+    if (passState.kind === "count" && passState.usesChip) document.getElementById("input-pass-uses").value = passState.usesChip;
+    renderPassForm();
+    if (passState.kind === "count" && passState.usesChip === "") document.getElementById("input-pass-uses").focus();
+    return;
+  }
+  const paid = t.closest("[data-pass-paid]");
+  if (paid) return passAction(paid.dataset.passPaid, { paid: true });
+  const close = t.closest("[data-pass-close]");
+  if (close) {
+    if (!confirm("Đóng thẻ? Từ hôm sau app không trừ thẻ này nữa; các buổi đã trừ giữ nguyên.")) return;
+    return passAction(close.dataset.passClose, { closed: true });
+  }
+  const reopen = t.closest("[data-pass-reopen]");
+  if (reopen) return passAction(reopen.dataset.passReopen, { closed: false });
+  const del = t.closest("[data-pass-delete]");
+  if (del) {
+    if (!confirm("Xóa thẻ này? (Thẻ chưa dùng buổi nào.)")) return;
+    return passAction(del.dataset.passDelete, null, "DELETE");
+  }
+  const send = t.closest("[data-pass-send]");
+  if (send) {
+    const p = (passState.list || []).find((x) => x.id === Number(send.dataset.passSend));
+    if (p) copyPlain(passPayText(p), send, `Đã copy tin kèm mã QR — dán vào Zalo gửi ${p.member_name}.`);
+    return;
+  }
+  const renew = t.closest("[data-pass-renew]");
+  if (renew) {
+    const p = (passState.list || []).find((x) => x.id === Number(renew.dataset.passRenew));
+    if (p) copyPlain(passRenewText(p), renew, `Đã copy lời nhắc gia hạn cho ${p.member_name}.`);
+    trackMonetizationEvent("session_pass", "renew_copy");
+    return;
+  }
+  const skip = t.closest("[data-pass-skip], [data-pass-unskip]");
+  if (skip && state.current?.session) {
+    const id = skip.dataset.passSkip || skip.dataset.passUnskip;
+    try {
+      state.current = await api(`/api/sessions/${state.current.session.id}/passes/${id}/skip`, {
+        method: skip.dataset.passSkip ? "POST" : "DELETE",
+      });
+      renderCurrentSession();
+      loadPasses(true);
+      showToast(skip.dataset.passSkip ? "Buổi này không trừ thẻ: khách chuyển tiền như mọi người." : "Đã trừ thẻ lại cho buổi này.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target instanceof Element && e.target.closest("#form-pass-new")) renderPassForm();
+});
+document.getElementById("form-pass-new")?.addEventListener("submit", submitPassNew);
 
 // ---------- Cài lên màn hình điện thoại (PWA, Đợt 4.8) ----------
 // The worker (/sw.js) only adds an offline page: nothing about money is stored. Never ask

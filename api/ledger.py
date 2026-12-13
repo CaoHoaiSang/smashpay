@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from api.paycodes import attach_settlement_codes
 from api.schemas import ExpenseIn
 from calculator import calculate_session_summary, session_is_settled
+from session_passes import allocate as allocate_passes
 
 
 def _guard_fresh(updated_at: Optional[str], base_updated_at: Optional[str]) -> None:
@@ -148,6 +149,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         expenses.append(exp)
 
     prepayments = session_prepayments(cur, [session_id]).get(session_id, [])
+    passes_here = session_pass_uses(cur, group_id, [session_id]).get(session_id, [])
     summary = calculate_session_summary(
         participants,
         expenses,
@@ -155,6 +157,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         prepayments=prepayments,
         guest_fee_female=session.get("guest_fee_female") or 0,
         guest_exact=bool(session.get("guest_exact")),
+        pass_uses=passes_here,
     )
 
     # Sync settlements only when transfer set actually changes, preserving stable IDs and is_paid flags
@@ -243,7 +246,89 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         },
         "settlements": settlements,
         "prepayments": prepayments,
+        "pass_uses": summary["pass_uses"],
+        "pass_skips": _pass_skips(cur, session_id),
     }
+
+
+def _pass_skips(cur, session_id: int) -> List[Dict[str, Any]]:
+    """Passes the host chose not to charge this evening (so the app can undo it)."""
+    cur.execute(
+        """
+        SELECT k.pass_id, p.member_id, m.name AS from_name
+        FROM session_pass_skips k
+        JOIN session_passes p ON p.id = k.pass_id
+        JOIN members m ON m.id = p.member_id
+        WHERE k.session_id = ?
+        """,
+        (session_id,),
+    )
+    return [dict(r) for r in cur.fetchall()]
+
+
+def session_pass_uses(cur, group_id: int, session_ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
+    """Thẻ 10 buổi / gói tháng used on these evenings: {session_id: [{pass_id, member_id,
+    to_member_id, kind, turn, total, from_name, to_name}]} (amounts come from the calculator)."""
+    out: Dict[int, List[Dict[str, Any]]] = {sid: [] for sid in session_ids}
+    if not session_ids:
+        return out
+    passes, covered, attendance, names = pass_allocation(cur, group_id)
+    by_id = {p["id"]: p for p in passes}
+    wanted = set(session_ids)
+    for pid, sids in covered.items():
+        p = by_id[pid]
+        for turn, sid in enumerate(sids, start=1):
+            if sid in wanted:
+                out[sid].append(
+                    {
+                        "pass_id": pid,
+                        "member_id": p["member_id"],
+                        "to_member_id": p["to_member_id"],
+                        "kind": p["kind"],
+                        "turn": turn,
+                        "total": p["uses"] if p["kind"] == "count" else None,
+                        "from_name": names.get(p["member_id"], ""),
+                        "to_name": names.get(p["to_member_id"], ""),
+                    }
+                )
+    return out
+
+
+def pass_allocation(cur, group_id: int):
+    """All of a group's passes, the evenings each covered, attendance and names."""
+    cur.execute("SELECT * FROM session_passes WHERE group_id = ? ORDER BY id", (group_id,))
+    passes = [dict(r) for r in cur.fetchall()]
+    if not passes:
+        return [], {}, {}, {}
+    holders = sorted({p["member_id"] for p in passes})
+    marks = ",".join("?" * len(holders))
+    cur.execute(
+        f"""
+        SELECT sp.session_id, sp.member_id, s.played_at, m.name
+        FROM session_participants sp
+        JOIN sessions s ON s.id = sp.session_id
+        JOIN members m ON m.id = sp.member_id
+        WHERE s.group_id = ? AND sp.session_id IN (
+            SELECT session_id FROM session_participants WHERE member_id IN ({marks})
+        )
+        """,
+        (group_id, *holders),
+    )
+    attendance: Dict[int, Dict[str, Any]] = {}
+    names: Dict[int, str] = {}
+    for r in cur.fetchall():
+        ev = attendance.setdefault(
+            r["session_id"], {"day": str(r["played_at"])[:10], "order": (str(r["played_at"]), r["session_id"]), "people": set()}
+        )
+        ev["people"].add(r["member_id"])
+        names[r["member_id"]] = r["name"]
+    pass_ids = [p["id"] for p in passes]
+    cur.execute(
+        f"SELECT pass_id, session_id FROM session_pass_skips WHERE pass_id IN ({','.join('?' * len(pass_ids))})",
+        pass_ids,
+    )
+    skips = [(r["pass_id"], r["session_id"]) for r in cur.fetchall()]
+    return passes, allocate_passes(passes, attendance, skips), attendance, names
 
 
 def session_prepayments(cur, session_ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
@@ -344,6 +429,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             item["participant_ids"] = item_participants.get(item["id"], [])
             items_by_expense.setdefault(item["expense_id"], []).append(item)
     prepaid = session_prepayments(cur, ids)
+    passes_by_session = session_pass_uses(cur, group_id, ids)
     cur.execute(
         f"SELECT * FROM settlements WHERE session_id IN ({placeholders})",
         ids,
@@ -369,6 +455,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             prepayments=prepaid.get(session_id, []),
             guest_fee_female=session.get("guest_fee_female") or 0,
             guest_exact=bool(session.get("guest_exact")),
+            pass_uses=passes_by_session.get(session_id, []),
         )
         paid_map = paid_by_session.get(session_id, {})
         settlement_view = [

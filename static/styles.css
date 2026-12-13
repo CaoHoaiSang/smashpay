@@ -5612,6 +5612,96 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+.passes-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.passes-card.hidden {
+  display: none;
+}
+
+.passes-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.pass-list,
+.pass-done {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pass-done summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.pass-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+}
+
+.pass-row.is-done {
+  opacity: 0.7;
+}
+
+.pass-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.pass-bar {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.pass-bar span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #34d399, #10b981);
+}
+
+.pass-unpaid {
+  color: #b45309;
+}
+
+.session-pass-list {
+  margin-bottom: 8px;
+}
+
+.session-pass-list ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-pass-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13.5px;
+}
+
 .court-queue {
   margin-top: 12px;
   padding-top: 12px;

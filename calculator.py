@@ -318,6 +318,32 @@ def session_is_settled(member_summaries: List[Dict[str, Any]], settlements: List
     return sum(int(item["net"]) for item in member_summaries) == 0
 
 
+def _apply_passes(
+    member_map: Dict[int, Dict[str, Any]],
+    pass_uses: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Thẻ 10 buổi / gói tháng (Đợt 5.4): the holder's court + shuttle share is already
+    paid to the receiver, so it moves from the holder's balance to the receiver's.
+    Drinks, parking and anything else the holder had are still theirs to pay."""
+    for info in member_map.values():
+        info["pass_covered"] = 0
+        info["pass_received"] = 0
+    applied: List[Dict[str, Any]] = []
+    for use in pass_uses or []:
+        holder, receiver = int(use["member_id"]), int(use["to_member_id"])
+        if holder == receiver or holder not in member_map or receiver not in member_map:
+            continue
+        amount = sum(int(member_map[holder]["breakdown"].get(cat, 0)) for cat in GUEST_FEE_CATEGORIES)
+        if amount <= 0:
+            continue
+        member_map[holder]["net"] += amount
+        member_map[holder]["pass_covered"] += amount
+        member_map[receiver]["net"] -= amount
+        member_map[receiver]["pass_received"] += amount
+        applied.append({**use, "amount": amount})
+    return applied
+
+
 def _apply_prepayments(
     member_map: Dict[int, Dict[str, Any]],
     prepayments: List[Dict[str, Any]],
@@ -351,6 +377,7 @@ def calculate_session_summary(
     prepayments: Optional[List[Dict[str, Any]]] = None,
     guest_fee_female: int = 0,
     guest_exact: bool = False,
+    pass_uses: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Calculate per-member breakdown, net balances, and minimum transfers.
@@ -634,6 +661,7 @@ def calculate_session_summary(
 
     warnings.extend(_resolve_joint_payments(member_map))
     _apply_prepayments(member_map, prepayments or [], warnings)
+    applied_passes = _apply_passes(member_map, pass_uses or [])
 
     member_summaries: List[Dict[str, Any]] = list(member_map.values())
 
@@ -653,6 +681,7 @@ def calculate_session_summary(
         "expense_computed_totals": expense_computed_totals,
         "expense_meta": expense_meta,
         "guest_fee": guest_info,
+        "pass_uses": applied_passes,
     }
 
 

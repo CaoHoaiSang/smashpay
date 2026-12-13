@@ -193,6 +193,7 @@ def init_db() -> None:
         _ensure_season_tables(cur)
         _ensure_guest_book(cur)
         _ensure_admin_sessions(cur)
+        _ensure_session_passes(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
         _ensure_open_tour_tables(cur)
@@ -705,6 +706,41 @@ def _ensure_signup_tables(cur) -> None:
             FOREIGN KEY (to_member_id) REFERENCES members(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_session_prepayments ON session_prepayments(session_id);
+        """
+    )
+
+
+def _ensure_session_passes(cur) -> None:
+    """Thẻ 10 buổi / gói tháng (Đợt 5.4). Uses are worked out from the sessions each time
+    (session_passes.allocate); only the host's "không trừ thẻ buổi này" is stored."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS session_passes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            to_member_id INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'count',
+            uses INTEGER NOT NULL DEFAULT 0,
+            price INTEGER NOT NULL DEFAULT 0,
+            starts_on TEXT NOT NULL,
+            ends_on TEXT,
+            closed_on TEXT,
+            paid_at TEXT,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (to_member_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_session_passes_group ON session_passes(group_id, member_id);
+        CREATE TABLE IF NOT EXISTS session_pass_skips (
+            pass_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            PRIMARY KEY (pass_id, session_id),
+            FOREIGN KEY (pass_id) REFERENCES session_passes(id) ON DELETE CASCADE,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
         """
     )
 

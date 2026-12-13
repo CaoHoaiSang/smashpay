@@ -62,6 +62,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "pwa",
         "cohost",
         "guest_book",
+        "session_pass",
         "signup_remind",
         "reliability",
         "fund_link_view",

@@ -654,6 +654,7 @@
         <div id="group-pro-card" class="group-pro-card owner-only hidden" aria-live="polite"></div>
       </div>
       <div id="guest-book-card" class="card guest-book-card hidden" aria-live="polite"></div>
+      <div id="passes-card" class="card passes-card hidden" aria-live="polite"></div>
       <div id="autopay-card" class="card autopay-card hidden" aria-live="polite"></div>
       <div id="install-card" class="card install-card hidden" aria-live="polite"></div>
       <p class="tab-sec-label">Khác</p>
@@ -2076,6 +2077,38 @@
         <button class="icon-close" data-close-modal="modal-player" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body" id="player-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-pass-new" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Bán thẻ buổi">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" /> Bán thẻ buổi cho khách quen</h3>
+        <button class="icon-close" data-close-modal="modal-pass-new" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-pass-new" class="modal-body" novalidate>
+        <p class="muted small">Khách trả trước một lần. Mỗi buổi khách và người nhận tiền cùng có mặt, app tự trừ 1 lượt: phần sân + cầu của khách do người nhận tiền đã giữ. Nước, gửi xe vẫn tính riêng.</p>
+        <label class="field">Khách mua thẻ<select id="select-pass-member" required></select></label>
+        <div class="field">Loại thẻ
+          <div class="pick-row" id="pass-kind-chips">
+            <button type="button" class="pick-chip active" data-pass-kind="count" data-pass-uses="10">10 buổi</button>
+            <button type="button" class="pick-chip" data-pass-kind="count" data-pass-uses="5">5 buổi</button>
+            <button type="button" class="pick-chip" data-pass-kind="month">Gói 1 tháng</button>
+            <button type="button" class="pick-chip" data-pass-kind="count" data-pass-uses="">Số buổi khác</button>
+          </div>
+        </div>
+        <label class="field hidden" id="pass-uses-field">Số buổi<input type="number" id="input-pass-uses" min="1" max="60" inputmode="numeric" value="10" /></label>
+        <label class="field">Giá cả thẻ (đ)<input type="text" id="input-pass-price" inputmode="numeric" placeholder="VD 900000" /></label>
+        <p id="pass-price-hint" class="muted small"></p>
+        <label class="field">Người nhận tiền thẻ<select id="select-pass-receiver" required></select></label>
+        <label class="field">Bắt đầu từ ngày<input type="date" id="input-pass-start" /></label>
+        <label class="check-row"><input type="checkbox" id="input-pass-paid" /> Đã nhận tiền</label>
+        <p id="pass-new-error" class="error-text hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-pass-new">Thôi</button>
+          <button type="submit" class="btn btn-primary" id="btn-pass-create">Bán thẻ</button>
+        </div>
+      </form>
     </div>
   </div>
 
