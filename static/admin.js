@@ -461,7 +461,69 @@
       <h4 style="margin:12px 0 6px;">Yêu cầu nâng cấp</h4>
       <div class="admin-ads-list">${requestCards || `<p class="muted small">Chưa có chủ nhóm nào gửi yêu cầu PRO.</p>`}</div>
       <h4 style="margin:14px 0 6px;">Nhóm PRO (${groups.filter((g) => g.is_pro).length} đang chạy)</h4>
-      <div class="admin-pro-groups">${groupCards || `<p class="muted small">Chưa có nhóm nào dùng PRO.</p>`}</div>`;
+      <div class="admin-pro-groups">${groupCards || `<p class="muted small">Chưa có nhóm nào dùng PRO.</p>`}</div>
+      <div id="admin-redemptions"></div>`;
+    loadRedemptions();
+  }
+
+  // ---------- Tích cầu: tubes to deliver (Đợt 4.5) ----------
+  // Name / phone / address stay on the server only until "Đã giao" or "Hủy", then they are wiped.
+
+  async function loadRedemptions() {
+    const box = document.getElementById("admin-redemptions");
+    if (!box) return;
+    let rows = [];
+    try {
+      rows = await adminFetch("/api/admin/redemptions");
+    } catch (err) {
+      box.innerHTML = `<p class="muted small">${escapeHtml(err.message)}</p>`;
+      return;
+    }
+    const on = Boolean(adminState.config?.features?.shuttle_redeem_orders);
+    const label = { pending: "⏳ Chờ giao", delivered: "✅ Đã giao", cancelled: "Đã hủy" };
+    box.innerHTML = `
+      <h4 style="margin:14px 0 6px;">Đổi ống cầu từ điểm tích (${rows.filter((r) => r.status === "pending").length} chờ giao)</h4>
+      <p class="muted small" style="margin:0 0 8px;">${
+        on
+          ? "Đang mở đổi quà. Giao xong bấm <strong>Đã giao</strong>: app xóa tên, SĐT, địa chỉ và thêm 1 ống vào Kho cầu của nhóm."
+          : "Công tắc “Đổi điểm lấy ống cầu thật” đang tắt — nhóm chỉ tích điểm, chưa gửi được yêu cầu."
+      }</p>
+      <div class="admin-ads-list">${
+        rows
+          .map(
+            (r) => `
+          <div class="admin-ad-card">
+            <div><strong>${escapeHtml(r.group_name || `Nhóm #${r.group_id}`)}</strong> · ống ${Number(r.tube)} quả (${Number(r.cost)} điểm) · ${label[r.status] || escapeHtml(r.status)}</div>
+            <div class="muted small">${escapeHtml(r.created_at || "")}${r.closed_at ? ` → ${escapeHtml(r.closed_at)}` : ""}</div>
+            ${
+              r.status === "pending"
+                ? `<div class="small">${escapeHtml(r.recipient)} · ${escapeHtml(r.phone)}${contactLinks(r.phone)}<br>${escapeHtml(r.address)}${
+                    r.note ? `<br><em>${escapeHtml(r.note)}</em>` : ""
+                  }</div>
+                  <div class="admin-ad-actions">
+                    <button type="button" class="btn btn-primary btn-xs" data-redeem-close="deliver" data-redeem-id="${Number(r.id)}">✅ Đã giao</button>
+                    <button type="button" class="btn btn-ghost-danger btn-xs" data-redeem-close="cancel" data-redeem-id="${Number(r.id)}">Hủy · trả điểm</button>
+                  </div>`
+                : ""
+            }
+          </div>`
+          )
+          .join("") || `<p class="muted small">Chưa có yêu cầu đổi ống cầu.</p>`
+      }</div>`;
+  }
+
+  async function closeRedemption(btn) {
+    const deliver = btn.dataset.redeemClose === "deliver";
+    if (!confirm(deliver ? "Đã giao ống cầu này? Tên, SĐT, địa chỉ sẽ bị xóa." : "Hủy yêu cầu này? Nhóm được trả lại điểm.")) return;
+    btn.disabled = true;
+    try {
+      await adminFetch(`/api/admin/redemptions/${btn.dataset.redeemId}/${btn.dataset.redeemClose}`, { method: "POST" });
+      showToast(deliver ? "Đã ghi giao ống cầu ✓" : "Đã hủy, trả điểm cho nhóm");
+      await loadRedemptions();
+    } catch (err) {
+      btn.disabled = false;
+      showAdminError(err.message);
+    }
   }
 
   async function activateGroupPro(body, label) {
@@ -486,6 +548,8 @@
   }
 
   async function onProPanelClick(e) {
+    const redeemBtn = e.target.closest("[data-redeem-close]");
+    if (redeemBtn) return closeRedemption(redeemBtn);
     const tourBtn = e.target.closest("[data-tour-unlock]");
     if (tourBtn) {
       const price = Number(tourBtn.dataset.price) || 0;

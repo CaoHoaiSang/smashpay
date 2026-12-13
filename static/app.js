@@ -614,6 +614,7 @@ async function enterGroup() {
   loadShuttles();
   loadAutopay();
   loadNotices();
+  loadKhaiXuan(true);
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
     ? openSession(requestedId).catch(() => null)
@@ -1392,7 +1393,11 @@ function switchTab(tabName, opts = {}) {
   if (state.group) {
     if (tabName === "scoreboard" || tabName === "stats") loadRanking();
     if (tabName === "session") loadDebts();
-    if (tabName === "stats") renderRecapCard();
+    if (tabName === "stats") {
+      renderRecapCard();
+      loadKhaiXuan();
+      loadShuttlePoints();
+    }
     if (tabName === "members") {
       loadFund();
       loadShuttles();
@@ -9428,6 +9433,8 @@ function renderCurrentSessionInner() {
   const { session, participants, expenses, summary, settlements } = state.current;
   prefetchSessionHighlights(session);
   renderSessionHighlights();
+  renderSessionKhaiXuan();
+  maybeLoadKhaiXuan(session);
   if (!session.is_template) ensurePayLink(session.id);
   renderZaloShortExtras();
 
@@ -10088,6 +10095,8 @@ async function openNewSessionModal(sourceSessionId) {
   showTemplateChoice(source);
   if (source) applyTemplateSource(source);
   else applyBlankSessionDefaults();
+  const kxTitle = khaiXuanTitleSuggestion();
+  if (kxTitle) document.getElementById("input-session-title").value = kxTitle;
 
   renderSessionParticipantChips();
   renderSessionCouplePairs();
@@ -13162,7 +13171,7 @@ function renderRanking() {
           <span class="rank-pos">${r.rank <= 3 ? medals[r.rank - 1] : `#${r.rank}`}</span>
           <span class="avatar-circle rank-avatar" style="${getAvatarStyle(r.name, r.member_id)}">${escapeHtml(getInitials(r.name))}</span>
           <span class="rank-main">
-            <span class="rank-name">${escapeHtml(r.name)}${
+            <span class="rank-name">${escapeHtml(r.name)}${khaiXuanBadgeHtml(r.member_id)}${
               r.provisional ? ` <span class="badge badge-neutral rank-new" title="Chưa đủ ${data.provisional_matches} trận, điểm còn dao động">Mới</span>` : ""
             }</span>
             <span class="rank-meta">${r.matches} trận · ${r.win_rate}% thắng <span class="rank-form" title="Phong độ ${(r.form || []).length} trận gần nhất (mới nhất bên phải)">${form}</span></span>
@@ -13181,7 +13190,7 @@ function renderRanking() {
           <span class="rank-pos">${up && r.rank <= 3 ? medals[r.rank - 1] : `#${r.rank}`}</span>
           <span class="avatar-circle rank-avatar" style="${getAvatarStyle(r.name, r.member_id)}">${escapeHtml(getInitials(r.name))}</span>
           <span class="rank-main">
-            <span class="rank-name">${escapeHtml(r.name)}</span>
+            <span class="rank-name">${escapeHtml(r.name)}${khaiXuanBadgeHtml(r.member_id)}</span>
             <span class="rank-meta">${r.matches} trận · thắng ${r.wins}</span>
           </span>
           <strong class="prog-change ${up ? "is-up" : "is-flat"}" title="Điểm cộng/trừ trong ${data.progress_days} ngày qua">${up ? "+" : r.change < 0 ? "−" : "±"}${Math.abs(r.change)}</strong>
@@ -17802,5 +17811,611 @@ function bindGrowthEvents() {
     if (offer) trackMonetizationEvent("bank_offer_click", offer.dataset.bankOffer);
   });
 }
+
+// ---------- Buổi Khai xuân (Đợt 4.4) ----------
+// The first session from mùng 1 to Rằm tháng Giêng: a lì xì per player (a greeting and a
+// New Year title, no money, no draw), a "Khai xuân" badge until next Tết, a free PRO month
+// for the group, and an owner-only "Quay may mắn" (who the group treats to a drink) that
+// never touches any amount. Theme per year: khai_xuan.json on the server.
+
+const khaiXuanState = { data: null, groupId: 0, at: 0, loading: null, lixiFor: 0, opened: false, spinning: false };
+const KHAI_XUAN_TTL_MS = 60 * 1000;
+
+function loadKhaiXuan(force = false) {
+  if (!state.group) return Promise.resolve(null);
+  const gid = state.group.id;
+  const fresh = khaiXuanState.groupId === gid && Date.now() - khaiXuanState.at < KHAI_XUAN_TTL_MS;
+  if (fresh && !force) return Promise.resolve(khaiXuanState.data);
+  if (khaiXuanState.loading && !force) return khaiXuanState.loading;
+  if (khaiXuanState.groupId !== gid) {
+    khaiXuanState.data = null;
+    renderKhaiXuanCard();
+  }
+  khaiXuanState.loading = api("/api/khai-xuan")
+    .then((data) => {
+      Object.assign(khaiXuanState, { data, groupId: gid, at: Date.now() });
+      if (data?.gift?.new && state.group?.id === gid) {
+        state.group.is_pro = true;
+        state.group.pro_until = data.gift.until;
+        applyProGroupUi();
+        showToast(`🧧 Lì xì Khai xuân: cả nhóm được dùng PRO miễn phí tới hết ${formatDateVi(data.gift.until)}!`);
+      }
+      renderKhaiXuanCard();
+      renderSessionKhaiXuan();
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      khaiXuanState.loading = null;
+    });
+  return khaiXuanState.loading;
+}
+
+// A session in the season window may have just become the Khai xuân one (or got its costs).
+function maybeLoadKhaiXuan(session) {
+  const d = khaiXuanState.data;
+  if (!session || !d?.season) return;
+  const day = String(session.played_at || "").slice(0, 10);
+  if (day >= d.season.from && day <= d.season.to && (!d.session || d.session.id === session.id || !d.gift?.granted)) {
+    if (Date.now() - khaiXuanState.at > 15 * 1000) loadKhaiXuan(true);
+  }
+}
+
+function khaiXuanOf(sessionId) {
+  const d = khaiXuanState.data;
+  return d && d.session && Number(d.session.id) === Number(sessionId) ? d : null;
+}
+
+function khaiXuanBadgeHtml(memberId) {
+  const d = khaiXuanState.data;
+  if (!d?.badge || !(d.badge.member_ids || []).includes(Number(memberId))) return "";
+  const label = escapeHtml(d.badge.label);
+  return ` <img class="kx-badge" src="/static/img/icons/mai.svg" alt="${label}" title="Huy hiệu ${label}" />`;
+}
+
+function khaiXuanTitleSuggestion() {
+  const d = khaiXuanState.data;
+  return d?.active && !d.session && d.season ? `${d.season.name} ${d.season.year}` : "";
+}
+
+function khaiXuanGiftLine(d) {
+  const gift = d.gift || {};
+  if (gift.granted) return `🎁 Quà Khai xuân: cả nhóm dùng PRO miễn phí tới hết ${formatDateVi(gift.until)}`;
+  if (d.active && gift.months) return `🎁 Buổi có từ 2 người và có khoản chi là cả nhóm được tặng ${gift.months} tháng PRO`;
+  return "";
+}
+
+function renderKhaiXuanCard() {
+  const card = document.getElementById("khai-xuan-card");
+  if (!card) return;
+  const d = state.group ? khaiXuanState.data : null;
+  const show = Boolean(d?.season && (d.session || d.active));
+  card.classList.toggle("hidden", !show);
+  if (!show) {
+    card.innerHTML = "";
+    return;
+  }
+  const s = d.season;
+  const head = `
+    <div class="kx-head">
+      <img class="kx-head-ico" src="/static/img/icons/mai.svg" alt="" aria-hidden="true" />
+      <div><strong>${escapeHtml(s.name)} ${s.year}</strong><small>Năm ${escapeHtml(s.lunar_year)} · ${formatDateVi(s.from)} – ${formatDateVi(s.to)}</small></div>
+    </div>`;
+  const gift = khaiXuanGiftLine(d);
+  if (!d.session) {
+    card.innerHTML = `${head}
+      <p>Buổi đầu tiên của nhóm từ mùng 1 tới Rằm tháng Giêng là <strong>${escapeHtml(s.name)}</strong>: ai có mặt cũng được 1 bao lì xì lời chúc và huy hiệu “${escapeHtml(s.badge)}” giữ cả năm.</p>
+      ${gift ? `<p class="kx-gift">${escapeHtml(gift)}</p>` : ""}
+      <button type="button" class="btn btn-primary btn-gradient btn-sm" data-kx-create>+ Tạo ${escapeHtml(s.name)}</button>`;
+    return;
+  }
+  const people = Object.values(d.lixi || {});
+  card.innerHTML = `${head}
+    <p class="kx-holders"><img class="kx-badge" src="/static/img/icons/mai.svg" alt="" aria-hidden="true" /> Huy hiệu “${escapeHtml(s.badge)}”: ${people
+      .slice(0, 12)
+      .map((p) => `<span>${escapeHtml(p.name)}</span>`)
+      .join("")}${people.length > 12 ? `<span>+${people.length - 12}</span>` : ""}</p>
+    ${d.session.lucky ? `<p class="kx-lucky-line">${escapeHtml(d.session.lucky.line)}</p>` : ""}
+    ${gift ? `<p class="kx-gift">${escapeHtml(gift)}</p>` : ""}
+    <div class="kx-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-kx-lixi>Mở lì xì</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-kx-open-session="${Number(d.session.id)}">Xem buổi</button>
+    </div>`;
+}
+
+function renderSessionKhaiXuan() {
+  const box = document.getElementById("session-khai-xuan");
+  if (!box) return;
+  const session = state.current?.session;
+  const d = session ? khaiXuanOf(session.id) : null;
+  document.getElementById("session-workspace")?.classList.toggle("is-khai-xuan", Boolean(d));
+  box.classList.toggle("hidden", !d);
+  if (!d) {
+    box.innerHTML = "";
+    return;
+  }
+  const s = d.season;
+  const lucky = d.session.lucky;
+  const owner = state.group?.role === "owner";
+  const enough = Object.keys(d.lixi || {}).length >= 2;
+  const gift = khaiXuanGiftLine(d);
+  const prize = lucky?.prize;
+  let luckyHtml = "";
+  if (lucky) {
+    luckyHtml = `
+      <div class="kx-lucky-result">
+        <strong id="kx-lucky-name">${escapeHtml(lucky.line)}</strong>
+        <small>${lucky.spins > 1 ? `Đã quay ${lucky.spins} lần · ` : ""}Không đổi số tiền của ai.</small>
+        ${
+          prize
+            ? `<div class="kx-prize"><span class="ad-label">Tài trợ</span> ${escapeHtml(prize.partner || "Đối tác")}: ${escapeHtml(prize.label)} · mã <strong>${escapeHtml(prize.code)}</strong>${
+                prize.url ? ` · <a href="${escapeHtml(prize.url)}" target="_blank" rel="sponsored nofollow noopener">Xem</a>` : ""
+              }</div>`
+            : ""
+        }
+        <div class="kx-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-kx-lucky-copy>Copy gửi Zalo</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-kx-lucky-image>Ảnh gửi nhóm</button>
+          ${owner ? `<button type="button" class="btn btn-ghost btn-sm" data-kx-spin>Quay lại</button>` : ""}
+        </div>
+      </div>`;
+  } else if (owner && enough) {
+    luckyHtml = `
+      <div class="kx-lucky">
+        <div><strong>Quay may mắn</strong><small>Chọn ngẫu nhiên 1 người được cả nhóm bao nước. Không đổi số tiền của ai, không ai mất gì.</small></div>
+        <button type="button" class="btn btn-secondary btn-sm" data-kx-spin>Quay may mắn</button>
+      </div>`;
+  }
+  box.innerHTML = `
+    <div class="kx-head">
+      <img class="kx-head-ico" src="/static/img/icons/lixi.svg" alt="" aria-hidden="true" />
+      <div><strong>${escapeHtml(s.name)} ${s.year} 🌸</strong><small>Năm ${escapeHtml(s.lunar_year)} · mỗi người một bao lì xì lời chúc</small></div>
+      <button type="button" class="btn btn-primary btn-sm" data-kx-lixi>Mở lì xì</button>
+    </div>
+    ${gift ? `<p class="kx-gift">${escapeHtml(gift)}</p>` : ""}
+    <div id="kx-lucky-slot">${luckyHtml}</div>`;
+}
+
+function lixiOpenedKey() {
+  return "smashpay.lixiOpened";
+}
+
+function lixiWasOpened(memberId) {
+  try {
+    const all = JSON.parse(localStorage.getItem(lixiOpenedKey()) || "{}") || {};
+    const d = khaiXuanState.data;
+    return Boolean(d && (all[`${state.group?.id}:${d.season?.year}`] || []).includes(Number(memberId)));
+  } catch (_) {
+    return false;
+  }
+}
+
+function markLixiOpened(memberId) {
+  const d = khaiXuanState.data;
+  if (!d) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(lixiOpenedKey()) || "{}") || {};
+    const key = `${state.group?.id}:${d.season?.year}`;
+    all[key] = Array.from(new Set([...(all[key] || []), Number(memberId)]));
+    localStorage.setItem(lixiOpenedKey(), JSON.stringify(all));
+  } catch (_) {}
+}
+
+function openLixi() {
+  const d = khaiXuanState.data;
+  if (!d?.session) return;
+  const ids = Object.keys(d.lixi || {}).map(Number);
+  const me = getMe();
+  khaiXuanState.lixiFor = ids.includes(me) ? me : 0;
+  khaiXuanState.opened = false;
+  document.getElementById("lixi-modal-title").textContent = `Lì xì ${d.season.badge}`;
+  renderLixi();
+  openModal("modal-lixi");
+}
+
+function renderLixi() {
+  const body = document.getElementById("lixi-body");
+  const d = khaiXuanState.data;
+  if (!body || !d?.session) return;
+  const people = Object.entries(d.lixi || {}).map(([id, v]) => ({ id: Number(id), ...v }));
+  const pick = people.find((p) => p.id === khaiXuanState.lixiFor);
+  const chips = people
+    .map(
+      (p) =>
+        `<button type="button" class="pick-chip${p.id === khaiXuanState.lixiFor ? " active" : ""}" data-lixi-pick="${p.id}">${escapeHtml(p.name)}${
+          lixiWasOpened(p.id) ? " ✓" : ""
+        }</button>`
+    )
+    .join("");
+  if (!pick) {
+    body.innerHTML = `
+      <p class="muted small">Bao lì xì có lời chúc và danh hiệu năm mới — không có tiền, ai cũng có một bao.</p>
+      <span class="field-label">Bạn là ai?</span>
+      <div class="pick-row lixi-people">${chips}</div>`;
+    return;
+  }
+  if (!khaiXuanState.opened) {
+    body.innerHTML = `
+      <div class="pick-row lixi-people">${chips}</div>
+      <button type="button" class="lixi-envelope" data-lixi-open aria-label="Mở bao lì xì của ${escapeHtml(pick.name)}">
+        <img src="/static/img/icons/lixi.svg" alt="" aria-hidden="true" />
+        <span>Chạm để mở lì xì của <strong>${escapeHtml(pick.name)}</strong></span>
+      </button>`;
+    return;
+  }
+  body.innerHTML = `
+    <div class="pick-row lixi-people">${chips}</div>
+    <div class="lixi-reveal">
+      <img class="lixi-reveal-ico" src="/static/img/icons/mai.svg" alt="" aria-hidden="true" />
+      <small>Danh hiệu năm ${escapeHtml(d.season.lunar_year)} của ${escapeHtml(pick.name)}</small>
+      <strong class="lixi-title">${escapeHtml(pick.title)}</strong>
+      <p class="lixi-greeting">${escapeHtml(pick.greeting)}</p>
+      <span class="kx-pill"><img class="kx-badge" src="/static/img/icons/mai.svg" alt="" aria-hidden="true" /> ${escapeHtml(d.season.badge)}</span>
+    </div>
+    <div class="kx-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-lixi-image>Ảnh khung Tết</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-lixi-copy>Copy lời chúc</button>
+    </div>`;
+}
+
+function lixiText(pick) {
+  const d = khaiXuanState.data;
+  return `🧧 Lì xì ${d.season.badge} của ${pick.name}\n🏅 ${pick.title}\n🌸 ${pick.greeting}`;
+}
+
+function luckyText() {
+  const d = khaiXuanState.data;
+  const lucky = d?.session?.lucky;
+  if (!lucky) return "";
+  return `🎲 Quay may mắn ${d.season.name} ${d.season.year}\n${lucky.line}\n(Chỉ cho vui — tiền buổi chơi không đổi.)`;
+}
+
+async function spinLucky() {
+  const d = khaiXuanState.data;
+  if (!d?.session || khaiXuanState.spinning) return;
+  const again = Boolean(d.session.lucky);
+  const ask = again
+    ? "Quay lại lần nữa? Cả nhóm sẽ thấy số lần đã quay."
+    : "Quay chọn 1 người được cả nhóm bao nước?\nKhông đổi số tiền của ai.";
+  if (!confirm(ask)) return;
+  khaiXuanState.spinning = true;
+  const slot = document.getElementById("kx-lucky-slot");
+  const names = Object.values(d.lixi || {}).map((p) => p.name);
+  let timer = null;
+  const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (slot && !calm) {
+    let i = 0;
+    slot.innerHTML = `<div class="kx-lucky-result is-spinning"><strong id="kx-spin-name"></strong><small>Đang quay…</small></div>`;
+    timer = setInterval(() => {
+      const el = document.getElementById("kx-spin-name");
+      if (el) el.textContent = names[i++ % names.length];
+    }, 90);
+  }
+  try {
+    const [lucky] = await Promise.all([
+      api(`/api/sessions/${d.session.id}/lucky`, { method: "POST" }),
+      new Promise((r) => setTimeout(r, calm ? 0 : 1400)),
+    ]);
+    d.session.lucky = lucky;
+    trackMonetizationEvent("khai_xuan", again ? "lucky_again" : "lucky_ui");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (timer) clearInterval(timer);
+    khaiXuanState.spinning = false;
+    renderSessionKhaiXuan();
+    renderKhaiXuanCard();
+  }
+}
+
+async function drawKhaiXuanImage(kind, pick) {
+  const d = khaiXuanState.data;
+  const W = 1080;
+  const H = 1350;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const [mai, lixi, ref] = await Promise.all([storyIcon("mai"), storyIcon("lixi"), loadReferral()]);
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#fff1f2");
+  bg.addColorStop(1, "#ffe4e6");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  // Tết frame: gold double border with blossoms in the corners.
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = "#f59e0b";
+  roundRect(ctx, 34, 34, W - 68, H - 68, 48);
+  ctx.stroke();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "#fbbf24";
+  ctx.setLineDash([10, 14]);
+  roundRect(ctx, 62, 62, W - 124, H - 124, 36);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (mai) {
+    ctx.drawImage(mai, 46, 46, 170, 170);
+    ctx.drawImage(mai, W - 216, H - 216, 170, 170);
+    ctx.globalAlpha = 0.55;
+    ctx.drawImage(mai, W - 170, 70, 100, 100);
+    ctx.drawImage(mai, 70, H - 170, 100, 100);
+    ctx.globalAlpha = 1;
+  }
+  if (lixi) ctx.drawImage(lixi, W / 2 - 90, 120, 180, 180);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#b91c1c";
+  ctx.font = `800 46px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, `${d.season.name} ${d.season.year}`, W - 300), W / 2, 360);
+  ctx.fillStyle = "#9f1239";
+  ctx.font = `600 32px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, `${state.group?.name || "Nhóm cầu lông"} · năm ${d.season.lunar_year}`, W - 260), W / 2, 412);
+  // Name card
+  const cardY = 470;
+  const cardH = 560;
+  ctx.fillStyle = "#ffffff";
+  roundRect(ctx, 130, cardY, W - 260, cardH, 40);
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = "#fca5a5";
+  ctx.stroke();
+  ctx.fillStyle = "#7f1d1d";
+  if (kind === "lucky") {
+    const lucky = d.session.lucky;
+    ctx.font = `700 34px ${SHARE_FONT}`;
+    ctx.fillText("🎲 Quay may mắn", W / 2, cardY + 90);
+    ctx.font = `800 84px ${SHARE_FONT}`;
+    ctx.fillStyle = "#dc2626";
+    ctx.fillText(fitText(ctx, lucky.name, W - 340), W / 2, cardY + 230);
+    ctx.fillStyle = "#7f1d1d";
+    ctx.font = `600 40px ${SHARE_FONT}`;
+    ctx.fillText("được cả nhóm bao nước!", W / 2, cardY + 310);
+    ctx.font = `500 28px ${SHARE_FONT}`;
+    ctx.fillStyle = "#9f1239";
+    ctx.fillText("Chỉ cho vui — tiền buổi chơi không đổi.", W / 2, cardY + 400);
+  } else {
+    ctx.font = `800 76px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, pick.name, W - 340), W / 2, cardY + 120);
+    ctx.font = `800 46px ${SHARE_FONT}`;
+    ctx.fillStyle = "#dc2626";
+    ctx.fillText(fitText(ctx, `🏅 ${pick.title}`, W - 340), W / 2, cardY + 210);
+    ctx.font = `500 36px ${SHARE_FONT}`;
+    ctx.fillStyle = "#7f1d1d";
+    wrapLines(ctx, pick.greeting, W - 380)
+      .slice(0, 4)
+      .forEach((line, i) => ctx.fillText(line, W / 2, cardY + 300 + i * 52));
+  }
+  // Badge pill
+  ctx.font = `700 32px ${SHARE_FONT}`;
+  const badge = `🌸 ${d.season.badge}`;
+  const bw = ctx.measureText(badge).width + 70;
+  ctx.fillStyle = "#fef3c7";
+  roundRect(ctx, W / 2 - bw / 2, cardY + cardH - 100, bw, 64, 32);
+  ctx.fill();
+  ctx.fillStyle = "#92400e";
+  ctx.fillText(badge, W / 2, cardY + cardH - 57);
+  // Footer
+  ctx.fillStyle = "#9f1239";
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText("Chia tiền cầu lông trong 1 phút · miễn phí", W / 2, H - 200);
+  ctx.font = `500 28px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, referralUrl(ref).replace(/^https?:\/\//, ""), W - 360), W / 2, H - 156);
+  return canvas;
+}
+
+async function shareKhaiXuanImage(kind) {
+  const d = khaiXuanState.data;
+  if (!d?.session) return;
+  const people = Object.entries(d.lixi || {}).map(([id, v]) => ({ id: Number(id), ...v }));
+  const pick = people.find((p) => p.id === khaiXuanState.lixiFor);
+  if (kind === "lixi" && !pick) return;
+  try {
+    const canvas = await drawKhaiXuanImage(kind, pick);
+    await presentShareImage(canvas, {
+      fileName: kind === "lucky" ? `quay-may-man-${d.season.year}.png` : `li-xi-${d.season.year}.png`,
+      text: kind === "lucky" ? luckyText() : lixiText(pick),
+      title: kind === "lucky" ? "Quay may mắn" : `Lì xì ${d.season.badge}`,
+      hint: "Gửi vào nhóm Zalo cho cả nhóm cùng vui nhé!",
+      source: "khai_xuan",
+    });
+  } catch (err) {
+    showToast(err.message || "Không tạo được ảnh.");
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (!(t instanceof Element)) return;
+  if (t.closest("[data-kx-lixi]")) return openLixi();
+  if (t.closest("[data-kx-spin]")) return spinLucky();
+  if (t.closest("[data-kx-create]")) return openNewSessionModal();
+  const open = t.closest("[data-kx-open-session]");
+  if (open) {
+    switchTab("session");
+    return openSession(Number(open.dataset.kxOpenSession));
+  }
+  if (t.closest("[data-kx-lucky-copy]")) {
+    trackMonetizationEvent("khai_xuan", "lucky_copy");
+    return copyPlain(luckyText(), t.closest("button"), "Đã copy — dán vào nhóm Zalo nhé!");
+  }
+  if (t.closest("[data-kx-lucky-image]")) return shareKhaiXuanImage("lucky");
+  const pickBtn = t.closest("[data-lixi-pick]");
+  if (pickBtn) {
+    khaiXuanState.lixiFor = Number(pickBtn.dataset.lixiPick);
+    khaiXuanState.opened = lixiWasOpened(khaiXuanState.lixiFor);
+    return renderLixi();
+  }
+  if (t.closest("[data-lixi-open]")) {
+    khaiXuanState.opened = true;
+    markLixiOpened(khaiXuanState.lixiFor);
+    trackMonetizationEvent("khai_xuan", "lixi_open");
+    renderLixi();
+    document.querySelector(".lixi-reveal")?.classList.add("is-new");
+    return;
+  }
+  if (t.closest("[data-lixi-image]")) return shareKhaiXuanImage("lixi");
+  if (t.closest("[data-lixi-copy]")) {
+    const d = khaiXuanState.data;
+    const pick = d?.lixi?.[String(khaiXuanState.lixiFor)];
+    if (pick) copyPlain(lixiText(pick), t.closest("button"), "Đã copy lời chúc!");
+  }
+});
+
+// ---------- Tích cầu cho cả nhóm (Đợt 4.5) ----------
+// A session of 4+ people, all paid = +1 shuttle for the group (2 sessions a week at most).
+// Shown per person ("Lan góp 4 quả") so the group sees whose evenings filled the tube.
+
+const pointsState = { data: null, groupId: 0, at: 0, loading: null, tube: 6 };
+
+function loadShuttlePoints(force = false) {
+  if (!state.group) return Promise.resolve(null);
+  const gid = state.group.id;
+  if (!force && pointsState.groupId === gid && Date.now() - pointsState.at < 60 * 1000) return Promise.resolve(pointsState.data);
+  if (pointsState.loading && !force) return pointsState.loading;
+  if (pointsState.groupId !== gid) {
+    pointsState.data = null;
+    renderShuttlePointsCard();
+  }
+  pointsState.loading = api("/api/shuttle-points")
+    .then((data) => {
+      Object.assign(pointsState, { data, groupId: gid, at: Date.now() });
+      renderShuttlePointsCard();
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      pointsState.loading = null;
+    });
+  return pointsState.loading;
+}
+
+function quaText(milli) {
+  const n = Math.round((Number(milli) || 0) / 100) / 10;
+  return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ",");
+}
+
+function renderShuttlePointsCard() {
+  const card = document.getElementById("shuttle-points-card");
+  if (!card) return;
+  const d = state.group ? pointsState.data : null;
+  card.classList.toggle("hidden", !d);
+  if (!d) {
+    card.innerHTML = "";
+    return;
+  }
+  const owner = state.group?.role === "owner";
+  const pct = Math.min(100, Math.round((d.available / Math.max(1, d.next_cost)) * 100));
+  const me = getMe();
+  const mine = d.contributors.find((c) => c.member_id === me);
+  const top = d.contributors[0];
+  const pending = (d.redemptions || []).find((r) => r.status === "pending");
+  const people = d.contributors
+    .slice(0, 6)
+    .map(
+      (c, i) => `
+        <li${c.member_id === me ? ' class="is-me"' : ""}>
+          <span>${escapeHtml(c.name)}${i === 0 && d.contributors.length > 1 && c.milli > d.contributors[1].milli ? ' <span class="sp-top">Góp nhiều nhất</span>' : ""}</span>
+          <strong>góp ${quaText(c.milli)} quả</strong>
+        </li>`
+    )
+    .join("");
+  const tubes = Object.entries(d.tubes || {})
+    .map(([size, cost]) => {
+      const ok = d.redeem_open && owner && d.available >= cost && !pending;
+      return `<button type="button" class="btn ${ok ? "btn-primary" : "btn-secondary"} btn-sm" data-sp-redeem="${size}" ${ok ? "" : "disabled"}>Đổi ống ${size} · ${cost} quả</button>`;
+    })
+    .join("");
+  const leftLine =
+    d.available >= d.next_cost
+      ? `Đủ đổi ống ${d.next_tube} quả rồi! 🎉`
+      : `Còn <strong>${d.left} quả</strong> nữa là đổi được ống ${d.next_tube}`;
+  card.innerHTML = `
+    <div class="sp-head">
+      <img class="sp-ico" src="/static/img/icons/tube.svg" alt="" aria-hidden="true" />
+      <div><strong>Tích cầu cho cả nhóm</strong><small>Buổi từ ${d.min_players} người, cả nhóm trả đủ tiền = +1 quả</small></div>
+      <span class="sp-total">${d.available}<small>quả</small></span>
+    </div>
+    <div class="sp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${d.next_cost}" aria-valuenow="${Math.min(d.available, d.next_cost)}"><i style="width:${pct}%"></i></div>
+    <p class="sp-left">${leftLine}</p>
+    <p class="muted small">Tính các buổi từ ${formatDateVi(d.counted_from)} · tối đa ${d.week_cap} buổi/tuần (tuần này ${d.this_week}) · Buổi Khai xuân ×2 · mỗi nhóm bạn giới thiệu chơi buổi đầu +2 quả</p>
+    ${mine ? `<p class="sp-mine">Bạn đã góp <strong>${quaText(mine.milli)} quả</strong> cho nhóm 💪</p>` : ""}
+    <ul class="sp-people">${people}
+      ${d.gift ? `<li class="sp-gift"><span>Quà SmashPay${d.referrals ? ` (nhóm mới + ${d.referrals} nhóm giới thiệu)` : " (nhóm mới)"}</span><strong>${d.gift} quả</strong></li>` : ""}
+    </ul>
+    ${top && d.contributors.length > 6 ? `<p class="muted small">… và ${d.contributors.length - 6} người khác</p>` : ""}
+    ${
+      pending
+        ? `<p class="sp-pending">⏳ Đang chờ giao ống ${pending.tube} quả${owner ? ` · <button type="button" class="link-btn" data-sp-cancel="${pending.id}">Hủy yêu cầu</button>` : ""}</p>`
+        : ""
+    }
+    <div class="kx-actions">${tubes}</div>
+    ${d.redeem_open ? (owner ? "" : `<p class="muted small">Chủ nhóm bấm đổi khi đủ quả.</p>`) : `<p class="muted small">Đổi ống cầu sắp mở — quả đã tích vẫn giữ nguyên.</p>`}`;
+}
+
+function openShuttleRedeem(size) {
+  const d = pointsState.data;
+  if (!d) return;
+  pointsState.tube = Number(size) || 6;
+  const row = document.getElementById("redeem-tube-row");
+  if (row) {
+    row.innerHTML = Object.entries(d.tubes)
+      .map(
+        ([s, cost]) =>
+          `<button type="button" class="pick-chip${Number(s) === pointsState.tube ? " active" : ""}" data-redeem-tube="${s}" ${d.available < cost ? "disabled" : ""}>Ống ${s} quả · ${cost} điểm</button>`
+      )
+      .join("");
+  }
+  openModal("modal-shuttle-redeem");
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (!(t instanceof Element)) return;
+  const redeem = t.closest("[data-sp-redeem]");
+  if (redeem) return openShuttleRedeem(redeem.dataset.spRedeem);
+  const tube = t.closest("[data-redeem-tube]");
+  if (tube) {
+    pointsState.tube = Number(tube.dataset.redeemTube);
+    document.querySelectorAll("[data-redeem-tube]").forEach((b) => b.classList.toggle("active", b === tube));
+    return;
+  }
+  const cancel = t.closest("[data-sp-cancel]");
+  if (cancel) {
+    if (!confirm("Hủy yêu cầu đổi ống cầu? Quả được trả lại cho nhóm.")) return;
+    api(`/api/shuttle-points/redemptions/${cancel.dataset.spCancel}/cancel`, { method: "POST" })
+      .then((data) => {
+        Object.assign(pointsState, { data, at: Date.now() });
+        renderShuttlePointsCard();
+        showToast("Đã hủy, quả đã trả lại cho nhóm.");
+      })
+      .catch((err) => showToast(err.message));
+  }
+});
+
+document.addEventListener("submit", (e) => {
+  if (e.target?.id !== "form-shuttle-redeem") return;
+  e.preventDefault();
+  const btn = document.getElementById("btn-redeem-submit");
+  const body = {
+    tube: pointsState.tube,
+    recipient: document.getElementById("input-redeem-recipient").value.trim(),
+    phone: document.getElementById("input-redeem-phone").value.trim(),
+    address: document.getElementById("input-redeem-address").value.trim(),
+    note: document.getElementById("input-redeem-note").value.trim(),
+  };
+  if (!body.recipient || !body.phone || body.address.length < 5) return showToast("Điền tên, số điện thoại và địa chỉ giao nhé.");
+  btn.disabled = true;
+  api("/api/shuttle-points/redeem", { method: "POST", body: JSON.stringify(body) })
+    .then((data) => {
+      Object.assign(pointsState, { data, at: Date.now() });
+      renderShuttlePointsCard();
+      closeModal("modal-shuttle-redeem");
+      e.target.reset();
+      showToast(`Đã gửi yêu cầu đổi ống ${body.tube} quả 🎉 SmashPay sẽ liên hệ giao.`);
+    })
+    .catch((err) => showToast(err.message))
+    .finally(() => {
+      btn.disabled = false;
+    });
+});
 
 document.addEventListener("DOMContentLoaded", initApp);

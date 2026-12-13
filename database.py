@@ -190,6 +190,7 @@ def init_db() -> None:
         _ensure_signup_tables(cur)
         _ensure_recruit_columns(cur)
         _ensure_reliability(cur)
+        _ensure_season_tables(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
         _ensure_open_tour_tables(cur)
@@ -702,6 +703,51 @@ def _ensure_signup_tables(cur) -> None:
             FOREIGN KEY (to_member_id) REFERENCES members(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_session_prepayments ON session_prepayments(session_id);
+        """
+    )
+
+
+def _ensure_season_tables(cur) -> None:
+    """Đợt 4.4–4.5: gifts a group got once (Khai xuân PRO month), the lucky spin of a session,
+    and requests to turn shuttle points into a real tube. A request keeps the delivery name,
+    phone and address only until it is delivered or cancelled, then they are wiped."""
+    for stmt in (
+        "ALTER TABLE sessions ADD COLUMN lucky_member_id INTEGER DEFAULT NULL",
+        "ALTER TABLE sessions ADD COLUMN lucky_at TEXT DEFAULT NULL",
+        "ALTER TABLE sessions ADD COLUMN lucky_spins INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS group_gifts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            year INTEGER NOT NULL,
+            granted_at TEXT NOT NULL,
+            until TEXT NOT NULL DEFAULT '',
+            UNIQUE (group_id, kind, year),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS shuttle_redemptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            tube INTEGER NOT NULL,
+            cost INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            recipient TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            closed_at TEXT DEFAULT NULL,
+            batch_id INTEGER DEFAULT NULL,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_shuttle_redemptions_group ON shuttle_redemptions(group_id, status);
         """
     )
 

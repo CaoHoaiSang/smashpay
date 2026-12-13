@@ -14668,6 +14668,320 @@ body.in-fullscreen .court-tools { display: none !important; }
   font-weight: 600;
 }
 
+/* ---------- Buổi Khai xuân (Đợt 4.4) + Tích cầu (Đợt 4.5) ---------- */
+.khai-xuan-card,
+.session-khai-xuan {
+  background: linear-gradient(135deg, #fff1f2 0%, #fef3c7 100%);
+  border: 1.5px solid #fecaca;
+  border-radius: 18px;
+}
+.session-khai-xuan {
+  padding: 14px 16px;
+  margin: 0 0 12px;
+}
+.kx-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.kx-head > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.kx-head strong {
+  display: block;
+  color: #b91c1c;
+  font-size: 1.05rem;
+}
+.kx-head small {
+  display: block;
+  color: #9f1239;
+}
+.kx-head-ico {
+  width: 46px;
+  height: 46px;
+  flex: none;
+}
+.kx-head .btn {
+  flex: none;
+  min-height: 44px;
+}
+.khai-xuan-card .btn-primary,
+.session-khai-xuan .btn-primary,
+.lixi-modal .btn-primary {
+  background: linear-gradient(135deg, #f87171, #dc2626);
+  border-color: #dc2626;
+  color: #ffffff;
+}
+.kx-gift {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #ffffffb3;
+  color: #92400e;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.kx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.kx-actions .btn {
+  min-height: 44px;
+}
+.kx-badge {
+  width: 18px;
+  height: 18px;
+  vertical-align: -3px;
+}
+.kx-holders span {
+  display: inline-block;
+  margin: 4px 4px 0 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #fde68a;
+  color: #7f1d1d;
+  font-size: 0.85rem;
+}
+.kx-lucky-line {
+  margin: 8px 0 0;
+  color: #b91c1c;
+  font-weight: 700;
+}
+.kx-lucky {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1.5px dashed #fca5a5;
+}
+.kx-lucky > div {
+  flex: 1 1 auto;
+}
+.kx-lucky strong,
+.kx-lucky small {
+  display: block;
+}
+.kx-lucky small {
+  color: #9f1239;
+}
+.kx-lucky .btn {
+  flex: none;
+  min-height: 44px;
+}
+.kx-lucky-result {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1.5px solid #fca5a5;
+  text-align: center;
+}
+.kx-lucky-result strong {
+  display: block;
+  color: #b91c1c;
+  font-size: 1.1rem;
+}
+.kx-lucky-result small {
+  color: #9f1239;
+}
+.kx-lucky-result.is-spinning strong {
+  font-size: 1.4rem;
+}
+.kx-lucky-result .kx-actions {
+  justify-content: center;
+}
+.kx-prize {
+  margin-top: 8px;
+  font-size: 0.88rem;
+  color: #7f1d1d;
+}
+.kx-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+#session-workspace.is-khai-xuan .session-title {
+  color: #b91c1c;
+}
+.lixi-modal .modal-body {
+  text-align: center;
+}
+.lixi-people {
+  justify-content: center;
+  margin: 6px 0 12px;
+}
+.lixi-envelope {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 18px 12px;
+  border: 2px dashed #fca5a5;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #fff1f2, #fee2e2);
+  color: #7f1d1d;
+  font: inherit;
+  cursor: pointer;
+}
+.lixi-envelope img {
+  width: 120px;
+  height: 120px;
+  animation: lixi-wiggle 1.6s ease-in-out infinite;
+}
+.lixi-reveal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 12px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #fff7ed, #fef3c7);
+  border: 2px solid #fcd34d;
+}
+.lixi-reveal.is-new {
+  animation: lixi-pop 0.45s ease-out;
+}
+.lixi-reveal-ico {
+  width: 64px;
+  height: 64px;
+}
+.lixi-reveal small {
+  color: #9f1239;
+}
+.lixi-title {
+  color: #b91c1c;
+  font-size: 1.35rem;
+}
+.lixi-greeting {
+  margin: 0;
+  color: #7f1d1d;
+}
+.lixi-modal .kx-actions {
+  justify-content: center;
+}
+@keyframes lixi-wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-6deg); }
+  75% { transform: rotate(6deg); }
+}
+@keyframes lixi-pop {
+  from { transform: scale(0.85); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lixi-envelope img,
+  .lixi-reveal.is-new {
+    animation: none;
+  }
+}
+.shuttle-points-card {
+  background: linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%);
+  border: 1.5px solid #bbf7d0;
+}
+.sp-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sp-head > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sp-head strong,
+.sp-head small {
+  display: block;
+}
+.sp-head small {
+  color: #047857;
+}
+.sp-ico {
+  width: 46px;
+  height: 46px;
+  flex: none;
+}
+.sp-total {
+  flex: none;
+  text-align: center;
+  color: #065f46;
+  font-size: 2rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.sp-total small {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.sp-bar {
+  height: 14px;
+  margin: 12px 0 6px;
+  border-radius: 999px;
+  background: #d1fae5;
+  overflow: hidden;
+}
+.sp-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34d399, #10b981);
+  transition: width 0.4s ease;
+}
+.sp-left {
+  margin: 0;
+  color: #065f46;
+}
+.sp-mine {
+  margin: 8px 0 0;
+  color: #065f46;
+}
+.sp-people {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.sp-people li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed #bbf7d0;
+  font-size: 0.92rem;
+}
+.sp-people li.is-me {
+  font-weight: 700;
+}
+.sp-people li.sp-gift {
+  color: #64748b;
+}
+.sp-top {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.sp-pending {
+  margin: 10px 0 0;
+  color: #92400e;
+}
+
 /* =========================================
    Cute, stand-out headings: deep green text on a soft pastel highlighter,
    with a tiny pink sparkle. Keep the marker as ::after (z-index -1) so

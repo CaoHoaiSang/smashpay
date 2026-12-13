@@ -395,6 +395,7 @@
               </div>
             </div>
             <label id="zalo-greeting-toggle" class="zalo-greeting-toggle hidden"><input type="checkbox" id="zalo-greeting-check" checked /> <span></span></label>
+            <div id="session-khai-xuan" class="session-khai-xuan hidden" aria-live="polite"></div>
             <div id="session-highlights" class="session-highlights hidden" aria-live="polite"></div>
             <div id="session-fund-box" class="session-fund-box hidden" aria-live="polite"></div>
             <div id="settlements-list" class="settlements-list"></div>
@@ -456,6 +457,8 @@
           <button type="button" class="btn btn-primary btn-sm" data-recap-open="year" id="btn-recap-year">Cả năm</button>
         </div>
       </div>
+      <div id="khai-xuan-card" class="card khai-xuan-card hidden" aria-live="polite"></div>
+      <div id="shuttle-points-card" class="card shuttle-points-card hidden" aria-live="polite"></div>
       <div class="card ranking-card" id="ranking-card">
         <div class="section-head ranking-head">
           <div>
@@ -2046,6 +2049,52 @@
         <button class="icon-close" data-close-modal="modal-player" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body" id="player-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-lixi" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Lì xì Khai xuân">
+    <div class="modal-card lixi-modal">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/lixi.svg" alt="" aria-hidden="true" /> <span id="lixi-modal-title">Lì xì Khai xuân</span></h3>
+        <button class="icon-close" data-close-modal="modal-lixi" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="lixi-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-shuttle-redeem" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Đổi ống cầu">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/tube.svg" alt="" aria-hidden="true" /> Đổi ống cầu</h3>
+        <button class="icon-close" data-close-modal="modal-shuttle-redeem" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-shuttle-redeem" class="modal-body" novalidate>
+        <div class="form-group">
+          <span class="field-label">Ống cầu</span>
+          <div class="pick-row" id="redeem-tube-row"></div>
+        </div>
+        <div class="form-group">
+          <label for="input-redeem-recipient">Người nhận</label>
+          <input type="text" id="input-redeem-recipient" maxlength="60" required autocomplete="name" />
+        </div>
+        <div class="form-group">
+          <label for="input-redeem-phone">Số điện thoại</label>
+          <input type="text" id="input-redeem-phone" maxlength="15" required inputmode="tel" autocomplete="tel" />
+        </div>
+        <div class="form-group">
+          <label for="input-redeem-address">Địa chỉ giao (sân hoặc nhà)</label>
+          <textarea id="input-redeem-address" maxlength="200" rows="2" required></textarea>
+        </div>
+        <div class="form-group">
+          <label for="input-redeem-note">Ghi chú (không bắt buộc)</label>
+          <input type="text" id="input-redeem-note" maxlength="120" placeholder="VD: giao giờ hành chính" />
+        </div>
+        <p class="muted small">Tên, số điện thoại và địa chỉ chỉ dùng để giao ống cầu này — giao xong SmashPay xóa ngay. Ống cầu tự vào Kho cầu của nhóm.</p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-shuttle-redeem">Để sau</button>
+          <button type="submit" class="btn btn-primary btn-gradient" id="btn-redeem-submit">Gửi yêu cầu đổi</button>
+        </div>
+      </form>
     </div>
   </div>
 

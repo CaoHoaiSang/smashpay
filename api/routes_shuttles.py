@@ -268,15 +268,19 @@ def use_session_shuttles(session_id: int, payload: SessionShuttlesIn, access: Di
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             by_batch = {b["id"]: b for b in batches}
-            if any(line["payer_id"] is None for line in lines):
+            # A tube nobody paid for (a gift from Tích cầu) costs 0đ: it still gets its own 0đ line so the
+            # session shows where the shuttles came from, and deleting that line puts them back.
+            if any(line["payer_id"] is None and line["amount"] for line in lines):
                 raise HTTPException(status_code=400, detail="Một lần mua cầu không còn người trả tiền (thành viên đã bị xóa). Bấm \"Đã hết\" ở lần đó rồi thử lại.")
-            per_payer: "OrderedDict[int, List[Dict[str, Any]]]" = OrderedDict()
+            per_payer: "OrderedDict[Optional[int], List[Dict[str, Any]]]" = OrderedDict()
             for line in lines:
-                per_payer.setdefault(int(line["payer_id"]), []).append(line)
-            for payer_id, payer_lines in per_payer.items():
+                key = int(line["payer_id"]) if line["payer_id"] is not None else None
+                per_payer.setdefault(key, []).append(line)
+            for payer_key, payer_lines in per_payer.items():
                 count = sum(l["count"] for l in payer_lines)
                 brands = {by_batch[l["batch_id"]]["brand"] for l in payer_lines if by_batch[l["batch_id"]]["brand"]}
                 title = f"Cầu trong kho · {count} quả" + (f" ({brands.pop()})" if len(brands) == 1 else "")
+                payer_id = payer_key if payer_key is not None else participants[0]
                 cur.execute(
                     """
                     INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount, parking_mode, unit_fee)

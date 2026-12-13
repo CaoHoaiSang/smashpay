@@ -101,6 +101,41 @@ Ba mục dùng chung một bộ dữ liệu (giá nam / nữ, trình, số sân,
 - **Thử:** `test_recruit.py` (8 bài), `test_calculator.py` thêm 7 bài giá nam / nữ và chế độ đúng giá; pytest 286 bài + các bộ unittest qua. Trình duyệt 360–375px: form tạo lịch, máy tính hòa vốn (750k / 12 người → hòa vốn 62.500đ, gợi ý nam 70k · nữ 60k), tạo lịch, 6 người ghi tên (1 lệch trình), "Báo còn 2 chỗ" → ảnh + chữ, trang công khai qua link `src=conslot` có chip Nam/Nữ + trình, ghi tên → lưu `gender`/`level`, tạo buổi → nợ đúng giá từng người, thẻ dư / bù. Không tràn ngang, nút mới ≥ 44px.
 - **Để chủ dự án xem lại:** (1) bản chi tiết dư / bù theo tháng đang **miễn phí** — tài liệu nói "có thể là quyền lợi PRO"; nếu muốn khóa, thêm công tắc kiểu `pro.fund_pro_only`. (2) Người ghi tên trùng tên một thành viên cố định thì vẫn là thành viên cố định (không trả giá khách) như trước. (3) Sự kiện mới `host_tool` (`breakeven_signup` / `breakeven_card`).
 
+### Đợt 4.1–4.2 Hạn báo bận, "Mình vẫn đi", sổ tin cậy: xong (chưa deploy)
+
+- **4.1 Hạn báo bận do host đặt.** Mỗi lịch có ô "Báo bận trước" 2 / 6 / 12 / 24 / 48 tiếng (mặc định 6, cột `signups.cancel_hours`, lịch tuần sau chép lại). Bấm "Nhường chỗ" trước hạn ghi là **báo sớm**, sau hạn là **hủy muộn** (bảng `reliability_marks`, theo tên không dấu, không lưu mã máy). Người chờ vẫn tự lên theo **thứ tự ghi tên** (chỗ tính từ thứ tự, nên 2 người bấm cùng lúc không lấy trùng 1 chỗ). Nút **"Nhắc xác nhận"** chép tin Zalo có link `&xn=1`: máy đã ghi tên mở ra thấy khung "Mình vẫn đi ✅" / "Mình xin hủy" (cột `signup_entries.confirmed_at`); cả nhóm chỉ thấy **số người đã xác nhận** ("✅ Đã xác nhận 5/8"), không có danh sách ai chưa.
+- **4.2 Sổ tin cậy (chỉ máy chủ nhóm).** Trong popup quản lý lịch, cạnh từng tên: "đúng hẹn 7/8 · hủy muộn 1 · vắng 1" (90 ngày gần nhất); sau giờ chơi có nút **"Vắng?"** đánh dấu người không tới; mục **"Sổ tin cậy"** liệt kê từng lần ghi, có **"Bỏ ghi"** kèm lý do (ốm, nhầm…). Trang công khai và máy thành viên **không bao giờ** nhận dữ liệu này (test). Luật tùy chọn **"Chỉ thu cọc với người hủy muộn / vắng từ 2 lần"** (`signups.deposit_strikes`): người khác không cần cọc, danh sách công khai không còn ai "đã cọc / chưa cọc".
+- **Tiêu chí:** hủy trước / sau hạn ghi khác nhau ✓; người chờ lên đúng thứ tự ✓; người ngoài không thấy sổ ✓; không có chữ "phạt", không công khai tên ai bùng ✓.
+- **Thử:** `test_reliability.py` (6 bài); pytest 292 bài. Trình duyệt 375px: link `xn=1` → xác nhận → "Đã xác nhận 1/3"; popup chủ nhóm có hạn báo bận, sổ tin cậy, nút Vắng. Chưa thử máy thật.
+
+### Đợt 4.3 Phí hủy muộn tự cộng vào công nợ: từ chối
+
+Lý do và cách thay thế ở bảng "Từ chối và lý do" bên dưới.
+
+### Đợt 4.4 Buổi Khai xuân: xong (chưa deploy)
+
+- **Buổi nào là Buổi Khai xuân:** buổi **đầu tiên** của nhóm có ngày chơi từ mùng 1 tới Rằm tháng Giêng (2027: 6/2 – 20/2). Tạo buổi trong khoảng đó thì ô tên tự gợi ý "Buổi Khai xuân 2027". Chủ đề mỗi năm nằm trong `khai_xuan.json` (tên, huy hiệu, 10 lời chúc, 12 danh hiệu, câu quay may mắn, số tháng PRO tặng); năm không ghi ngày thì tự tính theo âm lịch Việt Nam (`lunar.py`) — **năm sau đổi chủ đề chỉ cần sửa file, không sửa code** (đã có sẵn dòng 2028, Mậu Thân, 26/1 – 9/2).
+- **Lì xì:** mỗi người có mặt một bao — chạm để mở ra **danh hiệu** + **lời chúc**; không có tiền, không quay số, mở lại vẫn ra đúng bao cũ (chọn theo mã băm buổi + người). "Ảnh khung Tết" (1080×1350, khung vàng, hoa mai, tên, danh hiệu, lời chúc, huy hiệu, link `?ref=`) + "Copy lời chúc". App chưa có ảnh đại diện nên khung Tết bao **thẻ tên**.
+- **Huy hiệu "Khai xuân 2027":** icon hoa mai cạnh tên người có mặt trong bảng xếp hạng, giữ tới Tết năm sau; thẻ ở tab Thành tích liệt kê người có huy hiệu.
+- **PRO miễn phí 1 tháng:** cả nhóm được tặng **một lần** khi Buổi Khai xuân có từ 2 người và có khoản chi, trong mùa Khai xuân (bảng `group_gifts`, không tặng 2 lần). Đúng 1 tháng lịch: tặng ngày 8/2 thì PRO tới hết 7/3; nhóm đang PRO thì cộng nối 28 ngày vào cuối hạn.
+- **Quay may mắn (chỉ chủ nhóm bật):** chọn ngẫu nhiên 1 người trong buổi "được cả nhóm bao nước". Chọn ở máy chủ (`secrets.choice`), lưu người + giờ + **số lần quay** (cả nhóm thấy "Đã quay 2 lần" — không quay lén tới khi ra người mình muốn). **Không đổi số tiền của ai** (test so sánh tổng kết + lượt chuyển trước / sau). Kết quả có "Copy gửi Zalo" và "Ảnh gửi nhóm" (cùng khung Tết).
+- **Mã giảm giá đối tác qua Quay may mắn:** có chỗ điền (`lucky_prize` trong `khai_xuan.json`) nhưng **chỉ hiện khi chủ web bật công tắc "Rút thăm quà có giá trị"** (`features.prize_draw`, mặc định tắt) và điền đủ tên + mã; có nhãn "Tài trợ".
+- **Tiêu chí:** quà PRO hết đúng 1 tháng ✓ (`test_gift_is_exactly_one_month`); quay không đổi tiền ✓; năm sau đổi chủ đề bằng cấu hình ✓ (2028 tự tính ngày âm lịch).
+- **Sự kiện:** `khai_xuan` (`pro_gift`, `lucky` từ máy chủ; `lixi_open`, `lucky_ui`, `lucky_again`, `lucky_copy` từ trình duyệt), `share_image` target `khai_xuan`.
+
+### Đợt 4.5 Tích cầu cho cả nhóm: xong, đổi ống cầu thật đang tắt (chưa deploy)
+
+- **Cách tích:** buổi có **từ 4 người** và **cả nhóm đã trả đủ** (trạng thái `settled`) = +1 quả cho nhóm; **tối đa 2 buổi mỗi tuần** (thứ 2 – CN); Buổi Khai xuân ×2; nhóm nào cũng được **2 quả quà SmashPay** lúc đầu; mỗi nhóm vào qua link giới thiệu của mình và chơi buổi đầu đủ điều kiện +2 quả (tối đa 5 nhóm). Điểm **không lưu** mà tính lại từ buổi chơi mỗi lần xem (giống Elo), nên bỏ đánh dấu "đã trả" là tự mất quả.
+- **Chỉ tính từ 1/1/2027** (đổi bằng biến môi trường `SMASHPAY_POINTS_FROM`): nếu tính cả lịch sử, nhóm dùng lâu sẽ mở thẻ ra là có sẵn vài chục quả và đòi được ống cầu thật ngay.
+- **Ai góp bao nhiêu:** mỗi quả của một buổi chia đều cho người có mặt (tính tới phần nghìn để tổng luôn khớp): "Lan góp 4 quả", nhãn **"Góp nhiều nhất"** cho người dẫn đầu (không gắn khi bằng nhau), dòng "Bạn đã góp X quả". Tổng phần từng người + quà SmashPay = tổng nhóm (test).
+- **Thẻ ở tab Thành tích:** số quả, thanh tiến độ tới ống tiếp theo ("Còn 2 quả nữa là đổi được ống 6"), tuần này đã tính mấy buổi.
+- **Đổi ống:** 6 quả → ống 6, 11 quả → ống 12. Chủ nhóm điền người nhận, SĐT, địa chỉ → yêu cầu chờ giao (1 yêu cầu chờ / nhóm); máy thành viên không thấy SĐT / địa chỉ. Chủ web: `/#admin-stats` → tab ⭐ Nhóm PRO → mục "Đổi ống cầu từ điểm tích" → **"Đã giao"** (xóa tên / SĐT / địa chỉ, thêm 1 ống giá 0đ "Quà SmashPay · tích cầu" vào **Kho cầu** của nhóm) hoặc **"Hủy · trả điểm"**. Buổi dùng cầu từ ống quà có dòng chi phí 0đ riêng (sửa kèm: trước đây ống không có người trả làm báo lỗi).
+- **Đang tắt:** gửi yêu cầu đổi thật cần công tắc **"Đổi điểm lấy ống cầu thật"** (`features.shuttle_redeem_orders`, mặc định tắt) — tắt thì thẻ ghi "Đổi ống cầu sắp mở — quả đã tích vẫn giữ nguyên", API trả 403. "Thỉnh thoảng được 2 quả" (ngẫu nhiên) là rút thăm có thưởng nên chỉ chạy khi bật công tắc `prize_draw`; mặc định cố định 1 quả.
+- **Tiêu chí:** buổi chưa trả / dưới 4 người không có quả ✓; giới hạn tuần chặn buổi tạo giả ✓ (buổi không có khoản chi thì không bao giờ "trả đủ") ✓; tổng từng người = tổng nhóm ✓.
+- **Thử:** `test_season.py` (9 bài, chạy được bằng unittest), `test_season_api.py` (4 bài); pytest 305 bài. Trình duyệt 375px (máy thử giả ngày 8/2/2027): tạo Buổi Khai xuân → tên tự gợi ý, PRO được tặng tới 7/3/2027; mở lì xì, ảnh khung Tết; Quay may mắn → lượt chuyển khoản không đổi; huy hiệu cạnh tên trong bảng xếp hạng; thẻ Tích cầu (Khai xuân ×2 = 0,4 quả × 5 người); đổi ống 6 → chờ giao → trang quản trị "Đã giao" → ống vào Kho cầu, thông tin liên hệ đã xóa.
+- **Để chủ dự án xem lại:** (1) ai giao ống cầu và chi phí — công tắc đang tắt tới khi có shop đồng ý giao; (2) mốc bắt đầu tính quả 1/1/2027; (3) số quả quà nhóm mới / giới thiệu (2 quả). (4) Nhóm đã nhận PRO Khai xuân thì không còn "dùng thử 14 ngày" (dùng thử chỉ cho nhóm chưa từng có hạn PRO) — muốn cho cả hai thì sửa điều kiện dùng thử.
+- **Deploy:** `app.js` đã lớn hơn — khi tải qua mục Files nên chia `python tools/split_app.py <thư mục> --parts 4`.
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)
@@ -108,4 +143,5 @@ Ba mục dùng chung một bộ dữ liệu (giá nam / nữ, trình, số sân,
 | Tính năng | Lý do | Đề xuất thay thế |
 |---|---|---|
 | 3.1 Bản tin lấy "thẻ Nhìn lại mà nhóm khác chọn chia sẻ" | Hoãn, chưa từ chối. Hiện chưa có cách để nhóm đồng ý cho người ngoài xem tên nhóm và số liệu; đưa ra Khám phá là mở dữ liệu nhóm cho người lạ, cùng rủi ro với Tìm kèo (Đợt 5.5). | Làm cùng Đợt 5.5, sau cùng công tắc `open_discovery`: chủ nhóm bấm "Chia sẻ ra Khám phá" trên từng thẻ, chỉ số tổng (buổi, trận), không tên người, gỡ được. Bản tin hiện dùng news.json + thẻ Nhìn lại của chính nhóm. |
+| 4.3 Phí hủy muộn tự cộng vào công nợ | (1) Đã có nghiên cứu: biến lời hứa thành "giá" làm người ta bùng **nhiều hơn** (Gneezy & Rustichini 2000), và AGENTS.md ghi "Tránh: chữ phạt / phạt tự động". (2) Công nợ trong app chỉ dựng từ lượt chuyển khoản của buổi; người hủy không có trong buổi, nên muốn cộng phí phải tạo khoản chi giả làm đổi tổng chi và phần của người khác. (3) Tạo ra một khoản nợ mà trưởng nhóm phải đi đòi — đúng việc khó nói nhất. | Đã làm ở 4.2: luật "chỉ thu cọc với người hủy muộn / vắng từ 2 lần" (cọc trừ thẳng vào tiền buổi, không thành nợ) + sổ tin cậy chỉ host thấy. Nếu vẫn muốn thu phí: host tự thêm khoản "Phí giữ sân" vào buổi như mọi khoản chi khác. |
 
