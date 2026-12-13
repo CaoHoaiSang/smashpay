@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from api.deps import require_access, require_owner
 from api.ledger import (
@@ -227,6 +228,23 @@ def set_participant_payer(session_id: int, member_id: int, payload: ParticipantP
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ? AND group_id = ?",
             (session_id, access["group_id"]),
         )
+        return _load_session_full(cur, session_id, access["group_id"])
+
+
+class ShuttleSplitIn(BaseModel):
+    by_matches: bool
+
+
+@router.put("/api/sessions/{session_id}/shuttle-split")
+def set_shuttle_split(session_id: int, payload: ShuttleSplitIn, access: Dict[str, Any] = Depends(require_access)):
+    """Đợt 8.3: share this session's shuttles by matches played (court stays per head)."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE sessions SET shuttle_by_matches = ?, updated_at = datetime('now', 'localtime') WHERE id = ? AND group_id = ?",
+            (1 if payload.by_matches else 0, session_id, access["group_id"]),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         return _load_session_full(cur, session_id, access["group_id"])
 
 

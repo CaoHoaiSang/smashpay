@@ -196,6 +196,7 @@ def init_db() -> None:
         _ensure_ad_request_columns(cur)
         _ensure_account_tables(cur)
         _ensure_item_preset_table(cur)
+        _ensure_shuttle_split_column(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -825,6 +826,13 @@ def _ensure_referral_gifts(cur) -> None:
     cur.execute(
         "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('referral_gift_since', datetime('now', 'localtime'))"
     )
+
+
+def _ensure_shuttle_split_column(cur) -> None:
+    """Đợt 8.3: sessions.shuttle_by_matches = 1 shares shuttles by matches played."""
+    cur.execute("PRAGMA table_info(sessions)")
+    if "shuttle_by_matches" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE sessions ADD COLUMN shuttle_by_matches INTEGER NOT NULL DEFAULT 0")
 
 
 def _ensure_item_preset_table(cur) -> None:

@@ -9552,8 +9552,61 @@ function bindDebtEvents() {
 
 // ---------- Rendering: Current Session ----------
 
+// ----- Đợt 8.3 Tiền cầu theo số trận (tùy chọn từng buổi) -----
+function renderShuttleSplit() {
+  const box = document.getElementById("session-shuttle-split");
+  if (!box) return;
+  const cur = state.current;
+  const shuttleTotal = Number(cur?.summary?.category_totals?.shuttle) || 0;
+  if (!cur || !shuttleTotal) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  const on = Boolean(Number(cur.session.shuttle_by_matches));
+  const counts = cur.shuttle_matches || {};
+  const people = (cur.participants || []).map((p) => ({ name: p.name, n: Number(counts[p.id] ?? counts[String(p.id)]) || 0 }));
+  const any = people.some((p) => p.n > 0);
+  const detail = on
+    ? any
+      ? `<p class="small">${people
+          .sort((a, b) => b.n - a.n)
+          .map((p) => `${escapeHtml(p.name)} ${p.n} trận`)
+          .join(" · ")}</p><p class="muted small">Không đánh trận nào thì không trả tiền cầu. Trận lấy từ Bảng điểm / Nhập trận cùng ngày.</p>`
+      : `<p class="muted small">Chưa có trận nào được lưu trong ngày của buổi này nên tiền cầu vẫn chia đều. Lưu trận ở tab Trên sân là tự tính lại.</p>`
+    : `<p class="muted small">Đang chia đều. Bật để ai đánh nhiều trận trả nhiều tiền cầu hơn (tiền sân vẫn chia đều).</p>`;
+  box.innerHTML = `
+    <label class="shuttle-split-toggle">
+      <input type="checkbox" ${on ? "checked" : ""} data-shuttle-split />
+      <span><strong>Tiền cầu chia theo số trận</strong></span>
+    </label>
+    ${detail}`;
+}
+
+async function setShuttleSplit(on) {
+  if (!state.current) return;
+  try {
+    state.current = await api(`/api/sessions/${state.current.session.id}/shuttle-split`, {
+      method: "PUT",
+      body: JSON.stringify({ by_matches: on }),
+    });
+    renderCurrentSession();
+    showToast(on ? "Tiền cầu giờ chia theo số trận ✓" : "Tiền cầu chia đều như cũ");
+  } catch (err) {
+    showToast(err.message);
+    renderShuttleSplit();
+  }
+}
+
+document.addEventListener("change", (e) => {
+  const box = e.target.closest?.("[data-shuttle-split]");
+  if (box) setShuttleSplit(box.checked);
+});
+
 function renderCurrentSession() {
   renderCurrentSessionInner();
+  renderShuttleSplit();
   if (!state.current) setSessionView("home");
   renderSessionHome();
   renderSessionChrome();

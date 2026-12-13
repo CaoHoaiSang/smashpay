@@ -397,6 +397,19 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - buổi không có món riêng chia như cũ ✅ (không đổi máy tính tiền).
 - **Thử:** `test_item_presets.py`; trình duyệt 375px: chạm "Revive" rồi "Hà" ra "15.000đ/người × 1 người".
 
+### Đợt 8.3 Chia tiền cầu theo số trận: xong (chưa deploy)
+
+- **Cách làm:**
+  - Trong buổi có tiền cầu, dưới hộp Kho cầu có công tắc **"Tiền cầu chia theo số trận"** (mặc định tắt, từng buổi). Bật thì mọi khoản chi loại cầu, kiểu chia đều, được chia theo số trận mỗi người đã đánh. Tiền sân, nước, gửi xe vẫn như cũ.
+  - Số trận lấy từ các trận **đã lưu** của nhóm trong ngày của buổi (Bảng điểm, Nhập trận, Giải mini — đúng số liệu của 5.2). Không lưu riêng: tính lại mỗi lần mở buổi, nên lưu thêm trận hay hoàn tác trận là tiền tự đổi.
+  - Hộp hiện "An 3 trận · Bình 3 trận · …". Chưa có trận nào thì vẫn chia đều, có ghi chú. Chia theo tỷ lệ số trận, phần lẻ đồng cho người có phần dư lớn nhất, nên tổng khớp từng đồng.
+- **Cách hiểu "American split":** Qcourt không giải thích, nên bản này hiểu là "mỗi trận dùng cầu như nhau, ai đánh nhiều trận dùng nhiều cầu hơn". Một trận đánh đôi tính 1 trận cho cả 4 người. Nếu bạn muốn trận đơn tính nhẹ hơn (2 người dùng chung cầu), cần đổi trọng số.
+- **Tiêu chí:**
+  - tắt thì chia như cũ ✅;
+  - người không đánh trận nào không trả tiền cầu ✅;
+  - tổng tiền cầu chia ra khớp chi phí cầu ✅ (test: 100k cho An 3 · Bình 3 · Chi 2 · Dũng 2 · Em 0 → 30k / 30k / 20k / 20k / 0).
+- **Thử:** `test_shuttle_split.py` (chạy được cả `unittest`); trình duyệt: bật trên buổi chưa lưu trận thì hiện ghi chú, tiền cầu vẫn chia đều.
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)

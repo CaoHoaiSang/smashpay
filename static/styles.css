@@ -6781,6 +6781,26 @@ body.is-pro-group .tip-nudge {
   color: #334155;
 }
 
+/* ---------- Tiền cầu theo số trận (Đợt 8.3) ---------- */
+.session-shuttle-split {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.session-shuttle-split p {
+  margin: 4px 0 0;
+}
+
+.shuttle-split-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
 /* ---------- Món hay dùng (Đợt 8.2) ---------- */
 .item-presets {
   display: flex;

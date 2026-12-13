@@ -12,6 +12,21 @@ def _split_integer_evenly(total: int, count: int) -> List[int]:
     return [base + (1 if idx < remainder else 0) for idx in range(count)]
 
 
+def _split_integer_by_weights(total: int, weights: List[int]) -> List[int]:
+    """Split `total` in proportion to `weights` (largest remainders get the leftover đồng),
+    so the sum equals `total` exactly and a weight of 0 pays 0."""
+    weight_sum = sum(max(0, int(w)) for w in weights)
+    if weight_sum <= 0:
+        return [0 for _ in weights]
+    raw = [total * max(0, int(w)) for w in weights]
+    shares = [r // weight_sum for r in raw]
+    left = total - sum(shares)
+    order = sorted(range(len(weights)), key=lambda i: (-(raw[i] % weight_sum), i))
+    for i in order[:left]:
+        shares[i] += 1
+    return shares
+
+
 def _format_vnd(amount: int) -> str:
     return f"{amount:,}".replace(",", ".") + "đ"
 
@@ -378,9 +393,15 @@ def calculate_session_summary(
     guest_fee_female: int = 0,
     guest_exact: bool = False,
     pass_uses: Optional[List[Dict[str, Any]]] = None,
+    shuttle_matches: Optional[Dict[int, int]] = None,
 ) -> Dict[str, Any]:
     """
     Calculate per-member breakdown, net balances, and minimum transfers.
+
+    `shuttle_matches` (Đợt 8.3, optional): {member_id: matches played this session}. When
+    given, equal-split shuttle expenses are shared by match count instead of per head:
+    someone who played no match pays no shuttles; court and the rest stay per head. If
+    nobody in an expense played a saved match, it falls back to per head with a warning.
 
     Supported expense structures:
     - split_type == 'equal_split':
@@ -563,6 +584,12 @@ def calculate_session_summary(
             splittable_amount = raw_total - deducted
 
             shares = _split_integer_evenly(splittable_amount, len(p_ids))
+            if cat == "shuttle" and shuttle_matches is not None and p_ids:
+                weights = [int(shuttle_matches.get(pid, 0)) for pid in p_ids]
+                if sum(weights) > 0:
+                    shares = _split_integer_by_weights(splittable_amount, weights)
+                elif splittable_amount > 0:
+                    warnings.append("Chưa có trận nào được lưu cho buổi này nên tiền cầu vẫn chia đều.")
             for pid, share in zip(p_ids, shares):
                 member_map[pid]["consumed"] += share
                 member_map[pid]["breakdown"][cat] += share

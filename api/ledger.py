@@ -87,6 +87,28 @@ def _prune_all_orphaned_expense_participants(cur, session_id: Optional[int] = No
     )
 
 
+def session_match_counts(cur, group_id: int, sessions: List[Dict[str, Any]]) -> Dict[int, Dict[int, int]]:
+    """Đợt 8.3: matches each person played on the session's day (saved matches of the
+    group, Bảng điểm / Nhập trận / Giải mini), only for sessions that share shuttles by
+    match count. {session_id: {member_id: n}}."""
+    out: Dict[int, Dict[int, int]] = {}
+    for s in sessions:
+        if not int(s.get("shuttle_by_matches") or 0):
+            continue
+        day = str(s.get("played_at") or "")[:10]
+        counts: Dict[int, int] = {}
+        cur.execute(
+            "SELECT a1_id, a2_id, b1_id, b2_id FROM matches WHERE group_id = ? AND substr(played_at, 1, 10) = ?",
+            (group_id, day),
+        )
+        for row in cur.fetchall():
+            for key in ("a1_id", "a2_id", "b1_id", "b2_id"):
+                if row[key] is not None:
+                    counts[int(row[key])] = counts.get(int(row[key]), 0) + 1
+        out[int(s["id"])] = counts
+    return out
+
+
 def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
     # age_minutes: both sides in the server's clock, for "cả nhóm trả đủ trong 2 giờ" (Đợt 4.7).
     cur.execute(
@@ -150,6 +172,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
 
     prepayments = session_prepayments(cur, [session_id]).get(session_id, [])
     passes_here = session_pass_uses(cur, group_id, [session_id]).get(session_id, [])
+    match_counts = session_match_counts(cur, group_id, [session])
     summary = calculate_session_summary(
         participants,
         expenses,
@@ -158,6 +181,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         guest_fee_female=session.get("guest_fee_female") or 0,
         guest_exact=bool(session.get("guest_exact")),
         pass_uses=passes_here,
+        shuttle_matches=match_counts.get(session_id),
     )
 
     # Sync settlements only when transfer set actually changes, preserving stable IDs and is_paid flags
@@ -244,6 +268,7 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
             "warnings": summary["warnings"],
             "guest_fee": summary["guest_fee"],
         },
+        "shuttle_matches": match_counts.get(session_id),
         "settlements": settlements,
         "prepayments": prepayments,
         "pass_uses": summary["pass_uses"],
@@ -456,6 +481,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             (row["from_member_id"], row["to_member_id"], row["amount"])
         ] = row["is_paid"]
 
+    shuttle_counts = session_match_counts(cur, group_id, sessions)
     cards = []
     for session in sessions:
         session_id = session["id"]
@@ -472,6 +498,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             guest_fee_female=session.get("guest_fee_female") or 0,
             guest_exact=bool(session.get("guest_exact")),
             pass_uses=passes_by_session.get(session_id, []),
+            shuttle_matches=shuttle_counts.get(session_id),
         )
         paid_map = paid_by_session.get(session_id, {})
         settlement_view = [
