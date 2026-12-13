@@ -170,6 +170,10 @@ class ProConfigIn(BaseModel):
     fund_pro_only: bool = False
     deposit_pro_only: bool = True
     autopay_pro_only: bool = False
+    # Giải mở có lệ phí: free registrations per tournament (0 = no limit) and the one-off
+    # unlock price. Missing here before, so every admin save reset them to the defaults.
+    tour_free_entries: int = Field(default=24, ge=0, le=512)
+    tour_price: int = Field(default=199_000, ge=0, le=100_000_000)
 
 
 class ProRequestIn(BaseModel):

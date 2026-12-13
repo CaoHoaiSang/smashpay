@@ -900,6 +900,15 @@ def test_pro_config_is_admin_editable_and_free_groups_are_unchanged(monkeypatch)
         # A hidden option cannot be bought.
         assert client.post("/api/group/pro-requests", headers=_auth(owner), json={"plan_id": "year"}).status_code == 400
 
+        # The open-tournament settings survive a save (they used to reset to 24 / 199.000đ).
+        tours = client.put(
+            "/api/admin/monetization",
+            headers=ADMIN,
+            json=_full_config(pro={"enabled": True, "price_month": 39000, "price_year": 0, "tour_free_entries": 40, "tour_price": 149000}),
+        )
+        assert tours.status_code == 200, tours.text
+        assert (tours.json()["config"]["pro"]["tour_free_entries"], tours.json()["config"]["pro"]["tour_price"]) == (40, 149000)
+
         # An admin page that does not send the pro section keeps it.
         assert client.put("/api/admin/monetization", headers=ADMIN, json=_full_config()).status_code == 200
         assert client.get("/api/monetization/config").json()["pro"]["plans"][0]["price"] == 39000
