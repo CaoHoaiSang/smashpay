@@ -1,6 +1,8 @@
 """Auth dependencies (group token, owner, admin key) and per-IP throttles."""
 
+import hashlib
 import hmac
+import time
 from typing import Any, Dict, Optional
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -12,6 +14,9 @@ from rate_limit import SlidingWindowLimiter
 # One process serves every group, so throttle the anonymous endpoints per client IP.
 _event_limiter = SlidingWindowLimiter(limit=120, window_seconds=60)
 _admin_failures = SlidingWindowLimiter(limit=10, window_seconds=600)
+# Trang quản trị (Đợt 6.1): a 6th wrong key inside one minute is refused, by the server.
+ADMIN_BURST_LIMIT = 5
+_admin_burst = SlidingWindowLimiter(limit=ADMIN_BURST_LIMIT, window_seconds=60)
 _group_create_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 _join_request_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 _code_failures = SlidingWindowLimiter(limit=30, window_seconds=600)
@@ -39,6 +44,7 @@ def reset_limiters() -> None:
     for limiter in (
         _event_limiter,
         _admin_failures,
+        _admin_burst,
         _group_create_limiter,
         _join_request_limiter,
         _code_failures,
@@ -116,18 +122,84 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def require_admin(request: Request, x_admin_key: Optional[str] = Header(default=None)) -> str:
+# ---------- Phiên quản trị (Đợt 6.1) ----------
+# The page trades the key for a short session in an httpOnly cookie, so the browser never
+# keeps the key itself. A session row is stored under sha256(key, token): changing the key
+# on the server ends every old session, and the table holds nothing that reveals the key.
+ADMIN_COOKIE = "smashpay_admin"
+ADMIN_COOKIE_PATH = "/api/admin"
+ADMIN_IDLE_SECONDS = 30 * 60
+ADMIN_REMEMBER_SECONDS = 30 * 86400
+ADMIN_CSRF_HEADER = "x-smashpay-admin"  # a cross-site form cannot send a custom header
+
+
+def admin_session_id(key: str, token: str) -> str:
+    return hashlib.sha256(f"{key}\n{token}".encode()).hexdigest()
+
+
+def admin_lockout(ip: str) -> Optional[Dict[str, Any]]:
+    wait = _admin_burst.retry_after(ip)
+    if wait:
+        return {"detail": f"Sai khóa {ADMIN_BURST_LIMIT} lần liền. Chờ {wait} giây rồi thử lại.", "retry_after": wait}
+    if _admin_failures.blocked(ip):
+        wait = _admin_failures.retry_after(ip)
+        return {"detail": "Sai khóa quá nhiều lần. Thử lại sau 10 phút.", "retry_after": wait}
+    return None
+
+
+def record_admin_failure(ip: str) -> int:
+    """Count one wrong key; return how many tries are left this minute."""
+    _admin_failures.record(ip)
+    _admin_burst.record(ip)
+    return max(0, ADMIN_BURST_LIMIT - _admin_burst.count(ip))
+
+
+def admin_session(token: Optional[str], key: str, touch: bool = True) -> Optional[Dict[str, Any]]:
+    """The live session for this cookie, or None (expired rows are removed)."""
+    if not token or not key:
+        return None
+    sid = admin_session_id(key, token)
+    now = time.time()
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM admin_sessions WHERE id = ?", (sid,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        idle = now - float(row["last_seen"])
+        if now > float(row["expires_at"]) or (not row["remember"] and idle > ADMIN_IDLE_SECONDS):
+            cur.execute("DELETE FROM admin_sessions WHERE id = ?", (sid,))
+            return None
+        if touch and idle > 15:
+            cur.execute("UPDATE admin_sessions SET last_seen = ? WHERE id = ?", (now, sid))
+        return {**dict(row), "last_seen": now if touch else float(row["last_seen"])}
+
+
+def require_admin(
+    request: Request,
+    x_admin_key: Optional[str] = Header(default=None),
+    x_smashpay_admin: Optional[str] = Header(default=None),
+) -> str:
     expected = get_admin_key()
     if not expected:
         raise HTTPException(
             status_code=503,
             detail="Chưa cấu hình biến môi trường SMASHPAY_ADMIN_KEY trên máy chủ.",
         )
+    token = request.cookies.get(ADMIN_COOKIE)
+    if not x_admin_key and token:
+        if x_smashpay_admin != "1":
+            raise HTTPException(status_code=403, detail="Yêu cầu quản trị không hợp lệ.")
+        if admin_session(token, expected):
+            return expected
+        raise HTTPException(status_code=401, detail="Phiên quản trị đã hết. Mở khóa lại nhé.")
     ip = _client_ip(request)
-    if _admin_failures.blocked(ip):
-        raise HTTPException(status_code=429, detail="Nhập sai mã quản trị quá nhiều lần. Thử lại sau 10 phút.")
-    if not x_admin_key or not hmac.compare_digest(x_admin_key.strip().encode(), expected.encode()):
-        _admin_failures.record(ip)
+    locked = admin_lockout(ip)
+    if locked:
+        raise HTTPException(status_code=429, detail=locked["detail"], headers={"Retry-After": str(locked["retry_after"])})
+    if not x_admin_key:
+        raise HTTPException(status_code=401, detail="Trang quản trị đang khóa.")
+    if not hmac.compare_digest(x_admin_key.strip().encode(), expected.encode()):
+        record_admin_failure(ip)
         raise HTTPException(status_code=403, detail="Mã quản trị không đúng.")
     return expected
 

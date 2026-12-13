@@ -1385,25 +1385,39 @@
     </div>
   </div>
 
-  <!-- MODAL: ADMIN USAGE & MONETIZATION STATS (#admin-stats) -->
-  <div id="modal-admin-stats" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Thống kê hệ thống SmashPay">
-    <div class="modal-card modal-lg">
-      <div class="modal-head">
-        <h3>📊 Thống kê sử dụng &amp; Kiếm tiền</h3>
-        <button class="icon-close" data-close-modal="modal-admin-stats" aria-label="Đóng">&times;</button>
-      </div>
-      <div class="modal-body">
-        <form id="form-admin-stats-auth" class="admin-auth-row">
-          <input type="password" id="input-admin-key" placeholder="Nhập SMASHPAY_ADMIN_KEY..." required />
-          <button type="submit" class="btn btn-primary btn-sm">Đăng nhập</button>
-          <button type="button" id="btn-admin-logout" class="btn btn-secondary btn-sm hidden">Thoát</button>
-        </form>
-        <div id="admin-tabs" class="admin-tabs hidden" role="tablist" aria-label="Khu vực quản trị">
+  <!-- TRANG QUẢN TRỊ /quan-tri (Đợt 6.1; địa chỉ cũ /#admin-stats chuyển về đây).
+       Màn khóa riêng; khóa gốc chỉ gửi 1 lần để đổi lấy phiên cookie httpOnly. -->
+  <div id="modal-admin-stats" class="modal-backdrop admin-page hidden" role="dialog" aria-modal="true" aria-label="Trang quản trị SmashPay">
+    <div id="admin-lock" class="admin-lock">
+      <form id="form-admin-stats-auth" class="admin-lock-card" autocomplete="off" novalidate>
+        <img class="admin-lock-logo" src="/static/icon-192.png" alt="" aria-hidden="true" />
+        <h2>Quản trị SmashPay</h2>
+        <p id="admin-lock-lead" class="admin-lock-lead">Dán khóa quản trị rồi bấm Enter. Trình duyệt không lưu khóa; trang tự khóa sau 30 phút không dùng.</p>
+        <div class="admin-key-field">
+          <input type="password" id="input-admin-key" name="admin-unlock" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Khóa quản trị" aria-label="Khóa quản trị" />
+          <button type="button" id="btn-admin-key-peek" class="admin-key-peek" aria-label="Hiện khóa để kiểm tra" aria-pressed="false">👁</button>
+        </div>
+        <label class="admin-remember"><input type="checkbox" id="input-admin-remember" /> Nhớ máy này 30 ngày</label>
+        <p id="admin-lock-error" class="admin-lock-error hidden" role="alert"></p>
+        <button type="submit" id="btn-admin-unlock" class="btn btn-primary">Mở khóa</button>
+        <a class="admin-lock-back" href="/">← Về SmashPay</a>
+      </form>
+    </div>
+    <div id="admin-shell" class="admin-shell hidden">
+      <header class="admin-topbar">
+        <strong class="admin-brand">📊 Quản trị SmashPay</strong>
+        <span id="admin-session-chip" class="admin-session-chip">Đã mở khóa</span>
+        <button type="button" id="btn-admin-logout" class="btn btn-secondary btn-sm">🔒 Khóa</button>
+        <a class="btn btn-ghost btn-sm admin-back-app" href="/">Về app</a>
+      </header>
+      <div class="admin-layout">
+        <div id="admin-tabs" class="admin-tabs" role="tablist" aria-label="Khu vực quản trị">
           <button type="button" class="admin-tab active" role="tab" data-admin-tab="stats" aria-selected="true">📊 Thống kê</button>
           <button type="button" class="admin-tab" role="tab" data-admin-tab="config" aria-selected="false">⚙️ Cấu hình kiếm tiền</button>
           <button type="button" class="admin-tab" role="tab" data-admin-tab="ads" aria-selected="false">📣 Khách đặt QC <span id="admin-ads-badge" class="admin-tab-badge hidden"></span></button>
           <button type="button" class="admin-tab" role="tab" data-admin-tab="pro" aria-selected="false">⭐ Nhóm PRO <span id="admin-pro-badge" class="admin-tab-badge hidden"></span></button>
         </div>
+        <div class="admin-main">
         <p id="admin-stats-error" class="warning-banner hidden"></p>
         <div id="admin-stats-content" class="hidden"></div>
         <div id="admin-config-panel" class="hidden">
@@ -1419,6 +1433,7 @@
         </div>
         <div id="admin-ads-panel" class="hidden"></div>
         <div id="admin-pro-panel" class="hidden"></div>
+        </div>
       </div>
     </div>
   </div>

@@ -16,6 +16,7 @@ from api import (
     routes_fund,
     routes_fund_link,
     routes_groups,
+    routes_admin_session,
     routes_guests,
     routes_matches,
     routes_members,
@@ -93,6 +94,7 @@ for module in (
     routes_seo,
     routes_pwa,
     routes_guests,
+    routes_admin_session,
 ):
     app.include_router(module.router)
 
@@ -123,12 +125,16 @@ def serve_spa(full_path: str):
         raise HTTPException(status_code=404, detail="API endpoint not found")
     index_file = STATIC_DIR / "index.html"
     if index_file.exists():
+        headers = {"Cache-Control": "no-cache"}
+        if full_path.strip("/") == "quan-tri":
+            # Trang quản trị (Đợt 6.1): same app shell, never in search results.
+            headers["X-Robots-Tag"] = "noindex, nofollow"
         token = site_settings().get("google_verification") or ""
         if token:
-            return HTMLResponse(_index_with_verification(index_file, token), headers={"Cache-Control": "no-cache"})
+            return HTMLResponse(_index_with_verification(index_file, token), headers=headers)
         # Always revalidate the shell (cheap 304 via ETag) so a deploy's new ?v= asset links
         # reach phones immediately instead of after the browser's heuristic cache expires.
-        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
+        return FileResponse(index_file, headers=headers)
     return {"message": "Frontend not found"}
 
 

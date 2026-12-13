@@ -60,6 +60,21 @@ class SlidingWindowLimiter:
             self._hits.setdefault(key, deque()).append(now)
             return True
 
+    def count(self, key: str) -> int:
+        """Hits still inside the window."""
+        with self._lock:
+            bucket = self._prune(key, time.monotonic())
+            return len(bucket) if bucket else 0
+
+    def retry_after(self, key: str) -> int:
+        """Seconds until one more hit is allowed (0 when not blocked)."""
+        with self._lock:
+            now = time.monotonic()
+            bucket = self._prune(key, now)
+            if not bucket or len(bucket) < self.limit:
+                return 0
+            return max(1, int(bucket[-self.limit] + self.window - now + 0.999))
+
     def clear(self) -> None:
         with self._lock:
             self._hits.clear()

@@ -192,6 +192,7 @@ def init_db() -> None:
         _ensure_reliability(cur)
         _ensure_season_tables(cur)
         _ensure_guest_book(cur)
+        _ensure_admin_sessions(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
         _ensure_open_tour_tables(cur)
@@ -704,6 +705,22 @@ def _ensure_signup_tables(cur) -> None:
             FOREIGN KEY (to_member_id) REFERENCES members(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_session_prepayments ON session_prepayments(session_id);
+        """
+    )
+
+
+def _ensure_admin_sessions(cur) -> None:
+    """Phiên trang quản trị (Đợt 6.1). `id` = sha256(admin key, cookie token): a new key on
+    the server matches no old row, so every old session ends. Times are epoch seconds."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS admin_sessions (
+            id TEXT PRIMARY KEY,
+            created_at REAL NOT NULL,
+            last_seen REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            remember INTEGER NOT NULL DEFAULT 0
+        )
         """
     )
 

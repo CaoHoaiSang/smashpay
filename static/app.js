@@ -11238,7 +11238,7 @@ function bindEvents() {
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((bd) => {
+      document.querySelectorAll(".modal-backdrop:not(.hidden):not(.admin-page)").forEach((bd) => {
         closeModal(bd.id);
       });
     }
@@ -15252,8 +15252,18 @@ function checkAdvisorHash() {
   openAdvisor("link", ADVISOR_HASHES[hash]);
 }
 
+// Trang quản trị riêng (Đợt 6.1): /quan-tri. Địa chỉ cũ /#admin-stats chuyển về đây.
+const ADMIN_PATH = "/quan-tri";
+
 function checkAdminStatsHash() {
-  if (window.location.hash !== "#admin-stats") return;
+  const onPath = window.location.pathname.replace(/\/+$/, "") === ADMIN_PATH;
+  if (!onPath && window.location.hash !== "#admin-stats") return;
+  if (!onPath) {
+    try {
+      history.replaceState(null, "", ADMIN_PATH);
+    } catch (_) {}
+  }
+  document.body.classList.add("admin-open");
   openModal("modal-admin-stats");
   loadAdminScript()
     .then((admin) => admin.open())

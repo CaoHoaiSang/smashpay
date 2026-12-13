@@ -212,7 +212,7 @@ def test_admin_monetization_requires_key(monkeypatch):
         assert client.put("/api/admin/monetization", json=_full_config()).status_code == 503
 
         monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
-        assert client.get("/api/admin/monetization").status_code == 403
+        assert client.get("/api/admin/monetization").status_code == 401  # locked, not a wrong guess
         assert client.put("/api/admin/monetization", headers={"X-Admin-Key": "nope"}, json=_full_config()).status_code == 403
         assert client.delete("/api/admin/monetization", headers={"X-Admin-Key": "nope"}).status_code == 403
         # Nothing was stored by the rejected calls.
@@ -306,9 +306,9 @@ def test_short_admin_key_can_read_stats_but_not_save(monkeypatch):
 def test_admin_key_bruteforce_is_throttled(monkeypatch):
     monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
     with TestClient(app) as client:
-        for _ in range(10):
+        for _ in range(5):
             assert client.get("/api/admin/stats", headers={"X-Admin-Key": "guess"}).status_code == 403
-        # Even the right key is refused while this client is locked out.
+        # The 6th try inside a minute is refused, even with the right key (Đợt 6.1).
         assert client.get("/api/admin/stats", headers=ADMIN).status_code == 429
         # Another client IP is unaffected.
         other = {**ADMIN, "X-Forwarded-For": "203.0.113.9"}
@@ -407,7 +407,7 @@ def test_ad_requests_flow_throttle_and_admin_review(monkeypatch):
         assert other_ip.status_code == 200
 
         # Only the owner can read and update them.
-        assert client.get("/api/admin/ad-requests").status_code == 403
+        assert client.get("/api/admin/ad-requests").status_code == 401
         listing = client.get("/api/admin/ad-requests", headers=ADMIN).json()
         assert listing["counts"]["new"] == 6
         assert listing["items"][-1]["shop_name"] == "Sân Cầu Lông Đức Anh"
@@ -706,7 +706,7 @@ def test_pro_upgrade_request_admin_activation_and_expiry(monkeypatch):
         assert card["is_pro"] is False and card["pending"]["id"] == year_req["id"]
 
         # Admin side: listing needs the key, writes need the strong key.
-        assert client.get("/api/admin/pro").status_code == 403
+        assert client.get("/api/admin/pro").status_code == 401
         listing = client.get("/api/admin/pro", headers=ADMIN).json()
         assert listing["counts"]["new"] == 2
         assert [r["id"] for r in listing["requests"]] == [year_req["id"], month_req["id"]]

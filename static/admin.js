@@ -1,11 +1,18 @@
-/* SmashPay admin (/#admin-stats): usage stats, monetization config editor, ad + PRO requests.
- * Lazy-loaded by app.js (loadAdminScript) only when the owner opens #admin-stats.
+/* SmashPay admin (/quan-tri, old /#admin-stats): usage stats, monetization config editor, ad + PRO requests.
+ * Lazy-loaded by app.js (loadAdminScript) only when the owner opens /quan-tri.
+ * Đợt 6.1: the key is typed once on the lock screen and traded for an httpOnly session cookie
+ * (POST /api/admin/session); this file never stores it, and requests carry X-SmashPay-Admin.
  * Uses app.js globals: state, escapeHtml, errorDetail, showToast, vnd,
  * renderMonetizationUi, loadMonetizationConfig. Exposes window.SmashAdmin.open(). */
 (function () {
   "use strict";
 
-  const ADMIN_KEY_STORAGE = "smashpay.adminKey";
+  // Older versions kept the raw key here: remove it so it does not linger in this tab.
+  try {
+    sessionStorage.removeItem("smashpay.adminKey");
+  } catch (_) {}
+  const ADMIN_IDLE_MS = 30 * 60 * 1000;
+  const ADMIN_PING_MS = 5 * 60 * 1000;
   const REF_SOURCE_LABELS = {
     pay: "Trang trả tiền (sau khi trả xong)",
     qr: "Ảnh mã QR đã lưu",
@@ -18,7 +25,11 @@
   const ADMIN_TABS = ["stats", "config", "ads", "pro"];
   const AD_STATUS_LABELS = { new: "🆕 Mới", contacted: "📞 Đã liên hệ", done: "✅ Đã chốt", rejected: "✖ Bỏ qua" };
   const adminState = {
-    key: "",
+    unlocked: false,
+    remember: false,
+    lastActivity: Date.now(),
+    lastPing: 0,
+    retryTimer: null,
     tab: "stats",
     stats: null,
     config: null,
@@ -202,9 +213,15 @@
   async function adminFetch(url, options = {}) {
     const res = await fetch(url, {
       ...options,
-      headers: { "X-Admin-Key": adminState.key, "Content-Type": "application/json", ...(options.headers || {}) },
+      credentials: "same-origin",
+      headers: { "X-SmashPay-Admin": "1", "Content-Type": "application/json", ...(options.headers || {}) },
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && url !== "/api/admin/session") {
+      // The session ended (30 minutes without use, "Khóa" on another tab, a new key):
+      // back to the lock screen, keeping whatever is being edited underneath.
+      showAdminLock("Phiên đã hết sau 30 phút không dùng. Mở khóa lại để làm tiếp — phần đang sửa vẫn giữ nguyên.");
+    }
     if (!res.ok) {
       const err = new Error(adminErrorDetail(data, "Không thực hiện được yêu cầu quản trị."));
       err.status = res.status;
@@ -619,20 +636,16 @@
     }
   }
 
-  async function fetchAndRenderAdminStats(adminKey) {
+  async function fetchAndRenderAdminStats() {
     const contentEl = document.getElementById("admin-stats-content");
-    const logoutBtn = document.getElementById("btn-admin-logout");
     if (!contentEl) return;
 
     showAdminError("");
-    adminState.key = adminKey;
     try {
       const [data, cfg] = await Promise.all([
         adminFetch("/api/admin/stats"),
         adminFetch("/api/admin/monetization"),
       ]);
-      sessionStorage.setItem(ADMIN_KEY_STORAGE, adminKey);
-      if (logoutBtn) logoutBtn.classList.remove("hidden");
       document.getElementById("admin-tabs")?.classList.remove("hidden");
       adminState.stats = data;
       renderAdminStats(data);
@@ -642,8 +655,8 @@
       else renderAdminConfigForm();
       setAdminTab(adminState.tab);
     } catch (err) {
+      if (err.status === 401) return; // the lock screen is up; data stays as it was
       adminState.stats = null;
-      document.getElementById("admin-tabs")?.classList.add("hidden");
       setAdminTab(adminState.tab);
       showAdminError(err.message);
     }
@@ -1599,40 +1612,197 @@
     }
   }
 
-  function adminLogout() {
-    if (adminState.dirty && !confirm("Cấu hình còn thay đổi chưa lưu. Vẫn thoát?")) return;
-    sessionStorage.removeItem(ADMIN_KEY_STORAGE);
-    Object.assign(adminState, { key: "", stats: null, config: null, loadedTip: null, tab: "stats", adRequests: null, pro: null });
+  // ---------- Màn khóa + phiên (Đợt 6.1) ----------
+
+  function setLockError(message) {
+    const el = document.getElementById("admin-lock-error");
+    if (!el) return;
+    el.textContent = message || "";
+    el.classList.toggle("hidden", !message);
+  }
+
+  function showAdminLock(message) {
+    adminState.unlocked = false;
+    document.getElementById("admin-lock")?.classList.remove("hidden");
+    const lead = document.getElementById("admin-lock-lead");
+    if (lead) {
+      lead.textContent =
+        message || "Dán khóa quản trị rồi bấm Enter. Trình duyệt không lưu khóa; trang tự khóa sau 30 phút không dùng.";
+    }
+    setLockError("");
+    const input = document.getElementById("input-admin-key");
+    if (input) {
+      input.value = "";
+      setTimeout(() => input.focus(), 50);
+    }
+  }
+
+  function showAdminShell(info) {
+    adminState.unlocked = true;
+    adminState.remember = Boolean(info?.remember);
+    adminState.lastActivity = Date.now();
+    adminState.lastPing = Date.now();
+    document.getElementById("admin-lock")?.classList.add("hidden");
+    document.getElementById("admin-shell")?.classList.remove("hidden");
+    const chip = document.getElementById("admin-session-chip");
+    if (chip) chip.textContent = adminState.remember ? "Đã mở khóa · nhớ máy này 30 ngày" : "Đã mở khóa";
+    setLockError("");
+  }
+
+  function clearAdminData() {
+    Object.assign(adminState, { stats: null, config: null, loadedTip: null, tab: "stats", adRequests: null, pro: null });
     setAdminDirty(false);
     const adsPanel = document.getElementById("admin-ads-panel");
     if (adsPanel) adsPanel.innerHTML = "";
     const proPanel = document.getElementById("admin-pro-panel");
     if (proPanel) proPanel.innerHTML = "";
+    const content = document.getElementById("admin-stats-content");
+    if (content) content.innerHTML = "";
     renderAdBadge();
     renderProBadge();
-    const keyInput = document.getElementById("input-admin-key");
-    if (keyInput) keyInput.value = "";
-    document.getElementById("admin-tabs")?.classList.add("hidden");
-    document.getElementById("btn-admin-logout")?.classList.add("hidden");
     document.getElementById("admin-config-fields").innerHTML = "";
     setAdminTab("stats");
     showAdminError("");
+    document.getElementById("admin-shell")?.classList.add("hidden");
   }
 
-  function openAdmin() {
-    const saved = sessionStorage.getItem(ADMIN_KEY_STORAGE);
-    const keyInput = document.getElementById("input-admin-key");
-    if (saved && keyInput) {
-      keyInput.value = saved;
-      fetchAndRenderAdminStats(saved);
+  // "Khóa": end the session on the server, then forget everything on screen.
+  async function adminLogout() {
+    if (adminState.dirty && !confirm("Cấu hình còn thay đổi chưa lưu. Vẫn khóa?")) return;
+    try {
+      await fetch("/api/admin/session", { method: "DELETE", credentials: "same-origin" });
+    } catch (_) {}
+    clearAdminData();
+    showAdminLock("Đã khóa. Dán khóa quản trị để mở lại.");
+  }
+
+  function startRetryCountdown(seconds) {
+    const btn = document.getElementById("btn-admin-unlock");
+    clearInterval(adminState.retryTimer);
+    let left = Math.max(1, Number(seconds) || 60);
+    const tick = () => {
+      if (left <= 0) {
+        clearInterval(adminState.retryTimer);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Mở khóa";
+        }
+        setLockError("");
+        return;
+      }
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = `Chờ ${left} giây`;
+      }
+      left -= 1;
+    };
+    tick();
+    adminState.retryTimer = setInterval(tick, 1000);
+  }
+
+  async function unlockAdmin() {
+    const input = document.getElementById("input-admin-key");
+    const btn = document.getElementById("btn-admin-unlock");
+    const key = (input?.value || "").trim();
+    if (!key) {
+      setLockError("Chưa dán khóa. Dán khóa quản trị vào ô trên.");
+      input?.focus();
+      return;
+    }
+    if (btn?.disabled) return;
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch("/api/admin/session", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, remember: Boolean(document.getElementById("input-admin-remember")?.checked) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (input) {
+          input.value = "";
+          input.type = "password";
+        }
+        document.getElementById("btn-admin-key-peek")?.setAttribute("aria-pressed", "false");
+        if (btn) btn.disabled = false;
+        showAdminShell(data);
+        fetchAndRenderAdminStats();
+        return;
+      }
+      if (btn) btn.disabled = false;
+      setLockError(data.detail || "Không mở khóa được. Thử lại nhé.");
+      if (res.status === 429) startRetryCountdown(data.retry_after);
+    } catch (_) {
+      if (btn) btn.disabled = false;
+      setLockError("Mất kết nối. Kiểm tra mạng rồi thử lại.");
+    }
+  }
+
+  // Server ends a session after 30 minutes without requests; editing for a long time without
+  // saving is still "using", so ping while the person is active, and lock when they are not.
+  function noteAdminActivity() {
+    if (!adminState.unlocked) return;
+    const now = Date.now();
+    adminState.lastActivity = now;
+    if (now - adminState.lastPing > ADMIN_PING_MS) {
+      adminState.lastPing = now;
+      fetch("/api/admin/session", { credentials: "same-origin" })
+        .then((r) => r.json())
+        .then((d) => {
+          if (!d.active) showAdminLock("Phiên đã hết. Mở khóa lại để làm tiếp — phần đang sửa vẫn giữ nguyên.");
+        })
+        .catch(() => {});
+    }
+  }
+
+  function checkAdminIdle() {
+    if (!adminState.unlocked || adminState.remember) return;
+    if (Date.now() - adminState.lastActivity < ADMIN_IDLE_MS) return;
+    fetch("/api/admin/session", { method: "DELETE", credentials: "same-origin" }).catch(() => {});
+    showAdminLock("Đã tự khóa sau 30 phút không dùng. Phần đang sửa vẫn giữ nguyên.");
+  }
+
+  async function openAdmin() {
+    try {
+      const res = await fetch("/api/admin/session", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (data.active) {
+        showAdminShell(data);
+        fetchAndRenderAdminStats();
+        return;
+      }
+      showAdminLock(
+        data.configured === false
+          ? "Máy chủ chưa có SMASHPAY_ADMIN_KEY (biến môi trường). Đặt khóa rồi khởi động lại app."
+          : ""
+      );
+    } catch (_) {
+      showAdminLock("Mất kết nối. Kiểm tra mạng rồi tải lại trang.");
     }
   }
 
   function bindAdminEvents() {
     document.getElementById("form-admin-stats-auth")?.addEventListener("submit", (e) => {
       e.preventDefault();
-      const key = document.getElementById("input-admin-key")?.value.trim();
-      if (key) fetchAndRenderAdminStats(key);
+      unlockAdmin();
+    });
+    document.getElementById("btn-admin-key-peek")?.addEventListener("click", (e) => {
+      const input = document.getElementById("input-admin-key");
+      if (!input) return;
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      e.currentTarget.setAttribute("aria-pressed", show ? "true" : "false");
+      e.currentTarget.setAttribute("aria-label", show ? "Ẩn khóa" : "Hiện khóa để kiểm tra");
+      input.focus();
+    });
+    const page = document.getElementById("modal-admin-stats");
+    ["pointerdown", "keydown", "scroll", "input"].forEach((type) =>
+      page?.addEventListener(type, noteAdminActivity, { passive: true, capture: true })
+    );
+    setInterval(checkAdminIdle, 30 * 1000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) checkAdminIdle();
     });
 
     document.getElementById("btn-admin-logout")?.addEventListener("click", adminLogout);
