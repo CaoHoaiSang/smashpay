@@ -26,6 +26,7 @@ from api import (
     routes_open_tours,
     routes_pay_link,
     routes_pro,
+    routes_pwa,
     routes_recap,
     routes_seo,
     routes_sessions,
@@ -89,6 +90,7 @@ for module in (
     routes_pay_link,
     routes_voice,
     routes_seo,
+    routes_pwa,
 ):
     app.include_router(module.router)
 

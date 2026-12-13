@@ -5612,6 +5612,41 @@ body.is-pro-group .tip-nudge {
   }
 }
 
+.install-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(120deg, #ecfdf5 0%, #f0fdfa 100%);
+  border: 1px solid #a7f3d0;
+}
+
+.install-card.hidden {
+  display: none;
+}
+
+.install-ico {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 auto;
+}
+
+.install-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.install-text strong {
+  color: #065f46;
+}
+
+.install-card .btn {
+  min-height: 44px;
+}
+
 .streak-chip {
   display: flex;
   align-items: center;

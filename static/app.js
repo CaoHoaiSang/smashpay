@@ -1548,6 +1548,7 @@ function renderNavDot() {
     dot.classList.toggle("hidden", !on);
     dot.setAttribute("title", label);
   });
+  setAppBadgeCount(state.group ? myDebtPairs().owe.length : 0);
   document.querySelectorAll('.nav-tab[data-tab="session"]').forEach((b) => b.setAttribute("aria-label", on ? `Buổi chơi · ${label}` : "Buổi chơi"));
 }
 
@@ -2229,6 +2230,8 @@ function setupCustomSelectEvents() {
 // ---------- Data Loading ----------
 
 async function initApp() {
+  registerServiceWorker();
+  renderInstallCard();
   populateBankSelect();
   setupCustomSelectEvents();
   bindEvents();
@@ -10751,7 +10754,8 @@ window.toggleSettlementPaid = async function (settlementId, isPaid) {
     renderCurrentSession();
     await loadSessions();
     showToast(isPaid ? "Đã đánh dấu hoàn tất chuyển khoản." : "Đã bỏ đánh dấu chuyển khoản.");
-    if (isPaid && !wasSettled && state.current?.session?.status === "settled" && !maybeShowSettleMoment()) maybeShowTipNudge();
+    if (isPaid && !wasSettled && state.current?.session?.status === "settled" && !maybeShowSettleMoment() && !maybeOfferInstall())
+      maybeShowTipNudge();
   } catch (err) {
     showToast(err.message);
   }
@@ -16855,6 +16859,143 @@ function runNoticeCta(n) {
   }
 }
 
+// ---------- Cài lên màn hình điện thoại (PWA, Đợt 4.8) ----------
+// The worker (/sw.js) only adds an offline page: nothing about money is stored. Never ask
+// for notification permission here (Web Push waits for the owner's approval of a library).
+
+const installState = { prompt: null, badge: -1 };
+const INSTALL_KEY = "smashpay.installOffer";
+const INSTALL_OFFER_EVERY_MS = 14 * 24 * 3600 * 1000;
+const INSTALL_OFFER_MAX = 2;
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  // Keep Chrome's prompt for our own button instead of its mini bar at a random moment.
+  e.preventDefault();
+  installState.prompt = e;
+  renderInstallCard();
+});
+
+window.addEventListener("appinstalled", () => {
+  installState.prompt = null;
+  trackMonetizationEvent("pwa", "installed");
+  renderInstallCard();
+  hideMomentNudge();
+});
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  if (location.protocol !== "https:" && !local) return;
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
+function isStandalone() {
+  return Boolean(window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true);
+}
+
+// installed · inapp (Zalo, Facebook… open in Safari / Chrome first) · prompt (Chrome's
+// own install) · ios-safari (Share → Thêm vào MH chính) · none (nothing to offer).
+function installPlatform() {
+  if (isStandalone()) return "installed";
+  const ua = navigator.userAgent || "";
+  if (/Zalo|FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\//i.test(ua)) return "inapp";
+  if (installState.prompt) return "prompt";
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (ios && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//i.test(ua)) return "ios-safari";
+  return "none";
+}
+
+const IOS_INSTALL_STEPS = "Bấm nút Chia sẻ (ô vuông có mũi tên ↑) ở thanh dưới của Safari → chọn “Thêm vào MH chính”.";
+const INAPP_INSTALL_STEPS = "Bạn đang mở trong Zalo / Facebook: bấm ••• ở góc trên → “Mở bằng trình duyệt” (Safari hoặc Chrome), rồi cài từ đó.";
+
+async function runInstallPrompt(source) {
+  const ev = installState.prompt;
+  if (!ev) return;
+  installState.prompt = null;
+  try {
+    ev.prompt();
+    const choice = await ev.userChoice;
+    trackMonetizationEvent("pwa", `${choice?.outcome === "accepted" ? "accepted" : "dismissed"}_${source}`);
+  } catch (_) {}
+  renderInstallCard();
+}
+
+function renderInstallCard() {
+  const box = document.getElementById("install-card");
+  if (!box) return;
+  const platform = installPlatform();
+  const show = ["prompt", "ios-safari", "inapp"].includes(platform);
+  box.classList.toggle("hidden", !show);
+  if (!show) {
+    box.innerHTML = "";
+    return;
+  }
+  const action =
+    platform === "prompt"
+      ? `<button type="button" class="btn btn-primary btn-sm" data-install="prompt">Cài lên màn hình</button>`
+      : platform === "inapp"
+      ? `<button type="button" class="btn btn-secondary btn-sm" data-install="copy">Copy link mở bằng trình duyệt</button>`
+      : "";
+  const text =
+    platform === "prompt"
+      ? "Mở SmashPay bằng 1 chạm như app, toàn màn hình, không cần tải từ cửa hàng."
+      : platform === "inapp"
+      ? INAPP_INSTALL_STEPS
+      : IOS_INSTALL_STEPS;
+  box.innerHTML = `
+    <img class="install-ico" src="/static/img/icons/phone.svg" alt="" aria-hidden="true" />
+    <div class="install-text"><strong>Cài SmashPay lên điện thoại</strong><span class="muted small">${escapeHtml(text)}</span></div>
+    ${action}`;
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest("[data-install]") : null;
+  if (!btn) return;
+  if (btn.dataset.install === "prompt") runInstallPrompt("card");
+  else if (btn.dataset.install === "copy") {
+    copyPlain(location.origin + "/", btn, "Đã copy link — dán vào Safari / Chrome nhé.");
+    trackMonetizationEvent("pwa", "copy_link");
+  }
+});
+
+// The right moment: a session was just fully paid and the group already has two such
+// evenings (they will be back). At most twice per device, 14 days apart.
+function maybeOfferInstall() {
+  try {
+    const platform = installPlatform();
+    if (!["prompt", "ios-safari", "inapp"].includes(platform)) return false;
+    const settled = (state.sessions || []).filter((s) => s.status === "settled").length;
+    if (settled < 2) return false;
+    const rec = JSON.parse(localStorage.getItem(INSTALL_KEY) || "{}") || {};
+    if ((rec.shown || 0) >= INSTALL_OFFER_MAX || Date.now() - Number(rec.at || 0) < INSTALL_OFFER_EVERY_MS) return false;
+    localStorage.setItem(INSTALL_KEY, JSON.stringify({ shown: (rec.shown || 0) + 1, at: Date.now() }));
+    const lead = "Buổi này đã trả đủ 🎉 Cài SmashPay lên màn hình để lần sau mở 1 chạm.";
+    if (platform === "prompt") showMomentNudge(lead, { label: "Cài lên màn hình", run: () => runInstallPrompt("settled") });
+    else if (platform === "inapp") {
+      showMomentNudge(`${lead} ${INAPP_INSTALL_STEPS}`, {
+        label: "Copy link",
+        run: () => copyPlain(location.origin + "/", null, "Đã copy link — dán vào Safari / Chrome nhé."),
+      });
+    } else showMomentNudge(`${lead} ${IOS_INSTALL_STEPS}`, null);
+    const ico = document.querySelector("#moment-nudge .moment-nudge-ico");
+    if (ico) ico.src = "/static/img/icons/phone.svg";
+    trackMonetizationEvent("pwa", `offer_${platform}`);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// The number of transfers this device's member still has to make, on the app icon
+// (installed app only, where the browser supports it).
+function setAppBadgeCount(n) {
+  if (n === installState.badge || !isStandalone() || !("setAppBadge" in navigator)) return;
+  installState.badge = n;
+  try {
+    (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  } catch (_) {}
+}
+
 // ---------- Chuỗi tuần, mốc khi trả đủ (Đợt 4.7) ----------
 
 function renderStreakChips() {
@@ -16888,6 +17029,8 @@ function hideMomentNudge() {
 function showMomentNudge(text, action) {
   const box = document.getElementById("moment-nudge");
   if (!box) return;
+  const ico = box.querySelector(".moment-nudge-ico");
+  if (ico) ico.src = "/static/img/icons/cup.svg";
   document.getElementById("moment-nudge-text").textContent = text;
   const btn = document.getElementById("btn-moment-nudge-action");
   btn.classList.toggle("hidden", !action);
