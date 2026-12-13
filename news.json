@@ -1,0 +1,37 @@
+{
+  "_doc": "Bản tin trong tab Khám phá. Mỗi tin một dòng: id (không đổi), date (YYYY-MM-DD, giờ Việt Nam — tin chỉ hiện từ ngày này), kind (feature = tính năng mới của SmashPay, tip = mẹo từ Tư vấn cầu lông, rules = luật), title, body, cta {label, action, arg} tùy chọn. action: advisor (arg = racket | gear | rules), recap (arg = month | year), tab (arg = session | scoreboard[:match|tour] | discover[:giai|tin|uu] | stats | members). Chỉ viết tin về tính năng đã chạy thật; không đặt link ngoài, không quảng cáo (quảng cáo ở mục Ưu đãi, có nhãn).",
+  "items": [
+    {
+      "id": "pay-link",
+      "date": "2026-12-13",
+      "kind": "feature",
+      "title": "Một link trả tiền cho cả buổi",
+      "body": "Gửi một tin vào nhóm Zalo: mỗi bạn bấm vào, chọn tên mình là có mã QR đúng số tiền, lưu ảnh QR hoặc chép số tài khoản. Tin nhắn chỉ đếm bao nhiêu bạn đã trả, không nêu tên ai.",
+      "cta": {"label": "Xem buổi chơi", "action": "tab", "arg": "session"}
+    },
+    {
+      "id": "rules-3x15",
+      "date": "2026-12-13",
+      "kind": "rules",
+      "title": "Luật 3×15 áp dụng từ 4/1/2027",
+      "body": "BWF thông qua thể thức 3 ván 15 điểm: 14–14 phải hơn 2 điểm, chạm 21 là thắng, nghỉ giữa ván ở điểm 8. Bảng điểm SmashPay đã có chế độ 15 điểm.",
+      "cta": {"label": "Đọc luật mới", "action": "advisor", "arg": "rules"}
+    },
+    {
+      "id": "racket-advisor",
+      "date": "2026-12-13",
+      "kind": "tip",
+      "title": "Chưa biết chọn vợt nào?",
+      "body": "Trả lời vài câu về trình độ, lối đánh và ngân sách — SmashPay gợi ý vợt, cước và độ căng hợp tay bạn. Giá là khoảng tham khảo.",
+      "cta": {"label": "Tư vấn chọn vợt", "action": "advisor", "arg": "racket"}
+    },
+    {
+      "id": "progress-board",
+      "date": "2026-12-13",
+      "kind": "feature",
+      "title": "Bảng tiến bộ 30 ngày",
+      "body": "Ai cũng bắt đầu từ 0 mỗi tháng, chỉ tính điểm tăng. Bấm tên mình trong bảng để xem Góc tập luyện: nhận xét từ chính các trận đã lưu và video tìm sẵn theo tên kỹ thuật.",
+      "cta": {"label": "Xem thành tích", "action": "tab", "arg": "stats"}
+    }
+  ]
+}
