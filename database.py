@@ -197,6 +197,7 @@ def init_db() -> None:
         _ensure_account_tables(cur)
         _ensure_item_preset_table(cur)
         _ensure_shuttle_split_column(cur)
+        _ensure_pairing_rule_table(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -833,6 +834,26 @@ def _ensure_shuttle_split_column(cur) -> None:
     cur.execute("PRAGMA table_info(sessions)")
     if "shuttle_by_matches" not in {row[1] for row in cur.fetchall()}:
         cur.execute("ALTER TABLE sessions ADD COLUMN shuttle_by_matches INTEGER NOT NULL DEFAULT 0")
+
+
+def _ensure_pairing_rule_table(cur) -> None:
+    """Đợt 8.4: host rules for Chia cặp. kind 'together' = luôn chung đội, 'apart' = không
+    chung đội. a_id < b_id, one rule per pair."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_rules (
+            group_id INTEGER NOT NULL,
+            a_id INTEGER NOT NULL,
+            b_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            PRIMARY KEY (group_id, a_id, b_id),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (a_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (b_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        """
+    )
 
 
 def _ensure_item_preset_table(cur) -> None:

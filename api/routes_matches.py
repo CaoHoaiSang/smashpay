@@ -6,8 +6,9 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
-from api.deps import login_required_error, require_access
+from api.deps import login_required_error, require_access, require_owner
 from api.ledger import _assert_members_in_group
 from api.schemas import MatchIn, PairingIn
 from database import db_cursor
@@ -407,6 +408,8 @@ def plan_pairing(payload: PairingIn, access: Dict[str, Any] = Depends(require_ac
         return {int(k): max(0, min(int(v), 200)) for k, v in raw.items() if int(k) in keep}
 
     partners = [pair[:2] for pair in payload.partners if len(pair) >= 2 and pair[0] in keep and pair[1] in keep]
+    with db_cursor() as cur:
+        rules = _pairing_rules(cur, group_id)
     return plan_round(
         players,
         payload.courts,
@@ -415,7 +418,84 @@ def plan_pairing(payload: PairingIn, access: Dict[str, Any] = Depends(require_ac
         played=counts(payload.played),
         partners=partners,
         seed=payload.seed,
+        together=[(r["a_id"], r["b_id"]) for r in rules if r["kind"] == "together"],
+        apart=[(r["a_id"], r["b_id"]) for r in rules if r["kind"] == "apart"],
     )
+
+
+# ----- Đợt 8.4 Giữ cặp / tách người khi chia cặp -----
+MAX_PAIRING_RULES = 30
+
+
+class PairingRuleIn(BaseModel):
+    a_id: int
+    b_id: int
+    kind: str
+
+
+def _pairing_rules(cur, group_id: int) -> List[Dict[str, Any]]:
+    cur.execute(
+        """
+        SELECT r.a_id, r.b_id, r.kind, ma.name AS a_name, mb.name AS b_name
+        FROM pairing_rules r
+        JOIN members ma ON ma.id = r.a_id
+        JOIN members mb ON mb.id = r.b_id
+        WHERE r.group_id = ? ORDER BY r.created_at, r.a_id
+        """,
+        (group_id,),
+    )
+    return [dict(r) for r in cur.fetchall()]
+
+
+@router.get("/api/matches/pairing-rules")
+def get_pairing_rules(access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        return {"rules": _pairing_rules(cur, access["group_id"])}
+
+
+@router.post("/api/matches/pairing-rules")
+def add_pairing_rule(payload: PairingRuleIn, access: Dict[str, Any] = Depends(require_owner)):
+    """Host: two people always partners ('together') or never partners ('apart'). A new rule
+    for the same two people replaces the old one."""
+    if payload.kind not in ("together", "apart"):
+        raise HTTPException(status_code=400, detail="Chọn “luôn chung đội” hoặc “không chung đội”.")
+    a, b = sorted((int(payload.a_id), int(payload.b_id)))
+    if a == b:
+        raise HTTPException(status_code=400, detail="Chọn 2 người khác nhau.")
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        _assert_members_in_group(cur, [a, b], group_id)
+        cur.execute("SELECT COUNT(*) AS n FROM pairing_rules WHERE group_id = ?", (group_id,))
+        if int(cur.fetchone()["n"]) >= MAX_PAIRING_RULES:
+            raise HTTPException(status_code=409, detail=f"Tối đa {MAX_PAIRING_RULES} luật ghim / tách — bỏ bớt luật cũ trước.")
+        if payload.kind == "together":
+            cur.execute(
+                """
+                SELECT ma.name FROM pairing_rules r JOIN members ma ON ma.id = CASE WHEN r.a_id IN (?, ?) THEN r.a_id ELSE r.b_id END
+                WHERE r.group_id = ? AND r.kind = 'together' AND (r.a_id IN (?, ?) OR r.b_id IN (?, ?))
+                  AND NOT (r.a_id = ? AND r.b_id = ?)
+                """,
+                (a, b, group_id, a, b, a, b, a, b),
+            )
+            clash = cur.fetchone()
+            if clash:
+                raise HTTPException(status_code=409, detail=f"{clash['name']} đã được ghim chung đội với người khác. Bỏ luật cũ trước nhé.")
+        cur.execute(
+            """
+            INSERT INTO pairing_rules (group_id, a_id, b_id, kind) VALUES (?, ?, ?, ?)
+            ON CONFLICT(group_id, a_id, b_id) DO UPDATE SET kind = excluded.kind
+            """,
+            (group_id, a, b, payload.kind),
+        )
+        return {"rules": _pairing_rules(cur, group_id)}
+
+
+@router.delete("/api/matches/pairing-rules/{a_id}/{b_id}")
+def delete_pairing_rule(a_id: int, b_id: int, access: Dict[str, Any] = Depends(require_owner)):
+    a, b = sorted((int(a_id), int(b_id)))
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM pairing_rules WHERE group_id = ? AND a_id = ? AND b_id = ?", (access["group_id"], a, b))
+        return {"rules": _pairing_rules(cur, access["group_id"])}
 
 
 @router.delete("/api/matches/{match_id}")

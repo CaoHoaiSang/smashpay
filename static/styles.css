@@ -6781,6 +6781,54 @@ body.is-pro-group .tip-nudge {
   color: #334155;
 }
 
+/* ---------- Ghim cặp / tách người (Đợt 8.4) ---------- */
+.pairing-rules {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.pairing-rules summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #0f766e;
+}
+
+.pairing-rule-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.pairing-rule-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 0.9rem;
+}
+
+.pairing-rule-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.pairing-rule-form select {
+  min-width: 0;
+}
+
+.pairing-rule-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 /* ---------- Tiền cầu theo số trận (Đợt 8.3) ---------- */
 .session-shuttle-split {
   margin: 10px 0;

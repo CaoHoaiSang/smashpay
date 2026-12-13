@@ -13742,8 +13742,88 @@ function pairingMemberName(id) {
   return (state.members || []).find((m) => Number(m.id) === Number(id))?.name || `TV #${id}`;
 }
 
+// ----- Đợt 8.4 Ghim cặp / tách người (luật của nhóm, lưu ở máy chủ) -----
+const pairingRuleState = { groupId: null, rules: [] };
+
+async function loadPairingRules() {
+  if (!state.group) return;
+  const groupId = state.group.id;
+  try {
+    const data = await api("/api/matches/pairing-rules");
+    if (state.group && state.group.id === groupId) {
+      pairingRuleState.groupId = groupId;
+      pairingRuleState.rules = data.rules || [];
+      renderPairingRules();
+    }
+  } catch (_) {}
+}
+
+function renderPairingRules() {
+  const body = document.getElementById("pairing-rules-body");
+  if (!body) return;
+  const rules = pairingRuleState.groupId === state.group?.id ? pairingRuleState.rules : [];
+  const owner = state.group?.role === "owner";
+  const count = document.getElementById("pairing-rules-count");
+  if (count) count.textContent = rules.length ? `· ${rules.length}` : "";
+  const list = rules.length
+    ? `<ul class="pairing-rule-list">${rules
+        .map(
+          (r) => `<li><span>${escapeHtml(r.a_name)} ${r.kind === "together" ? "🤝 luôn chung đội với" : "↔ không chung đội với"} ${escapeHtml(r.b_name)}</span>${
+            owner ? `<button type="button" class="item-preset-x" data-pairing-rule-del="${r.a_id}-${r.b_id}" aria-label="Bỏ luật này">&times;</button>` : ""
+          }</li>`
+        )
+        .join("")}</ul>`
+    : `<p class="muted small">Chưa có luật nào. VD: vợ chồng luôn chung đội, hai tay vợt mạnh nhất không chung đội.</p>`;
+  const options = (state.members || [])
+    .filter((m) => m.is_active !== 0)
+    .map((m) => `<option value="${Number(m.id)}">${escapeHtml(m.name)}</option>`)
+    .join("");
+  body.innerHTML = `${list}${
+    owner
+      ? `<div class="pairing-rule-form">
+          <select id="pairing-rule-a" aria-label="Người thứ nhất"><option value="">Người 1</option>${options}</select>
+          <select id="pairing-rule-b" aria-label="Người thứ hai"><option value="">Người 2</option>${options}</select>
+          <div class="pairing-rule-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-pairing-rule-add="together">Luôn chung đội</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-pairing-rule-add="apart">Không chung đội</button>
+          </div>
+        </div>
+        <p class="muted small">Chỉ áp cho đánh đôi. Cặp đã ghim cùng lên sân hoặc cùng chờ. Không giữ được luật thì app báo ngay dưới kết quả.</p>`
+      : `<p class="muted small">Host đặt luật; khi xếp lượt app tự giữ.</p>`
+  }`;
+}
+
+async function changePairingRule(method, path, body) {
+  try {
+    const data = await api(path, { method, body: body ? JSON.stringify(body) : undefined });
+    pairingRuleState.groupId = state.group.id;
+    pairingRuleState.rules = data.rules || [];
+    renderPairingRules();
+    showToast(method === "DELETE" ? "Đã bỏ luật" : "Đã lưu luật — lượt sau app giữ ✓");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const add = e.target.closest?.("[data-pairing-rule-add]");
+  if (add) {
+    const a = Number(document.getElementById("pairing-rule-a")?.value) || 0;
+    const b = Number(document.getElementById("pairing-rule-b")?.value) || 0;
+    if (!a || !b || a === b) return showToast("Chọn 2 người khác nhau");
+    return changePairingRule("POST", "/api/matches/pairing-rules", { a_id: a, b_id: b, kind: add.dataset.pairingRuleAdd });
+  }
+  const del = e.target.closest?.("[data-pairing-rule-del]");
+  if (del) {
+    const [a, b] = del.dataset.pairingRuleDel.split("-");
+    changePairingRule("DELETE", `/api/matches/pairing-rules/${Number(a)}/${Number(b)}`);
+  }
+});
+
 function renderPairing() {
   const data = readPairing();
+  renderPairingRules();
+  if (pairingRuleState.groupId !== state.group?.id) loadPairingRules();
   const chips = document.getElementById("pairing-chips");
   if (chips) {
     const present = new Set(data.present);
@@ -13882,6 +13962,7 @@ function renderPairingResult(data) {
         )
         .join("")}
     </div>
+    ${plan.note ? `<p class="warning-banner">${escapeHtml(plan.note)}</p>` : ""}
     ${
       plan.bench.length
         ? `<p class="pairing-bench"><strong>Ngồi chờ:</strong> ${plan.bench.map((p) => escapeHtml(p.name || pairingMemberName(p.id))).join(", ")} <span class="muted">— lượt sau được ưu tiên vào sân.</span></p>`

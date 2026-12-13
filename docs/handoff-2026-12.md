@@ -410,6 +410,21 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - tổng tiền cầu chia ra khớp chi phí cầu ✅ (test: 100k cho An 3 · Bình 3 · Chi 2 · Dũng 2 · Em 0 → 30k / 30k / 20k / 20k / 0).
 - **Thử:** `test_shuttle_split.py` (chạy được cả `unittest`); trình duyệt: bật trên buổi chưa lưu trận thì hiện ghi chú, tiền cầu vẫn chia đều.
 
+### Đợt 8.4 Giữ cặp và tách người khi chia cặp: xong (chưa deploy)
+
+- **Cách làm:** popup Chia cặp có mục gập **"Ghim cặp / tách người"**. Host chọn 2 người rồi bấm **Luôn chung đội** hoặc **Không chung đội**.
+  - Luật lưu ở máy chủ theo nhóm, dùng mãi tới khi bỏ (×). Mọi máy trong nhóm xếp lượt đều theo luật, máy thành viên chỉ xem.
+  - Bộ chia cặp (`pairing.plan_round`, thêm `together` / `apart`):
+    - cặp ghim **cùng lên sân hoặc cùng chờ** (coi như 1 khối 2 người khi chọn ai đánh) và luôn là đồng đội;
+    - cặp tách không bao giờ chung đội, vẫn có thể là đối thủ;
+    - xếp sân theo điểm như cũ. Sân nào không tách được thì app đổi người đơn lẻ với sân khác.
+  - Chỉ áp cho đánh đôi. Tối đa 30 luật. Một người chỉ ghim được với 1 người (ghim thêm → 409).
+- **Tiêu chí:**
+  - ràng buộc luôn được giữ ✅ (test 200 buổi ngẫu nhiên 4–20 người, mỗi buổi có ghim + tách, kèm xếp lại ngẫu nhiên);
+  - không thỏa được thì app báo, không treo ✅. Dòng vàng dưới kết quả, VD "Sân 1 (…): không tách được hết các cặp “không chung đội”", hoặc "vừa ghim chung đội vừa tách — bỏ qua cả hai".
+  - Khi hết cách thì **giữ cặp ghim trước**, chỉ báo phần tách. Thuật toán chỉ đổi 1 lượt mỗi sân, không vét cạn, nên luôn xong ngay.
+- **Thử:** `test_pairing_rules.py` (chạy được cả `unittest`); trình duyệt: ghim Hà – Khoa → xếp 8 người 2 sân ra "Hà + Khoa vs Minh + Tuấn".
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)
