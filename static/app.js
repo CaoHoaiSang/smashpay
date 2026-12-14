@@ -1738,21 +1738,28 @@ function renderSessionActbar() {
     bar.innerHTML = "";
     return;
   }
+  // A small floating pill, not a full-width bar: it shows only while there is something to do
+  // (money to collect / to pay); "⋯" keeps the other actions one tap away without covering the page.
   const unpaid = (state.current.settlements || []).filter((s) => !s.is_paid);
+  const more = `<button type="button" class="actbar-more" data-act="${state.group.role === "owner" ? "more" : "pairing"}" aria-label="${
+    state.group.role === "owner" ? "Thêm cho buổi này" : "Chia cặp"
+  }" title="${state.group.role === "owner" ? "Thêm cho buổi này" : "Chia cặp"}">${
+    state.group.role === "owner"
+      ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'
+      : iconImg("pairs", "ico")
+  }</button>`;
+  let main = "";
   if (state.group.role === "owner") {
     const people = new Set(unpaid.map((s) => Number(s.from_member_id))).size;
-    bar.innerHTML = `
-      <button type="button" class="btn btn-primary" data-act="collect">${people ? `Thu tiền (${people})` : "Đã thu đủ ✓"}</button>
-      <button type="button" class="btn btn-secondary" data-act="more">Thêm…</button>`;
+    if (people) main = `<button type="button" class="actbar-main" data-act="collect">Thu tiền (${people})</button>`;
   } else {
     const me = getMe();
     const mine = me ? unpaid.filter((s) => Number(s.from_member_id) === me) : [];
     const total = mine.reduce((sum, s) => sum + Number(s.amount || 0), 0);
-    const payLabel = mine.length ? `Trả ${vnd(total)}` : me ? "Bạn đã trả ✓" : "Trả tiền";
-    bar.innerHTML = `
-      <button type="button" class="btn btn-primary" data-act="pay"${me && !mine.length ? " disabled" : ""}>${payLabel}</button>
-      <button type="button" class="btn btn-secondary" data-act="pairing">Chia cặp</button>`;
+    if (mine.length) main = `<button type="button" class="actbar-main" data-act="pay">Trả ${vnd(total)}</button>`;
+    else if (!me && unpaid.length) main = `<button type="button" class="actbar-main" data-act="pay">Trả tiền</button>`;
   }
+  bar.innerHTML = main + more;
   bar.classList.remove("hidden");
 }
 
@@ -10948,7 +10955,7 @@ function renderHistory() {
       const done = s.status === "settled";
       return `
         <div class="history-card" onclick="openSession(${s.id})">
-          <div>
+          <div class="history-main">
             <div class="badge-row">
               <span class="badge ${done ? "badge-settled" : "badge-open"}">${
         done ? "Hoàn tất" : `${s.paid_transfers}/${s.total_transfers} đã trả`
@@ -10957,13 +10964,15 @@ function renderHistory() {
               <span class="badge badge-neutral">${s.participant_count} người</span>
               ${Number(s.is_template) === 1 ? `<span class="badge badge-template">Mẫu mặc định</span>` : ""}
             </div>
-            <strong style="display:block; margin-top:6px; font-size:15px;">${escapeHtml(s.title)}</strong>
+            <div class="history-title-row">
+              <strong class="history-title">${escapeHtml(s.title)}</strong>
+              <strong class="history-amount">${vnd(s.total_spent)}</strong>
+            </div>
           </div>
           <div class="history-actions" onclick="event.stopPropagation()">
-            <strong style="align-self:center; margin-right:6px; color:var(--primary-dark);">${vnd(s.total_spent)}</strong>
             <button class="btn btn-secondary btn-xs" onclick="cloneSessionFrom(${s.id})">Giống buổi này</button>
             <button class="btn btn-secondary btn-xs owner-only" onclick="toggleSessionTemplate(${s.id}, ${Number(s.is_template) === 1 ? "false" : "true"})">${Number(s.is_template) === 1 ? "Bỏ mẫu" : "Đặt làm mẫu"}</button>
-            <button class="btn btn-danger btn-sm" onclick="deleteSession(${s.id})">Xóa</button>
+            <button class="btn btn-danger btn-xs" onclick="deleteSession(${s.id})">Xóa</button>
           </div>
         </div>
       `;

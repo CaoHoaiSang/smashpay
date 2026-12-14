@@ -672,11 +672,28 @@ body:not(.is-pro-group) .brand-badge-pro {
   margin: 6px 0 0;
 }
 
-.history-actions {
+/* Thẻ buổi trong Lịch sử (14/12/2026): tên + số tiền một hàng, 3 nút nhỏ một hàng riêng — không rớt dòng. */
+.history-main { flex: 1 1 100%; min-width: 0; }
+.history-title-row {
   display: flex;
-  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+.history-title { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.history-amount { flex-shrink: 0; font-size: 16px; color: var(--primary-dark); white-space: nowrap; }
+.history-actions {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 6px;
+}
+.history-actions .btn { white-space: nowrap; min-height: 32px; }
+@media (min-width: 720px) {
+  .history-main { flex: 1 1 0; }
+  .history-actions { flex: 0 0 auto; align-self: flex-end; }
 }
 
 /* KPI Grid */
@@ -15548,35 +15565,62 @@ body.has-group .topbar .brand-sub { display: none !important; }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 52px;
-  padding: 0 18px;
+  height: 46px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 18px;
+  border-radius: 999px;
   background: var(--primary);
   color: #fff;
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 800;
-  box-shadow: 0 8px 20px rgba(5, 150, 105, 0.4);
+  box-shadow: 0 6px 16px rgba(5, 150, 105, 0.35);
   cursor: pointer;
 }
 .fab-new-session:hover { background: var(--primary-dark); }
 .fab-new-session.hidden { display: none; }
 #session-home { padding-bottom: 64px; }
+/* Việc trong buổi (14/12/2026): viên nổi nhỏ góc phải thay cho thanh to che nửa màn hình. */
 .session-actbar {
-  position: sticky;
-  bottom: 12px;
+  position: fixed;
+  right: 16px;
+  bottom: 24px;
   z-index: 95400;
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
-  margin-top: 12px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.97);
-  box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.1);
+  pointer-events: none;
 }
-.session-actbar .btn { flex: 1; min-height: 46px; font-size: 15px; }
+.session-actbar > * { pointer-events: auto; }
+.actbar-main,
+.actbar-more {
+  height: 44px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+}
+.actbar-main {
+  padding: 0 16px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.actbar-main:hover { background: var(--primary-dark); }
+.actbar-more {
+  width: 44px;
+  display: inline-grid;
+  place-items: center;
+  background: #fff;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+.actbar-more:hover { background: #ecfdf5; }
+.actbar-more .ico { width: 24px; height: 24px; }
+#session-detail { padding-bottom: 64px; }
 .session-actbar.hidden { display: none; }
 .flash-focus { animation: flashFocus 1.5s ease-out; border-radius: 14px; }
 @keyframes flashFocus {
@@ -15747,7 +15791,7 @@ body.in-fullscreen .court-tools { display: none !important; }
     padding-bottom: max(18px, env(safe-area-inset-bottom));
   }
   .fab-new-session { bottom: calc(78px + env(safe-area-inset-bottom)); right: 14px; }
-  .session-actbar { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .session-actbar { right: 12px; bottom: calc(80px + env(safe-area-inset-bottom)); }
   .topbar-inner { flex-wrap: nowrap; padding: 6px 8px 6px 6px; gap: 4px; }
   body.has-group .topbar-actions { gap: 2px; }
 }
