@@ -77,7 +77,7 @@
 
 ---
 
-## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: mã `commit 374fddb` = gộp PR #2, deploy 2026-12-14 11:45 giờ VN **qua đồng bộ GitHub (Merge files)**; `app-2.js` / `app-3.js` cũ trên máy chủ thừa nhưng vô hại; mọi mục 1–31 bên dưới và toàn bộ Đợt 3–9 + mục "14/12/2026" trong `docs/handoff-2026-12.md`; `v=5.25`. **Web Push đang tắt** tới khi chủ dự án đặt `SMASHPAY_VAPID_PRIVATE_KEY` ở Botkeep → Environment rồi Stop / Start)
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: mã `commit 66a5538` = gộp PR #3 (nút gọn trong buổi, thanh mục con nổi, Nhóm 3 tab nhỏ — chỉ frontend), deploy 2026-12-14 12:10 giờ VN **qua đồng bộ GitHub (Merge files)**; trước đó `374fddb` = gộp PR #2 lúc 11:45; `app-2.js` / `app-3.js` cũ trên máy chủ thừa nhưng vô hại; mọi mục 1–31 bên dưới và toàn bộ Đợt 3–9 + mục "14/12/2026" trong `docs/handoff-2026-12.md`; `v=5.27`. **Web Push đang tắt** tới khi chủ dự án đặt `SMASHPAY_VAPID_PRIVATE_KEY` ở Botkeep → Environment rồi Stop / Start)
 
 > **Đợt nâng cấp 2026-12-12 (`v=5.19`, đã deploy `35193a7`):** mục 12–25 bên dưới, phần Nhập trận / Hồ sơ người chơi / Hoàn tác trong mục 8, và 3 tính năng từ nghiên cứu tâm lý (Nhắc nộp quỹ 2 tầng — mục 19; Nhường chỗ và Không khí nhóm — mục 18). Bản trước đó: `8a89bf6` (`v=5.18`). 
 
@@ -369,7 +369,7 @@ node -c static/advisor.js
 ### Triển khai lên Botkeep (`https://smashpay.bot-keep.xyz`)
 - Botkeep bot ID: `656d37d2-f83b-4e4b-a1e7-1085d4338df1`
 - Bảng điều khiển: `https://botkeep.cloud/app/bots/656d37d2-f83b-4e4b-a1e7-1085d4338df1/github` (chủ web tự đăng nhập; AI không nhập mật khẩu/OAuth). `git push` **không** tự deploy.
-- Trình tự đã kiểm chứng (lần gần nhất 2026-12-14 11:45, 48 tệp mất khoảng 2 phút; 10:50 cùng ngày 153 tệp mất khoảng 4 phút; theo dõi `progress.completed/total` ở API trạng thái bên dưới): tab **GitHub** → bấm **Check repository** (nút Sync mới mở khóa, hiện commit sẽ kéo về) → xác nhận radio **Merge files** → **Sync repository** → gõ `SmashPay` → Confirm (để tick "Start the server after the import"). Mất khoảng 1 phút; bấm Refresh tới khi thấy commit mới + Running.
+- Trình tự đã kiểm chứng (lần gần nhất 2026-12-14 12:10, 8 tệp mất khoảng 1,5 phút — trạng thái `phase` có lúc nhảy qua lại `installing` ↔ `dispatching`, cứ chờ tới `complete`; 11:45 cùng ngày 48 tệp mất khoảng 2 phút; 10:50 cùng ngày 153 tệp mất khoảng 4 phút; theo dõi `progress.completed/total` ở API trạng thái bên dưới): tab **GitHub** → bấm **Check repository** (nút Sync mới mở khóa, hiện commit sẽ kéo về) → xác nhận radio **Merge files** → **Sync repository** → gõ `SmashPay` → Confirm (để tick "Start the server after the import"). Mất khoảng 1 phút; bấm Refresh tới khi thấy commit mới + Running.
 - Kiểm tra sau deploy: `fetch('/', {cache:'no-store'})` phải chứa `app.js?v=<bản mới>`; `index.html` được phục vụ với `Cache-Control: no-cache` nên điện thoại nhận bản mới ngay.
 - **QUY TẮC SỐNG CÒN:** Khi bấm **Synchronize** trên tab **GitHub** của Botkeep, **BẮT BUỘC chọn chế độ `"Merge files"`** (tuyệt đối KHÔNG chọn Overwrite/Delete) để không làm mất cơ sở dữ liệu thật `data/badminton.db` và file `.env` đang nằm trên server. Nhập xác nhận `"SmashPay"` nếu có hộp thoại hỏi.
 - Nếu sau Confirm, tab GitHub hiện "Preparing source files — Source staging was interrupted. Existing application files were not changed" (máy chủ Offline): bấm **Resume update**, gõ `SmashPay`, Confirm — Botkeep tiếp tục đúng lần nhập Merge files (gặp 2026-12-12 14:00, xong sau ~2 phút). Đừng bấm "Cancel and restore files" nếu không cần.
