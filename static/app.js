@@ -521,6 +521,7 @@ function renderTabPlaceholders() {
   toggle("court-tour-no-group", hasGroup);
   toggle("court-mini-card", !hasGroup);
   document.querySelectorAll(".group-only").forEach((el) => el.classList.toggle("hidden", !hasGroup));
+  setGroupSub(navState.groupSub);
   const groupBar = document.getElementById("group-bar");
   if (groupBar && !hasGroup) groupBar.classList.add("hidden");
 }
@@ -1398,7 +1399,7 @@ window.addEventListener("scroll", () => {
 const TAB_ALIASES = { history: "session" };
 const NO_GROUP_TABS = new Set(["scoreboard", "members", "discover", "stats"]);
 const ME_KEY = "smashpay.me"; // { [group id]: member id } — "bạn là ai" on this phone
-const navState = { sessionView: "home", courtSub: "match", discoverSub: "", touchX: null, touchY: null };
+const navState = { sessionView: "home", courtSub: "match", discoverSub: "", groupSub: "people", touchX: null, touchY: null };
 
 function scrollKeyFor(tab) {
   return tab === "session" ? `session:${navState.sessionView}` : tab;
@@ -1463,6 +1464,7 @@ function switchTab(tabName, opts = {}) {
     } catch (_) {
       window.scrollTo(0, targetScroll || 0);
     }
+    resetSubnav();
   });
 }
 
@@ -1730,6 +1732,8 @@ function payMyDebts() {
 // ----- Thanh hành động ở đáy màn hình buổi -----
 
 function renderSessionActbar() {
+  const backTitle = document.getElementById("session-backbar-title");
+  if (backTitle) backTitle.textContent = state.current?.session?.title || "";
   const bar = document.getElementById("session-actbar");
   if (!bar) return;
   const show = currentActiveTab === "session" && navState.sessionView === "detail" && state.current && state.group;
@@ -1738,21 +1742,28 @@ function renderSessionActbar() {
     bar.innerHTML = "";
     return;
   }
+  // A small floating pill, not a full-width bar: it shows only while there is something to do
+  // (money to collect / to pay); "⋯" keeps the other actions one tap away without covering the page.
   const unpaid = (state.current.settlements || []).filter((s) => !s.is_paid);
+  const more = `<button type="button" class="actbar-more" data-act="${state.group.role === "owner" ? "more" : "pairing"}" aria-label="${
+    state.group.role === "owner" ? "Thêm cho buổi này" : "Chia cặp"
+  }" title="${state.group.role === "owner" ? "Thêm cho buổi này" : "Chia cặp"}">${
+    state.group.role === "owner"
+      ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'
+      : iconImg("pairs", "ico")
+  }</button>`;
+  let main = "";
   if (state.group.role === "owner") {
     const people = new Set(unpaid.map((s) => Number(s.from_member_id))).size;
-    bar.innerHTML = `
-      <button type="button" class="btn btn-primary" data-act="collect">${people ? `Thu tiền (${people})` : "Đã thu đủ ✓"}</button>
-      <button type="button" class="btn btn-secondary" data-act="more">Thêm…</button>`;
+    if (people) main = `<button type="button" class="actbar-main" data-act="collect">Thu tiền (${people})</button>`;
   } else {
     const me = getMe();
     const mine = me ? unpaid.filter((s) => Number(s.from_member_id) === me) : [];
     const total = mine.reduce((sum, s) => sum + Number(s.amount || 0), 0);
-    const payLabel = mine.length ? `Trả ${vnd(total)}` : me ? "Bạn đã trả ✓" : "Trả tiền";
-    bar.innerHTML = `
-      <button type="button" class="btn btn-primary" data-act="pay"${me && !mine.length ? " disabled" : ""}>${payLabel}</button>
-      <button type="button" class="btn btn-secondary" data-act="pairing">Chia cặp</button>`;
+    if (mine.length) main = `<button type="button" class="actbar-main" data-act="pay">Trả ${vnd(total)}</button>`;
+    else if (!me && unpaid.length) main = `<button type="button" class="actbar-main" data-act="pay">Trả tiền</button>`;
   }
+  bar.innerHTML = main + more;
   bar.classList.remove("hidden");
 }
 
@@ -1944,6 +1955,102 @@ function setCourtSub(sub) {
   renderTabPlaceholders();
 }
 
+// ----- Nhóm: Thành viên · Quỹ · Cầu · Cài đặt (14/12/2026) -----
+
+const GROUP_SUBS = ["people", "money", "setup"];
+
+function setGroupSub(sub, opts = {}) {
+  navState.groupSub = GROUP_SUBS.includes(sub) ? sub : "people";
+  // No group yet: there are no tabs, the join card and the "Khác" links show together.
+  const all = !state.group;
+  document
+    .querySelectorAll("[data-group-sub]")
+    .forEach((b) => b.setAttribute("aria-selected", b.dataset.groupSub === navState.groupSub ? "true" : "false"));
+  GROUP_SUBS.forEach((s) => document.getElementById(`group-pane-${s}`)?.classList.toggle("hidden", !all && s !== navState.groupSub));
+  if (opts.toTop) {
+    // Scrolled down inside one tab: the next one starts at its top, right under the tab bar.
+    const pane = document.getElementById(`group-pane-${navState.groupSub}`);
+    const seg = document.querySelector(".group-seg");
+    if (pane && seg) {
+      const top = pane.getBoundingClientRect().top + window.scrollY - topbarHeight() - seg.offsetHeight - 12;
+      if (window.scrollY > top) window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "instant" });
+    }
+  }
+}
+
+// Open the Nhóm tab on the small tab that holds this card, then scroll to it.
+function goToGroupCard(id, block = "start", delay = 120) {
+  switchTab("members");
+  const pane = document.getElementById(id)?.closest(".group-pane");
+  setGroupSub(pane ? pane.id.replace("group-pane-", "") : "people");
+  setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block }), delay);
+}
+
+// ----- Thanh mục con nổi (14/12/2026) -----
+// ‹ Buổi chơi, Trận đấu / Giải đấu, các mục Khám phá và Nhóm dính ngay dưới đầu trang. Trên điện thoại
+// kéo xuống thì thanh lùi đi cho rộng chỗ, kéo lên một đoạn là hiện lại: không phải kéo lên tận đầu mới thoát.
+
+const subnavScroll = { y: 0, ticking: false };
+
+function topbarHeight() {
+  return Math.round(document.querySelector(".topbar")?.getBoundingClientRect().height || 0);
+}
+
+function setTopbarHeight() {
+  const h = topbarHeight();
+  if (h) document.documentElement.style.setProperty("--topbar-h", `${h}px`);
+}
+
+function resetSubnav() {
+  subnavScroll.y = window.scrollY || 0;
+  document.body.classList.remove("subnav-away");
+  document.body.classList.toggle("page-scrolled", subnavScroll.y > 120);
+}
+
+function onSubnavScroll() {
+  subnavScroll.ticking = false;
+  if (document.body.classList.contains("modal-open")) return;
+  const y = window.scrollY || 0;
+  const dy = y - subnavScroll.y;
+  document.body.classList.toggle("page-scrolled", y > 120);
+  if (y < 140) {
+    document.body.classList.remove("subnav-away");
+    subnavScroll.y = y;
+  } else if (dy > 10) {
+    document.body.classList.add("subnav-away");
+    subnavScroll.y = y;
+  } else if (dy < -10) {
+    document.body.classList.remove("subnav-away");
+    subnavScroll.y = y;
+  }
+}
+
+function scrollPageTop() {
+  document.body.classList.remove("subnav-away");
+  try {
+    window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+  } catch (_) {
+    window.scrollTo(0, 0);
+  }
+}
+
+function bindSubnav() {
+  setTopbarHeight();
+  const topbar = document.querySelector(".topbar");
+  if (topbar && window.ResizeObserver) new ResizeObserver(setTopbarHeight).observe(topbar);
+  window.addEventListener("resize", setTopbarHeight, { passive: true });
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (subnavScroll.ticking) return;
+      subnavScroll.ticking = true;
+      requestAnimationFrame(onSubnavScroll);
+    },
+    { passive: true }
+  );
+  document.querySelectorAll("[data-group-sub]").forEach((b) => b.addEventListener("click", () => setGroupSub(b.dataset.groupSub, { toTop: true })));
+}
+
 // ----- Khám phá: Tìm kèo · Giải đấu · Bản tin · Ưu đãi -----
 
 const discoverState = { news: null, newsLoading: false, tours: null, toursLoading: false };
@@ -2123,6 +2230,7 @@ function runNewsCta(n) {
     switchTab(tab);
     if (tab === "scoreboard" && sub) setCourtSub(sub);
     if (tab === "discover" && sub) setDiscoverSub(sub);
+    if (tab === "members" && sub) setGroupSub(sub);
   }
 }
 
@@ -2428,6 +2536,7 @@ function bindNavEvents() {
   document.getElementById("btn-session-back")?.addEventListener("click", showSessionHome);
   document.getElementById("fab-new-session")?.addEventListener("click", () => openNewSessionModal());
   document.querySelectorAll("[data-court-sub]").forEach((b) => b.addEventListener("click", () => setCourtSub(b.dataset.courtSub)));
+  bindSubnav();
   document.querySelectorAll("[data-go-discover]").forEach((b) =>
     b.addEventListener("click", () => {
       switchTab("discover");
@@ -4921,8 +5030,7 @@ async function shuttleCardAction(path, method, body) {
 }
 
 function goToShuttleCard() {
-  switchTab("members");
-  setTimeout(() => document.getElementById("shuttle-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+  goToGroupCard("shuttle-card", "start");
 }
 
 function bindShuttleEvents() {
@@ -5193,8 +5301,7 @@ async function autopayAction(path, method, body) {
 
 function goToAutopayCard() {
   closeModal("modal-qr");
-  switchTab("members");
-  setTimeout(() => document.getElementById("autopay-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+  goToGroupCard("autopay-card", "start");
 }
 
 function bindAutopayEvents() {
@@ -5446,8 +5553,7 @@ function bindFundEvents() {
     if (e.target.closest("[data-fund-remind]")) return remindFund("session");
     if (e.target.closest("[data-fund-pro]")) return openProModal("fund");
     if (e.target.closest("[data-fund-goto]")) {
-      switchTab("members");
-      setTimeout(() => document.getElementById("fund-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
+      goToGroupCard("fund-card", "center");
     }
   });
   document.getElementById("form-fund-entry")?.addEventListener("submit", submitFundEntry);
@@ -10948,7 +11054,7 @@ function renderHistory() {
       const done = s.status === "settled";
       return `
         <div class="history-card" onclick="openSession(${s.id})">
-          <div>
+          <div class="history-main">
             <div class="badge-row">
               <span class="badge ${done ? "badge-settled" : "badge-open"}">${
         done ? "Hoàn tất" : `${s.paid_transfers}/${s.total_transfers} đã trả`
@@ -10957,13 +11063,15 @@ function renderHistory() {
               <span class="badge badge-neutral">${s.participant_count} người</span>
               ${Number(s.is_template) === 1 ? `<span class="badge badge-template">Mẫu mặc định</span>` : ""}
             </div>
-            <strong style="display:block; margin-top:6px; font-size:15px;">${escapeHtml(s.title)}</strong>
+            <div class="history-title-row">
+              <strong class="history-title">${escapeHtml(s.title)}</strong>
+              <strong class="history-amount">${vnd(s.total_spent)}</strong>
+            </div>
           </div>
           <div class="history-actions" onclick="event.stopPropagation()">
-            <strong style="align-self:center; margin-right:6px; color:var(--primary-dark);">${vnd(s.total_spent)}</strong>
             <button class="btn btn-secondary btn-xs" onclick="cloneSessionFrom(${s.id})">Giống buổi này</button>
             <button class="btn btn-secondary btn-xs owner-only" onclick="toggleSessionTemplate(${s.id}, ${Number(s.is_template) === 1 ? "false" : "true"})">${Number(s.is_template) === 1 ? "Bỏ mẫu" : "Đặt làm mẫu"}</button>
-            <button class="btn btn-danger btn-sm" onclick="deleteSession(${s.id})">Xóa</button>
+            <button class="btn btn-danger btn-xs" onclick="deleteSession(${s.id})">Xóa</button>
           </div>
         </div>
       `;
@@ -12406,6 +12514,7 @@ function bindEvents() {
     btn.addEventListener("click", () => {
       // Tapping Buổi chơi again while a session is open goes back to its home.
       if (btn.dataset.tab === "session" && currentActiveTab === "session" && navState.sessionView === "detail") showSessionHome();
+      else if (btn.dataset.tab === currentActiveTab) scrollPageTop();
       else switchTab(btn.dataset.tab);
     });
   });
@@ -12460,7 +12569,10 @@ function bindEvents() {
     renderSessionParticipantChips();
     renderSessionCouplePairs();
   });
-  document.getElementById("btn-goto-members").addEventListener("click", () => switchTab("members"));
+  document.getElementById("btn-goto-members").addEventListener("click", () => {
+    switchTab("members");
+    setGroupSub("people");
+  });
   document.getElementById("btn-add-member").addEventListener("click", openAddMemberModal);
   document.getElementById("btn-copy-zalo").addEventListener("click", copyZaloSummary);
   document.getElementById("btn-zalo-short")?.addEventListener("click", copyZaloShort);
@@ -18652,8 +18764,7 @@ function runNoticeCta(n) {
     trackMonetizationEvent("partner_click", n.partner || "");
     window.open(n.cta.arg, "_blank", "noopener,noreferrer");
   } else if (action === "shuttles") {
-    switchTab("members");
-    setTimeout(() => document.getElementById("shuttle-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    goToGroupCard("shuttle-card", "start", 80);
   }
   else if (action === "signups") {
     switchTab("session");

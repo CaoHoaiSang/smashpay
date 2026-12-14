@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.25" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.27" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -213,7 +213,10 @@
         </button>
       </div>
       <div id="session-detail" class="session-detail hidden">
-        <button type="button" id="btn-session-back" class="session-back">‹ Buổi chơi</button>
+        <div class="session-backbar subnav">
+          <button type="button" id="btn-session-back" class="session-back">‹ Buổi chơi</button>
+          <span id="session-backbar-title" class="session-backbar-title" aria-hidden="true"></span>
+        </div>
         <div id="session-workspace" class="hidden">
           <!-- Session Header Card -->
           <div class="card session-header-card">
@@ -491,7 +494,7 @@
 
     <!-- KHÁM PHÁ: mục con ở trên, bấm hoặc vuốt ngang -->
     <section id="tab-discover" class="tab-panel">
-      <div class="discover-tabs" role="tablist" aria-label="Mục khám phá">
+      <div class="discover-tabs subnav" role="tablist" aria-label="Mục khám phá">
         <button type="button" role="tab" data-discover="keo" class="hidden" aria-selected="false">Tìm kèo</button>
         <button type="button" role="tab" data-discover="giai" aria-selected="false">Giải đấu</button>
         <button type="button" role="tab" data-discover="dua" class="hidden" aria-selected="false">Thi đua</button>
@@ -555,150 +558,161 @@
       </div>
 
       <div id="group-summary" class="card group-summary hidden" aria-live="polite"></div>
-      <div id="account-card" class="card account-card hidden" aria-live="polite"></div>
 
-      <div id="members-content-box" class="card">
-        <div class="section-head">
-          <div>
-            <h2>Danh sách thành viên</h2>
-            <p class="muted small">Lưu sẵn thông tin ngân hàng để hệ thống tự sinh mã VietQR mỗi khi thành viên đó ứng tiền.</p>
-          </div>
-          <button class="btn btn-primary btn-sm btn-gradient" id="btn-add-member">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-            <span>Thêm thành viên</span>
-          </button>
-        </div>
-        <div id="members-list" class="members-list"></div>
+      <!-- Nhóm chia 3 tab nhỏ (14/12/2026): thanh này dính dưới đầu trang như Trên sân / Khám phá -->
+      <div class="court-seg group-seg subnav group-only" role="tablist" aria-label="Mục trong nhóm">
+        <button type="button" role="tab" data-group-sub="people" aria-selected="true">Thành viên</button>
+        <button type="button" role="tab" data-group-sub="money" aria-selected="false">Quỹ · Cầu</button>
+        <button type="button" role="tab" data-group-sub="setup" aria-selected="false">Cài đặt</button>
       </div>
 
-      <p class="tab-sec-label group-only">Quỹ và kho cầu</p>
-      <!-- Quỹ nhóm (nội dung do app.js vẽ) -->
-      <div id="fund-card" class="card fund-card hidden" aria-live="polite"></div>
-
-      <!-- Kho cầu (nội dung do app.js vẽ) -->
-      <div id="shuttle-card" class="card shuttle-card hidden" aria-live="polite"></div>
-
-      <!-- Dư / bù của host (Đợt 3.4, chỉ máy chủ nhóm) -->
-      <div id="host-pnl-card" class="card host-pnl-card owner-only hidden" aria-live="polite"></div>
-
-      <p class="tab-sec-label group-only">Mã mời, thiết bị và công cụ chủ nhóm</p>
-      <!-- THẺ QUẢN LÝ NHÓM & CÀI ĐẶT (Nằm trong Trang Thành viên, bên dưới Danh sách) -->
-      <div id="group-bar" class="card group-card-box hidden">
-        <div class="group-card-header">
-          <div class="group-identity">
-            <div class="group-avatar-icon">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <div id="group-pane-people" class="group-pane">
+        <div id="members-content-box" class="card">
+          <div class="section-head">
+            <div>
+              <h2>Danh sách thành viên</h2>
+              <p class="muted small">Lưu sẵn thông tin ngân hàng để hệ thống tự sinh mã VietQR mỗi khi thành viên đó ứng tiền.</p>
             </div>
-            <div class="group-details">
-              <div class="group-title-row">
-                <strong id="group-bar-name" class="group-title">Nhóm của tôi</strong>
-                <span id="group-bar-role" class="badge group-role-badge">Chủ nhóm</span>
-                <span id="group-bar-pro" class="badge group-pro-badge hidden" title="Nhóm đang dùng gói PRO">⭐ PRO</span>
-              </div>
-              <p class="group-sub-text">Mã mời thành viên, phân quyền thiết bị &amp; sao lưu</p>
-            </div>
-          </div>
-          <div class="group-header-actions">
-            <button id="btn-open-switch-group" class="btn btn-secondary btn-xs btn-switch-group hidden" type="button" title="Chuyển sang nhóm khác">
-              🔄 Đổi nhóm (<span id="saved-groups-badge">1</span>)
-            </button>
-            <button id="btn-leave-group" class="btn btn-ghost-danger btn-xs btn-leave-trigger" type="button" title="Rời nhóm trên thiết bị này">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-              <span>Rời nhóm</span>
+            <button class="btn btn-primary btn-sm btn-gradient" id="btn-add-member">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+              <span>Thêm thành viên</span>
             </button>
           </div>
+          <div id="members-list" class="members-list"></div>
         </div>
-
-        <div class="group-actions-grid">
-          <!-- 1. Mã mời (Tần suất dùng cao nhất) -->
-          <div class="group-action-card group-action-invite">
-            <div class="group-action-info">
-              <span class="group-action-label">Mã mời bạn chơi</span>
-              <div class="group-code-row">
-                <code id="group-invite-code" class="group-code">------</code>
-                <button id="btn-copy-invite" class="btn-icon-copy" type="button" title="Sao chép mã mời" aria-label="Sao chép mã mời">
-                  <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                </button>
-              </div>
-            </div>
-            <button id="btn-share-invite" class="btn btn-primary btn-sm btn-gradient btn-share-invite owner-only" type="button" title="Gửi link mời qua Zalo / Messenger">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-              <span class="btn-text-full">Mời thành viên</span>
-              <span class="btn-text-short">Mời bạn</span>
-            </button>
-          </div>
-
-          <!-- 2. Quản lý duyệt máy -->
-          <div class="group-action-card group-action-devices owner-only">
-            <div class="group-action-info">
-              <span class="group-action-label">Thiết bị tham gia</span>
-              <div class="group-code-row">
-                <span class="group-status-pill">Quản lý kết nối</span>
-              </div>
-            </div>
-            <button id="btn-devices" class="btn btn-secondary btn-sm btn-devices-trigger" type="button">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="14" x="3" y="4" rx="2"/><line x1="12" y1="18" x2="12" y2="20"/><line x1="8" y1="20" x2="16" y2="20"/></svg>
-              <span>Duyệt máy</span>
-              <span id="device-pending-count" class="pending-count hidden">0</span>
-            </button>
-          </div>
-
-          <!-- 3. Mã chủ nhóm (Chỉ chủ nhóm) -->
-          <div class="group-action-card group-action-owner owner-only">
-            <div class="group-action-info">
-              <span class="group-action-label">Mã chủ nhóm (Bí mật)</span>
-              <div class="group-code-row">
-                <code id="group-owner-code" class="group-code group-code-owner">----------</code>
-                <button id="btn-copy-owner" class="btn-icon-copy" type="button" title="Sao chép mã chủ nhóm" aria-label="Sao chép mã chủ nhóm">
-                  <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                </button>
-              </div>
-            </div>
-            <button id="btn-download-backup" class="btn btn-secondary btn-sm btn-backup-trigger" type="button" title="Tải file sao lưu dữ liệu SQLite">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span>Sao lưu</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Lời chúc & kỷ niệm (chỉ chủ nhóm): tắt cho cả nhóm -->
-        <label id="notice-switch" class="notice-switch owner-only hidden">
-          <input type="checkbox" id="notice-switch-input" checked />
-          <span><strong>Lời chúc &amp; kỷ niệm</strong><small>Lời chúc ngày lễ, mốc của nhóm trên tab Buổi chơi và trong tin gửi Zalo. Tắt là tắt cho cả nhóm.</small></span>
-        </label>
-
-        <!-- 4. Gói PRO của nhóm (chỉ chủ nhóm; nội dung do app.js vẽ) -->
-        <div id="group-pro-card" class="group-pro-card owner-only hidden" aria-live="polite"></div>
+        <div id="guest-book-card" class="card guest-book-card hidden" aria-live="polite"></div>
       </div>
-      <div id="guest-book-card" class="card guest-book-card hidden" aria-live="polite"></div>
-      <div id="passes-card" class="card passes-card hidden" aria-live="polite"></div>
-      <div id="autopay-card" class="card autopay-card hidden" aria-live="polite"></div>
-      <div id="install-card" class="card install-card hidden" aria-live="polite"></div>
-      <p class="tab-sec-label">Khác</p>
-      <div class="row-list" id="group-other-list">
-        <button type="button" class="row-link" data-open-advisor="group">
-          <img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /><span>Tư vấn chọn vợt và luật cầu lông</span>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-        </button>
-              <button type="button" id="btn-tip-coffee" class="row-link btn-tip-coffee hidden" title="Mời tác giả ly cà phê ủng hộ duy trì SmashPay">
-                <span class="btn-tip-emoji" aria-hidden="true"><img class="ico ico-lg" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /></span>
-                <span class="btn-tip-text">Mời tác giả ly cà phê</span>
+
+      <div id="group-pane-money" class="group-pane hidden">
+        <!-- Quỹ nhóm (nội dung do app.js vẽ) -->
+        <div id="fund-card" class="card fund-card hidden" aria-live="polite"></div>
+
+        <!-- Kho cầu (nội dung do app.js vẽ) -->
+        <div id="shuttle-card" class="card shuttle-card hidden" aria-live="polite"></div>
+
+        <!-- Dư / bù của host (Đợt 3.4, chỉ máy chủ nhóm) -->
+        <div id="host-pnl-card" class="card host-pnl-card owner-only hidden" aria-live="polite"></div>
+        <div id="passes-card" class="card passes-card hidden" aria-live="polite"></div>
+        <div id="autopay-card" class="card autopay-card hidden" aria-live="polite"></div>
+      </div>
+
+      <div id="group-pane-setup" class="group-pane hidden">
+        <!-- THẺ QUẢN LÝ NHÓM & CÀI ĐẶT (Nằm trong Trang Thành viên, bên dưới Danh sách) -->
+        <div id="group-bar" class="card group-card-box hidden">
+          <div class="group-card-header">
+            <div class="group-identity">
+              <div class="group-avatar-icon">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              </div>
+              <div class="group-details">
+                <div class="group-title-row">
+                  <strong id="group-bar-name" class="group-title">Nhóm của tôi</strong>
+                  <span id="group-bar-role" class="badge group-role-badge">Chủ nhóm</span>
+                  <span id="group-bar-pro" class="badge group-pro-badge hidden" title="Nhóm đang dùng gói PRO">⭐ PRO</span>
+                </div>
+                <p class="group-sub-text">Mã mời thành viên, phân quyền thiết bị &amp; sao lưu</p>
+              </div>
+            </div>
+            <div class="group-header-actions">
+              <button id="btn-open-switch-group" class="btn btn-secondary btn-xs btn-switch-group hidden" type="button" title="Chuyển sang nhóm khác">
+                🔄 Đổi nhóm (<span id="saved-groups-badge">1</span>)
               </button>
-      </div>
-      <div id="app-support-footer" class="app-support-footer hidden">
-        <span>SmashPay miễn phí cho cộng đồng cầu lông</span>
-        <span id="footer-tip-wrap" class="hidden"> · <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip"><img class="ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời tác giả ly cà phê</button></span>
-        <span id="footer-ads-wrap" class="hidden"> · <button type="button" id="btn-footer-advertise" class="btn-link-tip btn-link-ads"><img class="ico" src="/static/img/icons/megaphone.svg" alt="" aria-hidden="true" /> Quảng cáo sân/shop</button></span>
-        <span id="footer-advisor-wrap" class="hidden"> · <button type="button" class="btn-link-tip btn-link-advisor" data-open-advisor="footer"><img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /> Tư vấn cầu lông</button></span>
-        <span id="footer-ref-wrap"> · <button type="button" id="btn-footer-referral" class="btn-link-tip btn-link-ref"><img class="ico" src="/static/img/icons/gift.svg" alt="" aria-hidden="true" /> Giới thiệu cho nhóm khác</button></span>
-        <div id="footer-social" class="footer-social hidden"></div>
-        <div class="footer-guides"><a href="/vot-cau-long">Bảng chọn vợt theo trình độ</a> · <a href="/luat-cau-long-3x15">Luật cầu lông 3×15 mới</a></div>
+              <button id="btn-leave-group" class="btn btn-ghost-danger btn-xs btn-leave-trigger" type="button" title="Rời nhóm trên thiết bị này">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                <span>Rời nhóm</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="group-actions-grid">
+            <!-- 1. Mã mời (Tần suất dùng cao nhất) -->
+            <div class="group-action-card group-action-invite">
+              <div class="group-action-info">
+                <span class="group-action-label">Mã mời bạn chơi</span>
+                <div class="group-code-row">
+                  <code id="group-invite-code" class="group-code">------</code>
+                  <button id="btn-copy-invite" class="btn-icon-copy" type="button" title="Sao chép mã mời" aria-label="Sao chép mã mời">
+                    <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                  </button>
+                </div>
+              </div>
+              <button id="btn-share-invite" class="btn btn-primary btn-sm btn-gradient btn-share-invite owner-only" type="button" title="Gửi link mời qua Zalo / Messenger">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                <span class="btn-text-full">Mời thành viên</span>
+                <span class="btn-text-short">Mời bạn</span>
+              </button>
+            </div>
+
+            <!-- 2. Quản lý duyệt máy -->
+            <div class="group-action-card group-action-devices owner-only">
+              <div class="group-action-info">
+                <span class="group-action-label">Thiết bị tham gia</span>
+                <div class="group-code-row">
+                  <span class="group-status-pill">Quản lý kết nối</span>
+                </div>
+              </div>
+              <button id="btn-devices" class="btn btn-secondary btn-sm btn-devices-trigger" type="button">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="14" x="3" y="4" rx="2"/><line x1="12" y1="18" x2="12" y2="20"/><line x1="8" y1="20" x2="16" y2="20"/></svg>
+                <span>Duyệt máy</span>
+                <span id="device-pending-count" class="pending-count hidden">0</span>
+              </button>
+            </div>
+
+            <!-- 3. Mã chủ nhóm (Chỉ chủ nhóm) -->
+            <div class="group-action-card group-action-owner owner-only">
+              <div class="group-action-info">
+                <span class="group-action-label">Mã chủ nhóm (Bí mật)</span>
+                <div class="group-code-row">
+                  <code id="group-owner-code" class="group-code group-code-owner">----------</code>
+                  <button id="btn-copy-owner" class="btn-icon-copy" type="button" title="Sao chép mã chủ nhóm" aria-label="Sao chép mã chủ nhóm">
+                    <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                  </button>
+                </div>
+              </div>
+              <button id="btn-download-backup" class="btn btn-secondary btn-sm btn-backup-trigger" type="button" title="Tải file sao lưu dữ liệu SQLite">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Sao lưu</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Lời chúc & kỷ niệm (chỉ chủ nhóm): tắt cho cả nhóm -->
+          <label id="notice-switch" class="notice-switch owner-only hidden">
+            <input type="checkbox" id="notice-switch-input" checked />
+            <span><strong>Lời chúc &amp; kỷ niệm</strong><small>Lời chúc ngày lễ, mốc của nhóm trên tab Buổi chơi và trong tin gửi Zalo. Tắt là tắt cho cả nhóm.</small></span>
+          </label>
+
+          <!-- 4. Gói PRO của nhóm (chỉ chủ nhóm; nội dung do app.js vẽ) -->
+          <div id="group-pro-card" class="group-pro-card owner-only hidden" aria-live="polite"></div>
+        </div>
+        <div id="account-card" class="card account-card hidden" aria-live="polite"></div>
+        <div id="install-card" class="card install-card hidden" aria-live="polite"></div>
+        <p class="tab-sec-label">Khác</p>
+        <div class="row-list" id="group-other-list">
+          <button type="button" class="row-link" data-open-advisor="group">
+            <img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /><span>Tư vấn chọn vợt và luật cầu lông</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+                <button type="button" id="btn-tip-coffee" class="row-link btn-tip-coffee hidden" title="Mời tác giả ly cà phê ủng hộ duy trì SmashPay">
+                  <span class="btn-tip-emoji" aria-hidden="true"><img class="ico ico-lg" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /></span>
+                  <span class="btn-tip-text">Mời tác giả ly cà phê</span>
+                </button>
+        </div>
+        <div id="app-support-footer" class="app-support-footer hidden">
+          <span>SmashPay miễn phí cho cộng đồng cầu lông</span>
+          <span id="footer-tip-wrap" class="hidden"> · <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip"><img class="ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời tác giả ly cà phê</button></span>
+          <span id="footer-ads-wrap" class="hidden"> · <button type="button" id="btn-footer-advertise" class="btn-link-tip btn-link-ads"><img class="ico" src="/static/img/icons/megaphone.svg" alt="" aria-hidden="true" /> Quảng cáo sân/shop</button></span>
+          <span id="footer-advisor-wrap" class="hidden"> · <button type="button" class="btn-link-tip btn-link-advisor" data-open-advisor="footer"><img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /> Tư vấn cầu lông</button></span>
+          <span id="footer-ref-wrap"> · <button type="button" id="btn-footer-referral" class="btn-link-tip btn-link-ref"><img class="ico" src="/static/img/icons/gift.svg" alt="" aria-hidden="true" /> Giới thiệu cho nhóm khác</button></span>
+          <div id="footer-social" class="footer-social hidden"></div>
+          <div class="footer-guides"><a href="/vot-cau-long">Bảng chọn vợt theo trình độ</a> · <a href="/luat-cau-long-3x15">Luật cầu lông 3×15 mới</a></div>
+        </div>
       </div>
     </section>
 
     <!-- TAB 4: SCOREBOARD (BẢNG ĐIỂM THI ĐẤU) -->
     <section id="tab-scoreboard" class="tab-panel">
-      <div class="court-seg" role="tablist" aria-label="Mục trên sân">
+      <div class="court-seg subnav" role="tablist" aria-label="Mục trên sân">
         <button type="button" role="tab" data-court-sub="match" aria-selected="true">Trận đấu</button>
         <button type="button" role="tab" data-court-sub="tour" aria-selected="false">Giải đấu</button>
       </div>
@@ -2558,6 +2572,6 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/app.js?v=5.25"></script>
+  <script src="/static/app.js?v=5.27"></script>
 </body>
 </html>
