@@ -77,7 +77,7 @@
 
 ---
 
-## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: mã `commit ea28196` = gộp PR #1, deploy 2026-12-14 10:50 giờ VN **qua đồng bộ GitHub (Merge files)** — đồng bộ GitHub của Botkeep chạy lại bình thường; `app.js` trên máy chủ lại là 1 tệp, còn `app-2.js` / `app-3.js` cũ thì thừa nhưng vô hại; mọi mục 1–31 bên dưới và toàn bộ Đợt 3–9 trong `docs/handoff-2026-12.md`; `v=5.24`)
+## 2. Trạng thái hiện tại của hệ thống Kiếm tiền (đang chạy: mã `commit 374fddb` = gộp PR #2, deploy 2026-12-14 11:45 giờ VN **qua đồng bộ GitHub (Merge files)**; `app-2.js` / `app-3.js` cũ trên máy chủ thừa nhưng vô hại; mọi mục 1–31 bên dưới và toàn bộ Đợt 3–9 + mục "14/12/2026" trong `docs/handoff-2026-12.md`; `v=5.25`. **Web Push đang tắt** tới khi chủ dự án đặt `SMASHPAY_VAPID_PRIVATE_KEY` ở Botkeep → Environment rồi Stop / Start)
 
 > **Đợt nâng cấp 2026-12-12 (`v=5.19`, đã deploy `35193a7`):** mục 12–25 bên dưới, phần Nhập trận / Hồ sơ người chơi / Hoàn tác trong mục 8, và 3 tính năng từ nghiên cứu tâm lý (Nhắc nộp quỹ 2 tầng — mục 19; Nhường chỗ và Không khí nhóm — mục 18). Bản trước đó: `8a89bf6` (`v=5.18`). 
 
@@ -89,7 +89,7 @@
 
 > **Đợt 2026-12-12 khuya (`v=5.23`, đã deploy `bafff65` qua mục Files lúc 21:24):** mục 31 phần 3 — **link trọng tài sân** `/?trongtai=` (gọi trận vào sân, đếm điểm, nhập tỷ số không cần vào nhóm; VĐV thấy "Mời bạn vào Sân N"), và sửa `api()` không đóng popup khi 409 không phải của buổi chơi (mục 5.12). 
 
-> **Nhánh `feature/push-and-trust-fixes` (`v=5.25`, CHƯA gộp main, CHƯA deploy — chờ chủ dự án đồng ý):** Web Push "Đến lượt bạn" khi tắt app (thêm thư viện `pywebpush` vào `requirements.txt`; cần đặt `SMASHPAY_VAPID_PRIVATE_KEY` trên Botkeep → Environment rồi khởi động lại), vắng không báo tự hết sau 30 ngày như hủy muộn, test buổi khóa vẫn đánh dấu đã trả + có nhật ký, test Tích cầu không cần điểm danh QR. Thêm: đầu trang **luôn** có chữ SmashPay + tráng gương (nhãn PRO chỉ khi nhóm có PRO), tên nhóm thành dòng phụ bấm để đổi nhóm; trang quản trị cài ra màn hình chính thành app riêng. Xem `docs/handoff-2026-12.md` mục "14/12/2026".
+> **PR #2 `feature/push-and-trust-fixes` (`v=5.25`, đã gộp main `374fddb`, deploy 2026-12-14 11:45 — trước khi deploy đã thử bản mới trên DB tạo bằng `ca6c8f7`: khởi động 2 lần không lỗi, API chính 200, tiền buổi cũ giữ nguyên):** Web Push "Đến lượt bạn" khi tắt app (thêm thư viện `pywebpush` vào `requirements.txt`; cần đặt `SMASHPAY_VAPID_PRIVATE_KEY` trên Botkeep → Environment rồi khởi động lại), vắng không báo tự hết sau 30 ngày như hủy muộn, test buổi khóa vẫn đánh dấu đã trả + có nhật ký, test Tích cầu không cần điểm danh QR. Thêm: đầu trang **luôn** có chữ SmashPay + tráng gương (nhãn PRO chỉ khi nhóm có PRO), tên nhóm thành dòng phụ bấm để đổi nhóm; trang quản trị cài ra màn hình chính thành app riêng. Xem `docs/handoff-2026-12.md` mục "14/12/2026".
 
 > **Đợt 3–9 theo bản giao việc tháng 12 (`v=5.24`, đã deploy `ea28196` lúc 10:50 ngày 2026-12-14):** xem `docs/handoff-2026-12.md`. Trước khi deploy đã thử khởi động bản mới trên một DB tạo bằng code `bafff65` (migration chạy được, 17 API chính trả 200, tiền buổi cũ giữ nguyên, khởi động lại lần hai không lỗi). Các công tắc `features.*` vẫn tắt trên máy chủ. Buổi chơi cũ hơn 7 ngày bị khóa sửa tiền từ lúc deploy (8.7). Sửa frontend lần tới nhớ tăng lên `v=5.25`.
 
@@ -369,7 +369,7 @@ node -c static/advisor.js
 ### Triển khai lên Botkeep (`https://smashpay.bot-keep.xyz`)
 - Botkeep bot ID: `656d37d2-f83b-4e4b-a1e7-1085d4338df1`
 - Bảng điều khiển: `https://botkeep.cloud/app/bots/656d37d2-f83b-4e4b-a1e7-1085d4338df1/github` (chủ web tự đăng nhập; AI không nhập mật khẩu/OAuth). `git push` **không** tự deploy.
-- Trình tự đã kiểm chứng (lần gần nhất 2026-12-14, 153 tệp mất khoảng 4 phút; theo dõi `progress.completed/total` ở API trạng thái bên dưới): tab **GitHub** → bấm **Check repository** (nút Sync mới mở khóa, hiện commit sẽ kéo về) → xác nhận radio **Merge files** → **Sync repository** → gõ `SmashPay` → Confirm (để tick "Start the server after the import"). Mất khoảng 1 phút; bấm Refresh tới khi thấy commit mới + Running.
+- Trình tự đã kiểm chứng (lần gần nhất 2026-12-14 11:45, 48 tệp mất khoảng 2 phút; 10:50 cùng ngày 153 tệp mất khoảng 4 phút; theo dõi `progress.completed/total` ở API trạng thái bên dưới): tab **GitHub** → bấm **Check repository** (nút Sync mới mở khóa, hiện commit sẽ kéo về) → xác nhận radio **Merge files** → **Sync repository** → gõ `SmashPay` → Confirm (để tick "Start the server after the import"). Mất khoảng 1 phút; bấm Refresh tới khi thấy commit mới + Running.
 - Kiểm tra sau deploy: `fetch('/', {cache:'no-store'})` phải chứa `app.js?v=<bản mới>`; `index.html` được phục vụ với `Cache-Control: no-cache` nên điện thoại nhận bản mới ngay.
 - **QUY TẮC SỐNG CÒN:** Khi bấm **Synchronize** trên tab **GitHub** của Botkeep, **BẮT BUỘC chọn chế độ `"Merge files"`** (tuyệt đối KHÔNG chọn Overwrite/Delete) để không làm mất cơ sở dữ liệu thật `data/badminton.db` và file `.env` đang nằm trên server. Nhập xác nhận `"SmashPay"` nếu có hộp thoại hỏi.
 - Nếu sau Confirm, tab GitHub hiện "Preparing source files — Source staging was interrupted. Existing application files were not changed" (máy chủ Offline): bấm **Resume update**, gõ `SmashPay`, Confirm — Botkeep tiếp tục đúng lần nhập Merge files (gặp 2026-12-12 14:00, xong sau ~2 phút). Đừng bấm "Cancel and restore files" nếu không cần.
@@ -395,6 +395,7 @@ node -c static/advisor.js
 
   Đồng bộ GitHub lần sau (khi Botkeep đã sửa) sẽ ghi lại `app.js` nguyên khối và `index.html` một thẻ script. `app-2.js` / `app-3.js` còn lại thì thừa, nhưng vô hại.
 - Nếu Botkeep trả về HTTP 503 ("service is busy") khi đồng bộ lúc bot đang chạy: sang tab **Overview** bấm **Stop** chờ chuyển Offline, thực hiện sync **Merge files**, rồi bấm **Start** lại.
+- **Thư viện Python:** khi `requirements.txt` đổi, Botkeep tự `pip install -r requirements.txt` lúc khởi động (log Console: "Dependency inputs changed: requirements"; lệnh khởi động ở tab Startup chỉ là `python -m uvicorn main:app …`). Đã kiểm chứng với `pywebpush` ngày 2026-12-14.
 - Biến môi trường cấu hình trên Botkeep tab **Environment** được ghi ra file `.env` trong container; ứng dụng đọc bằng `load_dotenv()` trong `monetization.py`.
 
 ---
