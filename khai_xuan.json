@@ -1,0 +1,65 @@
+{
+  "_doc": "Buổi Khai xuân (Đợt 4.4). Mỗi năm một dòng: đổi chủ đề năm sau chỉ cần thêm / sửa dòng ở đây. from / to bỏ trống = tự tính theo âm lịch Việt Nam (mùng 1 tới Rằm tháng Giêng, lunar.py). Buổi đầu tiên của nhóm có ngày chơi trong khoảng đó là Buổi Khai xuân. pro_gift_months: số tháng PRO tặng cả nhóm (0 = không tặng). greetings / titles: lời chúc và danh hiệu trong bao lì xì (không có tiền, không quay số). lucky_line: câu khi Quay may mắn chọn được người cả nhóm bao nước. lucky_prize: mã giảm giá đối tác trao qua Quay may mắn — chỉ hiện khi chủ web bật công tắc 'Rút thăm quà có giá trị' (features.prize_draw) và điền đủ.",
+  "seasons": [
+    {
+      "year": 2027,
+      "lunar_year": "Đinh Mùi",
+      "from": "2027-02-06",
+      "to": "2027-02-20",
+      "name": "Buổi Khai xuân",
+      "badge": "Khai xuân 2027",
+      "pro_gift_months": 1,
+      "greetings": [
+        "Năm Đinh Mùi smash cực căng, cầu nào cũng ăn điểm!",
+        "Chúc bạn một năm đôi chân không mỏi, kèo nào cũng đủ người.",
+        "Năm mới cầu bay thẳng, lưới không chạm, trọng tài không bắt lỗi!",
+        "Chúc bạn sức khỏe dồi dào, đánh ba ván vẫn còn sức đi ăn khuya.",
+        "Năm nay lên trình vèo vèo, ai gặp cũng phải nể.",
+        "Chúc bạn năm mới vợt không gãy, cước không đứt, giày không trơn.",
+        "Một năm nhiều trận hay, nhiều bạn mới, nhiều tiếng cười ở sân.",
+        "Chúc bạn năm Đinh Mùi phòng thủ chắc như tường, tấn công nhanh như chớp.",
+        "Năm mới chia tiền gọn, ra sân đều, về nhà vui.",
+        "Chúc bạn và cả nhóm một năm cầu lông thật vui và thật khỏe!"
+      ],
+      "titles": [
+        "Chiến thần smash 2027",
+        "Đôi chân không mỏi",
+        "Vua cầu ngắn",
+        "Bức tường phòng thủ",
+        "Người giữ lửa của nhóm",
+        "Cao thủ bỏ nhỏ",
+        "Ngôi sao lên trình",
+        "Tay vợt chăm chỉ nhất",
+        "Bậc thầy đánh cầu cao sâu",
+        "Đồng đội ai cũng muốn ghép",
+        "Thánh cứu cầu",
+        "Cây hài của sân"
+      ],
+      "lucky_line": "🎉 {name} được cả nhóm bao nước buổi Khai xuân!",
+      "lucky_prize": { "label": "", "code": "", "partner": "", "url": "" }
+    },
+    {
+      "year": 2028,
+      "lunar_year": "Mậu Thân",
+      "name": "Buổi Khai xuân",
+      "badge": "Khai xuân 2028",
+      "pro_gift_months": 1,
+      "greetings": [
+        "Năm Mậu Thân nhanh nhẹn như khỉ, cầu nào cũng cứu được!",
+        "Chúc bạn một năm sức khỏe dồi dào, kèo nào cũng đủ người.",
+        "Năm mới smash căng, bỏ nhỏ khéo, về nhà vui.",
+        "Chúc bạn và cả nhóm một năm cầu lông thật vui và thật khỏe!"
+      ],
+      "titles": [
+        "Chiến thần smash 2028",
+        "Đôi chân không mỏi",
+        "Người giữ lửa của nhóm",
+        "Thánh cứu cầu",
+        "Ngôi sao lên trình",
+        "Cao thủ bỏ nhỏ"
+      ],
+      "lucky_line": "🎉 {name} được cả nhóm bao nước buổi Khai xuân!",
+      "lucky_prize": { "label": "", "code": "", "partner": "", "url": "" }
+    }
+  ]
+}

@@ -16,9 +16,13 @@ ROOT = Path(__file__).resolve().parent
 class SplitAppTests(unittest.TestCase):
     def test_parts_rebuild_app_js_and_fit_the_upload_limit(self):
         text = (ROOT / "static" / "app.js").read_bytes().decode("utf-8").replace("\r\n", "\n")
-        pieces = split_js(text, 3)
+        # As many parts as the size needs (3 for v=5.23, 4 since Đợt 4: `--parts 4`), with room
+        # left in each part because cuts only fall before top-level functions.
+        size = len(text.encode("utf-8"))
+        parts = max(3, -(-size // (UPLOAD_LIMIT - 30_000)))
+        pieces = split_js(text, parts)
         self.assertEqual("".join(pieces), text)
-        self.assertEqual(len(pieces), 3)
+        self.assertEqual(len(pieces), parts)
         for piece in pieces:
             self.assertLess(len(piece.encode("utf-8")), UPLOAD_LIMIT)
         self.assertEqual(forward_calls(pieces), [])

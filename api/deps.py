@@ -1,17 +1,22 @@
 """Auth dependencies (group token, owner, admin key) and per-IP throttles."""
 
+import hashlib
 import hmac
+import time
 from typing import Any, Dict, Optional
 
 from fastapi import Depends, Header, HTTPException, Request
 
 from database import db_cursor
-from monetization import get_admin_key, pro_is_active
+from monetization import feature_on, get_admin_key, pro_is_active
 from rate_limit import SlidingWindowLimiter
 
 # One process serves every group, so throttle the anonymous endpoints per client IP.
 _event_limiter = SlidingWindowLimiter(limit=120, window_seconds=60)
 _admin_failures = SlidingWindowLimiter(limit=10, window_seconds=600)
+# Trang quản trị (Đợt 6.1): a 6th wrong key inside one minute is refused, by the server.
+ADMIN_BURST_LIMIT = 5
+_admin_burst = SlidingWindowLimiter(limit=ADMIN_BURST_LIMIT, window_seconds=60)
 _group_create_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 _join_request_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 _code_failures = SlidingWindowLimiter(limit=30, window_seconds=600)
@@ -27,8 +32,14 @@ _open_tour_entry_limiter = SlidingWindowLimiter(limit=30, window_seconds=3600)
 _open_tour_ref_limiter = SlidingWindowLimiter(limit=600, window_seconds=600)
 # Sổ quỹ link: picking a name and "Mình đã chuyển" reports, per IP.
 _fund_link_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
+# Trang trả tiền of one evening: "Mình đã chuyển" reports, per IP.
+_pay_link_limiter = SlidingWindowLimiter(limit=30, window_seconds=3600)
 # SePay webhook calls with a wrong token or key, per IP (stops guessing).
 _autopay_failures = SlidingWindowLimiter(limit=20, window_seconds=600)
+# Đăng nhập nhanh (Đợt 7): starting a login with Zalo / Facebook / Google, per IP.
+_login_start_limiter = SlidingWindowLimiter(limit=30, window_seconds=600)
+# Điểm danh QR (Đợt 8.6): a whole court on one wifi scans within minutes.
+_checkin_limiter = SlidingWindowLimiter(limit=120, window_seconds=600)
 MIN_ADMIN_KEY_LEN_FOR_WRITE = 12
 
 
@@ -37,6 +48,7 @@ def reset_limiters() -> None:
     for limiter in (
         _event_limiter,
         _admin_failures,
+        _admin_burst,
         _group_create_limiter,
         _join_request_limiter,
         _code_failures,
@@ -47,19 +59,102 @@ def reset_limiters() -> None:
         _open_tour_entry_limiter,
         _open_tour_ref_limiter,
         _fund_link_limiter,
+        _pay_link_limiter,
+        _checkin_limiter,
         _autopay_failures,
+        _login_start_limiter,
     ):
         limiter.clear()
 
 
-def require_access(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+# ---------- Đăng nhập nhanh (Đợt 7) ----------
+# An optional login, kept in an httpOnly cookie like the admin page (6.1). Paying, signing up
+# and reading a group never need it. With `features.host_login` on, a group whose host has
+# logged in once ("claimed") needs a logged-in host for owner actions: an owner device that
+# is not logged in is served as a member, so every owner check in the app follows.
+LOGIN_COOKIE = "smashpay_login"
+LOGIN_COOKIE_PATH = "/api"
+LOGIN_SECONDS = 180 * 86400
+LOGIN_TOUCH_SECONDS = 3600  # refresh last_seen / expiry at most once an hour
+LOGIN_HEADER = "X-SmashPay-Login"  # on a 403: "host" = log in to do this
+
+
+def login_session_id(token: str) -> str:
+    return hashlib.sha256(f"login\n{token}".encode()).hexdigest()
+
+
+def login_account_id(request: Request) -> Optional[int]:
+    """The logged-in account of this browser, or None. Rolls the 180-day expiry on use."""
+    token = request.cookies.get(LOGIN_COOKIE, "")
+    if not token or len(token) > 200:
+        return None
+    sid = login_session_id(token)
+    now = time.time()
+    with db_cursor() as cur:
+        cur.execute("SELECT account_id, last_seen, expires_at FROM account_sessions WHERE id = ?", (sid,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        if float(row["expires_at"]) <= now:
+            cur.execute("DELETE FROM account_sessions WHERE id = ?", (sid,))
+            return None
+        if now - float(row["last_seen"]) > LOGIN_TOUCH_SECONDS:
+            cur.execute(
+                "UPDATE account_sessions SET last_seen = ?, expires_at = ? WHERE id = ?",
+                (now, now + LOGIN_SECONDS, sid),
+            )
+            # Đợt 8.9: the phone's cookie must roll too, or it still expires 180 days after
+            # the first login however often the app is used (refresh_login_cookie sends it).
+            request.state.smashpay_login_refresh = token
+        return int(row["account_id"])
+
+
+def refresh_login_cookie(request: Request, response) -> None:
+    """Send the login cookie again with a fresh 180 days when the session was just rolled."""
+    token = getattr(request.state, "smashpay_login_refresh", None)
+    if not token:
+        return
+    proto = request.headers.get("x-forwarded-proto", "") or request.url.scheme
+    response.set_cookie(
+        LOGIN_COOKIE,
+        token,
+        max_age=LOGIN_SECONDS,
+        path=LOGIN_COOKIE_PATH,
+        httponly=True,
+        secure=proto.split(",")[0].strip() == "https",
+        samesite="lax",
+    )
+
+
+def group_claimed(cur, group_id: int) -> bool:
+    """A host of this group has logged in at least once."""
+    cur.execute("SELECT 1 FROM account_links WHERE group_id = ? AND role = 'owner' LIMIT 1", (group_id,))
+    return cur.fetchone() is not None
+
+
+def is_group_host(cur, account_id: Optional[int], group_id: int) -> bool:
+    if not account_id:
+        return False
+    cur.execute(
+        "SELECT 1 FROM account_links WHERE account_id = ? AND group_id = ? AND role = 'owner'",
+        (account_id, group_id),
+    )
+    return cur.fetchone() is not None
+
+
+def login_required_error(detail: str = "Việc này cần host đăng nhập. Bấm Đăng nhập rồi làm lại nhé.") -> HTTPException:
+    # 403, not 401: a 401 makes the app forget the group on this phone.
+    return HTTPException(status_code=403, detail=detail, headers={LOGIN_HEADER: "host"})
+
+
+def require_access(request: Request, authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Hãy vào nhóm trước.")
     token = authorization.split(" ", 1)[1].strip()
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT t.token, t.role, t.group_id, t.label, t.device_key, t.status,
+            SELECT t.token, t.role, t.group_id, t.label, t.device_key, t.status, t.account_id,
                    g.name, g.invite_code, g.owner_code, g.plan, g.pro_until
             FROM access_tokens t
             JOIN groups g ON g.id = t.group_id
@@ -70,7 +165,24 @@ def require_access(authorization: Optional[str] = Header(default=None)) -> Dict[
         row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=401, detail="Phiên nhóm không còn. Hãy vào lại bằng mã nhóm.")
-    return dict(row)
+    access = dict(row)
+    access["host_needs_login"] = False
+    group_id = int(access["group_id"])
+    if access["role"] == "owner":
+        if feature_on("host_login"):
+            account_id = login_account_id(request)
+            with db_cursor() as cur:
+                if group_claimed(cur, group_id) and not is_group_host(cur, account_id, group_id):
+                    access["role"] = "member"
+                    access["host_needs_login"] = True
+    elif access.get("account_id") and request.cookies.get(LOGIN_COOKIE):
+        # Đồng host follows the account: a logged-in host is host on any of their phones.
+        account_id = login_account_id(request)
+        if account_id and account_id == access["account_id"]:
+            with db_cursor() as cur:
+                if is_group_host(cur, account_id, group_id):
+                    access["role"] = "owner"
+    return access
 
 
 def _optional_group_id(authorization: Optional[str]) -> Optional[int]:
@@ -90,6 +202,8 @@ def _optional_group_id(authorization: Optional[str]) -> Optional[int]:
 
 def require_owner(access: Dict[str, Any] = Depends(require_access)) -> Dict[str, Any]:
     if access["role"] != "owner":
+        if access.get("host_needs_login"):
+            raise login_required_error()
         raise HTTPException(status_code=403, detail="Chỉ chủ nhóm làm được việc này.")
     return access
 
@@ -113,18 +227,84 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def require_admin(request: Request, x_admin_key: Optional[str] = Header(default=None)) -> str:
+# ---------- Phiên quản trị (Đợt 6.1) ----------
+# The page trades the key for a short session in an httpOnly cookie, so the browser never
+# keeps the key itself. A session row is stored under sha256(key, token): changing the key
+# on the server ends every old session, and the table holds nothing that reveals the key.
+ADMIN_COOKIE = "smashpay_admin"
+ADMIN_COOKIE_PATH = "/api/admin"
+ADMIN_IDLE_SECONDS = 30 * 60
+ADMIN_REMEMBER_SECONDS = 30 * 86400
+ADMIN_CSRF_HEADER = "x-smashpay-admin"  # a cross-site form cannot send a custom header
+
+
+def admin_session_id(key: str, token: str) -> str:
+    return hashlib.sha256(f"{key}\n{token}".encode()).hexdigest()
+
+
+def admin_lockout(ip: str) -> Optional[Dict[str, Any]]:
+    wait = _admin_burst.retry_after(ip)
+    if wait:
+        return {"detail": f"Sai khóa {ADMIN_BURST_LIMIT} lần liền. Chờ {wait} giây rồi thử lại.", "retry_after": wait}
+    if _admin_failures.blocked(ip):
+        wait = _admin_failures.retry_after(ip)
+        return {"detail": "Sai khóa quá nhiều lần. Thử lại sau 10 phút.", "retry_after": wait}
+    return None
+
+
+def record_admin_failure(ip: str) -> int:
+    """Count one wrong key; return how many tries are left this minute."""
+    _admin_failures.record(ip)
+    _admin_burst.record(ip)
+    return max(0, ADMIN_BURST_LIMIT - _admin_burst.count(ip))
+
+
+def admin_session(token: Optional[str], key: str, touch: bool = True) -> Optional[Dict[str, Any]]:
+    """The live session for this cookie, or None (expired rows are removed)."""
+    if not token or not key:
+        return None
+    sid = admin_session_id(key, token)
+    now = time.time()
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM admin_sessions WHERE id = ?", (sid,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        idle = now - float(row["last_seen"])
+        if now > float(row["expires_at"]) or (not row["remember"] and idle > ADMIN_IDLE_SECONDS):
+            cur.execute("DELETE FROM admin_sessions WHERE id = ?", (sid,))
+            return None
+        if touch and idle > 15:
+            cur.execute("UPDATE admin_sessions SET last_seen = ? WHERE id = ?", (now, sid))
+        return {**dict(row), "last_seen": now if touch else float(row["last_seen"])}
+
+
+def require_admin(
+    request: Request,
+    x_admin_key: Optional[str] = Header(default=None),
+    x_smashpay_admin: Optional[str] = Header(default=None),
+) -> str:
     expected = get_admin_key()
     if not expected:
         raise HTTPException(
             status_code=503,
             detail="Chưa cấu hình biến môi trường SMASHPAY_ADMIN_KEY trên máy chủ.",
         )
+    token = request.cookies.get(ADMIN_COOKIE)
+    if not x_admin_key and token:
+        if x_smashpay_admin != "1":
+            raise HTTPException(status_code=403, detail="Yêu cầu quản trị không hợp lệ.")
+        if admin_session(token, expected):
+            return expected
+        raise HTTPException(status_code=401, detail="Phiên quản trị đã hết. Mở khóa lại nhé.")
     ip = _client_ip(request)
-    if _admin_failures.blocked(ip):
-        raise HTTPException(status_code=429, detail="Nhập sai mã quản trị quá nhiều lần. Thử lại sau 10 phút.")
-    if not x_admin_key or not hmac.compare_digest(x_admin_key.strip().encode(), expected.encode()):
-        _admin_failures.record(ip)
+    locked = admin_lockout(ip)
+    if locked:
+        raise HTTPException(status_code=429, detail=locked["detail"], headers={"Retry-After": str(locked["retry_after"])})
+    if not x_admin_key:
+        raise HTTPException(status_code=401, detail="Trang quản trị đang khóa.")
+    if not hmac.compare_digest(x_admin_key.strip().encode(), expected.encode()):
+        record_admin_failure(ip)
         raise HTTPException(status_code=403, detail="Mã quản trị không đúng.")
     return expected
 

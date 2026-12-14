@@ -99,7 +99,8 @@ def get_admin_monetization(_: str = Depends(require_admin)):
 def put_admin_monetization(payload: MonetizationConfigIn, _: str = Depends(require_admin_write)):
     data = payload.model_dump()
     current = admin_monetization_view()["config"]
-    for section in ("advertise", "social", "bank_offer", "pro", "advisor", "training", "site"):
+    sections = ("tip", "sponsor", "affiliates", "advertise", "social", "bank_offer", "pro", "advisor", "training", "site", "features", "partners")
+    for section in sections:
         if data.get(section) is None:
             data[section] = current[section]
     try:
@@ -124,7 +125,7 @@ def get_ad_requests(_: str = Depends(require_admin)):
 @router.patch("/api/admin/ad-requests/{request_id}")
 def patch_ad_request(request_id: int, payload: AdRequestStatusIn, _: str = Depends(require_admin_write)):
     with db_cursor() as cur:
-        updated = update_ad_request_status(cur, request_id, payload.status)
+        updated = update_ad_request_status(cur, request_id, payload.status, payload.sponsor_until)
     if not updated:
         raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu quảng cáo.")
     return updated

@@ -212,7 +212,7 @@ def test_admin_monetization_requires_key(monkeypatch):
         assert client.put("/api/admin/monetization", json=_full_config()).status_code == 503
 
         monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
-        assert client.get("/api/admin/monetization").status_code == 403
+        assert client.get("/api/admin/monetization").status_code == 401  # locked, not a wrong guess
         assert client.put("/api/admin/monetization", headers={"X-Admin-Key": "nope"}, json=_full_config()).status_code == 403
         assert client.delete("/api/admin/monetization", headers={"X-Admin-Key": "nope"}).status_code == 403
         # Nothing was stored by the rejected calls.
@@ -306,9 +306,9 @@ def test_short_admin_key_can_read_stats_but_not_save(monkeypatch):
 def test_admin_key_bruteforce_is_throttled(monkeypatch):
     monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
     with TestClient(app) as client:
-        for _ in range(10):
+        for _ in range(5):
             assert client.get("/api/admin/stats", headers={"X-Admin-Key": "guess"}).status_code == 403
-        # Even the right key is refused while this client is locked out.
+        # The 6th try inside a minute is refused, even with the right key (Đợt 6.1).
         assert client.get("/api/admin/stats", headers=ADMIN).status_code == 429
         # Another client IP is unaffected.
         other = {**ADMIN, "X-Forwarded-For": "203.0.113.9"}
@@ -407,7 +407,7 @@ def test_ad_requests_flow_throttle_and_admin_review(monkeypatch):
         assert other_ip.status_code == 200
 
         # Only the owner can read and update them.
-        assert client.get("/api/admin/ad-requests").status_code == 403
+        assert client.get("/api/admin/ad-requests").status_code == 401
         listing = client.get("/api/admin/ad-requests", headers=ADMIN).json()
         assert listing["counts"]["new"] == 6
         assert listing["items"][-1]["shop_name"] == "Sân Cầu Lông Đức Anh"
@@ -706,7 +706,7 @@ def test_pro_upgrade_request_admin_activation_and_expiry(monkeypatch):
         assert card["is_pro"] is False and card["pending"]["id"] == year_req["id"]
 
         # Admin side: listing needs the key, writes need the strong key.
-        assert client.get("/api/admin/pro").status_code == 403
+        assert client.get("/api/admin/pro").status_code == 401
         listing = client.get("/api/admin/pro", headers=ADMIN).json()
         assert listing["counts"]["new"] == 2
         assert [r["id"] for r in listing["requests"]] == [year_req["id"], month_req["id"]]
@@ -878,11 +878,14 @@ def test_pro_config_is_admin_editable_and_free_groups_are_unchanged(monkeypatch)
             "note_prefix": "PRO",
             "trial_days": 14,
             "referral_days": 30,
+            "referral_gift_sessions": 3,
             "fund_pro_only": False,
             "deposit_pro_only": True,
             "autopay_pro_only": False,
             "tour_free_entries": 24,
             "tour_price": 199000,
+            "promos": [],
+            "nudges": True,
         }
 
         cfg = _full_config(
@@ -898,6 +901,15 @@ def test_pro_config_is_admin_editable_and_free_groups_are_unchanged(monkeypatch)
         assert req["transfer_note"] == f"Nang cap PRO {group['invite_code']}" and req["price"] == 39000
         # A hidden option cannot be bought.
         assert client.post("/api/group/pro-requests", headers=_auth(owner), json={"plan_id": "year"}).status_code == 400
+
+        # The open-tournament settings survive a save (they used to reset to 24 / 199.000đ).
+        tours = client.put(
+            "/api/admin/monetization",
+            headers=ADMIN,
+            json=_full_config(pro={"enabled": True, "price_month": 39000, "price_year": 0, "tour_free_entries": 40, "tour_price": 149000}),
+        )
+        assert tours.status_code == 200, tours.text
+        assert (tours.json()["config"]["pro"]["tour_free_entries"], tours.json()["config"]["pro"]["tour_price"]) == (40, 149000)
 
         # An admin page that does not send the pro section keeps it.
         assert client.put("/api/admin/monetization", headers=ADMIN, json=_full_config()).status_code == 200
@@ -981,3 +993,35 @@ def test_pro_trial_once_per_group_and_referral_reward_on_first_paid_pro(monkeypa
         assert client.post("/api/group/pro-trial", headers=_auth(fresh_owner)).status_code == 403
         too_long = _full_config(pro={"trial_days": 90})
         assert client.put("/api/admin/monetization", headers=ADMIN, json=too_long).status_code in (400, 422)
+
+
+def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
+    """Rút thăm quà, mở app ngân hàng, đổi ống cầu thật, Tìm kèo cho người lạ: built, off."""
+    import monetization
+
+    monkeypatch.delenv("SMASHPAY_MONETIZATION_FILE", raising=False)
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
+    with TestClient(app) as client:
+        client.delete("/api/admin/monetization", headers=ADMIN)
+        public = client.get("/api/monetization/config").json()
+        assert public["features"] == {
+            "bank_deeplink": False,
+            "prize_draw": False,
+            "shuttle_redeem_orders": False,
+            "open_discovery": False,
+            "host_login": False,
+            "autopay": False,
+        }
+        assert not any(monetization.feature_on(k) for k in monetization.FEATURE_SWITCHES)
+
+        cfg = _full_config()
+        cfg["features"] = {"bank_deeplink": True}
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=cfg).status_code == 200
+        on = client.get("/api/monetization/config").json()["features"]
+        assert on["bank_deeplink"] is True and on["prize_draw"] is False
+        assert on["deeplink_template"].startswith("https://") and on["deeplink_apps"]
+        assert monetization.feature_on("bank_deeplink") and not monetization.feature_on("open_discovery")
+
+        cfg["features"] = {"bank_deeplink": True, "deeplink_template": "javascript:alert(1)"}
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=cfg).status_code == 400
+        client.delete("/api/admin/monetization", headers=ADMIN)

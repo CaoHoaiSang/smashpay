@@ -16,11 +16,28 @@ from api import (
     routes_fund,
     routes_fund_link,
     routes_groups,
+    routes_admin_session,
+    routes_auth,
+    routes_items,
+    routes_board,
+    routes_checkin,
+    routes_money_log,
+    routes_levels,
+    routes_league,
+    routes_guests,
     routes_matches,
+    routes_passes,
+    routes_keo,
     routes_members,
     routes_monetization,
+    routes_notices,
+    routes_discover,
+    routes_host,
+    routes_season,
     routes_open_tours,
+    routes_pay_link,
     routes_pro,
+    routes_pwa,
     routes_recap,
     routes_seo,
     routes_sessions,
@@ -29,6 +46,7 @@ from api import (
     routes_tournaments,
     routes_voice,
 )
+from api.deps import refresh_login_cookie
 from api.ledger import _prune_all_orphaned_expense_participants
 from database import backup_db_daily, db_cursor, init_db
 from monetization import load_dotenv, site_settings
@@ -54,6 +72,15 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="SmashPay - Chia Tiền Cầu Lông", version="1.1.0", lifespan=lifespan)
 
 app.add_middleware(GZipMiddleware, minimum_size=800)
+
+
+@app.middleware("http")
+async def roll_login_cookie(request, call_next):
+    """Đợt 8.9: keep a phone that uses the app logged in (the cookie rolls with the session)."""
+    response = await call_next(request)
+    refresh_login_cookie(request, response)
+    return response
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -77,8 +104,25 @@ for module in (
     routes_open_tours,
     routes_shuttles,
     routes_recap,
+    routes_notices,
+    routes_discover,
+    routes_host,
+    routes_season,
+    routes_pay_link,
     routes_voice,
     routes_seo,
+    routes_pwa,
+    routes_guests,
+    routes_admin_session,
+    routes_passes,
+    routes_keo,
+    routes_auth,
+    routes_items,
+    routes_board,
+    routes_checkin,
+    routes_money_log,
+    routes_levels,
+    routes_league,
 ):
     app.include_router(module.router)
 
@@ -109,12 +153,16 @@ def serve_spa(full_path: str):
         raise HTTPException(status_code=404, detail="API endpoint not found")
     index_file = STATIC_DIR / "index.html"
     if index_file.exists():
+        headers = {"Cache-Control": "no-cache"}
+        if full_path.strip("/") == "quan-tri":
+            # Trang quản trị (Đợt 6.1): same app shell, never in search results.
+            headers["X-Robots-Tag"] = "noindex, nofollow"
         token = site_settings().get("google_verification") or ""
         if token:
-            return HTMLResponse(_index_with_verification(index_file, token), headers={"Cache-Control": "no-cache"})
+            return HTMLResponse(_index_with_verification(index_file, token), headers=headers)
         # Always revalidate the shell (cheap 304 via ETag) so a deploy's new ?v= asset links
         # reach phones immediately instead of after the browser's heuristic cache expires.
-        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
+        return FileResponse(index_file, headers=headers)
     return {"message": "Frontend not found"}
 
 

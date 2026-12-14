@@ -6,6 +6,11 @@ from pydantic import BaseModel, Field
 
 from monetization import MAX_AD_PACKAGES, MAX_AFFILIATES
 
+# Trình độ theo thang các nhóm hay dùng khi tuyển vãng lai, từ yếu tới khá.
+LEVEL_SCALE = ("Y", "TBY", "TB", "TB+", "TBK", "K")
+LevelCode = Literal["", "Y", "TBY", "TB", "TB+", "TBK", "K"]
+Gender = Literal["", "m", "f"]
+
 
 class MemberIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
@@ -14,6 +19,7 @@ class MemberIn(BaseModel):
     account_name: str = Field(default="", max_length=80)
     is_regular: bool = True
     default_payer_id: Optional[int] = None
+    gender: Optional[Gender] = None  # None = keep what is saved (older apps do not send it)
 
 
 class SessionCreate(BaseModel):
@@ -21,7 +27,10 @@ class SessionCreate(BaseModel):
     played_at: str = Field(..., min_length=4, max_length=30)
     parking_fee: int = Field(default=5000, ge=0)
     guest_fee: int = Field(default=0, ge=0, le=10_000_000)
+    guest_fee_female: int = Field(default=0, ge=0, le=10_000_000)  # 0 = same price as guest_fee
     notes: str = Field(default="", max_length=500)
+    start_time: str = Field(default="", max_length=5)  # "19:30" or '' (Đợt 8.6)
+    end_time: str = Field(default="", max_length=5)
     participant_ids: List[int] = Field(default_factory=list)
     participant_payers: Dict[int, Optional[int]] = Field(default_factory=dict)
     template_session_id: Optional[int] = None
@@ -36,8 +45,11 @@ class SessionUpdate(BaseModel):
     played_at: Optional[str] = Field(default=None, min_length=4, max_length=30)
     parking_fee: Optional[int] = Field(default=None, ge=0)
     guest_fee: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    guest_fee_female: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     notes: Optional[str] = Field(default=None, max_length=500)
     status: Optional[str] = Field(default=None, pattern="^(open|settled)$")
+    start_time: Optional[str] = Field(default=None, max_length=5)  # '' clears
+    end_time: Optional[str] = Field(default=None, max_length=5)
     participant_ids: Optional[List[int]] = None
     participant_payers: Optional[Dict[int, Optional[int]]] = None
     base_updated_at: Optional[str] = None
@@ -71,6 +83,8 @@ class ExpenseIn(BaseModel):
 class SettlementToggle(BaseModel):
     is_paid: bool
     paid_at: Optional[str] = None
+    # 8.1: what the fund holder actually received, when it differs from the amount.
+    received: Optional[int] = Field(default=None, ge=0, le=100_000_000)
 
 
 class SettlementsPaidIn(BaseModel):
@@ -83,10 +97,18 @@ class GroupCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
     # Referral code from a ?ref= link shared by another group (optional, never required).
     ref: Optional[str] = Field(default=None, max_length=16)
+    # Where that ?ref= link was opened from (pay page, QR picture, recap cards…), for the stats.
+    ref_src: Optional[str] = Field(default=None, max_length=16)
 
 
 class GroupJoin(BaseModel):
     code: str = Field(..., min_length=4, max_length=20)
+
+
+class DeviceRoleIn(BaseModel):
+    """Đồng host (Đợt 5.3): give an approved device the owner's rights, or take them back."""
+
+    role: Literal["owner", "member"]
 
 
 class GroupRequestIn(BaseModel):
@@ -139,6 +161,29 @@ class AdvertiseConfigIn(BaseModel):
     packages: List[AdPackageIn] = Field(default_factory=list, max_length=MAX_AD_PACKAGES)
 
 
+class ProPromoIn(BaseModel):
+    """A PRO discount for an occasion (Đợt 5.8)."""
+
+    title: str = Field(default="", max_length=60)
+    percent: int = Field(default=0, ge=0, le=90)
+    starts_on: str = Field(default="", max_length=10)
+    ends_on: str = Field(default="", max_length=10)
+
+
+class PartnerOfferIn(BaseModel):
+    """A partner's offer, shown to owners of free groups as a notice labelled "Đối tác"."""
+
+    id: str = Field(default="", max_length=40)
+    enabled: bool = True
+    name: str = Field(default="", max_length=40)
+    title: str = Field(default="", max_length=80)
+    body: str = Field(default="", max_length=160)
+    url: str = Field(default="", max_length=500)
+    code: str = Field(default="", max_length=30)
+    starts_on: str = Field(default="", max_length=10)
+    ends_on: str = Field(default="", max_length=10)
+
+
 class ProConfigIn(BaseModel):
     enabled: bool = True
     title: str = Field(default="", max_length=80)
@@ -148,9 +193,19 @@ class ProConfigIn(BaseModel):
     note_prefix: str = Field(default="", max_length=20)
     trial_days: int = Field(default=14, ge=0, le=60)
     referral_days: int = Field(default=30, ge=0, le=365)
+    # Đợt 5.6: both groups get referral_days of PRO once the invited group plays this many
+    # real evenings (≥ 4 players, money spent, entered on different days). 0 = off.
+    referral_gift_sessions: int = Field(default=3, ge=0, le=20)
     fund_pro_only: bool = False
     deposit_pro_only: bool = True
     autopay_pro_only: bool = False
+    # Giải mở có lệ phí: free registrations per tournament (0 = no limit) and the one-off
+    # unlock price. Missing here before, so every admin save reset them to the defaults.
+    tour_free_entries: int = Field(default=24, ge=0, le=512)
+    tour_price: int = Field(default=199_000, ge=0, le=100_000_000)
+    promos: List[ProPromoIn] = Field(default_factory=list, max_length=6)
+    # Owner-only PRO suggestions at 25 evenings / after 3 sheets in a row with a no-show.
+    nudges: bool = True
 
 
 class ProRequestIn(BaseModel):
@@ -250,6 +305,8 @@ class AdRequestIn(BaseModel):
 
 class AdRequestStatusIn(BaseModel):
     status: Literal["new", "contacted", "done", "rejected"]
+    # Last day of the banner switched on from this order (Đợt 6.4: "Đang chạy" while it lasts).
+    sponsor_until: Optional[str] = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
 
 
 class AffiliateItemIn(BaseModel):
@@ -266,10 +323,11 @@ class AffiliateItemIn(BaseModel):
 
 
 class MonetizationConfigIn(BaseModel):
-    tip: TipConfigIn = Field(default_factory=TipConfigIn)
-    sponsor: SponsorConfigIn = Field(default_factory=SponsorConfigIn)
-    affiliates: List[AffiliateItemIn] = Field(default_factory=list, max_length=MAX_AFFILIATES)
-    # Optional so an older admin page that does not send these keeps the stored values.
+    # Every section is optional: the admin page saves one section at a time (Đợt 6.3) and a
+    # section left out keeps its stored value.
+    tip: Optional[TipConfigIn] = None
+    sponsor: Optional[SponsorConfigIn] = None
+    affiliates: Optional[List[AffiliateItemIn]] = Field(default=None, max_length=MAX_AFFILIATES)
     advertise: Optional[AdvertiseConfigIn] = None
     social: Optional[SocialConfigIn] = None
     bank_offer: Optional[BankOfferConfigIn] = None
@@ -277,6 +335,29 @@ class MonetizationConfigIn(BaseModel):
     advisor: Optional[AdvisorConfigIn] = None
     training: Optional[TrainingConfigIn] = None
     site: Optional[SiteConfigIn] = None
+    features: Optional["FeaturesConfigIn"] = None
+    partners: Optional[List[PartnerOfferIn]] = Field(default=None, max_length=6)
+
+
+class LeagueJoinIn(BaseModel):
+    """Đợt 9: the host puts the group on (or takes it off) the public board between groups."""
+
+    on: bool
+
+
+class FeaturesConfigIn(BaseModel):
+    """Built but off until the owner has checked them (each defaults to off)."""
+
+    bank_deeplink: bool = False
+    prize_draw: bool = False
+    shuttle_redeem_orders: bool = False
+    open_discovery: bool = False
+    host_login: bool = False
+    autopay: bool = False
+    deeplink_template: str = Field(default="", max_length=300)
+
+
+MonetizationConfigIn.model_rebuild()
 
 
 class MatchIn(BaseModel):
@@ -287,6 +368,9 @@ class MatchIn(BaseModel):
     set_scores: List[List[int]] = Field(..., min_length=1, max_length=5)
     # Typed in by hand after the evening: the day it was played (empty = now).
     played_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    # Points per game on the scoreboard (11 / 15 / 21; 0 = unknown). Not stored: it only
+    # tells a game "tied at the last point" apart from a normal close finish (Đợt 5.7).
+    points: int = Field(default=0, ge=0, le=30)
 
 
 class PairingIn(BaseModel):
@@ -318,6 +402,20 @@ class SignupIn(BaseModel):
     # Không khí nhóm: helps newcomers dare to come (level + a few known tags).
     level: Literal["", "any", "new", "mid", "good"] = ""
     tags: List[str] = Field(default_factory=list, max_length=8)
+    # Tuyển vãng lai: giá nam (guest_fee) / nữ, trình cần tuyển, số sân, tiền gồm gì, loại cầu.
+    fee_female: int = Field(default=0, ge=0, le=10_000_000)  # 0 = same as guest_fee
+    level_min: LevelCode = ""
+    level_max: LevelCode = ""
+    courts: int = Field(default=0, ge=0, le=20)
+    # Hạn báo bận (Đợt 4.1): hours before the start; giving the place up later counts as late.
+    cancel_hours: int = Field(default=6, ge=1, le=72)
+    # "Bùng 2 lần thì phải cọc" (Đợt 4.2): 0 = everyone pays the deposit (as before);
+    # N = only players with N or more late cancels / no-shows in 90 days.
+    deposit_strikes: int = Field(default=0, ge=0, le=5)
+    includes: str = Field(default="", max_length=80)
+    shuttle: str = Field(default="", max_length=60)
+    # Đợt 8.10: the calculator inputs when the price came from "Tính giá mỗi người".
+    price_plan: Optional[Dict[str, float]] = None
 
 
 class SignupUpdate(BaseModel):
@@ -328,6 +426,15 @@ class SignupUpdate(BaseModel):
     deposit_member_id: Optional[int] = None
     level: Optional[Literal["", "any", "new", "mid", "good"]] = None
     tags: Optional[List[str]] = Field(default=None, max_length=8)
+    guest_fee: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    fee_female: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    level_min: Optional[LevelCode] = None
+    level_max: Optional[LevelCode] = None
+    courts: Optional[int] = Field(default=None, ge=0, le=20)
+    includes: Optional[str] = Field(default=None, max_length=80)
+    shuttle: Optional[str] = Field(default=None, max_length=60)
+    cancel_hours: Optional[int] = Field(default=None, ge=1, le=72)
+    deposit_strikes: Optional[int] = Field(default=None, ge=0, le=5)
 
 
 class SignupPaidIn(BaseModel):
@@ -338,10 +445,27 @@ class SignupEntryIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=40)
     # Random id the browser keeps, so the same phone can cancel its own entry.
     device_key: str = Field(default="", max_length=64)
+    # Chosen by the player: shown to the organiser only (who is off the wanted level).
+    gender: Gender = ""
+    level: LevelCode = ""
+    # Đợt 8.10: friends coming along (names may be blank: "Bạn của <tên>"). One seat each.
+    companions: List[str] = Field(default_factory=list, max_length=3)
 
 
 class SignupCancelIn(BaseModel):
     device_key: str = Field(..., min_length=8, max_length=64)
+
+
+class SignupMineIn(BaseModel):
+    device_key: str = Field(default="", max_length=64)
+
+
+class SignupNoShowIn(BaseModel):
+    no_show: bool = True
+
+
+class MarkRemoveIn(BaseModel):
+    note: str = Field(default="", max_length=120)
 
 
 class FundEntryIn(BaseModel):
@@ -364,6 +488,12 @@ class FundPickIn(BaseModel):
 class FundPaidIn(BaseModel):
     device_key: str = Field(..., min_length=16, max_length=64)
     amount: int = Field(..., ge=1_000, le=50_000_000)
+
+
+class PayClaimIn(BaseModel):
+    from_member_id: int
+    to_member_id: int
+    device_key: str = Field(..., min_length=16, max_length=64)
 
 
 class FundDeviceIn(BaseModel):

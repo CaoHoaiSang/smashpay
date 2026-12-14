@@ -10,14 +10,14 @@
   <title>SmashPay · Chia Tiền Cầu Lông</title>
   <meta name="description" content="Chia tiền sân, cầu sau mỗi buổi cầu lông trong 1 phút, chuyển khoản bằng VietQR. Kèm quỹ nhóm, đăng ký buổi, xếp hạng Elo, giải mini và tư vấn chọn vợt. Miễn phí." />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=5.5" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/static/favicon.svg?v=5.5" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/favicon.svg?v=5.5" />
-  <link rel="manifest" href="/static/manifest.json?v=5.5" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.23" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.24" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -30,6 +30,11 @@
       <div id="group-gate-saved-section" class="group-saved-box hidden">
         <span class="group-saved-title">Nhóm đã tham gia trên máy này:</span>
         <div id="group-gate-saved-list" class="group-saved-list"></div>
+      </div>
+      <div id="gate-login-box" class="gate-login-box hidden">
+        <img class="ico" src="/static/img/icons/key.svg" alt="" aria-hidden="true" />
+        <span id="gate-login-text">Đổi máy? Đăng nhập để mở lại các nhóm của bạn.</span>
+        <button type="button" class="btn btn-secondary btn-sm" data-open-login="gate">Đăng nhập</button>
       </div>
       <button id="btn-gate-cancel" class="btn btn-secondary btn-sm w-full hidden" type="button" style="margin-bottom:12px;">
         ← Quay lại nhóm đang dùng (<span id="gate-current-group-name"></span>)
@@ -84,28 +89,40 @@
           <p class="brand-sub">Chia tiền cầu lông · VietQR tức thì</p>
         </div>
       </div>
+      <button type="button" id="btn-top-group" class="top-group hidden" aria-label="Đổi nhóm">
+        <img src="/static/favicon.svg?v=5.0" alt="" class="top-group-logo" aria-hidden="true" />
+        <span id="top-group-name" class="top-group-name">Nhóm</span>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
       <div class="topbar-actions">
-        <nav class="nav-tabs nav-tabs-desktop" role="tablist">
+        <nav class="nav-tabs nav-tabs-desktop" role="tablist" aria-label="Điều hướng chính">
           <button class="nav-tab active" data-tab="session" role="tab" aria-label="Buổi chơi">
-            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-            <span class="nav-tab-text">Buổi chơi</span>
+            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+            <span class="nav-tab-text">Buổi chơi</span><span class="nav-dot hidden" data-nav-dot="session" aria-hidden="true"></span>
           </button>
-          <button class="nav-tab" data-tab="history" role="tab" aria-label="Lịch sử">
-            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-            <span class="nav-tab-text">Lịch sử</span>
+          <button class="nav-tab" data-tab="scoreboard" role="tab" aria-label="Trên sân">
+            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M4 12h16M12 3v18M4 7h16M4 17h16"/></svg>
+            <span class="nav-tab-text">Trên sân</span>
           </button>
-          <button class="nav-tab" data-tab="members" role="tab" aria-label="Thành viên">
-            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            <span class="nav-tab-text">Thành viên</span>
+          <button class="nav-tab" data-tab="discover" role="tab" aria-label="Khám phá">
+            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>
+            <span class="nav-tab-text">Khám phá</span>
           </button>
-          <button class="nav-tab" data-tab="scoreboard" role="tab" aria-label="Bảng điểm">
-            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H7"/><path d="M14 14.66V17c0 .55.45 1 1 1h2"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
-            <span class="nav-tab-text">Bảng điểm</span>
+          <button class="nav-tab" data-tab="stats" role="tab" aria-label="Thành tích">
+            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/></svg>
+            <span class="nav-tab-text">Thành tích</span>
+          </button>
+          <button class="nav-tab" data-tab="members" role="tab" aria-label="Nhóm">
+            <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.6c2.6.2 4.5 1.9 4.5 4.9"/></svg>
+            <span class="nav-tab-text">Nhóm</span>
           </button>
         </nav>
-        <button type="button" id="btn-tip-coffee" class="btn-tip-coffee hidden" title="Mời tác giả ly cà phê ủng hộ duy trì SmashPay">
-          <span class="btn-tip-emoji" aria-hidden="true"><img class="ico ico-lg" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /></span>
-          <span class="btn-tip-text">Mời cà phê</span>
+        <button type="button" id="btn-top-bell" class="top-icon-btn hidden" aria-label="Thông báo">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+          <span id="top-bell-count" class="top-bell-count hidden"></span>
+        </button>
+        <button type="button" id="btn-top-invite" class="top-icon-btn hidden" aria-label="Mời bạn vào nhóm">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M19 8v6M16 11h6"/></svg>
         </button>
       </div>
     </div>
@@ -113,312 +130,337 @@
 
   <main class="container">
     <button id="pending-banner" class="pending-banner hidden" type="button"></button>
+    <div id="host-login-bar" class="host-login-bar hidden" role="status">
+      <img class="ico" src="/static/img/icons/key.svg" alt="" aria-hidden="true" />
+      <span>Nhóm này cần host <strong>đăng nhập</strong> để sửa buổi, đánh dấu đã thu và cài đặt. Xem và trả tiền vẫn như cũ.</span>
+      <button type="button" class="btn btn-primary btn-sm" data-open-login="host">Đăng nhập</button>
+    </div>
     <!-- TAB 1: ACTIVE SESSION -->
     <section id="tab-session" class="tab-panel active">
-      <div id="signups-card" class="card signups-card hidden">
-        <div class="signups-head">
-          <img class="ico-lg" src="/static/img/icons/calendar.svg" alt="" aria-hidden="true" />
-          <div class="signups-head-text">
-            <h3>Đăng ký buổi tới</h3>
-            <p class="muted small">Gửi link vào nhóm Zalo — ai đánh tự ghi tên giữ chỗ.</p>
+      <div id="session-home" class="session-home">
+        <div id="me-todo" class="card me-todo hidden" aria-live="polite"></div>
+        <div id="notice-banner" class="notice-banner hidden" role="region" aria-live="polite" aria-label="Thông báo"></div>
+        <div id="streak-home" class="streak-chip hidden" aria-live="polite"></div>
+        <div id="signups-card" class="card signups-card hidden">
+          <div class="signups-head">
+            <img class="ico-lg" src="/static/img/icons/calendar.svg" alt="" aria-hidden="true" />
+            <div class="signups-head-text">
+              <h3>Đăng ký buổi tới</h3>
+              <p class="muted small">Gửi link vào nhóm Zalo — ai đánh tự ghi tên giữ chỗ.</p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-signup-new">+ Tạo lịch</button>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-signup-new">+ Tạo lịch</button>
+          <div id="signups-list" class="signups-list"></div>
         </div>
-        <div id="signups-list" class="signups-list"></div>
-        <button type="button" id="btn-open-tour-intro" class="open-tour-intro hidden">
-          <img class="ico" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />
-          <span>Tổ chức <strong>giải mở có lệ phí</strong> cho nhiều CLB?</span>
-          <span class="open-tour-intro-go">Tạo giải →</span>
+        <div id="session-empty" class="card empty-state hidden">
+          <div class="empty-icon-circle">
+            <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 18c0 2 1.34 3.5 3 3.5s3-1.5 3-3.5v-1H9v1z" fill="currentColor" fill-opacity="0.25"/>
+              <line x1="9" y1="17" x2="15" y2="17" stroke-width="2"/>
+              <path d="M9 17L4 4.5"/>
+              <path d="M10.2 17L7.8 4.2"/>
+              <path d="M12 17V3.8"/>
+              <path d="M13.8 17l2.4-12.8"/>
+              <path d="M15 17l5-12.5"/>
+              <path d="M7.2 13.5c1.4.8 3.2 1.2 4.8 1.2s3.4-.4 4.8-1.2" stroke-width="1.6"/>
+              <path d="M5.5 9c1.9 1.1 4.2 1.7 6.5 1.7s4.6-.6 6.5-1.7" stroke-width="1.6"/>
+              <path d="M4 4.5c2.4.9 5.1 1.4 8 1.4s5.6-.5 8-1.4" stroke-width="1.8"/>
+              <path d="M4 4.5c1.2 4.5 3.2 9 5 12.5"/>
+              <path d="M20 4.5c-1.2 4.5-3.2 9-5 12.5"/>
+            </svg>
+          </div>
+          <h2>Chưa có buổi đánh nào được mở</h2>
+          <p>Tạo buổi đánh mới để bắt đầu nhập tiền sân, cầu, gửi xe 5k, bánh và cà phê cho nhóm.</p>
+          <div class="empty-actions">
+            <button class="btn btn-primary btn-gradient" id="btn-empty-new-session">+ Tạo buổi đánh mới</button>
+            <button class="btn btn-secondary" id="btn-goto-members">Quản lý thành viên cố định</button>
+          </div>
+        </div>
+        <div id="history-no-group" class="no-group-placeholder card hidden">
+          <div class="no-group-icon">📜</div>
+          <h3>Chưa có dữ liệu Lịch sử</h3>
+          <p class="muted">Lịch sử các buổi đánh được lưu trữ riêng theo từng nhóm cầu lông. Vui lòng tham gia hoặc tạo nhóm để xem lại lịch sử các buổi chơi.</p>
+          <button type="button" class="btn btn-primary btn-gradient btn-open-gate-trigger">
+            🔑 Tham gia hoặc Tạo nhóm ngay
+          </button>
+        </div>
+        <div id="debts-card" class="card debts-card hidden">
+          <div class="section-head">
+            <div>
+              <h2>Công nợ chưa trả</h2>
+              <p class="muted small" id="debts-sub"></p>
+            </div>
+            <strong class="debts-total" id="debts-total"></strong>
+          </div>
+          <div id="debts-list" class="debts-list"></div>
+        </div>
+        <div id="history-content-box" class="card">
+          <div class="section-head">
+            <div>
+              <h2>Lịch sử các buổi đánh</h2>
+              <p class="muted small">Chọn một buổi để xem chi tiết, quét VietQR hoặc đánh dấu đã chuyển khoản.</p>
+            </div>
+            <button class="btn btn-primary btn-sm btn-gradient" id="btn-history-new-session">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+              <span>Tạo buổi mới</span>
+            </button>
+          </div>
+          <div id="history-list" class="history-list"></div>
+        </div>
+        <button type="button" id="fab-new-session" class="fab-new-session hidden" aria-label="Tạo buổi mới">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Tạo buổi</span>
         </button>
       </div>
+      <div id="session-detail" class="session-detail hidden">
+        <button type="button" id="btn-session-back" class="session-back">‹ Buổi chơi</button>
+        <div id="session-workspace" class="hidden">
+          <!-- Session Header Card -->
+          <div class="card session-header-card">
+            <div class="session-header-top">
+              <div>
+                <div class="badge-row">
+                  <span id="sess-status-badge" class="badge badge-open">🟢 Đang thu tiền</span>
+                  <span id="sess-date-badge" class="badge badge-neutral"></span>
+                  <span id="sess-template-badge" class="badge badge-template hidden">Mẫu mặc định</span>
+                </div>
+                <h2 id="sess-title" class="session-title"></h2>
+                <p id="sess-notes" class="session-notes-text"></p>
+              </div>
+              <div class="header-actions">
+                <button class="btn btn-secondary btn-sm" id="btn-clone-session" type="button" title="Tạo buổi mới dựa trên thông tin buổi này">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect width="13" height="13" x="9" y="9" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span class="btn-text-full">Giống buổi này</span>
+                  <span class="btn-text-short">Giống</span>
+                </button>
+                <button class="btn btn-secondary btn-sm btn-template-toggle owner-only" id="btn-toggle-template" type="button" title="Bật hoặc Tắt làm mẫu mặc định">
+                  <span class="btn-template-star" aria-hidden="true">☆</span>
+                  <span class="btn-text-full">Đặt làm mẫu</span>
+                  <span class="btn-text-short">Đặt mẫu</span>
+                </button>
+                <button class="btn btn-secondary btn-sm" id="btn-edit-session" type="button" title="Chỉnh sửa buổi">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+                  <span class="btn-text-full">Sửa buổi</span>
+                  <span class="btn-text-short">Sửa</span>
+                </button>
+                <button class="btn btn-primary btn-sm btn-gradient" id="btn-new-session-top" type="button" title="Tạo buổi mới">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+                  <span class="btn-text-full">Buổi mới</span>
+                  <span class="btn-text-short">Mới</span>
+                </button>
+              </div>
+            </div>
 
-      <div id="open-tours-card" class="card signups-card open-tours-card hidden">
-        <div class="signups-head">
-          <img class="ico-lg" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />
-          <div class="signups-head-text">
-            <h3>Giải đấu mở</h3>
-            <p class="muted small">VĐV mọi CLB tự đăng ký qua link, lệ phí chuyển thẳng vào tài khoản ban tổ chức.</p>
-          </div>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-open-tour-new">+ Tạo giải</button>
-        </div>
-        <div id="open-tours-list" class="signups-list"></div>
-      </div>
+            <div class="kpi-grid">
+              <div class="kpi-box kpi-box-spent">
+                <div class="kpi-icon-pill">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
+                </div>
+                <div class="kpi-content">
+                  <span class="kpi-label">Tổng chi phí</span>
+                  <strong id="kpi-total-spent" class="kpi-value">0đ</strong>
+                </div>
+              </div>
+              <div class="kpi-box kpi-box-members">
+                <div class="kpi-icon-pill">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                </div>
+                <div class="kpi-content">
+                  <span class="kpi-label">Người tham gia</span>
+                  <strong id="kpi-participants" class="kpi-value">0</strong>
+                </div>
+              </div>
+              <div class="kpi-box kpi-box-status">
+                <div class="kpi-icon-pill">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
+                </div>
+                <div class="kpi-content">
+                  <span class="kpi-label">Tiến độ thu tiền</span>
+                  <strong id="kpi-transfers" class="kpi-value">0 / 0</strong>
+                  <div class="kpi-progress-bar"><div id="kpi-progress-fill" class="kpi-progress-fill"></div></div>
+                </div>
+              </div>
+            </div>
 
-      <div id="session-empty" class="card empty-state hidden">
-        <div class="empty-icon-circle">
-          <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 18c0 2 1.34 3.5 3 3.5s3-1.5 3-3.5v-1H9v1z" fill="currentColor" fill-opacity="0.25"/>
-            <line x1="9" y1="17" x2="15" y2="17" stroke-width="2"/>
-            <path d="M9 17L4 4.5"/>
-            <path d="M10.2 17L7.8 4.2"/>
-            <path d="M12 17V3.8"/>
-            <path d="M13.8 17l2.4-12.8"/>
-            <path d="M15 17l5-12.5"/>
-            <path d="M7.2 13.5c1.4.8 3.2 1.2 4.8 1.2s3.4-.4 4.8-1.2" stroke-width="1.6"/>
-            <path d="M5.5 9c1.9 1.1 4.2 1.7 6.5 1.7s4.6-.6 6.5-1.7" stroke-width="1.6"/>
-            <path d="M4 4.5c2.4.9 5.1 1.4 8 1.4s5.6-.5 8-1.4" stroke-width="1.8"/>
-            <path d="M4 4.5c1.2 4.5 3.2 9 5 12.5"/>
-            <path d="M20 4.5c-1.2 4.5-3.2 9-5 12.5"/>
-          </svg>
-        </div>
-        <h2>Chưa có buổi đánh nào được mở</h2>
-        <p>Tạo buổi đánh mới để bắt đầu nhập tiền sân, cầu, gửi xe 5k, bánh và cà phê cho nhóm.</p>
-        <div class="empty-actions">
-          <button class="btn btn-primary btn-gradient" id="btn-empty-new-session">+ Tạo buổi đánh mới</button>
-          <button class="btn btn-secondary" id="btn-goto-members">Quản lý thành viên cố định</button>
-        </div>
-      </div>
-
-      <div id="session-workspace" class="hidden">
-        <!-- Session Header Card -->
-        <div class="card session-header-card">
-          <div class="session-header-top">
-            <div>
-              <div class="badge-row">
-                <span id="sess-status-badge" class="badge badge-open">🟢 Đang thu tiền</span>
-                <span id="sess-date-badge" class="badge badge-neutral"></span>
-                <span id="sess-template-badge" class="badge badge-template hidden">Mẫu mặc định</span>
-              </div>
-              <h2 id="sess-title" class="session-title"></h2>
-              <p id="sess-notes" class="session-notes-text"></p>
-            </div>
-            <div class="header-actions">
-              <button class="btn btn-secondary btn-sm" id="btn-clone-session" type="button" title="Tạo buổi mới dựa trên thông tin buổi này">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect width="13" height="13" x="9" y="9" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                <span class="btn-text-full">Giống buổi này</span>
-                <span class="btn-text-short">Giống</span>
-              </button>
-              <button class="btn btn-secondary btn-sm btn-template-toggle owner-only" id="btn-toggle-template" type="button" title="Bật hoặc Tắt làm mẫu mặc định">
-                <span class="btn-template-star" aria-hidden="true">☆</span>
-                <span class="btn-text-full">Đặt làm mẫu</span>
-                <span class="btn-text-short">Đặt mẫu</span>
-              </button>
-              <button class="btn btn-secondary btn-sm" id="btn-edit-session" type="button" title="Chỉnh sửa buổi">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-                <span class="btn-text-full">Sửa buổi</span>
-                <span class="btn-text-short">Sửa</span>
-              </button>
-              <button class="btn btn-primary btn-sm btn-gradient" id="btn-new-session-top" type="button" title="Tạo buổi mới">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                <span class="btn-text-full">Buổi mới</span>
-                <span class="btn-text-short">Mới</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="kpi-grid">
-            <div class="kpi-box kpi-box-spent">
-              <div class="kpi-icon-pill">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
-              </div>
-              <div class="kpi-content">
-                <span class="kpi-label">Tổng chi phí</span>
-                <strong id="kpi-total-spent" class="kpi-value">0đ</strong>
-              </div>
-            </div>
-            <div class="kpi-box kpi-box-members">
-              <div class="kpi-icon-pill">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-              </div>
-              <div class="kpi-content">
-                <span class="kpi-label">Người tham gia</span>
-                <strong id="kpi-participants" class="kpi-value">0</strong>
-              </div>
-            </div>
-            <div class="kpi-box kpi-box-status">
-              <div class="kpi-icon-pill">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
-              </div>
-              <div class="kpi-content">
-                <span class="kpi-label">Tiến độ thu tiền</span>
-                <strong id="kpi-transfers" class="kpi-value">0 / 0</strong>
-                <div class="kpi-progress-bar"><div id="kpi-progress-fill" class="kpi-progress-fill"></div></div>
-              </div>
-            </div>
+            <div id="session-lock-box" class="session-lock-box hidden"></div>
+            <div id="session-guest-note" class="guest-note hidden"></div>
+            <div id="session-deposit-box" class="session-deposit-box hidden"></div>
+            <div id="session-warnings" class="warning-banner hidden"></div>
           </div>
 
-          <div id="session-guest-note" class="guest-note hidden"></div>
-          <div id="session-deposit-box" class="session-deposit-box hidden"></div>
-          <div id="session-warnings" class="warning-banner hidden"></div>
-        </div>
-
-        <!-- Quick Add Expenses: Modern Grid with Crisp SVGs -->
-        <div class="card">
-          <div class="section-head">
-            <div>
-              <h3>Nhập nhanh chi phí</h3>
-              <p class="muted small">Bấm chọn loại chi để nhập tiền và chia tự động.</p>
+          <!-- Quick Add Expenses: Modern Grid with Crisp SVGs -->
+          <div class="card">
+            <div class="section-head">
+              <div>
+                <h3>Nhập nhanh chi phí</h3>
+                <p class="muted small">Bấm chọn loại chi để nhập tiền và chia tự động.</p>
+              </div>
             </div>
-          </div>
-          <div class="quick-add-grid">
-            <button class="quick-tile tile-court" data-quick-cat="court">
-              <div class="tile-icon-wrap">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="12" x2="12" y1="5" y2="19"/><line x1="2" x2="22" y1="12" y2="12"/><circle cx="12" cy="12" r="2.5"/></svg>
-              </div>
-              <div class="tile-info">
-                <strong>Tiền sân</strong>
-                <span>Theo giờ sân</span>
-              </div>
-              <div class="tile-add-icon">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-              </div>
-            </button>
-            <button class="quick-tile tile-shuttle" data-quick-cat="shuttle">
-              <div class="tile-icon-wrap">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="tile-svg">
-                  <path d="M9.5 19.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V17h-5v2.5z" fill="currentColor" fill-opacity="0.25"/>
-                  <path d="M7 14c1.5.8 3.5 1 5 1s3.5-.2 5-1"/>
-                  <path d="M5.5 10c2 1 4.5 1.5 6.5 1.5s4.5-.5 6.5-1.5"/>
-                  <path d="M4 4l3.5 13"/>
-                  <path d="M8 3.5l2 13.5"/>
-                  <path d="M12 3v14"/>
-                  <path d="M16 3.5l-2 13.5"/>
-                  <path d="M20 4l-3.5 13"/>
-                  <path d="M4 4c2.5-1 5.5-1.5 8-1.5s5.5.5 8 1.5"/>
-                </svg>
-              </div>
-              <div class="tile-info">
-                <strong>Tiền cầu</strong>
-                <span>Cầu đánh trận</span>
-              </div>
-              <div class="tile-add-icon">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-              </div>
-            </button>
-            <button class="quick-tile tile-parking" data-quick-cat="parking">
-              <div class="tile-icon-wrap">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><rect width="18" height="18" x="3" y="3" rx="4"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg>
-              </div>
-              <div class="tile-info">
-                <strong>Gửi xe</strong>
-                <span>5k/xe linh hoạt</span>
-              </div>
-              <div class="tile-add-icon">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-              </div>
-            </button>
-            <button class="quick-tile tile-snack" data-quick-cat="snack">
-              <div class="tile-icon-wrap">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="tile-svg"><circle cx="9" cy="7" r="2"/><path d="M7.2 7.9 3 11v9c0 .6.4 1 1 1h16c.6 0 1-.4 1-1v-9c0-2-3-6-7-8l-3.6 2.6"/><path d="M16 13H3"/><path d="M16 17H3"/></svg>
-              </div>
-              <div class="tile-info">
-                <strong>Bánh ngọt</strong>
-                <span>Bánh / đồ ăn</span>
-              </div>
-              <div class="tile-add-icon">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-              </div>
-            </button>
-            <button class="quick-tile tile-drink" data-quick-cat="drink">
-              <div class="tile-icon-wrap">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" x2="6" y1="2" y2="4"/><line x1="10" x2="10" y1="2" y2="4"/><line x1="14" x2="14" y1="2" y2="4"/></svg>
-              </div>
-              <div class="tile-info">
-                <strong>Nước uống</strong>
-                <span>Trà đào / Cà phê</span>
-              </div>
-              <div class="tile-add-icon">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-              </div>
-            </button>
-            <button class="quick-tile tile-other" data-quick-cat="other">
-              <div class="tile-icon-wrap">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1Z"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/></svg>
-              </div>
-              <div class="tile-info">
-                <strong>Khoản khác</strong>
-                <span>Cước / quấn cán</span>
-              </div>
-              <div class="tile-add-icon">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-              </div>
-            </button>
-          </div>
-          <div id="expenses-list" class="expenses-list"></div>
-          <div id="session-shuttle-box" class="session-shuttle-box hidden" aria-live="polite"></div>
-        </div>
-
-        <!-- Settlements (Who pays whom + VietQR + Tick Paid) -->
-        <div class="card">
-          <div class="section-head">
-            <div>
-              <h3>Cân đối chuyển khoản tối ưu</h3>
-              <p class="muted small">Tự động gom gọn thành ít lượt chuyển nhất. Bấm quét VietQR tức thì.</p>
-            </div>
-            <div class="share-buttons">
-              <button class="btn btn-secondary btn-sm" id="btn-share-image" type="button" title="Tạo ảnh tổng kết để gửi nhóm">
-                <img class="ico" src="/static/img/icons/picture.svg" alt="" aria-hidden="true" /> <span>Ảnh gửi nhóm</span>
+            <div class="quick-add-grid">
+              <button class="quick-tile tile-court" data-quick-cat="court">
+                <div class="tile-icon-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="12" x2="12" y1="5" y2="19"/><line x1="2" x2="22" y1="12" y2="12"/><circle cx="12" cy="12" r="2.5"/></svg>
+                </div>
+                <div class="tile-info">
+                  <strong>Tiền sân</strong>
+                  <span>Theo giờ sân</span>
+                </div>
+                <div class="tile-add-icon">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+                </div>
               </button>
-              <button class="btn btn-zalo btn-sm" id="btn-copy-zalo" type="button" title="Sao chép nội dung gửi Zalo">
-                <span class="btn-copy-icon">
-                  <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                </span>
-                <span>Copy gửi Zalo</span>
+              <button class="quick-tile tile-shuttle" data-quick-cat="shuttle">
+                <div class="tile-icon-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="tile-svg">
+                    <path d="M9.5 19.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V17h-5v2.5z" fill="currentColor" fill-opacity="0.25"/>
+                    <path d="M7 14c1.5.8 3.5 1 5 1s3.5-.2 5-1"/>
+                    <path d="M5.5 10c2 1 4.5 1.5 6.5 1.5s4.5-.5 6.5-1.5"/>
+                    <path d="M4 4l3.5 13"/>
+                    <path d="M8 3.5l2 13.5"/>
+                    <path d="M12 3v14"/>
+                    <path d="M16 3.5l-2 13.5"/>
+                    <path d="M20 4l-3.5 13"/>
+                    <path d="M4 4c2.5-1 5.5-1.5 8-1.5s5.5.5 8 1.5"/>
+                  </svg>
+                </div>
+                <div class="tile-info">
+                  <strong>Tiền cầu</strong>
+                  <span>Cầu đánh trận</span>
+                </div>
+                <div class="tile-add-icon">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+                </div>
+              </button>
+              <button class="quick-tile tile-parking" data-quick-cat="parking">
+                <div class="tile-icon-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><rect width="18" height="18" x="3" y="3" rx="4"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg>
+                </div>
+                <div class="tile-info">
+                  <strong>Gửi xe</strong>
+                  <span>5k/xe linh hoạt</span>
+                </div>
+                <div class="tile-add-icon">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+                </div>
+              </button>
+              <button class="quick-tile tile-snack" data-quick-cat="snack">
+                <div class="tile-icon-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="tile-svg"><circle cx="9" cy="7" r="2"/><path d="M7.2 7.9 3 11v9c0 .6.4 1 1 1h16c.6 0 1-.4 1-1v-9c0-2-3-6-7-8l-3.6 2.6"/><path d="M16 13H3"/><path d="M16 17H3"/></svg>
+                </div>
+                <div class="tile-info">
+                  <strong>Bánh ngọt</strong>
+                  <span>Bánh / đồ ăn</span>
+                </div>
+                <div class="tile-add-icon">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+                </div>
+              </button>
+              <button class="quick-tile tile-drink" data-quick-cat="drink">
+                <div class="tile-icon-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" x2="6" y1="2" y2="4"/><line x1="10" x2="10" y1="2" y2="4"/><line x1="14" x2="14" y1="2" y2="4"/></svg>
+                </div>
+                <div class="tile-info">
+                  <strong>Nước uống</strong>
+                  <span>Trà đào / Cà phê</span>
+                </div>
+                <div class="tile-add-icon">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+                </div>
+              </button>
+              <button class="quick-tile tile-other" data-quick-cat="other">
+                <div class="tile-icon-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1Z"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/></svg>
+                </div>
+                <div class="tile-info">
+                  <strong>Khoản khác</strong>
+                  <span>Cước / quấn cán</span>
+                </div>
+                <div class="tile-add-icon">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+                </div>
               </button>
             </div>
+            <div id="expenses-list" class="expenses-list"></div>
+            <div id="session-shuttle-box" class="session-shuttle-box hidden" aria-live="polite"></div>
+            <div id="session-shuttle-split" class="session-shuttle-split hidden"></div>
           </div>
-          <div id="session-highlights" class="session-highlights hidden" aria-live="polite"></div>
-          <div id="session-fund-box" class="session-fund-box hidden" aria-live="polite"></div>
-          <div id="settlements-list" class="settlements-list"></div>
-        </div>
 
-        <!-- Per-member Breakdown Table & Mobile Cards -->
-        <div class="card">
-          <div class="section-head">
-            <div>
-              <h3>Chi tiết từng thành viên</h3>
-              <p class="muted small">Từng khoản chi tiêu, người trả chung / trả kèm 🔗 và cân đối thu/chi.</p>
+          <!-- Settlements (Who pays whom + VietQR + Tick Paid) -->
+          <div class="card">
+            <div class="section-head">
+              <div>
+                <h3>Cân đối chuyển khoản tối ưu</h3>
+                <p class="muted small">Tự động gom gọn thành ít lượt chuyển nhất. Bấm quét VietQR tức thì.</p>
+              </div>
+              <div class="share-buttons">
+                <button class="btn btn-zalo btn-sm" id="btn-zalo-short" type="button" title="Tin ngắn: số người, số tiền, bao nhiêu bạn đã trả + link trả tiền">
+                  <span>Gửi vào nhóm Zalo</span>
+                </button>
+                <button class="btn btn-secondary btn-sm" id="btn-share-image" type="button" title="Tạo ảnh tổng kết để gửi nhóm">
+                  <img class="ico" src="/static/img/icons/picture.svg" alt="" aria-hidden="true" /> <span>Ảnh gửi nhóm</span>
+                </button>
+                <button class="btn btn-secondary btn-sm" id="btn-copy-zalo" type="button" title="Tin dài: chi tiết từng khoản và từng lượt chuyển">
+                  <span class="btn-copy-icon">
+                    <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                  </span>
+                  <span>Tin chi tiết</span>
+                </button>
+              </div>
             </div>
+            <label id="zalo-greeting-toggle" class="zalo-greeting-toggle hidden"><input type="checkbox" id="zalo-greeting-check" checked /> <span></span></label>
+            <div id="session-khai-xuan" class="session-khai-xuan hidden" aria-live="polite"></div>
+            <div id="session-highlights" class="session-highlights hidden" aria-live="polite"></div>
+            <div id="session-levels-box" class="session-levels-box hidden" aria-live="polite"></div>
+            <div id="session-fund-box" class="session-fund-box hidden" aria-live="polite"></div>
+            <div id="settlements-list" class="settlements-list"></div>
           </div>
-          <!-- Desktop table view -->
-          <div class="table-wrap desktop-only">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Thành viên</th>
-                  <th class="num">Sân</th>
-                  <th class="num">Cầu</th>
-                  <th class="num">Xe</th>
-                  <th class="num">Bánh</th>
-                  <th class="num">Nước/Khác</th>
-                  <th class="num">Thực tiêu</th>
-                  <th class="num">Đã ứng</th>
-                  <th class="num">Cân đối</th>
-                  <th>Trả chung</th>
-                </tr>
-              </thead>
-              <tbody id="breakdown-tbody"></tbody>
-            </table>
+
+          <!-- Per-member Breakdown Table & Mobile Cards -->
+          <div class="card">
+            <div class="section-head">
+              <div>
+                <h3>Chi tiết từng thành viên</h3>
+                <p class="muted small">Từng khoản chi tiêu, người trả chung / trả kèm 🔗 và cân đối thu/chi.</p>
+              </div>
+            </div>
+            <!-- Desktop table view -->
+            <div class="table-wrap desktop-only">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Thành viên</th>
+                    <th class="num">Sân</th>
+                    <th class="num">Cầu</th>
+                    <th class="num">Xe</th>
+                    <th class="num">Bánh</th>
+                    <th class="num">Nước/Khác</th>
+                    <th class="num">Thực tiêu</th>
+                    <th class="num">Đã ứng</th>
+                    <th class="num">Cân đối</th>
+                    <th>Trả chung</th>
+                  </tr>
+                </thead>
+                <tbody id="breakdown-tbody"></tbody>
+              </table>
+            </div>
+            <!-- Mobile cards view for iPhone / smartphones -->
+            <div id="breakdown-cards" class="breakdown-cards mobile-only"></div>
           </div>
-          <!-- Mobile cards view for iPhone / smartphones -->
-          <div id="breakdown-cards" class="breakdown-cards mobile-only"></div>
         </div>
+        <div id="session-actbar" class="session-actbar hidden" role="toolbar" aria-label="Việc trong buổi"></div>
       </div>
     </section>
 
-    <!-- TAB 2: HISTORY -->
-    <section id="tab-history" class="tab-panel">
-      <!-- PLACEHOLDER WHEN NO GROUP -->
-      <div id="history-no-group" class="no-group-placeholder card hidden">
-        <div class="no-group-icon">📜</div>
-        <h3>Chưa có dữ liệu Lịch sử</h3>
-        <p class="muted">Lịch sử các buổi đánh được lưu trữ riêng theo từng nhóm cầu lông. Vui lòng tham gia hoặc tạo nhóm để xem lại lịch sử các buổi chơi.</p>
-        <button type="button" class="btn btn-primary btn-gradient btn-open-gate-trigger">
-          🔑 Tham gia hoặc Tạo nhóm ngay
-        </button>
-      </div>
 
-      <div id="debts-card" class="card debts-card hidden">
-        <div class="section-head">
-          <div>
-            <h2>Công nợ chưa trả</h2>
-            <p class="muted small" id="debts-sub"></p>
-          </div>
-          <strong class="debts-total" id="debts-total"></strong>
-        </div>
-        <div id="debts-list" class="debts-list"></div>
+    <!-- THÀNH TÍCH: xếp hạng, nhìn lại -->
+    <section id="tab-stats" class="tab-panel">
+      <div id="stats-no-group" class="no-group-placeholder card hidden">
+        <img class="ico-lg" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />
+        <h3>Thành tích của nhóm</h3>
+        <p class="muted">Xếp hạng, tiến bộ 30 ngày và Nhìn lại tháng / năm được tính từ buổi chơi và trận đấu của nhóm.</p>
+        <button type="button" class="btn btn-primary btn-gradient btn-open-gate-trigger">Tham gia hoặc tạo nhóm</button>
       </div>
-
+      <div id="login-offer-stats" class="card login-offer hidden"></div>
       <div id="recap-card" class="card recap-card hidden">
         <img class="recap-card-ico" src="/static/img/icons/recap.svg" alt="" aria-hidden="true" />
         <div class="recap-card-text">
@@ -430,23 +472,77 @@
           <button type="button" class="btn btn-primary btn-sm" data-recap-open="year" id="btn-recap-year">Cả năm</button>
         </div>
       </div>
-
-      <div id="history-content-box" class="card">
-        <div class="section-head">
+      <div id="streak-stats" class="streak-chip hidden" aria-live="polite"></div>
+      <div id="khai-xuan-card" class="card khai-xuan-card hidden" aria-live="polite"></div>
+      <div id="shuttle-points-card" class="card shuttle-points-card hidden" aria-live="polite"></div>
+      <div class="card ranking-card" id="ranking-card">
+        <div class="section-head ranking-head">
           <div>
-            <h2>Lịch sử các buổi đánh</h2>
-            <p class="muted small">Chọn một buổi để xem chi tiết, quét VietQR hoặc đánh dấu đã chuyển khoản.</p>
+            <h2>🏆 Xếp hạng nhóm</h2>
+            <p class="muted small">Kết thúc trận trên Bảng điểm rồi bấm <strong>💾 Lưu kết quả cho nhóm</strong> — điểm Elo của mọi người tự cập nhật.</p>
           </div>
-          <button class="btn btn-primary btn-sm btn-gradient" id="btn-history-new-session">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-            <span>Tạo buổi mới</span>
-          </button>
+          <div class="ranking-head-actions">
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-ranking-refresh" title="Tải lại xếp hạng">↻ Tải lại</button>
+          </div>
         </div>
-        <div id="history-list" class="history-list"></div>
+        <div id="ranking-body" aria-live="polite"></div>
       </div>
     </section>
 
-    <!-- TAB 3: MEMBERS -->
+    <!-- KHÁM PHÁ: mục con ở trên, bấm hoặc vuốt ngang -->
+    <section id="tab-discover" class="tab-panel">
+      <div class="discover-tabs" role="tablist" aria-label="Mục khám phá">
+        <button type="button" role="tab" data-discover="keo" class="hidden" aria-selected="false">Tìm kèo</button>
+        <button type="button" role="tab" data-discover="giai" aria-selected="false">Giải đấu</button>
+        <button type="button" role="tab" data-discover="dua" class="hidden" aria-selected="false">Thi đua</button>
+        <button type="button" role="tab" data-discover="tin" aria-selected="false">Bản tin</button>
+        <button type="button" role="tab" data-discover="uu" aria-selected="false">Ưu đãi</button>
+      </div>
+      <div id="discover-pane-keo" class="discover-pane hidden" aria-live="polite"></div>
+      <div id="discover-pane-giai" class="discover-pane hidden" aria-live="polite"></div>
+      <div id="discover-pane-dua" class="discover-pane hidden" aria-live="polite"></div>
+      <div id="discover-pane-tin" class="discover-pane hidden" aria-live="polite"></div>
+      <div id="discover-pane-uu" class="discover-pane hidden">
+        <p class="discover-note">Thẻ có nhãn <strong>Tài trợ</strong> hoặc <strong>Liên kết tiếp thị</strong> là của đối tác. SmashPay không bán số điện thoại hay dữ liệu của nhóm.</p>
+        <div id="discover-uu-empty" class="discover-empty hidden">Chưa có ưu đãi nào lúc này.</div>
+        <section id="monetization-shelf" class="card monetization-shelf hidden" aria-label="Gợi ý đồ cầu lông và ưu đãi">
+          <div class="monetization-head">
+            <div class="monetization-title-wrap">
+              <span class="monetization-icon-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18c0 2 1.34 3.5 3 3.5s3-1.5 3-3.5v-1H9v1z" fill="currentColor" fill-opacity="0.22"/><line x1="9" y1="17" x2="15" y2="17" stroke-width="2"/><path d="M9 17L4 4.5"/><path d="M12 17V3.8"/><path d="M15 17l5-12.5"/><path d="M5.5 9c1.9 1.1 4.2 1.7 6.5 1.7s4.6-.6 6.5-1.7" stroke-width="1.6"/><path d="M4 4.5c2.4.9 5.1 1.4 8 1.4s5.6-.5 8-1.4" stroke-width="1.8"/></svg>
+              </span>
+              <div>
+                <h3>Góc cầu lông &amp; Ưu đãi</h3>
+                <p class="muted small">Đồ tiêu hao &amp; ưu đãi chọn lọc dành riêng cho nhóm đánh cầu</p>
+              </div>
+            </div>
+            <span class="monetization-disclosure">Đối tác</span>
+          </div>
+          <button type="button" id="advisor-promo" class="advisor-promo hidden" data-open-advisor="shelf">
+            <img class="advisor-promo-art" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" />
+            <span class="advisor-promo-text">
+              <strong>Chưa biết chọn vợt nào?</strong>
+              <span>Trả lời vài câu — SmashPay gợi ý vợt, cước và độ căng hợp tay bạn.</span>
+            </span>
+            <span class="advisor-promo-cta">Tư vấn ngay →</span>
+          </button>
+          <div id="monetization-sponsor-wrap" class="hidden"></div>
+          <div id="aff-carousel" class="aff-carousel hidden">
+            <button type="button" class="aff-nav aff-prev" id="aff-prev" aria-label="Sản phẩm trước">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <div id="monetization-affiliates-grid" class="affiliate-track hidden" role="list"></div>
+            <button type="button" class="aff-nav aff-next" id="aff-next" aria-label="Sản phẩm sau">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+          </div>
+          <div id="aff-dots" class="aff-dots hidden"></div>
+          <p id="aff-disclosure" class="aff-disclosure hidden">Liên kết tiếp thị · SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua các thẻ trên, giá bạn trả không đổi.</p>
+        </section>
+      </div>
+    </section>
+
+    <!-- NHÓM: thành viên, quỹ, kho cầu, công cụ chủ nhóm -->
     <section id="tab-members" class="tab-panel">
       <!-- PLACEHOLDER WHEN NO GROUP -->
       <div id="members-no-group" class="no-group-placeholder card hidden">
@@ -457,6 +553,9 @@
           🔑 Tham gia hoặc Tạo nhóm ngay
         </button>
       </div>
+
+      <div id="group-summary" class="card group-summary hidden" aria-live="polite"></div>
+      <div id="account-card" class="card account-card hidden" aria-live="polite"></div>
 
       <div id="members-content-box" class="card">
         <div class="section-head">
@@ -472,13 +571,17 @@
         <div id="members-list" class="members-list"></div>
       </div>
 
+      <p class="tab-sec-label group-only">Quỹ và kho cầu</p>
       <!-- Quỹ nhóm (nội dung do app.js vẽ) -->
       <div id="fund-card" class="card fund-card hidden" aria-live="polite"></div>
 
       <!-- Kho cầu (nội dung do app.js vẽ) -->
       <div id="shuttle-card" class="card shuttle-card hidden" aria-live="polite"></div>
-      <div id="autopay-card" class="card autopay-card hidden" aria-live="polite"></div>
 
+      <!-- Dư / bù của host (Đợt 3.4, chỉ máy chủ nhóm) -->
+      <div id="host-pnl-card" class="card host-pnl-card owner-only hidden" aria-live="polite"></div>
+
+      <p class="tab-sec-label group-only">Mã mời, thiết bị và công cụ chủ nhóm</p>
       <!-- THẺ QUẢN LÝ NHÓM & CÀI ĐẶT (Nằm trong Trang Thành viên, bên dưới Danh sách) -->
       <div id="group-bar" class="card group-card-box hidden">
         <div class="group-card-header">
@@ -558,275 +661,300 @@
           </div>
         </div>
 
+        <!-- Lời chúc & kỷ niệm (chỉ chủ nhóm): tắt cho cả nhóm -->
+        <label id="notice-switch" class="notice-switch owner-only hidden">
+          <input type="checkbox" id="notice-switch-input" checked />
+          <span><strong>Lời chúc &amp; kỷ niệm</strong><small>Lời chúc ngày lễ, mốc của nhóm trên tab Buổi chơi và trong tin gửi Zalo. Tắt là tắt cho cả nhóm.</small></span>
+        </label>
+
         <!-- 4. Gói PRO của nhóm (chỉ chủ nhóm; nội dung do app.js vẽ) -->
         <div id="group-pro-card" class="group-pro-card owner-only hidden" aria-live="polite"></div>
+      </div>
+      <div id="guest-book-card" class="card guest-book-card hidden" aria-live="polite"></div>
+      <div id="passes-card" class="card passes-card hidden" aria-live="polite"></div>
+      <div id="autopay-card" class="card autopay-card hidden" aria-live="polite"></div>
+      <div id="install-card" class="card install-card hidden" aria-live="polite"></div>
+      <p class="tab-sec-label">Khác</p>
+      <div class="row-list" id="group-other-list">
+        <button type="button" class="row-link" data-open-advisor="group">
+          <img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /><span>Tư vấn chọn vợt và luật cầu lông</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+              <button type="button" id="btn-tip-coffee" class="row-link btn-tip-coffee hidden" title="Mời tác giả ly cà phê ủng hộ duy trì SmashPay">
+                <span class="btn-tip-emoji" aria-hidden="true"><img class="ico ico-lg" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /></span>
+                <span class="btn-tip-text">Mời tác giả ly cà phê</span>
+              </button>
+      </div>
+      <div id="app-support-footer" class="app-support-footer hidden">
+        <span>SmashPay miễn phí cho cộng đồng cầu lông</span>
+        <span id="footer-tip-wrap" class="hidden"> · <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip"><img class="ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời tác giả ly cà phê</button></span>
+        <span id="footer-ads-wrap" class="hidden"> · <button type="button" id="btn-footer-advertise" class="btn-link-tip btn-link-ads"><img class="ico" src="/static/img/icons/megaphone.svg" alt="" aria-hidden="true" /> Quảng cáo sân/shop</button></span>
+        <span id="footer-advisor-wrap" class="hidden"> · <button type="button" class="btn-link-tip btn-link-advisor" data-open-advisor="footer"><img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /> Tư vấn cầu lông</button></span>
+        <span id="footer-ref-wrap"> · <button type="button" id="btn-footer-referral" class="btn-link-tip btn-link-ref"><img class="ico" src="/static/img/icons/gift.svg" alt="" aria-hidden="true" /> Giới thiệu cho nhóm khác</button></span>
+        <div id="footer-social" class="footer-social hidden"></div>
+        <div class="footer-guides"><a href="/vot-cau-long">Bảng chọn vợt theo trình độ</a> · <a href="/luat-cau-long-3x15">Luật cầu lông 3×15 mới</a></div>
       </div>
     </section>
 
     <!-- TAB 4: SCOREBOARD (BẢNG ĐIỂM THI ĐẤU) -->
     <section id="tab-scoreboard" class="tab-panel">
-      <div class="card scoreboard-card" id="scoreboard-arena">
-        <!-- Scoreboard Header & Mode bar -->
-        <div class="sb-topbar">
-          <div class="sb-title-row">
-            <span class="sb-badge-live">LIVE</span>
-            <h2 class="sb-match-title" id="sb-match-title">Trận đấu cầu lông</h2>
-            <span class="sb-set-badge" id="sb-set-badge">Ván 1</span>
-          </div>
-          <div class="sb-actions-top">
-            <button type="button" class="btn btn-secondary btn-xs sb-btn-voice" id="btn-sb-voice" title="Bật/Tắt tính năng cập nhật điểm bằng giọng nói qua micro">
-              <span class="sb-voice-dot" id="sb-voice-dot"></span>
-              <span id="sb-voice-label">🎙️ Micro: Tắt</span>
-            </button>
-            <button type="button" class="btn btn-secondary btn-xs" id="btn-sb-settings" title="Cài đặt ván & âm thanh">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-              <span>Cài đặt / Âm thanh</span>
-            </button>
-            <button type="button" class="btn btn-primary btn-xs btn-gradient" id="btn-sb-fullscreen">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
-              <span id="sb-fullscreen-label">Toàn màn hình</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Live Voice Speech Recognition Feedback Banner -->
-        <div class="sb-voice-banner hidden" id="sb-voice-banner">
-          <span class="sb-voice-badge">🎙️ ĐANG NGHE</span>
-          <span class="sb-voice-text" id="sb-voice-text">Nói "6 4", "5 2" khi đang 14-12, "8 đều", "Đội A"...</span>
-        </div>
-
-        <div class="sb-tour-banner hidden" id="sb-tour-banner">
-          <img class="ico" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" />
-          <span class="sb-tour-text" id="sb-tour-text"></span>
-          <button type="button" class="btn btn-secondary btn-xs" id="btn-sb-tour-open">Xem giải</button>
-          <button type="button" class="btn btn-ghost btn-xs" id="btn-sb-tour-unlink" title="Đánh trận thường, không lưu vào giải">Bỏ liên kết</button>
-        </div>
-
-        <!-- Overlay: Set Win (Chiến thắng ván đấu) -->
-        <div class="sb-win-overlay hidden" id="sb-set-win-overlay">
-          <div class="sb-win-card">
-            <p class="sb-win-kicker">Kết thúc ván đấu</p>
-            <h3 id="sb-set-win-title">🎉 Chúc mừng</h3>
-            <p id="sb-set-win-detail">Đội thắng ván đấu</p>
-            <div class="sb-win-actions">
-              <button type="button" class="btn btn-primary btn-gradient" id="btn-sb-set-swap">🏸 Ván mới & Đổi sân</button>
-              <button type="button" class="btn btn-secondary" id="btn-sb-set-stay">Tiếp tục (Không đổi sân)</button>
-              <button type="button" class="btn btn-secondary sb-save-match-btn hidden" id="btn-sb-set-save" title="Kết thúc trận ở đây và lưu kết quả vào Xếp hạng nhóm">💾 Dừng trận &amp; lưu kết quả</button>
+      <div class="court-seg" role="tablist" aria-label="Mục trên sân">
+        <button type="button" role="tab" data-court-sub="match" aria-selected="true">Trận đấu</button>
+        <button type="button" role="tab" data-court-sub="tour" aria-selected="false">Giải đấu</button>
+      </div>
+      <div id="court-pane-match" class="court-pane">
+        <div class="card scoreboard-card" id="scoreboard-arena">
+          <!-- Scoreboard Header & Mode bar -->
+          <div class="sb-topbar">
+            <div class="sb-title-row">
+              <span class="sb-badge-live">LIVE</span>
+              <h2 class="sb-match-title" id="sb-match-title">Trận đấu cầu lông</h2>
+              <span class="sb-set-badge" id="sb-set-badge">Ván 1</span>
+            </div>
+            <div class="sb-actions-top">
+              <button type="button" class="btn btn-secondary btn-xs sb-btn-voice" id="btn-sb-voice" title="Bật/Tắt tính năng cập nhật điểm bằng giọng nói qua micro">
+                <span class="sb-voice-dot" id="sb-voice-dot"></span>
+                <span id="sb-voice-label">🎙️ Micro: Tắt</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-sb-settings" title="Cài đặt ván & âm thanh">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <span>Cài đặt / Âm thanh</span>
+              </button>
+              <button type="button" class="btn btn-primary btn-xs btn-gradient" id="btn-sb-fullscreen">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                <span id="sb-fullscreen-label">Toàn màn hình</span>
+              </button>
             </div>
           </div>
-        </div>
 
-        <!-- Overlay: Match Win (Chiến thắng chung cuộc) -->
-        <div class="sb-win-overlay hidden" id="sb-win-overlay">
-          <div class="sb-win-card">
-            <p class="sb-win-kicker">Chiến thắng chung cuộc</p>
-            <h3 id="sb-win-title">🏆 Vô địch</h3>
-            <p id="sb-win-detail"></p>
-            <div class="sb-win-actions">
-              <button type="button" class="btn btn-primary btn-gradient sb-save-match-btn hidden" id="btn-sb-win-save">💾 Lưu kết quả cho nhóm</button>
-              <button type="button" class="btn btn-secondary" id="btn-sb-win-reset">Làm mới trận đấu</button>
-            </div>
+          <!-- Live Voice Speech Recognition Feedback Banner -->
+          <div class="sb-voice-banner hidden" id="sb-voice-banner">
+            <span class="sb-voice-badge">🎙️ ĐANG NGHE</span>
+            <span class="sb-voice-text" id="sb-voice-text">Nói "6 4", "5 2" khi đang 14-12, "8 đều", "Đội A"...</span>
           </div>
-        </div>
 
-        <!-- Scoreboard Arena Board: Split Left (Team A) & Right (Team B) -->
-        <div class="sb-board" id="sb-board-grid">
-          <!-- Team A (Left Side) -->
-          <div class="sb-side sb-side-a" id="sb-side-a" role="button" tabindex="0" aria-label="Bấm để cộng 1 điểm cho Đội A">
-            <div class="sb-side-header">
-              <div class="sb-team-tag">
-                <span class="sb-color-indicator bg-team-a"></span>
-                <span class="sb-team-name" id="sb-team-a-name">Đội A</span>
-              </div>
-              <div class="sb-serve-badge" id="sb-serve-badge-a">
-                <span class="sb-shuttle-icon">🏸</span>
-                <span class="sb-serve-text">Giao cầu</span>
+          <div class="sb-tour-banner hidden" id="sb-tour-banner">
+            <img class="ico" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" />
+            <span class="sb-tour-text" id="sb-tour-text"></span>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-sb-tour-open">Xem giải</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-sb-tour-unlink" title="Đánh trận thường, không lưu vào giải">Bỏ liên kết</button>
+          </div>
+
+          <!-- Overlay: Set Win (Chiến thắng ván đấu) -->
+          <div class="sb-win-overlay hidden" id="sb-set-win-overlay">
+            <div class="sb-win-card">
+              <p class="sb-win-kicker">Kết thúc ván đấu</p>
+              <h3 id="sb-set-win-title">🎉 Chúc mừng</h3>
+              <p id="sb-set-win-detail">Đội thắng ván đấu</p>
+              <div class="sb-win-actions">
+                <button type="button" class="btn btn-primary btn-gradient" id="btn-sb-set-swap">🏸 Ván mới & Đổi sân</button>
+                <button type="button" class="btn btn-secondary" id="btn-sb-set-stay">Tiếp tục (Không đổi sân)</button>
+                <button type="button" class="btn btn-secondary sb-save-match-btn hidden" id="btn-sb-set-save" title="Kết thúc trận ở đây và lưu kết quả vào Xếp hạng nhóm">💾 Dừng trận &amp; lưu kết quả</button>
               </div>
             </div>
+          </div>
+
+          <!-- Overlay: Match Win (Chiến thắng chung cuộc) -->
+          <div class="sb-win-overlay hidden" id="sb-win-overlay">
+            <div class="sb-win-card">
+              <p class="sb-win-kicker">Chiến thắng chung cuộc</p>
+              <h3 id="sb-win-title">🏆 Vô địch</h3>
+              <p id="sb-win-detail"></p>
+              <div class="sb-win-actions">
+                <button type="button" class="btn btn-primary btn-gradient sb-save-match-btn hidden" id="btn-sb-win-save">💾 Lưu kết quả cho nhóm</button>
+                <button type="button" class="btn btn-secondary" id="btn-sb-win-reset">Làm mới trận đấu</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scoreboard Arena Board: Split Left (Team A) & Right (Team B) -->
+          <div class="sb-board" id="sb-board-grid">
+            <!-- Team A (Left Side) -->
+            <div class="sb-side sb-side-a" id="sb-side-a" role="button" tabindex="0" aria-label="Bấm để cộng 1 điểm cho Đội A">
+              <div class="sb-side-header">
+                <div class="sb-team-tag">
+                  <span class="sb-color-indicator bg-team-a"></span>
+                  <span class="sb-team-name" id="sb-team-a-name">Đội A</span>
+                </div>
+                <div class="sb-serve-badge" id="sb-serve-badge-a">
+                  <span class="sb-shuttle-icon">🏸</span>
+                  <span class="sb-serve-text">Giao cầu</span>
+                </div>
+              </div>
             
-            <div class="sb-score-display">
-              <div class="sb-score-number" id="sb-score-a">0</div>
-            </div>
-
-            <div class="sb-side-footer">
-              <div class="sb-sets-won" id="sb-sets-a">Ván thắng: <strong>0</strong></div>
-              <div class="sb-tap-hint">Chạm để +1 điểm</div>
-            </div>
-          </div>
-
-          <!-- Center Divider & Match Status -->
-          <div class="sb-divider-col">
-            <div class="sb-sets-center">
-              <span class="sb-set-title">SET ĐẤU</span>
-              <div class="sb-sets-score" id="sb-sets-ratio">0 - 0</div>
-            </div>
-            <div class="sb-service-court" id="sb-service-court-text">
-              Ô phải (Chẵn)
-            </div>
-            <div class="sb-point-banner hidden" id="sb-point-banner">
-              MATCH POINT
-            </div>
-          </div>
-
-          <!-- Team B (Right Side) -->
-          <div class="sb-side sb-side-b" id="sb-side-b" role="button" tabindex="0" aria-label="Bấm để cộng 1 điểm cho Đội B">
-            <div class="sb-side-header">
-              <div class="sb-team-tag">
-                <span class="sb-color-indicator bg-team-b"></span>
-                <span class="sb-team-name" id="sb-team-b-name">Đội B</span>
+              <div class="sb-score-display">
+                <div class="sb-score-number" id="sb-score-a">0</div>
               </div>
-              <div class="sb-serve-badge hidden" id="sb-serve-badge-b">
-                <span class="sb-shuttle-icon">🏸</span>
-                <span class="sb-serve-text">Giao cầu</span>
+
+              <div class="sb-side-footer">
+                <div class="sb-sets-won" id="sb-sets-a">Ván thắng: <strong>0</strong></div>
+                <div class="sb-tap-hint">Chạm để +1 điểm</div>
               </div>
             </div>
 
-            <div class="sb-score-display">
-              <div class="sb-score-number" id="sb-score-b">0</div>
+            <!-- Center Divider & Match Status -->
+            <div class="sb-divider-col">
+              <div class="sb-sets-center">
+                <span class="sb-set-title">SET ĐẤU</span>
+                <div class="sb-sets-score" id="sb-sets-ratio">0 - 0</div>
+              </div>
+              <div class="sb-service-court" id="sb-service-court-text">
+                Ô phải (Chẵn)
+              </div>
+              <div class="sb-point-banner hidden" id="sb-point-banner">
+                MATCH POINT
+              </div>
             </div>
 
-            <div class="sb-side-footer">
-              <div class="sb-sets-won" id="sb-sets-b">Ván thắng: <strong>0</strong></div>
-              <div class="sb-tap-hint">Chạm để +1 điểm</div>
+            <!-- Team B (Right Side) -->
+            <div class="sb-side sb-side-b" id="sb-side-b" role="button" tabindex="0" aria-label="Bấm để cộng 1 điểm cho Đội B">
+              <div class="sb-side-header">
+                <div class="sb-team-tag">
+                  <span class="sb-color-indicator bg-team-b"></span>
+                  <span class="sb-team-name" id="sb-team-b-name">Đội B</span>
+                </div>
+                <div class="sb-serve-badge hidden" id="sb-serve-badge-b">
+                  <span class="sb-shuttle-icon">🏸</span>
+                  <span class="sb-serve-text">Giao cầu</span>
+                </div>
+              </div>
+
+              <div class="sb-score-display">
+                <div class="sb-score-number" id="sb-score-b">0</div>
+              </div>
+
+              <div class="sb-side-footer">
+                <div class="sb-sets-won" id="sb-sets-b">Ván thắng: <strong>0</strong></div>
+                <div class="sb-tap-hint">Chạm để +1 điểm</div>
+              </div>
             </div>
           </div>
+
+          <!-- Scoreboard Bottom Control Bar -->
+          <div class="sb-controls-bar">
+            <button type="button" class="btn btn-secondary btn-sm sb-ctrl-btn" id="btn-sb-undo" title="Lùi lại 1 điểm vừa ghi">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+              <span>Hoàn tác</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm sb-ctrl-btn" id="btn-sb-swap" title="Đổi bên sân thi đấu">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
+              <span>Đổi sân</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm sb-ctrl-btn" id="btn-sb-new-set" title="Bắt đầu ván đấu tiếp theo">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+              <span>Ván mới</span>
+            </button>
+            <button type="button" class="btn btn-danger btn-sm sb-ctrl-btn" id="btn-sb-reset" title="Tạo trận đấu mới từ đầu">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.85.99 6.57 2.57L21 8"/><path d="M21 3v5h-5"/></svg>
+              <span>Trận mới</span>
+            </button>
+          </div>
+        </div>
+        <div class="card court-tools" id="court-tools">
+          <p class="court-tools-title">Trước và sau trận</p>
+          <div class="court-tools-row">
+                  <button type="button" class="btn btn-primary btn-xs btn-open-pairing" id="btn-open-pairing" title="Chia cặp cân sức theo điểm Elo">
+                    <img class="ico" src="/static/img/icons/pairs.svg" alt="" aria-hidden="true" /> Chia cặp
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-xs" id="btn-open-manual-match" title="Nhập kết quả trận đã đánh mà không dùng Bảng điểm">
+                    <img class="ico" src="/static/img/icons/scorecard.svg" alt="" aria-hidden="true" /> Nhập trận
+                  </button>
+          </div>
+          <div id="court-queue" class="court-queue hidden" aria-live="polite"></div>
         </div>
 
-        <!-- Scoreboard Bottom Control Bar -->
-        <div class="sb-controls-bar">
-          <button type="button" class="btn btn-secondary btn-sm sb-ctrl-btn" id="btn-sb-undo" title="Lùi lại 1 điểm vừa ghi">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
-            <span>Hoàn tác</span>
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm sb-ctrl-btn" id="btn-sb-swap" title="Đổi bên sân thi đấu">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
-            <span>Đổi sân</span>
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm sb-ctrl-btn" id="btn-sb-new-set" title="Bắt đầu ván đấu tiếp theo">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
-            <span>Ván mới</span>
-          </button>
-          <button type="button" class="btn btn-danger btn-sm sb-ctrl-btn" id="btn-sb-reset" title="Tạo trận đấu mới từ đầu">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.85.99 6.57 2.57L21 8"/><path d="M21 3v5h-5"/></svg>
-            <span>Trận mới</span>
-          </button>
+
+        <!-- Hướng dẫn dùng Micro nằm bên ngoài thẻ bảng điểm thi đấu -->
+        <div class="card sb-voice-guide-card">
+          <details class="sb-voice-help">
+            <summary>
+              <span class="sb-guide-icon">💡</span>
+              <span>Hướng dẫn hô điểm qua Micro (Không cần chạm màn hình)</span>
+            </summary>
+            <p class="sb-voice-note">Mỗi câu nói ghi nhận điểm tức thì. Hệ thống tự nhận diện tỷ số, tự động nhảy số thông minh và tính luật giao cầu chẵn/lẻ chuẩn BWF.</p>
+            <dl class="sb-voice-words">
+              <div>
+                <dt>Hô tỷ số hai bên</dt>
+                <dd>"3 2", "sáu bốn", "1 đều", "nhất đều", "8 hòa", "tám đều"</dd>
+              </div>
+              <div>
+                <dt>Khi điểm trên 10 (chỉ cần hô hàng đơn vị)</dt>
+                <dd>Đang 14–12 hô "5 2" là 15–12. Đang 19–18 hô "0 8" là 20–18.</dd>
+              </div>
+              <div>
+                <dt>Cộng 1 điểm cho Đội A</dt>
+                <dd>"Đội A", "bên A", "A ăn", "A lên", "ê", "ây", hoặc tên người chơi Đội A</dd>
+              </div>
+              <div>
+                <dt>Cộng 1 điểm cho Đội B</dt>
+                <dd>"Đội B", "bên B", "B ăn", "B lên", "bê", "bi", hoặc tên người chơi Đội B</dd>
+              </div>
+              <div>
+                <dt>Lùi / Xóa điểm vừa ghi</dt>
+                <dd>"hoàn tác", "nhầm", "lui", "xóa điểm", "trừ điểm", "quay lại", "sai rồi"</dd>
+              </div>
+              <div>
+                <dt>Đổi bên sân thi đấu</dt>
+                <dd>"đổi sân", "đổi bên", "sang bên", "xoay", "quay sân"</dd>
+              </div>
+              <div>
+                <dt>Làm mới trận đấu</dt>
+                <dd>"làm mới", "trận mới", "về không", "chơi lại", "kết thúc", "xong rồi"</dd>
+              </div>
+            </dl>
+            <p class="sb-voice-note">💡 <em>Mẹo</em>: Nhấn vào nút <strong>🎙️ Micro</strong> trên góc phải bảng điểm để BẬT nghe tự động suốt trận đấu.</p>
+          </details>
         </div>
       </div>
-
-      <!-- Xếp hạng Elo của nhóm, dựng từ các trận đã lưu (nội dung do app.js vẽ) -->
-      <div class="card ranking-card" id="ranking-card">
-        <div class="section-head ranking-head">
-          <div>
-            <h2>🏆 Xếp hạng nhóm</h2>
-            <p class="muted small">Kết thúc trận trên Bảng điểm rồi bấm <strong>💾 Lưu kết quả cho nhóm</strong> — điểm Elo của mọi người tự cập nhật.</p>
-          </div>
-          <div class="ranking-head-actions">
-            <button type="button" class="btn btn-primary btn-xs btn-open-pairing" id="btn-open-pairing" title="Chia cặp cân sức theo điểm Elo">
-              <img class="ico" src="/static/img/icons/pairs.svg" alt="" aria-hidden="true" /> Chia cặp
-            </button>
-            <button type="button" class="btn btn-secondary btn-xs btn-open-tournament" id="btn-open-tournament" title="Tổ chức giải đấu mini vòng tròn trong nhóm">
-              <img class="ico" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" /> Giải mini
-            </button>
-            <button type="button" class="btn btn-secondary btn-xs" id="btn-open-manual-match" title="Nhập kết quả trận đã đánh mà không dùng Bảng điểm">
-              <img class="ico" src="/static/img/icons/scorecard.svg" alt="" aria-hidden="true" /> Nhập trận
-            </button>
-            <button type="button" class="btn btn-secondary btn-xs" id="btn-ranking-refresh" title="Tải lại xếp hạng">↻ Tải lại</button>
-          </div>
+      <div id="court-pane-tour" class="court-pane hidden">
+        <div id="court-tour-no-group" class="no-group-placeholder card hidden">
+          <img class="ico-lg" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" />
+          <h3>Giải đấu của nhóm</h3>
+          <p class="muted">Giải mini trong nhóm và giải mở có lệ phí cần một nhóm để lưu đội, tỷ số và người đóng tiền.</p>
+          <button type="button" class="btn btn-primary btn-gradient btn-open-gate-trigger">Tham gia hoặc tạo nhóm</button>
         </div>
-        <div id="ranking-body" aria-live="polite"></div>
-      </div>
-
-      <!-- Hướng dẫn dùng Micro nằm bên ngoài thẻ bảng điểm thi đấu -->
-      <div class="card sb-voice-guide-card">
-        <details class="sb-voice-help">
-          <summary>
-            <span class="sb-guide-icon">💡</span>
-            <span>Hướng dẫn hô điểm qua Micro (Không cần chạm màn hình)</span>
-          </summary>
-          <p class="sb-voice-note">Mỗi câu nói ghi nhận điểm tức thì. Hệ thống tự nhận diện tỷ số, tự động nhảy số thông minh và tính luật giao cầu chẵn/lẻ chuẩn BWF.</p>
-          <dl class="sb-voice-words">
-            <div>
-              <dt>Hô tỷ số hai bên</dt>
-              <dd>"3 2", "sáu bốn", "1 đều", "nhất đều", "8 hòa", "tám đều"</dd>
+        <div id="court-mini-card" class="card court-mini-card">
+          <img class="ico-lg" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" />
+          <div class="court-mini-text">
+            <h3>Giải mini trong nhóm</h3>
+            <p class="muted small">Vòng tròn hoặc loại trực tiếp, chia đội theo điểm Elo, nhập tỷ số ngay trên Bảng điểm.</p>
+          </div>
+                <button type="button" class="btn btn-secondary btn-xs btn-open-tournament" id="btn-open-tournament" title="Tổ chức giải đấu mini vòng tròn trong nhóm">
+                  <img class="ico" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" /> Giải mini
+                </button>
+        </div>
+        <button type="button" id="btn-open-tour-intro" class="open-tour-intro hidden">
+          <img class="ico" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />
+          <span>Tổ chức <strong>giải mở có lệ phí</strong> cho nhiều CLB?</span>
+          <span class="open-tour-intro-go">Tạo giải →</span>
+        </button>
+        <div id="open-tours-card" class="card signups-card open-tours-card hidden">
+          <div class="signups-head">
+            <img class="ico-lg" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />
+            <div class="signups-head-text">
+              <h3>Giải đấu mở</h3>
+              <p class="muted small">VĐV mọi CLB tự đăng ký qua link, lệ phí chuyển thẳng vào tài khoản ban tổ chức.</p>
             </div>
-            <div>
-              <dt>Khi điểm trên 10 (chỉ cần hô hàng đơn vị)</dt>
-              <dd>Đang 14–12 hô "5 2" là 15–12. Đang 19–18 hô "0 8" là 20–18.</dd>
-            </div>
-            <div>
-              <dt>Cộng 1 điểm cho Đội A</dt>
-              <dd>"Đội A", "bên A", "A ăn", "A lên", "ê", "ây", hoặc tên người chơi Đội A</dd>
-            </div>
-            <div>
-              <dt>Cộng 1 điểm cho Đội B</dt>
-              <dd>"Đội B", "bên B", "B ăn", "B lên", "bê", "bi", hoặc tên người chơi Đội B</dd>
-            </div>
-            <div>
-              <dt>Lùi / Xóa điểm vừa ghi</dt>
-              <dd>"hoàn tác", "nhầm", "lui", "xóa điểm", "trừ điểm", "quay lại", "sai rồi"</dd>
-            </div>
-            <div>
-              <dt>Đổi bên sân thi đấu</dt>
-              <dd>"đổi sân", "đổi bên", "sang bên", "xoay", "quay sân"</dd>
-            </div>
-            <div>
-              <dt>Làm mới trận đấu</dt>
-              <dd>"làm mới", "trận mới", "về không", "chơi lại", "kết thúc", "xong rồi"</dd>
-            </div>
-          </dl>
-          <p class="sb-voice-note">💡 <em>Mẹo</em>: Nhấn vào nút <strong>🎙️ Micro</strong> trên góc phải bảng điểm để BẬT nghe tự động suốt trận đấu.</p>
-        </details>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-open-tour-new">+ Tạo giải</button>
+          </div>
+          <div id="open-tours-list" class="signups-list"></div>
+        </div>
+        <button type="button" class="row-link" data-go-discover="giai">
+          <span>Giải mở bạn đã đăng ký</span><em>Ở Khám phá</em>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
       </div>
     </section>
 
-    <!-- AFFILIATE GEAR & PARTNER SPONSOR SHELF (hidden unless configured) -->
-    <section id="monetization-shelf" class="card monetization-shelf hidden" aria-label="Gợi ý đồ cầu lông và ưu đãi">
-      <div class="monetization-head">
-        <div class="monetization-title-wrap">
-          <span class="monetization-icon-badge" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18c0 2 1.34 3.5 3 3.5s3-1.5 3-3.5v-1H9v1z" fill="currentColor" fill-opacity="0.22"/><line x1="9" y1="17" x2="15" y2="17" stroke-width="2"/><path d="M9 17L4 4.5"/><path d="M12 17V3.8"/><path d="M15 17l5-12.5"/><path d="M5.5 9c1.9 1.1 4.2 1.7 6.5 1.7s4.6-.6 6.5-1.7" stroke-width="1.6"/><path d="M4 4.5c2.4.9 5.1 1.4 8 1.4s5.6-.5 8-1.4" stroke-width="1.8"/></svg>
-          </span>
-          <div>
-            <h3>Góc cầu lông &amp; Ưu đãi</h3>
-            <p class="muted small">Đồ tiêu hao &amp; ưu đãi chọn lọc dành riêng cho nhóm đánh cầu</p>
-          </div>
-        </div>
-        <span class="monetization-disclosure">Đối tác</span>
-      </div>
-      <button type="button" id="advisor-promo" class="advisor-promo hidden" data-open-advisor="shelf">
-        <img class="advisor-promo-art" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" />
-        <span class="advisor-promo-text">
-          <strong>Chưa biết chọn vợt nào?</strong>
-          <span>Trả lời vài câu — SmashPay gợi ý vợt, cước và độ căng hợp tay bạn.</span>
-        </span>
-        <span class="advisor-promo-cta">Tư vấn ngay →</span>
-      </button>
-      <div id="monetization-sponsor-wrap" class="hidden"></div>
-      <div id="aff-carousel" class="aff-carousel hidden">
-        <button type="button" class="aff-nav aff-prev" id="aff-prev" aria-label="Sản phẩm trước">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-        </button>
-        <div id="monetization-affiliates-grid" class="affiliate-track hidden" role="list"></div>
-        <button type="button" class="aff-nav aff-next" id="aff-next" aria-label="Sản phẩm sau">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-        </button>
-      </div>
-      <div id="aff-dots" class="aff-dots hidden"></div>
-      <p id="aff-disclosure" class="aff-disclosure hidden">Liên kết tiếp thị · SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua các thẻ trên, giá bạn trả không đổi.</p>
-    </section>
 
-    <!-- SUBTLE SUPPORT FOOTER: coffee tip, ad slot, social channels (each hidden unless configured) -->
-    <div id="app-support-footer" class="app-support-footer hidden">
-      <span>SmashPay miễn phí cho cộng đồng cầu lông</span>
-      <span id="footer-tip-wrap" class="hidden"> · <button type="button" id="btn-footer-tip-coffee" class="btn-link-tip"><img class="ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời tác giả ly cà phê</button></span>
-      <span id="footer-ads-wrap" class="hidden"> · <button type="button" id="btn-footer-advertise" class="btn-link-tip btn-link-ads"><img class="ico" src="/static/img/icons/megaphone.svg" alt="" aria-hidden="true" /> Quảng cáo sân/shop</button></span>
-      <span id="footer-advisor-wrap" class="hidden"> · <button type="button" class="btn-link-tip btn-link-advisor" data-open-advisor="footer"><img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /> Tư vấn cầu lông</button></span>
-      <span id="footer-ref-wrap"> · <button type="button" id="btn-footer-referral" class="btn-link-tip btn-link-ref"><img class="ico" src="/static/img/icons/gift.svg" alt="" aria-hidden="true" /> Giới thiệu cho nhóm khác</button></span>
-      <div id="footer-social" class="footer-social hidden"></div>
-      <div class="footer-guides"><a href="/vot-cau-long">Bảng chọn vợt theo trình độ</a> · <a href="/luat-cau-long-3x15">Luật cầu lông 3×15 mới</a></div>
-    </div>
 
     <!-- AFTER-SETTLE COFFEE NUDGE (shown at most once per 14 days per device) -->
+    <div id="moment-nudge" class="moment-nudge hidden" role="status" aria-live="polite">
+      <img class="moment-nudge-ico" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" />
+      <span class="moment-nudge-text" id="moment-nudge-text"></span>
+      <button type="button" id="btn-moment-nudge-action" class="btn btn-primary btn-sm hidden"></button>
+      <button type="button" id="btn-moment-nudge-close" class="icon-close" aria-label="Đóng">&times;</button>
+    </div>
     <div id="tip-nudge" class="tip-nudge hidden" role="status" aria-live="polite">
       <span class="tip-nudge-text">🎉 Buổi này đã trả đủ! SmashPay giúp nhóm đỡ việc thì mời tác giả ly cà phê nhé.</span>
       <button type="button" id="btn-tip-nudge-open" class="btn btn-primary btn-sm"><img class="ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /> Mời cà phê</button>
@@ -857,6 +985,7 @@
       <form id="form-session" class="modal-body">
         <input type="hidden" id="session-edit-id" />
         <input type="hidden" id="session-template-id" />
+        <div id="session-occasion-hint" class="session-occasion-hint hidden" aria-live="polite"></div>
         <div id="session-template-box" class="template-box hidden">
           <label class="checkbox-inline">
             <input type="checkbox" id="input-use-template" />
@@ -878,9 +1007,28 @@
             <input type="number" id="input-session-parking" min="0" step="1000" value="5000" />
           </div>
         </div>
+        <div class="form-row session-times">
+          <div class="form-group">
+            <label for="input-session-start">Giờ bắt đầu (tùy chọn)</label>
+            <input type="time" id="input-session-start" />
+          </div>
+          <div class="form-group">
+            <label for="input-session-end">Giờ kết thúc (tùy chọn)</label>
+            <input type="time" id="input-session-end" />
+          </div>
+        </div>
         <div class="form-group guest-fee-group">
-          <label for="input-session-guest-fee">Giá khách vãng lai (đ/người · tiền sân + cầu)</label>
-          <input type="number" id="input-session-guest-fee" min="0" step="5000" inputmode="numeric" placeholder="Để trống = chia đều như mọi người" />
+          <span class="field-label">Giá khách vãng lai (đ/người · tiền sân + cầu)</span>
+          <div class="form-row guest-fee-pair">
+            <div class="form-group">
+              <label for="input-session-guest-fee">Nam</label>
+              <input type="number" id="input-session-guest-fee" min="0" step="5000" inputmode="numeric" placeholder="Trống = chia đều" />
+            </div>
+            <div class="form-group">
+              <label for="input-session-guest-fee-female">Nữ</label>
+              <input type="number" id="input-session-guest-fee-female" min="0" step="5000" inputmode="numeric" placeholder="Trống = như nam" />
+            </div>
+          </div>
           <small class="muted" id="guest-fee-hint">Khách trả đúng số này, thành viên cố định chia phần còn lại. Nước, bánh, gửi xe vẫn tính riêng.</small>
         </div>
         <div class="form-group">
@@ -1002,6 +1150,7 @@
           <div class="itemized-tip">
             Mặc định nhập theo <strong>Đơn giá / người</strong> (tích bao nhiêu người sẽ nhân lên bấy nhiêu). Gạt sang <strong>Chia tổng</strong> nếu mua chung 1 đĩa/hộp.
           </div>
+          <div id="item-presets" class="item-presets"></div>
           <div id="itemized-rows" class="itemized-rows"></div>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-add-item-row">+ Thêm dòng món</button>
           <div class="itemized-total-bar">
@@ -1031,7 +1180,52 @@
         <div class="share-image-actions">
           <button type="button" class="btn btn-primary" id="btn-share-image-native">📤 Chia sẻ ảnh</button>
           <a class="btn btn-secondary" id="btn-share-image-download" href="#" download="smashpay.png">⬇️ Tải ảnh</a>
+          <button type="button" class="btn btn-secondary hidden" id="btn-share-image-copy">Sao chép chữ</button>
         </div>
+        <p class="muted small hidden" id="share-image-text-note">Zalo trên iPhone hay bỏ chữ khi gửi kèm ảnh: gửi ảnh trước, rồi bấm "Sao chép chữ" và dán vào tin nhắn.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ĐĂNG NHẬP NHANH (Đợt 7) -->
+  <div id="modal-login" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <div class="modal-card login-card">
+      <div class="modal-head">
+        <h3 id="login-title">Đăng nhập</h3>
+        <button class="icon-close" data-close-modal="modal-login" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="login-hero">
+          <img class="ico-lg" src="/static/img/icons/key.svg" alt="" aria-hidden="true" />
+          <p id="login-reason" class="login-reason"></p>
+        </div>
+        <div id="login-buttons" class="login-buttons"></div>
+        <div id="login-google-inapp" class="login-inapp hidden">
+          <p><strong>Google không cho đăng nhập trong <span id="login-inapp-app">Zalo</span>.</strong> Mở trang này bằng Chrome hoặc Safari rồi bấm Google lại nhé:</p>
+          <ol>
+            <li>Bấm <strong>•••</strong> (góc trên) → <strong>Mở bằng trình duyệt</strong>.</li>
+            <li>Hoặc sao chép link rồi dán vào Chrome / Safari.</li>
+          </ol>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-login-copy-link">Sao chép link trang</button>
+        </div>
+        <p class="muted small login-fineprint">Không bắt buộc. Vào buổi, xem số tiền, quét mã QR và bấm "Mình đã chuyển" vẫn không cần đăng nhập. SmashPay chỉ lấy <strong>tên</strong> và mã tài khoản của bạn ở Zalo / Facebook / Google, không lấy danh bạ, không đăng gì thay bạn.</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-login-merge" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="login-merge-title">
+    <div class="modal-card login-card">
+      <div class="modal-head">
+        <h3 id="login-merge-title">Cùng một người?</h3>
+        <button class="icon-close" data-close-modal="modal-login-merge" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="login-merge-text"></p>
+        <div class="login-merge-actions">
+          <button type="button" class="btn btn-primary btn-gradient" data-login-merge="yes">Đúng, gộp làm một</button>
+          <button type="button" class="btn btn-secondary" data-login-merge="no" id="btn-login-merge-no">Không, tách riêng</button>
+        </div>
+        <p class="muted small" style="margin-top:10px;">Gộp thì đăng nhập bằng cách nào cũng ra cùng một tài khoản, giữ đủ nhóm và tên của bạn.</p>
       </div>
     </div>
   </div>
@@ -1086,6 +1280,14 @@
           <input type="checkbox" id="input-member-regular" checked />
           <span>Thành viên cố định (tự chọn sẵn khi tạo buổi đánh mới)</span>
         </label>
+        <div class="form-group member-gender-field">
+          <span class="field-label">Giới tính <small class="muted">— chỉ để tính giá khách nam / nữ</small></span>
+          <div class="pick-row" id="member-gender-choice" role="radiogroup" aria-label="Giới tính">
+            <button type="button" class="pick-chip" data-gender="" role="radio">Không ghi</button>
+            <button type="button" class="pick-chip" data-gender="m" role="radio">Nam</button>
+            <button type="button" class="pick-chip" data-gender="f" role="radio">Nữ</button>
+          </div>
+        </div>
         <div class="form-group" style="margin-top: 12px;">
           <label>Người thanh toán chung mặc định (tùy chọn)</label>
           <input type="hidden" id="input-member-default-payer" value="" />
@@ -1125,6 +1327,7 @@
         <div id="qr-image-wrap" class="qr-image-wrap"></div>
         <div id="qr-details" class="qr-details"></div>
         <p id="qr-autopay" class="qr-autopay hidden" aria-live="polite"></p>
+        <div id="qr-quick" class="qr-quick"></div>
         <div class="qr-actions">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-stk">
             <span class="btn-copy-icon">
@@ -1255,40 +1458,58 @@
     </div>
   </div>
 
-  <!-- MODAL: ADMIN USAGE & MONETIZATION STATS (#admin-stats) -->
-  <div id="modal-admin-stats" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Thống kê hệ thống SmashPay">
-    <div class="modal-card modal-lg">
-      <div class="modal-head">
-        <h3>📊 Thống kê sử dụng &amp; Kiếm tiền</h3>
-        <button class="icon-close" data-close-modal="modal-admin-stats" aria-label="Đóng">&times;</button>
-      </div>
-      <div class="modal-body">
-        <form id="form-admin-stats-auth" class="admin-auth-row">
-          <input type="password" id="input-admin-key" placeholder="Nhập SMASHPAY_ADMIN_KEY..." required />
-          <button type="submit" class="btn btn-primary btn-sm">Đăng nhập</button>
-          <button type="button" id="btn-admin-logout" class="btn btn-secondary btn-sm hidden">Thoát</button>
-        </form>
-        <div id="admin-tabs" class="admin-tabs hidden" role="tablist" aria-label="Khu vực quản trị">
-          <button type="button" class="admin-tab active" role="tab" data-admin-tab="stats" aria-selected="true">📊 Thống kê</button>
-          <button type="button" class="admin-tab" role="tab" data-admin-tab="config" aria-selected="false">⚙️ Cấu hình kiếm tiền</button>
-          <button type="button" class="admin-tab" role="tab" data-admin-tab="ads" aria-selected="false">📣 Khách đặt QC <span id="admin-ads-badge" class="admin-tab-badge hidden"></span></button>
-          <button type="button" class="admin-tab" role="tab" data-admin-tab="pro" aria-selected="false">⭐ Nhóm PRO <span id="admin-pro-badge" class="admin-tab-badge hidden"></span></button>
+  <!-- TRANG QUẢN TRỊ /quan-tri (Đợt 6.1; địa chỉ cũ /#admin-stats chuyển về đây).
+       Màn khóa riêng; khóa gốc chỉ gửi 1 lần để đổi lấy phiên cookie httpOnly. -->
+  <div id="modal-admin-stats" class="modal-backdrop admin-page hidden" role="dialog" aria-modal="true" aria-label="Trang quản trị SmashPay">
+    <div id="admin-lock" class="admin-lock">
+      <form id="form-admin-stats-auth" class="admin-lock-card" autocomplete="off" novalidate>
+        <img class="admin-lock-logo" src="/static/icon-192.png" alt="" aria-hidden="true" />
+        <h2>Quản trị SmashPay</h2>
+        <p id="admin-lock-lead" class="admin-lock-lead">Dán khóa quản trị rồi bấm Enter. Trình duyệt không lưu khóa; trang tự khóa sau 30 phút không dùng.</p>
+        <div class="admin-key-field">
+          <input type="password" id="input-admin-key" name="admin-unlock" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Khóa quản trị" aria-label="Khóa quản trị" />
+          <button type="button" id="btn-admin-key-peek" class="admin-key-peek" aria-label="Hiện khóa để kiểm tra" aria-pressed="false">👁</button>
         </div>
+        <label class="admin-remember"><input type="checkbox" id="input-admin-remember" /> Nhớ máy này 30 ngày</label>
+        <p id="admin-lock-error" class="admin-lock-error hidden" role="alert"></p>
+        <button type="submit" id="btn-admin-unlock" class="btn btn-primary">Mở khóa</button>
+        <a class="admin-lock-back" href="/">← Về SmashPay</a>
+      </form>
+    </div>
+    <div id="admin-shell" class="admin-shell hidden">
+      <header class="admin-topbar">
+        <strong class="admin-brand">📊 Quản trị SmashPay</strong>
+        <span id="admin-session-chip" class="admin-session-chip">Đã mở khóa</span>
+        <button type="button" id="btn-admin-logout" class="btn btn-secondary btn-sm">🔒 Khóa</button>
+        <a class="btn btn-ghost btn-sm admin-back-app" href="/">Về app</a>
+      </header>
+      <div class="admin-layout">
+        <div id="admin-tabs" class="admin-tabs" role="tablist" aria-label="Khu vực quản trị">
+          <button type="button" class="admin-tab active" role="tab" data-admin-tab="todo" aria-selected="true">✅ Việc cần làm <span id="admin-todo-badge" class="admin-tab-badge hidden"></span></button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="orders" aria-selected="false">💰 Đơn và tiền</button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="content" aria-selected="false">🧩 Nội dung</button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="settings" aria-selected="false">⚙️ Cài đặt</button>
+          <button type="button" class="admin-tab" role="tab" data-admin-tab="stats" aria-selected="false">📊 Số liệu</button>
+        </div>
+        <div class="admin-main">
         <p id="admin-stats-error" class="warning-banner hidden"></p>
-        <div id="admin-stats-content" class="hidden"></div>
+        <div id="admin-todo-panel" class="hidden"></div>
+        <div id="admin-orders-panel" class="hidden"></div>
         <div id="admin-config-panel" class="hidden">
           <p id="admin-config-status" class="admin-config-status"></p>
+          <div id="admin-config-menu"></div>
+          <button type="button" id="btn-admin-section-back" class="admin-section-back hidden">‹ Quay lại</button>
           <form id="form-admin-config" novalidate>
             <div id="admin-config-fields"></div>
-            <div class="admin-config-actions">
-              <button type="button" id="btn-admin-config-reset" class="btn btn-ghost-danger btn-sm">↺ Về mặc định</button>
-              <span id="admin-config-dirty" class="admin-config-dirty hidden">● Chưa lưu</span>
-              <button type="submit" id="btn-admin-config-save" class="btn btn-primary btn-sm">💾 Lưu cấu hình</button>
+            <div id="admin-section-bar" class="admin-section-bar hidden">
+              <span id="admin-section-dirty" class="admin-section-dirty">Chưa có thay đổi</span>
+              <button type="button" id="btn-admin-section-cancel" class="btn btn-ghost btn-sm" disabled>Hủy</button>
+              <button type="submit" id="btn-admin-config-save" class="btn btn-primary btn-sm" disabled>💾 Lưu</button>
             </div>
           </form>
         </div>
-        <div id="admin-ads-panel" class="hidden"></div>
-        <div id="admin-pro-panel" class="hidden"></div>
+        <div id="admin-stats-content" class="hidden"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -1592,10 +1813,53 @@
             <input type="number" id="input-signup-slots" min="0" max="200" inputmode="numeric" />
           </div>
           <div class="form-group">
-            <label for="input-signup-fee">Giá khách vãng lai (đ)</label>
-            <input type="number" id="input-signup-fee" min="0" step="1000" inputmode="numeric" placeholder="Để trống nếu chia đều" />
+            <label for="input-signup-courts">Số sân</label>
+            <input type="number" id="input-signup-courts" min="0" max="20" inputmode="numeric" placeholder="VD: 2" />
           </div>
         </div>
+        <div class="form-group">
+          <span class="field-label">Giá khách vãng lai (đ/người) <button type="button" class="link-btn" id="btn-signup-breakeven">Tính giá hòa vốn</button></span>
+          <div class="form-row guest-fee-pair">
+            <div class="form-group">
+              <label for="input-signup-fee">Nam</label>
+              <input type="number" id="input-signup-fee" min="0" step="1000" inputmode="numeric" placeholder="Trống = chia đều" />
+            </div>
+            <div class="form-group">
+              <label for="input-signup-fee-female">Nữ</label>
+              <input type="number" id="input-signup-fee-female" min="0" step="1000" inputmode="numeric" placeholder="Trống = như nam" />
+            </div>
+          </div>
+        </div>
+        <details class="signup-recruit-fields" id="signup-recruit-fields">
+          <summary><strong>Thông tin tuyển vãng lai</strong> <span class="muted small">trình, tiền gồm gì, loại cầu — hiện trên ảnh tuyển</span></summary>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="select-signup-level-min">Trình từ</label>
+              <select id="select-signup-level-min"></select>
+            </div>
+            <div class="form-group">
+              <label for="select-signup-level-max">đến</label>
+              <select id="select-signup-level-max"></select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="input-signup-includes">Giá gồm</label>
+              <input type="text" id="input-signup-includes" maxlength="80" placeholder="VD: sân + cầu + nước" />
+            </div>
+            <div class="form-group">
+              <label for="input-signup-shuttle">Loại cầu</label>
+              <input type="text" id="input-signup-shuttle" maxlength="60" placeholder="VD: Thành Công" list="signup-shuttle-names" />
+            </div>
+          </div>
+          <datalist id="signup-shuttle-names">
+            <option value="Thành Công"></option>
+            <option value="Hải Yến S70"></option>
+            <option value="Vina Star"></option>
+            <option value="Yonex AS30"></option>
+            <option value="Lining A+60"></option>
+          </datalist>
+        </details>
         <div id="signup-deposit-field" class="signup-deposit-field">
           <div class="form-row">
             <div class="form-group">
@@ -1608,6 +1872,10 @@
             </div>
           </div>
           <p class="muted small">Người ghi tên quét VietQR chuyển cọc thẳng vào tài khoản này. Đến buổi, cọc tự trừ vào tiền phải chuyển — bùng kèo thì mất cọc.</p>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="input-signup-deposit-strikes" />
+            <span>Chỉ thu cọc với người đã <strong>hủy muộn / vắng từ 2 lần</strong> (90 ngày) — người đúng hẹn khỏi cọc</span>
+          </label>
         </div>
         <button type="button" id="btn-signup-deposit-lock" class="signup-deposit-lock hidden">
           <span>🔒 Thu cọc giữ chỗ chống bùng kèo</span><span class="signup-pro-chip">PRO</span>
@@ -1620,6 +1888,16 @@
             <label for="input-signup-note">Ghi chú (tùy chọn)</label>
             <input type="text" id="input-signup-note" maxlength="300" placeholder="VD: Mang giày sân, có cầu Thành Công" />
           </div>
+        <div class="form-group">
+          <label for="select-signup-cancel-hours">Hạn báo bận <small class="muted">— hủy sau hạn được ghi là hủy muộn</small></label>
+          <select id="select-signup-cancel-hours">
+            <option value="2">2 giờ trước giờ chơi</option>
+            <option value="6" selected>6 giờ trước giờ chơi</option>
+            <option value="12">12 giờ trước giờ chơi</option>
+            <option value="24">24 giờ trước giờ chơi</option>
+            <option value="48">48 giờ trước giờ chơi</option>
+          </select>
+        </div>
         <label class="checkbox-inline signup-repeat-toggle">
           <input type="checkbox" id="input-signup-repeat" />
           <span><strong>Lặp lại hằng tuần</strong> — link giữ nguyên, qua buổi là tự mở lịch tuần sau. Ghim link 1 lần trong nhóm Zalo là xong.</span>
@@ -1628,6 +1906,105 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close-modal="modal-signup-new">Hủy</button>
           <button type="submit" class="btn btn-primary" id="btn-signup-create">Tạo &amp; gửi link</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-breakeven" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tính giá mỗi người">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/piggy.svg" alt="" aria-hidden="true" /> Tính giá mỗi người</h3>
+        <button class="icon-close" data-close-modal="modal-breakeven" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-breakeven" class="modal-body">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="be-day">Ngày đánh</label>
+            <input type="date" id="be-day" />
+          </div>
+          <div class="form-group">
+            <label for="be-start">Bắt đầu lúc</label>
+            <input type="time" id="be-start" />
+          </div>
+        </div>
+        <div class="form-row form-row-3">
+          <div class="form-group">
+            <label for="be-courts">Số sân</label>
+            <input type="number" id="be-courts" min="0" max="20" inputmode="numeric" />
+          </div>
+          <div class="form-group">
+            <label for="be-hours">Số giờ</label>
+            <input type="number" id="be-hours" min="0" max="12" step="0.5" inputmode="decimal" />
+          </div>
+          <div class="form-group">
+            <label for="be-hour-price">Giá 1 giờ/sân</label>
+            <input type="number" id="be-hour-price" min="0" step="10000" inputmode="numeric" placeholder="VD: 120000" />
+          </div>
+        </div>
+        <div class="form-row form-row-3">
+          <div class="form-group">
+            <label for="be-tubes">Số ống cầu</label>
+            <input type="number" id="be-tubes" min="0" max="20" step="0.5" inputmode="decimal" />
+          </div>
+          <div class="form-group">
+            <label for="be-tube-price">Giá 1 ống</label>
+            <input type="number" id="be-tube-price" min="0" step="5000" inputmode="numeric" placeholder="VD: 270000" />
+          </div>
+          <div class="form-group">
+            <label for="be-people">Số người</label>
+            <input type="number" id="be-people" min="1" max="200" inputmode="numeric" />
+          </div>
+        </div>
+        <div class="form-group">
+          <span class="field-label">Cộng dự phòng mỗi người <small class="muted">— phòng thiếu người, cầu hỏng</small></span>
+          <div class="pick-row" id="be-buffer">
+            <button type="button" class="pick-chip" data-be-buffer="0">0</button>
+            <button type="button" class="pick-chip" data-be-buffer="5000">5k</button>
+            <button type="button" class="pick-chip" data-be-buffer="10000">10k</button>
+            <button type="button" class="pick-chip" data-be-buffer="15000">15k</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <span class="field-label">Giá nữ bớt</span>
+          <div class="pick-row" id="be-female-off">
+            <button type="button" class="pick-chip" data-be-off="0">Như nam</button>
+            <button type="button" class="pick-chip" data-be-off="5000">−5k</button>
+            <button type="button" class="pick-chip" data-be-off="10000">−10k</button>
+          </div>
+        </div>
+        <details id="be-rates" class="be-rates">
+          <summary>Giá sân theo khung giờ <span id="be-rates-state" class="muted small"></span></summary>
+          <p class="muted small">Lưu 1 lần cho nhóm: máy tính này và lịch lặp hằng tuần tự lấy đúng giá theo giờ chơi.</p>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="be-rate-normal">Giờ thường (1 giờ/sân)</label>
+              <input type="number" id="be-rate-normal" min="0" step="10000" inputmode="numeric" placeholder="VD: 100000" />
+            </div>
+            <div class="form-group">
+              <label for="be-rate-peak">Giờ vàng (1 giờ/sân)</label>
+              <input type="number" id="be-rate-peak" min="0" step="10000" inputmode="numeric" placeholder="VD: 150000" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="be-rate-from">Giờ vàng từ</label>
+              <input type="time" id="be-rate-from" />
+            </div>
+            <div class="form-group">
+              <label for="be-rate-to">đến</label>
+              <input type="time" id="be-rate-to" />
+            </div>
+          </div>
+          <label class="check-row"><input type="checkbox" id="be-rate-weekend" /> Thứ 7, Chủ nhật tính giờ vàng cả ngày</label>
+          <div class="be-rates-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-be-rates-save">Lưu giá sân cho nhóm</button>
+          </div>
+        </details>
+        <div id="be-result" class="be-result" aria-live="polite"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-breakeven">Đóng</button>
+          <button type="submit" class="btn btn-primary" id="btn-be-use">Dùng giá này</button>
         </div>
       </form>
     </div>
@@ -1785,6 +2162,56 @@
     </div>
   </div>
 
+  <div id="modal-checkin" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Điểm danh QR">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/qrcheck.svg" alt="" aria-hidden="true" /> Điểm danh tại sân</h3>
+        <button class="icon-close" data-close-modal="modal-checkin" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="checkin-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-money-log" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Nhật ký sửa tiền">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/moneylog.svg" alt="" aria-hidden="true" /> Nhật ký sửa tiền</h3>
+        <button class="icon-close" data-close-modal="modal-money-log" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="money-log-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-checkin-public" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Điểm danh">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/qrcheck.svg" alt="" aria-hidden="true" /> Điểm danh</h3>
+        <button class="icon-close" data-close-modal="modal-checkin-public" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="checkin-public-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-notice" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Thông báo">
+    <div class="modal-card notice-modal-card">
+      <div class="modal-head">
+        <h3>SmashPay 🎉</h3>
+        <button class="icon-close" data-close-modal="modal-notice" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="notice-modal-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-pay-public" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Trả tiền buổi chơi">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/bank.svg" alt="" aria-hidden="true" /> Trả tiền buổi chơi</h3>
+        <button class="icon-close" data-close-modal="modal-pay-public" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="pay-public-body"></div>
+    </div>
+  </div>
+
   <div id="modal-player" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Hồ sơ người chơi">
     <div class="modal-card modal-lg player-card">
       <div class="modal-head">
@@ -1795,6 +2222,119 @@
     </div>
   </div>
 
+  <div id="modal-keo-request" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Xin vào kèo">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/pairs.svg" alt="" aria-hidden="true" /> Xin vào kèo</h3>
+        <button class="icon-close" data-close-modal="modal-keo-request" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-keo-request" class="modal-body" novalidate>
+        <div id="keo-request-summary" class="keo-request-summary"></div>
+        <label class="field">Tên của bạn<input type="text" id="input-keo-name" maxlength="40" autocomplete="nickname" required /></label>
+        <div class="form-row">
+          <label class="field">Giới tính<select id="select-keo-gender"><option value="">Không ghi</option><option value="m">Nam</option><option value="f">Nữ</option></select></label>
+          <label class="field">Trình của bạn<select id="select-keo-level"></select></label>
+        </div>
+        <label class="field">Lời nhắn cho trưởng nhóm <small class="muted">(không bắt buộc)</small><input type="text" id="input-keo-note" maxlength="120" placeholder="VD: đánh đôi được, đi 2 người" /></label>
+        <label class="field">Zalo / SĐT <small class="muted">(không bắt buộc · chỉ trưởng nhóm thấy)</small><input type="tel" id="input-keo-contact" maxlength="60" inputmode="tel" /></label>
+        <p id="keo-request-promise" class="muted small"></p>
+        <p id="keo-request-error" class="error-text hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-keo-request">Thôi</button>
+          <button type="submit" class="btn btn-primary" id="btn-keo-request">Gửi xin vào</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-pass-new" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Bán thẻ buổi">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" /> Bán thẻ buổi cho khách quen</h3>
+        <button class="icon-close" data-close-modal="modal-pass-new" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-pass-new" class="modal-body" novalidate>
+        <p class="muted small">Khách trả trước một lần. Mỗi buổi khách và người nhận tiền cùng có mặt, app tự trừ 1 lượt: phần sân + cầu của khách do người nhận tiền đã giữ. Nước, gửi xe vẫn tính riêng.</p>
+        <label class="field">Khách mua thẻ<select id="select-pass-member" required></select></label>
+        <div class="field">Loại thẻ
+          <div class="pick-row" id="pass-kind-chips">
+            <button type="button" class="pick-chip active" data-pass-kind="count" data-pass-uses="10">10 buổi</button>
+            <button type="button" class="pick-chip" data-pass-kind="count" data-pass-uses="5">5 buổi</button>
+            <button type="button" class="pick-chip" data-pass-kind="month">Gói 1 tháng</button>
+            <button type="button" class="pick-chip" data-pass-kind="count" data-pass-uses="">Số buổi khác</button>
+          </div>
+        </div>
+        <label class="field hidden" id="pass-uses-field">Số buổi<input type="number" id="input-pass-uses" min="1" max="60" inputmode="numeric" value="10" /></label>
+        <label class="field">Giá cả thẻ (đ)<input type="text" id="input-pass-price" inputmode="numeric" placeholder="VD 900000" /></label>
+        <p id="pass-price-hint" class="muted small"></p>
+        <label class="field">Người nhận tiền thẻ<select id="select-pass-receiver" required></select></label>
+        <label class="field">Bắt đầu từ ngày<input type="date" id="input-pass-start" /></label>
+        <label class="check-row"><input type="checkbox" id="input-pass-paid" /> Đã nhận tiền</label>
+        <p id="pass-new-error" class="error-text hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-pass-new">Thôi</button>
+          <button type="submit" class="btn btn-primary" id="btn-pass-create">Bán thẻ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-guest-book" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Sổ khách vãng lai">
+    <div class="modal-card modal-lg guest-book-modal">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" /> Sổ khách vãng lai</h3>
+        <button class="icon-close" data-close-modal="modal-guest-book" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="guest-book-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-lixi" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Lì xì Khai xuân">
+    <div class="modal-card lixi-modal">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/lixi.svg" alt="" aria-hidden="true" /> <span id="lixi-modal-title">Lì xì Khai xuân</span></h3>
+        <button class="icon-close" data-close-modal="modal-lixi" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="lixi-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-shuttle-redeem" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Đổi ống cầu">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/tube.svg" alt="" aria-hidden="true" /> Đổi ống cầu</h3>
+        <button class="icon-close" data-close-modal="modal-shuttle-redeem" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-shuttle-redeem" class="modal-body" novalidate>
+        <div class="form-group">
+          <span class="field-label">Ống cầu</span>
+          <div class="pick-row" id="redeem-tube-row"></div>
+        </div>
+        <div class="form-group">
+          <label for="input-redeem-recipient">Người nhận</label>
+          <input type="text" id="input-redeem-recipient" maxlength="60" required autocomplete="name" />
+        </div>
+        <div class="form-group">
+          <label for="input-redeem-phone">Số điện thoại</label>
+          <input type="text" id="input-redeem-phone" maxlength="15" required inputmode="tel" autocomplete="tel" />
+        </div>
+        <div class="form-group">
+          <label for="input-redeem-address">Địa chỉ giao (sân hoặc nhà)</label>
+          <textarea id="input-redeem-address" maxlength="200" rows="2" required></textarea>
+        </div>
+        <div class="form-group">
+          <label for="input-redeem-note">Ghi chú (không bắt buộc)</label>
+          <input type="text" id="input-redeem-note" maxlength="120" placeholder="VD: giao giờ hành chính" />
+        </div>
+        <p class="muted small">Tên, số điện thoại và địa chỉ chỉ dùng để giao ống cầu này — giao xong SmashPay xóa ngay. Ống cầu tự vào Kho cầu của nhóm.</p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-shuttle-redeem">Để sau</button>
+          <button type="submit" class="btn btn-primary btn-gradient" id="btn-redeem-submit">Gửi yêu cầu đổi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="modal-recap" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Nhìn lại">
     <div class="modal-card modal-lg recap-modal">
       <div class="modal-head">
@@ -1802,6 +2342,16 @@
         <button class="icon-close" data-close-modal="modal-recap" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body" id="recap-body"></div>
+    </div>
+  </div>
+
+  <div id="modal-recap-story" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Bộ thẻ Nhìn lại">
+    <div class="modal-card recap-story-modal">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/recap.svg" alt="" aria-hidden="true" /> Bộ thẻ gửi Zalo</h3>
+        <button class="icon-close" data-close-modal="modal-recap-story" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" id="recap-story-body"></div>
     </div>
   </div>
 
@@ -1839,6 +2389,10 @@
           <button type="button" class="pill-btn-action" id="btn-pairing-all">✓ Chọn tất cả</button>
         </div>
         <div id="pairing-chips" class="chip-container"></div>
+        <details id="pairing-rules" class="pairing-rules">
+          <summary>Ghim cặp / tách người <span id="pairing-rules-count"></span></summary>
+          <div id="pairing-rules-body"></div>
+        </details>
         <div class="pairing-plan-row">
           <button type="button" class="btn btn-primary" id="btn-pairing-plan">Xếp lượt đầu</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-pairing-reset">Bắt đầu lại từ lượt 1</button>
@@ -1883,22 +2437,37 @@
   <!-- Mobile Bottom Navigation Bar (Direct child of body, 100% fixed bottom viewport) -->
   <nav class="nav-tabs nav-tabs-mobile" role="tablist" aria-label="Thanh điều hướng di động">
     <button class="nav-tab active" data-tab="session" role="tab" aria-label="Buổi chơi">
-      <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-      <span class="nav-tab-text">Buổi chơi</span>
+      <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+      <span class="nav-tab-text">Buổi chơi</span><span class="nav-dot hidden" data-nav-dot="session" aria-hidden="true"></span>
     </button>
-    <button class="nav-tab" data-tab="history" role="tab" aria-label="Lịch sử">
-      <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-      <span class="nav-tab-text">Lịch sử</span>
+    <button class="nav-tab" data-tab="scoreboard" role="tab" aria-label="Trên sân">
+      <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M4 12h16M12 3v18M4 7h16M4 17h16"/></svg>
+      <span class="nav-tab-text">Trên sân</span>
     </button>
-    <button class="nav-tab" data-tab="members" role="tab" aria-label="Thành viên">
-      <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      <span class="nav-tab-text">Thành viên</span>
+    <button class="nav-tab" data-tab="discover" role="tab" aria-label="Khám phá">
+      <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>
+      <span class="nav-tab-text">Khám phá</span>
     </button>
-    <button class="nav-tab" data-tab="scoreboard" role="tab" aria-label="Bảng điểm">
-      <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H7"/><path d="M14 14.66V17c0 .55.45 1 1 1h2"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
-      <span class="nav-tab-text">Bảng điểm</span>
+    <button class="nav-tab" data-tab="stats" role="tab" aria-label="Thành tích">
+      <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/></svg>
+      <span class="nav-tab-text">Thành tích</span>
+    </button>
+    <button class="nav-tab" data-tab="members" role="tab" aria-label="Nhóm">
+      <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.6c2.6.2 4.5 1.9 4.5 4.9"/></svg>
+      <span class="nav-tab-text">Nhóm</span>
     </button>
   </nav>
+
+  <!-- Bảng chọn dùng chung: chuông, Thu tiền, Thêm… -->
+  <div id="modal-action-sheet" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="action-sheet-title">
+    <div class="modal-card action-sheet-card">
+      <div class="modal-head">
+        <h3 id="action-sheet-title">Chọn</h3>
+        <button class="icon-close" data-close-modal="modal-action-sheet" aria-label="Đóng">&times;</button>
+      </div>
+      <div id="action-sheet-body" class="row-list"></div>
+    </div>
+  </div>
 
   <div id="modal-devices" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Máy đang vào nhóm">
     <div class="modal-card">
@@ -1988,6 +2557,6 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/app.js?v=5.23"></script>
+  <script src="/static/app.js?v=5.24"></script>
 </body>
 </html>

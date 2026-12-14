@@ -110,6 +110,7 @@ function getSavedGroups() {
 function saveGroupRecord(group, token, role) {
   if (!group || !token) return;
   let list = getSavedGroups();
+  const isNewToken = !list.some((g) => g.token === token);
   list = list.filter((g) => g.id !== group.id && g.token !== token);
   list.unshift({
     id: group.id,
@@ -121,6 +122,7 @@ function saveGroupRecord(group, token, role) {
   if (list.length > 30) list = list.slice(0, 30);
   localStorage.setItem(SAVED_GROUPS_KEY, JSON.stringify(list));
   renderGroupSwitcherBadge();
+  if (isNewToken && typeof scheduleLoginLink === "function") scheduleLoginLink();
 }
 
 function removeSavedGroup(groupId) {
@@ -228,6 +230,7 @@ function renderGateSavedGroups() {
   const listContainer = document.getElementById("group-gate-saved-list");
   if (!section || !listContainer) return;
   const list = getSavedGroups();
+  if (typeof renderGateLogin === "function") renderGateLogin();
   if (list.length === 0) {
     section.classList.add("hidden");
     return;
@@ -289,6 +292,14 @@ function vnd(n) {
   return num.toLocaleString("vi-VN") + "đ";
 }
 
+// Short price for posts and chips: 60000 → "60k", 62500 → "62,5k", 1500000 → "1,5tr".
+function vndShort(n) {
+  const num = Math.round(Number(n) || 0);
+  if (Math.abs(num) >= 1000000) return `${(num / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 2 })}tr`;
+  if (Math.abs(num) >= 1000) return `${(num / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}k`;
+  return vnd(num);
+}
+
 function formatSigned(n) {
   const num = Number(n) || 0;
   return (num > 0 ? "+" : "") + vnd(num);
@@ -325,12 +336,17 @@ function moneyOrFallback(value, fallback) {
 }
 
 function netOriginHtml(r) {
+  const pass = Number(r.pass_covered)
+    ? `<div class="net-origin">Thẻ buổi đã trả ${vnd(r.pass_covered)} sân + cầu</div>`
+    : Number(r.pass_received)
+    ? `<div class="net-origin">Đã nhận trước ${vnd(r.pass_received)} tiền thẻ buổi</div>`
+    : "";
   const deposit = Number(r.prepaid_out)
     ? `<div class="net-origin">Gồm ${vnd(r.prepaid_out)} đã cọc trước</div>`
     : Number(r.prepaid_in)
     ? `<div class="net-origin">Đã nhận ${vnd(r.prepaid_in)} tiền cọc</div>`
     : "";
-  return depositlessNetOrigin(r) + deposit;
+  return depositlessNetOrigin(r) + deposit + pass;
 }
 
 function depositlessNetOrigin(r) {
@@ -409,7 +425,8 @@ async function api(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const writing = method !== "GET" && method !== "HEAD";
   if (writing) state.saving = true;
-  const headers = authHeaders({ "Content-Type": "application/json", ...(options.headers || {}) });
+  const phone = String(url).startsWith("/api/fund") ? { "X-Device-Key": signupDeviceKey() } : {};
+  const headers = authHeaders({ "Content-Type": "application/json", ...phone, ...(options.headers || {}) });
   let res;
   try {
     res = await fetch(url, { ...options, headers });
@@ -433,6 +450,12 @@ async function api(url, options = {}) {
       openSession(sessionId).catch(() => {});
     }
     throw conflict;
+  }
+  if (res.status === 403 && res.headers.get("X-SmashPay-Login") === "host") {
+    const errBody = await res.json().catch(() => ({}));
+    // Only for something the person just did; a background load never pops the sheet.
+    if (writing && typeof openLogin === "function") openLogin(String(url) === "/api/groups" ? "create" : "host");
+    throw new Error(errorDetail(errBody, "Việc này cần đăng nhập."));
   }
   if (!res.ok) {
     let msg = "Có lỗi xảy ra";
@@ -466,6 +489,7 @@ function renderGroupBar() {
     document.body.classList.remove("is-owner");
     state.pro = null;
     applyProGroupUi();
+    renderTopBar();
     return;
   }
   bar.classList.remove("hidden");
@@ -482,27 +506,23 @@ function renderGroupBar() {
     refreshOwnerQueue();
     refreshProCard();
   }
+  renderTopBar();
 }
 
 function renderTabPlaceholders() {
   const hasGroup = Boolean(state.group);
-  const histNoGroup = document.getElementById("history-no-group");
-  const histContent = document.getElementById("history-content-box");
-  const membNoGroup = document.getElementById("members-no-group");
-  const membContent = document.getElementById("members-content-box");
+  const toggle = (id, hide) => document.getElementById(id)?.classList.toggle("hidden", hide);
+  toggle("history-no-group", true); // Buổi chơi without a group opens the join screen instead
+  toggle("history-content-box", !hasGroup);
+  toggle("members-no-group", hasGroup);
+  toggle("members-content-box", !hasGroup);
+  toggle("stats-no-group", hasGroup);
+  toggle("ranking-card", !hasGroup);
+  toggle("court-tour-no-group", hasGroup);
+  toggle("court-mini-card", !hasGroup);
+  document.querySelectorAll(".group-only").forEach((el) => el.classList.toggle("hidden", !hasGroup));
   const groupBar = document.getElementById("group-bar");
-
-  if (histNoGroup && histContent) {
-    histNoGroup.classList.toggle("hidden", hasGroup);
-    histContent.classList.toggle("hidden", !hasGroup);
-  }
-  if (membNoGroup && membContent) {
-    membNoGroup.classList.toggle("hidden", hasGroup);
-    membContent.classList.toggle("hidden", !hasGroup);
-  }
-  if (groupBar && !hasGroup) {
-    groupBar.classList.add("hidden");
-  }
+  if (groupBar && !hasGroup) groupBar.classList.add("hidden");
 }
 
 function setAppLocked(locked) {
@@ -510,7 +530,7 @@ function setAppLocked(locked) {
   const gateOpen = Boolean(gate && !gate.classList.contains("hidden"));
   document.body.classList.toggle("group-locked", locked);
   document.body.classList.toggle("gate-open", gateOpen);
-  document.body.classList.toggle("on-scoreboard", currentActiveTab === "scoreboard");
+  document.body.classList.toggle("on-scoreboard", currentActiveTab === "scoreboard" && navState.courtSub === "match");
   const container = document.querySelector("main.container");
   if (container) {
     if (gateOpen) {
@@ -533,9 +553,10 @@ async function openGroupGate(allowCancel = false) {
     if (state.group && (allowCancel || getSavedGroups().length > 0)) {
       cancelBtn.classList.remove("hidden");
       if (currentNameSpan) currentNameSpan.textContent = state.group.name || "Nhóm";
-    } else if (currentActiveTab === "history" || currentActiveTab === "members") {
+    } else if (NO_GROUP_TABS.has(currentActiveTab)) {
       cancelBtn.classList.remove("hidden");
-      if (currentNameSpan) currentNameSpan.textContent = currentActiveTab === "history" ? "Lịch sử" : "Thành viên";
+      if (currentNameSpan)
+        currentNameSpan.textContent = { scoreboard: "Trên sân", members: "Nhóm", discover: "Khám phá", stats: "Thành tích" }[currentActiveTab] || "SmashPay";
     } else {
       cancelBtn.classList.add("hidden");
     }
@@ -581,6 +602,7 @@ function dropGroupAccess() {
   loadFund();
   loadShuttles();
   loadAutopay();
+  loadNotices();
   const url = new URL(window.location.href);
   if (url.searchParams.has("session")) {
     url.searchParams.delete("session");
@@ -598,6 +620,8 @@ async function enterGroup() {
   renderGroupBar();
   renderGroupSwitcherBadge();
   renderTabPlaceholders();
+  if (typeof renderLoginUi === "function") renderLoginUi();
+  startBoardPolling();
   closeGroupGate();
   showGroupError("");
   onRankingGroupChange();
@@ -606,15 +630,19 @@ async function enterGroup() {
   loadFund();
   loadShuttles();
   loadAutopay();
+  loadNotices();
+  loadKhaiXuan(true);
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
     ? openSession(requestedId).catch(() => null)
     : Promise.resolve(null);
   await Promise.all([loadMembers(), loadSessions(), openRequested]);
   if (!state.current) {
-    if (state.sessions.length > 0) await openSession(state.sessions[0].id);
+    setSessionView("home");
+    if (state.sessions.length > 0) await loadSessionQuietly(state.sessions[0].id).catch(() => null);
     else renderCurrentSession();
   }
+  renderSessionHome();
   startLiveRefresh();
 }
 
@@ -767,6 +795,7 @@ async function refreshOwnerQueue() {
     }
     const modal = document.getElementById("modal-devices");
     if (modal && !modal.classList.contains("hidden")) renderDeviceLists(rows);
+    renderTopBar();
   } catch (_) {}
 }
 
@@ -796,9 +825,16 @@ function renderDeviceLists(requests, devices) {
         <div class="device-row">
           <div>
             <strong>${escapeHtml(d.label)}</strong>
-            <div class="muted small">${d.role === "owner" ? "Chủ nhóm" : "Thành viên"}${d.is_current ? " · Máy này" : ""}</div>
+            <div class="muted small">${d.role === "owner" ? "Chủ nhóm / đồng host" : "Thành viên"}${d.is_current ? " · Máy này" : ""}</div>
           </div>
-          ${d.is_current ? "" : `<button type="button" class="btn btn-danger btn-xs" data-revoke-device="${escapeHtml(d.device_key)}">Gỡ</button>`}
+          ${
+            d.is_current
+              ? ""
+              : `<div class="action-row">
+                  <button type="button" class="btn btn-secondary btn-xs" data-device-role="${d.role === "owner" ? "member" : "owner"}" data-device-key="${escapeHtml(d.device_key)}">${d.role === "owner" ? "Bỏ quyền host" : "Cho làm đồng host"}</button>
+                  <button type="button" class="btn btn-danger btn-xs" data-revoke-device="${escapeHtml(d.device_key)}">Gỡ</button>
+                </div>`
+          }
         </div>`).join("")
     : `<p class="muted small">Chưa có máy nào.</p>`;
 }
@@ -1044,7 +1080,7 @@ function bindGroupEvents() {
         const res = await fetch("/api/groups", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(ref ? { name, ref } : { name }),
+          body: JSON.stringify(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -1238,8 +1274,21 @@ function bindGroupEvents() {
       const approve = e.target.closest("[data-approve-request]");
       const reject = e.target.closest("[data-reject-request]");
       const revoke = e.target.closest("[data-revoke-device]");
+      const roleBtn = e.target.closest("[data-device-role]");
       try {
-        if (approve) {
+        if (roleBtn) {
+          const promote = roleBtn.dataset.deviceRole === "owner";
+          const ask = promote
+            ? "Cho máy này làm đồng host? Máy đó có toàn quyền như chủ nhóm: sửa / xóa buổi, duyệt máy, quỹ, mã chủ. Chỉ chọn người bạn tin."
+            : "Bỏ quyền host của máy này? Máy vẫn ở trong nhóm như thành viên.";
+          if (!confirm(ask)) return;
+          await api(`/api/group/devices/${encodeURIComponent(roleBtn.dataset.deviceKey)}/role`, {
+            method: "POST",
+            body: JSON.stringify({ role: roleBtn.dataset.deviceRole }),
+          });
+          showToast(promote ? "Đã thêm đồng host. Máy đó mở lại app là có quyền." : "Đã bỏ quyền host.");
+          await openDevices();
+        } else if (approve) {
           await api(`/api/group/requests/${approve.dataset.approveRequest}/approve`, { method: "POST" });
           showToast("Đã duyệt máy này.");
           await openDevices();
@@ -1318,6 +1367,7 @@ function openModal(id) {
   if (!el) return;
   el.classList.remove("hidden");
   updateBodyScrollLock();
+  if (typeof renderNoticeBanner === "function") renderNoticeBanner();
 }
 
 function closeModal(id) {
@@ -1325,6 +1375,7 @@ function closeModal(id) {
   if (!el) return;
   el.classList.add("hidden");
   updateBodyScrollLock();
+  if (typeof renderNoticeBanner === "function") renderNoticeBanner();
 }
 
 let currentActiveTab = "session";
@@ -1341,47 +1392,1053 @@ window.addEventListener("scroll", () => {
   }
 }, { passive: true });
 
-function switchTab(tabName) {
+// ---------- Điều hướng 5 tab (Đợt 3.1) ----------
+// Buổi chơi · Trên sân · Khám phá · Thành tích · Nhóm. Panels keep their old ids
+// (tab-scoreboard = Trên sân, tab-members = Nhóm); "history" is now part of Buổi chơi.
+const TAB_ALIASES = { history: "session" };
+const NO_GROUP_TABS = new Set(["scoreboard", "members", "discover", "stats"]);
+const ME_KEY = "smashpay.me"; // { [group id]: member id } — "bạn là ai" on this phone
+const navState = { sessionView: "home", courtSub: "match", discoverSub: "", touchX: null, touchY: null };
+
+function scrollKeyFor(tab) {
+  return tab === "session" ? `session:${navState.sessionView}` : tab;
+}
+
+function switchTab(tabName, opts = {}) {
   if (!tabName) return;
-  // Save current tab scroll position before switching
+  if (TAB_ALIASES[tabName]) {
+    if (tabName === "history") opts = { ...opts, focus: "history" };
+    tabName = TAB_ALIASES[tabName];
+  }
+  if (!document.getElementById(`tab-${tabName}`)) return;
   if (currentActiveTab) {
-    tabScrollPositions[currentActiveTab] = window.scrollY || window.pageYOffset || 0;
+    tabScrollPositions[scrollKeyFor(currentActiveTab)] = window.scrollY || window.pageYOffset || 0;
   }
   currentActiveTab = tabName;
 
   document.querySelectorAll(".nav-tab").forEach((b) => {
-    b.classList.toggle("active", b.dataset.tab === tabName);
+    const on = b.dataset.tab === tabName;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
   });
   document.querySelectorAll(".tab-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `tab-${tabName}`);
   });
+  if (opts.focus === "history") setSessionView("home");
 
-  // Scoreboard, History, and Members have dedicated tabs/views even without a group
-  document.body.classList.toggle("on-scoreboard", tabName === "scoreboard");
-  if (tabName === "scoreboard" && state.group) loadRanking();
-  if (tabName === "history" && state.group) loadDebts();
-  if (tabName === "members" && state.group) {
-    loadFund();
-    loadShuttles();
-    loadAutopay();
-  }
-  if (!state.group) {
-    if (tabName === "scoreboard" || tabName === "history" || tabName === "members") {
-      closeGroupGate();
-    } else {
-      openGroupGate();
+  document.body.classList.toggle("on-scoreboard", tabName === "scoreboard" && navState.courtSub === "match");
+  if (state.group) {
+    if (tabName === "scoreboard" || tabName === "stats") loadRanking();
+    if (tabName === "scoreboard") renderCourtQueue();
+    if (tabName === "session") loadDebts();
+    if (tabName === "stats") {
+      renderRecapCard();
+      loadKhaiXuan();
+      loadShuttlePoints();
     }
+    if (tabName === "members") {
+      loadFund();
+      loadShuttles();
+      loadAutopay();
+      loadHostPnl();
+    }
+  }
+  if (tabName === "discover") renderDiscover();
+  if (!state.group) {
+    if (NO_GROUP_TABS.has(tabName)) closeGroupGate();
+    else openGroupGate();
   }
   renderTabPlaceholders();
+  renderSessionChrome();
+  if (typeof renderNoticeBanner === "function") renderNoticeBanner();
 
-  const targetScroll = tabScrollPositions[tabName] || 0;
+  const targetScroll = opts.focus ? null : tabScrollPositions[scrollKeyFor(tabName)] || 0;
   requestAnimationFrame(() => {
+    if (opts.focus === "history") {
+      document.getElementById("history-content-box")?.scrollIntoView({ block: "start" });
+      return;
+    }
     try {
-      window.scrollTo({ top: targetScroll, left: 0, behavior: "instant" });
+      window.scrollTo({ top: targetScroll || 0, left: 0, behavior: "instant" });
     } catch (_) {
-      window.scrollTo(0, targetScroll);
+      window.scrollTo(0, targetScroll || 0);
     }
   });
+}
+
+// ----- Buổi chơi: trang chủ (việc của bạn, buổi tới, lịch sử) ↔ một buổi -----
+
+function setSessionView(view) {
+  navState.sessionView = view === "detail" && state.current ? "detail" : "home";
+  const detail = navState.sessionView === "detail";
+  document.getElementById("session-home")?.classList.toggle("hidden", detail);
+  document.getElementById("session-detail")?.classList.toggle("hidden", !detail);
+  renderSessionChrome();
+}
+
+function showSessionHome() {
+  refreshKeoHost();
+  tabScrollPositions["session:detail"] = 0;
+  setSessionView("home");
+  const url = new URL(window.location.href);
+  if (url.searchParams.has("session")) {
+    url.searchParams.delete("session");
+    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+  }
+  renderSessionHome();
+  const top = tabScrollPositions["session:home"] || 0;
+  requestAnimationFrame(() => window.scrollTo(0, top));
+}
+
+function renderSessionChrome() {
+  const onSession = currentActiveTab === "session";
+  const detail = onSession && navState.sessionView === "detail";
+  document.body.classList.toggle("session-detail-open", detail);
+  document.getElementById("fab-new-session")?.classList.toggle("hidden", !(onSession && !detail && state.group));
+  renderSessionActbar();
+}
+
+function renderSessionHome() {
+  const hasGroup = Boolean(state.group);
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  document.getElementById("session-empty")?.classList.toggle("hidden", !hasGroup || sessions.length > 0);
+  renderMeTodo();
+  renderNavDot();
+}
+
+function getMe() {
+  if (!state.group) return 0;
+  try {
+    const all = JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {};
+    const id = Number(all[state.group.id] || 0);
+    return state.members.some((m) => Number(m.id) === id) ? id : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function setMe(memberId) {
+  if (!state.group) return;
+  let all = {};
+  try {
+    all = JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {};
+  } catch (_) {}
+  if (memberId) all[state.group.id] = Number(memberId);
+  else delete all[state.group.id];
+  localStorage.setItem(ME_KEY, JSON.stringify(all));
+  if (memberId && typeof scheduleLoginLink === "function") scheduleLoginLink();
+  renderSessionHome();
+  renderSessionActbar();
+}
+
+function myDebtPairs() {
+  const me = getMe();
+  const pairs = (debtsState.data && debtsState.groupId === state.group?.id && debtsState.data.pairs) || [];
+  return {
+    me,
+    owe: me ? pairs.filter((p) => Number(p.from_member_id) === me) : [],
+    receive: me ? pairs.filter((p) => Number(p.to_member_id) === me) : [],
+    pairs,
+  };
+}
+
+// The latest real session that still has unpaid transfers: who has not paid, how much is left.
+function hostOpenSession() {
+  const pairs = (debtsState.data && debtsState.groupId === state.group?.id && debtsState.data.pairs) || [];
+  const bySession = new Map();
+  pairs.forEach((p) =>
+    p.items.forEach((it) => {
+      const row = bySession.get(it.session_id) || { id: it.session_id, title: it.session_title, played_at: it.played_at, people: new Set(), amount: 0 };
+      row.people.add(Number(p.from_member_id));
+      row.amount += Number(it.amount) || 0;
+      bySession.set(it.session_id, row);
+    })
+  );
+  const rows = [...bySession.values()].sort((a, b) => String(b.played_at).localeCompare(String(a.played_at)) || b.id - a.id);
+  return rows[0] || null;
+}
+
+function nearlyFullSignup() {
+  const list = signupState.groupId === state.group?.id ? signupState.list || [] : [];
+  return list.find((s) => {
+    if (s.status !== "open" || !s.slots) return false;
+    const left = s.slots - (s.going || []).length;
+    return left > 0 && left <= 2;
+  });
+}
+
+function renderNavDot() {
+  let on = false;
+  let label = "";
+  if (state.group) {
+    const { owe } = myDebtPairs();
+    const host = state.group.role === "owner" ? hostOpenSession() : null;
+    if (owe.length) {
+      on = true;
+      label = "Bạn còn khoản chưa trả";
+    } else if (host) {
+      on = true;
+      label = `${host.people.size} bạn chưa trả buổi gần nhất`;
+    } else if (nearlyFullSignup()) {
+      on = true;
+      label = "Buổi tới sắp hết chỗ";
+    }
+  }
+  document.querySelectorAll('[data-nav-dot="session"]').forEach((dot) => {
+    dot.classList.toggle("hidden", !on);
+    dot.setAttribute("title", label);
+  });
+  setAppBadgeCount(state.group ? myDebtPairs().owe.length : 0);
+  document.querySelectorAll('.nav-tab[data-tab="session"]').forEach((b) => b.setAttribute("aria-label", on ? `Buổi chơi · ${label}` : "Buổi chơi"));
+}
+
+function meChooserHtml(prompt) {
+  const options = state.members
+    .slice()
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), "vi"))
+    .map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`)
+    .join("");
+  return `
+    <label class="me-pick">
+      <span>${prompt}</span>
+      <select id="me-pick-select"><option value="">Chọn tên của bạn…</option>${options}</select>
+    </label>`;
+}
+
+function renderMeTodo() {
+  const card = document.getElementById("me-todo");
+  if (!card) return;
+  if (!state.group || !state.members.length) {
+    card.classList.add("hidden");
+    return;
+  }
+  const isOwner = state.group.role === "owner";
+  const { me, owe, receive } = myDebtPairs();
+  const meName = me ? (state.members.find((m) => Number(m.id) === me) || {}).name || "" : "";
+  const blocks = [];
+
+  if (isOwner) {
+    const host = hostOpenSession();
+    if (host) {
+      blocks.push(`
+        <div class="me-todo-block">
+          <h4>${escapeHtml(host.title || "Buổi gần nhất")} · ${escapeHtml(shortDateVi(host.played_at))}: ${host.people.size} bạn chưa trả</h4>
+          <p class="me-todo-big">${vnd(host.amount)}</p>
+          <div class="me-todo-actions">
+            <button type="button" class="btn btn-primary" data-me-act="remind" data-session-id="${host.id}">Nhắc qua Zalo</button>
+            <button type="button" class="btn btn-secondary" data-me-act="open" data-session-id="${host.id}">Xem buổi</button>
+          </div>
+        </div>`);
+    }
+  }
+
+  if (me) {
+    const oweTotal = owe.reduce((s, p) => s + p.total, 0);
+    const recvTotal = receive.reduce((s, p) => s + p.total, 0);
+    if (oweTotal > 0) {
+      const sessions = new Set(owe.flatMap((p) => p.items.map((it) => it.session_id))).size;
+      blocks.push(`
+        <div class="me-todo-block">
+          <h4>${escapeHtml(meName)}, bạn còn nợ${sessions > 1 ? ` (${sessions} buổi)` : ""}</h4>
+          <p class="me-todo-big">${vnd(oweTotal)}</p>
+          <p class="muted small">${owe.map((p) => `${escapeHtml(p.to_name)} ${vnd(p.total)}`).join(" · ")}</p>
+          <div class="me-todo-actions">
+            <button type="button" class="btn btn-primary" data-me-act="pay">Trả ngay</button>
+          </div>
+        </div>`);
+    } else if (!isOwner || !blocks.length) {
+      blocks.push(`
+        <div class="me-todo-block me-todo-clear">
+          <h4>${escapeHtml(meName)}, bạn không nợ ai 🎉</h4>
+          ${recvTotal > 0 ? `<p class="muted small">Đang chờ nhận ${vnd(recvTotal)} từ ${receive.map((p) => escapeHtml(p.from_name)).join(", ")}.</p>` : ""}
+        </div>`);
+    }
+  } else if (!isOwner) {
+    blocks.push(`<div class="me-todo-block">${meChooserHtml("Bạn là ai trong nhóm? Chọn tên để xem mình còn nợ bao nhiêu.")}</div>`);
+  }
+
+  if (!blocks.length) {
+    card.classList.add("hidden");
+    return;
+  }
+  const foot = me
+    ? `<button type="button" class="me-todo-switch" data-me-act="forget">Không phải ${escapeHtml(meName)}? Đổi tên</button>`
+    : isOwner
+    ? `<button type="button" class="me-todo-switch" data-me-act="choose">Bạn cũng đánh? Chọn tên để xem phần của bạn</button>`
+    : "";
+  card.innerHTML = `<p class="me-todo-kicker">Việc của bạn</p>${blocks.join("")}${foot}`;
+  card.classList.remove("hidden");
+}
+
+function bindMeTodoEvents() {
+  const card = document.getElementById("me-todo");
+  if (!card) return;
+  card.addEventListener("change", (e) => {
+    if (e.target.id === "me-pick-select" && e.target.value) setMe(e.target.value);
+  });
+  card.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-me-act]");
+    if (!btn) return;
+    const act = btn.dataset.meAct;
+    const sid = Number(btn.dataset.sessionId || 0);
+    if (act === "open" && sid) openSession(sid).catch((err) => showToast(err.message));
+    else if (act === "remind" && sid) remindSessionFromHome(sid);
+    else if (act === "pay") payMyDebts();
+    else if (act === "forget") setMe(0);
+    else if (act === "choose") {
+      const block = document.createElement("div");
+      block.className = "me-todo-block";
+      block.innerHTML = meChooserHtml("Chọn tên của bạn trong nhóm:");
+      btn.replaceWith(block);
+      block.querySelector("select")?.focus();
+    }
+  });
+}
+
+// iPhone only lets a page write the clipboard right after a tap, so the message is copied
+// only when the session and its pay link are already loaded; otherwise open the session.
+function remindSessionFromHome(sessionId) {
+  if (state.current && Number(state.current.session.id) === sessionId && payLinks[sessionId]) {
+    copyZaloShort();
+    return;
+  }
+  openSession(sessionId)
+    .then(() => {
+      document.getElementById("btn-zalo-short")?.scrollIntoView({ block: "center" });
+      showToast("Bấm \"Gửi vào nhóm Zalo\" để chép tin nhắc.");
+    })
+    .catch((err) => showToast(err.message));
+}
+
+function payMyDebts() {
+  const { owe } = myDebtPairs();
+  if (!owe.length) return;
+  if (owe.length === 1) {
+    showDebtQr(owe[0]);
+    return;
+  }
+  openActionSheet(
+    "Trả cho ai trước?",
+    owe.map((p) => ({
+      label: `${p.to_name} · ${vnd(p.total)}`,
+      sub: `${p.items.length} buổi`,
+      run: () => showDebtQr(p),
+    }))
+  );
+}
+
+// ----- Thanh hành động ở đáy màn hình buổi -----
+
+function renderSessionActbar() {
+  const bar = document.getElementById("session-actbar");
+  if (!bar) return;
+  const show = currentActiveTab === "session" && navState.sessionView === "detail" && state.current && state.group;
+  if (!show || state.current.session.is_template) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  const unpaid = (state.current.settlements || []).filter((s) => !s.is_paid);
+  if (state.group.role === "owner") {
+    const people = new Set(unpaid.map((s) => Number(s.from_member_id))).size;
+    bar.innerHTML = `
+      <button type="button" class="btn btn-primary" data-act="collect">${people ? `Thu tiền (${people})` : "Đã thu đủ ✓"}</button>
+      <button type="button" class="btn btn-secondary" data-act="more">Thêm…</button>`;
+  } else {
+    const me = getMe();
+    const mine = me ? unpaid.filter((s) => Number(s.from_member_id) === me) : [];
+    const total = mine.reduce((sum, s) => sum + Number(s.amount || 0), 0);
+    const payLabel = mine.length ? `Trả ${vnd(total)}` : me ? "Bạn đã trả ✓" : "Trả tiền";
+    bar.innerHTML = `
+      <button type="button" class="btn btn-primary" data-act="pay"${me && !mine.length ? " disabled" : ""}>${payLabel}</button>
+      <button type="button" class="btn btn-secondary" data-act="pairing">Chia cặp</button>`;
+  }
+  bar.classList.remove("hidden");
+}
+
+function scrollToSettlements() {
+  const list = document.getElementById("settlements-list");
+  if (!list) return;
+  list.scrollIntoView({ block: "start", behavior: "smooth" });
+  list.classList.add("flash-focus");
+  setTimeout(() => list.classList.remove("flash-focus"), 1600);
+}
+
+function clickById(id) {
+  const el = document.getElementById(id);
+  if (el && !el.classList.contains("hidden")) el.click();
+  return Boolean(el);
+}
+
+function bindSessionActbarEvents() {
+  document.getElementById("session-actbar")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-act]");
+    if (!btn || !state.current) return;
+    const act = btn.dataset.act;
+    if (act === "pay") {
+      const me = getMe();
+      const mine = me ? state.current.settlements.filter((s) => !s.is_paid && Number(s.from_member_id) === me) : [];
+      if (mine.length === 1) window.openQrModal(mine[0].id);
+      else if (mine.length > 1)
+        openActionSheet(
+          "Trả cho ai?",
+          mine.map((s) => ({ label: `${s.to_name} · ${vnd(s.amount)}`, run: () => window.openQrModal(s.id) }))
+        );
+      else scrollToSettlements();
+    } else if (act === "pairing") {
+      clickById("btn-open-pairing");
+    } else if (act === "collect") {
+      openActionSheet("Thu tiền buổi này", [
+        { label: "Gửi vào nhóm Zalo", sub: "Tin ngắn: bao nhiêu bạn đã trả + link trả tiền", run: () => clickById("btn-zalo-short") },
+        { label: "Tin chi tiết", sub: "Từng khoản chi và từng lượt chuyển", run: () => clickById("btn-copy-zalo") },
+        { label: "Xem ai chưa trả", sub: "Bấm \"Đã trả\" khi nhận tiền", run: scrollToSettlements },
+      ]);
+    } else if (act === "more") {
+      openActionSheet("Thêm cho buổi này", [
+        { label: "Thêm khoản chi", sub: "Tiền sân, cầu, nước…", run: () => document.querySelector(".quick-add-grid")?.scrollIntoView({ block: "center", behavior: "smooth" }) },
+        state.group?.role === "owner" && { label: "Điểm danh QR tại sân", sub: "Mọi người quét mã, chọn tên — tự vào buổi", run: () => openCheckinModal(false) },
+        { label: "Ảnh tổng kết buổi", sub: "Ảnh gửi nhóm Zalo", run: () => clickById("btn-share-image") },
+        { label: "Nhật ký sửa tiền", sub: "Ai sửa gì, lúc nào — cả nhóm xem được", run: () => openMoneyLog("session") },
+        { label: "Sửa buổi", sub: "Tên, ngày, ghi chú, giá khách", run: () => clickById("btn-edit-session") },
+        { label: "Tạo buổi giống buổi này", run: () => clickById("btn-clone-session") },
+      ]);
+    }
+  });
+}
+
+// ----- Bảng chọn dùng chung (bottom sheet) -----
+
+let actionSheetRows = [];
+
+function openActionSheet(title, rows) {
+  actionSheetRows = rows.filter(Boolean);
+  document.getElementById("action-sheet-title").textContent = title;
+  document.getElementById("action-sheet-body").innerHTML = actionSheetRows
+    .map(
+      (r, i) => `
+      <button type="button" class="row-link" data-sheet-row="${i}">
+        <span><strong>${escapeHtml(r.label)}</strong>${r.sub ? `<small>${escapeHtml(r.sub)}</small>` : ""}</span>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>`
+    )
+    .join("");
+  openModal("modal-action-sheet");
+}
+
+function bindActionSheetEvents() {
+  document.getElementById("action-sheet-body")?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-sheet-row]");
+    if (!row) return;
+    const item = actionSheetRows[Number(row.dataset.sheetRow)];
+    closeModal("modal-action-sheet");
+    if (item && typeof item.run === "function") item.run(); // same tap: copy still allowed on iPhone
+  });
+}
+
+// ----- Đầu trang: tên nhóm, chuông, mời -----
+
+function renderTopBar() {
+  const has = Boolean(state.group);
+  document.body.classList.toggle("has-group", has);
+  const groupBtn = document.getElementById("btn-top-group");
+  if (groupBtn) {
+    groupBtn.classList.toggle("hidden", !has);
+    document.getElementById("top-group-name").textContent = has ? state.group.name || "Nhóm" : "";
+  }
+  document.getElementById("btn-top-bell")?.classList.toggle("hidden", !has);
+  document.getElementById("btn-top-invite")?.classList.toggle("hidden", !has);
+  const count = bellItems().filter((it) => it.counts).length;
+  const badge = document.getElementById("top-bell-count");
+  if (badge) {
+    badge.textContent = String(count);
+    badge.classList.toggle("hidden", !count);
+  }
+  renderGroupSummary();
+}
+
+function bellItems() {
+  const items = [];
+  if (!state.group) return items;
+  const joins = (state.joinRequests || []).length;
+  if (state.group.role === "owner" && joins) {
+    items.push({ counts: true, label: `${joins} máy xin vào nhóm`, sub: "Duyệt hoặc từ chối", run: () => openDevices().catch((err) => showToast(err.message)) });
+  }
+  const claims = state.current ? (state.current.settlements || []).filter((s) => !s.is_paid && s.claim) : [];
+  if (claims.length) {
+    const sid = state.current.session.id;
+    items.push({
+      counts: true,
+      label: `${claims.length} bạn báo đã chuyển tiền`,
+      sub: `${state.current.session.title || "Buổi gần nhất"} · bấm "Đã nhận" khi thấy tiền về`,
+      run: () => openSession(sid).then(scrollToSettlements),
+    });
+  }
+  (noticeState.list || []).forEach((n) => {
+    items.push({
+      counts: false,
+      label: n.title,
+      sub: n.body || "",
+      run: () => {
+        if (n.cta) runNoticeCta(n);
+        else switchTab("session");
+      },
+    });
+  });
+  return items;
+}
+
+function openBell() {
+  const items = bellItems();
+  if (!items.length) {
+    openActionSheet("Thông báo", [{ label: "Chưa có gì mới 🎉", sub: "Lời chúc theo dịp và việc cần làm sẽ hiện ở đây.", run: () => {} }]);
+    return;
+  }
+  openActionSheet("Thông báo", items);
+}
+
+function renderGroupSummary() {
+  const box = document.getElementById("group-summary");
+  if (!box) return;
+  if (!state.group) {
+    box.classList.add("hidden");
+    return;
+  }
+  const n = state.members.length;
+  box.innerHTML = `
+    <div class="group-summary-main">
+      <strong>${escapeHtml(state.group.name || "Nhóm")}</strong>
+      <span class="muted small">${n} thành viên · ${state.group.role === "owner" ? "bạn là chủ nhóm" : "thành viên"}${groupIsPro() ? " · ⭐ PRO" : ""}</span>
+    </div>
+    <div class="group-summary-actions">
+      <button type="button" class="btn btn-primary" data-group-act="invite">Mời bạn</button>
+      <button type="button" class="btn btn-secondary" data-group-act="switch">Đổi nhóm</button>
+    </div>`;
+  box.classList.remove("hidden");
+}
+
+function bindTopBarEvents() {
+  document.getElementById("btn-top-group")?.addEventListener("click", () => {
+    renderSavedGroupsModalList();
+    openModal("modal-switch-group");
+  });
+  document.getElementById("btn-top-bell")?.addEventListener("click", openBell);
+  document.getElementById("btn-top-invite")?.addEventListener("click", openShareSheet);
+  document.getElementById("group-summary")?.addEventListener("click", (e) => {
+    const act = e.target.closest("[data-group-act]")?.dataset.groupAct;
+    if (act === "invite") openShareSheet();
+    else if (act === "switch") {
+      renderSavedGroupsModalList();
+      openModal("modal-switch-group");
+    }
+  });
+}
+
+// ----- Trên sân: Trận đấu / Giải đấu -----
+
+function setCourtSub(sub) {
+  navState.courtSub = sub === "tour" ? "tour" : "match";
+  document.querySelectorAll("[data-court-sub]").forEach((b) => b.setAttribute("aria-selected", b.dataset.courtSub === navState.courtSub ? "true" : "false"));
+  document.getElementById("court-pane-match")?.classList.toggle("hidden", navState.courtSub !== "match");
+  document.getElementById("court-pane-tour")?.classList.toggle("hidden", navState.courtSub !== "tour");
+  document.body.classList.toggle("on-scoreboard", currentActiveTab === "scoreboard" && navState.courtSub === "match");
+  renderTabPlaceholders();
+}
+
+// ----- Khám phá: Tìm kèo · Giải đấu · Bản tin · Ưu đãi -----
+
+const discoverState = { news: null, newsLoading: false, tours: null, toursLoading: false };
+
+function discoverSubs() {
+  const features = (state.monetization && state.monetization.features) || {};
+  return [
+    { id: "keo", on: Boolean(features.open_discovery) }, // Tìm kèo cho người lạ (Đợt 5.5): off until the site owner switches it on
+    { id: "giai", on: true },
+    { id: "dua", on: Boolean(features.open_discovery) }, // Thi đua giữa các nhóm (Đợt 9), same switch as Tìm kèo
+    { id: "tin", on: true },
+    { id: "uu", on: !groupIsPro() },
+  ].filter((s) => s.on).map((s) => s.id);
+}
+
+function setDiscoverSub(sub) {
+  const subs = discoverSubs();
+  navState.discoverSub = subs.includes(sub) ? sub : subs.includes("keo") ? "keo" : "tin";
+  document.querySelectorAll("[data-discover]").forEach((b) => {
+    b.classList.toggle("hidden", !subs.includes(b.dataset.discover));
+    b.setAttribute("aria-selected", b.dataset.discover === navState.discoverSub ? "true" : "false");
+  });
+  document.querySelectorAll(".discover-pane").forEach((p) => p.classList.toggle("hidden", p.id !== `discover-pane-${navState.discoverSub}`));
+  if (navState.discoverSub === "keo") renderDiscoverKeo();
+  if (navState.discoverSub === "giai") renderDiscoverTours();
+  if (navState.discoverSub === "dua") renderDiscoverLeague();
+  if (navState.discoverSub === "tin") renderDiscoverNews();
+  if (navState.discoverSub === "uu") renderDiscoverDeals();
+}
+
+function renderDiscover() {
+  setDiscoverSub(navState.discoverSub);
+}
+
+function discoverCard({ kicker, title, body, label, attrs }) {
+  return `
+    <div class="card discover-card">
+      ${kicker ? `<p class="discover-kicker">${kicker}</p>` : ""}
+      <h4>${title}</h4>
+      ${body ? `<p class="muted small">${body}</p>` : ""}
+      ${label ? `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${label}</button>` : ""}
+    </div>`;
+}
+
+function myOpenTourTokens() {
+  try {
+    const all = JSON.parse(localStorage.getItem(OPEN_TOUR_MINE_KEY) || "{}") || {};
+    return Object.keys(all).filter((t) => /^[A-Za-z0-9_-]{6,40}$/.test(t) && (all[t] || []).length);
+  } catch (_) {
+    return [];
+  }
+}
+
+async function loadDiscoverTours() {
+  if (discoverState.toursLoading) return;
+  discoverState.toursLoading = true;
+  const tokens = myOpenTourTokens().slice(0, 10);
+  const rows = await Promise.all(
+    tokens.map((token) =>
+      fetch(`/api/public/open-tours/${encodeURIComponent(token)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => (d && d.title ? { token, tour: d } : null))
+        .catch(() => null)
+    )
+  );
+  discoverState.tours = rows.filter(Boolean);
+  discoverState.toursLoading = false;
+  if (navState.discoverSub === "giai") renderDiscoverTours();
+}
+
+function renderDiscoverTours() {
+  const pane = document.getElementById("discover-pane-giai");
+  if (!pane) return;
+  if (discoverState.tours === null) {
+    pane.innerHTML = `<p class="muted small discover-loading">Đang tải…</p>`;
+    loadDiscoverTours();
+    return;
+  }
+  const mine = discoverState.tours
+    .map(({ token, tour }) =>
+      discoverCard({
+        kicker: "Bạn đã đăng ký",
+        title: escapeHtml(tour.title || "Giải đấu"),
+        body: escapeHtml([openTourWhen(tour), tour.venue].filter(Boolean).join(" · ")),
+        label: "Xem lịch, nhánh đấu",
+        attrs: `data-discover-tour="${escapeHtml(token)}"`,
+      })
+    )
+    .join("");
+  const ours = state.group && openTourState.groupId === state.group.id ? openTourState.list || [] : [];
+  const ourRows = ours.length
+    ? discoverCard({
+        kicker: "Nhóm bạn tổ chức",
+        title: `${ours.length} giải`,
+        body: ours.map((t) => escapeHtml(t.title)).join(" · "),
+        label: "Quản lý ở Trên sân",
+        attrs: `data-go-court="tour"`,
+      })
+    : "";
+  const host =
+    state.group && state.group.role === "owner"
+      ? discoverCard({
+          kicker: "Ban tổ chức",
+          title: "Tổ chức giải mở có lệ phí",
+          body: "VĐV mọi CLB tự đăng ký qua link, lệ phí chuyển thẳng vào tài khoản ban tổ chức.",
+          label: "Tạo giải",
+          attrs: `data-discover-new-tour="1"`,
+        })
+      : "";
+  const empty =
+    !mine && !ourRows
+      ? `<div class="discover-empty">Chưa có giải nào ở đây. Khi bạn đăng ký một giải qua link ban tổ chức gửi, giải đó sẽ hiện ở mục này để xem lịch và trận tới.</div>`
+      : "";
+  pane.innerHTML = mine + ourRows + empty + host;
+}
+
+async function loadDiscoverNews() {
+  if (discoverState.newsLoading) return;
+  discoverState.newsLoading = true;
+  try {
+    const res = await fetch("/api/news");
+    const data = res.ok ? await res.json() : { items: [] };
+    discoverState.news = Array.isArray(data.items) ? data.items : [];
+  } catch (_) {
+    discoverState.news = [];
+  } finally {
+    discoverState.newsLoading = false;
+  }
+  if (navState.discoverSub === "tin") renderDiscoverNews();
+}
+
+const NEWS_KICKERS = { feature: "SmashPay", tip: "Tư vấn cầu lông", rules: "Luật cầu lông" };
+
+function renderDiscoverNews() {
+  const pane = document.getElementById("discover-pane-tin");
+  if (!pane) return;
+  if (discoverState.news === null) {
+    pane.innerHTML = `<p class="muted small discover-loading">Đang tải…</p>`;
+    loadDiscoverNews();
+    return;
+  }
+  const cards = [];
+  if (state.group && (state.sessions || []).length) {
+    const yearTime = [11, 0].includes(vnNowParts().month);
+    cards.push(
+      discoverCard({
+        kicker: escapeHtml(state.group.name || "Nhóm của bạn"),
+        title: yearTime ? `Nhìn lại ${recapYearKey()} của nhóm` : "Nhìn lại tháng này của nhóm",
+        body: "Ai chăm nhất, cặp nào ăn ý, trận nào kịch tính nhất — kèm ảnh gửi Zalo.",
+        label: "Xem thẻ",
+        attrs: `data-news-recap="${yearTime ? "year" : "month"}"`,
+      })
+    );
+  }
+  discoverState.news.forEach((n, i) =>
+    cards.push(
+      discoverCard({
+        kicker: `${escapeHtml(NEWS_KICKERS[n.kind] || "Tin")}${n.date ? ` · ${escapeHtml(shortDateVi(n.date))}` : ""}`,
+        title: escapeHtml(n.title),
+        body: escapeHtml(n.body || ""),
+        label: n.cta ? escapeHtml(n.cta.label) : "",
+        attrs: `data-news-cta="${i}"`,
+      })
+    )
+  );
+  pane.innerHTML = cards.join("") || `<div class="discover-empty">Chưa có bản tin.</div>`;
+}
+
+function runNewsCta(n) {
+  const cta = n && n.cta;
+  if (!cta) return;
+  trackMonetizationEvent("discover_open", `news:${n.id}`);
+  if (cta.action === "advisor") openAdvisor("news", cta.arg || "racket");
+  else if (cta.action === "recap") openRecap(cta.arg || "month");
+  else if (cta.action === "tab") {
+    const [tab, sub] = String(cta.arg || "").split(":");
+    switchTab(tab);
+    if (tab === "scoreboard" && sub) setCourtSub(sub);
+    if (tab === "discover" && sub) setDiscoverSub(sub);
+  }
+}
+
+// ----- Thi đua giữa các nhóm (Đợt 9, công tắc features.open_discovery) -----
+// Xếp theo độ chăm chơi, không theo Elo. Bảng chung chỉ có tên nhóm + số tổng.
+
+const leagueState = { board: null, mine: null, month: "", groupId: -1, at: 0, loading: false, error: "", tracked: false };
+
+function leagueMonthLabel(month) {
+  const [y, m] = String(month || "").split("-");
+  return y && m ? `tháng ${Number(m)}/${y}` : "";
+}
+
+function leagueMonths() {
+  const now = new Date(Date.now() + 7 * 3600 * 1000); // giờ Việt Nam
+  const out = [];
+  for (let i = 0; i < 6; i += 1) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+async function loadLeague() {
+  if (leagueState.loading) return;
+  leagueState.loading = true;
+  leagueState.groupId = state.group ? state.group.id : 0;
+  leagueState.at = Date.now();
+  const q = leagueState.month ? `?month=${encodeURIComponent(leagueState.month)}` : "";
+  try {
+    const [board, mine] = await Promise.all([
+      fetch(`/api/league${q}`).then((r) => (r.ok ? r.json() : Promise.reject(new Error("league")))),
+      state.group ? api(`/api/league/mine${q}`).catch(() => null) : Promise.resolve(null),
+    ]);
+    leagueState.board = board;
+    leagueState.mine = mine;
+    leagueState.error = "";
+  } catch (_) {
+    leagueState.error = "Chưa tải được bảng thi đua. Thử lại sau nhé.";
+  }
+  leagueState.loading = false;
+  if (navState.discoverSub === "dua") renderDiscoverLeague();
+}
+
+function leagueMissingText(code, rules) {
+  if (code === "sessions") return `Cần ít nhất ${rules.min_sessions} buổi có từ ${rules.min_players} người và có chi tiền`;
+  if (code === "regulars") return `Cần ít nhất ${rules.min_regulars} thành viên cố định`;
+  return `Cần ít nhất ${rules.min_transfers} lượt chuyển khoản đã tới hạn`;
+}
+
+function leagueBar(label, detail, part, max) {
+  const pct = max ? Math.max(0, Math.min(100, Math.round((100 * part) / max))) : 0;
+  return `
+    <div class="league-metric">
+      <div class="league-metric-top"><span>${label}</span><small>${detail}</small><strong>${String(part).replace(".", ",")}<small>/${max}</small></strong></div>
+      <div class="league-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${part}"><i style="width:${pct}%"></i></div>
+    </div>`;
+}
+
+function leagueMineHtml(mine, board) {
+  if (!mine) {
+    return discoverCard({
+      kicker: "Nhóm của bạn",
+      title: "Vào nhóm để xem nhóm mình đứng thứ mấy",
+      body: "Điểm tính từ số buổi chơi, người đi đều và trả tiền đúng hạn.",
+      label: "Vào hoặc tạo nhóm",
+      attrs: `data-league-gate="1"`,
+    });
+  }
+  const s = mine.stats || {};
+  const rules = mine.rules || board.rules || {};
+  const w = rules.weights || { sessions: 40, regular: 30, on_time: 30 };
+  const parts = s.parts || {};
+  const scoreLine = s.ranked
+    ? `<span class="league-score">${String(s.score).replace(".", ",")}<small> điểm</small></span>`
+    : `<span class="league-score league-score-none">Chưa xếp</span>`;
+  let place = "";
+  if (s.ranked && mine.rank) place = `<p class="league-place">Hạng <strong>${mine.rank}</strong>/${mine.board_size} trên bảng chung ${leagueMonthLabel(mine.month)}</p>`;
+  else if (s.ranked && mine.would_rank) place = `<p class="league-place">Nếu lên bảng: khoảng hạng <strong>${mine.would_rank}</strong>/${mine.board_size}. <small class="muted">Chỉ nhóm bạn thấy dòng này.</small></p>`;
+  const missing = (s.missing || []).length
+    ? `<ul class="league-missing">${s.missing.map((m) => `<li>${leagueMissingText(m, rules)}</li>`).join("")}</ul>
+       <p class="muted small">Thiếu dữ liệu thì app không xếp hạng, không đoán.</p>`
+    : "";
+  let join = "";
+  if (mine.can_join) {
+    join = mine.joined
+      ? `<div class="league-join on"><p>✅ Nhóm đang có tên trên bảng chung.</p><button type="button" class="btn btn-secondary btn-sm" data-league-join="0">Rời bảng chung</button></div>`
+      : `<div class="league-join"><p>Bảng chung chỉ hiện <strong>tên nhóm và số tổng</strong> (buổi, % đi đều, % trả đúng hạn), không có tên ai. Rời bảng lúc nào cũng được.</p>
+         <button type="button" class="btn btn-primary btn-sm" data-league-join="1">Cho nhóm lên bảng chung</button></div>`;
+  } else if (!mine.joined) {
+    join = `<p class="muted small">Nhóm chưa lên bảng chung. Chủ nhóm bấm ở đây để tham gia.</p>`;
+  }
+  const history = (mine.awards || []).length
+    ? `<p class="league-history">${iconImg("tube", "ico")} Đã nhận: ${mine.awards
+        .map((a) => `${leagueMonthLabel(a.month)} hạng ${a.rank} · +${a.points} quả`)
+        .join(" · ")}</p>`
+    : "";
+  return `
+    <div class="card league-mine">
+      <div class="league-mine-head">
+        <div><p class="discover-kicker">Nhóm của bạn</p><h4>${escapeHtml(mine.name || "Nhóm")}</h4></div>
+        ${scoreLine}
+      </div>
+      ${place}
+      ${leagueBar("Buổi chơi", `${s.sessions || 0}/${s.session_cap || 12} buổi`, parts.sessions || 0, w.sessions)}
+      ${leagueBar("Đi đều", `${s.keen || 0}/${s.regulars || 0} người`, parts.regular || 0, w.regular)}
+      ${leagueBar("Trả đúng hạn", `${s.on_time || 0}/${s.due || 0} lượt`, parts.on_time || 0, w.on_time)}
+      ${missing}
+      ${join}
+      ${history}
+    </div>`;
+}
+
+function leagueRowsHtml(board, mineKey) {
+  const rules = board.rules || {};
+  const awards = rules.awards || {};
+  const label = leagueMonthLabel(board.month);
+  if (!board.rows || !board.rows.length) {
+    return `<div class="card league-empty">${iconImg("cup", "ico-lg")}<p>Chưa có nhóm nào lên bảng ${label}.<br />Nhóm đầu tiên sẽ đứng hạng 1!</p></div>`;
+  }
+  const rows = board.rows
+    .map((r) => {
+      const prize = board.awards_ready && awards[r.rank] && board.month >= rules.awards_from ? `<span class="league-prize">+${awards[r.rank]} quả</span>` : "";
+      const facts = [`${r.sessions} buổi`, r.keen_pct != null ? `${r.keen_pct}% đi đều` : "", r.on_time_pct != null ? `${r.on_time_pct}% trả đúng hạn` : ""]
+        .filter(Boolean)
+        .join(" · ");
+      return `
+        <li class="league-row${r.key === mineKey ? " is-mine" : ""}${r.rank <= 3 ? ` top-${r.rank}` : ""}">
+          <span class="league-rank">${r.rank}</span>
+          <span class="league-name"><strong>${escapeHtml(r.name)}</strong><small>${facts}</small></span>
+          <span class="league-row-score">${String(r.score).replace(".", ",")}${prize}</span>
+        </li>`;
+    })
+    .join("");
+  let note = "";
+  if (board.month < rules.awards_from) note = `Thưởng tích cầu bắt đầu từ ${leagueMonthLabel(rules.awards_from)}.`;
+  else if (!board.awards_ready) note = `Thưởng tích cầu khi bảng có từ ${rules.min_board} nhóm (hiện có ${board.groups}).`;
+  else if (!board.final) note = `Chốt thưởng ngày ${formatDateVi(board.closes_on)}, sau khi các lượt chuyển cuối tháng tới hạn.`;
+  return `
+    <div class="card league-board">
+      <ol class="league-list">${rows}</ol>
+      ${note ? `<p class="muted small">${note}</p>` : ""}
+    </div>`;
+}
+
+function renderDiscoverLeague() {
+  const pane = document.getElementById("discover-pane-dua");
+  if (!pane) return;
+  const gid = state.group ? state.group.id : 0;
+  const stale = !leagueState.board || leagueState.groupId !== gid || Date.now() - leagueState.at > 120000;
+  if (stale && !leagueState.loading) loadLeague();
+  if (!leagueState.board || leagueState.groupId !== gid) {
+    pane.innerHTML = leagueState.error ? `<p class="discover-empty">${leagueState.error}</p>` : `<p class="muted small discover-loading">Đang tải…</p>`;
+    return;
+  }
+  if (!leagueState.tracked) {
+    leagueState.tracked = true;
+    trackMonetizationEvent("league_open", gid ? "group" : "guest");
+  }
+  const board = leagueState.board;
+  const mine = leagueState.mine;
+  const rules = board.rules || {};
+  const awards = rules.awards || {};
+  const months = leagueMonths()
+    .map((m) => `<option value="${m}"${m === board.month ? " selected" : ""}>${m === leagueMonths()[0] ? "Tháng này" : leagueMonthLabel(m)}</option>`)
+    .join("");
+  const winners = (board.last_winners || []).length
+    ? `<p class="league-winners">${iconImg("medal", "ico")} ${leagueMonthLabel(board.last_month)}: ${board.last_winners
+        .map((w) => `${w.rank}. ${escapeHtml(w.name)} (+${w.points} quả)`)
+        .join(" · ")}</p>`
+    : "";
+  const w = rules.weights || {};
+  pane.innerHTML = `
+    <div class="card league-head">
+      <div class="league-head-top">
+        ${iconImg("cup", "ico-lg")}
+        <div>
+          <h4>Nhóm chăm nhất ${leagueMonthLabel(board.month)}</h4>
+          <p class="muted small">Xếp theo độ chăm chơi, không theo trình. Bảng làm mới ngày 1 mỗi tháng.</p>
+        </div>
+      </div>
+      <label class="league-month">Xem <select data-league-month="1">${months}</select></label>
+      ${winners}
+    </div>
+    ${leagueMineHtml(mine, board)}
+    ${leagueRowsHtml(board, mine ? mine.key : "")}
+    <details class="card league-rules">
+      <summary>Cách tính điểm</summary>
+      <ul>
+        <li><strong>Buổi chơi (${w.sessions} điểm):</strong> buổi có từ ${rules.min_players} người và có chi tiền, mỗi ngày 1 buổi, tối đa ${rules.week_cap} buổi/tuần, đủ ${rules.session_cap} buổi là đủ điểm.</li>
+        <li><strong>Đi đều (${w.regular} điểm):</strong> tỉ lệ thành viên cố định đi ít nhất nửa số buổi (tính từ lúc vào nhóm). Tính theo tỉ lệ nên nhóm nhỏ không thua nhóm đông.</li>
+        <li><strong>Trả đúng hạn (${w.on_time} điểm):</strong> tỉ lệ lượt chuyển khoản được đánh dấu đã trả trong ${rules.on_time_days} ngày sau buổi.</li>
+        <li><strong>Thưởng:</strong> hạng 1, 2, 3 được ${awards["1"]}, ${awards["2"]}, ${awards["3"]} quả tích cầu khi bảng có từ ${rules.min_board} nhóm.</li>
+        <li>Không dùng Elo: điểm trình chỉ so người trong cùng nhóm. Bảng chung không có tên người, chỉ tên nhóm và số tổng.</li>
+      </ul>
+    </details>`;
+}
+
+function handleLeagueClick(e) {
+  const join = e.target.closest("[data-league-join]");
+  if (join) {
+    const on = join.dataset.leagueJoin === "1";
+    join.disabled = true;
+    api("/api/league/join", { method: "PUT", body: JSON.stringify({ on }) })
+      .then(() => {
+        showToast(on ? "🏅 Nhóm đã lên bảng thi đua!" : "Đã rời bảng chung. Nhóm vẫn xem được điểm của mình.");
+        leagueState.at = 0;
+        loadLeague();
+      })
+      .catch((err) => {
+        join.disabled = false;
+        showToast(err.message || "Chưa lưu được.");
+      });
+    return true;
+  }
+  if (e.target.closest("[data-league-gate]")) {
+    openGroupGate(true);
+    return true;
+  }
+  return false;
+}
+
+function handleLeagueMonthChange(e) {
+  const select = e.target.closest("[data-league-month]");
+  if (!select) return;
+  leagueState.month = select.value === leagueMonths()[0] ? "" : select.value;
+  leagueState.board = null;
+  loadLeague();
+  renderDiscoverLeague();
+}
+
+function renderDiscoverDeals() {
+  const shelf = document.getElementById("monetization-shelf");
+  const empty = document.getElementById("discover-uu-empty");
+  if (empty) empty.classList.toggle("hidden", Boolean(shelf && !shelf.classList.contains("hidden")));
+  if (typeof refreshAffiliateCarousel === "function") refreshAffiliateCarousel();
+}
+
+function bindDiscoverEvents() {
+  const tab = document.getElementById("tab-discover");
+  if (!tab) return;
+  tab.addEventListener("click", (e) => {
+    const subBtn = e.target.closest("[data-discover]");
+    if (subBtn) {
+      setDiscoverSub(subBtn.dataset.discover);
+      return;
+    }
+    const tourBtn = e.target.closest("[data-discover-tour]");
+    if (tourBtn) {
+      openPublicOpenTour(tourBtn.dataset.discoverTour);
+      return;
+    }
+    if (handleLeagueClick(e)) return;
+    if (e.target.closest("[data-go-court]")) {
+      switchTab("scoreboard");
+      setCourtSub("tour");
+      return;
+    }
+    if (e.target.closest("[data-discover-new-tour]")) {
+      switchTab("scoreboard");
+      setCourtSub("tour");
+      clickById("btn-open-tour-new");
+      return;
+    }
+    const recapBtn = e.target.closest("[data-news-recap]");
+    if (recapBtn) {
+      openRecap(recapBtn.dataset.newsRecap);
+      return;
+    }
+    const newsBtn = e.target.closest("[data-news-cta]");
+    if (newsBtn) runNewsCta((discoverState.news || [])[Number(newsBtn.dataset.newsCta)]);
+  });
+  tab.addEventListener("change", handleLeagueMonthChange);
+  // Swipe left / right between the sections, like the top tabs of a video app.
+  tab.addEventListener(
+    "touchstart",
+    (e) => {
+      const t = e.touches[0];
+      const busy = e.target.closest(".aff-carousel, input, textarea, select, .discover-tabs");
+      navState.touchX = busy ? null : t.clientX;
+      navState.touchY = t.clientY;
+    },
+    { passive: true }
+  );
+  tab.addEventListener(
+    "touchend",
+    (e) => {
+      if (navState.touchX === null) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - navState.touchX;
+      const dy = t.clientY - navState.touchY;
+      navState.touchX = null;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      const subs = discoverSubs();
+      const i = subs.indexOf(navState.discoverSub) + (dx < 0 ? 1 : -1);
+      if (i >= 0 && i < subs.length) setDiscoverSub(subs[i]);
+    },
+    { passive: true }
+  );
+}
+
+function bindNavEvents() {
+  document.getElementById("btn-session-back")?.addEventListener("click", showSessionHome);
+  document.getElementById("fab-new-session")?.addEventListener("click", () => openNewSessionModal());
+  document.querySelectorAll("[data-court-sub]").forEach((b) => b.addEventListener("click", () => setCourtSub(b.dataset.courtSub)));
+  document.querySelectorAll("[data-go-discover]").forEach((b) =>
+    b.addEventListener("click", () => {
+      switchTab("discover");
+      setDiscoverSub(b.dataset.goDiscover);
+    })
+  );
+  bindMeTodoEvents();
+  bindSessionActbarEvents();
+  bindActionSheetEvents();
+  bindTopBarEvents();
+  bindDiscoverEvents();
 }
 
 function closeAllCustomSelects() {
@@ -1448,14 +2505,18 @@ function setupCustomSelectEvents() {
 // ---------- Data Loading ----------
 
 async function initApp() {
+  registerServiceWorker();
+  renderInstallCard();
   populateBankSelect();
   setupCustomSelectEvents();
   bindEvents();
   bindGroupEvents();
   bindMonetizationEvents();
+  bindLoginEvents();
   initScoreboard();
   renderTabPlaceholders();
   loadMonetizationConfig();
+  loadLoginState().then(handleLoginReturn);
   checkAdminStatsHash();
   checkAdvisorHash();
   captureReferralFromUrl();
@@ -1467,6 +2528,10 @@ async function initApp() {
   if (refToken) openRefereePage(refToken);
   const fundToken = new URLSearchParams(window.location.search).get("quy");
   if (fundToken) openPublicFund(fundToken);
+  const payToken = new URLSearchParams(window.location.search).get("tra");
+  if (payToken) openPublicPay(payToken);
+  const checkinToken = new URLSearchParams(window.location.search).get("diemdanh");
+  if (checkinToken) openPublicCheckin(checkinToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -1491,13 +2556,16 @@ async function loadMembers() {
   state.members = all.filter((m) => Number(m.is_active) === 1);
   state.hiddenMembers = all.filter((m) => Number(m.is_active) !== 1);
   renderMembers();
+  renderGroupSummary();
+  renderSessionHome();
   if (rankingState.data) renderRanking();
 }
 
 async function loadSessions() {
   state.sessions = await api("/api/sessions");
   renderHistory();
-  if (currentActiveTab === "history") loadDebts();
+  renderSessionHome();
+  if (currentActiveTab === "session") loadDebts();
 }
 
 async function openSession(sessionId) {
@@ -1505,8 +2573,17 @@ async function openSession(sessionId) {
   const url = new URL(window.location.href);
   url.searchParams.set("session", sessionId);
   window.history.replaceState({}, "", url.pathname + url.search);
+  navState.sessionView = "detail";
+  tabScrollPositions["session:detail"] = 0;
   renderCurrentSession();
   switchTab("session");
+  setSessionView("detail");
+}
+
+// Load a session for the home cards (host to-dos) without leaving the home screen.
+async function loadSessionQuietly(sessionId) {
+  state.current = await api(`/api/sessions/${sessionId}`);
+  renderCurrentSession();
 }
 
 // ---------- Mini tournament (Giải mini) ----------
@@ -2429,6 +3506,10 @@ function renderFundCard() {
       }`;
     return;
   }
+  if (f.private_view) {
+    card.innerHTML = fundPrivateHtml(f);
+    return;
+  }
   const owing = f.members.filter((m) => m.balance < 0);
   const runningLow = f.members.filter((m) => m.status === "low");
   const fundLow = Boolean(f.outlook && f.outlook.low && f.outlook.avg_session_cost);
@@ -2492,6 +3573,74 @@ function renderFundCard() {
     </div>
     ${fundState.historyOpen ? fundHistoryHtml(f) : ""}
     ${f.can_edit ? "" : fundLockHtml()}`;
+}
+
+// 8.1: a member phone sees the fund total and its own balance; hosts and the holder see all.
+function fundPrivateHtml(f) {
+  const mine = f.members[0];
+  const head = `
+    <div class="fund-head">
+      ${iconImg("piggy", "ico-lg")}
+      <div class="fund-head-text">
+        <h3>Quỹ nhóm</h3>
+        <p class="muted small">${f.holder ? `Thủ quỹ: <strong>${escapeHtml(f.holder.name)}</strong>` : "Chưa chọn thủ quỹ"}${
+          f.monthly_amount ? ` · nộp ${vnd(f.monthly_amount)}/lần` : ""
+        }</p>
+      </div>
+      <div class="fund-cash">
+        <small>Quỹ đang giữ</small>
+        <strong class="${f.cash < 0 ? "is-neg" : ""}">${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}</strong>
+      </div>
+    </div>`;
+  if (!mine) {
+    const options = (f.names || [])
+      .map((n) => `<option value="${Number(n.member_id)}" ${n.taken ? "disabled" : ""}>${escapeHtml(n.name)}${n.taken ? " (đã có máy mở)" : ""}</option>`)
+      .join("");
+    return `${head}
+      <div class="fund-pick">
+        <p><strong>Bạn là ai trong nhóm?</strong> Chọn tên để xem số dư quỹ của bạn. Số dư từng người chỉ host và thủ quỹ xem hết; mỗi tên mở trên 1 máy.</p>
+        <div class="fund-pick-row">
+          <select id="fund-pick-name" aria-label="Tên của bạn"><option value="">Chọn tên…</option>${options}</select>
+          <button type="button" class="btn btn-primary btn-sm" data-fund-me>Đây là mình</button>
+        </div>
+        <p class="muted small">Chọn nhầm thì nhờ thủ quỹ bấm “Mở lại” ở Link sổ quỹ.</p>
+      </div>`;
+  }
+  const short = mine.balance < 0 ? -mine.balance : 0;
+  const advice = mine.suggest && (mine.status === "owing" || mine.status === "low")
+    ? `Nên nộp ${vnd(mine.suggest)}${mine.status === "low" ? " (sắp hết, chưa đủ buổi tới)" : ""}.`
+    : short
+    ? `Bạn đang thiếu ${vnd(short)}.`
+    : "Quỹ của bạn còn đủ.";
+  return `${head}
+    <div class="fund-mine ${mine.balance < 0 ? "is-neg" : ""}">
+      <small>Số dư của ${escapeHtml(mine.name)}</small>
+      <strong>${signedVnd(mine.balance)}</strong>
+      <p class="small">${advice}</p>
+      ${
+        f.share_token
+          ? `<button type="button" class="btn btn-primary btn-sm" data-fund-open-book>${short || mine.suggest ? "Nộp quỹ bằng mã QR" : "Xem sổ quỹ của bạn"}</button>`
+          : f.holder && f.holder.account_no
+          ? `<p class="muted small">Nộp cho thủ quỹ: ${escapeHtml(f.holder.bank_id || "")} ${escapeHtml(f.holder.account_no)}</p>`
+          : ""
+      }
+    </div>
+    <div class="fund-actions">
+      <button type="button" class="btn btn-ghost btn-sm" data-fund-history aria-expanded="${fundState.historyOpen}">${fundState.historyOpen ? "Ẩn lịch sử" : "Lịch sử của bạn"}</button>
+    </div>
+    ${fundState.historyOpen ? fundHistoryHtml(f) : ""}`;
+}
+
+async function pickMyFundName() {
+  const id = Number(document.getElementById("fund-pick-name")?.value) || 0;
+  if (!id) return showToast("Chọn tên của bạn trước nhé");
+  try {
+    fundState.data = await api("/api/fund/me", { method: "POST", body: JSON.stringify({ member_id: id, device_key: signupDeviceKey() }) });
+    renderFundCard();
+    showToast("Đã mở quỹ của bạn ✓");
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 function fundMemberOptions(selectedId) {
@@ -3951,10 +5100,15 @@ function renderAutopayCard() {
     card.classList.add("hidden");
     return;
   }
-  card.classList.remove("hidden");
   const d = autopayData();
   const isOwner = state.group.role === "owner";
   const hooks = d?.hooks || [];
+  if (d && !d.enabled && !hooks.length) {
+    // Đợt 8.10: off until the site owner switches it on; connected groups keep it.
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
   const head = `
     <div class="fund-head">
       ${iconImg("autopay", "ico-lg")}
@@ -4165,7 +5319,7 @@ function renderQrAutopay(s) {
   let html = "";
   if (s.pay_code && !s.is_paid) {
     html = `<span class="qr-autopay-dot" aria-hidden="true"></span><span>Nội dung có mã <strong>${escapeHtml(s.pay_code)}</strong> — tiền về là app tự đánh dấu. Giữ nguyên nội dung khi chuyển nhé.</span>`;
-  } else if (!s.is_paid && state.group?.role === "owner" && autopayData() && !autopayData().hooks.length && autopayData().can_use) {
+  } else if (!s.is_paid && state.group?.role === "owner" && autopayData() && autopayData().enabled && !autopayData().hooks.length && autopayData().can_use) {
     html = `<span>Mệt vì phải tự bấm “Đã chuyển”?</span> <button type="button" class="btn-link" data-autopay-goto>Cho app tự đánh dấu khi tiền về</button>`;
   }
   box.innerHTML = html;
@@ -4184,6 +5338,12 @@ function bindFundEvents() {
       );
     }
     if (e.target.closest("[data-fund-settings]")) return openFundSettings();
+    if (e.target.closest("[data-fund-me]")) return pickMyFundName();
+    if (e.target.closest("[data-fund-open-book]")) {
+      const token = fundData()?.share_token;
+      if (token) return openPublicFund(token);
+      return;
+    }
     const claimOk = e.target.closest("[data-fund-claim-ok]");
     const claimNo = e.target.closest("[data-fund-claim-no]");
     if (claimOk || claimNo) {
@@ -4278,6 +5438,7 @@ function bindFundEvents() {
     true
   );
   bindPublicFundEvents();
+  bindPublicPayEvents();
   document.getElementById("session-fund-box")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-fund-apply]")) return applySessionFund();
     if (e.target.closest("[data-fund-undo]")) return undoSessionFund();
@@ -4305,7 +5466,8 @@ function bindFundEvents() {
 
 const SIGNUP_DEVICE_KEY = "smashpay.signupDevice"; // random id so this phone can cancel its own names
 const SIGNUP_MINE_KEY = "smashpay.signupMine"; // { [token]: [entry ids signed up from this phone] }
-const signupState = { list: [], groupId: null, manageId: null, publicToken: "", publicData: null, busy: false, gaveUp: null };
+const signupState = { list: [], groupId: null, manageId: null, publicToken: "", publicData: null, busy: false, gaveUp: null, mineInfo: {}, askConfirm: false };
+const CANCEL_HOUR_CHOICES = [2, 6, 12, 24, 48];
 
 function signupDeviceKey() {
   let key = localStorage.getItem(SIGNUP_DEVICE_KEY) || "";
@@ -4346,8 +5508,10 @@ function signupWhen(startsAt) {
   return `${weekday}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}${time ? ` · ${time}` : ""}`;
 }
 
-function signupLink(token) {
-  return `${window.location.origin}/?dk=${encodeURIComponent(token)}`;
+// src marks where the link was shared from (tuyen = recruit post, conslot = "còn 2 chỗ"),
+// so the owner can see which post brings people (signup_view src_<src>).
+function signupLink(token, src = "") {
+  return `${window.location.origin}/?dk=${encodeURIComponent(token)}${src ? `&src=${encodeURIComponent(src)}` : ""}`;
 }
 
 function signupSeatsText(s) {
@@ -4437,15 +5601,22 @@ function renderSessionDeposits() {
   const box = document.getElementById("session-deposit-box");
   if (!box) return;
   const list = state.current?.prepayments || [];
-  if (!list.length) {
+  const passes = sessionPassesHtml();
+  if (!list.length && !passes) {
     box.classList.add("hidden");
     box.innerHTML = "";
+    return;
+  }
+  if (!list.length) {
+    box.innerHTML = `${iconImg("ticket", "session-deposit-ico")}<div class="session-deposit-main">${passes}</div>`;
+    box.classList.remove("hidden");
     return;
   }
   const total = list.reduce((sum, p) => sum + Number(p.amount || 0), 0);
   box.innerHTML = `
     ${iconImg("piggy", "session-deposit-ico")}
     <div class="session-deposit-main">
+      ${passes}
       <strong>Đã cọc trước ${vnd(total)}</strong>
       <span class="muted small">Đã trừ vào tiền phải chuyển của từng người bên dưới.</span>
       <ul>
@@ -4556,6 +5727,7 @@ async function loadSignups() {
   } catch (_) {}
   renderSignupsCard();
   if (signupState.manageId) renderSignupManage();
+  if (keoOn() && state.group?.role === "owner") loadKeoHost();
 }
 
 function renderSignupsCard() {
@@ -4577,11 +5749,21 @@ function renderSignupsCard() {
         </span>
         <span class="signup-row-seats">${escapeHtml(signupSeatsText(s))}${s.session_id ? " · đã tạo buổi" : s.status !== "open" ? " · đã đóng" : ""}${
           signupFreshPromotions(s).length ? ` <span class="signup-promo-pill">${signupFreshPromotions(s).length} vừa có chỗ</span>` : ""
-        }</span>
+        }${keoPendingPill(s)}</span>
       </button>`
     )
     .join("");
   document.getElementById("signups-list").innerHTML = rows;
+  // Thiếu người cho buổi chưa bắt đầu ("YYYY-MM-DD HH:MM" giờ VN, so như chuỗi).
+  const nowVn = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16).replace("T", " ");
+  const short =
+    state.group.role === "owner" &&
+    list.some((s) => s.status === "open" && !s.session_id && signupSeatsLeft(s) > 0 && String(s.starts_at || "") > nowVn);
+  document.getElementById("signups-list").insertAdjacentHTML(
+    "beforeend",
+    short ? `<button type="button" class="link-btn signup-invite-guests" data-guest-book="invite">Thiếu người? Mời lại khách quen →</button>` : ""
+  );
+  renderNavDot();
 }
 
 function openSignupCreate() {
@@ -4592,11 +5774,21 @@ function openSignupCreate() {
   const last = signupState.list[signupState.list.length - 1];
   document.getElementById("input-signup-date").value = iso;
   document.getElementById("input-signup-time").value = (last?.starts_at || "").split(" ")[1] || "19:00";
+  beState.plan = null;
   signupState.autoTitle = signupAutoTitle(iso);
   document.getElementById("input-signup-title").value = signupState.autoTitle;
   document.getElementById("input-signup-venue").value = last?.venue || "";
   document.getElementById("input-signup-slots").value = last?.slots || 12;
   document.getElementById("input-signup-fee").value = last?.guest_fee || "";
+  document.getElementById("input-signup-fee-female").value = last?.fee_female || "";
+  document.getElementById("input-signup-courts").value = last?.courts || "";
+  document.getElementById("select-signup-cancel-hours").value = String(CANCEL_HOUR_CHOICES.includes(last?.cancel_hours) ? last.cancel_hours : 6);
+  document.getElementById("input-signup-deposit-strikes").checked = Boolean(last?.deposit_strikes);
+  document.getElementById("input-signup-includes").value = last?.includes || "";
+  document.getElementById("input-signup-shuttle").value = last?.shuttle || "";
+  fillLevelSelect("select-signup-level-min", last?.level_min || "", "Mọi trình");
+  fillLevelSelect("select-signup-level-max", last?.level_max || "", "Mọi trình");
+  document.getElementById("signup-recruit-fields").open = Boolean(last?.level_min || last?.level_max || last?.includes || last?.shuttle);
   document.getElementById("input-signup-note").value = "";
   document.getElementById("signup-vibe-new").innerHTML = signupVibeInputsHtml(last?.level || "", last?.tags || [], "select-signup");
   document.getElementById("input-signup-repeat").checked = Boolean(last?.repeat_weekly);
@@ -4606,6 +5798,645 @@ function openSignupCreate() {
   document.getElementById("input-signup-deposit").value = !locked && last?.deposit ? last.deposit : "";
   document.getElementById("select-signup-deposit-to").innerHTML = signupDepositReceiverOptions(last?.deposit_member_id);
   openModal("modal-signup-new");
+}
+
+// ----- Tuyển vãng lai (Đợt 3.2–3.3) -----
+// Levels on the scale groups already use in their Zalo posts, weakest first.
+const LEVEL_SCALE = ["Y", "TBY", "TB", "TB+", "TBK", "K"];
+const LEVEL_NAMES = { Y: "Yếu", TBY: "Trung bình yếu", TB: "Trung bình", "TB+": "Trung bình +", TBK: "Trung bình khá", K: "Khá" };
+const SIGNUP_PROFILE_KEY = "smashpay.signupProfile"; // {gender, level} the player picked last time
+
+function levelOptions(value, emptyLabel) {
+  return (
+    `<option value="">${escapeHtml(emptyLabel)}</option>` +
+    LEVEL_SCALE.map((l) => `<option value="${l}" ${l === value ? "selected" : ""}>${l} · ${escapeHtml(LEVEL_NAMES[l])}</option>`).join("")
+  );
+}
+
+function fillLevelSelect(id, value, emptyLabel) {
+  const el = document.getElementById(id);
+  if (el) el.innerHTML = levelOptions(value, emptyLabel);
+}
+
+function recruitLevelText(s) {
+  const lo = s.level_min || "";
+  const hi = s.level_max || "";
+  if (!lo && !hi) return "";
+  if (lo && hi) return lo === hi ? lo : `${lo} → ${hi}`;
+  return lo ? `từ ${lo}` : `đến ${hi}`;
+}
+
+// Free places from the list itself (never a typed number), so the post can't promise a place that is gone.
+function signupSeatsLeft(s) {
+  if (!s.slots) return null;
+  return Math.max(0, s.slots - (s.going || []).length);
+}
+
+function signupWantsProfile(s) {
+  return Boolean(Number(s.fee_female) > 0 || s.level_min || s.level_max);
+}
+
+function signupPriceText(s, short = true) {
+  return guestPriceText({ fee: s.guest_fee, fee_female: s.fee_female }, short);
+}
+
+function recruitIsLastCall(s) {
+  const left = signupSeatsLeft(s);
+  return left !== null && left > 0 && left <= 2;
+}
+
+function recruitText(s) {
+  const left = signupSeatsLeft(s);
+  const lastCall = recruitIsLastCall(s);
+  const price = signupPriceText(s);
+  const place = [s.venue, Number(s.courts) > 0 ? `${s.courts} sân` : ""].filter(Boolean).join(" · ");
+  const lines = [
+    lastCall ? `🔥 CÒN ${left} CHỖ · ${s.title}` : `🏸 TUYỂN VÃNG LAI · ${s.title}`,
+    `🗓️ ${signupWhen(s.starts_at)}`,
+    ...(place ? [`📍 ${place}`] : []),
+    ...(recruitLevelText(s) ? [`🎯 Trình: ${recruitLevelText(s)}`] : []),
+    ...(price ? [`💰 ${price}${s.includes ? ` (gồm ${s.includes})` : ""}`] : s.includes ? [`💰 Gồm ${s.includes}`] : []),
+    ...(s.shuttle ? [`🪶 Cầu: ${s.shuttle}`] : []),
+    left === null
+      ? `👥 Đã có ${(s.going || []).length} người — ai đánh ghi tên nhé`
+      : left > 0
+        ? `👥 Còn ${left} chỗ (đã có ${(s.going || []).length}/${s.slots})`
+        : `👥 Đã đủ ${s.slots} người — ghi tên vào danh sách chờ, ai nhường chỗ là bạn được lên`,
+    ...(s.deposit ? [`🎟️ Cọc giữ chỗ ${vndShort(s.deposit)} — trừ vào tiền buổi`] : []),
+    `👉 Ghi tên giữ chỗ: ${signupLink(s.token, lastCall ? "conslot" : "tuyen")}`,
+  ];
+  return lines.join("\n");
+}
+
+async function drawRecruitImage(canvas, s) {
+  const W = 1080;
+  const PAD = 72;
+  const ROW = 88;
+  const left = signupSeatsLeft(s);
+  const lastCall = recruitIsLastCall(s);
+  const [racket, cal, court, chart, piggy, tube, ticket] = await Promise.all(
+    ["racket", "calendar", "scorecard", "chart", "piggy", "tube", "ticket"].map(storyIcon)
+  );
+  const place = [s.venue, Number(s.courts) > 0 ? `${s.courts} sân` : ""].filter(Boolean).join(" · ");
+  const rows = [
+    [cal, signupWhen(s.starts_at), false],
+    [court, place, false],
+    [chart, recruitLevelText(s) ? `Trình ${recruitLevelText(s)}` : "", false],
+    [piggy, signupPriceText(s), true],
+    [ticket, s.includes ? `Gồm ${s.includes}` : "", false],
+    [tube, s.shuttle ? `Cầu ${s.shuttle}` : "", false],
+  ].filter(([, text]) => text);
+
+  // Lay out first, then size the canvas (4:5 at least, taller only when the post needs it).
+  const ctx = canvas.getContext("2d");
+  ctx.font = `800 70px ${SHARE_FONT}`;
+  const titleLines = wrapLines(ctx, s.title || "Buổi cầu lông", W - PAD * 2).slice(0, 2);
+  const TITLE_Y = 280;
+  const cardY = TITLE_Y + (titleLines.length - 1) * 80 + 56;
+  const cardH = rows.length * ROW + 40;
+  const badgeY = cardY + cardH + 44;
+  const subY = badgeY + 166;
+  const FOOT_H = 116;
+  const H = Math.max(1350, subY + 46 + FOOT_H + 40);
+  const footY = H - FOOT_H - 40;
+  canvas.width = W;
+  canvas.height = H;
+
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, lastCall ? "#fff1f2" : "#ecfdf5");
+  bg.addColorStop(1, lastCall ? "#fef3c7" : "#fdf2f8");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  // Soft blobs and sparkles, like the rest of the app's art.
+  [["#bbf7d0", 960, 150, 190], ["#fbcfe8", 90, H - 170, 220], ["#fde68a", 1000, H - 130, 120]].forEach(([c, x, y, r]) => {
+    ctx.fillStyle = c;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  const sparkle = (x, y, r) => {
+    ctx.fillStyle = "#facc15";
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.quadraticCurveTo(x, y, x, y + r);
+    ctx.quadraticCurveTo(x, y, x - r, y);
+    ctx.quadraticCurveTo(x, y, x, y - r);
+    ctx.fill();
+  };
+  sparkle(900, 90, 22);
+  sparkle(980, 300, 14);
+  sparkle(140, footY - 60, 16);
+
+  // Header: kicker + group, then the title.
+  if (racket) ctx.drawImage(racket, PAD, 64, 120, 120);
+  ctx.fillStyle = lastCall ? "#be123c" : "#047857";
+  ctx.font = `800 44px ${SHARE_FONT}`;
+  ctx.fillText(lastCall ? `CÒN ${left} CHỖ!` : "TUYỂN VÃNG LAI", PAD + 144, 112);
+  ctx.fillStyle = "#475569";
+  ctx.font = `600 32px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, state.group?.name || "Nhóm cầu lông", W - PAD * 2 - 144), PAD + 144, 162);
+  ctx.fillStyle = "#0f172a";
+  ctx.font = `800 70px ${SHARE_FONT}`;
+  titleLines.forEach((line, i) => ctx.fillText(fitText(ctx, line, W - PAD * 2), PAD, TITLE_Y + i * 80));
+
+  // Facts card.
+  roundRect(ctx, PAD - 8, cardY, W - PAD * 2 + 16, cardH, 40);
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.fill();
+  ctx.strokeStyle = lastCall ? "#fecdd3" : "#a7f3d0";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  rows.forEach(([icon, text, strong], i) => {
+    const ry = cardY + 20 + i * ROW;
+    if (icon) ctx.drawImage(icon, PAD + 20, ry + 10, 64, 64);
+    ctx.fillStyle = "#1e293b";
+    ctx.font = `${strong ? 800 : 650} ${strong ? 44 : 38}px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, text, W - PAD * 2 - 140), PAD + 108, ry + 56);
+  });
+
+  // Seats badge: counted from the list, never typed.
+  const going = (s.going || []).length;
+  const seatText = left === null ? `Đã có ${going} người` : left > 0 ? `Còn ${left} chỗ` : "Đã đủ — ghi tên chờ";
+  const sub = left === null ? "ghi tên giữ chỗ" : `${going}/${s.slots} đã ghi tên`;
+  ctx.font = `800 64px ${SHARE_FONT}`;
+  const bw = Math.min(W - PAD * 2, ctx.measureText(seatText).width + 120);
+  roundRect(ctx, (W - bw) / 2, badgeY, bw, 120, 60);
+  const warm = lastCall || left === 0;
+  const badge = ctx.createLinearGradient(0, badgeY, 0, badgeY + 120);
+  badge.addColorStop(0, warm ? "#fb7185" : "#34d399");
+  badge.addColorStop(1, warm ? "#e11d48" : "#059669");
+  ctx.fillStyle = badge;
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.fillText(seatText, W / 2, badgeY + 82);
+  ctx.fillStyle = "#475569";
+  ctx.font = `600 32px ${SHARE_FONT}`;
+  ctx.fillText(sub, W / 2, subY);
+  ctx.textAlign = "left";
+
+  // Footer: where to sign up.
+  roundRect(ctx, PAD - 8, footY, W - PAD * 2 + 16, FOOT_H, 32);
+  ctx.fillStyle = "#0f766e";
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `700 34px ${SHARE_FONT}`;
+  ctx.fillText("Ghi tên giữ chỗ tại link trong tin nhắn", PAD + 28, footY + 50);
+  ctx.font = `500 28px ${SHARE_FONT}`;
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.fillText(fitText(ctx, `${window.location.host}/?dk=${s.token} · SmashPay`, W - PAD * 2 - 56), PAD + 28, footY + 92);
+}
+
+async function openRecruitPost(s) {
+  const lastCall = recruitIsLastCall(s);
+  const text = recruitText(s);
+  trackMonetizationEvent("signup_share", lastCall ? "recruit_last" : "recruit");
+  try {
+    const canvas = document.createElement("canvas");
+    await drawRecruitImage(canvas, s);
+    await presentShareImage(canvas, {
+      fileName: `tuyen-vang-lai-${String(s.starts_at || "").slice(0, 10)}.png`,
+      text,
+      title: lastCall ? `Báo còn ${signupSeatsLeft(s)} chỗ` : "Bài tuyển vãng lai",
+      hint: "Gửi ảnh vào nhóm Zalo / Facebook tuyển giao lưu, kèm chữ có link ghi tên. Số chỗ còn lấy từ danh sách đăng ký lúc này.",
+      source: lastCall ? "recruit_last" : "recruit",
+    });
+  } catch (err) {
+    showToast(err.message || "Không tạo được ảnh.");
+  }
+}
+
+function signupProfile() {
+  try {
+    const p = JSON.parse(localStorage.getItem(SIGNUP_PROFILE_KEY) || "{}");
+    return { gender: ["m", "f"].includes(p.gender) ? p.gender : "", level: LEVEL_SCALE.includes(p.level) ? p.level : "" };
+  } catch (_) {
+    return { gender: "", level: "" };
+  }
+}
+
+// Đợt 8.10: sign up with friends — a seat each, their money goes onto your share.
+const MAX_SIGNUP_FRIENDS = 3;
+
+function signupFriendsHtml(count = 0, names = []) {
+  const inputs = Array.from(
+    { length: count },
+    (_, i) =>
+      `<input type="text" maxlength="40" data-friend-name value="${escapeHtml(names[i] || "")}" placeholder="Tên bạn ${i + 1} (để trống = “Bạn của …”)" aria-label="Tên bạn đi cùng ${i + 1}" />`
+  ).join("");
+  return `<div class="signup-friends" data-signup-friends data-count="${count}">
+      <div class="signup-friends-row">
+        <span>Đi cùng bạn bè?</span>
+        <button type="button" class="pick-chip" data-friends-step="-1" aria-label="Bớt 1 bạn" ${count ? "" : "disabled"}>−</button>
+        <b>${count}</b>
+        <button type="button" class="pick-chip" data-friends-step="1" aria-label="Thêm 1 bạn" ${count >= MAX_SIGNUP_FRIENDS ? "disabled" : ""}>+</button>
+      </div>
+      ${inputs}
+      ${count ? `<small class="muted">Mỗi bạn giữ 1 chỗ. Tiền sân / cầu của bạn ấy tính vào phần của bạn.</small>` : ""}
+    </div>`;
+}
+
+function handleSignupFriendsClick(e) {
+  const btn = e.target instanceof Element ? e.target.closest("[data-friends-step]") : null;
+  if (!btn) return;
+  const box = btn.closest("[data-signup-friends]");
+  if (!box) return;
+  const names = [...box.querySelectorAll("[data-friend-name]")].map((el) => el.value);
+  const count = Math.max(0, Math.min(MAX_SIGNUP_FRIENDS, Number(box.dataset.count || 0) + Number(btn.dataset.friendsStep)));
+  box.outerHTML = signupFriendsHtml(count, names);
+  if (Number(btn.dataset.friendsStep) > 0) document.querySelectorAll("[data-signup-friends] [data-friend-name]")[count - 1]?.focus();
+}
+document.addEventListener("click", handleSignupFriendsClick);
+
+function signupProfileHtml(s) {
+  if (!signupWantsProfile(s)) return "";
+  const p = signupProfile();
+  const chip = (attr, value, label, on) =>
+    `<button type="button" class="pick-chip ${on ? "active" : ""}" data-${attr}="${value}" aria-pressed="${on ? "true" : "false"}">${label}</button>`;
+  return `<div class="signup-profile">
+      <div class="pick-row" data-profile-gender>${chip("pg", "m", "Nam", p.gender === "m")}${chip("pg", "f", "Nữ", p.gender === "f")}</div>
+      <div class="pick-row pick-row-scroll" data-profile-level>${LEVEL_SCALE.map((l) => chip("pl", l, l, p.level === l)).join("")}</div>
+      <small class="muted">Trình của bạn (tự chọn, chỉ trưởng nhóm thấy) · ${escapeHtml(
+        recruitLevelText(s) ? `buổi này tuyển ${recruitLevelText(s)}` : "chọn để nhóm chia cặp cân sức"
+      )}</small>
+    </div>`;
+}
+
+// ----- Đợt 3.4: giá hòa vốn và dư / bù của host -----
+const BREAKEVEN_KEY = "smashpay.breakeven"; // last inputs on this phone
+const beState = { buffer: 5000, femaleOff: 0, target: "" };
+
+// Court + shuttles → break-even per person, then a price rounded up to 5.000đ with the
+// buffer hosts usually add (5–15k). Female price = male price minus the chosen discount.
+function breakEvenPrice({ courts, hours, hourPrice, tubes, tubePrice, people, buffer = 0, femaleOff = 0, step = 5000, courtTotal = null }) {
+  const court = courtTotal != null ? Math.round(courtTotal) : Math.round(Math.max(0, courts) * Math.max(0, hours) * Math.max(0, hourPrice));
+  const shuttle = Math.round(Math.max(0, tubes) * Math.max(0, tubePrice));
+  const cost = court + shuttle;
+  const n = Math.max(0, Math.floor(people || 0));
+  if (!n || !cost) return { court, shuttle, cost, breakEven: 0, price: 0, priceF: 0, minPeople: 0, surplus: 0 };
+  const breakEven = Math.ceil(cost / n);
+  const price = Math.ceil((breakEven + Math.max(0, buffer)) / step) * step;
+  const priceF = Math.max(0, price - Math.max(0, femaleOff));
+  return { court, shuttle, cost, breakEven, price, priceF, minPeople: Math.ceil(cost / price), surplus: price * n - cost };
+}
+
+function beRead() {
+  const num = (id) => Number(document.getElementById(id).value) || 0;
+  const input = {
+    courts: num("be-courts"),
+    hours: num("be-hours"),
+    hourPrice: num("be-hour-price"),
+    tubes: num("be-tubes"),
+    tubePrice: num("be-tube-price"),
+    people: num("be-people"),
+    buffer: beState.buffer,
+    femaleOff: beState.femaleOff,
+    start: document.getElementById("be-start").value || "",
+  };
+  const rates = courtRatesState.rates;
+  if (rates?.normal) {
+    // Đợt 8.10: the saved court prices decide the court cost by the minutes in each band.
+    beState.cost = courtCost(rates, document.getElementById("be-day").value, document.getElementById("be-start").value, input.hours, input.courts);
+    input.courtTotal = beState.cost.total;
+  } else {
+    beState.cost = null;
+  }
+  return input;
+}
+
+// ----- Đợt 8.10: giá sân theo khung giờ (same sums as court_rates.py) -----
+const courtRatesState = { rates: null, groupId: null };
+
+function clockMinutes(v) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(v || ""));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function courtIsPeak(rates, weekday, minute) {
+  if (!rates.peak) return false;
+  if (rates.weekend_peak && (weekday === 0 || weekday === 6)) return true;
+  const a = clockMinutes(rates.peak_from);
+  const b = clockMinutes(rates.peak_to);
+  if (a == null || b == null) return false;
+  return a < b ? minute >= a && minute < b : minute >= a || minute < b;
+}
+
+// Cost of the courts from `start` on `dayIso`; no start time → normal price, timed: false.
+function courtCost(rates, dayIso, start, hours, courts) {
+  const minutes = Math.max(0, Math.round((Number(hours) || 0) * 60));
+  const n = Math.max(0, Math.floor(Number(courts) || 0));
+  if (!rates?.normal || !minutes || !n) return { total: 0, peakHours: 0, normalHours: 0, timed: false };
+  const begin = clockMinutes(start);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(dayIso || "") ? new Date(`${dayIso}T00:00:00Z`).getUTCDay() : null;
+  if (begin == null || day == null) return { total: Math.round((rates.normal * minutes * n) / 60), peakHours: 0, normalHours: minutes / 60, timed: false };
+  let peak = 0;
+  for (let i = 0; i < minutes; i++) {
+    const m = begin + i;
+    if (courtIsPeak(rates, (day + Math.floor(m / 1440)) % 7, m % 1440)) peak++;
+  }
+  const normal = minutes - peak;
+  return { total: Math.round(((rates.normal * normal + (rates.peak || rates.normal) * peak) / 60) * n), peakHours: peak / 60, normalHours: normal / 60, timed: true };
+}
+
+async function loadCourtRates() {
+  if (!state.group) return null;
+  if (courtRatesState.groupId === state.group.id) return courtRatesState.rates;
+  try {
+    const res = await api("/api/group/court-rates");
+    courtRatesState.rates = res.rates && res.rates.normal ? res.rates : null;
+    courtRatesState.groupId = state.group.id;
+  } catch (_) {}
+  return courtRatesState.rates;
+}
+
+function fillCourtRatesForm() {
+  const r = courtRatesState.rates || {};
+  const set = (id, v) => (document.getElementById(id).value = v || "");
+  set("be-rate-normal", r.normal);
+  set("be-rate-peak", r.peak);
+  set("be-rate-from", r.peak_from);
+  set("be-rate-to", r.peak_to);
+  document.getElementById("be-rate-weekend").checked = Boolean(r.weekend_peak);
+  const owner = state.group?.role === "owner";
+  document.getElementById("be-rates").classList.toggle("hidden", !state.group || (!owner && !r.normal));
+  document.querySelectorAll("#be-rates input").forEach((el) => (el.disabled = !owner));
+  document.getElementById("btn-be-rates-save").classList.toggle("hidden", !owner);
+  document.getElementById("be-rates-state").textContent = r.normal
+    ? `· ${vndShort(r.normal)}${r.peak ? ` / vàng ${vndShort(r.peak)}` : ""}`
+    : "· chưa lưu";
+  document.getElementById("be-hour-price").closest(".form-group").classList.toggle("hidden", Boolean(r.normal));
+}
+
+async function saveCourtRates() {
+  const num = (id) => Number(document.getElementById(id).value) || 0;
+  const btn = document.getElementById("btn-be-rates-save");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/group/court-rates", {
+      method: "PUT",
+      body: JSON.stringify({
+        normal: num("be-rate-normal"),
+        peak: num("be-rate-peak"),
+        peak_from: document.getElementById("be-rate-from").value || "",
+        peak_to: document.getElementById("be-rate-to").value || "",
+        weekend_peak: document.getElementById("be-rate-weekend").checked,
+      }),
+    });
+    courtRatesState.rates = res.rates && res.rates.normal ? res.rates : null;
+    courtRatesState.groupId = state.group?.id || null;
+    fillCourtRatesForm();
+    renderBreakEven();
+    showToast(courtRatesState.rates ? "Đã lưu giá sân cho nhóm." : "Đã xóa giá sân đã lưu.");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function bePickChips() {
+  document.querySelectorAll("#be-buffer [data-be-buffer]").forEach((b) => b.classList.toggle("active", Number(b.dataset.beBuffer) === beState.buffer));
+  document.querySelectorAll("#be-female-off [data-be-off]").forEach((b) => b.classList.toggle("active", Number(b.dataset.beOff) === beState.femaleOff));
+}
+
+function renderBreakEven() {
+  const input = beRead();
+  const r = breakEvenPrice(input);
+  const box = document.getElementById("be-result");
+  if (!box) return;
+  bePickChips();
+  try {
+    localStorage.setItem(BREAKEVEN_KEY, JSON.stringify(input));
+  } catch (_) {}
+  if (!r.cost || !input.people) {
+    box.innerHTML = `<p class="muted small">Nhập tiền sân, cầu và số người dự kiến để xem giá mỗi người.</p>`;
+    document.getElementById("btn-be-use").disabled = true;
+    return;
+  }
+  document.getElementById("btn-be-use").disabled = false;
+  const fewer = Math.max(1, input.people - 2);
+  const fewerResult = r.price * fewer - r.cost;
+  const c = beState.cost;
+  const band = c
+    ? c.timed
+      ? c.peakHours && c.normalHours
+        ? ` (${String(c.normalHours).replace(".", ",")} giờ thường + ${String(c.peakHours).replace(".", ",")} giờ vàng)`
+        : c.peakHours
+        ? " (giờ vàng)"
+        : " (giờ thường)"
+      : " (giá giờ thường — chọn giờ bắt đầu để tính giờ vàng)"
+    : "";
+  box.innerHTML = `
+    <div class="be-cost">Chi phí dự kiến <strong>${vnd(r.cost)}</strong> <span>sân ${vnd(r.court)}${escapeHtml(band)}${r.shuttle ? ` · cầu ${vnd(r.shuttle)}` : ""}</span></div>
+    <div class="be-price">
+      <span>Giá gợi ý</span>
+      <strong>${r.priceF !== r.price ? `Nam ${vndShort(r.price)} · Nữ ${vndShort(r.priceF)}` : `${vndShort(r.price)}/người`}</strong>
+      <small>hòa vốn ${vnd(r.breakEven)}/người · làm tròn lên 5k</small>
+    </div>
+    <ul class="be-lines">
+      <li>Đủ ${input.people} người (giá nam): ${r.surplus >= 0 ? `dư ~${vnd(r.surplus)}` : `bù ${vnd(-r.surplus)}`}</li>
+      <li>Hòa vốn khi có từ <strong>${r.minPeople} người</strong></li>
+      ${fewer < input.people ? `<li>Chỉ ${fewer} người: ${fewerResult >= 0 ? `vẫn dư ${vnd(fewerResult)}` : `bù ${vnd(-fewerResult)}`}</li>` : ""}
+    </ul>`;
+}
+
+function openBreakEven(target = "") {
+  beState.target = target; // "signup" fills the sheet form's prices
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(BREAKEVEN_KEY) || "{}") || {};
+  } catch (_) {}
+  const fromForm = target === "signup";
+  const set = (id, v) => (document.getElementById(id).value = v || v === 0 ? v : "");
+  set("be-courts", (fromForm && Number(document.getElementById("input-signup-courts").value)) || saved.courts || 2);
+  set("be-hours", saved.hours || 2);
+  set("be-hour-price", saved.hourPrice || "");
+  set("be-tubes", saved.tubes || 1);
+  set("be-tube-price", saved.tubePrice || lastTubePrice() || "");
+  set("be-people", (fromForm && Number(document.getElementById("input-signup-slots").value)) || saved.people || 12);
+  const todayIso = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  set("be-day", (fromForm && document.getElementById("input-signup-date").value) || todayIso);
+  set("be-start", (fromForm && document.getElementById("input-signup-time").value) || saved.start || "19:00");
+  fillCourtRatesForm();
+  loadCourtRates().then(() => {
+    fillCourtRatesForm();
+    renderBreakEven();
+  });
+  beState.buffer = Number.isFinite(saved.buffer) ? saved.buffer : 5000;
+  beState.femaleOff = Number.isFinite(saved.femaleOff) ? saved.femaleOff : 0;
+  document.getElementById("btn-be-use").textContent = fromForm ? "Dùng giá này" : "Sao chép giá";
+  renderBreakEven();
+  trackMonetizationEvent("host_tool", `breakeven_${target || "card"}`);
+  openModal("modal-breakeven");
+}
+
+// Price of one tube from the shuttle stock, when the group keeps one.
+function lastTubePrice() {
+  const batches = shuttleState.data?.batches || [];
+  const b = batches.find((x) => Number(x.price_per_tube) > 0);
+  return b ? Number(b.price_per_tube) : 0;
+}
+
+function useBreakEven(e) {
+  e.preventDefault();
+  const r = breakEvenPrice(beRead());
+  if (!r.price) return;
+  if (beState.target === "signup") {
+    document.getElementById("input-signup-fee").value = r.price;
+    document.getElementById("input-signup-fee-female").value = r.priceF !== r.price ? r.priceF : "";
+    // Kept with the sheet so a weekly sheet is priced again from the saved court prices.
+    const p = beRead();
+    beState.plan = courtRatesState.rates
+      ? { price: r.price, courts: p.courts, hours: p.hours, tubes: p.tubes, tube_price: p.tubePrice, people: p.people, buffer: p.buffer, female_off: p.femaleOff }
+      : null;
+    closeModal("modal-breakeven");
+    showToast(`Đã điền giá ${r.priceF !== r.price ? `nam ${vndShort(r.price)}, nữ ${vndShort(r.priceF)}` : vndShort(r.price)}.`);
+    return;
+  }
+  const text = `Giá mỗi người: ${r.priceF !== r.price ? `Nam ${vndShort(r.price)} · Nữ ${vndShort(r.priceF)}` : vndShort(r.price)} (chi phí ${vnd(r.cost)})`;
+  (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => showToast("Đã sao chép giá."))
+    .catch(() => window.prompt("Giá mỗi người:", text));
+}
+
+const hostPnlState = { month: "", data: null, loading: false };
+
+async function loadHostPnl() {
+  const card = document.getElementById("host-pnl-card");
+  if (!card) return;
+  if (!state.group || state.group.role !== "owner") {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  const me = getMe();
+  if (!me) {
+    hostPnlState.data = null;
+    return renderHostPnl();
+  }
+  hostPnlState.loading = true;
+  try {
+    const q = new URLSearchParams({ member_id: String(me) });
+    if (hostPnlState.month) q.set("month", hostPnlState.month);
+    hostPnlState.data = await api(`/api/host/pnl?${q}`);
+  } catch (err) {
+    hostPnlState.data = { error: err.message };
+  } finally {
+    hostPnlState.loading = false;
+  }
+  renderHostPnl();
+}
+
+function pnlWord(n) {
+  if (n > 0) return `Dư ${vnd(n)}`;
+  if (n < 0) return `Bù ${vnd(-n)}`;
+  return "Hòa vốn";
+}
+
+function renderHostPnl() {
+  const card = document.getElementById("host-pnl-card");
+  if (!card || card.classList.contains("hidden")) return;
+  const head = `<div class="section-head"><h3>${iconImg("piggy", "ico-title")} Dư / bù của bạn</h3></div>`;
+  const me = getMe();
+  if (!me) {
+    const options = state.members
+      .filter((m) => m.is_active !== 0)
+      .map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`)
+      .join("");
+    card.innerHTML = `${head}
+      <p class="muted small">Bạn đặt sân, mua cầu rồi thu tiền mọi người? Chọn tên bạn để xem mỗi buổi dư hay bù, cộng theo tháng. Chỉ máy chủ nhóm thấy.</p>
+      <div class="host-pnl-me"><select id="host-pnl-me-select" aria-label="Bạn là ai trong nhóm"><option value="">Bạn là ai?</option>${options}</select>
+      <button type="button" class="btn btn-ghost btn-sm" data-host-breakeven>Tính giá hòa vốn</button></div>`;
+    return;
+  }
+  const d = hostPnlState.data;
+  if (!d) {
+    card.innerHTML = `${head}<p class="muted small">Đang tính…</p>`;
+    return;
+  }
+  if (d.error) {
+    card.innerHTML = `${head}<p class="warning-banner">${escapeHtml(d.error)}</p>`;
+    return;
+  }
+  const months = d.months && d.months.length ? d.months : [d.month];
+  const monthSel = `<select id="host-pnl-month" aria-label="Tháng">${[...new Set([d.month, ...months])]
+    .sort()
+    .reverse()
+    .map((m) => `<option value="${m}" ${m === d.month ? "selected" : ""}>Tháng ${Number(m.slice(5))}/${m.slice(0, 4)}</option>`)
+    .join("")}</select>`;
+  const rows = d.sessions
+    .map(
+      (r) => `<li>
+        <button type="button" class="host-pnl-row" data-host-session="${r.session_id}">
+          <span class="host-pnl-title">${escapeHtml(r.title)} <small>${escapeHtml(r.played_at.split("-").reverse().slice(0, 2).join("/"))} · ${r.players} người</small></span>
+          <span class="host-pnl-nums">chi ${vndShort(r.spent)} · thu ${vndShort(r.collected)}${r.pending > 0 ? ` · chờ ${vndShort(r.pending)}` : ""}</span>
+          <strong class="${r.projected > 0 ? "is-pos" : r.projected < 0 ? "is-neg" : ""}">${escapeHtml(pnlWord(r.projected))}</strong>
+        </button>
+      </li>`
+    )
+    .join("");
+  card.innerHTML = `${head}
+    <div class="host-pnl-top">${monthSel}<button type="button" class="btn btn-ghost btn-sm" data-host-breakeven>Tính giá hòa vốn</button></div>
+    ${
+      d.count
+        ? `<div class="host-pnl-big ${d.projected > 0 ? "is-pos" : d.projected < 0 ? "is-neg" : ""}">
+            <strong>${escapeHtml(pnlWord(d.projected))}</strong>
+            <span>${d.count} buổi bạn ứng tiền${d.pending > 0 ? ` · tính cả ${vnd(d.pending)} còn chờ thu` : " · đã thu đủ"}</span>
+          </div>
+          <div class="host-pnl-stats">
+            <span>Đã chi <b>${vnd(d.spent)}</b></span>
+            <span>Đã thu <b>${vnd(d.collected)}</b></span>
+            <span>${d.pnl < 0 ? `Bạn đang ứng <b>${vnd(-d.pnl)}</b>` : d.pnl > 0 ? `Đã dư <b>${vnd(d.pnl)}</b>` : "Đã hòa vốn"}</span>
+          </div>
+          <ul class="host-pnl-list">${rows}</ul>`
+        : `<p class="muted small">Tháng này ${escapeHtml(d.member_name)} chưa ứng tiền buổi nào.</p>`
+    }
+    <p class="muted small host-pnl-foot">${escapeHtml(d.member_name)} · đã chi = tiền bạn trả sân, cầu… + tiền bạn chuyển cho người khác; đã thu = lượt chuyển cho bạn đã đánh dấu + tiền cọc. Bạn cũng chơi thì phần của bạn nằm trong số bù. <button type="button" class="link-btn" data-host-me-reset>Không phải bạn?</button></p>`;
+}
+
+function bindHostPnlEvents() {
+  const card = document.getElementById("host-pnl-card");
+  card?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-host-breakeven]")) return openBreakEven("card");
+    if (e.target.closest("[data-host-me-reset]")) {
+      setMe(0);
+      hostPnlState.data = null;
+      renderSessionHome();
+      return loadHostPnl();
+    }
+    const row = e.target.closest("[data-host-session]");
+    if (row) openSession(Number(row.dataset.hostSession));
+  });
+  card?.addEventListener("change", (e) => {
+    if (e.target.id === "host-pnl-me-select" && e.target.value) {
+      setMe(Number(e.target.value));
+      renderSessionHome();
+      return loadHostPnl();
+    }
+    if (e.target.id === "host-pnl-month") {
+      hostPnlState.month = e.target.value;
+      return loadHostPnl();
+    }
+  });
+  document.getElementById("form-breakeven")?.addEventListener("submit", useBreakEven);
+  document.getElementById("btn-be-rates-save")?.addEventListener("click", saveCourtRates);
+  document.getElementById("form-breakeven")?.addEventListener("input", renderBreakEven);
+  document.getElementById("form-breakeven")?.addEventListener("click", (e) => {
+    const buf = e.target.closest("[data-be-buffer]");
+    if (buf) {
+      beState.buffer = Number(buf.dataset.beBuffer);
+      return renderBreakEven();
+    }
+    const off = e.target.closest("[data-be-off]");
+    if (off) {
+      beState.femaleOff = Number(off.dataset.beOff);
+      return renderBreakEven();
+    }
+  });
+  document.getElementById("btn-signup-breakeven")?.addEventListener("click", () => openBreakEven("signup"));
 }
 
 function signupAutoTitle(iso) {
@@ -4625,7 +6456,16 @@ function signupDepositPayload() {
   if (signupDepositLocked()) return {};
   const deposit = readMoneyInput("input-signup-deposit", 0);
   const to = Number(document.getElementById("select-signup-deposit-to").value) || null;
-  return deposit > 0 ? { deposit, deposit_member_id: to } : {};
+  const strikes = document.getElementById("input-signup-deposit-strikes").checked ? 2 : 0;
+  return deposit > 0 ? { deposit, deposit_member_id: to, deposit_strikes: strikes } : {};
+}
+
+// The calculator's inputs go with the sheet only while the fee is still the one it gave.
+function signupPricePlan() {
+  const plan = beState.plan;
+  if (!plan || readMoneyInput("input-signup-fee", 0) !== plan.price) return {};
+  const { price, ...rest } = plan;
+  return { price_plan: rest };
 }
 
 async function submitSignupCreate(e) {
@@ -4644,8 +6484,16 @@ async function submitSignupCreate(e) {
         venue: document.getElementById("input-signup-venue").value.trim(),
         slots: readMoneyInput("input-signup-slots", 0),
         guest_fee: readMoneyInput("input-signup-fee", 0),
+        fee_female: readMoneyInput("input-signup-fee-female", 0),
+        courts: readMoneyInput("input-signup-courts", 0),
+        cancel_hours: Number(document.getElementById("select-signup-cancel-hours").value) || 6,
+        level_min: document.getElementById("select-signup-level-min").value,
+        level_max: document.getElementById("select-signup-level-max").value,
+        includes: document.getElementById("input-signup-includes").value.trim(),
+        shuttle: document.getElementById("input-signup-shuttle").value.trim(),
         note: document.getElementById("input-signup-note").value.trim(),
         repeat_weekly: document.getElementById("input-signup-repeat").checked,
+        ...signupPricePlan(),
         ...readSignupVibe(document.getElementById("signup-vibe-new")),
         ...signupDepositPayload(),
       }),
@@ -4843,7 +6691,7 @@ function signupShareText(s) {
       ? `🤝 Ghi tên là đi nhé — bận thì vào link bấm "Nhường chỗ" trước ${signupNoticeHours(s)} tiếng để bạn đang chờ vào thay`
       : `🤝 Ghi tên là đi nhé — bận thì vào link bấm "Nhường chỗ" sớm để nhóm biết số người`,
   ];
-  if (s.guest_fee) lines.push(`🎟️ Khách vãng lai: ${vnd(s.guest_fee)}/người`);
+  if (s.guest_fee || s.fee_female) lines.push(`🎟️ Khách vãng lai: ${signupPriceText(s, false)}`);
   if (s.note) lines.push(`📝 ${s.note}`);
   lines.push(`👉 ${signupLink(s.token)}`);
   if (s.repeat_weekly) lines.push("🔁 Lịch hằng tuần — link này dùng được mọi tuần, ghim lại nhé!");
@@ -4870,10 +6718,79 @@ function currentSignup() {
   return signupState.list.find((s) => s.id === signupState.manageId) || null;
 }
 
+// ----- Hạn báo bận, "Mình vẫn đi", sổ độ tin cậy (Đợt 4.1–4.2) -----
+
+function signupRemindText(s) {
+  const dl = signupGiveUpDeadline(s);
+  const going = s.going.length;
+  return [
+    `⏰ Nhắc buổi ${s.title} — ${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}`,
+    `Ai đã ghi tên bấm link báo giúp nhóm nhé: "Mình vẫn đi ✅" hoặc "Mình xin hủy" 👇`,
+    `${signupLink(s.token, "nhac")}&xn=1`,
+    dl && !dl.passed ? `⏳ Hạn báo bận: trước ${dl.text} — để bạn đang chờ kịp vào thay.` : "",
+    going ? `✅ Đã xác nhận ${s.confirmed_count || 0}/${going}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function signupTrustHtml(e) {
+  const t = e.trust;
+  if (!t) return "";
+  const parts = [];
+  if (t.promised) parts.push(`đúng hẹn ${t.kept}/${t.promised}`);
+  if (t.late) parts.push(`hủy muộn ${t.late}`);
+  if (t.no_show) parts.push(`vắng ${t.no_show}`);
+  if (!parts.length) return "";
+  const warn = t.late + t.no_show > 0;
+  return ` <span class="signup-trust-pill ${warn ? "is-warn" : ""}" title="Sổ tin cậy: hủy muộn tính 30 ngày, vắng 90 ngày — chỉ bạn thấy">${escapeHtml(parts.join(" · "))}</span>`;
+}
+
+function signupBookHtml(s) {
+  if (!s.is_owner || !(s.marks || []).length) return "";
+  const kind = { late_cancel: "Hủy muộn", no_show: "Không đến" };
+  return `<details class="signup-book">
+      <summary><strong>Sổ tin cậy</strong> <span>${s.marks.length} ghi chú · chỉ bạn thấy</span></summary>
+      <ul>${s.marks
+        .map(
+          (m) => `<li>
+            <span><strong>${escapeHtml(m.name)}</strong> · ${kind[m.kind] || ""}<br /><small>${escapeHtml(
+              m.starts_at ? signupWhen(m.starts_at) : m.created_at.slice(0, 10)
+            )}${m.kind === "late_cancel" && m.hours_before != null && m.hours_before >= 0 ? ` · báo trước ${Math.round(m.hours_before * 10) / 10} giờ` : ""}</small></span>
+            <button type="button" class="btn btn-ghost btn-xs" data-signup-unmark="${m.id}">Bỏ ghi</button>
+          </li>`
+        )
+        .join("")}</ul>
+      <p class="muted small">Bỏ ghi khi bạn ấy có lý do chính đáng (ốm, việc gấp…). Hủy muộn tự hết sau 30 ngày, vắng không báo sau 90 ngày. Sổ không bao giờ hiện cho người khác.</p>
+    </details>`;
+}
+
+function signupRuleRowHtml(s) {
+  if (s.session_id) return "";
+  const dl = signupGiveUpDeadline(s);
+  const options = CANCEL_HOUR_CHOICES.map(
+    (h) => `<option value="${h}" ${Number(s.cancel_hours || 6) === h ? "selected" : ""}>${h} giờ</option>`
+  ).join("");
+  const canRemind = s.status === "open" && s.going.length && dl && !dl.started;
+  return `<div class="signup-rule-row">
+      <label>Hạn báo bận: trước <select data-signup-cancel-hours aria-label="Hạn báo bận">${options}</select> giờ chơi${
+        dl ? ` <small class="muted">(${dl.passed ? "đã qua hạn" : escapeHtml(dl.text)})</small>` : ""
+      }</label>
+      ${
+        s.going.length
+          ? `<span class="signup-confirm-count">✅ Đã xác nhận ${s.confirmed_count || 0}/${s.going.length}</span>`
+          : ""
+      }
+      ${canRemind ? `<button type="button" class="btn btn-secondary btn-xs" data-signup-remind>Nhắc xác nhận</button>` : ""}
+    </div>`;
+}
+
 function openSignupManage(id) {
   signupState.manageId = id;
+  refreshKeoHost(true);
   signupState.depositEdit = false;
   signupState.vibeOpen = false;
+  signupState.recruitOpen = false;
   renderSignupManage();
   openModal("modal-signup-manage");
 }
@@ -4897,11 +6814,31 @@ function renderSignupManage() {
   const person = (e, i, waiting) => `
     <li>
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
-      <span class="signup-person">${escapeHtml(e.name)}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
-      ${paidBtn(e)}
+      <span class="signup-person">${escapeHtml(e.name)}${e.with ? ` <small class="signup-with">· đi cùng ${escapeHtml(e.with)}</small>` : ""}${
+        e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""
+      }${
+        e.gender || e.level
+          ? ` <span class="signup-level-pill ${e.off_level ? "is-off" : ""}" title="${e.off_level ? "Lệch trình buổi này" : "Trình tự chọn"}">${escapeHtml(
+              [e.gender === "f" ? "Nữ" : e.gender === "m" ? "Nam" : "", e.level].filter(Boolean).join(" · ")
+            )}${e.off_level ? " · lệch trình" : ""}</span>`
+          : ""
+      }${e.confirmed && !waiting ? ` <span class="signup-confirm-pill" title="Đã bấm Mình vẫn đi">✓ đi</span>` : ""}${
+        s.is_owner ? signupTrustHtml(e) : ""
+      }${s.deposit_strikes && e.needs_deposit && !e.paid && !waiting ? ` <span class="signup-trust-pill is-warn">cần cọc</span>` : ""}</span>
+      ${s.deposit_strikes && !e.needs_deposit && !e.paid ? "" : paidBtn(e)}
+      ${e.checked_in ? `<span class="signup-confirm-pill" title="Đã quét mã QR tại sân">✓ điểm danh</span>` : ""}
+      ${
+        s.is_owner && !waiting && !e.checked_in && signupGiveUpDeadline(s)?.started
+          ? `<button type="button" class="btn btn-ghost btn-xs ${e.no_show ? "is-on" : ""}" data-signup-noshow="${e.id}" data-on="${e.no_show ? 1 : 0}" aria-pressed="${
+              e.no_show ? "true" : "false"
+            }">${e.no_show ? "✗ Vắng" : "Vắng?"}</button>`
+          : ""
+      }
       <button type="button" class="btn btn-ghost btn-xs" data-signup-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">Xóa</button>
     </li>`;
-  const payers = s.deposit ? s.going.filter((e) => !signupIsDepositReceiver(s, e)) : [];
+  const payers = s.deposit
+    ? s.going.filter((e) => !signupIsDepositReceiver(s, e) && (!s.deposit_strikes || e.needs_deposit || e.paid))
+    : [];
   const unpaid = payers.filter((e) => !e.paid).length;
   let depositBox;
   if (signupState.depositEdit) {
@@ -4916,6 +6853,7 @@ function renderSignupManage() {
             <select name="to">${signupDepositReceiverOptions(s.deposit_member_id)}</select>
           </div>
         </div>
+        <label class="checkbox-inline"><input type="checkbox" name="strikes" ${s.deposit_strikes ? "checked" : ""} /> <span>Chỉ người đã hủy muộn (30 ngày) / vắng (90 ngày) từ 2 lần</span></label>
         <div class="signup-deposit-edit-actions">
           <button type="submit" class="btn btn-primary btn-xs">Lưu</button>
           ${s.deposit ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-deposit-off>Tắt cọc</button>` : ""}
@@ -4925,7 +6863,7 @@ function renderSignupManage() {
   } else if (s.deposit) {
     depositBox = `<div class="signup-deposit-head">
         ${iconImg("piggy", "signup-deposit-ico")}
-        <span><strong>Cọc ${vnd(s.deposit)}/chỗ</strong> → ${escapeHtml(s.deposit_to?.name || "")}<br /><small>Đã cọc ${payers.filter((e) => e.paid).length}/${payers.length}${
+        <span><strong>Cọc ${vnd(s.deposit)}/chỗ${s.deposit_strikes ? ` · chỉ người hủy muộn / vắng từ ${s.deposit_strikes} lần` : ""}</strong> → ${escapeHtml(s.deposit_to?.name || "")}<br /><small>Đã cọc ${payers.filter((e) => e.paid).length}/${payers.length}${
           s.session_id ? " · đã chuyển vào buổi chơi" : " · bấm \"Chưa cọc\" khi thấy tiền về"
         }</small></span>
         <span class="signup-deposit-actions">
@@ -4954,8 +6892,20 @@ function renderSignupManage() {
       <span>${escapeHtml(signupWhen(s.starts_at))}${s.venue ? ` · ${escapeHtml(s.venue)}` : ""}</span>
       <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
     </div>
+    ${
+      s.off_level
+        ? `<p class="signup-off-note">${s.off_level} người ghi trình ngoài khoảng ${escapeHtml(recruitLevelText(s))} — xem trước khi chốt danh sách.</p>`
+        : ""
+    }
     <div class="signup-actions">
       <button type="button" class="btn btn-primary btn-sm" data-signup-share>Gửi link vào Zalo</button>
+      ${
+        s.status === "open" && !s.session_id
+          ? `<button type="button" class="btn ${recruitIsLastCall(s) ? "btn-danger-soft" : "btn-secondary"} btn-sm" data-signup-recruit>${
+              recruitIsLastCall(s) ? `Báo còn ${signupSeatsLeft(s)} chỗ` : "Tạo bài tuyển"
+            }</button>`
+          : ""
+      }
       ${
         s.session_id
           ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openSession(${s.session_id}); closeModal('modal-signup-manage')">Mở buổi đã tạo</button>`
@@ -4963,6 +6913,8 @@ function renderSignupManage() {
       }
       <button type="button" class="btn btn-ghost btn-sm" data-signup-toggle>${s.status === "open" ? "Đóng đăng ký" : "Mở lại đăng ký"}</button>
     </div>
+    ${signupRuleRowHtml(s)}
+    ${keoManageHtml(s)}
     <div class="signup-weekly">
       <label class="checkbox-inline">
         <input type="checkbox" data-signup-repeat ${s.repeat_weekly ? "checked" : ""} />
@@ -4984,8 +6936,35 @@ function renderSignupManage() {
             <div class="signup-vibe-inputs" data-signup-vibe-box>${signupVibeInputsHtml(s.level, s.tags, "signup-manage")}</div>
           </details>`
     }
+    ${
+      s.session_id
+        ? ""
+        : `<details class="signup-recruit-edit" ${signupState.recruitOpen ? "open" : ""}>
+            <summary><strong>Giá và thông tin tuyển</strong> <span>${escapeHtml(
+              [signupPriceText(s), recruitLevelText(s) ? `trình ${recruitLevelText(s)}` : "", s.shuttle ? `cầu ${s.shuttle}` : ""].filter(Boolean).join(" · ") ||
+                "chưa ghi — hiện trên ảnh tuyển"
+            )}</span></summary>
+            <form data-signup-recruit-form>
+              <div class="form-row form-row-3">
+                <div class="form-group"><label>Giá nam</label><input type="number" name="guest_fee" min="0" step="1000" inputmode="numeric" value="${s.guest_fee || ""}" placeholder="Trống = chia đều" /></div>
+                <div class="form-group"><label>Giá nữ</label><input type="number" name="fee_female" min="0" step="1000" inputmode="numeric" value="${s.fee_female || ""}" placeholder="Như nam" /></div>
+                <div class="form-group"><label>Số sân</label><input type="number" name="courts" min="0" max="20" inputmode="numeric" value="${s.courts || ""}" /></div>
+              </div>
+              <div class="form-row">
+                <div class="form-group"><label>Trình từ</label><select name="level_min">${levelOptions(s.level_min, "Mọi trình")}</select></div>
+                <div class="form-group"><label>đến</label><select name="level_max">${levelOptions(s.level_max, "Mọi trình")}</select></div>
+              </div>
+              <div class="form-row">
+                <div class="form-group"><label>Giá gồm</label><input type="text" name="includes" maxlength="80" value="${escapeHtml(s.includes || "")}" placeholder="sân + cầu + nước" /></div>
+                <div class="form-group"><label>Loại cầu</label><input type="text" name="shuttle" maxlength="60" value="${escapeHtml(s.shuttle || "")}" list="signup-shuttle-names" /></div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-xs">Lưu</button>
+            </form>
+          </details>`
+    }
     ${depositBox ? `<div class="signup-deposit">${depositBox}</div>` : ""}
     ${promoBox}
+    ${signupBookHtml(s)}
     <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
     ${s.going.length ? `<ol class="signup-people">${s.going.map((e, i) => person(e, i, false)).join("")}</ol>` : `<p class="muted small">Chưa có ai. Gửi link để mọi người tự ghi tên.</p>`}
     ${
@@ -5036,6 +7015,7 @@ function bindSignupEvents() {
     const s = currentSignup();
     if (!s) return;
     if (e.target.closest("[data-signup-share]")) return shareSignup(s);
+    if (e.target.closest("[data-signup-recruit]")) return openRecruitPost(s);
     if (e.target.closest("[data-signup-notify]")) return notifySignupPromotions(s);
     if (e.target.closest("[data-signup-deposit-lock]")) return openDepositUpgrade();
     if (e.target.closest("[data-signup-deposit-edit]")) {
@@ -5082,7 +7062,46 @@ function bindSignupEvents() {
     }
     const remove = e.target.closest("[data-signup-remove]");
     if (remove) {
-      return signupAction(() => api(`/api/signups/${s.id}/entries/${remove.dataset.signupRemove}`, { method: "DELETE" }));
+      const id = Number(remove.dataset.signupRemove);
+      const entry = s.going.find((x) => x.id === id);
+      const dl = signupGiveUpDeadline(s);
+      let late = false;
+      if (s.is_owner && entry && dl?.passed && !dl.started) {
+        // After the deadline the owner says whether this was a late give-up (goes in the book).
+        late = confirm(`${entry.name} báo bận sau hạn?\nOK = ghi "hủy muộn" vào sổ tin cậy (chỉ bạn thấy) · Hủy = chỉ xóa tên.`);
+      }
+      return signupAction(() =>
+        api(`/api/signups/${s.id}/entries/${id}${late ? "?late=1" : ""}`, { method: "DELETE" })
+      );
+    }
+    const noshow = e.target.closest("[data-signup-noshow]");
+    if (noshow) {
+      const on = noshow.dataset.on !== "1";
+      return signupAction(
+        () =>
+          api(`/api/signups/${s.id}/entries/${noshow.dataset.signupNoshow}/no-show`, {
+            method: "POST",
+            body: JSON.stringify({ no_show: on }),
+          }),
+        on ? "Đã ghi vắng vào sổ tin cậy — chỉ bạn thấy." : "Đã bỏ ghi vắng."
+      );
+    }
+    const unmark = e.target.closest("[data-signup-unmark]");
+    if (unmark) {
+      const note = window.prompt("Lý do bỏ ghi (VD: ốm, việc gấp) — không bắt buộc:", "");
+      if (note === null) return;
+      return signupAction(
+        () => api(`/api/reliability/marks/${unmark.dataset.signupUnmark}/remove`, { method: "POST", body: JSON.stringify({ note }) }),
+        "Đã bỏ ghi chú này."
+      );
+    }
+    if (e.target.closest("[data-signup-remind]")) {
+      const text = signupRemindText(s);
+      trackMonetizationEvent("signup_remind", "copy");
+      (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+        .then(() => showToast("Đã copy lời nhắc — dán vào nhóm Zalo nhé."))
+        .catch(() => window.prompt("Copy lời nhắc:", text));
+      return;
     }
     if (e.target.closest("[data-signup-toggle]")) {
       const status = s.status === "open" ? "closed" : "open";
@@ -5119,6 +7138,31 @@ function bindSignupEvents() {
       });
     }
   });
+  manage?.addEventListener("submit", (e) => {
+    const form = e.target.closest("[data-signup-recruit-form]");
+    const s = currentSignup();
+    if (!form || !s) return;
+    e.preventDefault();
+    const f = new FormData(form);
+    const num = (k) => Math.max(0, Number(f.get(k)) || 0);
+    signupState.recruitOpen = true;
+    signupAction(
+      () =>
+        api(`/api/signups/${s.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            guest_fee: num("guest_fee"),
+            fee_female: num("fee_female"),
+            courts: num("courts"),
+            level_min: String(f.get("level_min") || ""),
+            level_max: String(f.get("level_max") || ""),
+            includes: String(f.get("includes") || "").trim(),
+            shuttle: String(f.get("shuttle") || "").trim(),
+          }),
+        }),
+      "Đã lưu — trang đăng ký và ảnh tuyển dùng thông tin mới."
+    );
+  });
   manage?.addEventListener("change", (e) => {
     const vibeBox = e.target.closest("[data-signup-vibe-box]");
     if (vibeBox && currentSignup()) {
@@ -5127,6 +7171,14 @@ function bindSignupEvents() {
       return signupAction(
         () => api(`/api/signups/${s.id}`, { method: "PATCH", body: JSON.stringify(readSignupVibe(vibeBox)) }),
         "Đã lưu không khí nhóm — trang đăng ký hiện ngay."
+      );
+    }
+    const hoursSel = e.target.closest("[data-signup-cancel-hours]");
+    if (hoursSel && currentSignup()) {
+      const sheet = currentSignup();
+      return signupAction(
+        () => api(`/api/signups/${sheet.id}`, { method: "PATCH", body: JSON.stringify({ cancel_hours: Number(hoursSel.value) }) }),
+        `Đã đổi hạn báo bận: trước ${hoursSel.value} giờ — trang đăng ký hiện ngay.`
       );
     }
     const box = e.target.closest("[data-signup-repeat]");
@@ -5144,10 +7196,14 @@ function bindSignupEvents() {
       const s = currentSignup();
       const deposit = Math.max(0, Math.round(Number(depositForm.elements.deposit.value) || 0));
       const to = Number(depositForm.elements.to.value) || null;
+      const strikes = depositForm.elements.strikes?.checked ? 2 : 0;
       if (!s) return;
       if (deposit && !to) return showToast("Chọn người nhận cọc.");
       return signupAction(async () => {
-        await api(`/api/signups/${s.id}`, { method: "PATCH", body: JSON.stringify({ deposit, deposit_member_id: to }) });
+        await api(`/api/signups/${s.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ deposit, deposit_member_id: to, deposit_strikes: deposit ? strikes : 0 }),
+        });
         signupState.depositEdit = false;
       }, deposit ? `Đã bật cọc ${vnd(deposit)}/chỗ. Gửi lại link để mọi người quét QR cọc nhé.` : "Đã tắt cọc giữ chỗ.");
     }
@@ -5171,6 +7227,23 @@ function bindSignupEvents() {
     submitPublicSignup(e.target.querySelector("input"));
   });
   pub?.addEventListener("click", (e) => {
+    const pick = e.target.closest("[data-pg], [data-pl]");
+    if (pick) {
+      // One choice per row; tapping the chosen one again clears it.
+      const row = pick.parentElement;
+      const was = pick.classList.contains("active");
+      row.querySelectorAll(".pick-chip").forEach((b) => {
+        b.classList.remove("active");
+        b.setAttribute("aria-pressed", "false");
+      });
+      if (!was) {
+        pick.classList.add("active");
+        pick.setAttribute("aria-pressed", "true");
+      }
+      return;
+    }
+    const confirmBtn = e.target.closest("[data-signup-confirm]");
+    if (confirmBtn) return confirmPublicSignup(confirmBtn.dataset.signupConfirm.split(",").map(Number).filter(Boolean));
     const cancel = e.target.closest("[data-signup-cancel]");
     if (cancel) return cancelPublicSignup(Number(cancel.dataset.signupCancel));
     if (e.target.closest("[data-signup-gaveup-share]")) return shareSignupGaveUp();
@@ -7403,17 +9476,101 @@ async function openPublicSignup(token) {
   signupState.publicToken = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
   if (!signupState.publicToken) return;
   signupState.gaveUp = null;
+  signupState.mineInfo = {};
+  // ?xn=1 comes from the organiser's "Nhắc xác nhận" message: ask "Bạn vẫn đi chứ?" first.
+  signupState.askConfirm = new URLSearchParams(window.location.search).get("xn") === "1";
   openModal("modal-signup-public");
   document.getElementById("signup-public-body").innerHTML = `<p class="muted small">Đang mở danh sách…</p>`;
   try {
     signupState.publicData = await api(`/api/public/signups/${signupState.publicToken}`);
-    trackMonetizationEvent("signup_view", "link");
+    const src = (new URLSearchParams(window.location.search).get("src") || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 16);
+    trackMonetizationEvent("signup_view", src ? `src_${src.toLowerCase()}` : "link");
   } catch (err) {
     signupState.publicData = null;
     document.getElementById("signup-public-body").innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
     return;
   }
   renderPublicSignup();
+  loadSignupMine();
+}
+
+// This phone's own places: confirmed?, deposit owed (the "2 lần thì phải cọc" rule is only
+// ever told to the phone it applies to), pay code. The device key travels in the body.
+async function loadSignupMine() {
+  const s = signupState.publicData;
+  if (!s || !signupMine(s.token).length) return;
+  try {
+    const res = await api(`/api/public/signups/${s.token}/mine`, {
+      method: "POST",
+      body: JSON.stringify({ device_key: signupDeviceKey() }),
+    });
+    setSignupMineInfo(res.mine);
+    renderPublicSignup();
+  } catch (_) {}
+}
+
+function setSignupMineInfo(list) {
+  signupState.mineInfo = {};
+  for (const item of list || []) signupState.mineInfo[item.id] = item;
+}
+
+function signupConfirmHtml(s, mine) {
+  if (s.status !== "open") return "";
+  const dl = signupGiveUpDeadline(s);
+  if (dl?.started) return "";
+  const places = s.going.filter((e) => mine.has(e.id));
+  if (!places.length) return "";
+  const soon = signupHoursToStart(s) <= 48;
+  if (!signupState.askConfirm && !soon) return "";
+  const open = places.filter((e) => !signupState.mineInfo[e.id]?.confirmed);
+  if (!open.length) {
+    return `<div class="signup-confirm-done" role="status">✅ <span>Bạn đã xác nhận đi${
+      places.length > 1 ? ` (${places.length} người)` : ""
+    } — hẹn gặp ở sân!</span></div>`;
+  }
+  return `<div class="signup-confirm-box">
+      <strong>⏰ Bạn vẫn đi buổi này chứ?</strong>
+      <span>${escapeHtml(open.map((e) => e.name).join(", "))}${
+        dl && !dl.passed ? ` · hạn báo bận trước <b>${escapeHtml(dl.text)}</b>` : ""
+      }</span>
+      <span class="signup-confirm-actions">
+        <button type="button" class="btn btn-primary" data-signup-confirm="${open.map((e) => e.id).join(",")}">Mình vẫn đi ✅</button>
+        <button type="button" class="btn btn-ghost" data-signup-cancel="${open[0].id}">Mình xin hủy</button>
+      </span>
+    </div>`;
+}
+
+function signupHoursToStart(s) {
+  const [day, time] = String(s?.starts_at || "").split(" ");
+  const [y, m, d] = (day || "").split("-").map(Number);
+  const [hh, mm] = (time || "").split(":").map(Number);
+  if (!y || !m || !d || !Number.isFinite(hh)) return Infinity;
+  return (Date.UTC(y, m - 1, d, hh - 7, mm || 0) - Date.now()) / 3600000;
+}
+
+async function confirmPublicSignup(ids) {
+  const s = signupState.publicData;
+  if (!s || signupState.busy) return;
+  signupState.busy = true;
+  try {
+    let res = null;
+    for (const id of ids) {
+      res = await api(`/api/public/signups/${s.token}/entries/${id}/confirm`, {
+        method: "POST",
+        body: JSON.stringify({ device_key: signupDeviceKey() }),
+      });
+    }
+    if (res) {
+      signupState.publicData = res;
+      setSignupMineInfo(res.mine);
+    }
+    renderPublicSignup();
+    showToast("Đã báo nhóm: bạn vẫn đi. Hẹn gặp ở sân! 🏸");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    signupState.busy = false;
+  }
 }
 
 function renderPublicSignup(highlightId = 0) {
@@ -7424,13 +9581,17 @@ function renderPublicSignup(highlightId = 0) {
   const known = new Set([...s.going, ...s.waitlist].map((e) => e.id));
   const stillMine = [...mine].filter((id) => known.has(id));
   if (stillMine.length !== mine.size) setSignupMine(s.token, stillMine);
+  // With the "2 lần thì phải cọc" rule the server leaves deposits out of the list: own places only.
+  const paidOf = (e) => (s.deposit_strikes ? Boolean(signupState.mineInfo[e.id]?.paid) : Boolean(e.paid));
   const row = (e, i, waiting) => `
     <li class="${e.id === highlightId ? "is-new" : ""}">
       <span class="signup-num ${waiting ? "is-wait" : ""}">${i + 1}</span>
-      <span class="signup-person">${escapeHtml(e.name)}${mine.has(e.id) ? ` <small>(bạn)</small>` : ""}${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
-      ${e.paid ? `<span class="signup-paid-pill">✓ đã cọc</span>` : ""}
+      <span class="signup-person">${escapeHtml(e.name)}${mine.has(e.id) && !e.with ? ` <small>(bạn)</small>` : ""}${
+        e.with ? ` <small class="signup-with">· đi cùng ${escapeHtml(e.with)}</small>` : ""
+      }${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
+      ${paidOf(e) ? `<span class="signup-paid-pill">✓ đã cọc</span>` : ""}
       ${
-        mine.has(e.id) && s.status === "open" && !e.paid
+        mine.has(e.id) && s.status === "open" && !paidOf(e)
           ? `<button type="button" class="btn btn-ghost btn-xs signup-giveup-btn" data-signup-cancel="${e.id}">${waiting ? "Rời hàng chờ" : "Nhường chỗ"}</button>`
           : ""
       }
@@ -7452,13 +9613,21 @@ function renderPublicSignup(highlightId = 0) {
           </span>
         </div>`
       : "";
-  const myUnpaid = s.deposit ? s.going.filter((e) => mine.has(e.id) && !e.paid && !signupIsDepositReceiver(s, e)) : [];
+  const myUnpaid = s.deposit
+    ? s.going.filter(
+        (e) =>
+          mine.has(e.id) &&
+          !paidOf(e) &&
+          !signupIsDepositReceiver(s, e) &&
+          (!s.deposit_strikes || signupState.mineInfo[e.id]?.needs_deposit)
+      )
+    : [];
   let deposit = "";
   if (s.deposit && myUnpaid.length && s.status === "open") {
     const names = myUnpaid.map((e) => e.name);
     const amount = s.deposit * myUnpaid.length;
     const to = s.deposit_to || {};
-    const code = myUnpaid[0].pay_code || "";
+    const code = myUnpaid[0].pay_code || signupState.mineInfo[myUnpaid[0].id]?.pay_code || "";
     deposit = `<div class="signup-deposit-pay">
         <div class="signup-deposit-pay-text">
           <strong>Chuyển cọc ${vnd(amount)} để giữ chỗ${myUnpaid.length > 1 ? ` (${myUnpaid.length} người)` : ""}</strong>
@@ -7471,6 +9640,8 @@ function renderPublicSignup(highlightId = 0) {
         </div>
         <img class="signup-deposit-qr" src="${escapeHtml(signupDepositQr(s, names, amount, "svg", code))}" alt="Mã VietQR chuyển cọc ${escapeHtml(vnd(amount))}" loading="lazy" />
       </div>`;
+  } else if (s.deposit && s.deposit_strikes && s.going.some((e) => mine.has(e.id)) && s.status === "open") {
+    deposit = `<p class="muted small signup-deposit-wait">✅ Bạn không cần cọc buổi này — cảm ơn bạn luôn đúng hẹn!</p>`;
   } else if (s.deposit && s.waitlist.some((e) => mine.has(e.id))) {
     deposit = `<p class="muted small signup-deposit-wait">Đang ở danh sách chờ — có chỗ rồi mới cần chuyển cọc.</p>`;
   }
@@ -7486,11 +9657,22 @@ function renderPublicSignup(highlightId = 0) {
     </div>
     <div class="signup-facts">
       <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
-      ${s.guest_fee ? `<span class="signup-fee-pill">Khách vãng lai: ${vnd(s.guest_fee)}/người</span>` : ""}
-      ${s.deposit ? `<span class="signup-fee-pill">Cọc giữ chỗ: ${vnd(s.deposit)}</span>` : ""}
+      ${s.guest_fee || s.fee_female ? `<span class="signup-fee-pill">Khách vãng lai: ${escapeHtml(signupPriceText(s, false))}</span>` : ""}
+      ${recruitLevelText(s) ? `<span class="signup-fee-pill">Trình ${escapeHtml(recruitLevelText(s))}</span>` : ""}
+      ${Number(s.courts) > 0 ? `<span class="signup-vibe-pill">${s.courts} sân</span>` : ""}
+      ${s.includes ? `<span class="signup-vibe-pill">Gồm ${escapeHtml(s.includes)}</span>` : ""}
+      ${s.shuttle ? `<span class="signup-vibe-pill">Cầu ${escapeHtml(s.shuttle)}</span>` : ""}
+      ${
+        s.deposit
+          ? `<span class="signup-fee-pill">${
+              s.deposit_strikes ? `Cọc ${vnd(s.deposit)} với ai đã hủy muộn / vắng từ ${s.deposit_strikes} lần` : `Cọc giữ chỗ: ${vnd(s.deposit)}`
+            }</span>`
+          : ""
+      }
       ${signupVibeParts(s).map((p) => `<span class="signup-vibe-pill">${escapeHtml(p)}</span>`).join("")}
     </div>
     ${signupGaveUpHtml(s)}
+    ${signupConfirmHtml(s, mine)}
     ${signupWelcomeHtml(s, mine)}
     ${promoted}
     ${deposit}
@@ -7502,6 +9684,8 @@ function renderPublicSignup(highlightId = 0) {
         ? `<form class="signup-add signup-add-public" data-signup-public-add>
             <input type="text" maxlength="40" placeholder="Tên của bạn" aria-label="Tên của bạn" autocomplete="nickname" />
             <button type="submit" class="btn btn-primary">${full ? "Vào danh sách chờ" : "Mình đi!"}</button>
+            ${signupProfileHtml(s)}
+            ${signupFriendsHtml()}
           </form>`
         : `<p class="warning-banner">Lịch này đã đóng đăng ký.</p>`
     }
@@ -7522,22 +9706,36 @@ async function submitPublicSignup(input) {
   const s = signupState.publicData;
   const name = (input?.value || "").trim();
   if (!s || !name || signupState.busy) return;
+  const form = input.closest("form");
+  const gender = form?.querySelector("[data-pg].active")?.dataset.pg || "";
+  const level = form?.querySelector("[data-pl].active")?.dataset.pl || "";
+  if (signupWantsProfile(s) && Number(s.fee_female) > 0 && !gender) {
+    showToast("Chọn Nam hoặc Nữ giúp nhóm tính đúng giá nhé.");
+    return;
+  }
+  if (gender || level) localStorage.setItem(SIGNUP_PROFILE_KEY, JSON.stringify({ gender, level }));
   signupState.busy = true;
   try {
+    const companions = [...(form?.querySelectorAll("[data-friend-name]") || [])].map((el) => el.value.trim());
     const res = await api(`/api/public/signups/${s.token}/entries`, {
       method: "POST",
-      body: JSON.stringify({ name, device_key: signupDeviceKey() }),
+      body: JSON.stringify({ name, device_key: signupDeviceKey(), gender, level, companions }),
     });
     signupState.publicData = res;
     signupState.gaveUp = null;
-    if (!res.duplicate) setSignupMine(s.token, [...signupMine(s.token), res.entry_id]);
+    if (!res.duplicate) setSignupMine(s.token, [...signupMine(s.token), res.entry_id, ...(res.companion_ids || [])]);
+    setSignupMineInfo(res.mine);
     renderPublicSignup(res.entry_id);
+    const friends = (res.companion_ids || []).length;
+    const friendsWaiting = friends - (res.companions_going || 0);
     showToast(
       res.duplicate
         ? `Tên "${name}" đã có trong danh sách rồi.`
         : res.place
-        ? `Đã giữ chỗ số ${res.place} cho ${name}. Hẹn gặp ở sân! 🏸`
-        : `Đã hết chỗ — ${name} đứng thứ ${res.waitlist_place} trong danh sách chờ.`
+        ? `Đã giữ chỗ số ${res.place} cho ${name}${friends ? ` + ${friends} bạn đi cùng` : ""}.${
+            friendsWaiting ? ` ${friendsWaiting} bạn đang ở danh sách chờ.` : " Hẹn gặp ở sân! 🏸"
+          }`
+        : `Đã hết chỗ — ${name}${friends ? ` và ${friends} bạn` : ""} vào danh sách chờ (${name} thứ ${res.waitlist_place}).`
     );
   } catch (err) {
     showToast(err.message);
@@ -7551,11 +9749,15 @@ async function cancelPublicSignup(entryId) {
   if (!s) return;
   const waiting = s.waitlist.some((e) => e.id === entryId);
   const next = s.waitlist[0];
-  const question = waiting
-    ? "Rời danh sách chờ?"
-    : next
-    ? `Nhường chỗ cho ${next.name} (đang chờ số 1)?`
-    : "Nhường chỗ của bạn? Chỗ sẽ mở lại cho người khác.";
+  const me = [...s.going, ...s.waitlist].find((e) => e.id === entryId);
+  const mineIds = new Set(signupMine(s.token));
+  const friends = me && !me.with ? [...s.going, ...s.waitlist].filter((e) => e.with === me.name && mineIds.has(e.id)).length : 0;
+  const question =
+    (waiting
+      ? "Rời danh sách chờ?"
+      : next
+      ? `Nhường chỗ cho ${next.name} (đang chờ số 1)?`
+      : "Nhường chỗ của bạn? Chỗ sẽ mở lại cho người khác.") + (friends ? `\n${friends} bạn đi cùng cũng sẽ rời danh sách.` : "");
   if (!confirm(question)) return;
   try {
     const res = await api(`/api/public/signups/${s.token}/entries/${entryId}/cancel`, {
@@ -7563,6 +9765,7 @@ async function cancelPublicSignup(entryId) {
       body: JSON.stringify({ device_key: signupDeviceKey() }),
     });
     signupState.publicData = res;
+    setSignupMineInfo(res.mine);
     signupState.gaveUp = res.gave_up ? { ...res.gave_up, token: res.token } : null;
     setSignupMine(s.token, signupMine(s.token).filter((id) => id !== entryId));
     renderPublicSignup();
@@ -7597,6 +9800,7 @@ async function loadDebts() {
   } finally {
     debtsState.loading = false;
     renderDebts();
+    renderSessionHome();
   }
 }
 
@@ -7772,12 +9976,536 @@ function bindDebtEvents() {
 
 // ---------- Rendering: Current Session ----------
 
+// ----- Đợt 8.3 Tiền cầu theo số trận (tùy chọn từng buổi) -----
+function renderShuttleSplit() {
+  const box = document.getElementById("session-shuttle-split");
+  if (!box) return;
+  const cur = state.current;
+  const shuttleTotal = Number(cur?.summary?.category_totals?.shuttle) || 0;
+  if (!cur || !shuttleTotal) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  const on = Boolean(Number(cur.session.shuttle_by_matches));
+  const counts = cur.shuttle_matches || {};
+  const people = (cur.participants || []).map((p) => ({ name: p.name, n: Number(counts[p.id] ?? counts[String(p.id)]) || 0 }));
+  const any = people.some((p) => p.n > 0);
+  const detail = on
+    ? any
+      ? `<p class="small">${people
+          .sort((a, b) => b.n - a.n)
+          .map((p) => `${escapeHtml(p.name)} ${p.n} trận`)
+          .join(" · ")}</p><p class="muted small">Không đánh trận nào thì không trả tiền cầu. Trận lấy từ Bảng điểm / Nhập trận cùng ngày.</p>`
+      : `<p class="muted small">Chưa có trận nào được lưu trong ngày của buổi này nên tiền cầu vẫn chia đều. Lưu trận ở tab Trên sân là tự tính lại.</p>`
+    : `<p class="muted small">Đang chia đều. Bật để ai đánh nhiều trận trả nhiều tiền cầu hơn (tiền sân vẫn chia đều).</p>`;
+  box.innerHTML = `
+    <label class="shuttle-split-toggle">
+      <input type="checkbox" ${on ? "checked" : ""} data-shuttle-split />
+      <span><strong>Tiền cầu chia theo số trận</strong></span>
+    </label>
+    ${detail}`;
+}
+
+async function setShuttleSplit(on) {
+  if (!state.current) return;
+  try {
+    state.current = await api(`/api/sessions/${state.current.session.id}/shuttle-split`, {
+      method: "PUT",
+      body: JSON.stringify({ by_matches: on }),
+    });
+    renderCurrentSession();
+    showToast(on ? "Tiền cầu giờ chia theo số trận ✓" : "Tiền cầu chia đều như cũ");
+  } catch (err) {
+    showToast(err.message);
+    renderShuttleSplit();
+  }
+}
+
+document.addEventListener("change", (e) => {
+  const box = e.target.closest?.("[data-shuttle-split]");
+  if (box) setShuttleSplit(box.checked);
+});
+
+// ----- Đợt 8.6 Điểm danh bằng QR tại sân -----
+const checkinState = { data: null, timer: null, sessionId: null };
+const checkinPublic = { token: "", data: null };
+
+function checkinWindowText(w) {
+  if (!w) return "";
+  return w.timed ? `Mã dùng được từ ${w.from} tới ${w.to}` : `Mã dùng được cả ngày (tới ${w.to})`;
+}
+
+// ----- Đợt 8.8 Trình khách theo số đông -----
+
+const guestLevelState = { sessionId: 0, data: null, busy: false, pickMe: false };
+const LEVEL_VOTE_LABELS = { right: "Đúng trình", higher: "Cao hơn", lower: "Thấp hơn" };
+const LEVEL_FROM_LABELS = { crowd: "theo số đông", host: "host ghi", sheet: "tự khai", self: "tự khai" };
+
+async function loadGuestLevels(force = false) {
+  const s = state.current && state.current.session;
+  const box = document.getElementById("session-levels-box");
+  if (!box) return;
+  const hasGuests = !!(state.current && (state.current.participants || []).some((p) => p.is_guest));
+  if (!s || !hasGuests) {
+    guestLevelState.sessionId = 0;
+    guestLevelState.data = null;
+    renderGuestLevels();
+    return;
+  }
+  if (!force && guestLevelState.sessionId === s.id && guestLevelState.data) {
+    renderGuestLevels();
+    return;
+  }
+  guestLevelState.sessionId = s.id;
+  try {
+    guestLevelState.data = await api(`/api/sessions/${s.id}/guest-levels`);
+  } catch (_) {
+    guestLevelState.data = null;
+  }
+  if (state.current && state.current.session && state.current.session.id === s.id) renderGuestLevels();
+}
+
+function renderGuestLevels() {
+  const box = document.getElementById("session-levels-box");
+  if (!box) return;
+  const d = guestLevelState.data;
+  const s = state.current && state.current.session;
+  if (!d || !s || guestLevelState.sessionId !== s.id || !d.open || !d.guests.length) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const people = state.current.participants || [];
+  const me = getMe();
+  const meHere = people.some((p) => Number(p.id) === me);
+  const head = `<div class="session-levels-head">${iconImg("pairs", "session-levels-ico")}
+    <div><strong>Trình của khách hôm nay</strong><small>Ẩn danh — không ai thấy bạn chọn gì. Trình hiện theo số đông, không theo tự khai.</small></div></div>`;
+  if (!meHere || guestLevelState.pickMe) {
+    const chips = people
+      .map((p) => `<button type="button" class="chip${Number(p.id) === me ? " selected" : ""}" data-level-me="${p.id}">${escapeHtml(p.name)}</button>`)
+      .join("");
+    box.innerHTML = `${head}<p class="small">Bạn là ai trong buổi này? Chọn tên để đánh giá (mỗi người 1 lần / khách).</p><div class="chip-container">${chips}</div>`;
+    box.classList.remove("hidden");
+    return;
+  }
+  const rows = d.guests
+    .filter((g) => Number(g.member_id) !== me)
+    .map((g) => {
+      const source = g.level
+        ? `<span class="guest-level" title="${escapeHtml(LEVEL_NAMES[g.level] || "")}">${escapeHtml(g.level)}</span> <small class="muted">${escapeHtml(
+            LEVEL_FROM_LABELS[g.level_from] || ""
+          )}${g.level_from === "crowd" ? ` · ${g.crowd_votes} lượt` : ""}</small>`
+        : `<small class="muted">chưa rõ trình</small>`;
+      const choices = g.level
+        ? Object.keys(LEVEL_VOTE_LABELS)
+            .map(
+              (v) =>
+                `<button type="button" class="chip${g.mine === v ? " selected" : ""}" data-level-vote="${g.member_id}" data-vote="${v}" ${
+                  guestLevelState.busy ? "disabled" : ""
+                }>${LEVEL_VOTE_LABELS[v]}</button>`
+            )
+            .join("")
+        : LEVEL_SCALE.map(
+            (l) =>
+              `<button type="button" class="chip${g.mine === l ? " selected" : ""}" data-level-vote="${g.member_id}" data-vote="${l}" title="${escapeHtml(
+                LEVEL_NAMES[l]
+              )}" ${guestLevelState.busy ? "disabled" : ""}>${l}</button>`
+          ).join("");
+      const count = g.votes_here ? `${g.votes_here} người đã đánh giá buổi này` : "Chưa ai đánh giá buổi này";
+      return `<div class="level-vote-row">
+        <div class="level-vote-name"><strong>${escapeHtml(g.name)}</strong> ${source}</div>
+        <div class="chip-container">${choices}</div>
+        <small class="muted">${count}${g.mine ? " · bạn đã chọn, bấm lại để đổi" : ""}</small>
+      </div>`;
+    })
+    .join("");
+  const who = people.find((p) => Number(p.id) === me);
+  box.innerHTML = `${head}${rows || `<p class="small muted">Buổi này chỉ có bạn là khách 🙂</p>`}
+    <p class="small muted">Bạn đang chọn với tên <strong>${escapeHtml(who ? who.name : "")}</strong> · <button type="button" class="link-btn" data-level-me-change>Không phải bạn?</button> · Cần ${
+      d.min_votes
+    } lượt trở lên mới đổi trình hiển thị.</p>`;
+  box.classList.remove("hidden");
+}
+
+async function voteGuestLevel(guestId, vote) {
+  const s = state.current && state.current.session;
+  if (!s || guestLevelState.busy) return;
+  guestLevelState.busy = true;
+  renderGuestLevels();
+  try {
+    guestLevelState.data = await api(`/api/sessions/${s.id}/guest-levels/${guestId}`, {
+      method: "POST",
+      body: JSON.stringify({ voter_member_id: getMe(), vote }),
+    });
+    showToast("Đã ghi — cảm ơn bạn 🙏");
+  } catch (err) {
+    showToast(err.message);
+  }
+  guestLevelState.busy = false;
+  renderGuestLevels();
+}
+
+function handleGuestLevelClick(e) {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t || !t.closest("#session-levels-box")) return;
+  const pick = t.closest("[data-level-me]");
+  if (pick) {
+    guestLevelState.pickMe = false;
+    setMe(Number(pick.getAttribute("data-level-me")));
+    renderGuestLevels();
+    return;
+  }
+  if (t.closest("[data-level-me-change]")) {
+    guestLevelState.pickMe = true;
+    renderGuestLevels();
+    return;
+  }
+  const vote = t.closest("[data-level-vote]");
+  if (vote) voteGuestLevel(Number(vote.getAttribute("data-level-vote")), vote.getAttribute("data-vote"));
+}
+
+document.addEventListener("click", handleGuestLevelClick);
+
+// ----- Đợt 8.7 Nhật ký sửa tiền và khóa buổi cũ -----
+
+const moneyLogState = { scope: "session", entries: [], loading: false, unlocking: false };
+
+function shortStamp(text) {
+  const m = String(text || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (!m) return "";
+  return m[4] ? `${m[4]}:${m[5]} ${m[3]}/${m[2]}` : `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function renderSessionLock() {
+  const box = document.getElementById("session-lock-box");
+  const s = state.current && state.current.session;
+  if (!box) return;
+  const until = s && s.unlocked_until && !s.locked ? String(s.unlocked_until) : "";
+  const open = until && until > new Date(Date.now() + 7 * 3600 * 1000).toISOString().replace("T", " ").slice(0, 19);
+  if (!s || (!s.locked && !open)) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const host = state.group?.role === "owner";
+  if (!s.locked) {
+    box.innerHTML = `<p>🔓 Buổi cũ đang mở để sửa tới <strong>${escapeHtml(shortStamp(until))}</strong>${
+      s.unlock_reason ? ` · lý do: ${escapeHtml(s.unlock_reason)}` : ""
+    }. Mọi lần sửa đều ghi vào nhật ký.</p>
+      <button type="button" class="link-btn" data-money-log="session">Xem nhật ký</button>`;
+  } else {
+    box.innerHTML = `<p><img class="ico" src="/static/img/icons/moneylog.svg" alt="" aria-hidden="true" /> <strong>Buổi đã khóa</strong> vì quá ${
+      Number(s.lock_days) || 7
+    } ngày — số tiền giữ nguyên. Vẫn bấm <em>Đã trả</em> được khi nhận tiền.</p>
+      <div class="lock-actions">
+        ${host ? `<button type="button" class="btn btn-secondary btn-sm" data-unlock-open>Mở khóa để sửa</button>` : ""}
+        <button type="button" class="link-btn" data-money-log="session">Xem nhật ký</button>
+      </div>
+      ${
+        host && moneyLogState.unlocking
+          ? `<form class="unlock-form" data-unlock-form>
+          <label>Lý do mở khóa (cả nhóm thấy trong nhật ký)
+            <input type="text" name="reason" maxlength="200" placeholder="VD: nhập nhầm tiền sân" required />
+          </label>
+          <button type="submit" class="btn btn-primary btn-sm">Mở khóa 24 giờ</button>
+        </form>`
+          : ""
+      }`;
+  }
+  box.classList.remove("hidden");
+}
+
+async function unlockSession(reason) {
+  const s = state.current && state.current.session;
+  if (!s) return;
+  try {
+    const full = await api(`/api/sessions/${s.id}/unlock`, { method: "POST", body: JSON.stringify({ reason }) });
+    moneyLogState.unlocking = false;
+    state.current = full;
+    renderCurrentSession();
+    showToast("🔓 Đã mở khóa 24 giờ — sửa xong là được");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function openMoneyLog(scope) {
+  moneyLogState.scope = scope === "group" || !(state.current && state.current.session) ? "group" : "session";
+  openModal("modal-money-log");
+  await loadMoneyLog();
+}
+
+async function loadMoneyLog() {
+  const s = state.current && state.current.session;
+  const url = moneyLogState.scope === "session" && s ? `/api/sessions/${s.id}/money-log` : "/api/money-log";
+  moneyLogState.loading = true;
+  renderMoneyLog();
+  try {
+    moneyLogState.entries = (await api(url)).entries || [];
+  } catch (err) {
+    moneyLogState.entries = [];
+    showToast(err.message);
+  }
+  moneyLogState.loading = false;
+  renderMoneyLog();
+}
+
+function renderMoneyLog() {
+  const body = document.getElementById("money-log-body");
+  if (!body) return;
+  const hasSession = !!(state.current && state.current.session);
+  const tabs = `<div class="chip-container money-log-tabs">
+    ${hasSession ? `<button type="button" class="chip${moneyLogState.scope === "session" ? " selected" : ""}" data-money-log="session">Buổi này</button>` : ""}
+    <button type="button" class="chip${moneyLogState.scope === "group" ? " selected" : ""}" data-money-log="group">Cả nhóm</button>
+  </div>`;
+  const intro = `<p class="muted small">Mỗi lần sửa số tiền, khoản chi, người trong buổi hay đánh dấu đã trả đều ghi ở đây: ai sửa, lúc nào, từ bao nhiêu thành bao nhiêu. Buổi quá 7 ngày tự khóa.</p>`;
+  if (moneyLogState.loading) {
+    body.innerHTML = tabs + intro + `<p class="muted">Đang tải…</p>`;
+    return;
+  }
+  if (!moneyLogState.entries.length) {
+    body.innerHTML =
+      tabs +
+      intro +
+      `<div class="empty-state small"><img class="ico-lg" src="/static/img/icons/moneylog.svg" alt="" aria-hidden="true" /><p>Chưa có lần sửa nào${
+        moneyLogState.scope === "session" ? " ở buổi này" : ""
+      }. 🙌</p></div>`;
+    return;
+  }
+  const rows = moneyLogState.entries
+    .map((e) => {
+      const where =
+        moneyLogState.scope === "group"
+          ? `<span class="money-log-where">${escapeHtml(e.session_title || "")}${e.played_at ? ` · ${escapeHtml(shortStamp(e.played_at))}` : ""}${
+              e.session_id ? "" : e.session_title === "Quỹ nhóm" ? "" : " · đã xóa"
+            }</span>`
+          : "";
+      return `<li class="money-log-item">
+        <div class="money-log-head"><strong>${escapeHtml(e.actor || "")}</strong><span>${escapeHtml(shortStamp(e.at))}</span></div>
+        ${where}
+        <ul>${(e.lines || []).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>
+      </li>`;
+    })
+    .join("");
+  body.innerHTML = tabs + intro + `<ol class="money-log-list">${rows}</ol>`;
+}
+
+function handleMoneyLogClick(e) {
+  const tab = e.target.closest("[data-money-log]");
+  if (tab) {
+    const scope = tab.getAttribute("data-money-log");
+    if (document.getElementById("modal-money-log")?.classList.contains("hidden")) {
+      openMoneyLog(scope);
+    } else {
+      moneyLogState.scope = scope;
+      loadMoneyLog();
+    }
+    return;
+  }
+  if (e.target.closest("[data-unlock-open]")) {
+    moneyLogState.unlocking = !moneyLogState.unlocking;
+    renderSessionLock();
+    document.querySelector("[data-unlock-form] input")?.focus();
+  }
+}
+
+function handleUnlockSubmit(e) {
+  const form = e.target.closest("[data-unlock-form]");
+  if (!form) return;
+  e.preventDefault();
+  const reason = String(new FormData(form).get("reason") || "").trim();
+  if (reason.length < 3) {
+    showToast("Ghi lý do mở khóa nhé (VD: nhập nhầm tiền sân)");
+    return;
+  }
+  unlockSession(reason);
+}
+
+document.addEventListener("click", handleMoneyLogClick);
+document.addEventListener("submit", handleUnlockSubmit);
+
+async function openCheckinModal(rotate = false) {
+  if (!state.current) return;
+  const sessionId = state.current.session.id;
+  checkinState.sessionId = sessionId;
+  openModal("modal-checkin");
+  const body = document.getElementById("checkin-body");
+  if (!checkinState.data || checkinState.data.session_id !== sessionId) body.innerHTML = `<p class="muted small">Đang mở mã…</p>`;
+  try {
+    checkinState.data = await api(`/api/sessions/${sessionId}/checkin`, {
+      method: "POST",
+      body: JSON.stringify({ rotate, origin: location.origin }),
+    });
+    renderCheckin();
+    if (rotate) showToast("Đã đổi mã — mã cũ không dùng được nữa");
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  clearInterval(checkinState.timer);
+  checkinState.timer = setInterval(refreshCheckin, 5000);
+}
+
+async function refreshCheckin() {
+  const modal = document.getElementById("modal-checkin");
+  if (!modal || modal.classList.contains("hidden") || document.hidden) {
+    if (modal?.classList.contains("hidden")) clearInterval(checkinState.timer);
+    return;
+  }
+  try {
+    const before = checkinState.data?.checkins?.length || 0;
+    const fresh = await api(`/api/sessions/${checkinState.sessionId}/checkin?origin=${encodeURIComponent(location.origin)}`);
+    checkinState.data = fresh;
+    renderCheckin();
+    if ((fresh.checkins || []).length !== before && state.current?.session.id === checkinState.sessionId) {
+      state.current = await api(`/api/sessions/${checkinState.sessionId}`);
+      renderCurrentSession();
+    }
+  } catch (_) {}
+}
+
+function renderCheckin() {
+  const d = checkinState.data;
+  const body = document.getElementById("checkin-body");
+  if (!d || !body) return;
+  const w = d.window || {};
+  const stateText = w.state === "open" ? "" : w.state === "early" ? " · chưa tới giờ" : " · đã hết giờ";
+  const list = (d.checkins || [])
+    .map((c) => `<li><span>✅ ${escapeHtml(c.name)}${c.new_name ? ` <small class="muted">(tên mới)</small>` : ""}</span><small class="muted">${escapeHtml(c.at)}</small></li>`)
+    .join("");
+  body.innerHTML = `
+    <p class="checkin-lead">Mọi người mở <strong>camera điện thoại</strong> quét mã → chọn tên mình → xong. Quét lại không tính 2 lần.</p>
+    <div class="checkin-qr">${d.svg || ""}</div>
+    <p class="checkin-window ${w.state === "open" ? "" : "is-off"}">${escapeHtml(checkinWindowText(w))}${stateText}</p>
+    ${
+      w.timed
+        ? ""
+        : `<p class="muted small">Thêm giờ chơi ở <strong>Sửa buổi</strong> để mã chỉ dùng trong giờ đó.</p>`
+    }
+    <div class="checkin-count"><strong>${(d.checkins || []).length}</strong> người đã điểm danh · buổi có ${d.participants} người</div>
+    ${list ? `<ul class="checkin-list">${list}</ul>` : `<p class="muted small">Chưa ai quét. Người quét mã được thêm vào buổi và vào các khoản đang chia đều cho cả buổi.</p>`}
+    <p class="muted small">Ai không có điện thoại / quét nhầm: sửa tay ở <strong>Sửa buổi</strong> như mọi khi.</p>
+    <div class="checkin-actions">
+      <button type="button" class="btn btn-ghost btn-sm" data-checkin-copy>Copy link</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-checkin-rotate>Đổi mã</button>
+    </div>`;
+}
+
+function handleCheckinClick(e) {
+  if (e.target.closest?.("[data-checkin-rotate]")) {
+    if (confirm("Đổi mã điểm danh? Mã đang dán / chụp sẽ không dùng được nữa.")) openCheckinModal(true);
+    return;
+  }
+  const copyBtn = e.target.closest?.("[data-checkin-copy]");
+  if (copyBtn && checkinState.data?.url) return copyPlain(checkinState.data.url, copyBtn, "Đã copy link điểm danh");
+  const pick = e.target.closest?.("[data-checkin-me]");
+  if (pick) return sendCheckin({ member_id: Number(pick.dataset.checkinMe) });
+  if (e.target.closest?.("[data-checkin-typed]")) {
+    const name = document.getElementById("checkin-typed-name")?.value.trim();
+    if (!name) return showToast("Gõ tên của bạn nhé");
+    return sendCheckin({ name });
+  }
+  if (e.target.closest?.("[data-checkin-cta]")) {
+    closeModal("modal-checkin-public");
+    if (!state.group) openGroupGate();
+  }
+}
+
+document.addEventListener("click", handleCheckinClick);
+
+async function checkinPublicApi(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { "Content-Type": "application/json", "X-Device-Key": signupDeviceKey(), ...(options.headers || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(errorDetail(data, "Có lỗi xảy ra, thử lại nhé."));
+  return data;
+}
+
+async function openPublicCheckin(token) {
+  checkinPublic.token = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  if (!checkinPublic.token) return;
+  openModal("modal-checkin-public");
+  const body = document.getElementById("checkin-public-body");
+  body.innerHTML = `<p class="muted small">Đang mở…</p>`;
+  try {
+    checkinPublic.data = await checkinPublicApi(`/api/public/checkin/${checkinPublic.token}`);
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderPublicCheckin();
+}
+
+async function sendCheckin(choice) {
+  try {
+    checkinPublic.data = await checkinPublicApi(`/api/public/checkin/${checkinPublic.token}`, {
+      method: "POST",
+      body: JSON.stringify(choice),
+    });
+    renderPublicCheckin();
+    try {
+      navigator.vibrate?.(80);
+    } catch (_) {}
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderPublicCheckin() {
+  const d = checkinPublic.data;
+  const body = document.getElementById("checkin-public-body");
+  if (!d || !body) return;
+  const day = String(d.played_at || "").slice(0, 10).split("-").reverse().slice(0, 2).join("/");
+  const time = d.start_time ? ` · ${d.start_time}${d.end_time ? `–${d.end_time}` : ""}` : "";
+  const head = `<div class="checkin-pub-head"><strong>${escapeHtml(d.title)}</strong><span class="muted">${escapeHtml(d.group_name)} · ${escapeHtml(day)}${escapeHtml(time)}</span></div>`;
+  const foot = state.group
+    ? ""
+    : `<div class="signup-cta"><p>Nhóm bạn cũng chia tiền sân, cầu… bằng <strong>SmashPay</strong> — miễn phí.</p>
+        <div class="signup-cta-actions"><button type="button" class="btn btn-secondary btn-sm" data-checkin-cta>Tạo nhóm của bạn</button></div></div>`;
+  if (d.mine) {
+    body.innerHTML = `${head}
+      <div class="checkin-done">${iconImg("qrcheck", "ico-lg")}<p><strong>Đã điểm danh: ${escapeHtml(d.mine.name)}</strong></p>
+        <span class="muted">lúc ${escapeHtml(d.mine.at)} · ${d.count} người đã có mặt. Chơi vui nhé! 🏸</span></div>${foot}`;
+    return;
+  }
+  const w = d.window || {};
+  if (w.state !== "open") {
+    body.innerHTML = `${head}<p class="warning-banner">Mã điểm danh ${w.state === "early" ? "chưa tới giờ" : "đã hết giờ"} — dùng được từ ${escapeHtml(w.from)} tới ${escapeHtml(w.to)}.</p>${foot}`;
+    return;
+  }
+  const chip = (n) =>
+    `<button type="button" class="chip checkin-name ${n.here ? "is-here" : ""}" data-checkin-me="${n.member_id}" ${n.here ? "disabled" : ""}>${escapeHtml(n.name)}${n.here ? " ✓" : ""}</button>`;
+  const inSession = (d.names || []).filter((n) => n.in_session);
+  const others = (d.names || []).filter((n) => !n.in_session);
+  body.innerHTML = `${head}
+    <p class="checkin-lead">Bạn là ai? Chạm tên của bạn — <strong>mỗi máy điểm danh 1 tên</strong>.</p>
+    ${inSession.length ? `<div class="checkin-names">${inSession.map(chip).join("")}</div>` : ""}
+    ${others.length ? `<details class="checkin-more" ${inSession.length ? "" : "open"}><summary>Thành viên khác của nhóm</summary><div class="checkin-names">${others.map(chip).join("")}</div></details>` : ""}
+    <div class="checkin-typed">
+      <input type="text" id="checkin-typed-name" maxlength="40" placeholder="Không có tên? Gõ tên bạn" />
+      <button type="button" class="btn btn-secondary btn-sm" data-checkin-typed>Điểm danh</button>
+    </div>
+    <p class="muted small">${d.count} người đã điểm danh · ${escapeHtml(checkinWindowText(w))}.</p>${foot}`;
+}
+
 function renderCurrentSession() {
+  renderCurrentSessionInner();
+  renderShuttleSplit();
+  if (!state.current) setSessionView("home");
+  renderSessionHome();
+  renderSessionChrome();
+  renderTopBar();
+}
+
+function renderCurrentSessionInner() {
   const emptyEl = document.getElementById("session-empty");
   const wsEl = document.getElementById("session-workspace");
 
   if (!state.current) {
-    emptyEl.classList.remove("hidden");
     wsEl.classList.add("hidden");
     return;
   }
@@ -7788,6 +10516,11 @@ function renderCurrentSession() {
   const { session, participants, expenses, summary, settlements } = state.current;
   prefetchSessionHighlights(session);
   renderSessionHighlights();
+  loadGuestLevels();
+  renderSessionKhaiXuan();
+  maybeLoadKhaiXuan(session);
+  if (!session.is_template) ensurePayLink(session.id);
+  renderZaloShortExtras();
 
   document.getElementById("sess-title").textContent = session.title;
   document.getElementById("sess-date-badge").textContent = session.played_at;
@@ -7829,12 +10562,20 @@ function renderCurrentSession() {
     progressFill.style.width = `${pct}%`;
   }
 
+  renderSessionLock();
   const guestNote = document.getElementById("session-guest-note");
   if (guestNote) {
     const gf = summary.guest_fee || {};
     if (gf.applied) {
       const count = (gf.guest_ids || []).length;
-      guestNote.innerHTML = `${iconImg("ticket", "ico")} <span><strong>Giá khách vãng lai: ${vnd(gf.per_guest)}/người</strong> (sân + cầu) · ${count} khách · thành viên cố định chia phần còn lại.</span>`;
+      const margin = Number(gf.margin) || 0;
+      const keep =
+        gf.exact && margin > 0
+          ? ` Khách trả dư ${vnd(margin)} so với chia đều — phần này giảm cho ${guestAbsorberNames(gf)}.`
+          : gf.exact && margin < 0 && !summaryHasRegulars(gf)
+            ? ` Giá khách thấp hơn chi phí ${vnd(-margin)} — ${guestAbsorberNames(gf)} bù phần này.`
+            : "";
+      guestNote.innerHTML = `${iconImg("ticket", "ico")} <span><strong>Giá khách vãng lai: ${escapeHtml(guestPriceText(gf))}</strong> (sân + cầu) · ${count} khách · thành viên cố định chia phần còn lại.${escapeHtml(keep)}</span>`;
       guestNote.classList.remove("hidden");
     } else {
       guestNote.classList.add("hidden");
@@ -8019,6 +10760,8 @@ function renderSettlementsList(settlements) {
                     : `<span class="muted small text-amber">Chưa có STK ngân hàng của ${escapeHtml(s.to_name)}</span>`
                 }
               </div>
+              ${payClaimHtml(s)}
+              ${fundDifferenceHtml(s)}
             </div>
           </div>
           <div class="settlement-right">
@@ -8040,6 +10783,31 @@ function renderSettlementsList(settlements) {
       `;
     })
     .join("");
+}
+
+// "60.000đ/người" or "Nam 60.000đ · Nữ 50.000đ" from a guest_fee block (summary or sheet).
+function guestPriceText(gf, short = false) {
+  const money = short ? vndShort : vnd;
+  const fee = Number(gf?.fee ?? gf?.guest_fee) || 0;
+  const feeF = Number(gf?.fee_female) || 0;
+  if (fee && feeF && feeF !== fee) return `Nam ${money(fee)} · Nữ ${money(feeF)}`;
+  if (fee) return `${money(fee)}/người`;
+  if (feeF) return `Nữ ${money(feeF)}`;
+  return "";
+}
+
+function guestAbsorberNames(gf) {
+  const ids = gf?.absorbed_by || [];
+  const rows = state.current?.summary?.member_summaries || [];
+  const names = ids.map((id) => rows.find((r) => r.member_id === id)?.name).filter(Boolean);
+  if (!names.length) return "thành viên cố định";
+  return names.length > 3 ? `${names.slice(0, 3).join(", ")}…` : names.join(", ");
+}
+
+// True when the price difference lands on regular players (not on a host who does not play).
+function summaryHasRegulars(gf) {
+  const playing = new Set((state.current?.participants || []).map((p) => p.id));
+  return (gf?.absorbed_by || []).some((id) => playing.has(id));
 }
 
 function guestBadgeHtml(row) {
@@ -8232,6 +11000,10 @@ function memberCardHtml(m, hidden) {
 }
 
 function renderMembers() {
+  renderGuestBookCard();
+  renderPassesCard();
+  if (state.group?.role === "owner" && passState.groupId !== state.group.id) loadPasses();
+  renderCourtQueue();
   const container = document.getElementById("members-list");
   const hidden = state.hiddenMembers || [];
   if (!state.members.length && !hidden.length) {
@@ -8338,6 +11110,7 @@ function todaySessionTitle() {
 function applyBlankSessionDefaults() {
   document.getElementById("input-session-parking").value = 5000;
   document.getElementById("input-session-guest-fee").value = "";
+  document.getElementById("input-session-guest-fee-female").value = "";
   document.getElementById("input-session-notes").value = "";
   state.sessionParticipantIds = new Set(state.members.filter((m) => m.is_regular).map((m) => m.id));
   state.sessionCouplePairs = new Map();
@@ -8364,6 +11137,8 @@ function applyTemplateSource(full) {
   });
   document.getElementById("input-session-parking").value = moneyOrFallback(full.session.parking_fee, 5000);
   document.getElementById("input-session-guest-fee").value = Number(full.session.guest_fee) > 0 ? full.session.guest_fee : "";
+  document.getElementById("input-session-guest-fee-female").value =
+    Number(full.session.guest_fee_female) > 0 ? full.session.guest_fee_female : "";
   document.getElementById("input-session-notes").value = full.session.notes || "";
 }
 
@@ -8393,6 +11168,8 @@ async function openNewSessionModal(sourceSessionId) {
   const { today, title } = todaySessionTitle();
   document.getElementById("input-session-date").value = today;
   document.getElementById("input-session-title").value = title;
+  document.getElementById("input-session-start").value = "";
+  document.getElementById("input-session-end").value = "";
 
   let source = null;
   try {
@@ -8410,6 +11187,9 @@ async function openNewSessionModal(sourceSessionId) {
   showTemplateChoice(source);
   if (source) applyTemplateSource(source);
   else applyBlankSessionDefaults();
+  const kxTitle = khaiXuanTitleSuggestion();
+  if (kxTitle) document.getElementById("input-session-title").value = kxTitle;
+  renderSessionOccasionHint();
 
   renderSessionParticipantChips();
   renderSessionCouplePairs();
@@ -8448,8 +11228,13 @@ function openEditSessionModal() {
   document.getElementById("session-template-id").value = "";
   document.getElementById("input-session-title").value = session.title;
   document.getElementById("input-session-date").value = session.played_at;
+  document.getElementById("input-session-start").value = session.start_time || "";
+  document.getElementById("input-session-end").value = session.end_time || "";
+  renderSessionOccasionHint();
   document.getElementById("input-session-parking").value = session.parking_fee;
   document.getElementById("input-session-guest-fee").value = Number(session.guest_fee) > 0 ? session.guest_fee : "";
+  document.getElementById("input-session-guest-fee-female").value =
+    Number(session.guest_fee_female) > 0 ? session.guest_fee_female : "";
   document.getElementById("input-session-notes").value = session.notes || "";
 
   state.sessionParticipantIds = new Set(participants.map((p) => p.id));
@@ -8506,14 +11291,19 @@ function renderGuestFeeHint() {
   const guests = sessionFormGuestIds();
   const picked = state.members.filter((m) => guests.has(m.id) && state.sessionParticipantIds.has(m.id));
   const fee = readMoneyInput("input-session-guest-fee", 0);
+  const feeF = readMoneyInput("input-session-guest-fee-female", 0);
   if (!picked.length) {
     hint.textContent = "Chưa có khách vãng lai trong buổi. Khách là người được đánh dấu \"Vãng lai\" khi thêm thành viên.";
     return;
   }
-  const names = picked.map((m) => m.name).join(", ");
-  hint.textContent = fee
-    ? `${picked.length} khách (${names}) mỗi người trả ${vnd(fee)} tiền sân + cầu; thành viên cố định chia phần còn lại.`
-    : `${picked.length} khách (${names}) đang chia đều như mọi người. Nhập giá nếu nhóm thu khách giá cố định.`;
+  const priceOf = (m) => (feeF > 0 && m.gender === "f" ? feeF : fee);
+  const names = picked.map((m) => `${m.name}${priceOf(m) ? ` ${vndShort(priceOf(m))}` : ""}`).join(", ");
+  const unknown = feeF > 0 ? picked.filter((m) => !m.gender).length : 0;
+  hint.textContent =
+    fee || feeF
+      ? `${picked.length} khách: ${names}. Thành viên cố định chia phần còn lại; khách trả dư thì phần dư về thành viên cố định (hoặc người trả tiền sân nếu buổi toàn khách).` +
+        (unknown ? ` ${unknown} khách chưa ghi giới tính, đang tính giá nam — sửa ở thẻ thành viên.` : "")
+      : `${picked.length} khách (${names}) đang chia đều như mọi người. Nhập giá nếu nhóm thu khách giá cố định.`;
 }
 
 window.toggleSessionParticipant = function (id) {
@@ -8627,7 +11417,10 @@ async function submitSessionForm(e) {
     played_at: document.getElementById("input-session-date").value,
     parking_fee: readMoneyInput("input-session-parking", 5000),
     guest_fee: readMoneyInput("input-session-guest-fee", 0),
+    guest_fee_female: readMoneyInput("input-session-guest-fee-female", 0),
     notes: document.getElementById("input-session-notes").value.trim(),
+    start_time: document.getElementById("input-session-start").value || "",
+    end_time: document.getElementById("input-session-end").value || "",
     participant_ids: Array.from(state.sessionParticipantIds),
     participant_payers: Object.fromEntries(state.sessionCouplePairs),
   };
@@ -8867,7 +11660,100 @@ window.toggleParkingChip = function (id) {
   renderParkingChips();
 };
 
+// ----- Đợt 8.2 Món lưu sẵn giá: tap a chip, pick who had it -----
+const itemPresetState = { groupId: null, items: [], loading: null };
+
+async function loadItemPresets(force = false) {
+  if (!state.group) return [];
+  if (!force && itemPresetState.groupId === state.group.id) return itemPresetState.items;
+  const groupId = state.group.id;
+  try {
+    const data = await api("/api/item-presets");
+    if (state.group && state.group.id === groupId) {
+      itemPresetState.groupId = groupId;
+      itemPresetState.items = data.items || [];
+    }
+  } catch (_) {}
+  return itemPresetState.items;
+}
+
+function renderItemPresets() {
+  const box = document.getElementById("item-presets");
+  if (!box) return;
+  const items = itemPresetState.groupId === state.group?.id ? itemPresetState.items : [];
+  const owner = state.group?.role === "owner";
+  if (!items.length && !owner) {
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML = items.length
+    ? `<span class="item-presets-label">Món hay dùng:</span>${items
+        .map(
+          (p) => `<span class="item-preset">
+            <button type="button" class="chip" data-item-preset="${Number(p.id)}">+ ${escapeHtml(p.name)} · ${vndShort(p.amount)}${
+            p.pricing_mode === "split_total" ? " (chia)" : ""
+          }</button>${owner ? `<button type="button" class="item-preset-x" data-item-preset-del="${Number(p.id)}" aria-label="Bỏ ${escapeHtml(p.name)} khỏi món hay dùng">&times;</button>` : ""}
+          </span>`
+        )
+        .join("")}`
+    : `<span class="muted small">Mẹo: điền 1 món rồi bấm ☆ để lưu giá, lần sau chỉ cần chạm.</span>`;
+}
+
+function addPresetRow(id) {
+  const p = itemPresetState.items.find((x) => Number(x.id) === Number(id));
+  if (!p) return;
+  // A row with no price and nobody ticked yet (even the default name) is free to take.
+  const empty = state.expenseDraft.items.findIndex((it) => !it.amount && !it.participant_ids.size);
+  const row = { item_name: p.name, amount: Number(p.amount), pricing_mode: p.pricing_mode || "per_person", participant_ids: new Set() };
+  if (empty >= 0) state.expenseDraft.items[empty] = row;
+  else state.expenseDraft.items.push(row);
+  renderItemizedRows();
+  showToast(`Đã thêm ${p.name} — chạm tên người dùng món này`);
+}
+
+async function savePresetList(list, okText) {
+  try {
+    const data = await api("/api/item-presets", {
+      method: "PUT",
+      body: JSON.stringify({ items: list.map((p) => ({ name: p.name, amount: Number(p.amount) || 0, pricing_mode: p.pricing_mode || "per_person" })) }),
+    });
+    itemPresetState.groupId = state.group.id;
+    itemPresetState.items = data.items || [];
+    renderItemPresets();
+    if (okText) showToast(okText);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+window.saveItemAsPreset = function (idx) {
+  const it = state.expenseDraft.items[idx];
+  const name = String(it?.item_name || "").trim();
+  if (!name || !(Number(it.amount) >= 0) || it.amount === "") return showToast("Điền tên món và giá trước nhé");
+  const rest = itemPresetState.items.filter((p) => p.name.toLowerCase() !== name.toLowerCase());
+  if (rest.length >= 20) return showToast("Đã đủ 20 món hay dùng — bỏ bớt 1 món trước");
+  savePresetList([...rest, { name, amount: Number(it.amount), pricing_mode: it.pricing_mode }], `Đã lưu ${name} vào món hay dùng ☆`);
+};
+
+function bindItemPresetEvents() {
+  const box = document.getElementById("item-presets");
+  if (!box || box.dataset.bound) return;
+  box.dataset.bound = "1";
+  box.addEventListener("click", (e) => {
+    const del = e.target.closest("[data-item-preset-del]");
+    if (del) {
+      const id = Number(del.dataset.itemPresetDel);
+      return savePresetList(itemPresetState.items.filter((p) => Number(p.id) !== id), "Đã bỏ khỏi món hay dùng");
+    }
+    const add = e.target.closest("[data-item-preset]");
+    if (add) addPresetRow(add.dataset.itemPreset);
+  });
+}
+
 function renderItemizedRows() {
+  bindItemPresetEvents();
+  renderItemPresets();
+  if (itemPresetState.groupId !== state.group?.id) loadItemPresets().then(renderItemPresets);
   const wrap = document.getElementById("itemized-rows");
   const participants = state.current?.participants || [];
   const sessionPids = sessionParticipantIdSet();
@@ -8892,6 +11778,11 @@ function renderItemizedRows() {
           <div class="item-row-top">
             <input type="text" value="${escapeHtml(item.item_name)}" placeholder="Tên món (VD: Bánh mì, Bạc xỉu)" oninput="updateItemField(${idx}, 'item_name', this.value)" />
             <input type="number" min="0" step="1000" value="${item.amount}" placeholder="Giá (VNĐ)" oninput="updateItemField(${idx}, 'amount', this.value)" />
+            ${
+              state.group?.role === "owner"
+                ? `<button type="button" class="btn btn-ghost btn-sm item-save-preset" onclick="saveItemAsPreset(${idx})" title="Lưu giá món này để lần sau chỉ cần chạm" aria-label="Lưu vào món hay dùng">☆</button>`
+                : ""
+            }
             <button type="button" class="btn btn-danger btn-sm" onclick="removeItemRow(${idx})" title="Xóa dòng">&times;</button>
           </div>
           <div class="mode-toggle">
@@ -9043,6 +11934,39 @@ window.deleteExpense = async function (expenseId) {
 
 // ---------- Settlements, VietQR SVG & Copy Zalo ----------
 
+// 8.1: someone paid the fund holder more or less than asked: the difference stays on their
+// fund balance (credit for next time, or a negative balance) instead of small change.
+function fundDifferenceHtml(s) {
+  const f = fundData();
+  if (s.is_paid || !f || !f.has_fund || !f.holder || Number(f.holder.member_id) !== Number(s.to_member_id)) return "";
+  return `<details class="fund-diff">
+    <summary>Nhận số khác?</summary>
+    <div class="fund-diff-row">
+      <input type="number" inputmode="numeric" min="0" step="1000" placeholder="${Number(s.amount)}" data-fund-diff-input="${s.id}" aria-label="Số tiền thủ quỹ đã nhận" />
+      <button type="button" class="btn btn-secondary btn-xs" onclick="markPaidWithDifference(${s.id})">Đã nhận</button>
+    </div>
+    <small class="muted">Dư thì thành số dư quỹ của ${escapeHtml(s.from_name)} cho buổi sau, thiếu thì ghi âm quỹ — khỏi chuyển lại tiền lẻ.</small>
+  </details>`;
+}
+
+window.markPaidWithDifference = async function (settlementId) {
+  const input = document.querySelector(`[data-fund-diff-input="${settlementId}"]`);
+  const received = Math.round(Number(input?.value));
+  if (!input || !input.value || !Number.isFinite(received) || received < 0) return showToast("Nhập số tiền thủ quỹ đã nhận");
+  try {
+    state.current = await api(`/api/settlements/${settlementId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_paid: true, paid_at: new Date().toISOString(), received }),
+    });
+    renderCurrentSession();
+    await loadSessions();
+    await loadFund();
+    showToast("Đã đánh dấu và ghi phần chênh vào quỹ ✓");
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
 window.toggleSettlementPaid = async function (settlementId, isPaid) {
   try {
     const wasSettled = state.current?.session?.status === "settled";
@@ -9054,7 +11978,8 @@ window.toggleSettlementPaid = async function (settlementId, isPaid) {
     renderCurrentSession();
     await loadSessions();
     showToast(isPaid ? "Đã đánh dấu hoàn tất chuyển khoản." : "Đã bỏ đánh dấu chuyển khoản.");
-    if (isPaid && !wasSettled && state.current?.session?.status === "settled") maybeShowTipNudge();
+    if (isPaid && !wasSettled && state.current?.session?.status === "settled" && !maybeShowSettleMoment() && !maybeOfferInstall())
+      maybeShowTipNudge();
   } catch (err) {
     showToast(err.message);
   }
@@ -9085,7 +12010,8 @@ window.openQrModal = function (settlementId) {
   state.qrTarget = s;
 
   const sessDate = state.current.session.played_at.split("-").reverse().slice(0, 2).join("/");
-  const addInfo = withPayCode(s.pay_code, removeVietnameseTones(`Cau long ${sessDate} ${s.from_name} chuyen ${s.to_name}`));
+  // Short note with the evening's code ("CL 1312 Thao"): fits every bank's note box.
+  const addInfo = withPayCode(s.pay_code, removeVietnameseTones(`CL ${sessDate.replace("/", "")} ${s.from_name}`), 40);
   renderQrModal(s, addInfo, `${s.from_name} chuyển cho ${s.to_name}`);
 };
 
@@ -9123,6 +12049,7 @@ function renderQrModal(s, addInfo, subtitle) {
   btnPaid.textContent = s.is_paid ? `✓ Đã chuyển (${formatPaidTime(s.paid_at)})` : "✓ Đánh dấu đã chuyển";
   btnPaid.disabled = Boolean(s.is_paid);
   renderQrAutopay(s);
+  renderQrQuick(s, addInfo);
 
   openModal("modal-qr");
   startQrWatch();
@@ -9134,6 +12061,8 @@ function copyZaloSummary() {
   const c = summary.category_totals;
 
   const lines = [`🏸 SMASHPAY · TỔNG KẾT ${session.title.toUpperCase()} (${session.played_at})`];
+  const greetingLine = document.getElementById("zalo-greeting-check")?.checked === false ? "" : zaloGreetingLine();
+  if (greetingLine) lines.push(greetingLine);
   // Peak first, money after: the evening's best moments lead the message.
   const h = cachedSessionHighlights(session.id);
   const moments = sessionHighlightLines(h);
@@ -9149,7 +12078,7 @@ function copyZaloSummary() {
   if (c.other) catParts.push(`Khác ${vnd(c.other)}`);
   if (catParts.length) lines.push(`📌 Chi tiết: ${catParts.join(" · ")}`);
   if (summary.guest_fee && summary.guest_fee.applied) {
-    lines.push(`🎟️ Khách vãng lai: ${vnd(summary.guest_fee.per_guest)}/người (sân + cầu), cố định chia phần còn lại`);
+    lines.push(`🎟️ Khách vãng lai: ${guestPriceText(summary.guest_fee)} (sân + cầu), cố định chia phần còn lại`);
   }
 
   const deposits = state.current?.prepayments || [];
@@ -9193,7 +12122,9 @@ function copyZaloSummary() {
   if (h?.next_signup) {
     lines.push(`📅 Buổi tới ${signupWhen(h.next_signup.starts_at)} — ghi tên giữ chỗ: ${signupLink(h.next_signup.token)}`);
   }
-  lines.push(`🔗 Xem chi tiết & quét mã VietQR: ${window.location.href}`);
+  const payLink = payLinks[session.id];
+  if (payLink) lines.push(`👉 Mỗi bạn bấm vào, chọn tên mình để lấy mã QR: ${payLink}`);
+  else lines.push(`🔗 Xem chi tiết & quét mã VietQR: ${window.location.href}`);
 
   const text = lines.join("\n");
   const btn = document.getElementById("btn-copy-zalo");
@@ -9380,6 +12311,7 @@ function openAddMemberModal() {
   document.getElementById("input-member-accno").value = "";
   document.getElementById("input-member-accname").value = "";
   document.getElementById("input-member-regular").checked = true;
+  setMemberGender("");
   isMemberAccNameManual = false;
   populateDefaultPayerSelect(0, null);
   updateMemberBankOffer();
@@ -9396,11 +12328,24 @@ window.openEditMember = function (memberId) {
   document.getElementById("input-member-accno").value = m.account_no || "";
   document.getElementById("input-member-accname").value = toVietnameseUpperNoTones(m.account_name || "");
   document.getElementById("input-member-regular").checked = Boolean(m.is_regular);
+  setMemberGender(m.gender || "");
   isMemberAccNameManual = Boolean(m.account_name);
   populateDefaultPayerSelect(m.id, m.default_payer_id);
   updateMemberBankOffer();
   openModal("modal-member");
 };
+
+function setMemberGender(value) {
+  document.querySelectorAll("#member-gender-choice [data-gender]").forEach((btn) => {
+    const on = btn.dataset.gender === value;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  });
+}
+
+function memberFormGender() {
+  return document.querySelector("#member-gender-choice .active")?.dataset.gender || "";
+}
 
 async function submitMemberForm(e) {
   e.preventDefault();
@@ -9413,6 +12358,7 @@ async function submitMemberForm(e) {
     account_name: toVietnameseUpperNoTones(document.getElementById("input-member-accname").value).trim(),
     is_regular: document.getElementById("input-member-regular").checked,
     default_payer_id: defPayerVal ? Number(defPayerVal) : null,
+    gender: memberFormGender(),
   };
   try {
     if (editId) {
@@ -9456,8 +12402,14 @@ window.restoreMember = async function (memberId) {
 
 function bindEvents() {
   document.querySelectorAll(".nav-tab").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("click", () => {
+      // Tapping Buổi chơi again while a session is open goes back to its home.
+      if (btn.dataset.tab === "session" && currentActiveTab === "session" && navState.sessionView === "detail") showSessionHome();
+      else switchTab(btn.dataset.tab);
+    });
   });
+  bindNavEvents();
+  bindHostPnlEvents();
 
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
     btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
@@ -9480,7 +12432,7 @@ function bindEvents() {
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((bd) => {
+      document.querySelectorAll(".modal-backdrop:not(.hidden):not(.admin-page)").forEach((bd) => {
         closeModal(bd.id);
       });
     }
@@ -9510,6 +12462,8 @@ function bindEvents() {
   document.getElementById("btn-goto-members").addEventListener("click", () => switchTab("members"));
   document.getElementById("btn-add-member").addEventListener("click", openAddMemberModal);
   document.getElementById("btn-copy-zalo").addEventListener("click", copyZaloSummary);
+  document.getElementById("btn-zalo-short")?.addEventListener("click", copyZaloShort);
+  bindQrQuickEvents();
 
   const btnAddCouple = document.getElementById("btn-add-session-couple");
   if (btnAddCouple) {
@@ -9542,6 +12496,11 @@ function bindEvents() {
   });
 
   document.getElementById("input-session-guest-fee").addEventListener("input", renderGuestFeeHint);
+  document.getElementById("input-session-guest-fee-female").addEventListener("input", renderGuestFeeHint);
+  document.getElementById("member-gender-choice").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-gender]");
+    if (btn) setMemberGender(btn.dataset.gender);
+  });
 
   document.getElementById("btn-session-select-all").addEventListener("click", () => {
     state.members.forEach((m) => state.sessionParticipantIds.add(m.id));
@@ -10852,7 +13811,13 @@ async function submitSaveMatch(e) {
   try {
     const data = await api("/api/matches", {
       method: "POST",
-      body: JSON.stringify({ side_a: sideA, side_b: sideB, set_scores: setScores, played_on: playedOn }),
+      body: JSON.stringify({
+        side_a: sideA,
+        side_b: sideB,
+        set_scores: setScores,
+        played_on: playedOn,
+        points: manual ? 0 : Number(scoreState.maxPoints) || 0,
+      }),
     });
     writeMatchLineup({ mode, a: sideA, b: sideB });
     closeModal("modal-save-match");
@@ -10866,9 +13831,12 @@ async function submitSaveMatch(e) {
       scoreState.savedSignature = JSON.stringify(setScores);
     }
     renderMatchSaveButtons();
-    const moves = (data.players || [])
+    // Khoảnh khắc (Đợt 5.7): a line under "Đã lưu", only after saving, never during play.
+    const moment = (data.moments || []).map((m) => m.text).filter(Boolean).slice(0, 2).join("\n");
+    const moves = `${(data.players || [])
       .map((p) => `${p.name} ${p.points >= 0 ? "+" : "−"}${Math.abs(p.points)}`)
-      .join(" · ");
+      .join(" · ")}${moment ? `\n${moment}` : ""}`;
+    if (moment) trackMonetizationEvent("match_moment", (data.moments || []).map((m) => m.kind).join("+"));
     const matchId = Number(data.match && data.match.id);
     if (matchId) {
       rankingState.lastSaved = { id: matchId, signature: JSON.stringify(setScores), context: rankingState.saveContext };
@@ -11380,7 +14348,7 @@ function renderPlayerProfile() {
           d.provisional ? ` <span class="badge badge-neutral rank-new">Mới</span>` : ""
         }</div>
         <div class="player-hero-stats">
-          <span><strong>${d.rating}</strong> điểm</span>
+          <span><strong>${d.rating}</strong> điểm${rankRow?.level ? ` · trình ~${escapeHtml(rankRow.level)}` : ""}</span>
           <span class="${change >= 0 ? "pts-up" : "pts-down"}">${change >= 0 ? "+" : "−"}${Math.abs(change)} từ đầu</span>
           <span>Cao nhất ${d.peak}</span>
         </div>
@@ -11401,6 +14369,45 @@ function renderPlayerProfile() {
     </div>
     ${recent ? `<h4 class="player-recent-title">Trận gần đây</h4><ol class="player-recent">${recent}</ol>` : ""}`;
 }
+
+// Đợt 8.10: the level next to Elo. Elo is relative to the group (everyone starts at 1000),
+// so 1000 stands for the group's usual level; each 100 points is one step on the scale.
+function rankLevelNoteHtml(data) {
+  const a = data.level_anchor;
+  if (!a || !(data.ratings || []).some((r) => r.level)) return "";
+  const from = a.from === "host" ? "trưởng nhóm chọn" : a.from === "sheet" ? "theo phiếu đăng ký gần nhất" : "mặc định";
+  const bands = (a.bands || [])
+    .map((b) => `${escapeHtml(b.level)} ${b.from == null ? `< ${b.to + 1}` : b.to == null ? `≥ ${b.from}` : `${b.from}–${b.to}`}`)
+    .join(" · ");
+  const pick =
+    state.group?.role === "owner"
+      ? `<label class="rank-anchor-pick">Trình chuẩn của nhóm
+          <select data-level-anchor>
+            <option value="" ${a.from !== "host" ? "selected" : ""}>Tự động${a.from !== "host" ? ` (${escapeHtml(a.level)})` : ""}</option>
+            ${LEVEL_SCALE.map((l) => `<option value="${l}" ${a.from === "host" && a.level === l ? "selected" : ""}>${l}</option>`).join("")}
+          </select></label>`
+      : "";
+  return `<div class="rank-level-note">
+      <p class="muted small">Nhãn <strong>~${escapeHtml(a.level)}</strong> là trình ước theo Elo: 1000 điểm = trình chuẩn của nhóm (<strong>${escapeHtml(a.level)}</strong>, ${from}), mỗi 100 điểm lên / xuống một bậc. Chỉ hiện sau ${data.provisional_matches} trận.</p>
+      <p class="muted small rank-bands">${bands}</p>
+      ${pick}
+    </div>`;
+}
+
+async function handleLevelAnchorChange(e) {
+  const sel = e.target instanceof Element ? e.target.closest("[data-level-anchor]") : null;
+  if (!sel) return;
+  sel.disabled = true;
+  try {
+    await api("/api/group/level-anchor", { method: "PUT", body: JSON.stringify({ level: sel.value }) });
+    showToast("Đã đổi trình chuẩn của nhóm");
+    await loadRanking();
+  } catch (err) {
+    showToast(err.message);
+    sel.disabled = false;
+  }
+}
+document.addEventListener("change", handleLevelAnchorChange);
 
 function renderRanking() {
   const body = document.getElementById("ranking-body");
@@ -11442,12 +14449,14 @@ function renderRanking() {
           <span class="rank-pos">${r.rank <= 3 ? medals[r.rank - 1] : `#${r.rank}`}</span>
           <span class="avatar-circle rank-avatar" style="${getAvatarStyle(r.name, r.member_id)}">${escapeHtml(getInitials(r.name))}</span>
           <span class="rank-main">
-            <span class="rank-name">${escapeHtml(r.name)}${
+            <span class="rank-name">${escapeHtml(r.name)}${khaiXuanBadgeHtml(r.member_id)}${
               r.provisional ? ` <span class="badge badge-neutral rank-new" title="Chưa đủ ${data.provisional_matches} trận, điểm còn dao động">Mới</span>` : ""
             }</span>
             <span class="rank-meta">${r.matches} trận · ${r.win_rate}% thắng <span class="rank-form" title="Phong độ ${(r.form || []).length} trận gần nhất (mới nhất bên phải)">${form}</span></span>
           </span>
-          <strong class="rank-rating" title="Điểm cao nhất: ${r.peak}">${r.rating}</strong>
+          <span class="rank-score"><strong class="rank-rating" title="Điểm cao nhất: ${r.peak}">${r.rating}</strong>${
+            r.level ? `<span class="rank-level" title="Trình ước theo điểm Elo, so với trình chuẩn của nhóm">~${escapeHtml(r.level)}</span>` : ""
+          }</span>
           <span class="rank-chevron" aria-hidden="true">›</span>
         </li>`;
     })
@@ -11461,7 +14470,7 @@ function renderRanking() {
           <span class="rank-pos">${up && r.rank <= 3 ? medals[r.rank - 1] : `#${r.rank}`}</span>
           <span class="avatar-circle rank-avatar" style="${getAvatarStyle(r.name, r.member_id)}">${escapeHtml(getInitials(r.name))}</span>
           <span class="rank-main">
-            <span class="rank-name">${escapeHtml(r.name)}</span>
+            <span class="rank-name">${escapeHtml(r.name)}${khaiXuanBadgeHtml(r.member_id)}</span>
             <span class="rank-meta">${r.matches} trận · thắng ${r.wins}</span>
           </span>
           <strong class="prog-change ${up ? "is-up" : "is-flat"}" title="Điểm cộng/trừ trong ${data.progress_days} ngày qua">${up ? "+" : r.change < 0 ? "−" : "±"}${Math.abs(r.change)}</strong>
@@ -11481,7 +14490,7 @@ function renderRanking() {
       ? `<p class="muted small prog-note">Ai cũng bắt đầu từ 0 trong ${data.progress_days} ngày này: người mới và người đánh lâu năm so với nhau bằng mức <strong>tiến bộ</strong>, không phải trình độ. Thắng đội mạnh hơn mình được cộng nhiều nhất.</p>
         <ol class="rank-list prog-list">${progressRows}</ol>
         ${idleCount > 0 ? `<p class="muted small ranking-unranked">${idleCount} người chưa đánh trận nào trong ${data.progress_days} ngày qua.</p>` : ""}`
-      : `<ol class="rank-list">${rows}</ol>`;
+      : `<ol class="rank-list">${rows}</ol>${rankLevelNoteHtml(data)}`;
   const names = (side) => side.map((p) => escapeHtml(p.name)).join(" & ");
   let nextUndoExpiry = 0;
   const matchAction = (m) => {
@@ -11641,13 +14650,119 @@ function readPairing() {
   return out;
 }
 
-function writePairing(data) {
+function writePairing(data, opts = {}) {
   if (!state.group) return;
   try {
     const all = JSON.parse(localStorage.getItem(PAIRING_KEY) || "{}") || {};
     all[state.group.id] = data;
     localStorage.setItem(PAIRING_KEY, JSON.stringify(all));
   } catch (_) {}
+  if (!opts.fromServer) pushPairingBoard();
+}
+
+// ----- Đợt 8.5 Hàng chờ chung trên mọi máy, "Đến lượt bạn" -----
+const boardState = { groupId: null, version: 0, timer: null, pushTimer: null, busy: false, told: "" };
+
+function boardHeaders() {
+  return authHeaders({ "Content-Type": "application/json" });
+}
+
+function pushPairingBoard() {
+  if (!state.group) return;
+  clearTimeout(boardState.pushTimer);
+  boardState.pushTimer = setTimeout(sendPairingBoard, 300);
+}
+
+async function sendPairingBoard() {
+  if (!state.group) return;
+  const groupId = state.group.id;
+  const data = readPairing();
+  try {
+    const res = await fetch("/api/pairing-board", {
+      method: "PUT",
+      headers: boardHeaders(),
+      body: JSON.stringify({ data, base_version: boardState.groupId === groupId ? boardState.version : 0 }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!state.group || state.group.id !== groupId) return;
+    if (res.ok) {
+      boardState.groupId = groupId;
+      boardState.version = Number(body.version) || boardState.version;
+    } else if (res.status === 409 && body.board) {
+      adoptPairingBoard(body.board);
+      showToast("Máy khác vừa đổi hàng chờ — đã cập nhật theo máy đó");
+    }
+  } catch (_) {}
+}
+
+function adoptPairingBoard(board) {
+  if (!state.group || !board) return;
+  boardState.groupId = state.group.id;
+  boardState.version = Number(board.version) || 0;
+  if (board.data && typeof board.data === "object") {
+    writePairing({ ...readPairing(), ...board.data }, { fromServer: true });
+    renderCourtQueue();
+    if (!document.getElementById("modal-pairing")?.classList.contains("hidden")) renderPairing();
+    tellMyTurn();
+  }
+}
+
+async function syncPairingBoard() {
+  if (!state.group || boardState.busy || document.hidden) return;
+  const groupId = state.group.id;
+  boardState.busy = true;
+  try {
+    const res = await fetch("/api/pairing-board", { headers: boardHeaders() });
+    if (!res.ok) return;
+    const board = await res.json();
+    if (!state.group || state.group.id !== groupId) return;
+    const fresh = boardState.groupId !== groupId;
+    if (board.data && (fresh || Number(board.version) > boardState.version)) {
+      adoptPairingBoard(board);
+    } else if (fresh) {
+      boardState.groupId = groupId;
+      boardState.version = Number(board.version) || 0;
+      // This phone ran tonight's rotation before the queue was shared: share it now.
+      const local = readPairing();
+      if (!board.data && (local.round || local.plan)) pushPairingBoard();
+    }
+  } catch (_) {
+  } finally {
+    boardState.busy = false;
+  }
+}
+
+// "Đến lượt bạn lên Sân 2": in the app, for the name this phone chose (Bạn là ai).
+// Phones that are closed get nothing until Web Push is approved (pywebpush, Đợt 4.8).
+function tellMyTurn() {
+  const me = getMe();
+  const data = readPairing();
+  if (!me || !data.locked || !data.plan) return;
+  const court = (data.plan.courts || []).find((c) => [...c.side_a, ...c.side_b].some((p) => Number(p.id) === me));
+  if (!court) return;
+  const key = `${state.group.id}:${data.day}:${data.round}:${court.court}`;
+  if (boardState.told === key || sessionStorage.getItem("smashpay.toldTurn") === key) return;
+  boardState.told = key;
+  sessionStorage.setItem("smashpay.toldTurn", key);
+  showToast(`🏸 Đến lượt bạn lên Sân ${court.court}!`);
+  try {
+    navigator.vibrate?.([120, 60, 120]);
+  } catch (_) {}
+}
+
+function boardPollDelay() {
+  const onCourtTab = document.getElementById("tab-scoreboard")?.classList.contains("active");
+  const popupOpen = !document.getElementById("modal-pairing")?.classList.contains("hidden");
+  return onCourtTab || popupOpen ? 4000 : 20000;
+}
+
+function startBoardPolling() {
+  clearTimeout(boardState.timer);
+  const tick = async () => {
+    await syncPairingBoard();
+    boardState.timer = setTimeout(tick, boardPollDelay());
+  };
+  boardState.timer = setTimeout(tick, 600);
 }
 
 function openPairingModal() {
@@ -11670,8 +14785,88 @@ function pairingMemberName(id) {
   return (state.members || []).find((m) => Number(m.id) === Number(id))?.name || `TV #${id}`;
 }
 
+// ----- Đợt 8.4 Ghim cặp / tách người (luật của nhóm, lưu ở máy chủ) -----
+const pairingRuleState = { groupId: null, rules: [] };
+
+async function loadPairingRules() {
+  if (!state.group) return;
+  const groupId = state.group.id;
+  try {
+    const data = await api("/api/matches/pairing-rules");
+    if (state.group && state.group.id === groupId) {
+      pairingRuleState.groupId = groupId;
+      pairingRuleState.rules = data.rules || [];
+      renderPairingRules();
+    }
+  } catch (_) {}
+}
+
+function renderPairingRules() {
+  const body = document.getElementById("pairing-rules-body");
+  if (!body) return;
+  const rules = pairingRuleState.groupId === state.group?.id ? pairingRuleState.rules : [];
+  const owner = state.group?.role === "owner";
+  const count = document.getElementById("pairing-rules-count");
+  if (count) count.textContent = rules.length ? `· ${rules.length}` : "";
+  const list = rules.length
+    ? `<ul class="pairing-rule-list">${rules
+        .map(
+          (r) => `<li><span>${escapeHtml(r.a_name)} ${r.kind === "together" ? "🤝 luôn chung đội với" : "↔ không chung đội với"} ${escapeHtml(r.b_name)}</span>${
+            owner ? `<button type="button" class="item-preset-x" data-pairing-rule-del="${r.a_id}-${r.b_id}" aria-label="Bỏ luật này">&times;</button>` : ""
+          }</li>`
+        )
+        .join("")}</ul>`
+    : `<p class="muted small">Chưa có luật nào. VD: vợ chồng luôn chung đội, hai tay vợt mạnh nhất không chung đội.</p>`;
+  const options = (state.members || [])
+    .filter((m) => m.is_active !== 0)
+    .map((m) => `<option value="${Number(m.id)}">${escapeHtml(m.name)}</option>`)
+    .join("");
+  body.innerHTML = `${list}${
+    owner
+      ? `<div class="pairing-rule-form">
+          <select id="pairing-rule-a" aria-label="Người thứ nhất"><option value="">Người 1</option>${options}</select>
+          <select id="pairing-rule-b" aria-label="Người thứ hai"><option value="">Người 2</option>${options}</select>
+          <div class="pairing-rule-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-pairing-rule-add="together">Luôn chung đội</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-pairing-rule-add="apart">Không chung đội</button>
+          </div>
+        </div>
+        <p class="muted small">Chỉ áp cho đánh đôi. Cặp đã ghim cùng lên sân hoặc cùng chờ. Không giữ được luật thì app báo ngay dưới kết quả.</p>`
+      : `<p class="muted small">Host đặt luật; khi xếp lượt app tự giữ.</p>`
+  }`;
+}
+
+async function changePairingRule(method, path, body) {
+  try {
+    const data = await api(path, { method, body: body ? JSON.stringify(body) : undefined });
+    pairingRuleState.groupId = state.group.id;
+    pairingRuleState.rules = data.rules || [];
+    renderPairingRules();
+    showToast(method === "DELETE" ? "Đã bỏ luật" : "Đã lưu luật — lượt sau app giữ ✓");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const add = e.target.closest?.("[data-pairing-rule-add]");
+  if (add) {
+    const a = Number(document.getElementById("pairing-rule-a")?.value) || 0;
+    const b = Number(document.getElementById("pairing-rule-b")?.value) || 0;
+    if (!a || !b || a === b) return showToast("Chọn 2 người khác nhau");
+    return changePairingRule("POST", "/api/matches/pairing-rules", { a_id: a, b_id: b, kind: add.dataset.pairingRuleAdd });
+  }
+  const del = e.target.closest?.("[data-pairing-rule-del]");
+  if (del) {
+    const [a, b] = del.dataset.pairingRuleDel.split("-");
+    changePairingRule("DELETE", `/api/matches/pairing-rules/${Number(a)}/${Number(b)}`);
+  }
+});
+
 function renderPairing() {
   const data = readPairing();
+  renderPairingRules();
+  if (pairingRuleState.groupId !== state.group?.id) loadPairingRules();
   const chips = document.getElementById("pairing-chips");
   if (chips) {
     const present = new Set(data.present);
@@ -11694,7 +14889,72 @@ function renderPairing() {
   renderPairingResult(data);
 }
 
+// ----- Hàng chờ lên sân + số trận mỗi người (Đợt 5.2) -----
+// The same order the planner uses: on court now last, then who waited most rounds,
+// then who played fewest matches tonight.
+function pairingQueue(data) {
+  const onCourt = new Set(
+    data.locked && data.plan ? data.plan.courts.flatMap((c) => [...c.side_a, ...c.side_b].map((p) => Number(p.id))) : []
+  );
+  return data.present
+    .map((id) => ({
+      id,
+      name: pairingMemberName(id),
+      played: Number(data.played[id]) || 0,
+      waited: Number(data.sat_out[id]) || 0,
+      on: onCourt.has(id),
+    }))
+    .sort((a, b) => a.on - b.on || b.waited - a.waited || a.played - b.played || a.name.localeCompare(b.name, "vi"));
+}
+
+function pairingCountsHtml(queue) {
+  if (!queue.length) return "";
+  const least = Math.min(...queue.map((p) => p.played));
+  const most = Math.max(...queue.map((p) => p.played));
+  const chips = [...queue]
+    .sort((a, b) => a.name.localeCompare(b.name, "vi"))
+    .map(
+      (p) =>
+        `<span class="cq-chip ${most - least >= 2 && p.played === least ? "is-low" : ""} ${p.on ? "is-on" : ""}">${escapeHtml(p.name)} <b>${p.played}</b></span>`
+    )
+    .join("");
+  const gap =
+    most - least >= 2
+      ? `<p class="cq-note">Chênh ${most - least} trận: lượt sau app ưu tiên người đánh ít.</p>`
+      : `<p class="cq-note muted">Số trận mỗi người tối nay. Người chờ lâu, đánh ít lên sân trước.</p>`;
+  return `<div class="cq-counts">${chips}</div>${gap}`;
+}
+
+function renderCourtQueue() {
+  const box = document.getElementById("court-queue");
+  if (!box) return;
+  const data = readPairing();
+  if (!state.group || (!data.round && !data.plan)) {
+    box.classList.add("hidden");
+    return;
+  }
+  const queue = pairingQueue(data);
+  const perCourt = data.mode === "singles" ? 2 : 4;
+  const who = (side) => side.map((p) => escapeHtml(p.name || pairingMemberName(p.id))).join(" + ");
+  const courts = data.locked && data.plan ? data.plan.courts : [];
+  const next = queue.filter((p) => !p.on).slice(0, perCourt);
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    <div class="cq-head"><strong>Tối nay · ${data.round ? `đã chốt ${data.round} lượt` : "chưa chốt lượt nào"}</strong>
+      <button type="button" class="link-btn" data-open-pairing>Chia cặp →</button></div>
+    ${courts.map((c) => `<p class="cq-line"><span>Sân ${c.court}</span>${who(c.side_a)} <em>vs</em> ${who(c.side_b)}</p>`).join("")}
+    ${
+      next.length
+        ? `<p class="cq-line cq-next"><span>Lên tiếp</span>${next
+            .map((p) => `${escapeHtml(p.name)}${p.waited ? ` <small>(chờ ${p.waited} lượt)</small>` : ""}`)
+            .join(", ")}</p>`
+        : ""
+    }
+    ${pairingCountsHtml(queue)}`;
+}
+
 function renderPairingResult(data) {
+  renderCourtQueue();
   const box = document.getElementById("pairing-result");
   const planBtn = document.getElementById("btn-pairing-plan");
   if (planBtn) {
@@ -11745,6 +15005,7 @@ function renderPairingResult(data) {
         )
         .join("")}
     </div>
+    ${plan.note ? `<p class="warning-banner">${escapeHtml(plan.note)}</p>` : ""}
     ${
       plan.bench.length
         ? `<p class="pairing-bench"><strong>Ngồi chờ:</strong> ${plan.bench.map((p) => escapeHtml(p.name || pairingMemberName(p.id))).join(", ")} <span class="muted">— lượt sau được ưu tiên vào sân.</span></p>`
@@ -11758,7 +15019,8 @@ function renderPairingResult(data) {
              <button type="button" class="btn btn-primary btn-sm" id="btn-pairing-lock">Chốt lượt này</button>`
       }
       <button type="button" class="btn btn-ghost btn-sm" id="btn-pairing-copy">Copy gửi Zalo</button>
-    </div>`;
+    </div>
+    ${data.round ? `<div class="pairing-tonight"><strong>Số trận tối nay</strong>${pairingCountsHtml(pairingQueue(data))}</div>` : ""}`;
 }
 
 async function requestPairing(seed) {
@@ -11847,6 +15109,9 @@ function copyPairingText() {
 
 function bindPairingEvents() {
   document.getElementById("btn-open-pairing")?.addEventListener("click", openPairingModal);
+  document.getElementById("court-queue")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-open-pairing]")) openPairingModal();
+  });
   document.getElementById("modal-pairing")?.addEventListener("click", (e) => {
     const member = e.target.closest("[data-pairing-member]");
     if (member) {
@@ -11905,7 +15170,7 @@ function onRankingGroupChange() {
   rankingState.historyOpen = false;
   if (scoreState.tournamentLink && scoreState.tournamentLink.groupId !== state.group?.id) unlinkTournamentMatch(false);
   renderMatchSaveButtons();
-  if (state.group && currentActiveTab === "scoreboard") loadRanking();
+  if (state.group && (currentActiveTab === "scoreboard" || currentActiveTab === "stats")) loadRanking();
   else {
     rankingState.data = null;
     rankingState.groupId = null;
@@ -12572,6 +15837,7 @@ function renderMonetizationUi() {
   renderSupportFooter(cfg, hasTip);
 
   renderProCard();
+  if (currentActiveTab === "discover") setTimeout(renderDiscover, 0);
 
   const shelf = document.getElementById("monetization-shelf");
   const sponsorWrap = document.getElementById("monetization-sponsor-wrap");
@@ -13065,7 +16331,9 @@ function renderProCard() {
     ? `<button type="button" class="btn btn-primary btn-gradient btn-sm" data-pro-trial>Dùng thử ${trial.days} ngày miễn phí</button>`
     : cfgPro && entry
     ? `<button type="button" class="btn ${isPro && !onTrial ? "btn-secondary" : "btn-primary btn-gradient"} btn-sm" data-open-pro="card">${
-        isPro && !onTrial ? "Gia hạn" : `Nâng cấp · ${vnd(entry.price)}/${entry.id === "year" ? "năm" : "tháng"}`
+        isPro && !onTrial
+          ? "Gia hạn"
+          : `Nâng cấp · ${vnd(entry.price)}/${entry.id === "year" ? "năm" : "tháng"}${entry.full_price ? ` (giảm ${cfgPro.promo?.percent || ""}%)` : ""}`
       }</button>`
     : "";
   const trialNote = canTrial && cfgPro && entry
@@ -13074,9 +16342,27 @@ function renderProCard() {
       )}/${entry.id === "year" ? "năm" : "tháng"}</button></p>`
     : "";
   const refDays = state.pro?.groupId === state.group?.id ? Number(state.pro?.referral_days) || 0 : 0;
-  const referralHtml = refDays
-    ? `<div class="group-pro-referral">${iconImg("gift", "ico")}<span>Giới thiệu nhóm khác dùng SmashPay: khi nhóm đó lên PRO, nhóm bạn được <strong>tặng ${refDays} ngày PRO</strong>.</span><button type="button" class="btn btn-secondary btn-xs" data-pro-referral>Gửi link</button></div>`
-    : "";
+  const ref = state.pro?.groupId === state.group?.id ? state.pro?.referral || null : null;
+  let referralHtml = "";
+  if (ref?.gift_sessions && ref.gift_days) {
+    // Đợt 5.6: both groups get the gift once the invited group has played a few real evenings.
+    const mine = ref.mine;
+    const mineHtml =
+      mine && !mine.rewarded
+        ? `<div class="group-pro-referral is-progress">${iconImg("gift", "ico")}<span>Nhóm bạn đến từ lời mời của <strong>${escapeHtml(mine.from_name)}</strong>. Chơi đủ <strong>${
+            mine.need
+          } buổi</strong> (từ 4 người) là <strong>cả 2 nhóm được ${mine.days} ngày PRO</strong> — ${
+            mine.done ? `đã ${mine.done}/${mine.need}, ` : ""
+          }còn ${mine.need - mine.done} buổi.</span><span class="pro-gift-bar" aria-hidden="true"><span style="width:${Math.round((mine.done / mine.need) * 100)}%"></span></span></div>`
+        : "";
+    referralHtml = `${mineHtml}<div class="group-pro-referral">${iconImg("gift", "ico")}<span>Mời nhóm khác dùng SmashPay: khi nhóm đó chơi đủ ${
+      ref.gift_sessions
+    } buổi, <strong>cả 2 nhóm được ${ref.gift_days} ngày PRO</strong>. Không cần ai trả tiền.${
+      ref.invited ? ` <small class="muted">Đã mời ${ref.invited} nhóm${ref.gifts ? ` · nhận quà ${ref.gifts} lần` : ""}.</small>` : ""
+    }</span><button type="button" class="btn btn-secondary btn-xs" data-pro-referral>Gửi link</button></div>`;
+  } else if (refDays) {
+    referralHtml = `<div class="group-pro-referral">${iconImg("gift", "ico")}<span>Giới thiệu nhóm khác dùng SmashPay: khi nhóm đó lên PRO, nhóm bạn được <strong>tặng ${refDays} ngày PRO</strong>.</span><button type="button" class="btn btn-secondary btn-xs" data-pro-referral>Gửi link</button></div>`;
+  }
   const pendingHtml = pending
     ? `<p class="group-pro-pending">⏳ Đã gửi yêu cầu <strong>#${pending.id}</strong> (${escapeHtml(pending.plan_label || "")} · ${vnd(
         pending.price
@@ -13153,7 +16439,9 @@ function renderProPlans() {
       return `
         <button type="button" class="ads-package ${active ? "active" : ""}" role="radio" aria-checked="${active}" data-pro-plan="${escapeHtml(p.id)}">
           <span class="ads-package-name">${escapeHtml(p.name)}</span>
+          ${p.full_price ? `<s class="ads-package-was">${vnd(p.full_price)}</s>` : ""}
           <strong class="ads-package-price">${vnd(p.price)}</strong>
+          ${p.promo ? `<span class="ads-package-promo">${escapeHtml(p.promo)}</span>` : ""}
           <span class="ads-package-meta">${p.days} ngày · ${perMonth}</span>
           ${saving ? `<span class="ads-package-desc">${saving}</span>` : ""}
         </button>`;
@@ -13324,6 +16612,8 @@ function hideTipNudge() {
 function maybeShowTipNudge() {
   try {
     if (!state.monetization?.tip || groupIsPro()) return;
+    // Lowest priority: not in the same app open as a greeting or milestone.
+    if (typeof noticeShownThisLoad === "function" && noticeShownThisLoad()) return;
     if (msSinceStored(TIP_NUDGE_KEY) < TIP_NUDGE_EVERY_MS) return;
     if (msSinceStored(TIP_OPENED_KEY) < TIP_OPENED_QUIET_MS) return;
     const el = document.getElementById("tip-nudge");
@@ -13484,8 +16774,18 @@ function checkAdvisorHash() {
   openAdvisor("link", ADVISOR_HASHES[hash]);
 }
 
+// Trang quản trị riêng (Đợt 6.1): /quan-tri. Địa chỉ cũ /#admin-stats chuyển về đây.
+const ADMIN_PATH = "/quan-tri";
+
 function checkAdminStatsHash() {
-  if (window.location.hash !== "#admin-stats") return;
+  const onPath = window.location.pathname.replace(/\/+$/, "") === ADMIN_PATH;
+  if (!onPath && window.location.hash !== "#admin-stats") return;
+  if (!onPath) {
+    try {
+      history.replaceState(null, "", ADMIN_PATH);
+    } catch (_) {}
+  }
+  document.body.classList.add("admin-open");
   openModal("modal-admin-stats");
   loadAdminScript()
     .then((admin) => admin.open())
@@ -13552,6 +16852,7 @@ function bindMonetizationEvents() {
     openTipCoffeeModal();
   });
   document.getElementById("btn-tip-nudge-close")?.addEventListener("click", hideTipNudge);
+  document.getElementById("btn-moment-nudge-close")?.addEventListener("click", hideMomentNudge);
 
   const proCard = document.getElementById("group-pro-card");
   proCard?.addEventListener("click", (e) => {
@@ -13645,10 +16946,13 @@ function captureReferralFromUrl() {
   const url = new URL(window.location.href);
   const ref = (url.searchParams.get("ref") || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
   if (!url.searchParams.has("ref")) return;
+  const src = (url.searchParams.get("src") || "").replace(/[^a-z_]/gi, "").toLowerCase().slice(0, 16);
   if (ref.length >= 4 && ref.length <= 12) {
-    localStorage.setItem(REFERRAL_KEY, JSON.stringify({ code: ref, at: Date.now() }));
+    localStorage.setItem(REFERRAL_KEY, JSON.stringify({ code: ref, at: Date.now(), src }));
+    trackMonetizationEvent("ref_open", src || "link");
   }
   url.searchParams.delete("ref");
+  url.searchParams.delete("src");
   window.history.replaceState(null, "", url.pathname + url.search + url.hash);
 }
 
@@ -13659,6 +16963,15 @@ function pendingReferralCode() {
   } catch (_) {}
   localStorage.removeItem(REFERRAL_KEY);
   return "";
+}
+
+function pendingReferralSource() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REFERRAL_KEY) || "null");
+    return (saved && saved.src) || "";
+  } catch (_) {
+    return "";
+  }
 }
 
 async function loadReferral() {
@@ -13926,6 +17239,10 @@ async function presentShareImage(canvas, { fileName, text, title, hint, source }
   download.download = fileName;
   const canShareFile = Boolean(navigator.canShare && navigator.canShare({ files: [state.shareImageFile] }));
   document.getElementById("btn-share-image-native").classList.toggle("hidden", !canShareFile);
+  // The text carries the link: a separate copy button, since Zalo on iPhone often drops text sent with a photo.
+  const hasText = Boolean(text && /https?:\/\//.test(text));
+  document.getElementById("btn-share-image-copy").classList.toggle("hidden", !hasText);
+  document.getElementById("share-image-text-note").classList.toggle("hidden", !hasText);
   trackMonetizationEvent("share_image", source);
   openModal("modal-share-image");
 }
@@ -14447,15 +17764,21 @@ async function shareImageNative() {
 
 const recapState = { period: "", data: null, loading: false };
 
+function vnNowParts() {
+  // The calendar in Vietnam (UTC+7), whatever time zone the phone is set to.
+  const vn = new Date(Date.now() + 7 * 3600 * 1000);
+  return { year: vn.getUTCFullYear(), month: vn.getUTCMonth(), day: vn.getUTCDate() };
+}
+
 function recapYearKey() {
   // In January the year worth looking back on is the one that just ended.
-  const now = new Date();
-  return String(now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear());
+  const now = vnNowParts();
+  return String(now.month === 0 ? now.year - 1 : now.year);
 }
 
 function recapMonthKey() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const now = vnNowParts();
+  return `${now.year}-${String(now.month + 1).padStart(2, "0")}`;
 }
 
 function renderRecapCard() {
@@ -14464,7 +17787,7 @@ function renderRecapCard() {
   const show = Boolean(state.group) && Array.isArray(state.sessions) && state.sessions.length > 0;
   card.classList.toggle("hidden", !show);
   if (!show) return;
-  const month = new Date().getMonth();
+  const month = vnNowParts().month;
   const yearBtn = document.getElementById("btn-recap-year");
   if (yearBtn) yearBtn.textContent = `Năm ${recapYearKey()}`;
   // December and January: the year in review is the star of the card.
@@ -14569,6 +17892,7 @@ function renderRecap() {
     { value: vnd(m.total), label: m.sessions ? `tổng chi · ~${vnd(m.avg_session)}/buổi` : "tổng chi" },
   ];
   if (g.matches) stats.push({ value: g.matches, label: `trận đã lưu · ${g.players} người` });
+  if (m.hours?.minutes) stats.push({ value: playHoursText(m.hours.minutes), label: "trên sân" });
   if (d.shuttles) stats.push({ value: d.shuttles, label: "quả cầu trong kho" });
   const hero = `
     <div class="recap-hero">
@@ -14604,7 +17928,7 @@ function renderRecap() {
               <span class="recap-rank rank-${i + 1}">${i + 1}</span>
               <span class="recap-present-name">${escapeHtml(p.name)}</span>
               <span class="recap-present-bar" aria-hidden="true"><i style="width:${Math.max(6, p.rate)}%"></i></span>
-              <span class="recap-present-count">${p.sessions}/${m.sessions} buổi</span>
+              <span class="recap-present-count">${p.sessions}/${m.sessions} buổi${p.minutes ? ` · ${playHoursText(p.minutes)}` : ""}</span>
             </li>`
             )
             .join("")}
@@ -14682,18 +18006,58 @@ function renderRecap() {
     d.period.kind === "month" && isOwner && m.sessions && (groupIsPro() || state.monetization?.pro)
       ? `<button type="button" class="btn btn-secondary" data-recap-report>${groupIsPro() ? "Tải báo cáo Excel" : "🔒 Báo cáo Excel (PRO)"}</button>`
       : "";
-  body.innerHTML = `${hero}${present}${highlightHtml}${money}
+  body.innerHTML = `${hero}${present}${recapHoursHtml(d)}${highlightHtml}${money}
     <div class="recap-actions">
-      <button type="button" class="btn btn-primary" data-recap-image>${iconImg("picture")} Ảnh gửi nhóm</button>
+      ${m.sessions ? `<button type="button" class="btn btn-primary" data-recap-story>${iconImg("recap")} Bộ thẻ ${d.period.kind === "year" ? `Nhìn lại ${escapeHtml(d.period.key)}` : "gửi Zalo"}</button>` : ""}
+      <button type="button" class="btn ${m.sessions ? "btn-secondary" : "btn-primary"}" data-recap-image>${iconImg("picture")} Ảnh gửi nhóm</button>
       <button type="button" class="btn btn-secondary" data-recap-copy>Copy gửi Zalo</button>
       ${report}
     </div>`;
+}
+
+// Đợt 8.10: hours on court, only from sessions with a start and an end time.
+function playHoursText(minutes) {
+  const n = Number(minutes) || 0;
+  if (n < 60) return `${n} phút`;
+  const h = Math.round((n / 60) * 2) / 2;
+  return `${String(h).replace(".", ",")} giờ`;
+}
+
+function recapHoursHtml(d) {
+  const h = d.money?.hours;
+  if (!h || !d.money.sessions) return "";
+  const missing = h.untimed_sessions
+    ? `<p class="muted small">${h.untimed_sessions} buổi chưa ghi giờ kết thúc nên chưa tính${
+        state.group?.role === "owner" ? " — mở buổi → Sửa buổi → Giờ bắt đầu / kết thúc" : ""
+      }.</p>`
+    : "";
+  if (!h.minutes) {
+    return `<section class="recap-section"><h5>Giờ trên sân</h5><p class="muted small">Chưa buổi nào có đủ giờ bắt đầu và kết thúc, nên app chưa tính giờ chơi (không đoán).</p>${
+      state.group?.role === "owner" ? `<p class="muted small">Ghi giờ ở Sửa buổi → Giờ bắt đầu / kết thúc.</p>` : ""
+    }</section>`;
+  }
+  const top = Math.max(...h.by.map((b) => b.minutes), 1);
+  return `<section class="recap-section">
+      <h5>Giờ trên sân · ${playHoursText(h.minutes)}</h5>
+      <ol class="recap-hours">
+        ${h.by
+          .map(
+            (b) => `<li><span>${escapeHtml(d.period.kind === "year" ? b.label : `Tuần ${b.label}`)}</span><span class="recap-present-bar" aria-hidden="true"><i style="width:${Math.max(
+              6,
+              Math.round((100 * b.minutes) / top)
+            )}%"></i></span><span>${playHoursText(b.minutes)} · ${b.sessions} buổi</span></li>`
+          )
+          .join("")}
+      </ol>
+      ${missing}
+    </section>`;
 }
 
 function recapShareLines(d) {
   const m = d.money;
   const lines = [`✨ ${d.period.kind === "year" ? "Tổng kết" : "Nhìn lại"} ${d.period.label.toLowerCase()} · ${d.group_name || state.group?.name || ""}`];
   if (m.sessions) lines.push(`🏸 ${m.sessions} buổi · tổng chi ${vnd(m.total)} (~${vnd(m.avg_session)}/buổi)`);
+  if (m.hours?.minutes) lines.push(`⏱️ ${playHoursText(m.hours.minutes)} trên sân${m.hours.untimed_sessions ? ` (${m.hours.timed_sessions} buổi có ghi giờ)` : ""}`);
   if (m.most_present?.length) lines.push(`🙋 Chăm nhất: ${m.most_present.map((p) => `${p.name} ${p.sessions}/${m.sessions}`).join(", ")}`);
   recapHighlights(d).forEach((h) => lines.push(`• ${h.label}: ${h.value} (${h.note})`));
   return lines;
@@ -14890,10 +18254,2423 @@ function bindRecapEvents() {
     if (!e.target.closest("#modal-recap")) return;
     if (e.target.closest("[data-recap-image]")) openRecapImage();
     else if (e.target.closest("[data-recap-copy]")) copyRecapText();
+    else if (e.target.closest("[data-recap-story]")) openRecapStory();
     else if (e.target.closest("[data-recap-report]")) downloadMonthReport(recapState.data?.period?.key || "");
   });
   document.addEventListener("change", (e) => {
     if (e.target && e.target.id === "recap-period") loadRecap(e.target.value);
+  });
+}
+
+// ---------- Thông báo theo dịp (banner đầu tab Buổi chơi) ----------
+// The server says which notices apply today by the Vietnam calendar (GET /api/notices).
+// This phone decides whether to show one now: at most `max_views` page loads, never
+// again after ×, never over the VietQR screen or while scoring a match.
+
+const NOTICE_STORE = "smashpay.notices";
+const NOTICE_MODAL_EVERY_MS = 7 * 24 * 3600 * 1000; // "tối đa 1 modal mỗi 7 ngày mỗi máy"
+// One proactive notice per app open: the first one shown keeps the slot for this page
+// load, even after it is closed (toasts after an action do not count).
+const noticeState = { list: [], hints: [], groupId: null, counted: new Set(), enabled: true, quiet: false, greeting: null, shownId: "", shownAt: 0 };
+
+function noticeLog() {
+  try {
+    const log = JSON.parse(localStorage.getItem(NOTICE_STORE) || "{}");
+    return log && typeof log === "object" ? log : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveNoticeLog(log) {
+  try {
+    localStorage.setItem(NOTICE_STORE, JSON.stringify(log));
+  } catch (_) {}
+}
+
+// Not on the VietQR screens, the public pay / fund pages, while scoring, or off the
+// Buổi chơi tab (the banner lives at its top, above the transfer table).
+function noticeContextBlocked() {
+  const body = document.body.classList;
+  if (body.contains("on-scoreboard") || body.contains("in-fullscreen") || body.contains("gate-open")) return true;
+  if (currentActiveTab !== "session" || navState.sessionView !== "home") return true;
+  return ["modal-qr", "modal-scoreboard-full", "modal-pay-public", "modal-fund-public", "modal-tip-coffee"].some((id) => {
+    const el = document.getElementById(id);
+    return el && !el.classList.contains("hidden");
+  });
+}
+
+function noticeAllowed(n, log) {
+  const rec = log[n.id] || {};
+  if (rec.dismissed) return false;
+  if (noticeState.counted.has(n.id)) return true; // already counted on this page load
+  if ((rec.views || 0) >= (n.max_views || 1)) return false;
+  if (n.place === "modal" && Date.now() - Number(log._modalAt || 0) < NOTICE_MODAL_EVERY_MS) return false;
+  return true;
+}
+
+function noticeShownThisLoad() {
+  return Boolean(noticeState.shownId);
+}
+
+// The day (Vietnam time) this device last opened the group, for "Lâu rồi không gặp" (Đợt 4.7).
+// Reloads on the same day keep the day before, so the welcome stays until it is shown.
+const LAST_OPEN_KEY = "smashpay.lastOpen";
+
+function vnDayIso(ms = Date.now()) {
+  return new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function noticeSince(groupId) {
+  if (!groupId) return "";
+  let store = {};
+  try {
+    store = JSON.parse(localStorage.getItem(LAST_OPEN_KEY) || "{}") || {};
+  } catch (_) {}
+  const today = vnDayIso();
+  const rec = store[groupId] || {};
+  if (rec.day !== today) {
+    store[groupId] = { day: today, prev: rec.day || "" };
+    try {
+      localStorage.setItem(LAST_OPEN_KEY, JSON.stringify(store));
+    } catch (_) {}
+    return rec.day || "";
+  }
+  return rec.prev || "";
+}
+
+async function loadNotices() {
+  noticeState.list = [];
+  noticeState.greeting = null;
+  noticeState.streak = null;
+  noticeState.groupId = state.group?.id || null;
+  renderNoticeBanner();
+  renderStreakChips();
+  if (!state.group) return;
+  try {
+    const params = new URLSearchParams();
+    const since = noticeSince(state.group.id);
+    if (since) params.set("since", since);
+    // The members list may not be loaded yet: send the id this device chose, the server
+    // checks it belongs to the group.
+    let me = 0;
+    try {
+      me = Number((JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {})[state.group.id] || 0);
+    } catch (_) {}
+    if (me > 0) params.set("me", String(me));
+    const qs = params.toString();
+    const data = await api(`/api/notices${qs ? `?${qs}` : ""}`);
+    if ((state.group?.id || null) !== noticeState.groupId) return;
+    noticeState.list = Array.isArray(data.notices) ? data.notices : [];
+    noticeState.enabled = data.enabled !== false;
+    noticeState.quiet = Boolean(data.quiet);
+    noticeState.greeting = data.greeting || null;
+    noticeState.hints = Array.isArray(data.session_hints) ? data.session_hints : [];
+    noticeState.streak = data.streak || null;
+    noticeState.holdout = Boolean(data.holdout);
+  } catch (_) {
+    noticeState.list = [];
+    noticeState.hints = [];
+  }
+  renderNoticeBanner();
+  renderStreakChips();
+  renderNoticeSwitch();
+  if (typeof renderZaloShortExtras === "function") renderZaloShortExtras();
+}
+
+function pickNotice(log) {
+  if (noticeState.quiet || noticeContextBlocked()) return null;
+  if (noticeState.shownId) {
+    // The slot of this page load is taken: keep that notice, or nothing once it is closed.
+    const kept = noticeState.list.find((x) => x.id === noticeState.shownId);
+    return kept && !(log[kept.id] || {}).dismissed ? kept : null;
+  }
+  return noticeState.list.find((x) => noticeAllowed(x, log)) || null;
+}
+
+function countNoticeView(n, log) {
+  if (noticeState.counted.has(n.id)) return;
+  noticeState.counted.add(n.id);
+  noticeState.shownId = n.id;
+  noticeState.shownAt = Date.now();
+  log[n.id] = { ...(log[n.id] || {}), views: ((log[n.id] || {}).views || 0) + 1, last: new Date().toISOString() };
+  if (n.place === "modal") log._modalAt = Date.now();
+  saveNoticeLog(log);
+  trackMonetizationEvent("notice_show", n.id);
+}
+
+function noticeInnerHtml(n) {
+  return `
+    ${n.icon ? `<img class="notice-ico" src="/static/img/icons/${escapeHtml(n.icon)}.svg" alt="" aria-hidden="true" />` : ""}
+    <div class="notice-text">
+      ${n.badge ? `<em class="notice-badge${n.partner ? " is-partner" : ""}">${escapeHtml(n.badge)}</em>` : ""}
+      <strong>${escapeHtml(n.title || "")}</strong>
+      ${n.body ? `<span>${escapeHtml(n.body)}</span>` : ""}
+    </div>
+    ${n.cta ? `<button type="button" class="btn btn-primary btn-sm notice-cta" data-notice-cta>${escapeHtml(n.cta.label)}</button>` : ""}`;
+}
+
+function renderNoticeBanner() {
+  const el = document.getElementById("notice-banner");
+  if (!el) return;
+  const log = noticeLog();
+  const n = pickNotice(log);
+  if (!n || n.place === "modal") {
+    el.classList.add("hidden");
+    // A modal opens once per page load; closing it must not bring it back.
+    if (n && n.place === "modal" && !noticeState.counted.has(n.id)) showNoticeModal(n, log);
+    return;
+  }
+  countNoticeView(n, log);
+  el.dataset.noticeId = n.id;
+  el.innerHTML = `${noticeInnerHtml(n)}
+    <button type="button" class="notice-close" data-notice-close aria-label="Tắt thông báo này">&times;</button>`;
+  el.classList.remove("hidden");
+}
+
+function showNoticeModal(n, log) {
+  const modal = document.getElementById("modal-notice");
+  const body = document.getElementById("notice-modal-body");
+  if (!modal || !body || !modal.classList.contains("hidden")) return;
+  countNoticeView(n, log);
+  body.dataset.noticeId = n.id;
+  body.innerHTML = `<div class="notice-modal-inner">${noticeInnerHtml(n)}</div>`;
+  openModal("modal-notice");
+}
+
+function closeNotice(id, how) {
+  const log = noticeLog();
+  log[id] = { ...(log[id] || {}), dismissed: how };
+  saveNoticeLog(log);
+  // A × within 2 seconds of showing means the notice got in the way.
+  const fast = how === "x" && noticeState.shownId === id && Date.now() - noticeState.shownAt < 2000;
+  trackMonetizationEvent("notice_" + (how === "cta" ? "cta" : "close"), fast ? `${id}:fast` : id);
+  renderNoticeBanner();
+}
+
+function runNoticeCta(n) {
+  const action = n.cta?.action;
+  if (action === "recap") openRecap(n.cta.arg || "year");
+  else if (action === "rules") openAdvisor("notice", "rules");
+  else if (action === "signup") document.getElementById("btn-signup-new")?.click();
+  else if (action === "history") switchTab("history");
+  else if (action === "tab" && n.cta.arg) switchTab(n.cta.arg);
+  else if (action === "pro") openProModal("notice");
+  else if (action === "link" && /^https?:\/\//.test(n.cta.arg || "")) {
+    // Partner offer (Đợt 5.8): the address comes from the site owner's own config.
+    trackMonetizationEvent("partner_click", n.partner || "");
+    window.open(n.cta.arg, "_blank", "noopener,noreferrer");
+  } else if (action === "shuttles") {
+    switchTab("members");
+    setTimeout(() => document.getElementById("shuttle-card")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  }
+  else if (action === "signups") {
+    switchTab("session");
+    setSessionView("home");
+    document.getElementById("signups-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+// ---------- Sổ khách vãng lai · mời lại (Đợt 5.1, chỉ chủ nhóm) ----------
+
+const guestState = { data: null, filter: "invite", editing: 0, groupId: null };
+
+function renderGuestBookCard() {
+  const card = document.getElementById("guest-book-card");
+  if (!card) return;
+  const owner = state.group?.role === "owner";
+  const guests = [...(state.members || []), ...(state.hiddenMembers || [])].filter((m) => !Number(m.is_regular));
+  card.classList.toggle("hidden", !owner || !guests.length);
+  if (!owner || !guests.length) return;
+  card.innerHTML = `
+    <img class="guest-book-ico" src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" />
+    <div class="guest-book-text"><strong>Sổ khách vãng lai</strong>
+      <span class="muted small">${guests.length} khách · Zalo, trình, số lần đến, trả đúng hẹn — chỉ bạn thấy. Thiếu người thì mời lại nhanh.</span></div>
+    <button type="button" class="btn btn-secondary btn-sm" data-guest-book="all">Mở sổ</button>`;
+}
+
+async function openGuestBook(filter) {
+  if (state.group?.role !== "owner") return;
+  guestState.filter = filter === "all" ? "all" : "invite";
+  guestState.editing = 0;
+  openModal("modal-guest-book");
+  const body = document.getElementById("guest-book-body");
+  if (!guestState.data || guestState.groupId !== state.group.id) body.innerHTML = `<p class="muted small">Đang mở sổ…</p>`;
+  try {
+    guestState.data = await api("/api/guests");
+    guestState.groupId = state.group.id;
+  } catch (err) {
+    body.innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderGuestBook();
+}
+
+function guestInviteText(g, sheet) {
+  const first = String(g.name || "").trim().split(/\s+/).pop();
+  const group = state.group?.name || "nhóm";
+  if (!sheet) return `Chào ${first}! Lâu rồi chưa gặp bạn ở sân 🏸 Buổi tới nhóm ${group} rủ bạn đánh cùng nhé!`;
+  const parts = [signupWhen(sheet.starts_at), sheet.venue].filter(Boolean).join(" · ");
+  const fee = g.gender === "f" && sheet.fee_female ? sheet.fee_female : sheet.guest_fee;
+  return [
+    `Chào ${first}! Nhóm ${group} có buổi ${sheet.title}${parts ? ` (${parts})` : ""}${sheet.free ? `, còn ${sheet.free} chỗ` : ""}.`,
+    fee ? `Giá khách: ${vnd(fee)}.` : "",
+    `Bạn đi được thì ghi tên giữ chỗ ở đây nhé: ${signupLink(sheet.token, "moilai")}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function guestFacts(g, days) {
+  const out = [];
+  out.push(g.visits ? `Đến ${g.visits} buổi${g.last_visit ? ` · gần nhất ${formatDateVi(g.last_visit)}` : ""}` : "Chưa có buổi nào");
+  if (g.transfers) {
+    out.push(
+      g.unpaid
+        ? `còn ${g.unpaid} khoản chưa trả`
+        : g.on_time === g.transfers
+        ? "luôn trả đúng hẹn"
+        : `trả đủ · ${g.on_time}/${g.transfers} lần trong ${days} ngày`
+    );
+  }
+  if (g.late_or_absent) out.push(`${g.late_or_absent} lần hủy muộn (30 ngày) / vắng (90 ngày)`);
+  return out.join(" · ");
+}
+
+function renderGuestBook() {
+  const body = document.getElementById("guest-book-body");
+  const d = guestState.data;
+  if (!body || !d) return;
+  const all = d.guests || [];
+  const list = guestState.filter === "invite" ? all.filter((g) => g.invite) : all;
+  const sheet = d.sheet;
+  const chips = `
+    <div class="pick-row">
+      <button type="button" class="pick-chip ${guestState.filter === "invite" ? "active" : ""}" data-guest-filter="invite">Mời lại (${all.filter((g) => g.invite).length})</button>
+      <button type="button" class="pick-chip ${guestState.filter === "all" ? "active" : ""}" data-guest-filter="all">Tất cả khách (${all.length})</button>
+    </div>`;
+  const sheetLine = sheet
+    ? `<p class="guest-sheet-line">Lời mời kèm link ghi tên <strong>${escapeHtml(sheet.title)}</strong>${sheet.free ? ` · còn ${sheet.free} chỗ` : ""}.</p>`
+    : `<p class="guest-sheet-line muted small">Chưa có lịch đăng ký đang mở: tạo lịch để lời mời có link ghi tên.</p>`;
+  const help =
+    guestState.filter === "invite"
+      ? `<p class="muted small">Khách đã đến trong 6 tháng, không còn khoản chưa trả, không hủy muộn / vắng gần đây. Zalo / SĐT chỉ bạn thấy.</p>`
+      : `<p class="muted small">Ghi Zalo / SĐT và trình của khách để lần sau mời nhanh. Chỉ bạn thấy, không hiện cho thành viên khác hay trên trang công khai.</p>`;
+  const rows = list
+    .map((g) => {
+      if (guestState.editing === g.id) {
+        return `
+        <div class="guest-row is-editing" data-guest-id="${g.id}">
+          <strong>${escapeHtml(g.name)}</strong>
+          <div class="form-row">
+            <label>Zalo / SĐT<input type="text" inputmode="tel" maxlength="60" data-guest-contact value="${escapeHtml(g.contact)}" placeholder="VD 0912 345 678" /></label>
+            <label>Trình<select data-guest-level>${levelOptions(g.level_from === "host" ? g.level : "", g.level && g.level_from === "sheet" ? `Theo phiếu: ${g.level}` : "Chưa rõ")}</select></label>
+          </div>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary btn-sm" data-guest-save="${g.id}">Lưu</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-guest-cancel>Thôi</button>
+          </div>
+        </div>`;
+      }
+      return `
+      <div class="guest-row" data-guest-id="${g.id}">
+        <div class="guest-row-head">
+          <strong>${escapeHtml(g.name)}</strong>
+          ${g.level ? `<span class="guest-level" title="${escapeHtml(LEVEL_NAMES[g.level] || "")}">${escapeHtml(g.level)}</span>` : ""}
+          ${
+            g.level_from === "crowd"
+              ? `<small class="muted">số đông · ${g.crowd_votes} lượt${g.own_level && g.own_level !== g.level ? ` (tự khai ${escapeHtml(g.own_level)})` : ""}</small>`
+              : ""
+          }
+          ${g.gender === "f" ? `<span class="guest-tag">nữ</span>` : ""}
+          ${g.invite ? `<span class="guest-tag is-good">mời lại được</span>` : ""}
+        </div>
+        <div class="muted small">${escapeHtml(guestFacts(g, d.on_time_days || 3))}</div>
+        <div class="muted small">${g.contact ? `📞 ${escapeHtml(g.contact)}` : "Chưa có Zalo / SĐT"}</div>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary btn-sm" data-guest-copy="${g.id}">Copy lời mời</button>
+          ${g.zalo_url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(g.zalo_url)}" target="_blank" rel="noopener" data-guest-zalo="${g.id}">Nhắn Zalo</a>` : ""}
+          <button type="button" class="btn btn-secondary btn-sm" data-guest-edit="${g.id}">Sửa</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+  body.innerHTML = `${chips}${sheetLine}${help}<div class="guest-list">${
+    rows ||
+    `<p class="muted small">${
+      guestState.filter === "invite" ? "Chưa có khách nào hợp để mời lại. Xem “Tất cả khách”." : "Nhóm chưa có khách vãng lai."
+    }</p>`
+  }</div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const open = t.closest("[data-guest-book]");
+  if (open) return openGuestBook(open.dataset.guestBook);
+  if (!t.closest("#modal-guest-book")) return;
+  const d = guestState.data;
+  const find = (id) => (d?.guests || []).find((g) => g.id === Number(id));
+  const filter = t.closest("[data-guest-filter]");
+  if (filter) {
+    guestState.filter = filter.dataset.guestFilter;
+    guestState.editing = 0;
+    return renderGuestBook();
+  }
+  const copy = t.closest("[data-guest-copy]");
+  if (copy) {
+    const g = find(copy.dataset.guestCopy);
+    if (!g) return;
+    copyPlain(guestInviteText(g, d.sheet), copy, `Đã copy lời mời ${g.name} — dán vào Zalo nhé.`);
+    trackMonetizationEvent("guest_book", d.sheet ? "invite_copy" : "invite_copy_nolink");
+    return;
+  }
+  if (t.closest("[data-guest-zalo]")) {
+    trackMonetizationEvent("guest_book", "zalo");
+    return;
+  }
+  const edit = t.closest("[data-guest-edit]");
+  if (edit) {
+    guestState.editing = Number(edit.dataset.guestEdit);
+    renderGuestBook();
+    document.querySelector("#guest-book-body [data-guest-contact]")?.focus();
+    return;
+  }
+  if (t.closest("[data-guest-cancel]")) {
+    guestState.editing = 0;
+    return renderGuestBook();
+  }
+  const save = t.closest("[data-guest-save]");
+  if (save) {
+    const row = save.closest(".guest-row");
+    const contact = row.querySelector("[data-guest-contact]").value;
+    const level = row.querySelector("[data-guest-level]").value;
+    save.disabled = true;
+    try {
+      const res = await api(`/api/guests/${save.dataset.guestSave}`, { method: "PUT", body: JSON.stringify({ contact, level }) });
+      const g = find(save.dataset.guestSave);
+      if (g) {
+        g.contact = res.contact;
+        g.zalo_url = res.zalo_url;
+        if (res.level) {
+          g.level = res.level;
+          g.level_from = "host";
+        } else if (g.level_from === "host") {
+          g.level = "";
+          g.level_from = "";
+        }
+      }
+      guestState.editing = 0;
+      renderGuestBook();
+      showToast("Đã lưu vào sổ khách.");
+    } catch (err) {
+      save.disabled = false;
+      showToast(err.message);
+    }
+  }
+});
+
+// ---------- Tìm kèo cho người lạ (Đợt 5.5, công tắc features.open_discovery) ----------
+// Strangers see listed sheets (no names, no contacts), ask to join; the group owner approves.
+
+const KEO_NAME_KEY = "smashpay.keoName";
+const keoState = { items: null, loading: false, q: "", mine: null, asking: null, reportOpen: "", host: null, hostGroupId: null };
+// Đợt 8.9 filters. "Gần tôi" matches an area name the phone remembers (courts have no map pin).
+const KEO_AREA_KEY = "smashpay.keoArea";
+const keoFilter = { day: "", max_fee: 0, min_seats: 0, near: false, editingArea: false };
+
+function keoArea() {
+  return String(localStorage.getItem(KEO_AREA_KEY) || "").trim().slice(0, 40);
+}
+
+function keoQuery() {
+  const p = new URLSearchParams({ q: keoState.q });
+  if (keoFilter.day) p.set("day", keoFilter.day);
+  if (keoFilter.max_fee) p.set("max_fee", String(keoFilter.max_fee));
+  if (keoFilter.min_seats) p.set("min_seats", String(keoFilter.min_seats));
+  if (keoFilter.near && keoArea()) p.set("area", keoArea());
+  return p.toString();
+}
+
+function keoFiltersHtml() {
+  const vn = new Date(Date.now() + 7 * 3600 * 1000);
+  const days = [];
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(vn.getTime() + i * 86400000).toISOString().slice(0, 10);
+    const label = i === 0 ? "Hôm nay" : i === 1 ? "Ngày mai" : `${["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(d + "T00:00:00Z").getUTCDay()]} ${d.slice(8, 10)}/${d.slice(5, 7)}`;
+    days.push(`<option value="${d}" ${keoFilter.day === d ? "selected" : ""}>${label}</option>`);
+  }
+  const fees = [50000, 70000, 100000]
+    .map((f) => `<option value="${f}" ${keoFilter.max_fee === f ? "selected" : ""}>≤ ${vnd(f)}</option>`)
+    .join("");
+  const seats = [
+    [0, "Còn chỗ"],
+    [2, "Còn ≥ 2 chỗ"],
+    [4, "Còn ≥ 4 chỗ"],
+  ]
+    .map(([n, l]) => `<option value="${n}" ${keoFilter.min_seats === n ? "selected" : ""}>${l}</option>`)
+    .join("");
+  const area = keoArea();
+  const near = `<button type="button" class="chip${keoFilter.near && area ? " selected" : ""}" data-keo-near>📍 Gần tôi${area ? ` · ${escapeHtml(area)}` : ""}</button>`;
+  const areaForm = keoFilter.editingArea
+    ? `<form class="keo-area-form" data-keo-area-form>
+        <input type="text" name="area" maxlength="40" value="${escapeHtml(area)}" placeholder="Quận / phường bạn hay đánh (VD: Thủ Đức)" aria-label="Khu vực gần bạn" />
+        <button type="submit" class="btn btn-primary btn-sm">Lưu</button>
+      </form>
+      <p class="muted small">Chỉ lưu trên máy này, dùng để so với tên sân trong tin. App không hỏi vị trí điện thoại.</p>`
+    : "";
+  return `<div class="keo-filters">
+      ${near}
+      <select data-keo-filter="day" aria-label="Ngày đánh"><option value="">Mọi ngày</option>${days.join("")}</select>
+      <select data-keo-filter="max_fee" aria-label="Giá khách"><option value="0">Mọi giá</option>${fees}</select>
+      <select data-keo-filter="min_seats" aria-label="Số chỗ">${seats}</select>
+      ${area && !keoFilter.editingArea ? `<button type="button" class="link-btn" data-keo-area-edit>Đổi khu vực</button>` : ""}
+    </div>${areaForm}`;
+}
+
+function handleKeoFilterChange(e) {
+  const sel = e.target instanceof Element ? e.target.closest("[data-keo-filter]") : null;
+  if (!sel) return;
+  const key = sel.getAttribute("data-keo-filter");
+  keoFilter[key] = key === "day" ? sel.value : Number(sel.value) || 0;
+  keoState.items = null;
+  renderDiscoverKeo();
+}
+
+function handleKeoFilterClick(e) {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  if (t.closest("[data-keo-near]")) {
+    if (!keoArea()) {
+      keoFilter.editingArea = true;
+      renderDiscoverKeo();
+      document.querySelector("[data-keo-area-form] input")?.focus();
+      return;
+    }
+    keoFilter.near = !keoFilter.near;
+    keoState.items = null;
+    renderDiscoverKeo();
+  } else if (t.closest("[data-keo-area-edit]")) {
+    keoFilter.editingArea = true;
+    renderDiscoverKeo();
+  }
+}
+
+function handleKeoAreaSubmit(e) {
+  const form = e.target instanceof Element ? e.target.closest("[data-keo-area-form]") : null;
+  if (!form) return;
+  e.preventDefault();
+  const area = String(new FormData(form).get("area") || "").trim().slice(0, 40);
+  if (area) localStorage.setItem(KEO_AREA_KEY, area);
+  else localStorage.removeItem(KEO_AREA_KEY);
+  keoFilter.editingArea = false;
+  keoFilter.near = Boolean(area);
+  keoState.items = null;
+  renderDiscoverKeo();
+}
+
+document.addEventListener("change", handleKeoFilterChange);
+document.addEventListener("click", handleKeoFilterClick);
+document.addEventListener("submit", handleKeoAreaSubmit);
+const KEO_STATUS = {
+  pending: "Chờ trưởng nhóm duyệt",
+  approved: "Đã được nhận 🎉",
+  declined: "Lần này chưa nhận",
+  cancelled: "Bạn đã hủy",
+};
+
+function keoOn() {
+  return Boolean(state.monetization?.features?.open_discovery);
+}
+
+async function loadKeo() {
+  if (keoState.loading || !keoOn()) return;
+  keoState.loading = true;
+  try {
+    const [list, mine] = await Promise.all([
+      api(`/api/keo?${keoQuery()}`),
+      api("/api/keo/requests/mine", { method: "POST", body: JSON.stringify({ device_key: signupDeviceKey() }) }),
+    ]);
+    keoState.items = list.items || [];
+    keoState.mine = mine.requests || [];
+  } catch (err) {
+    keoState.items = keoState.items || [];
+    keoState.error = err.message;
+  } finally {
+    keoState.loading = false;
+  }
+  if (navState.discoverSub === "keo") renderDiscoverKeo();
+}
+
+function keoHostChip(host) {
+  if (!host) return "";
+  const good = host.total && host.kept / host.total >= 0.8;
+  return `<span class="keo-chip ${good ? "is-good" : host.total ? "" : "is-new"}" title="Lịch đăng ký của nhóm trong 6 tháng qua có thành buổi chơi thật không">${
+    good ? "✅ " : ""
+  }${escapeHtml(host.text)}</span>`;
+}
+
+function keoCardHtml(it) {
+  const mine = (keoState.mine || []).find((r) => r.keo_token === it.keo_token && ["pending", "approved"].includes(r.status));
+  const price = signupPriceText(it);
+  const level = recruitLevelText(it);
+  const left = it.seats_left === null ? "" : `còn ${it.seats_left} chỗ`;
+  const chips = [
+    keoHostChip(it.host),
+    it.host?.sessions_90d ? `<span class="keo-chip">${it.host.sessions_90d} buổi trong 3 tháng</span>` : "",
+    level ? `<span class="keo-chip">Trình ${escapeHtml(level)}</span>` : "",
+    ...signupVibeParts(it).map((t) => `<span class="keo-chip is-vibe">${escapeHtml(t)}</span>`),
+    it.deposit ? `<span class="keo-chip">Cọc giữ chỗ ${vnd(it.deposit)}</span>` : "",
+  ].filter(Boolean);
+  const reporting = keoState.reportOpen === it.keo_token;
+  return `
+    <div class="card keo-card">
+      <div class="keo-card-head">
+        <strong>${escapeHtml(it.title)}</strong>
+        ${left ? `<span class="keo-seats">${left}</span>` : ""}
+      </div>
+      <p class="keo-when">${escapeHtml(signupWhen(it.starts_at))} · ${escapeHtml(it.venue)}</p>
+      <p class="muted small">${escapeHtml(it.group_name)}${price ? ` · ${escapeHtml(price)}` : ""}${it.includes ? ` (gồm ${escapeHtml(it.includes)})` : ""}</p>
+      <div class="keo-chips">${chips.join("")}</div>
+      <div class="keo-actions">
+        ${
+          mine
+            ? `<span class="keo-mine-pill is-${mine.status}">${escapeHtml(KEO_STATUS[mine.status])}</span>`
+            : `<button type="button" class="btn btn-primary btn-sm" data-keo-ask="${escapeHtml(it.keo_token)}">Xin vào</button>`
+        }
+        <button type="button" class="link-btn keo-report-btn" data-keo-report-open="${escapeHtml(it.keo_token)}">Báo tin này</button>
+      </div>
+      ${
+        reporting
+          ? `<div class="keo-report-row"><span class="muted small">Tin này có vấn đề gì?</span>
+              <button type="button" class="btn btn-ghost btn-xs" data-keo-report="${escapeHtml(it.keo_token)}" data-reason="fake">Giả / lừa đảo</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-keo-report="${escapeHtml(it.keo_token)}" data-reason="spam">Spam</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-keo-report="${escapeHtml(it.keo_token)}" data-reason="rude">Khiếm nhã</button></div>`
+          : ""
+      }
+    </div>`;
+}
+
+function keoMineHtml() {
+  const list = (keoState.mine || []).filter((r) => r.status !== "cancelled");
+  if (!list.length) return "";
+  return `
+    <div class="card keo-mine">
+      <strong>Kèo bạn đã xin</strong>
+      <ul>
+        ${list
+          .map(
+            (r) => `<li>
+              <span><b>${escapeHtml(r.title)}</b> · ${escapeHtml(signupWhen(r.starts_at))}<br /><small class="muted">${escapeHtml(r.group_name)} · ${escapeHtml(
+              KEO_STATUS[r.status] || r.status
+            )}</small></span>
+              ${
+                r.status === "approved" && r.token
+                  ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(signupLink(r.token, "timkeo"))}">Xem kèo</a>`
+                  : r.status === "pending"
+                  ? `<button type="button" class="btn btn-ghost btn-xs" data-keo-cancel="${r.id}">Hủy</button>`
+                  : ""
+              }
+            </li>`
+          )
+          .join("")}
+      </ul>
+      ${list.some((r) => r.status === "declined") ? `<p class="muted small">Kèo nào chưa nhận thường là đã đủ người quen — thử kèo khác nhé.</p>` : ""}
+    </div>`;
+}
+
+function renderDiscoverKeo() {
+  const pane = document.getElementById("discover-pane-keo");
+  if (!pane) return;
+  if (keoState.items === null) {
+    pane.innerHTML = `<p class="muted small discover-loading">Đang tìm kèo…</p>`;
+    loadKeo();
+    return;
+  }
+  pane.innerHTML = `
+    <form class="keo-search" data-keo-search>
+      <input type="search" id="input-keo-search" placeholder="Khu vực, tên sân… (VD: Tao Đàn, Thủ Đức)" value="${escapeHtml(keoState.q)}" maxlength="60" aria-label="Tìm theo khu vực hoặc sân" />
+      <button type="submit" class="btn btn-secondary btn-sm">Tìm</button>
+    </form>
+    ${keoFiltersHtml()}
+    ${keoMineHtml()}
+    ${
+      keoState.items.length
+        ? keoState.items.map(keoCardHtml).join("")
+        : `<div class="discover-empty">Chưa có kèo nào còn chỗ trong 2 tuần tới${keoState.q ? ` ở “${escapeHtml(keoState.q)}”` : ""}${
+            keoFilter.day || keoFilter.max_fee || keoFilter.min_seats || keoFilter.near ? " với bộ lọc này — thử bỏ bớt lọc nhé" : ""
+          }.</div>`
+    }
+    <p class="discover-note">Tin do trưởng nhóm tự đăng. “Đúng hẹn” = lịch đăng ký của nhóm trong 6 tháng qua có thành buổi chơi thật. Trang này không hiện tên người đi hay số điện thoại.</p>`;
+}
+
+function openKeoAsk(token) {
+  const it = (keoState.items || []).find((x) => x.keo_token === token);
+  if (!it) return;
+  keoState.asking = it;
+  let profile = {};
+  try {
+    profile = JSON.parse(localStorage.getItem(SIGNUP_PROFILE_KEY) || "{}") || {};
+  } catch (_) {}
+  document.getElementById("keo-request-summary").innerHTML = `<strong>${escapeHtml(it.title)}</strong><span>${escapeHtml(signupWhen(it.starts_at))} · ${escapeHtml(
+    it.venue
+  )}</span><span class="muted small">${escapeHtml(it.group_name)}${signupPriceText(it) ? ` · ${escapeHtml(signupPriceText(it))}` : ""}</span>`;
+  document.getElementById("input-keo-name").value = localStorage.getItem(KEO_NAME_KEY) || "";
+  document.getElementById("select-keo-gender").value = profile.gender || "";
+  fillLevelSelect("select-keo-level", profile.level || "", "Không ghi");
+  document.getElementById("input-keo-note").value = "";
+  document.getElementById("input-keo-contact").value = "";
+  document.getElementById("keo-request-promise").textContent = `Trưởng nhóm duyệt xong bạn mới có chỗ (người quen của nhóm được nhận ngay). Đã nhận là hứa với nhóm — bận thì bấm “Nhường chỗ” trước ${it.notice_hours || 6} tiếng nhé.`;
+  document.getElementById("keo-request-error").classList.add("hidden");
+  openModal("modal-keo-request");
+  trackMonetizationEvent("keo", "ask_open");
+}
+
+async function submitKeoAsk(e) {
+  e.preventDefault();
+  const it = keoState.asking;
+  const err = document.getElementById("keo-request-error");
+  const name = document.getElementById("input-keo-name").value.trim();
+  if (!it) return;
+  if (!name) {
+    err.textContent = "Ghi tên để trưởng nhóm biết bạn là ai nhé.";
+    err.classList.remove("hidden");
+    return;
+  }
+  const body = {
+    name,
+    device_key: signupDeviceKey(),
+    gender: document.getElementById("select-keo-gender").value,
+    level: document.getElementById("select-keo-level").value,
+    note: document.getElementById("input-keo-note").value.trim(),
+    contact: document.getElementById("input-keo-contact").value.trim(),
+  };
+  const btn = document.getElementById("btn-keo-request");
+  btn.disabled = true;
+  try {
+    const sent = await api(`/api/keo/${encodeURIComponent(it.keo_token)}/requests`, { method: "POST", body: JSON.stringify(body) });
+    localStorage.setItem(KEO_NAME_KEY, name);
+    try {
+      localStorage.setItem(SIGNUP_PROFILE_KEY, JSON.stringify({ gender: body.gender, level: body.level }));
+    } catch (_) {}
+    closeModal("modal-keo-request");
+    showToast(
+      sent?.request?.status === "approved"
+        ? "🎉 Nhóm biết bạn rồi — đã có chỗ luôn! Xem ở “Kèo bạn đã xin”."
+        : "Đã gửi! Trưởng nhóm duyệt xong sẽ hiện ở “Kèo bạn đã xin”."
+    );
+    keoState.items = null;
+    renderDiscoverKeo();
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// --- Trưởng nhóm: đăng lịch lên Tìm kèo, duyệt người xin vào ---
+
+async function loadKeoHost() {
+  if (!keoOn() || state.group?.role !== "owner") {
+    keoState.host = null;
+    return;
+  }
+  const groupId = state.group.id;
+  try {
+    const data = await api("/api/keo/host");
+    if (state.group?.id !== groupId) return;
+    keoState.host = data.enabled ? data : null;
+    keoState.hostGroupId = groupId;
+  } catch (_) {
+    keoState.host = null;
+  }
+  renderSignupsCard();
+  if (signupState.manageId) renderSignupManage();
+}
+
+var keoHostCheckedAt = 0; // var: showSessionHome may run before this line is reached
+function refreshKeoHost(force = false) {
+  // New join requests: on opening a sheet, coming back to the app, or the sessions home (≤ 1/min).
+  if (!keoOn() || state.group?.role !== "owner") return;
+  if (!force && Date.now() - keoHostCheckedAt < 60000) return;
+  keoHostCheckedAt = Date.now();
+  loadKeoHost();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refreshKeoHost();
+});
+
+function keoSheet(id) {
+  return keoState.hostGroupId === state.group?.id ? keoState.host?.sheets?.[String(id)] || null : null;
+}
+
+function keoPendingPill(s) {
+  const n = keoSheet(s.id)?.pending?.length || 0;
+  return n ? ` <span class="signup-promo-pill keo-pending-pill">${n} xin vào</span>` : "";
+}
+
+function keoManageHtml(s) {
+  if (!keoOn() || !s.is_owner || s.session_id) return "";
+  const k = keoSheet(s.id) || { listed: false, pending: [], decided: [] };
+  const rec = keoState.host?.record;
+  const who = (r) =>
+    `<b>${escapeHtml(r.name)}</b>${
+      r.gender || r.level ? ` <span class="signup-level-pill">${escapeHtml([r.gender === "f" ? "Nữ" : r.gender === "m" ? "Nam" : "", r.level].filter(Boolean).join(" · "))}</span>` : ""
+    }`;
+  return `
+    <div class="keo-host-box">
+      <label class="checkbox-inline">
+        <input type="checkbox" data-keo-list ${k.listed ? "checked" : ""} ${s.status !== "open" ? "disabled" : ""} />
+        <span>Đăng lên <b>Tìm kèo</b> <small class="muted">— người ngoài nhóm thấy giờ, sân, giá, số chỗ còn${rec ? ` và “${escapeHtml(rec.text)}”` : ""}; họ xin vào, bạn duyệt. Không hiện tên người đi.</small></span>
+      </label>
+      ${
+        k.pending.length
+          ? `<ul class="keo-requests">${k.pending
+              .map(
+                (r) => `<li>
+                  <span>${who(r)}${r.note ? `<br /><small>“${escapeHtml(r.note)}”</small>` : ""}${r.contact ? `<br /><small class="muted">${escapeHtml(r.contact)}</small>` : ""}</span>
+                  <span class="keo-request-actions">
+                    ${r.zalo_url ? `<a class="btn btn-ghost btn-xs" href="${escapeHtml(r.zalo_url)}" target="_blank" rel="noopener">Zalo</a>` : ""}
+                    <button type="button" class="btn btn-primary btn-xs" data-keo-approve="${r.id}">Nhận</button>
+                    <button type="button" class="btn btn-ghost btn-xs" data-keo-decline="${r.id}">Không nhận</button>
+                    <button type="button" class="btn btn-ghost btn-xs" data-keo-decline="${r.id}" data-block="1" title="Không nhận và chặn máy này xin vào nhóm">Chặn</button>
+                  </span>
+                </li>`
+              )
+              .join("")}</ul>`
+          : k.listed
+          ? `<p class="muted small">Chưa có ai xin vào. Người được nhận sẽ vào danh sách như người ghi tên qua link.</p>`
+          : ""
+      }
+      ${
+        k.decided.length
+          ? `<details class="keo-decided"><summary>Đã trả lời (${k.decided.length})</summary><ul>${k.decided
+              .map(
+                (r) =>
+                  `<li>${escapeHtml(r.name)} · ${
+                    r.status === "approved" ? (r.auto ? "tự nhận (người quen, không lỗi hẹn)" : "đã nhận") : r.status === "cancelled" ? "tự hủy" : "không nhận"
+                  }</li>`
+              )
+              .join("")}</ul></details>`
+          : ""
+      }
+    </div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const ask = t.closest("[data-keo-ask]");
+  if (ask) return openKeoAsk(ask.dataset.keoAsk);
+  const repOpen = t.closest("[data-keo-report-open]");
+  if (repOpen) {
+    keoState.reportOpen = keoState.reportOpen === repOpen.dataset.keoReportOpen ? "" : repOpen.dataset.keoReportOpen;
+    return renderDiscoverKeo();
+  }
+  const rep = t.closest("[data-keo-report]");
+  if (rep) {
+    try {
+      await api(`/api/keo/${encodeURIComponent(rep.dataset.keoReport)}/report`, { method: "POST", body: JSON.stringify({ reason: rep.dataset.reason }) });
+      showToast("Cảm ơn bạn đã báo. Tin bị nhiều người báo sẽ tự ẩn.");
+    } catch (err) {
+      showToast(err.message);
+    }
+    keoState.reportOpen = "";
+    return renderDiscoverKeo();
+  }
+  const cancel = t.closest("[data-keo-cancel]");
+  if (cancel) {
+    try {
+      const data = await api(`/api/keo/requests/${cancel.dataset.keoCancel}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ device_key: signupDeviceKey() }),
+      });
+      keoState.mine = data.requests || [];
+      renderDiscoverKeo();
+    } catch (err) {
+      showToast(err.message);
+    }
+    return;
+  }
+  const approve = t.closest("[data-keo-approve]");
+  const decline = t.closest("[data-keo-decline]");
+  if (approve || decline) {
+    const block = decline?.dataset.block === "1";
+    if (block && !confirm("Không nhận và chặn máy này xin vào nhóm bạn nữa?")) return;
+    try {
+      keoState.host = approve
+        ? await api(`/api/keo/host/requests/${approve.dataset.keoApprove}/approve`, { method: "POST" })
+        : await api(`/api/keo/host/requests/${decline.dataset.keoDecline}/decline`, { method: "POST", body: JSON.stringify({ block }) });
+      keoState.hostGroupId = state.group?.id;
+      if (approve) {
+        await loadSignups();
+        showToast("Đã nhận — tên đã vào danh sách. Họ sẽ thấy “Đã được nhận” ở Tìm kèo.");
+      } else {
+        renderSignupManage();
+        renderSignupsCard();
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+});
+
+document.addEventListener("change", async (e) => {
+  const box = e.target instanceof Element ? e.target.closest("[data-keo-list]") : null;
+  if (!box) return;
+  const s = currentSignup();
+  if (!s) return;
+  try {
+    keoState.host = await api(`/api/signups/${s.id}/keo`, { method: "PUT", body: JSON.stringify({ listed: box.checked }) });
+    keoState.hostGroupId = state.group?.id;
+    showToast(box.checked ? "Đã đăng lên Tìm kèo. Có người xin vào sẽ hiện ở đây." : "Đã gỡ khỏi Tìm kèo.");
+  } catch (err) {
+    box.checked = !box.checked;
+    showToast(err.message);
+  }
+  renderSignupManage();
+  renderSignupsCard();
+});
+
+document.addEventListener("submit", (e) => {
+  const form = e.target instanceof Element ? e.target.closest("[data-keo-search]") : null;
+  if (!form) return;
+  e.preventDefault();
+  keoState.q = document.getElementById("input-keo-search").value.trim();
+  keoState.items = null;
+  renderDiscoverKeo();
+});
+document.getElementById("form-keo-request")?.addEventListener("submit", submitKeoAsk);
+
+// ---------- Thẻ 10 buổi / gói tháng cho khách quen (Đợt 5.4, chủ nhóm) ----------
+
+const passState = { list: null, groupId: null, kind: "count", uses: 10, presetMember: 0 };
+
+async function loadPasses(force = false) {
+  if (state.group?.role !== "owner") return null;
+  if (!force && passState.list && passState.groupId === state.group.id) return passState.list;
+  try {
+    const data = await api("/api/passes");
+    passState.list = data.passes || [];
+    passState.groupId = state.group.id;
+  } catch (_) {
+    passState.list = passState.list || [];
+  }
+  renderPassesCard();
+  return passState.list;
+}
+
+function passLabel(p) {
+  if (p.kind === "month") return `Gói tháng ${formatDateVi(p.starts_on).slice(0, 5)} – ${formatDateVi(p.ends_on).slice(0, 5)}`;
+  return `Thẻ ${p.total} buổi`;
+}
+
+function passLeftText(p) {
+  if (p.closed_on) return `đã đóng · dùng ${p.used} buổi`;
+  if (p.kind === "month") return p.active ? `còn ${p.left} ngày · đã đi ${p.used} buổi` : `hết hạn · đã đi ${p.used} buổi`;
+  return p.left ? `còn ${p.left}/${p.total} lượt` : `đã dùng hết ${p.total} lượt`;
+}
+
+function activePassFor(memberId) {
+  return (passState.list || []).find((p) => p.member_id === Number(memberId) && p.active) || null;
+}
+
+function passRenewText(p) {
+  const first = String(p.member_name || "").trim().split(/\s+/).pop();
+  const what = p.kind === "month" ? `gói tháng còn ${p.left} ngày` : `thẻ còn ${p.left} buổi`;
+  return `Chào ${first}! ${what.charAt(0).toUpperCase() + what.slice(1)} rồi nhé 🏸 Bạn muốn gia hạn thêm thì báo mình, mình giữ giá cũ ${vnd(p.price)}.`;
+}
+
+function passPayText(p) {
+  const receiver = (state.members || []).find((m) => Number(m.id) === p.to_member_id);
+  const qr = receiver?.account_no
+    ? buildVietQrUrl({
+        bankId: receiver.bank_id,
+        accountNo: receiver.account_no,
+        accountName: receiver.account_name || removeVietnameseTones(receiver.name).toUpperCase(),
+        amount: p.price,
+        addInfo: removeVietnameseTones(`THE ${p.member_name}`).toUpperCase().slice(0, 25),
+      }).replace("-compact2.svg?", "-compact2.png?")
+    : "";
+  return [
+    `🎫 ${passLabel(p)} của ${p.member_name} ở nhóm ${state.group?.name || ""}: ${vnd(p.price)}.`,
+    "Mỗi buổi bạn đi, app tự trừ 1 lượt — không phải chuyển tiền sân, cầu từng buổi nữa.",
+    qr ? `📲 Mã QR chuyển ${vnd(p.price)} cho ${receiver.name}: ${qr}` : `Chuyển cho ${p.to_name} nhé.`,
+  ].join("\n");
+}
+
+function renderPassesCard() {
+  const card = document.getElementById("passes-card");
+  if (!card) return;
+  const owner = state.group?.role === "owner";
+  const list = passState.groupId === state.group?.id ? passState.list || [] : [];
+  const guests = (state.members || []).filter((m) => !Number(m.is_regular)).length;
+  card.classList.toggle("hidden", !owner || (!list.length && !guests));
+  if (!owner || (!list.length && !guests)) return;
+  const active = list.filter((p) => p.active);
+  const done = list.filter((p) => !p.active).slice(0, 4);
+  const row = (p) => {
+    const pct = p.kind === "count" && p.total ? Math.round((p.used / p.total) * 100) : 0;
+    return `
+      <div class="pass-row ${p.active ? "" : "is-done"}">
+        <div class="pass-row-main">
+          <strong>${escapeHtml(p.member_name)}</strong>
+          <span class="muted small">${escapeHtml(passLabel(p))} · ${escapeHtml(passLeftText(p))}${p.paid ? "" : ` · <b class="pass-unpaid">chưa nhận ${vnd(p.price)}</b>`}</span>
+          ${p.kind === "count" ? `<span class="pass-bar" aria-hidden="true"><span style="width:${pct}%"></span></span>` : ""}
+        </div>
+        <div class="action-row">
+          ${p.renew ? `<button type="button" class="btn btn-primary btn-xs" data-pass-renew="${p.id}">Nhắc gia hạn</button>` : ""}
+          ${!p.paid && p.price ? `<button type="button" class="btn btn-secondary btn-xs" data-pass-send="${p.id}">Gửi QR</button>` : ""}
+          ${!p.paid ? `<button type="button" class="btn btn-secondary btn-xs" data-pass-paid="${p.id}">Đã nhận tiền</button>` : ""}
+          ${
+            p.active
+              ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-close="${p.id}">Đóng thẻ</button>`
+              : p.closed_on
+              ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-reopen="${p.id}">Mở lại</button>`
+              : ""
+          }
+          ${!p.used ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-delete="${p.id}">Xóa</button>` : ""}
+        </div>
+      </div>`;
+  };
+  card.innerHTML = `
+    <div class="passes-head">
+      <img class="guest-book-ico" src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" />
+      <div class="guest-book-text"><strong>Thẻ buổi · gói tháng</strong>
+        <span class="muted small">Khách quen trả trước, mỗi buổi có mặt app tự trừ 1 lượt. Chỉ bạn thấy số lượt còn lại.</span></div>
+      <button type="button" class="btn btn-secondary btn-sm" data-pass-new>+ Bán thẻ</button>
+    </div>
+    ${active.length ? `<div class="pass-list">${active.map(row).join("")}</div>` : `<p class="muted small">Chưa có thẻ nào đang chạy.</p>`}
+    ${done.length ? `<details class="pass-done"><summary>Thẻ đã xong (${list.length - active.length})</summary>${done.map(row).join("")}</details>` : ""}`;
+}
+
+function fillPassSelects(memberId) {
+  const members = state.members || [];
+  const me = getMe();
+  const opts = (list, selected) =>
+    list.map((m) => `<option value="${m.id}" ${Number(m.id) === Number(selected) ? "selected" : ""}>${escapeHtml(m.name)}${m.is_regular ? "" : " (vãng lai)"}</option>`).join("");
+  const guests = [...members].sort((a, b) => Number(a.is_regular) - Number(b.is_regular) || a.name.localeCompare(b.name, "vi"));
+  document.getElementById("select-pass-member").innerHTML = opts(guests, memberId || guests[0]?.id);
+  const receivers = [...members].sort((a, b) => Boolean(b.account_no) - Boolean(a.account_no));
+  const receiver = me || receivers.find((m) => m.account_no)?.id || receivers[0]?.id;
+  document.getElementById("select-pass-receiver").innerHTML = opts(receivers, receiver);
+}
+
+function passPrice() {
+  // "900.000", "900k", "900000" → 900000
+  const raw = String(document.getElementById("input-pass-price").value || "").trim().toLowerCase();
+  const k = /k$/.test(raw);
+  const num = Number(raw.replace(/[^0-9]/g, "")) || 0;
+  return k ? num * 1000 : num;
+}
+
+function renderPassForm() {
+  document.querySelectorAll("#pass-kind-chips [data-pass-kind]").forEach((b) => {
+    const on = b.dataset.passKind === passState.kind && (passState.kind === "month" || String(b.dataset.passUses) === String(passState.usesChip));
+    b.classList.toggle("active", on);
+  });
+  document.getElementById("pass-uses-field").classList.toggle("hidden", !(passState.kind === "count" && passState.usesChip === ""));
+  const price = passPrice();
+  const uses = passState.kind === "count" ? Number(document.getElementById("input-pass-uses").value) || 0 : 0;
+  document.getElementById("pass-price-hint").textContent =
+    price && uses ? `≈ ${vnd(Math.round(price / uses))} mỗi buổi.` : passState.kind === "month" ? "Gói tháng: mọi buổi trong 1 tháng kể từ ngày bắt đầu." : "";
+}
+
+function openPassNew(memberId = 0) {
+  if (state.group?.role !== "owner") return;
+  passState.kind = "count";
+  passState.usesChip = "10";
+  document.getElementById("input-pass-uses").value = "10";
+  document.getElementById("input-pass-price").value = "";
+  document.getElementById("input-pass-paid").checked = false;
+  document.getElementById("input-pass-start").value = vnDayIso();
+  document.getElementById("pass-new-error").classList.add("hidden");
+  fillPassSelects(memberId);
+  renderPassForm();
+  openModal("modal-pass-new");
+}
+
+async function submitPassNew(e) {
+  e.preventDefault();
+  const err = document.getElementById("pass-new-error");
+  const btn = document.getElementById("btn-pass-create");
+  const body = {
+    member_id: Number(document.getElementById("select-pass-member").value),
+    to_member_id: Number(document.getElementById("select-pass-receiver").value),
+    kind: passState.kind,
+    uses: Number(document.getElementById("input-pass-uses").value) || 10,
+    price: passPrice() || 0,
+    starts_on: document.getElementById("input-pass-start").value || null,
+    paid: document.getElementById("input-pass-paid").checked,
+  };
+  btn.disabled = true;
+  try {
+    const data = await api("/api/passes", { method: "POST", body: JSON.stringify(body) });
+    passState.list = data.passes || [];
+    passState.groupId = state.group.id;
+    renderPassesCard();
+    closeModal("modal-pass-new");
+    const p = passState.list.find((x) => x.id === data.created_id);
+    showToast(p && !p.paid && p.price ? `Đã bán thẻ. Bấm “Gửi QR” để nhắn ${p.member_name} chuyển ${vnd(p.price)}.` : "Đã bán thẻ. Buổi tới app tự trừ lượt.");
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function passAction(id, body, method = "PATCH") {
+  try {
+    const data = await api(`/api/passes/${id}`, { method, body: body ? JSON.stringify(body) : undefined });
+    passState.list = data.passes || [];
+    renderPassesCard();
+    if (state.current?.session) await reloadCurrentSessionQuietly();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function reloadCurrentSessionQuietly() {
+  try {
+    state.current = await api(`/api/sessions/${state.current.session.id}`);
+    renderCurrentSession();
+  } catch (_) {}
+}
+
+function sessionPassesHtml() {
+  const uses = state.current?.pass_uses || [];
+  const skips = state.current?.pass_skips || [];
+  if (!uses.length && !skips.length) return "";
+  const owner = state.group?.role === "owner";
+  return `
+    <div class="session-pass-list">
+      <strong>Thẻ buổi</strong>
+      <ul>
+        ${uses
+          .map(
+            (u) => `<li><span>${escapeHtml(u.from_name)} dùng ${
+              !owner ? "thẻ buổi" : u.total ? `lượt ${u.turn}/${u.total}` : "gói tháng"
+            }: sân + cầu <b>${vnd(u.amount)}</b> do ${escapeHtml(u.to_name)} đã nhận trước</span>
+            ${owner ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-skip="${u.pass_id}">Không trừ thẻ buổi này</button>` : ""}</li>`
+          )
+          .join("")}
+        ${skips
+          .map(
+            (k) => `<li><span>${escapeHtml(k.from_name)}: buổi này không trừ thẻ</span>
+            ${owner ? `<button type="button" class="btn btn-ghost btn-xs" data-pass-unskip="${k.pass_id}">Trừ lại</button>` : ""}</li>`
+          )
+          .join("")}
+      </ul>
+    </div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const newBtn = t.closest("[data-pass-new]");
+  if (newBtn) return openPassNew(Number(newBtn.dataset.passNew) || 0);
+  const kind = t.closest("#pass-kind-chips [data-pass-kind]");
+  if (kind) {
+    passState.kind = kind.dataset.passKind;
+    passState.usesChip = kind.dataset.passUses ?? "";
+    if (passState.kind === "count" && passState.usesChip) document.getElementById("input-pass-uses").value = passState.usesChip;
+    renderPassForm();
+    if (passState.kind === "count" && passState.usesChip === "") document.getElementById("input-pass-uses").focus();
+    return;
+  }
+  const paid = t.closest("[data-pass-paid]");
+  if (paid) return passAction(paid.dataset.passPaid, { paid: true });
+  const close = t.closest("[data-pass-close]");
+  if (close) {
+    if (!confirm("Đóng thẻ? Từ hôm sau app không trừ thẻ này nữa; các buổi đã trừ giữ nguyên.")) return;
+    return passAction(close.dataset.passClose, { closed: true });
+  }
+  const reopen = t.closest("[data-pass-reopen]");
+  if (reopen) return passAction(reopen.dataset.passReopen, { closed: false });
+  const del = t.closest("[data-pass-delete]");
+  if (del) {
+    if (!confirm("Xóa thẻ này? (Thẻ chưa dùng buổi nào.)")) return;
+    return passAction(del.dataset.passDelete, null, "DELETE");
+  }
+  const send = t.closest("[data-pass-send]");
+  if (send) {
+    const p = (passState.list || []).find((x) => x.id === Number(send.dataset.passSend));
+    if (p) copyPlain(passPayText(p), send, `Đã copy tin kèm mã QR — dán vào Zalo gửi ${p.member_name}.`);
+    return;
+  }
+  const renew = t.closest("[data-pass-renew]");
+  if (renew) {
+    const p = (passState.list || []).find((x) => x.id === Number(renew.dataset.passRenew));
+    if (p) copyPlain(passRenewText(p), renew, `Đã copy lời nhắc gia hạn cho ${p.member_name}.`);
+    trackMonetizationEvent("session_pass", "renew_copy");
+    return;
+  }
+  const skip = t.closest("[data-pass-skip], [data-pass-unskip]");
+  if (skip && state.current?.session) {
+    const id = skip.dataset.passSkip || skip.dataset.passUnskip;
+    try {
+      state.current = await api(`/api/sessions/${state.current.session.id}/passes/${id}/skip`, {
+        method: skip.dataset.passSkip ? "POST" : "DELETE",
+      });
+      renderCurrentSession();
+      loadPasses(true);
+      showToast(skip.dataset.passSkip ? "Buổi này không trừ thẻ: khách chuyển tiền như mọi người." : "Đã trừ thẻ lại cho buổi này.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target instanceof Element && e.target.closest("#form-pass-new")) renderPassForm();
+});
+document.getElementById("form-pass-new")?.addEventListener("submit", submitPassNew);
+
+// ---------- Cài lên màn hình điện thoại (PWA, Đợt 4.8) ----------
+// The worker (/sw.js) only adds an offline page: nothing about money is stored. Never ask
+// for notification permission here (Web Push waits for the owner's approval of a library).
+
+const installState = { prompt: null, badge: -1 };
+const INSTALL_KEY = "smashpay.installOffer";
+const INSTALL_OFFER_EVERY_MS = 14 * 24 * 3600 * 1000;
+const INSTALL_OFFER_MAX = 2;
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  // Keep Chrome's prompt for our own button instead of its mini bar at a random moment.
+  e.preventDefault();
+  installState.prompt = e;
+  renderInstallCard();
+});
+
+window.addEventListener("appinstalled", () => {
+  installState.prompt = null;
+  trackMonetizationEvent("pwa", "installed");
+  renderInstallCard();
+  hideMomentNudge();
+});
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  if (location.protocol !== "https:" && !local) return;
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
+function isStandalone() {
+  return Boolean(window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true);
+}
+
+// installed · inapp (Zalo, Facebook… open in Safari / Chrome first) · prompt (Chrome's
+// own install) · ios-safari (Share → Thêm vào MH chính) · none (nothing to offer).
+function installPlatform() {
+  if (isStandalone()) return "installed";
+  const ua = navigator.userAgent || "";
+  if (/Zalo|FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\//i.test(ua)) return "inapp";
+  if (installState.prompt) return "prompt";
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (ios && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//i.test(ua)) return "ios-safari";
+  return "none";
+}
+
+const IOS_INSTALL_STEPS = "Bấm nút Chia sẻ (ô vuông có mũi tên ↑) ở thanh dưới của Safari → chọn “Thêm vào MH chính”.";
+const INAPP_INSTALL_STEPS = "Bạn đang mở trong Zalo / Facebook: bấm ••• ở góc trên → “Mở bằng trình duyệt” (Safari hoặc Chrome), rồi cài từ đó.";
+
+async function runInstallPrompt(source) {
+  const ev = installState.prompt;
+  if (!ev) return;
+  installState.prompt = null;
+  try {
+    ev.prompt();
+    const choice = await ev.userChoice;
+    trackMonetizationEvent("pwa", `${choice?.outcome === "accepted" ? "accepted" : "dismissed"}_${source}`);
+  } catch (_) {}
+  renderInstallCard();
+}
+
+function renderInstallCard() {
+  const box = document.getElementById("install-card");
+  if (!box) return;
+  const platform = installPlatform();
+  const show = ["prompt", "ios-safari", "inapp"].includes(platform);
+  box.classList.toggle("hidden", !show);
+  if (!show) {
+    box.innerHTML = "";
+    return;
+  }
+  const action =
+    platform === "prompt"
+      ? `<button type="button" class="btn btn-primary btn-sm" data-install="prompt">Cài lên màn hình</button>`
+      : platform === "inapp"
+      ? `<button type="button" class="btn btn-secondary btn-sm" data-install="copy">Copy link mở bằng trình duyệt</button>`
+      : "";
+  const text =
+    platform === "prompt"
+      ? "Mở SmashPay bằng 1 chạm như app, toàn màn hình, không cần tải từ cửa hàng."
+      : platform === "inapp"
+      ? INAPP_INSTALL_STEPS
+      : IOS_INSTALL_STEPS;
+  box.innerHTML = `
+    <img class="install-ico" src="/static/img/icons/phone.svg" alt="" aria-hidden="true" />
+    <div class="install-text"><strong>Cài SmashPay lên điện thoại</strong><span class="muted small">${escapeHtml(text)}</span></div>
+    ${action}`;
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest("[data-install]") : null;
+  if (!btn) return;
+  if (btn.dataset.install === "prompt") runInstallPrompt("card");
+  else if (btn.dataset.install === "copy") {
+    copyPlain(location.origin + "/", btn, "Đã copy link — dán vào Safari / Chrome nhé.");
+    trackMonetizationEvent("pwa", "copy_link");
+  }
+});
+
+// The right moment: a session was just fully paid and the group already has two such
+// evenings (they will be back). At most twice per device, 14 days apart.
+function maybeOfferInstall() {
+  try {
+    const platform = installPlatform();
+    if (!["prompt", "ios-safari", "inapp"].includes(platform)) return false;
+    const settled = (state.sessions || []).filter((s) => s.status === "settled").length;
+    if (settled < 2) return false;
+    const rec = JSON.parse(localStorage.getItem(INSTALL_KEY) || "{}") || {};
+    if ((rec.shown || 0) >= INSTALL_OFFER_MAX || Date.now() - Number(rec.at || 0) < INSTALL_OFFER_EVERY_MS) return false;
+    localStorage.setItem(INSTALL_KEY, JSON.stringify({ shown: (rec.shown || 0) + 1, at: Date.now() }));
+    const lead = "Buổi này đã trả đủ 🎉 Cài SmashPay lên màn hình để lần sau mở 1 chạm.";
+    if (platform === "prompt") showMomentNudge(lead, { label: "Cài lên màn hình", run: () => runInstallPrompt("settled") });
+    else if (platform === "inapp") {
+      showMomentNudge(`${lead} ${INAPP_INSTALL_STEPS}`, {
+        label: "Copy link",
+        run: () => copyPlain(location.origin + "/", null, "Đã copy link — dán vào Safari / Chrome nhé."),
+      });
+    } else showMomentNudge(`${lead} ${IOS_INSTALL_STEPS}`, null);
+    const ico = document.querySelector("#moment-nudge .moment-nudge-ico");
+    if (ico) ico.src = "/static/img/icons/phone.svg";
+    trackMonetizationEvent("pwa", `offer_${platform}`);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// The number of transfers this device's member still has to make, on the app icon
+// (installed app only, where the browser supports it).
+function setAppBadgeCount(n) {
+  if (n === installState.badge || !isStandalone() || !("setAppBadge" in navigator)) return;
+  installState.badge = n;
+  try {
+    (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  } catch (_) {}
+}
+
+// ---------- Chuỗi tuần, mốc khi trả đủ (Đợt 4.7) ----------
+
+function renderStreakChips() {
+  const s = noticeState.streak;
+  for (const id of ["streak-home", "streak-stats"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.classList.toggle("hidden", !s);
+    if (!s) {
+      el.innerHTML = "";
+      continue;
+    }
+    const off = [];
+    if (s.tet_weeks) off.push(`nghỉ Tết ${s.tet_weeks} tuần`);
+    if (s.leave_used) off.push(`nghỉ phép ${s.leave_used} tuần`);
+    const note = s.this_week
+      ? "Tuần này đã có buổi ✓"
+      : `Tuần này chưa có buổi${s.leave_left ? ` · năm nay còn ${s.leave_left} tuần nghỉ phép, chuỗi vẫn giữ` : ""}`;
+    el.innerHTML = `
+      <img class="streak-flame" src="/static/img/icons/flame.svg" alt="" aria-hidden="true" />
+      <span class="streak-text"><strong>Nhóm đã chơi ${s.weeks} tuần liền</strong>
+      <span class="muted small">${escapeHtml(note)}${off.length ? ` · ${escapeHtml(off.join(", "))}` : ""}</span></span>`;
+  }
+}
+
+function hideMomentNudge() {
+  clearTimeout(hideMomentNudge._t);
+  document.getElementById("moment-nudge")?.classList.add("hidden");
+}
+
+function showMomentNudge(text, action) {
+  const box = document.getElementById("moment-nudge");
+  if (!box) return;
+  const ico = box.querySelector(".moment-nudge-ico");
+  if (ico) ico.src = "/static/img/icons/cup.svg";
+  document.getElementById("moment-nudge-text").textContent = text;
+  const btn = document.getElementById("btn-moment-nudge-action");
+  btn.classList.toggle("hidden", !action);
+  btn.textContent = action?.label || "";
+  btn.onclick = action
+    ? () => {
+        hideMomentNudge();
+        action.run();
+      }
+    : null;
+  box.classList.remove("hidden");
+  clearTimeout(hideMomentNudge._t);
+  hideMomentNudge._t = setTimeout(hideMomentNudge, 15000);
+}
+
+// Right after the last transfer of a session is marked paid: the group's first fully paid
+// session (owner: "Đặt làm mẫu") or a group that paid within 2 hours. Each once per device;
+// it takes the place of the coffee nudge that time. Returns true when something was shown.
+function maybeShowSettleMoment() {
+  try {
+    if (!state.group || !state.current || noticeState.enabled === false || noticeState.holdout) return false;
+    const session = state.current.session;
+    const log = noticeLog();
+    const settled = (state.sessions || []).filter((s) => s.status === "settled");
+    if (state.group.role === "owner" && settled.length === 1 && settled[0].id === session.id && !log["moc-tra-du-dau"]) {
+      log["moc-tra-du-dau"] = { views: 1, last: new Date().toISOString() };
+      saveNoticeLog(log);
+      const name = state.group.name || "nhóm";
+      const template = Number(session.is_template) === 1;
+      showMomentNudge(
+        template
+          ? `🎉 Buổi đầu tiên của ${name} đã trả đủ! Quá gọn.`
+          : `🎉 Buổi đầu tiên của ${name} đã trả đủ! Bấm "Đặt làm mẫu" để buổi sau khỏi nhập lại tiền sân.`,
+        template ? null : { label: "Đặt làm mẫu", run: () => window.toggleSessionTemplate(session.id, true) }
+      );
+      trackMonetizationEvent("notice_show", "moc-tra-du-dau");
+      return true;
+    }
+    const age = Number(session.age_minutes);
+    const key = `nhanh-${session.id}`;
+    if (Number.isFinite(age) && age >= 0 && age < 120 && !log[key]) {
+      log[key] = { views: 1, last: new Date().toISOString() };
+      saveNoticeLog(log);
+      showToast("⚡ Cả nhóm trả đủ trong chưa tới 2 giờ. Quá gọn!");
+      trackMonetizationEvent("notice_show", "nhanh-2-gio");
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+// ---------- Gợi ý theo dịp trong form "Tạo buổi" (Đợt 4.6) ----------
+// Tất niên, Trung thu (holidays.json, place "session_create") and the Khai xuân session: a
+// card inside the form, never a banner, only for whoever is creating a session.
+
+function sessionOccasionHint() {
+  const kx = khaiXuanTitleSuggestion();
+  if (kx) {
+    const d = khaiXuanState.data;
+    return {
+      id: `khai-xuan-${d.season.year}`,
+      icon: "mai",
+      title: `${d.season.name} của ${state.group?.name || "nhóm"}! 🌸`,
+      body: "Chúc cả nhóm một năm đánh cầu thật vui. Ai có mặt cũng được một bao lì xì lời chúc.",
+      suggest_title: kx,
+    };
+  }
+  return (noticeState.hints || [])[0] || null;
+}
+
+function renderSessionOccasionHint() {
+  const box = document.getElementById("session-occasion-hint");
+  if (!box) return;
+  const editing = Boolean(document.getElementById("session-edit-id")?.value);
+  const h = editing ? null : sessionOccasionHint();
+  box.classList.toggle("hidden", !h);
+  if (!h) {
+    box.innerHTML = "";
+    return;
+  }
+  const using = h.suggest_title && document.getElementById("input-session-title").value.trim() === h.suggest_title;
+  box.dataset.hintId = h.id;
+  box.innerHTML = `
+    ${h.icon ? `<img class="notice-ico" src="/static/img/icons/${escapeHtml(h.icon)}.svg" alt="" aria-hidden="true" />` : ""}
+    <div class="notice-text"><strong>${escapeHtml(h.title || "")}</strong>${h.body ? `<span>${escapeHtml(h.body)}</span>` : ""}</div>
+    ${
+      h.suggest_title && !using
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-occasion-title="${escapeHtml(h.suggest_title)}">Đặt tên “${escapeHtml(h.suggest_title)}”</button>`
+        : ""
+    }`;
+  if (!noticeState.counted.has(`hint:${h.id}`)) {
+    noticeState.counted.add(`hint:${h.id}`);
+    trackMonetizationEvent("notice_show", `hint:${h.id}`);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest("[data-occasion-title]") : null;
+  if (!btn) return;
+  document.getElementById("input-session-title").value = btn.dataset.occasionTitle;
+  trackMonetizationEvent("notice_cta", `hint:${document.getElementById("session-occasion-hint")?.dataset.hintId || ""}`);
+  renderSessionOccasionHint();
+});
+
+function renderNoticeSwitch() {
+  const box = document.getElementById("notice-switch");
+  if (!box) return;
+  const owner = state.group?.role === "owner";
+  box.classList.toggle("hidden", !owner);
+  const input = document.getElementById("notice-switch-input");
+  if (input) input.checked = noticeState.enabled;
+}
+
+async function setNoticesEnabled(enabled) {
+  try {
+    await api("/api/group/notices", { method: "PUT", body: JSON.stringify({ enabled }) });
+    showToast(enabled ? "Đã bật lời chúc & kỷ niệm cho cả nhóm 🎉" : "Đã tắt lời chúc & kỷ niệm cho cả nhóm.");
+    await loadNotices();
+  } catch (err) {
+    showToast(err.message);
+    renderNoticeSwitch();
+  }
+}
+
+function bindNoticeEvents() {
+  const onClick = (e) => {
+    const holder = e.currentTarget;
+    const n = noticeState.list.find((x) => x.id === holder.dataset.noticeId);
+    if (!n) return;
+    if (e.target.closest("[data-notice-close]")) {
+      closeNotice(n.id, "x");
+    } else if (e.target.closest("[data-notice-cta]")) {
+      closeNotice(n.id, "cta");
+      if (holder.id === "notice-modal-body") closeModal("modal-notice");
+      runNoticeCta(n);
+    }
+  };
+  document.getElementById("notice-banner")?.addEventListener("click", onClick);
+  document.getElementById("notice-modal-body")?.addEventListener("click", onClick);
+  document.getElementById("notice-switch-input")?.addEventListener("change", (e) => setNoticesEnabled(e.target.checked));
+}
+
+// ---------- Bộ thẻ "Nhìn lại" (thẻ dọc khổ điện thoại, lưu ảnh gửi Zalo) ----------
+// Praise only: there is no "slowest payer" card. A card whose number the group never
+// saved (shuttles without the shuttle stock, a fastest payer with too few transfers) is
+// left out, never guessed. Each card carries a small SmashPay link in its corner.
+
+const STORY_W = 1080;
+const STORY_H = 1920;
+const STORY_THEMES = [
+  { top: "#ecfdf5", bottom: "#a7f3d0", ink: "#065f46", soft: "#047857", accent: "#10b981", blob: "rgba(16,185,129,0.16)" },
+  { top: "#fdf2f8", bottom: "#fbcfe8", ink: "#831843", soft: "#9d174d", accent: "#ec4899", blob: "rgba(236,72,153,0.14)" },
+  { top: "#eff6ff", bottom: "#bfdbfe", ink: "#1e3a8a", soft: "#1d4ed8", accent: "#3b82f6", blob: "rgba(59,130,246,0.14)" },
+  { top: "#fffbeb", bottom: "#fde68a", ink: "#78350f", soft: "#92400e", accent: "#f59e0b", blob: "rgba(245,158,11,0.16)" },
+  { top: "#f5f3ff", bottom: "#ddd6fe", ink: "#4c1d95", soft: "#5b21b6", accent: "#8b5cf6", blob: "rgba(139,92,246,0.14)" },
+];
+const storyState = { cards: [], files: [], urls: [], index: 0, period: "", building: false };
+const storyIconCache = {};
+
+function recapMeKey() {
+  return `smashpay.recapMe.${state.group?.id || 0}`;
+}
+
+function recapMe() {
+  const id = Number(localStorage.getItem(recapMeKey()) || 0);
+  return id > 0 ? id : 0;
+}
+
+function storyIcon(name) {
+  if (!storyIconCache[name]) {
+    storyIconCache[name] = new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = `/static/img/icons/${name}.svg`;
+    });
+  }
+  return storyIconCache[name];
+}
+
+function storyCards(d, meId) {
+  const m = d.money;
+  const story = d.story || {};
+  const year = d.period.kind === "year";
+  const span = year ? `năm ${d.period.key}` : d.period.label.toLowerCase();
+  const kicker = `Nhìn lại ${span}`;
+  const cards = [];
+  const titles = story.titles || [];
+  const titleOf = (key, id) => titles.find((t) => t.key === key && t.member_id === id);
+  cards.push({
+    key: "cover",
+    icon: "recap",
+    kicker,
+    big: d.group_name || state.group?.name || "Nhóm cầu",
+    bigSmall: true,
+    lines: [m.sessions ? `${m.sessions} buổi cầu cùng nhau` : "Cùng nhìn lại nhé!", "Vuốt để xem từng thẻ →"],
+  });
+  if (m.sessions) {
+    const lines = [];
+    if (m.favourite_weekday) lines.push(`Hay đánh nhất: ${m.favourite_weekday.label}`);
+    if (m.busiest_month) lines.push(`Sôi động nhất: ${m.busiest_month.label} (${m.busiest_month.sessions} buổi)`);
+    cards.push({ key: "sessions", icon: "calendar", kicker: year ? "Cả năm nhóm đã chơi" : "Nhóm đã chơi", big: String(m.sessions), title: "buổi cầu", lines });
+  }
+  if (d.shuttles > 0) {
+    const tubes = Math.round(d.shuttles / 12);
+    cards.push({
+      key: "shuttles",
+      icon: "tube",
+      kicker: "Cả nhóm đã đánh hết",
+      big: String(d.shuttles),
+      title: "quả cầu",
+      lines: tubes >= 1 ? [`≈ ${tubes} ống 12 quả`] : [],
+    });
+  }
+  const regular = (m.most_present || [])[0];
+  if (regular && m.sessions >= 2) {
+    const t = titleOf("regular", regular.member_id);
+    cards.push({
+      key: "regular",
+      icon: "medal",
+      kicker: "Đi đều nhất",
+      big: regular.name,
+      bigSmall: true,
+      lines: [`Có mặt ${regular.sessions}/${m.sessions} buổi`],
+      badge: t ? t.title : "",
+    });
+  }
+  const fast = story.fastest_payer;
+  if (fast) {
+    cards.push({
+      key: "fast",
+      icon: "bank",
+      kicker: "Trả tiền nhanh nhất",
+      big: fast.name,
+      bigSmall: true,
+      lines: [`${fast.quick}/${fast.payments} lần chuyển xong`, "ngay trong ngày hoặc sáng hôm sau"],
+      badge: "Thần tốc chuyển khoản",
+    });
+  }
+  const mine = meId ? (story.companions || {})[String(meId)] : null;
+  const meName = meId ? (m.members || []).find((p) => p.member_id === meId)?.name : "";
+  if (mine && mine.length) {
+    cards.push({
+      key: "buddy",
+      icon: "pairs",
+      kicker: `${meName ? `${meName} ơi, ` : ""}người chơi cùng bạn nhiều nhất`,
+      big: mine[0].name,
+      bigSmall: true,
+      lines: [`${mine[0].sessions} buổi cùng sân`, ...(mine[1] ? [`Theo sau: ${mine[1].name} (${mine[1].sessions} buổi)`] : [])],
+    });
+  }
+  const others = titles.filter((t) => t.key !== "regular" && t.key !== "fast_payer").slice(0, 4);
+  if (others.length) {
+    cards.push({ key: "titles", icon: "cup", kicker: "Danh hiệu hiếm", big: "", title: "", rows: others.map((t) => ({ name: t.name, title: t.title, note: t.note })) });
+  }
+  cards.push({
+    key: "outro",
+    icon: "racket",
+    kicker: "Cảm ơn cả nhóm",
+    big: year ? `Hẹn ${Number(d.period.key) + 1}!` : "Hẹn buổi tới!",
+    bigSmall: true,
+    lines: ["Chia tiền sân, cầu trong 1 phút", "bằng SmashPay · miễn phí"],
+  });
+  return cards.map((c, i) => ({ ...c, theme: STORY_THEMES[i % STORY_THEMES.length], page: i + 1, pages: 0, groupName: d.group_name || "", kickerTop: kicker }));
+}
+
+function drawStoryBadge(ctx, text, cx, y, theme) {
+  const label = `✦ ${text} ✦`;
+  ctx.font = `800 44px ${SHARE_FONT}`;
+  const w = Math.min(STORY_W - 160, ctx.measureText(label).width + 90);
+  const x = cx - w / 2;
+  const grad = ctx.createLinearGradient(x, y, x + w, y + 92);
+  grad.addColorStop(0, "#fde68a");
+  grad.addColorStop(0.5, "#fbcfe8");
+  grad.addColorStop(1, "#c4b5fd");
+  ctx.fillStyle = grad;
+  roundRect(ctx, x, y, w, 92, 46);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "rgba(255,255,255,0.9)";
+  ctx.stroke();
+  ctx.fillStyle = theme.ink;
+  ctx.textAlign = "center";
+  ctx.fillText(fitText(ctx, label, w - 40), cx, y + 62);
+  drawSparkle(ctx, x + 6, y + 8, 16, "#facc15");
+  drawSparkle(ctx, x + w - 8, y + 84, 12, "#f472b6");
+}
+
+async function drawStoryCard(canvas, card, refLink) {
+  canvas.width = STORY_W;
+  canvas.height = STORY_H;
+  const ctx = canvas.getContext("2d");
+  const t = card.theme;
+  const cx = STORY_W / 2;
+  const bg = ctx.createLinearGradient(0, 0, 0, STORY_H);
+  bg.addColorStop(0, t.top);
+  bg.addColorStop(1, t.bottom);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, STORY_W, STORY_H);
+  // Soft blobs and sparkles, the same pastel look as the app's own pictures.
+  ctx.fillStyle = t.blob;
+  [[160, 260, 220], [930, 520, 260], [120, 1500, 240], [960, 1700, 200]].forEach(([x, y, r]) => {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  [[880, 200, 22, "#facc15"], [180, 720, 16, "#f472b6"], [900, 1240, 18, "#facc15"], [220, 1660, 14, "#ffffff"]].forEach(([x, y, r, c]) =>
+    drawSparkle(ctx, x, y, r, c)
+  );
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = t.soft;
+  ctx.font = `700 40px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, `${card.kickerTop}${card.groupName ? ` · ${card.groupName}` : ""}`, STORY_W - 160), cx, 150);
+
+  const icon = await storyIcon(card.icon || "recap");
+  const iconSize = 280;
+  let y = card.rows ? 300 : 460;
+  if (icon) {
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.beginPath();
+    ctx.arc(cx, y + iconSize / 2, iconSize / 2 + 40, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.drawImage(icon, cx - iconSize / 2, y, iconSize, iconSize);
+  }
+  y += iconSize + 150;
+
+  ctx.fillStyle = t.soft;
+  ctx.font = `700 54px ${SHARE_FONT}`;
+  wrapLines(ctx, card.kicker, STORY_W - 180).slice(0, 2).forEach((line) => {
+    ctx.fillText(line, cx, y);
+    y += 70;
+  });
+  y += 40;
+
+  if (card.rows) {
+    card.rows.forEach((row) => {
+      ctx.fillStyle = "rgba(255,255,255,0.82)";
+      roundRect(ctx, 110, y, STORY_W - 220, 200, 36);
+      ctx.fill();
+      ctx.fillStyle = t.accent;
+      ctx.font = `800 40px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, `✦ ${row.title} ✦`, STORY_W - 300), cx, y + 62);
+      ctx.fillStyle = t.ink;
+      ctx.font = `800 52px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, row.name, STORY_W - 300), cx, y + 128);
+      ctx.fillStyle = t.soft;
+      ctx.font = `600 34px ${SHARE_FONT}`;
+      ctx.fillText(fitText(ctx, row.note, STORY_W - 300), cx, y + 178);
+      y += 230;
+    });
+  } else {
+    if (card.big) {
+      ctx.fillStyle = t.ink;
+      let size = card.bigSmall ? 120 : 260;
+      ctx.font = `900 ${size}px ${SHARE_FONT}`;
+      while (size > 64 && ctx.measureText(card.big).width > STORY_W - 160) {
+        size -= 8;
+        ctx.font = `900 ${size}px ${SHARE_FONT}`;
+      }
+      y += size * 0.8;
+      ctx.fillText(card.big, cx, y);
+      y += card.bigSmall ? 70 : 40;
+    }
+    if (card.title) {
+      ctx.fillStyle = t.soft;
+      ctx.font = `800 64px ${SHARE_FONT}`;
+      ctx.fillText(card.title, cx, y + 40);
+      y += 110;
+    }
+    if (card.badge) {
+      y += 10;
+      drawStoryBadge(ctx, card.badge, cx, y, t);
+      y += 140;
+    }
+    ctx.fillStyle = t.ink;
+    ctx.font = `600 46px ${SHARE_FONT}`;
+    (card.lines || []).forEach((line) => {
+      wrapLines(ctx, line, STORY_W - 200).slice(0, 2).forEach((part) => {
+        ctx.fillText(part, cx, y + 30);
+        y += 64;
+      });
+    });
+  }
+
+  // Page dots and the small SmashPay link in the corner.
+  const dots = card.pages;
+  for (let i = 0; i < dots; i += 1) {
+    ctx.fillStyle = i === card.page - 1 ? t.accent : "rgba(255,255,255,0.8)";
+    ctx.beginPath();
+    ctx.arc(cx - (dots - 1) * 18 + i * 36, STORY_H - 190, 9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.textAlign = "right";
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  const linkText = refLink.replace(/^https?:\/\//, "");
+  ctx.font = `700 30px ${SHARE_FONT}`;
+  const lw = Math.min(STORY_W - 120, ctx.measureText(linkText).width + 150);
+  roundRect(ctx, STORY_W - 60 - lw, STORY_H - 130, lw, 72, 36);
+  ctx.fill();
+  ctx.fillStyle = t.soft;
+  ctx.fillText(fitText(ctx, `🏸 ${linkText}`, lw - 40), STORY_W - 84, STORY_H - 82);
+  ctx.textAlign = "left";
+}
+
+async function buildRecapStory() {
+  const d = recapState.data;
+  if (!d || storyState.building) return;
+  storyState.building = true;
+  const body = document.getElementById("recap-story-body");
+  if (body) body.innerHTML = `<p class="muted small">Đang vẽ bộ thẻ…</p>`;
+  try {
+    const ref = await loadReferral();
+    const refLink = referralUrl(ref);
+    const cards = storyCards(d, recapMe());
+    cards.forEach((c) => (c.pages = cards.length));
+    storyState.urls.forEach((u) => URL.revokeObjectURL(u));
+    storyState.cards = cards;
+    storyState.files = [];
+    storyState.urls = [];
+    for (const card of cards) {
+      const canvas = document.createElement("canvas");
+      await drawStoryCard(canvas, card, refLink);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("Trình duyệt không tạo được ảnh.");
+      storyState.files.push(new File([blob], `smashpay-nhin-lai-${d.period.key}-${card.page}.png`, { type: "image/png" }));
+      storyState.urls.push(URL.createObjectURL(blob));
+    }
+    storyState.index = Math.min(storyState.index, cards.length - 1);
+    storyState.period = d.period.key;
+    renderRecapStory();
+  } catch (err) {
+    if (body) body.innerHTML = `<p class="muted small">${escapeHtml(err.message || "Không vẽ được bộ thẻ.")}</p>`;
+  } finally {
+    storyState.building = false;
+  }
+}
+
+function renderRecapStory() {
+  const body = document.getElementById("recap-story-body");
+  const d = recapState.data;
+  if (!body || !d) return;
+  const i = storyState.index;
+  const people = (d.money.members || []).filter((p) => p.sessions > 0);
+  const me = recapMe();
+  body.innerHTML = `
+    <div class="story-stage">
+      <button type="button" class="story-nav story-prev" data-story-step="-1" aria-label="Thẻ trước"${i === 0 ? " disabled" : ""}>‹</button>
+      <img class="story-img" src="${storyState.urls[i] || ""}" alt="Thẻ ${i + 1}/${storyState.cards.length}" />
+      <button type="button" class="story-nav story-next" data-story-step="1" aria-label="Thẻ sau"${i >= storyState.cards.length - 1 ? " disabled" : ""}>›</button>
+    </div>
+    <div class="story-dots">${storyState.cards.map((_, k) => `<button type="button" class="story-dot${k === i ? " is-on" : ""}" data-story-go="${k}" aria-label="Thẻ ${k + 1}"></button>`).join("")}</div>
+    ${
+      people.length >= 2
+        ? `<label class="story-me">Bạn là ai? <small class="muted">(để có thẻ "người chơi cùng bạn nhiều nhất", máy này nhớ)</small>
+            <select id="recap-story-me">
+              <option value="">— Chọn tên của bạn —</option>
+              ${people.map((p) => `<option value="${p.member_id}"${p.member_id === me ? " selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+            </select>
+          </label>`
+        : ""
+    }
+    <div class="story-actions">
+      <button type="button" class="btn btn-primary" data-story-save="one">${iconImg("picture")} Lưu thẻ này</button>
+      <button type="button" class="btn btn-secondary" data-story-save="all">Lưu cả bộ (${storyState.cards.length} thẻ)</button>
+    </div>
+    <p class="muted small story-hint">Điện thoại không có nút chia sẻ thì ảnh được tải về máy. Có thể nhấn giữ ảnh để lưu.</p>`;
+}
+
+async function saveStoryFiles(which) {
+  const files = which === "all" ? storyState.files : [storyState.files[storyState.index]].filter(Boolean);
+  if (!files.length) return;
+  trackMonetizationEvent("recap_story", which === "all" ? "save_all" : "save_one");
+  if (navigator.canShare && navigator.share && navigator.canShare({ files })) {
+    try {
+      await navigator.share({ files, title: "Nhìn lại cùng nhóm" });
+      trackMonetizationEvent("recap_story", "native");
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  files.forEach((file, k) => {
+    setTimeout(() => {
+      const url = URL.createObjectURL(file);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }, k * 400);
+  });
+  trackMonetizationEvent("recap_story", "download");
+  showToast(files.length > 1 ? `Đang tải ${files.length} ảnh về máy…` : "Đã tải ảnh về máy.");
+}
+
+function openRecapStory() {
+  if (!recapState.data) return;
+  trackMonetizationEvent("recap_story", "open");
+  storyState.index = 0;
+  openModal("modal-recap-story");
+  buildRecapStory();
+}
+
+function bindStoryEvents() {
+  const modal = document.getElementById("modal-recap-story");
+  if (!modal) return;
+  modal.addEventListener("click", (e) => {
+    const step = e.target.closest("[data-story-step]");
+    const go = e.target.closest("[data-story-go]");
+    const save = e.target.closest("[data-story-save]");
+    if (step || go) {
+      const next = go ? Number(go.dataset.storyGo) : storyState.index + Number(step.dataset.storyStep);
+      storyState.index = Math.max(0, Math.min(storyState.cards.length - 1, next));
+      renderRecapStory();
+    } else if (save) {
+      saveStoryFiles(save.dataset.storySave);
+    }
+  });
+  modal.addEventListener("change", (e) => {
+    if (e.target.id !== "recap-story-me") return;
+    if (e.target.value) localStorage.setItem(recapMeKey(), e.target.value);
+    else localStorage.removeItem(recapMeKey());
+    buildRecapStory();
+  });
+  let startX = null;
+  modal.addEventListener("touchstart", (e) => {
+    if (e.target.closest(".story-stage")) startX = e.touches[0].clientX;
+  }, { passive: true });
+  modal.addEventListener("touchend", (e) => {
+    if (startX === null) return;
+    const dx = e.changedTouches[0].clientX - startX;
+    startX = null;
+    if (Math.abs(dx) < 40) return;
+    storyState.index = Math.max(0, Math.min(storyState.cards.length - 1, storyState.index + (dx < 0 ? 1 : -1)));
+    renderRecapStory();
+  }, { passive: true });
+}
+
+// ---------- Trang trả tiền của một buổi (/?tra=<token>) ----------
+// The link at the end of the short Zalo message. Whoever opens it picks their own name
+// and sees only their own transfers, with copy buttons, a QR to save and "Mình đã chuyển"
+// (a report a device of the group confirms). After paying: an invite to make their own
+// group (?ref=…&src=pay), never before or during the transfer.
+
+const PAY_ME_KEY = "smashpay.payMe";
+const BANK_APP_KEY = "smashpay.bankApp";
+const payPublic = { token: "", data: null, busy: false, qrFiles: {} };
+
+function payMeFor(token) {
+  try {
+    return Number(JSON.parse(localStorage.getItem(PAY_ME_KEY) || "{}")[token]) || 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function savePayMe(token, memberId) {
+  let all = {};
+  try {
+    all = JSON.parse(localStorage.getItem(PAY_ME_KEY) || "{}") || {};
+  } catch (_) {}
+  if (memberId) all[token] = memberId;
+  else delete all[token];
+  const keys = Object.keys(all);
+  if (keys.length > 40) delete all[keys[0]];
+  localStorage.setItem(PAY_ME_KEY, JSON.stringify(all));
+}
+
+async function payPublicApi(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { "Content-Type": "application/json", "X-Device-Key": signupDeviceKey(), ...(opts.headers || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(errorDetail(data, "Có lỗi xảy ra, thử lại nhé."));
+  return data;
+}
+
+function payPublicPath(extra = "") {
+  const me = payMeFor(payPublic.token);
+  return `/api/public/pay/${payPublic.token}${extra}${me ? `${extra.includes("?") ? "&" : "?"}me=${me}` : ""}`;
+}
+
+async function openPublicPay(token) {
+  payPublic.token = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  if (!payPublic.token) return;
+  openModal("modal-pay-public");
+  const body = document.getElementById("pay-public-body");
+  if (body && !payPublic.data) body.innerHTML = `<p class="muted small">Đang mở trang trả tiền…</p>`;
+  try {
+    payPublic.data = await payPublicApi(payPublicPath());
+    trackMonetizationEvent("pay_open", payPublic.data.me ? "me" : "pick");
+  } catch (err) {
+    payPublic.data = null;
+    if (body) body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderPublicPay();
+}
+
+function payShortDate(iso) {
+  const d = String(iso || "").slice(0, 10).split("-");
+  return d.length === 3 ? `${d[2]}/${d[1]}` : "";
+}
+
+function payInviteHtml(d) {
+  if (!d.ref_code) return "";
+  return `<div class="pay-invite">
+    ${iconImg("racket", "ico-lg")}
+    <div>
+      <p><strong>Nhóm bạn cũng chơi cầu?</strong> Tạo buổi chơi và chia tiền miễn phí — không cần cài app.</p>
+      <button type="button" class="btn btn-secondary btn-sm" data-pay-invite>Tạo nhóm của bạn</button>
+    </div>
+  </div>`;
+}
+
+function bankDeeplinkUrl(p, appId) {
+  const f = state.monetization?.features || {};
+  if (!f.bank_deeplink || !f.deeplink_template || !appId) return "";
+  const bank = (VIETQR_BANK_CODES[String(p.bank_id || "").toUpperCase()] || p.bank_id || "").toString();
+  return f.deeplink_template
+    .replace("{app}", encodeURIComponent(appId))
+    .replace("{account}", encodeURIComponent(p.account_no || ""))
+    .replace("{bank}", encodeURIComponent(bank))
+    .replace("{amount}", encodeURIComponent(String(Math.round(Number(p.amount) || 0))))
+    .replace("{note}", encodeURIComponent(p.note || ""));
+}
+
+function bankAppHtml(p, key) {
+  const f = state.monetization?.features || {};
+  if (!f.bank_deeplink || !(f.deeplink_apps || []).length || !p.account_no) return "";
+  const chosen = localStorage.getItem(BANK_APP_KEY) || "";
+  const url = bankDeeplinkUrl(p, chosen);
+  return `<div class="pay-bankapp">
+    <select data-bankapp-pick="${escapeHtml(key)}" aria-label="App ngân hàng của bạn">
+      <option value="">— App ngân hàng của bạn —</option>
+      ${f.deeplink_apps.map((a) => `<option value="${escapeHtml(a.id)}"${a.id === chosen ? " selected" : ""}>${escapeHtml(a.name)}</option>`).join("")}
+    </select>
+    ${url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(url)}" rel="noopener" data-bankapp-open>Mở app ngân hàng</a>` : ""}
+  </div>`;
+}
+
+function payCopyButtonsHtml(p, key, withAcc = true) {
+  return `<div class="pay-copy-row">
+    ${withAcc && p.account_no ? `<button type="button" class="btn btn-ghost btn-sm" data-pay-copy="acc" data-key="${escapeHtml(key)}">Chép STK</button>` : ""}
+    <button type="button" class="btn btn-ghost btn-sm" data-pay-copy="amount" data-key="${escapeHtml(key)}">Chép số tiền</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-pay-copy="note" data-key="${escapeHtml(key)}">Chép nội dung</button>
+  </div>`;
+}
+
+function renderPublicPay() {
+  const d = payPublic.data;
+  const body = document.getElementById("pay-public-body");
+  if (!d || !body) return;
+  const s = d.session;
+  const head = `<div class="pay-head">
+      ${iconImg("racket", "ico-lg")}
+      <div><small>${escapeHtml(d.group_name)}</small><h4>${escapeHtml(s.title)} · ${escapeHtml(payShortDate(s.played_at))}</h4></div>
+    </div>
+    <p class="pay-summary">👥 ${d.people} người${d.per_person ? ` · 💸 ~${vnd(d.per_person)}/người` : ""} · ✅ ${d.done}/${d.people} bạn đã xong</p>`;
+  if (!d.me) {
+    body.innerHTML = `${head}
+      <p class="pay-ask">Bạn là ai? Chọn tên mình để xem số tiền và mã QR của bạn.</p>
+      <div class="fundpub-names">${d.names
+        .map(
+          (n) => `<button type="button" class="fundpub-name" data-pay-pick="${n.id}">
+            <span class="avatar-sm" style="${getAvatarStyle(n.name, n.id)}">${getInitials(n.name)}</span>
+            <span>${escapeHtml(n.name)}</span>
+          </button>`
+        )
+        .join("")}</div>
+      <p class="fundpub-privacy">🔒 Trang này không ghi ai chưa trả. Mỗi người chỉ cần xem phần của mình.</p>`;
+    return;
+  }
+  const me = d.me;
+  const open = me.pays.filter((p) => !p.is_paid);
+  let main = "";
+  if (!me.pays.length) {
+    main = me.receive_count
+      ? `<div class="pay-done">🙌 Bạn đã ứng tiền buổi này — sẽ nhận <strong>${vnd(me.receive_total)}</strong> từ ${me.receive_count} bạn${
+          me.receive_open ? ` (còn chờ ${vnd(me.receive_open)})` : ", đã nhận đủ"
+        }.</div>`
+      : `<div class="pay-done">🎉 Bạn không phải chuyển cho ai buổi này.</div>`;
+  } else {
+    main = me.pays
+      .map((p, i) => {
+        const key = String(i);
+        if (p.is_paid) {
+          return `<div class="pay-card is-paid">✅ Đã trả <strong>${vnd(p.amount)}</strong> cho ${escapeHtml(p.to_name)}${
+            p.paid_at ? ` · ${escapeHtml(formatPaidTime(p.paid_at))}` : ""
+          }</div>`;
+        }
+        const qr = p.bank_id && p.account_no
+          ? `<img class="pay-qr" alt="Mã VietQR ${vnd(p.amount)}" src="${escapeHtml(
+              buildVietQrUrl({
+                bankId: p.bank_id,
+                accountNo: p.account_no,
+                accountName: p.account_name || removeVietnameseTones(p.to_name).toUpperCase(),
+                amount: p.amount,
+                addInfo: p.note,
+              })
+            )}" />`
+          : `<p class="muted small">${escapeHtml(p.to_name)} chưa thêm số tài khoản vào app — hỏi trong nhóm nhé.</p>`;
+        const claim = p.claim
+          ? `<p class="pay-claim">⏳ Đã báo chuyển ${escapeHtml(formatPaidTime(p.claim.created_at))} · chờ ${escapeHtml(p.to_name)} xác nhận${
+              p.claim.mine ? ` <button type="button" class="btn-link-tip" data-pay-cancel="${p.claim.id}">Hủy</button>` : ""
+            }</p>`
+          : `<button type="button" class="btn btn-primary pay-paid" data-pay-paid="${key}">Mình đã chuyển</button>
+             <small class="muted">Bấm sau khi chuyển xong — ${escapeHtml(p.to_name)} kiểm tra tài khoản rồi xác nhận.</small>`;
+        return `<div class="pay-card">
+          <div class="pay-card-head"><span>Chuyển cho <strong>${escapeHtml(p.to_name)}</strong></span><strong class="pay-amount">${vnd(p.amount)}</strong></div>
+          ${qr}
+          ${
+            p.account_no
+              ? `<p class="pay-acc"><strong>${escapeHtml(p.bank_id)} · ${escapeHtml(p.account_no)}</strong>${p.account_name ? ` · ${escapeHtml(p.account_name)}` : ""}<br><small>Nội dung: ${escapeHtml(p.note)}${p.autopay ? " · ⚡ tiền về là tự đánh dấu" : ""}</small></p>`
+              : ""
+          }
+          ${payCopyButtonsHtml(p, key)}
+          <div class="pay-tools">
+            ${p.bank_id && p.account_no ? `<button type="button" class="btn btn-secondary btn-sm" data-pay-saveqr="${key}">${iconImg("picture")} Lưu mã QR</button>` : ""}
+          </div>
+          ${bankAppHtml(p, key)}
+          ${claim}
+        </div>`;
+      })
+      .join("");
+  }
+  const showInvite = !open.length || open.some((p) => p.claim);
+  body.innerHTML = `${head}
+    <div class="fundpub-me">
+      <span class="avatar-sm" style="${getAvatarStyle(me.name, me.member_id)}">${getInitials(me.name)}</span>
+      <div><small>Phần của bạn${me.consumed ? `: ${vnd(me.consumed)}` : ""}</small><h4>${escapeHtml(me.name)}</h4></div>
+      <button type="button" class="btn-link-tip" data-pay-switch>Không phải bạn?</button>
+    </div>
+    ${main}
+    ${showInvite ? payInviteHtml(d) : ""}`;
+  prepareQrFiles(me.pays);
+}
+
+async function prepareQrFiles(pays) {
+  // Ready before the tap: iPhone only opens the share sheet straight from a tap.
+  payPublic.qrFiles = {};
+  const ref = payPublic.data?.ref_code;
+  const link = `${window.location.origin}/?ref=${encodeURIComponent(ref || "")}&src=qr`;
+  for (let i = 0; i < pays.length; i += 1) {
+    const p = pays[i];
+    if (p.is_paid || !p.bank_id || !p.account_no) continue;
+    try {
+      payPublic.qrFiles[String(i)] = await buildQrPicture({ ...p, toName: p.to_name }, ref ? link : window.location.origin);
+    } catch (_) {}
+  }
+}
+
+// A PNG of the VietQR with a small "Chia tiền bằng SmashPay" corner, drawn on the phone
+// (img.vietqr.io allows cross-origin reads of its SVG).
+async function buildQrPicture(p, refLink) {
+  const url = buildVietQrUrl({
+    bankId: p.bank_id,
+    accountNo: p.account_no,
+    accountName: p.account_name || removeVietnameseTones(p.toName || "").toUpperCase(),
+    amount: p.amount,
+    addInfo: p.note,
+  });
+  const res = await fetch(url, { mode: "cors" });
+  if (!res.ok) throw new Error("Không tải được mã QR.");
+  const svg = await res.blob();
+  const objectUrl = URL.createObjectURL(svg);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("Không vẽ được mã QR."));
+      im.src = objectUrl;
+    });
+    const W = 900;
+    const ratio = (img.naturalHeight || img.height || 1) / (img.naturalWidth || img.width || 1);
+    const qrW = 760;
+    const qrH = Math.round(qrW * ratio);
+    const H = 150 + qrH + 170;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#065f46";
+    ctx.textAlign = "center";
+    ctx.font = `800 42px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, `Chuyển cho ${p.toName || ""} · ${vnd(p.amount)}`, W - 80), W / 2, 70);
+    ctx.fillStyle = "#57534e";
+    ctx.font = `600 28px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, `Nội dung: ${p.note || ""}`, W - 80), W / 2, 116);
+    ctx.drawImage(img, (W - qrW) / 2, 140, qrW, qrH);
+    // Small corner: where the picture came from.
+    const y = H - 110;
+    ctx.fillStyle = "#ecfdf5";
+    roundRect(ctx, 40, y, W - 80, 80, 40);
+    ctx.fill();
+    ctx.fillStyle = "#047857";
+    ctx.font = `700 28px ${SHARE_FONT}`;
+    // A picture's link cannot be tapped: the site name is enough.
+    ctx.fillText(fitText(ctx, `Chia tiền bằng SmashPay · ${String(refLink || "").replace(/^https?:\/\//, "").split(/[/?#]/)[0]}`, W - 140), W / 2, y + 50);
+    ctx.textAlign = "left";
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("Trình duyệt không tạo được ảnh.");
+    return new File([blob], `ma-qr-${removeVietnameseTones(p.toName || "chuyen-khoan").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`, { type: "image/png" });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function shareOrDownloadFile(file, title) {
+  if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title });
+      return "native";
+    } catch (err) {
+      if (err && err.name === "AbortError") return "abort";
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return "download";
+}
+
+function flashCopied(btn, label = "Đã chép") {
+  if (!btn) return;
+  if (!btn.dataset.label) btn.dataset.label = btn.innerHTML;
+  btn.innerHTML = `✓ ${label}`;
+  btn.classList.add("is-copied");
+  clearTimeout(btn._copiedTimer);
+  btn._copiedTimer = setTimeout(() => {
+    btn.innerHTML = btn.dataset.label;
+    btn.classList.remove("is-copied");
+  }, 2000);
+}
+
+function copyPlain(text, btn, okToast) {
+  // Called straight from the tap (no await before it): iPhone refuses clipboard writes later.
+  const done = () => {
+    flashCopied(btn);
+    if (okToast) showToast(okToast);
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => {
+      window.prompt("Chép nội dung bên dưới:", text);
+      done();
+    });
+  } else {
+    window.prompt("Chép nội dung bên dưới:", text);
+    done();
+  }
+}
+
+function payCopyValue(p, what) {
+  if (what === "acc") return String(p.account_no || "").replace(/\s+/g, "");
+  if (what === "amount") return String(Math.round(Number(p.amount) || 0));
+  return String(p.note || "");
+}
+
+function bindPublicPayEvents() {
+  const body = document.getElementById("pay-public-body");
+  if (!body) return;
+  body.addEventListener("change", (e) => {
+    const pick = e.target.closest("[data-bankapp-pick]");
+    if (!pick) return;
+    if (pick.value) localStorage.setItem(BANK_APP_KEY, pick.value);
+    else localStorage.removeItem(BANK_APP_KEY);
+    renderPublicPay();
+  });
+  body.addEventListener("click", async (e) => {
+    const d = payPublic.data;
+    if (!d) return;
+    const pick = e.target.closest("[data-pay-pick]");
+    if (pick) {
+      savePayMe(payPublic.token, Number(pick.dataset.payPick));
+      return openPublicPay(payPublic.token);
+    }
+    if (e.target.closest("[data-pay-switch]")) {
+      savePayMe(payPublic.token, 0);
+      return openPublicPay(payPublic.token);
+    }
+    const copy = e.target.closest("[data-pay-copy]");
+    if (copy && d.me) {
+      const p = d.me.pays[Number(copy.dataset.key)];
+      if (!p) return;
+      trackMonetizationEvent("pay_copy", copy.dataset.payCopy);
+      return copyPlain(payCopyValue(p, copy.dataset.payCopy), copy);
+    }
+    const save = e.target.closest("[data-pay-saveqr]");
+    if (save && d.me) {
+      const file = payPublic.qrFiles[save.dataset.paySaveqr];
+      if (!file) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
+      trackMonetizationEvent("pay_copy", "save_qr");
+      const how = await shareOrDownloadFile(file, "Mã VietQR");
+      if (how === "download") showToast("Đã tải mã QR về máy.");
+      return;
+    }
+    if (e.target.closest("[data-bankapp-open]")) trackMonetizationEvent("pay_copy", "bank_app");
+    const paid = e.target.closest("[data-pay-paid]");
+    if (paid && d.me && !payPublic.busy) {
+      const p = d.me.pays[Number(paid.dataset.payPaid)];
+      if (!p) return;
+      payPublic.busy = true;
+      paid.disabled = true;
+      try {
+        payPublic.data = await payPublicApi(`/api/public/pay/${payPublic.token}/claims`, {
+          method: "POST",
+          body: JSON.stringify({ from_member_id: d.me.member_id, to_member_id: p.to_member_id, device_key: signupDeviceKey() }),
+        });
+        showToast(`Đã báo ${p.to_name}. Cảm ơn bạn! 🙏`);
+        renderPublicPay();
+      } catch (err) {
+        showToast(err.message);
+        paid.disabled = false;
+      } finally {
+        payPublic.busy = false;
+      }
+      return;
+    }
+    const cancel = e.target.closest("[data-pay-cancel]");
+    if (cancel) {
+      try {
+        payPublic.data = await payPublicApi(payPublicPath(`/claims/${Number(cancel.dataset.payCancel)}/cancel`), {
+          method: "POST",
+          body: JSON.stringify({ device_key: signupDeviceKey() }),
+        });
+        renderPublicPay();
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+    if (e.target.closest("[data-pay-invite]") && d.ref_code) {
+      localStorage.setItem(REFERRAL_KEY, JSON.stringify({ code: d.ref_code, at: Date.now(), src: "pay" }));
+      trackMonetizationEvent("ref_open", "pay");
+      closeModal("modal-pay-public");
+      await openGroupGate(true);
+      document.getElementById("group-create-name")?.focus();
+    }
+  });
+}
+
+// ---------- Trong app: báo "Mình đã chuyển", tin Zalo ngắn, chuyển khoản nhanh ----------
+
+window.confirmPayClaim = async function (claimId, ok) {
+  try {
+    state.current = await api(`/api/settlement-claims/${claimId}/${ok ? "confirm" : "dismiss"}`, { method: "POST" });
+    renderCurrentSession();
+    await loadSessions();
+    showToast(ok ? "Đã đánh dấu đã trả 👍" : "Đã bỏ lần báo này.");
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+function payClaimHtml(s) {
+  if (!s.claim || s.is_paid) return "";
+  return `<div class="claim-row">📩 <span><strong>${escapeHtml(s.from_name)}</strong> báo đã chuyển ${escapeHtml(formatPaidTime(s.claim.created_at))}</span>
+    <button type="button" class="btn btn-primary btn-xs" onclick="confirmPayClaim(${s.claim.id}, true)">Đã nhận</button>
+    <button type="button" class="btn btn-ghost btn-xs" onclick="confirmPayClaim(${s.claim.id}, false)">Chưa thấy</button>
+  </div>`;
+}
+
+const payLinks = {};
+
+async function ensurePayLink(sessionId) {
+  if (!sessionId || payLinks[sessionId]) return payLinks[sessionId] || "";
+  try {
+    const data = await api(`/api/sessions/${sessionId}/pay-link`, { method: "POST" });
+    payLinks[sessionId] = `${window.location.origin}/?tra=${encodeURIComponent(data.token)}`;
+  } catch (_) {}
+  return payLinks[sessionId] || "";
+}
+
+function zaloGreetingLine() {
+  const g = noticeState.greeting;
+  return g && g.zalo_line && noticeState.enabled ? String(g.zalo_line) : "";
+}
+
+function shortZaloText(includeGreeting) {
+  const { session, summary, settlements, participants } = state.current;
+  const people = (participants || []).length;
+  const owing = new Set(settlements.filter((s) => !s.is_paid).map((s) => Number(s.from_member_id)));
+  const done = (participants || []).filter((p) => !owing.has(Number(p.id))).length;
+  const per = people ? Math.round(summary.total_spent / people / 1000) * 1000 : 0;
+  const lines = [`🏸 ${session.title} · ${payShortDate(session.played_at)}`];
+  lines.push(`👥 ${people} người${per ? ` · 💸 ${vnd(per)}/người` : ""}`);
+  if (!settlements.length) lines.push("✅ Không ai phải chuyển khoản buổi này.");
+  else if (done >= people) lines.push("✅ Cả nhóm đã trả đủ, cảm ơn mọi người! 🎉");
+  else lines.push(`✅ ${done}/${people} bạn đã trả, còn ${people - done} bạn nhé!`);
+  const greeting = includeGreeting ? zaloGreetingLine() : "";
+  if (greeting) lines.push(greeting);
+  const link = payLinks[session.id] || "";
+  if (link) lines.push(`👉 ${link}`);
+  return lines.join("\n");
+}
+
+function renderZaloShortExtras() {
+  const box = document.getElementById("zalo-greeting-toggle");
+  if (!box) return;
+  const line = zaloGreetingLine();
+  box.classList.toggle("hidden", !line);
+  if (line) {
+    const label = box.querySelector("span");
+    if (label) label.textContent = `Kèm lời chúc: ${line}`;
+  }
+}
+
+function copyZaloShort() {
+  if (!state.current) return;
+  const btn = document.getElementById("btn-zalo-short");
+  const withGreeting = document.getElementById("zalo-greeting-check")?.checked !== false;
+  const text = shortZaloText(withGreeting);
+  trackMonetizationEvent("zalo_short", payLinks[state.current.session.id] ? "link" : "nolink");
+  copyPlain(text, btn, "Đã chép tin. Dán vào nhóm Zalo nhé!");
+  if (!payLinks[state.current.session.id]) ensurePayLink(state.current.session.id);
+}
+
+// QR popup in the app: copy amount / note, save the QR picture, open the bank app.
+let qrModalFile = null;
+
+async function renderQrQuick(s, addInfo) {
+  const box = document.getElementById("qr-quick");
+  if (!box) return;
+  qrModalFile = null;
+  const p = { bank_id: s.to_bank_id, account_no: s.to_account_no, account_name: s.to_account_name, amount: s.amount, note: addInfo, to_name: s.to_name };
+  state.qrQuick = p;
+  // "Copy STK" is already the popup's own button below.
+  box.innerHTML = `${payCopyButtonsHtml(p, "qr", false)}
+    ${s.to_bank_id && s.to_account_no ? `<div class="pay-tools"><button type="button" class="btn btn-secondary btn-sm" data-qr-save>${iconImg("picture")} Lưu mã QR</button></div>` : ""}
+    ${bankAppHtml(p, "qr")}`;
+  if (s.to_bank_id && s.to_account_no) {
+    try {
+      const ref = await loadReferral();
+      qrModalFile = await buildQrPicture({ ...p, toName: s.to_name }, ref?.ref_code ? `${window.location.origin}/?ref=${ref.ref_code}&src=qr` : window.location.origin);
+    } catch (_) {}
+  }
+}
+
+function bindQrQuickEvents() {
+  const box = document.getElementById("qr-quick");
+  if (!box) return;
+  box.addEventListener("click", async (e) => {
+    const p = state.qrQuick;
+    if (!p) return;
+    const copy = e.target.closest("[data-pay-copy]");
+    if (copy) return copyPlain(payCopyValue(p, copy.dataset.payCopy), copy);
+    if (e.target.closest("[data-qr-save]")) {
+      if (!qrModalFile) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
+      const how = await shareOrDownloadFile(qrModalFile, "Mã VietQR");
+      if (how === "download") showToast("Đã tải mã QR về máy.");
+    }
+  });
+  box.addEventListener("change", (e) => {
+    const pick = e.target.closest("[data-bankapp-pick]");
+    if (!pick || !state.qrQuick) return;
+    if (pick.value) localStorage.setItem(BANK_APP_KEY, pick.value);
+    else localStorage.removeItem(BANK_APP_KEY);
+    const holder = box.querySelector(".pay-bankapp");
+    if (holder) holder.outerHTML = bankAppHtml(state.qrQuick, "qr");
   });
 }
 
@@ -14907,6 +20684,8 @@ function bindGrowthEvents() {
   bindMatchUndoEvents();
   bindTournamentEvents();
   bindRecapEvents();
+  bindNoticeEvents();
+  bindStoryEvents();
   bindAffiliateCarousel();
   document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-open-advisor]");
@@ -14915,6 +20694,12 @@ function bindGrowthEvents() {
   document.getElementById("btn-footer-referral")?.addEventListener("click", shareReferral);
   document.getElementById("btn-share-image")?.addEventListener("click", openShareImage);
   document.getElementById("btn-share-image-native")?.addEventListener("click", shareImageNative);
+  document.getElementById("btn-share-image-copy")?.addEventListener("click", () => {
+    const text = state.shareImageText || "";
+    (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+      .then(() => showToast("Đã sao chép chữ kèm link. Dán vào tin nhắn nhé!"))
+      .catch(() => window.prompt("Sao chép chữ:", text));
+  });
   document.getElementById("btn-share-image-download")?.addEventListener("click", () =>
     trackMonetizationEvent("share_image", "download")
   );
@@ -14928,6 +20713,994 @@ function bindGrowthEvents() {
     }
     const offer = e.target.closest("[data-bank-offer]");
     if (offer) trackMonetizationEvent("bank_offer_click", offer.dataset.bankOffer);
+  });
+}
+
+// ---------- Buổi Khai xuân (Đợt 4.4) ----------
+// The first session from mùng 1 to Rằm tháng Giêng: a lì xì per player (a greeting and a
+// New Year title, no money, no draw), a "Khai xuân" badge until next Tết, a free PRO month
+// for the group, and an owner-only "Quay may mắn" (who the group treats to a drink) that
+// never touches any amount. Theme per year: khai_xuan.json on the server.
+
+const khaiXuanState = { data: null, groupId: 0, at: 0, loading: null, lixiFor: 0, opened: false, spinning: false };
+const KHAI_XUAN_TTL_MS = 60 * 1000;
+
+function loadKhaiXuan(force = false) {
+  if (!state.group) return Promise.resolve(null);
+  const gid = state.group.id;
+  const fresh = khaiXuanState.groupId === gid && Date.now() - khaiXuanState.at < KHAI_XUAN_TTL_MS;
+  if (fresh && !force) return Promise.resolve(khaiXuanState.data);
+  if (khaiXuanState.loading && !force) return khaiXuanState.loading;
+  if (khaiXuanState.groupId !== gid) {
+    khaiXuanState.data = null;
+    renderKhaiXuanCard();
+  }
+  khaiXuanState.loading = api("/api/khai-xuan")
+    .then((data) => {
+      Object.assign(khaiXuanState, { data, groupId: gid, at: Date.now() });
+      if (data?.gift?.new && state.group?.id === gid) {
+        state.group.is_pro = true;
+        state.group.pro_until = data.gift.until;
+        applyProGroupUi();
+        showToast(`🧧 Lì xì Khai xuân: cả nhóm được dùng PRO miễn phí tới hết ${formatDateVi(data.gift.until)}!`);
+      }
+      renderKhaiXuanCard();
+      renderSessionKhaiXuan();
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      khaiXuanState.loading = null;
+    });
+  return khaiXuanState.loading;
+}
+
+// A session in the season window may have just become the Khai xuân one (or got its costs).
+function maybeLoadKhaiXuan(session) {
+  const d = khaiXuanState.data;
+  if (!session || !d?.season) return;
+  const day = String(session.played_at || "").slice(0, 10);
+  if (day >= d.season.from && day <= d.season.to && (!d.session || d.session.id === session.id || !d.gift?.granted)) {
+    if (Date.now() - khaiXuanState.at > 15 * 1000) loadKhaiXuan(true);
+  }
+}
+
+function khaiXuanOf(sessionId) {
+  const d = khaiXuanState.data;
+  return d && d.session && Number(d.session.id) === Number(sessionId) ? d : null;
+}
+
+function khaiXuanBadgeHtml(memberId) {
+  const d = khaiXuanState.data;
+  if (!d?.badge || !(d.badge.member_ids || []).includes(Number(memberId))) return "";
+  const label = escapeHtml(d.badge.label);
+  return ` <img class="kx-badge" src="/static/img/icons/mai.svg" alt="${label}" title="Huy hiệu ${label}" />`;
+}
+
+function khaiXuanTitleSuggestion() {
+  const d = khaiXuanState.data;
+  return d?.active && !d.session && d.season ? `${d.season.name} ${d.season.year}` : "";
+}
+
+function khaiXuanGiftLine(d) {
+  const gift = d.gift || {};
+  if (gift.granted) return `🎁 Quà Khai xuân: cả nhóm dùng PRO miễn phí tới hết ${formatDateVi(gift.until)}`;
+  if (d.active && gift.months) return `🎁 Buổi có từ 2 người và có khoản chi là cả nhóm được tặng ${gift.months} tháng PRO`;
+  return "";
+}
+
+function renderKhaiXuanCard() {
+  const card = document.getElementById("khai-xuan-card");
+  if (!card) return;
+  const d = state.group ? khaiXuanState.data : null;
+  const show = Boolean(d?.season && (d.session || d.active));
+  card.classList.toggle("hidden", !show);
+  if (!show) {
+    card.innerHTML = "";
+    return;
+  }
+  const s = d.season;
+  const head = `
+    <div class="kx-head">
+      <img class="kx-head-ico" src="/static/img/icons/mai.svg" alt="" aria-hidden="true" />
+      <div><strong>${escapeHtml(s.name)} ${s.year}</strong><small>Năm ${escapeHtml(s.lunar_year)} · ${formatDateVi(s.from)} – ${formatDateVi(s.to)}</small></div>
+    </div>`;
+  const gift = khaiXuanGiftLine(d);
+  if (!d.session) {
+    card.innerHTML = `${head}
+      <p>Buổi đầu tiên của nhóm từ mùng 1 tới Rằm tháng Giêng là <strong>${escapeHtml(s.name)}</strong>: ai có mặt cũng được 1 bao lì xì lời chúc và huy hiệu “${escapeHtml(s.badge)}” giữ cả năm.</p>
+      ${gift ? `<p class="kx-gift">${escapeHtml(gift)}</p>` : ""}
+      <button type="button" class="btn btn-primary btn-gradient btn-sm" data-kx-create>+ Tạo ${escapeHtml(s.name)}</button>`;
+    return;
+  }
+  const people = Object.values(d.lixi || {});
+  card.innerHTML = `${head}
+    <p class="kx-holders"><img class="kx-badge" src="/static/img/icons/mai.svg" alt="" aria-hidden="true" /> Huy hiệu “${escapeHtml(s.badge)}”: ${people
+      .slice(0, 12)
+      .map((p) => `<span>${escapeHtml(p.name)}</span>`)
+      .join("")}${people.length > 12 ? `<span>+${people.length - 12}</span>` : ""}</p>
+    ${d.session.lucky ? `<p class="kx-lucky-line">${escapeHtml(d.session.lucky.line)}</p>` : ""}
+    ${gift ? `<p class="kx-gift">${escapeHtml(gift)}</p>` : ""}
+    <div class="kx-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-kx-lixi>Mở lì xì</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-kx-open-session="${Number(d.session.id)}">Xem buổi</button>
+    </div>`;
+}
+
+function renderSessionKhaiXuan() {
+  const box = document.getElementById("session-khai-xuan");
+  if (!box) return;
+  const session = state.current?.session;
+  const d = session ? khaiXuanOf(session.id) : null;
+  document.getElementById("session-workspace")?.classList.toggle("is-khai-xuan", Boolean(d));
+  box.classList.toggle("hidden", !d);
+  if (!d) {
+    box.innerHTML = "";
+    return;
+  }
+  const s = d.season;
+  const lucky = d.session.lucky;
+  const owner = state.group?.role === "owner";
+  const enough = Object.keys(d.lixi || {}).length >= 2;
+  const gift = khaiXuanGiftLine(d);
+  const prize = lucky?.prize;
+  let luckyHtml = "";
+  if (lucky) {
+    luckyHtml = `
+      <div class="kx-lucky-result">
+        <strong id="kx-lucky-name">${escapeHtml(lucky.line)}</strong>
+        <small>${lucky.spins > 1 ? `Đã quay ${lucky.spins} lần · ` : ""}Không đổi số tiền của ai.</small>
+        ${
+          prize
+            ? `<div class="kx-prize"><span class="ad-label">Tài trợ</span> ${escapeHtml(prize.partner || "Đối tác")}: ${escapeHtml(prize.label)} · mã <strong>${escapeHtml(prize.code)}</strong>${
+                prize.url ? ` · <a href="${escapeHtml(prize.url)}" target="_blank" rel="sponsored nofollow noopener">Xem</a>` : ""
+              }</div>`
+            : ""
+        }
+        <div class="kx-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-kx-lucky-copy>Copy gửi Zalo</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-kx-lucky-image>Ảnh gửi nhóm</button>
+          ${owner ? `<button type="button" class="btn btn-ghost btn-sm" data-kx-spin>Quay lại</button>` : ""}
+        </div>
+      </div>`;
+  } else if (owner && enough) {
+    luckyHtml = `
+      <div class="kx-lucky">
+        <div><strong>Quay may mắn</strong><small>Chọn ngẫu nhiên 1 người được cả nhóm bao nước. Không đổi số tiền của ai, không ai mất gì.</small></div>
+        <button type="button" class="btn btn-secondary btn-sm" data-kx-spin>Quay may mắn</button>
+      </div>`;
+  }
+  box.innerHTML = `
+    <div class="kx-head">
+      <img class="kx-head-ico" src="/static/img/icons/lixi.svg" alt="" aria-hidden="true" />
+      <div><strong>${escapeHtml(s.name)} ${s.year} 🌸</strong><small>Năm ${escapeHtml(s.lunar_year)} · mỗi người một bao lì xì lời chúc</small></div>
+      <button type="button" class="btn btn-primary btn-sm" data-kx-lixi>Mở lì xì</button>
+    </div>
+    ${gift ? `<p class="kx-gift">${escapeHtml(gift)}</p>` : ""}
+    <div id="kx-lucky-slot">${luckyHtml}</div>`;
+}
+
+function lixiOpenedKey() {
+  return "smashpay.lixiOpened";
+}
+
+function lixiWasOpened(memberId) {
+  try {
+    const all = JSON.parse(localStorage.getItem(lixiOpenedKey()) || "{}") || {};
+    const d = khaiXuanState.data;
+    return Boolean(d && (all[`${state.group?.id}:${d.season?.year}`] || []).includes(Number(memberId)));
+  } catch (_) {
+    return false;
+  }
+}
+
+function markLixiOpened(memberId) {
+  const d = khaiXuanState.data;
+  if (!d) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(lixiOpenedKey()) || "{}") || {};
+    const key = `${state.group?.id}:${d.season?.year}`;
+    all[key] = Array.from(new Set([...(all[key] || []), Number(memberId)]));
+    localStorage.setItem(lixiOpenedKey(), JSON.stringify(all));
+  } catch (_) {}
+}
+
+function openLixi() {
+  const d = khaiXuanState.data;
+  if (!d?.session) return;
+  const ids = Object.keys(d.lixi || {}).map(Number);
+  const me = getMe();
+  khaiXuanState.lixiFor = ids.includes(me) ? me : 0;
+  khaiXuanState.opened = false;
+  document.getElementById("lixi-modal-title").textContent = `Lì xì ${d.season.badge}`;
+  renderLixi();
+  openModal("modal-lixi");
+}
+
+function renderLixi() {
+  const body = document.getElementById("lixi-body");
+  const d = khaiXuanState.data;
+  if (!body || !d?.session) return;
+  const people = Object.entries(d.lixi || {}).map(([id, v]) => ({ id: Number(id), ...v }));
+  const pick = people.find((p) => p.id === khaiXuanState.lixiFor);
+  const chips = people
+    .map(
+      (p) =>
+        `<button type="button" class="pick-chip${p.id === khaiXuanState.lixiFor ? " active" : ""}" data-lixi-pick="${p.id}">${escapeHtml(p.name)}${
+          lixiWasOpened(p.id) ? " ✓" : ""
+        }</button>`
+    )
+    .join("");
+  if (!pick) {
+    body.innerHTML = `
+      <p class="muted small">Bao lì xì có lời chúc và danh hiệu năm mới — không có tiền, ai cũng có một bao.</p>
+      <span class="field-label">Bạn là ai?</span>
+      <div class="pick-row lixi-people">${chips}</div>`;
+    return;
+  }
+  if (!khaiXuanState.opened) {
+    body.innerHTML = `
+      <div class="pick-row lixi-people">${chips}</div>
+      <button type="button" class="lixi-envelope" data-lixi-open aria-label="Mở bao lì xì của ${escapeHtml(pick.name)}">
+        <img src="/static/img/icons/lixi.svg" alt="" aria-hidden="true" />
+        <span>Chạm để mở lì xì của <strong>${escapeHtml(pick.name)}</strong></span>
+      </button>`;
+    return;
+  }
+  body.innerHTML = `
+    <div class="pick-row lixi-people">${chips}</div>
+    <div class="lixi-reveal">
+      <img class="lixi-reveal-ico" src="/static/img/icons/mai.svg" alt="" aria-hidden="true" />
+      <small>Danh hiệu năm ${escapeHtml(d.season.lunar_year)} của ${escapeHtml(pick.name)}</small>
+      <strong class="lixi-title">${escapeHtml(pick.title)}</strong>
+      <p class="lixi-greeting">${escapeHtml(pick.greeting)}</p>
+      <span class="kx-pill"><img class="kx-badge" src="/static/img/icons/mai.svg" alt="" aria-hidden="true" /> ${escapeHtml(d.season.badge)}</span>
+    </div>
+    <div class="kx-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-lixi-image>Ảnh khung Tết</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-lixi-copy>Copy lời chúc</button>
+    </div>`;
+}
+
+function lixiText(pick) {
+  const d = khaiXuanState.data;
+  return `🧧 Lì xì ${d.season.badge} của ${pick.name}\n🏅 ${pick.title}\n🌸 ${pick.greeting}`;
+}
+
+function luckyText() {
+  const d = khaiXuanState.data;
+  const lucky = d?.session?.lucky;
+  if (!lucky) return "";
+  return `🎲 Quay may mắn ${d.season.name} ${d.season.year}\n${lucky.line}\n(Chỉ cho vui — tiền buổi chơi không đổi.)`;
+}
+
+async function spinLucky() {
+  const d = khaiXuanState.data;
+  if (!d?.session || khaiXuanState.spinning) return;
+  const again = Boolean(d.session.lucky);
+  const ask = again
+    ? "Quay lại lần nữa? Cả nhóm sẽ thấy số lần đã quay."
+    : "Quay chọn 1 người được cả nhóm bao nước?\nKhông đổi số tiền của ai.";
+  if (!confirm(ask)) return;
+  khaiXuanState.spinning = true;
+  const slot = document.getElementById("kx-lucky-slot");
+  const names = Object.values(d.lixi || {}).map((p) => p.name);
+  let timer = null;
+  const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (slot && !calm) {
+    let i = 0;
+    slot.innerHTML = `<div class="kx-lucky-result is-spinning"><strong id="kx-spin-name"></strong><small>Đang quay…</small></div>`;
+    timer = setInterval(() => {
+      const el = document.getElementById("kx-spin-name");
+      if (el) el.textContent = names[i++ % names.length];
+    }, 90);
+  }
+  try {
+    const [lucky] = await Promise.all([
+      api(`/api/sessions/${d.session.id}/lucky`, { method: "POST" }),
+      new Promise((r) => setTimeout(r, calm ? 0 : 1400)),
+    ]);
+    d.session.lucky = lucky;
+    trackMonetizationEvent("khai_xuan", again ? "lucky_again" : "lucky_ui");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (timer) clearInterval(timer);
+    khaiXuanState.spinning = false;
+    renderSessionKhaiXuan();
+    renderKhaiXuanCard();
+  }
+}
+
+async function drawKhaiXuanImage(kind, pick) {
+  const d = khaiXuanState.data;
+  const W = 1080;
+  const H = 1350;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const [mai, lixi, ref] = await Promise.all([storyIcon("mai"), storyIcon("lixi"), loadReferral()]);
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#fff1f2");
+  bg.addColorStop(1, "#ffe4e6");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  // Tết frame: gold double border with blossoms in the corners.
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = "#f59e0b";
+  roundRect(ctx, 34, 34, W - 68, H - 68, 48);
+  ctx.stroke();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "#fbbf24";
+  ctx.setLineDash([10, 14]);
+  roundRect(ctx, 62, 62, W - 124, H - 124, 36);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (mai) {
+    ctx.drawImage(mai, 46, 46, 170, 170);
+    ctx.drawImage(mai, W - 216, H - 216, 170, 170);
+    ctx.globalAlpha = 0.55;
+    ctx.drawImage(mai, W - 170, 70, 100, 100);
+    ctx.drawImage(mai, 70, H - 170, 100, 100);
+    ctx.globalAlpha = 1;
+  }
+  if (lixi) ctx.drawImage(lixi, W / 2 - 90, 120, 180, 180);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#b91c1c";
+  ctx.font = `800 46px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, `${d.season.name} ${d.season.year}`, W - 300), W / 2, 360);
+  ctx.fillStyle = "#9f1239";
+  ctx.font = `600 32px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, `${state.group?.name || "Nhóm cầu lông"} · năm ${d.season.lunar_year}`, W - 260), W / 2, 412);
+  // Name card
+  const cardY = 470;
+  const cardH = 560;
+  ctx.fillStyle = "#ffffff";
+  roundRect(ctx, 130, cardY, W - 260, cardH, 40);
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = "#fca5a5";
+  ctx.stroke();
+  ctx.fillStyle = "#7f1d1d";
+  if (kind === "lucky") {
+    const lucky = d.session.lucky;
+    ctx.font = `700 34px ${SHARE_FONT}`;
+    ctx.fillText("🎲 Quay may mắn", W / 2, cardY + 90);
+    ctx.font = `800 84px ${SHARE_FONT}`;
+    ctx.fillStyle = "#dc2626";
+    ctx.fillText(fitText(ctx, lucky.name, W - 340), W / 2, cardY + 230);
+    ctx.fillStyle = "#7f1d1d";
+    ctx.font = `600 40px ${SHARE_FONT}`;
+    ctx.fillText("được cả nhóm bao nước!", W / 2, cardY + 310);
+    ctx.font = `500 28px ${SHARE_FONT}`;
+    ctx.fillStyle = "#9f1239";
+    ctx.fillText("Chỉ cho vui — tiền buổi chơi không đổi.", W / 2, cardY + 400);
+  } else {
+    ctx.font = `800 76px ${SHARE_FONT}`;
+    ctx.fillText(fitText(ctx, pick.name, W - 340), W / 2, cardY + 120);
+    ctx.font = `800 46px ${SHARE_FONT}`;
+    ctx.fillStyle = "#dc2626";
+    ctx.fillText(fitText(ctx, `🏅 ${pick.title}`, W - 340), W / 2, cardY + 210);
+    ctx.font = `500 36px ${SHARE_FONT}`;
+    ctx.fillStyle = "#7f1d1d";
+    wrapLines(ctx, pick.greeting, W - 380)
+      .slice(0, 4)
+      .forEach((line, i) => ctx.fillText(line, W / 2, cardY + 300 + i * 52));
+  }
+  // Badge pill
+  ctx.font = `700 32px ${SHARE_FONT}`;
+  const badge = `🌸 ${d.season.badge}`;
+  const bw = ctx.measureText(badge).width + 70;
+  ctx.fillStyle = "#fef3c7";
+  roundRect(ctx, W / 2 - bw / 2, cardY + cardH - 100, bw, 64, 32);
+  ctx.fill();
+  ctx.fillStyle = "#92400e";
+  ctx.fillText(badge, W / 2, cardY + cardH - 57);
+  // Footer
+  ctx.fillStyle = "#9f1239";
+  ctx.font = `600 30px ${SHARE_FONT}`;
+  ctx.fillText("Chia tiền cầu lông trong 1 phút · miễn phí", W / 2, H - 200);
+  ctx.font = `500 28px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, referralUrl(ref).replace(/^https?:\/\//, ""), W - 360), W / 2, H - 156);
+  return canvas;
+}
+
+async function shareKhaiXuanImage(kind) {
+  const d = khaiXuanState.data;
+  if (!d?.session) return;
+  const people = Object.entries(d.lixi || {}).map(([id, v]) => ({ id: Number(id), ...v }));
+  const pick = people.find((p) => p.id === khaiXuanState.lixiFor);
+  if (kind === "lixi" && !pick) return;
+  try {
+    const canvas = await drawKhaiXuanImage(kind, pick);
+    await presentShareImage(canvas, {
+      fileName: kind === "lucky" ? `quay-may-man-${d.season.year}.png` : `li-xi-${d.season.year}.png`,
+      text: kind === "lucky" ? luckyText() : lixiText(pick),
+      title: kind === "lucky" ? "Quay may mắn" : `Lì xì ${d.season.badge}`,
+      hint: "Gửi vào nhóm Zalo cho cả nhóm cùng vui nhé!",
+      source: "khai_xuan",
+    });
+  } catch (err) {
+    showToast(err.message || "Không tạo được ảnh.");
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (!(t instanceof Element)) return;
+  if (t.closest("[data-kx-lixi]")) return openLixi();
+  if (t.closest("[data-kx-spin]")) return spinLucky();
+  if (t.closest("[data-kx-create]")) return openNewSessionModal();
+  const open = t.closest("[data-kx-open-session]");
+  if (open) {
+    switchTab("session");
+    return openSession(Number(open.dataset.kxOpenSession));
+  }
+  if (t.closest("[data-kx-lucky-copy]")) {
+    trackMonetizationEvent("khai_xuan", "lucky_copy");
+    return copyPlain(luckyText(), t.closest("button"), "Đã copy — dán vào nhóm Zalo nhé!");
+  }
+  if (t.closest("[data-kx-lucky-image]")) return shareKhaiXuanImage("lucky");
+  const pickBtn = t.closest("[data-lixi-pick]");
+  if (pickBtn) {
+    khaiXuanState.lixiFor = Number(pickBtn.dataset.lixiPick);
+    khaiXuanState.opened = lixiWasOpened(khaiXuanState.lixiFor);
+    return renderLixi();
+  }
+  if (t.closest("[data-lixi-open]")) {
+    khaiXuanState.opened = true;
+    markLixiOpened(khaiXuanState.lixiFor);
+    trackMonetizationEvent("khai_xuan", "lixi_open");
+    renderLixi();
+    document.querySelector(".lixi-reveal")?.classList.add("is-new");
+    return;
+  }
+  if (t.closest("[data-lixi-image]")) return shareKhaiXuanImage("lixi");
+  if (t.closest("[data-lixi-copy]")) {
+    const d = khaiXuanState.data;
+    const pick = d?.lixi?.[String(khaiXuanState.lixiFor)];
+    if (pick) copyPlain(lixiText(pick), t.closest("button"), "Đã copy lời chúc!");
+  }
+});
+
+// ---------- Tích cầu cho cả nhóm (Đợt 4.5) ----------
+// A session of 4+ people, all paid = +1 shuttle for the group (2 sessions a week at most).
+// Shown per person ("Lan góp 4 quả") so the group sees whose evenings filled the tube.
+
+const pointsState = { data: null, groupId: 0, at: 0, loading: null, tube: 6 };
+
+function loadShuttlePoints(force = false) {
+  if (!state.group) return Promise.resolve(null);
+  const gid = state.group.id;
+  if (!force && pointsState.groupId === gid && Date.now() - pointsState.at < 60 * 1000) return Promise.resolve(pointsState.data);
+  if (pointsState.loading && !force) return pointsState.loading;
+  if (pointsState.groupId !== gid) {
+    pointsState.data = null;
+    renderShuttlePointsCard();
+  }
+  pointsState.loading = api("/api/shuttle-points")
+    .then((data) => {
+      Object.assign(pointsState, { data, groupId: gid, at: Date.now() });
+      renderShuttlePointsCard();
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      pointsState.loading = null;
+    });
+  return pointsState.loading;
+}
+
+function quaText(milli) {
+  const n = Math.round((Number(milli) || 0) / 100) / 10;
+  return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ",");
+}
+
+function renderShuttlePointsCard() {
+  const card = document.getElementById("shuttle-points-card");
+  if (!card) return;
+  const d = state.group ? pointsState.data : null;
+  card.classList.toggle("hidden", !d);
+  if (!d) {
+    card.innerHTML = "";
+    return;
+  }
+  const owner = state.group?.role === "owner";
+  const pct = Math.min(100, Math.round((d.available / Math.max(1, d.next_cost)) * 100));
+  const me = getMe();
+  const mine = d.contributors.find((c) => c.member_id === me);
+  const top = d.contributors[0];
+  const pending = (d.redemptions || []).find((r) => r.status === "pending");
+  const people = d.contributors
+    .slice(0, 6)
+    .map(
+      (c, i) => `
+        <li${c.member_id === me ? ' class="is-me"' : ""}>
+          <span>${escapeHtml(c.name)}${i === 0 && d.contributors.length > 1 && c.milli > d.contributors[1].milli ? ' <span class="sp-top">Góp nhiều nhất</span>' : ""}</span>
+          <strong>góp ${quaText(c.milli)} quả</strong>
+        </li>`
+    )
+    .join("");
+  const tubes = Object.entries(d.tubes || {})
+    .map(([size, cost]) => {
+      const ok = d.redeem_open && owner && d.available >= cost && !pending;
+      return `<button type="button" class="btn ${ok ? "btn-primary" : "btn-secondary"} btn-sm" data-sp-redeem="${size}" ${ok ? "" : "disabled"}>Đổi ống ${size} · ${cost} quả</button>`;
+    })
+    .join("");
+  const leftLine =
+    d.available >= d.next_cost
+      ? `Đủ đổi ống ${d.next_tube} quả rồi! 🎉`
+      : `Còn <strong>${d.left} quả</strong> nữa là đổi được ống ${d.next_tube}`;
+  card.innerHTML = `
+    <div class="sp-head">
+      <img class="sp-ico" src="/static/img/icons/tube.svg" alt="" aria-hidden="true" />
+      <div><strong>Tích cầu cho cả nhóm</strong><small>Buổi từ ${d.min_players} người, cả nhóm trả đủ tiền = +1 quả</small></div>
+      <span class="sp-total">${d.available}<small>quả</small></span>
+    </div>
+    <div class="sp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${d.next_cost}" aria-valuenow="${Math.min(d.available, d.next_cost)}"><i style="width:${pct}%"></i></div>
+    <p class="sp-left">${leftLine}</p>
+    <p class="muted small">Tính các buổi từ ${formatDateVi(d.counted_from)} · tối đa ${d.week_cap} buổi/tuần (tuần này ${d.this_week}) · Buổi Khai xuân ×2 · mỗi nhóm bạn giới thiệu chơi buổi đầu +2 quả</p>
+    ${mine ? `<p class="sp-mine">Bạn đã góp <strong>${quaText(mine.milli)} quả</strong> cho nhóm 💪</p>` : ""}
+    <ul class="sp-people">${people}
+      ${d.gift ? `<li class="sp-gift"><span>Quà SmashPay${d.referrals ? ` (nhóm mới + ${d.referrals} nhóm giới thiệu)` : " (nhóm mới)"}</span><strong>${d.gift} quả</strong></li>` : ""}
+      ${d.league ? `<li class="sp-gift"><span>Thưởng thi đua giữa các nhóm</span><strong>${d.league} quả</strong></li>` : ""}
+    </ul>
+    ${top && d.contributors.length > 6 ? `<p class="muted small">… và ${d.contributors.length - 6} người khác</p>` : ""}
+    ${
+      pending
+        ? `<p class="sp-pending">⏳ Đang chờ giao ống ${pending.tube} quả${owner ? ` · <button type="button" class="link-btn" data-sp-cancel="${pending.id}">Hủy yêu cầu</button>` : ""}</p>`
+        : ""
+    }
+    <div class="kx-actions">${tubes}</div>
+    ${d.redeem_open ? (owner ? "" : `<p class="muted small">Chủ nhóm bấm đổi khi đủ quả.</p>`) : `<p class="muted small">Đổi ống cầu sắp mở — quả đã tích vẫn giữ nguyên.</p>`}`;
+}
+
+function openShuttleRedeem(size) {
+  const d = pointsState.data;
+  if (!d) return;
+  pointsState.tube = Number(size) || 6;
+  const row = document.getElementById("redeem-tube-row");
+  if (row) {
+    row.innerHTML = Object.entries(d.tubes)
+      .map(
+        ([s, cost]) =>
+          `<button type="button" class="pick-chip${Number(s) === pointsState.tube ? " active" : ""}" data-redeem-tube="${s}" ${d.available < cost ? "disabled" : ""}>Ống ${s} quả · ${cost} điểm</button>`
+      )
+      .join("");
+  }
+  openModal("modal-shuttle-redeem");
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (!(t instanceof Element)) return;
+  const redeem = t.closest("[data-sp-redeem]");
+  if (redeem) return openShuttleRedeem(redeem.dataset.spRedeem);
+  const tube = t.closest("[data-redeem-tube]");
+  if (tube) {
+    pointsState.tube = Number(tube.dataset.redeemTube);
+    document.querySelectorAll("[data-redeem-tube]").forEach((b) => b.classList.toggle("active", b === tube));
+    return;
+  }
+  const cancel = t.closest("[data-sp-cancel]");
+  if (cancel) {
+    if (!confirm("Hủy yêu cầu đổi ống cầu? Quả được trả lại cho nhóm.")) return;
+    api(`/api/shuttle-points/redemptions/${cancel.dataset.spCancel}/cancel`, { method: "POST" })
+      .then((data) => {
+        Object.assign(pointsState, { data, at: Date.now() });
+        renderShuttlePointsCard();
+        showToast("Đã hủy, quả đã trả lại cho nhóm.");
+      })
+      .catch((err) => showToast(err.message));
+  }
+});
+
+document.addEventListener("submit", (e) => {
+  if (e.target?.id !== "form-shuttle-redeem") return;
+  e.preventDefault();
+  const btn = document.getElementById("btn-redeem-submit");
+  const body = {
+    tube: pointsState.tube,
+    recipient: document.getElementById("input-redeem-recipient").value.trim(),
+    phone: document.getElementById("input-redeem-phone").value.trim(),
+    address: document.getElementById("input-redeem-address").value.trim(),
+    note: document.getElementById("input-redeem-note").value.trim(),
+  };
+  if (!body.recipient || !body.phone || body.address.length < 5) return showToast("Điền tên, số điện thoại và địa chỉ giao nhé.");
+  btn.disabled = true;
+  api("/api/shuttle-points/redeem", { method: "POST", body: JSON.stringify(body) })
+    .then((data) => {
+      Object.assign(pointsState, { data, at: Date.now() });
+      renderShuttlePointsCard();
+      closeModal("modal-shuttle-redeem");
+      e.target.reset();
+      showToast(`Đã gửi yêu cầu đổi ống ${body.tube} quả 🎉 SmashPay sẽ liên hệ giao.`);
+    })
+    .catch((err) => showToast(err.message))
+    .finally(() => {
+      btn.disabled = false;
+    });
+});
+
+// ---------- Đăng nhập nhanh (Đợt 7) ----------
+// Optional. Paying, signing up and reading a group never need it: it keeps this phone's
+// groups and "bạn là ai" names when someone changes phones, and (only when the owner turns
+// on features.host_login) it is what makes a host a host. Buttons appear only for the
+// providers the owner registered, so nothing shows before that. The session lives in an
+// httpOnly cookie; the page never sees it.
+const LOGIN_OFFER_KEY = "smashpay.loginOfferHidden"; // ms until which the Thành tích offer stays hidden
+const LOGIN_OFFER_SNOOZE_MS = 30 * 86400000;
+const LOGIN_REASONS = {
+  account: "Đăng nhập để giữ nhóm và tên của bạn khi đổi máy hoặc dùng nhiều máy.",
+  gate: "Đăng nhập bằng cách bạn đã dùng trên máy cũ để mở lại nhóm và tên của bạn.",
+  host: "Nhóm này cần host đăng nhập để sửa buổi, đánh dấu đã thu và cài đặt. Đăng nhập 1 lần, đổi máy vẫn là host.",
+  create: "Tạo nhóm mới cần đăng nhập để nhóm không mất khi đổi máy.",
+  stats: "Đổi điện thoại vẫn giữ thành tích, điểm và tích cầu của bạn.",
+  add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
+};
+const loginState = { loaded: false, providers: [], hostLogin: false, account: null, groups: [], reason: "", linkTimer: null };
+
+async function loginApi(url, options = {}) {
+  const res = await fetch(url, {
+    credentials: "same-origin",
+    ...options,
+    headers: { "Content-Type": "application/json", "X-SmashPay-App": "1", ...(options.headers || {}) },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(errorDetail(body, "Có lỗi xảy ra"));
+  return body;
+}
+
+// Zalo and Messenger open links in their own browser. Put their own login first there, and
+// never send Google's login into it (Google refuses embedded browsers).
+function inAppBrowser() {
+  const ua = navigator.userAgent || "";
+  if (/Zalo/i.test(ua)) return "zalo";
+  if (/Messenger|Orca-Android|FB_IAB\/MESSENGER/i.test(ua)) return "messenger";
+  if (/FBAN|FBAV|FB_IAB|Instagram/i.test(ua)) return "facebook";
+  return "";
+}
+
+function loginProviderOrder(list) {
+  const rank = { zalo: 0, facebook: 1, google: 2 };
+  const app = inAppBrowser();
+  if (app === "messenger" || app === "facebook") rank.facebook = -1;
+  return [...(list || [])].sort((a, b) => (rank[a.id] ?? 9) - (rank[b.id] ?? 9));
+}
+
+function loginAvailable() {
+  return loginState.loaded && loginState.providers.length > 0;
+}
+
+async function loadLoginState() {
+  try {
+    const p = await loginApi("/api/auth/providers", { method: "GET" });
+    loginState.providers = Array.isArray(p.providers) ? p.providers : [];
+    loginState.hostLogin = Boolean(p.host_login);
+    const me = await loginApi("/api/account", { method: "GET" });
+    loginState.account = me.account || null;
+    loginState.groups = Array.isArray(me.groups) ? me.groups : [];
+  } catch (_) {}
+  loginState.loaded = true;
+  renderLoginUi();
+}
+
+function openLogin(reason = "account") {
+  loginState.reason = reason;
+  const have = new Set((loginState.account?.methods || []).map((m) => m.provider));
+  const list = loginProviderOrder(loginState.providers).filter((p) => reason !== "add" || !have.has(p.id));
+  document.getElementById("login-title").textContent = reason === "add" ? "Thêm cách đăng nhập" : "Đăng nhập";
+  document.getElementById("login-reason").textContent = LOGIN_REASONS[reason] || LOGIN_REASONS.account;
+  document.getElementById("login-google-inapp")?.classList.add("hidden");
+  document.getElementById("login-buttons").innerHTML = list.length
+    ? list
+        .map(
+          (p) => `<button type="button" class="btn login-btn login-btn-${escapeHtml(p.id)}" data-login-provider="${escapeHtml(p.id)}">
+            <span class="login-btn-mark" aria-hidden="true">${escapeHtml(p.label.charAt(0))}</span>Tiếp tục với ${escapeHtml(p.label)}
+          </button>`
+        )
+        .join("")
+    : `<p class="muted small">${
+        reason === "add" ? "Bạn đã nối đủ các cách đăng nhập đang mở." : "Chưa mở cách đăng nhập nào. Chủ web cần đăng ký app với Zalo / Facebook / Google trước."
+      }</p>`;
+  trackMonetizationEvent("login", `open_${reason}`);
+  openModal("modal-login");
+}
+
+function loginReturnPath() {
+  const params = new URLSearchParams(location.search);
+  params.delete("dang-nhap");
+  const q = params.toString();
+  return location.pathname + (q ? `?${q}` : "") + location.hash;
+}
+
+async function startLogin(provider) {
+  const app = inAppBrowser();
+  if (provider === "google" && app) {
+    document.getElementById("login-inapp-app").textContent = app === "zalo" ? "Zalo" : "Messenger / Facebook";
+    document.getElementById("login-google-inapp").classList.remove("hidden");
+    trackMonetizationEvent("login", "google_inapp");
+    return;
+  }
+  try {
+    const tokens = getSavedGroups().map((g) => g.token).filter(Boolean);
+    const body = await loginApi("/api/auth/start", {
+      method: "POST",
+      body: JSON.stringify({ provider, next: loginReturnPath(), tokens }),
+    });
+    trackMonetizationEvent("login", `start_${provider}`);
+    location.href = body.url;
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// Tie this phone's groups (and the name picked in "Bạn là ai") to the account.
+async function linkThisDevice() {
+  if (!loginState.account) return;
+  let meMap = {};
+  try {
+    meMap = JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {};
+  } catch (_) {}
+  const devices = getSavedGroups()
+    .filter((g) => g.token)
+    .map((g) => ({ token: g.token, member_id: Number(meMap[g.id]) || null }));
+  if (!devices.length) return;
+  try {
+    const body = await loginApi("/api/account/link-device", { method: "POST", body: JSON.stringify({ devices }) });
+    loginState.account = body.account || loginState.account;
+    loginState.groups = Array.isArray(body.groups) ? body.groups : loginState.groups;
+    renderLoginUi();
+  } catch (_) {}
+}
+
+function scheduleLoginLink() {
+  if (!loginState.account) return;
+  clearTimeout(loginState.linkTimer);
+  loginState.linkTimer = setTimeout(linkThisDevice, 800);
+}
+
+function restorableGroups() {
+  const here = new Set(getSavedGroups().map((g) => Number(g.id)));
+  return loginState.groups.filter((g) => !here.has(Number(g.group_id)));
+}
+
+async function enterAccountGroup(groupId, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const body = await loginApi(`/api/account/groups/${Number(groupId)}/enter`, { method: "POST" });
+    saveGroupRecord(body.group, body.token, body.group.role);
+    if (body.member_id) {
+      let all = {};
+      try {
+        all = JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {};
+      } catch (_) {}
+      all[body.group.id] = Number(body.member_id);
+      localStorage.setItem(ME_KEY, JSON.stringify(all));
+    }
+    localStorage.setItem(GROUP_TOKEN_KEY, body.token);
+    closeModal("modal-login");
+    closeGroupGate();
+    await enterGroup();
+    showToast(`Đã mở lại nhóm ${body.group.name} ✓`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function openMergeQuestion() {
+  try {
+    const q = await loginApi("/api/auth/merge", { method: "GET" });
+    const into = q.into || { name: "", methods: [] };
+    const ways = (acc) => (acc?.methods || []).map((m) => m.label).join(", ");
+    const who = (acc) => `<strong>${escapeHtml(acc?.name || "chưa đặt tên")}</strong> (${escapeHtml(ways(acc))})`;
+    const text = q.other
+      ? `Bạn vừa đăng nhập bằng <strong>${escapeHtml(q.provider_label)}</strong>. ${escapeHtml(q.provider_label)} này đang là một tài khoản riêng: ${who(q.other)}. Máy này lại đang dùng tài khoản ${who(into)}. Hai tài khoản là cùng một người?`
+      : `Bạn vừa đăng nhập bằng <strong>${escapeHtml(q.provider_label)}</strong> (${escapeHtml(q.name || "")}). Máy này đã dùng tài khoản ${who(into)}. Đây có phải cùng một người?`;
+    document.getElementById("login-merge-text").innerHTML = text;
+    document.getElementById("btn-login-merge-no").textContent = q.other ? "Không, giữ 2 tài khoản riêng" : "Không, tạo tài khoản mới";
+    openModal("modal-login-merge");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function answerMerge(accept) {
+  try {
+    const body = await loginApi("/api/auth/merge", { method: "POST", body: JSON.stringify({ accept }) });
+    loginState.account = body.account || null;
+    loginState.groups = Array.isArray(body.groups) ? body.groups : [];
+    closeModal("modal-login-merge");
+    // A "no" may be a shared phone: its groups stay with the other account.
+    if (accept) await linkThisDevice();
+    renderLoginUi();
+    if (state.group) enterGroup().catch(() => {}); // host rights may have changed
+    showToast(accept ? "Đã gộp làm một tài khoản ✓" : `Đã đăng nhập: ${loginState.account?.name || "tài khoản riêng"} ✓`);
+    if (!state.group && restorableGroups().length) openGroupGate();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function logoutLogin() {
+  if (!confirm("Đăng xuất tài khoản trên máy này? Các nhóm trên máy vẫn còn như cũ.")) return;
+  try {
+    await loginApi("/api/auth/logout", { method: "POST" });
+  } catch (_) {}
+  loginState.account = null;
+  loginState.groups = [];
+  renderLoginUi();
+  showToast("Đã đăng xuất");
+  if (state.group) enterGroup().catch(() => {}); // host rights may need the login again
+}
+
+async function deleteLoginAccount() {
+  const ok = confirm(
+    "Xóa tài khoản đăng nhập? SmashPay xóa tên và mã tài khoản Zalo / Facebook / Google đã lưu. Nhóm, tên trong nhóm, tiền và trận đấu vẫn giữ nguyên; máy này vẫn ở trong các nhóm như cũ."
+  );
+  if (!ok) return;
+  try {
+    await loginApi("/api/account", { method: "DELETE" });
+    loginState.account = null;
+    loginState.groups = [];
+    renderLoginUi();
+    showToast("Đã xóa tài khoản đăng nhập");
+    if (state.group) enterGroup().catch(() => {});
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function handleLoginReturn() {
+  const flag = new URLSearchParams(location.search).get("dang-nhap");
+  if (!flag) return;
+  history.replaceState(null, "", loginReturnPath());
+  if (flag === "ok" || flag === "them") {
+    await linkThisDevice();
+    showToast(flag === "them" ? "Đã thêm cách đăng nhập ✓" : `Đã đăng nhập ✓ ${loginState.account?.name || ""}`.trim());
+    if (!state.group && restorableGroups().length) openGroupGate();
+    if (state.group) enterGroup().catch(() => {}); // host rights may have changed
+  } else if (flag === "gop") {
+    openMergeQuestion();
+  } else if (flag === "huy") {
+    showToast("Bạn đã hủy đăng nhập.");
+  } else if (flag === "het-han") {
+    showToast("Lượt đăng nhập đã hết hạn. Bấm Đăng nhập lại nhé.");
+  } else {
+    showToast("Chưa đăng nhập được. Thử lại hoặc chọn cách khác nhé.");
+  }
+}
+
+function loginGroupsHtml(groups) {
+  return groups
+    .map(
+      (g) => `<div class="account-group-row">
+        <span><strong>${escapeHtml(g.name)}</strong> <small class="muted">${g.role === "owner" ? "host" : "thành viên"}${
+          g.member_name ? ` · ${escapeHtml(g.member_name)}` : ""
+        }</small></span>
+        <button type="button" class="btn btn-secondary btn-xs" data-login-enter="${Number(g.group_id)}">Mở lại</button>
+      </div>`
+    )
+    .join("");
+}
+
+function renderGateLogin() {
+  const box = document.getElementById("gate-login-box");
+  if (!box) return;
+  box.classList.toggle("hidden", !loginAvailable());
+  if (!loginAvailable()) return;
+  const acc = loginState.account;
+  const groups = restorableGroups();
+  if (!acc) {
+    box.innerHTML = `${iconImg("key")}<span>Đổi máy? Đăng nhập để mở lại các nhóm của bạn.</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-open-login="gate">Đăng nhập</button>`;
+    return;
+  }
+  box.innerHTML = `${iconImg("key")}<span>Đã đăng nhập: <strong>${escapeHtml(acc.name || "bạn")}</strong>${
+    groups.length ? ` · ${groups.length} nhóm chưa mở trên máy này` : ""
+  }</span>${groups.length ? `<div class="account-groups">${loginGroupsHtml(groups)}</div>` : ""}`;
+}
+
+function renderAccountCard() {
+  const el = document.getElementById("account-card");
+  if (!el) return;
+  const show = loginAvailable() && Boolean(state.group);
+  el.classList.toggle("hidden", !show);
+  if (!show) return;
+  const acc = loginState.account;
+  const host = state.group.role === "owner" || state.group.host_needs_login;
+  if (!acc) {
+    el.innerHTML = `<div class="account-head">${iconImg("key", "ico-title")}<div>
+        <h3>${host ? "Giữ quyền host khi đổi máy" : "Giữ tên và thành tích khi đổi máy"}</h3>
+        <p class="muted small">${
+          host
+            ? "Đăng nhập 1 lần bằng Zalo, Facebook hoặc Google: đổi điện thoại vẫn là host, không cần mã chủ."
+            : "Không bắt buộc, trả tiền vẫn như cũ. Đăng nhập thì máy mới nhận ra bạn ngay: giữ nhóm, tên, điểm và tích cầu."
+        }</p></div></div>
+      <button type="button" class="btn btn-primary btn-sm" data-open-login="account">Đăng nhập</button>`;
+    return;
+  }
+  const have = new Set((acc.methods || []).map((m) => m.provider));
+  const more = loginState.providers.some((p) => !have.has(p.id));
+  const groups = restorableGroups();
+  el.innerHTML = `<div class="account-head">${iconImg("key", "ico-title")}<div>
+      <h3>Tài khoản: ${escapeHtml(acc.name || "bạn")}</h3>
+      <p class="muted small">Đăng nhập bằng ${(acc.methods || []).map((m) => `<span class="account-method">${escapeHtml(m.label)}</span>`).join(" ")}</p>
+    </div></div>
+    ${groups.length ? `<p class="small" style="margin:8px 0 4px;">Nhóm của bạn chưa mở trên máy này:</p><div class="account-groups">${loginGroupsHtml(groups)}</div>` : ""}
+    <div class="account-actions">
+      ${more ? `<button type="button" class="btn btn-secondary btn-sm" data-open-login="add">+ Thêm cách đăng nhập</button>` : ""}
+      <button type="button" class="btn btn-ghost btn-sm" data-login-logout>Đăng xuất</button>
+      <button type="button" class="btn btn-ghost btn-sm account-delete" data-login-delete>Xóa tài khoản</button>
+    </div>`;
+}
+
+function renderLoginOffer() {
+  const el = document.getElementById("login-offer-stats");
+  if (!el) return;
+  const snoozed = Date.now() < Number(localStorage.getItem(LOGIN_OFFER_KEY) || 0);
+  const show = loginAvailable() && Boolean(state.group) && !loginState.account && !snoozed;
+  el.classList.toggle("hidden", !show);
+  if (!show) return;
+  el.innerHTML = `${iconImg("medal", "ico-lg")}<div class="login-offer-text">
+      <strong>Đổi điện thoại vẫn giữ thành tích</strong>
+      <p class="muted small">Điểm, tiến bộ và tích cầu tính theo tên của bạn trong nhóm. Đăng nhập để máy mới nhận ra bạn ngay. Không bắt buộc.</p>
+    </div>
+    <div class="login-offer-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-open-login="stats">Đăng nhập</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-login-offer-later>Để sau</button>
+    </div>`;
+}
+
+function renderLoginUi() {
+  document.getElementById("host-login-bar")?.classList.toggle("hidden", !(state.group && state.group.host_needs_login));
+  renderAccountCard();
+  renderLoginOffer();
+  renderGateLogin();
+}
+
+function bindLoginEvents() {
+  document.addEventListener("click", (e) => {
+    const open = e.target.closest("[data-open-login]");
+    if (open) {
+      openLogin(open.dataset.openLogin);
+      return;
+    }
+    const provider = e.target.closest("[data-login-provider]");
+    if (provider) {
+      startLogin(provider.dataset.loginProvider);
+      return;
+    }
+    const merge = e.target.closest("[data-login-merge]");
+    if (merge) {
+      answerMerge(merge.dataset.loginMerge === "yes");
+      return;
+    }
+    const enter = e.target.closest("[data-login-enter]");
+    if (enter) {
+      enterAccountGroup(enter.dataset.loginEnter, enter);
+      return;
+    }
+    if (e.target.closest("[data-login-logout]")) {
+      logoutLogin();
+      return;
+    }
+    if (e.target.closest("[data-login-delete]")) {
+      deleteLoginAccount();
+      return;
+    }
+    if (e.target.closest("[data-login-offer-later]")) {
+      localStorage.setItem(LOGIN_OFFER_KEY, String(Date.now() + LOGIN_OFFER_SNOOZE_MS));
+      trackMonetizationEvent("login", "offer_later");
+      renderLoginOffer();
+      return;
+    }
+    if (e.target.closest("#btn-login-copy-link")) {
+      copyGroupText(location.href, "Đã sao chép link. Dán vào Chrome / Safari rồi đăng nhập nhé.");
+    }
   });
 }
 

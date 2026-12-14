@@ -13,16 +13,17 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 import fund_outlook
 from api.deps import require_access
 from api.ledger import _load_session_full
 from api.paycodes import fund_codes
 from api.routes_pro import _selling
-from api.schemas import FundEntryIn, FundSettingsIn
+from api.schemas import FundEntryIn, FundPickIn, FundSettingsIn
+from api.money_log import actor_of, add_log, fund_line
 from database import db_cursor
-from monetization import pro_is_active, pro_settings, record_monetization_event, today_vn
+from monetization import VN_TZ, pro_is_active, pro_settings, record_monetization_event, today_vn
 
 router = APIRouter()
 
@@ -209,7 +210,87 @@ def _recent_session_changes(cur, group_id: int) -> List[Dict[int, int]]:
     return [by_session[sid] for sid in ids]
 
 
+def fund_access(request: Request, access: Dict[str, Any] = Depends(require_access)) -> Dict[str, Any]:
+    """require_access plus the phone's own key (X-Device-Key), which says whose balance a
+    member phone may see (the same key the Sổ quỹ link page uses)."""
+    return {**access, "fund_device": str(request.headers.get("X-Device-Key") or "")[:64]}
+
+
+def device_member(cur, group_id: int, device_key: Optional[str]) -> Optional[int]:
+    key = str(device_key or "")
+    if len(key) < 16:
+        return None
+    cur.execute("SELECT member_id FROM fund_viewers WHERE group_id = ? AND device_key = ?", (group_id, key[:64]))
+    row = cur.fetchone()
+    return int(row["member_id"]) if row else None
+
+
+def claim_name(cur, group_id: int, member_id: int, device_key: str) -> bool:
+    """One name per phone, one phone per name (Sổ quỹ). True when a new claim was written."""
+    mine = device_member(cur, group_id, device_key)
+    if mine is not None and mine != member_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Máy này đã mở sổ quỹ của một người khác. Mỗi máy chỉ xem được 1 người — chọn nhầm thì nhờ thủ quỹ bấm “Mở lại”.",
+        )
+    if mine is not None:
+        return False
+    cur.execute("SELECT name FROM members WHERE id = ? AND group_id = ? AND is_active = 1", (member_id, group_id))
+    member = cur.fetchone()
+    if not member:
+        raise HTTPException(status_code=400, detail="Tên này không có trong nhóm.")
+    cur.execute("SELECT 1 FROM fund_viewers WHERE group_id = ? AND member_id = ?", (group_id, member_id))
+    if cur.fetchone():
+        raise HTTPException(
+            status_code=409,
+            detail=f"Sổ quỹ của {member['name']} đã được mở trên một máy khác. Nếu không phải bạn mở, nhờ thủ quỹ bấm “Mở lại”.",
+        )
+    now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    cur.execute(
+        "INSERT INTO fund_viewers (group_id, member_id, device_key, claimed_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
+        (group_id, member_id, device_key, now, now),
+    )
+    return True
+
+
+def _private_view(cur, access: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
+    """8.1: a member phone sees the fund total and its own balance only; hosts and the
+    holder's own phone see everyone. A phone that has not said who it is gets the names
+    (no money) to pick from."""
+    if access.get("role") == "owner" or not data.get("has_fund"):
+        return data
+    group_id = access["group_id"]
+    me = device_member(cur, group_id, access.get("fund_device"))
+    holder = data.get("holder")
+    if me is not None and holder and int(holder["member_id"]) == me:
+        return {**data, "me": me}
+    cur.execute("SELECT member_id FROM fund_viewers WHERE group_id = ?", (group_id,))
+    taken = {int(r["member_id"]) for r in cur.fetchall()}
+    names = [
+        {"member_id": m["member_id"], "name": m["name"], "taken": m["member_id"] in taken and m["member_id"] != me}
+        for m in data["members"]
+        if m.get("is_active")
+    ]
+    outlook = dict(data.get("outlook") or {})
+    if isinstance(outlook.get("members"), dict):
+        outlook["members"] = {k: v for k, v in outlook["members"].items() if me is not None and int(k) == me}
+    return {
+        **data,
+        "members": [m for m in data["members"] if me is not None and m["member_id"] == me],
+        "names": names,
+        "history": [h for h in data["history"] if me is not None and h.get("member_id") == me],
+        "claims": [],
+        "pay_codes": {k: v for k, v in (data.get("pay_codes") or {}).items() if me is not None and int(k) == me},
+        "private_view": True,
+        "me": me,
+    }
+
+
 def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
+    return _private_view(cur, access, _full_overview(cur, access))
+
+
+def _full_overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
     group_id = access["group_id"]
     settings = _settings(cur, group_id)
     cur.execute(
@@ -352,14 +433,23 @@ def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+@router.post("/api/fund/me")
+def pick_my_name(payload: FundPickIn, access: Dict[str, Any] = Depends(fund_access)):
+    """A member phone in the app says whose balance it is (same rule as the Sổ quỹ link)."""
+    with db_cursor() as cur:
+        if claim_name(cur, access["group_id"], payload.member_id, payload.device_key):
+            record_monetization_event(cur, "fund_link", "claim_app", group_id=access["group_id"])
+        return _overview(cur, {**access, "fund_device": payload.device_key})
+
+
 @router.get("/api/fund")
-def get_fund(access: Dict[str, Any] = Depends(require_access)):
+def get_fund(access: Dict[str, Any] = Depends(fund_access)):
     with db_cursor() as cur:
         return _overview(cur, access)
 
 
 @router.put("/api/fund/settings")
-def update_fund_settings(payload: FundSettingsIn, access: Dict[str, Any] = Depends(require_access)):
+def update_fund_settings(payload: FundSettingsIn, access: Dict[str, Any] = Depends(fund_access)):
     _require_edit(access)
     group_id = access["group_id"]
     with db_cursor() as cur:
@@ -380,11 +470,11 @@ def update_fund_settings(payload: FundSettingsIn, access: Dict[str, Any] = Depen
 
 
 @router.post("/api/fund/entries", status_code=201)
-def add_fund_entry(payload: FundEntryIn, access: Dict[str, Any] = Depends(require_access)):
+def add_fund_entry(payload: FundEntryIn, access: Dict[str, Any] = Depends(fund_access)):
     _require_edit(access)
     group_id = access["group_id"]
     with db_cursor() as cur:
-        _member(cur, payload.member_id, group_id)
+        person = _member(cur, payload.member_id, group_id)
         amount = payload.amount if payload.kind == "deposit" else -payload.amount
         cur.execute(
             """
@@ -401,19 +491,30 @@ def add_fund_entry(payload: FundEntryIn, access: Dict[str, Any] = Depends(requir
             ),
         )
         record_monetization_event(cur, "fund_entry", payload.kind, group_id=group_id)
+        add_log(cur, group_id, None, "Quỹ nhóm", payload.entry_date or today_vn().isoformat(), actor_of(access), [fund_line("Ghi", payload.kind, person["name"], payload.amount, payload.note)])
         return _overview(cur, access)
 
 
 @router.delete("/api/fund/entries/{entry_id}")
-def delete_fund_entry(entry_id: int, access: Dict[str, Any] = Depends(require_access)):
+def delete_fund_entry(entry_id: int, access: Dict[str, Any] = Depends(fund_access)):
     _require_edit(access)
     with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT f.kind, f.amount, f.note, f.entry_date, m.name FROM fund_entries f
+            LEFT JOIN members m ON m.id = f.member_id
+            WHERE f.id = ? AND f.group_id = ? AND f.kind IN ('deposit', 'withdraw')
+            """,
+            (entry_id, access["group_id"]),
+        )
+        gone = cur.fetchone()
         cur.execute(
             "DELETE FROM fund_entries WHERE id = ? AND group_id = ? AND kind IN ('deposit', 'withdraw')",
             (entry_id, access["group_id"]),
         )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Không tìm thấy khoản nộp/rút này.")
+        add_log(cur, access["group_id"], None, "Quỹ nhóm", gone["entry_date"], actor_of(access), [fund_line("Xóa", gone["kind"], gone["name"] or "?", abs(int(gone["amount"])), gone["note"])])
         return _overview(cur, access)
 
 
@@ -421,14 +522,14 @@ def delete_fund_entry(entry_id: int, access: Dict[str, Any] = Depends(require_ac
 
 
 @router.get("/api/sessions/{session_id}/fund")
-def session_fund_status(session_id: int, access: Dict[str, Any] = Depends(require_access)):
+def session_fund_status(session_id: int, access: Dict[str, Any] = Depends(fund_access)):
     with db_cursor() as cur:
         full = _load_session_full(cur, session_id, access["group_id"])
         return _session_status(cur, full, access)
 
 
 @router.post("/api/sessions/{session_id}/fund")
-def apply_session_fund(session_id: int, access: Dict[str, Any] = Depends(require_access)):
+def apply_session_fund(session_id: int, access: Dict[str, Any] = Depends(fund_access)):
     """Pay this session from the fund (again, if its costs changed since)."""
     _require_edit(access)
     group_id = access["group_id"]
@@ -483,12 +584,12 @@ def apply_session_fund(session_id: int, access: Dict[str, Any] = Depends(require
             (json.dumps(marked), session_id),
         )
         record_monetization_event(cur, "fund_session", "", group_id=group_id)
-        full = _load_session_full(cur, session_id, group_id)
+        full = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         return {"fund": _session_status(cur, full, access), "session": full}
 
 
 @router.delete("/api/sessions/{session_id}/fund")
-def undo_session_fund(session_id: int, access: Dict[str, Any] = Depends(require_access)):
+def undo_session_fund(session_id: int, access: Dict[str, Any] = Depends(fund_access)):
     """Take a session back out of the fund; transfers it had marked paid are unpaid again."""
     group_id = access["group_id"]
     with db_cursor() as cur:
@@ -507,5 +608,5 @@ def undo_session_fund(session_id: int, access: Dict[str, Any] = Depends(require_
             "UPDATE sessions SET fund_applied_at = NULL, fund_marked_ids = '[]' WHERE id = ?",
             (session_id,),
         )
-        full = _load_session_full(cur, session_id, group_id)
+        full = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         return {"fund": _session_status(cur, full, access), "session": full}

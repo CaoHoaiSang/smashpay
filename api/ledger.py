@@ -6,7 +6,15 @@ from fastapi import HTTPException
 
 from api.paycodes import attach_settlement_codes
 from api.schemas import ExpenseIn
+from api.money_log import LOCK_DAYS, frozen_matches, frozen_states, is_locked, log_money, stored_state
 from calculator import calculate_session_summary, session_is_settled
+from session_passes import EARLIEST, allocate as allocate_passes, to_utc
+
+
+def _session_checkins(cur, session_id: int) -> Dict[str, str]:
+    """Đợt 8.6: {member id: "HH:MM"} of people who checked in by QR."""
+    cur.execute("SELECT member_id, checked_at FROM session_checkins WHERE session_id = ?", (session_id,))
+    return {str(r["member_id"]): str(r["checked_at"])[11:16] for r in cur.fetchall()}
 
 
 def _guard_fresh(updated_at: Optional[str], base_updated_at: Optional[str]) -> None:
@@ -86,12 +94,44 @@ def _prune_all_orphaned_expense_participants(cur, session_id: Optional[int] = No
     )
 
 
-def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
-    cur.execute("SELECT * FROM sessions WHERE id = ? AND group_id = ?", (session_id, group_id))
+def session_match_counts(cur, group_id: int, sessions: List[Dict[str, Any]]) -> Dict[int, Dict[int, int]]:
+    """Đợt 8.3: matches each person played on the session's day (saved matches of the
+    group, Bảng điểm / Nhập trận / Giải mini), only for sessions that share shuttles by
+    match count. {session_id: {member_id: n}}."""
+    out: Dict[int, Dict[int, int]] = {}
+    for s in sessions:
+        if not int(s.get("shuttle_by_matches") or 0):
+            continue
+        day = str(s.get("played_at") or "")[:10]
+        counts: Dict[int, int] = {}
+        cur.execute(
+            "SELECT a1_id, a2_id, b1_id, b2_id FROM matches WHERE group_id = ? AND substr(played_at, 1, 10) = ?",
+            (group_id, day),
+        )
+        for row in cur.fetchall():
+            for key in ("a1_id", "a2_id", "b1_id", "b2_id"):
+                if row[key] is not None:
+                    counts[int(row[key])] = counts.get(int(row[key]), 0) + 1
+        out[int(s["id"])] = counts
+    return out
+
+
+def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str] = None) -> Dict[str, Any]:
+    """The whole session with its money worked out. Đợt 8.7: compares the result with the
+    stored snapshot and logs any change (`actor` = who made it; None = "Tự tính lại")."""
+    # age_minutes: both sides in the server's clock, for "cả nhóm trả đủ trong 2 giờ" (Đợt 4.7).
+    cur.execute(
+        "SELECT *, CAST((julianday('now', 'localtime') - julianday(created_at)) * 1440 AS INTEGER) AS age_minutes"
+        " FROM sessions WHERE id = ? AND group_id = ?",
+        (session_id, group_id),
+    )
     sess_row = cur.fetchone()
     if not sess_row:
         raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
     session = dict(sess_row)
+    locked = is_locked(session)
+    stored = stored_state(cur, session_id)
+    frozen = stored if locked and stored is not None else None
 
     cur.execute(
         """
@@ -106,6 +146,9 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
     )
     participants = [dict(r) for r in cur.fetchall()]
     session_pids = {p["id"] for p in participants}
+    if frozen is not None:
+        for p in participants:
+            p["gender"] = frozen.get("people", {}).get(str(p["id"]), {}).get("gender", p.get("gender"))
 
     cur.execute(
         """
@@ -143,8 +186,22 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         expenses.append(exp)
 
     prepayments = session_prepayments(cur, [session_id]).get(session_id, [])
+    if frozen is not None:
+        # Locked: a pass or a match saved later cannot change this evening.
+        passes_here = frozen.get("pass_uses") or []
+        shuttle_counts = frozen_matches(frozen)
+    else:
+        passes_here = session_pass_uses(cur, group_id, [session_id]).get(session_id, [])
+        shuttle_counts = session_match_counts(cur, group_id, [session]).get(session_id)
     summary = calculate_session_summary(
-        participants, expenses, guest_fee=session.get("guest_fee") or 0, prepayments=prepayments
+        participants,
+        expenses,
+        guest_fee=session.get("guest_fee") or 0,
+        prepayments=prepayments,
+        guest_fee_female=session.get("guest_fee_female") or 0,
+        guest_exact=bool(session.get("guest_exact")),
+        pass_uses=passes_here,
+        shuttle_matches=shuttle_counts,
     )
 
     # Sync settlements only when transfer set actually changes, preserving stable IDs and is_paid flags
@@ -192,6 +249,16 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
     settlements = [dict(r) for r in cur.fetchall()]
     # Receivers who linked their bank (SePay) get a payment code in the transfer note.
     attach_settlement_codes(cur, group_id, session_id, settlements)
+    # "Mình đã chuyển" reports from the public pay page, waiting for a device of the group.
+    cur.execute(
+        "SELECT id, from_member_id, to_member_id, created_at FROM settlement_claims WHERE session_id = ? AND status = 'pending' ORDER BY id",
+        (session_id,),
+    )
+    reports: Dict[Any, Dict[str, Any]] = {}
+    for r in cur.fetchall():
+        reports.setdefault((int(r["from_member_id"]), int(r["to_member_id"])), {"id": int(r["id"]), "created_at": r["created_at"]})
+    for st in settlements:
+        st["claim"] = None if int(st["is_paid"]) else reports.get((int(st["from_member_id"]), int(st["to_member_id"])))
 
     # Attach computed total to each expense for UI convenience
     computed_map = summary.get("expense_computed_totals", {})
@@ -209,6 +276,10 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         cur.execute("UPDATE sessions SET status = ? WHERE id = ?", (desired_status, session_id))
         session["status"] = desired_status
 
+    log_money(cur, session, group_id, actor, passes_here, shuttle_counts)
+    session["locked"] = locked
+    session["lock_days"] = LOCK_DAYS
+
     return {
         "session": session,
         "participants": participants,
@@ -221,9 +292,109 @@ def _load_session_full(cur, session_id: int, group_id: int) -> Dict[str, Any]:
             "warnings": summary["warnings"],
             "guest_fee": summary["guest_fee"],
         },
+        "shuttle_matches": shuttle_counts,
+        "checkins": _session_checkins(cur, session_id),
         "settlements": settlements,
         "prepayments": prepayments,
+        "pass_uses": summary["pass_uses"],
+        "pass_skips": _pass_skips(cur, session_id),
     }
+
+
+def _pass_skips(cur, session_id: int) -> List[Dict[str, Any]]:
+    """Passes the host chose not to charge this evening (so the app can undo it)."""
+    cur.execute(
+        """
+        SELECT k.pass_id, p.member_id, m.name AS from_name
+        FROM session_pass_skips k
+        JOIN session_passes p ON p.id = k.pass_id
+        JOIN members m ON m.id = p.member_id
+        WHERE k.session_id = ?
+        """,
+        (session_id,),
+    )
+    return [dict(r) for r in cur.fetchall()]
+
+
+def session_pass_uses(cur, group_id: int, session_ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
+    """Thẻ 10 buổi / gói tháng used on these evenings: {session_id: [{pass_id, member_id,
+    to_member_id, kind, turn, total, from_name, to_name}]} (amounts come from the calculator)."""
+    out: Dict[int, List[Dict[str, Any]]] = {sid: [] for sid in session_ids}
+    if not session_ids:
+        return out
+    passes, covered, attendance, names = pass_allocation(cur, group_id)
+    by_id = {p["id"]: p for p in passes}
+    wanted = set(session_ids)
+    for pid, sids in covered.items():
+        p = by_id[pid]
+        for turn, sid in enumerate(sids, start=1):
+            if sid in wanted:
+                out[sid].append(
+                    {
+                        "pass_id": pid,
+                        "member_id": p["member_id"],
+                        "to_member_id": p["to_member_id"],
+                        "kind": p["kind"],
+                        "turn": turn,
+                        "total": p["uses"] if p["kind"] == "count" else None,
+                        "from_name": names.get(p["member_id"], ""),
+                        "to_name": names.get(p["to_member_id"], ""),
+                    }
+                )
+    return out
+
+
+def pass_allocation(cur, group_id: int):
+    """All of a group's passes, the evenings each covered, attendance and names."""
+    cur.execute("SELECT * FROM session_passes WHERE group_id = ? ORDER BY id", (group_id,))
+    passes = [dict(r) for r in cur.fetchall()]
+    if not passes:
+        return [], {}, {}, {}
+    holders = sorted({p["member_id"] for p in passes})
+    marks = ",".join("?" * len(holders))
+    cur.execute(
+        f"""
+        SELECT sp.session_id, sp.member_id, s.played_at, s.fund_applied_at, m.name
+        FROM session_participants sp
+        JOIN sessions s ON s.id = sp.session_id
+        JOIN members m ON m.id = sp.member_id
+        WHERE s.group_id = ? AND sp.session_id IN (
+            SELECT session_id FROM session_participants WHERE member_id IN ({marks})
+        )
+        """,
+        (group_id, *holders),
+    )
+    attendance: Dict[int, Dict[str, Any]] = {}
+    names: Dict[int, str] = {}
+    for r in cur.fetchall():
+        ev = attendance.setdefault(
+            r["session_id"],
+            {
+                "day": str(r["played_at"])[:10],
+                "order": (str(r["played_at"]), r["session_id"]),
+                "people": set(),
+                "locked_at": to_utc(r["fund_applied_at"]),
+            },
+        )
+        ev["people"].add(r["member_id"])
+        names[r["member_id"]] = r["name"]
+    if attendance:
+        # When each evening was first settled (a transfer ticked paid): a pass sold later skips it.
+        cur.execute(
+            f"SELECT session_id, paid_at FROM settlements WHERE is_paid = 1 AND session_id IN ({','.join('?' * len(attendance))})",
+            list(attendance),
+        )
+        for r in cur.fetchall():
+            ev = attendance[r["session_id"]]
+            when = to_utc(r["paid_at"]) or EARLIEST
+            ev["locked_at"] = when if ev["locked_at"] is None else min(ev["locked_at"], when)
+    pass_ids = [p["id"] for p in passes]
+    cur.execute(
+        f"SELECT pass_id, session_id FROM session_pass_skips WHERE pass_id IN ({','.join('?' * len(pass_ids))})",
+        pass_ids,
+    )
+    skips = [(r["pass_id"], r["session_id"]) for r in cur.fetchall()]
+    return passes, allocate_passes(passes, attendance, skips), attendance, names
 
 
 def session_prepayments(cur, session_ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
@@ -324,6 +495,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             item["participant_ids"] = item_participants.get(item["id"], [])
             items_by_expense.setdefault(item["expense_id"], []).append(item)
     prepaid = session_prepayments(cur, ids)
+    passes_by_session = session_pass_uses(cur, group_id, ids)
     cur.execute(
         f"SELECT * FROM settlements WHERE session_id IN ({placeholders})",
         ids,
@@ -334,6 +506,8 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             (row["from_member_id"], row["to_member_id"], row["amount"])
         ] = row["is_paid"]
 
+    shuttle_counts = session_match_counts(cur, group_id, sessions)
+    frozen_by_session = frozen_states(cur, sessions)
     cards = []
     for session in sessions:
         session_id = session["id"]
@@ -347,6 +521,14 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             session_expenses,
             guest_fee=session.get("guest_fee") or 0,
             prepayments=prepaid.get(session_id, []),
+            guest_fee_female=session.get("guest_fee_female") or 0,
+            guest_exact=bool(session.get("guest_exact")),
+            pass_uses=frozen_by_session[session_id].get("pass_uses") or []
+            if session_id in frozen_by_session
+            else passes_by_session.get(session_id, []),
+            shuttle_matches=frozen_matches(frozen_by_session[session_id])
+            if session_id in frozen_by_session
+            else shuttle_counts.get(session_id),
         )
         paid_map = paid_by_session.get(session_id, {})
         settlement_view = [

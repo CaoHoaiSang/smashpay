@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.deps import require_access
 from api.ledger import _guard_fresh, _load_session_full, _session_participant_ids
 from api.schemas import SessionShuttlesIn, ShuttleBatchIn, ShuttleCloseIn
+from api.money_log import actor_of, guard_session
 from database import db_cursor
 from monetization import record_monetization_event, today_vn
 from shuttle_stock import allocate, estimate, quantity
@@ -257,6 +258,7 @@ def use_session_shuttles(session_id: int, payload: SessionShuttlesIn, access: Di
     with db_cursor() as cur:
         row = _session_row(cur, session_id, group_id)
         _guard_fresh(row["updated_at"], payload.base_updated_at)
+        guard_session(cur, session_id)
         participants = sorted(_session_participant_ids(cur, session_id))
         if payload.count and not participants:
             raise HTTPException(status_code=400, detail="Buổi chưa có người tham gia để chia tiền cầu.")
@@ -268,15 +270,19 @@ def use_session_shuttles(session_id: int, payload: SessionShuttlesIn, access: Di
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             by_batch = {b["id"]: b for b in batches}
-            if any(line["payer_id"] is None for line in lines):
+            # A tube nobody paid for (a gift from Tích cầu) costs 0đ: it still gets its own 0đ line so the
+            # session shows where the shuttles came from, and deleting that line puts them back.
+            if any(line["payer_id"] is None and line["amount"] for line in lines):
                 raise HTTPException(status_code=400, detail="Một lần mua cầu không còn người trả tiền (thành viên đã bị xóa). Bấm \"Đã hết\" ở lần đó rồi thử lại.")
-            per_payer: "OrderedDict[int, List[Dict[str, Any]]]" = OrderedDict()
+            per_payer: "OrderedDict[Optional[int], List[Dict[str, Any]]]" = OrderedDict()
             for line in lines:
-                per_payer.setdefault(int(line["payer_id"]), []).append(line)
-            for payer_id, payer_lines in per_payer.items():
+                key = int(line["payer_id"]) if line["payer_id"] is not None else None
+                per_payer.setdefault(key, []).append(line)
+            for payer_key, payer_lines in per_payer.items():
                 count = sum(l["count"] for l in payer_lines)
                 brands = {by_batch[l["batch_id"]]["brand"] for l in payer_lines if by_batch[l["batch_id"]]["brand"]}
                 title = f"Cầu trong kho · {count} quả" + (f" ({brands.pop()})" if len(brands) == 1 else "")
+                payer_id = payer_key if payer_key is not None else participants[0]
                 cur.execute(
                     """
                     INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount, parking_mode, unit_fee)
@@ -294,4 +300,4 @@ def use_session_shuttles(session_id: int, payload: SessionShuttlesIn, access: Di
                     )
             record_monetization_event(cur, "shuttle_use", str(payload.count), group_id=group_id)
         _touch_session(cur, session_id)
-        return {"session": _load_session_full(cur, session_id, group_id), "shuttles": _session_state(cur, session_id, group_id)}
+        return {"session": _load_session_full(cur, session_id, group_id, actor=actor_of(access)), "shuttles": _session_state(cur, session_id, group_id)}

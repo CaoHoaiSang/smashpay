@@ -188,6 +188,24 @@ def init_db() -> None:
         _ensure_monetization_tables(cur)
         _ensure_match_tables(cur)
         _ensure_signup_tables(cur)
+        _ensure_recruit_columns(cur)
+        _ensure_reliability(cur)
+        _ensure_season_tables(cur)
+        _ensure_guest_book(cur)
+        _ensure_admin_sessions(cur)
+        _ensure_ad_request_columns(cur)
+        _ensure_account_tables(cur)
+        _ensure_item_preset_table(cur)
+        _ensure_shuttle_split_column(cur)
+        _ensure_pairing_rule_table(cur)
+        _ensure_pairing_board_table(cur)
+        _ensure_checkin_tables(cur)
+        _ensure_money_log_tables(cur)
+        _ensure_level_vote_table(cur)
+        _ensure_league_tables(cur)
+        _ensure_session_passes(cur)
+        _ensure_keo_tables(cur)
+        _ensure_referral_gifts(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
         _ensure_open_tour_tables(cur)
@@ -195,6 +213,7 @@ def init_db() -> None:
         _ensure_autopay_tables(cur)
         _ensure_scale_indexes(cur)
         _ensure_referrals(cur)
+        _ensure_pay_link_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -210,6 +229,41 @@ def _ensure_referrals(cur) -> None:
             pass
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_ref_code ON groups(ref_code)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_groups_referred_by ON groups(referred_by)")
+
+
+def _ensure_pay_link_tables(cur) -> None:
+    """Trang trả tiền /?tra=<token>: one public link per evening, "Mình đã chuyển" reports,
+    and where a new group's ?ref= link came from (pay page, QR picture, recap cards…)."""
+    for stmt in (
+        "ALTER TABLE sessions ADD COLUMN pay_token TEXT",
+        "ALTER TABLE groups ADD COLUMN ref_source TEXT",
+        # "Lời chúc & kỷ niệm" switched off by the owner (notices by occasion).
+        "ALTER TABLE groups ADD COLUMN notices_off INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_pay_token ON sessions(pay_token)")
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS settlement_claims (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            from_member_id INTEGER NOT NULL,
+            to_member_id INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            device_hash TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_settlement_claims_session ON settlement_claims(session_id, status)")
 
 
 def _ensure_monetization_tables(cur) -> None:
@@ -453,6 +507,13 @@ def _ensure_fund_tables(cur) -> None:
         );
         """
     )
+    # 8.1: a transfer to the holder that came in more / less than asked leaves the
+    # difference on the payer's balance; settlement_id ties that row to the transfer
+    # so un-marking it takes the row away again.
+    cur.execute("PRAGMA table_info(fund_entries)")
+    if "settlement_id" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE fund_entries ADD COLUMN settlement_id INTEGER DEFAULT NULL")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_fund_settlement ON fund_entries(settlement_id)")
     for column, ddl in (
         ("fund_applied_at", "ALTER TABLE sessions ADD COLUMN fund_applied_at TEXT DEFAULT NULL"),
         ("fund_marked_ids", "ALTER TABLE sessions ADD COLUMN fund_marked_ids TEXT NOT NULL DEFAULT '[]'"),
@@ -640,6 +701,10 @@ def _ensure_signup_tables(cur) -> None:
     # records those as session_prepayments, which count toward what each player owes.
     if "paid_amount" not in entry_columns:
         cur.execute("ALTER TABLE signup_entries ADD COLUMN paid_amount INTEGER NOT NULL DEFAULT 0")
+    # Đợt 8.10: a friend someone signed up with them (one seat each; their money goes onto
+    # the registrant's bill). Points at the registrant's entry.
+    if "with_entry_id" not in entry_columns:
+        cur.execute("ALTER TABLE signup_entries ADD COLUMN with_entry_id INTEGER DEFAULT NULL")
     if "deposit" not in columns:
         cur.execute("ALTER TABLE signups ADD COLUMN deposit INTEGER NOT NULL DEFAULT 0")
     if "deposit_member_id" not in columns:
@@ -666,6 +731,519 @@ def _ensure_signup_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_session_prepayments ON session_prepayments(session_id);
         """
     )
+
+
+def _ensure_session_passes(cur) -> None:
+    """Thẻ 10 buổi / gói tháng (Đợt 5.4). Uses are worked out from the sessions each time
+    (session_passes.allocate); only the host's "không trừ thẻ buổi này" is stored."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS session_passes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            to_member_id INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'count',
+            uses INTEGER NOT NULL DEFAULT 0,
+            price INTEGER NOT NULL DEFAULT 0,
+            starts_on TEXT NOT NULL,
+            ends_on TEXT,
+            closed_on TEXT,
+            paid_at TEXT,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (to_member_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_session_passes_group ON session_passes(group_id, member_id);
+        CREATE TABLE IF NOT EXISTS session_pass_skips (
+            pass_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            PRIMARY KEY (pass_id, session_id),
+            FOREIGN KEY (pass_id) REFERENCES session_passes(id) ON DELETE CASCADE,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        """
+    )
+
+
+def _ensure_keo_tables(cur) -> None:
+    """Tìm kèo cho người lạ (Đợt 5.5): listed sheets, join requests, blocks, reports."""
+    cur.execute("PRAGMA table_info(signups)")
+    if "keo_token" not in {row["name"] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE signups ADD COLUMN keo_token TEXT DEFAULT NULL")
+    cur.executescript(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_signups_keo_token ON signups(keo_token) WHERE keo_token IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS keo_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            signup_id INTEGER NOT NULL,
+            group_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL,
+            gender TEXT NOT NULL DEFAULT '',
+            level TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            contact TEXT NOT NULL DEFAULT '',
+            device_key TEXT NOT NULL,
+            device_hash TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            entry_id INTEGER DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            decided_at TEXT DEFAULT NULL,
+            FOREIGN KEY (signup_id) REFERENCES signups(id) ON DELETE CASCADE,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_keo_requests_sheet ON keo_requests(signup_id, status);
+        CREATE INDEX IF NOT EXISTS idx_keo_requests_device ON keo_requests(device_hash, status);
+        CREATE TABLE IF NOT EXISTS keo_blocks (
+            group_id INTEGER NOT NULL,
+            device_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            PRIMARY KEY (group_id, device_hash),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS keo_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            signup_id INTEGER NOT NULL,
+            ip_hash TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT 'other',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (signup_id) REFERENCES signups(id) ON DELETE CASCADE
+        );
+        """
+    )
+    # Đợt 8.9: known players let in without waiting; one day's postings per group.
+    cur.execute("PRAGMA table_info(keo_requests)")
+    if "auto" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE keo_requests ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
+    cur.execute("PRAGMA table_info(signups)")
+    if "keo_listed_at" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE signups ADD COLUMN keo_listed_at TEXT DEFAULT NULL")
+
+
+def _ensure_referral_gifts(cur) -> None:
+    """Mời nhóm khác, cả hai được quà (Đợt 5.6): one row per invited group, ever."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS referral_gifts (
+            referred_group_id INTEGER PRIMARY KEY,
+            referrer_group_id INTEGER NOT NULL,
+            days INTEGER NOT NULL,
+            granted_at TEXT NOT NULL,
+            referred_until TEXT NOT NULL DEFAULT '',
+            referrer_until TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_referral_gifts_referrer ON referral_gifts(referrer_group_id, granted_at)")
+    # Only groups created from the day this version first ran count as "new": groups that
+    # came from a ?ref= link earlier keep the old reward (when they pay for PRO).
+    cur.execute(
+        "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('referral_gift_since', datetime('now', 'localtime'))"
+    )
+
+
+def _ensure_shuttle_split_column(cur) -> None:
+    """Đợt 8.3: sessions.shuttle_by_matches = 1 shares shuttles by matches played."""
+    cur.execute("PRAGMA table_info(sessions)")
+    if "shuttle_by_matches" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE sessions ADD COLUMN shuttle_by_matches INTEGER NOT NULL DEFAULT 0")
+
+
+def _ensure_checkin_tables(cur) -> None:
+    """Đợt 8.6: optional play times on a session ("HH:MM", '' = not set; they bound the QR
+    check-in window and give Nhìn lại real hours played) and the QR check-ins themselves.
+    One row per person per session; device_hash = sha256(device key)[:16], one phone one name."""
+    cur.execute("PRAGMA table_info(sessions)")
+    cols = {row[1] for row in cur.fetchall()}
+    if "start_time" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN start_time TEXT NOT NULL DEFAULT ''")
+    if "end_time" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN end_time TEXT NOT NULL DEFAULT ''")
+    if "checkin_token" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN checkin_token TEXT DEFAULT NULL")
+    cur.executescript(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_checkin_token ON sessions(checkin_token);
+        CREATE TABLE IF NOT EXISTS session_checkins (
+            session_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            device_hash TEXT NOT NULL,
+            checked_at TEXT NOT NULL,
+            new_name INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (session_id, member_id),
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_checkins_device ON session_checkins(session_id, device_hash);
+        """
+    )
+
+
+def _ensure_money_log_tables(cur) -> None:
+    """Đợt 8.7: per-session money snapshot, the money log (kept after a session is deleted),
+    and the host's time-limited unlock of an old session."""
+    cur.execute("PRAGMA table_info(sessions)")
+    cols = {row[1] for row in cur.fetchall()}
+    if "unlocked_until" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN unlocked_until TEXT DEFAULT NULL")
+    if "unlock_reason" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN unlock_reason TEXT NOT NULL DEFAULT ''")
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS money_snapshots (
+            session_id INTEGER PRIMARY KEY,
+            data TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS money_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            session_id INTEGER,
+            session_title TEXT NOT NULL DEFAULT '',
+            played_at TEXT NOT NULL DEFAULT '',
+            at TEXT NOT NULL,
+            actor TEXT NOT NULL DEFAULT '',
+            lines TEXT NOT NULL DEFAULT '[]',
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_money_log_group ON money_log(group_id, id);
+        CREATE INDEX IF NOT EXISTS idx_money_log_session ON money_log(session_id, id);
+        """
+    )
+
+
+def _ensure_level_vote_table(cur) -> None:
+    """Đợt 8.8: how people who played with a guest rated the level shown for them."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS level_votes (
+            session_id INTEGER NOT NULL,
+            guest_member_id INTEGER NOT NULL,
+            voter_member_id INTEGER NOT NULL,
+            device_hash TEXT NOT NULL,
+            shown_level TEXT NOT NULL DEFAULT '',
+            vote TEXT NOT NULL,
+            implied TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (session_id, guest_member_id, voter_member_id),
+            UNIQUE (session_id, guest_member_id, device_hash),
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_level_votes_guest ON level_votes(guest_member_id);
+        """
+    )
+    # Đợt 8.10: the group's usual level, the anchor for the level shown next to Elo, and
+    # the court's normal / peak prices (JSON, court_rates.clean_rates).
+    cur.execute("PRAGMA table_info(groups)")
+    group_cols = {r[1] for r in cur.fetchall()}
+    if "level_anchor" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN level_anchor TEXT NOT NULL DEFAULT ''")
+    if "court_rates" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN court_rates TEXT NOT NULL DEFAULT ''")
+    # A sheet priced with the calculator keeps its inputs, so next week's copy is priced again.
+    cur.execute("PRAGMA table_info(signups)")
+    if "price_plan" not in {r[1] for r in cur.fetchall()}:
+        cur.execute("ALTER TABLE signups ADD COLUMN price_plan TEXT NOT NULL DEFAULT ''")
+
+
+def _ensure_pairing_rule_table(cur) -> None:
+    """Đợt 8.4: host rules for Chia cặp. kind 'together' = luôn chung đội, 'apart' = không
+    chung đội. a_id < b_id, one rule per pair."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_rules (
+            group_id INTEGER NOT NULL,
+            a_id INTEGER NOT NULL,
+            b_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            PRIMARY KEY (group_id, a_id, b_id),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (a_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (b_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        """
+    )
+
+
+def _ensure_pairing_board_table(cur) -> None:
+    """Đợt 8.5: tonight's Chia cặp state (who is here, rounds, sat-out / played counts, the
+    locked courts), one row per group, so every phone sees the same queue. `version` goes up
+    on every write; a phone writing over a newer board gets 409 and reloads."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_boards (
+            group_id INTEGER PRIMARY KEY,
+            day TEXT NOT NULL,
+            data TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        """
+    )
+
+
+def _ensure_league_tables(cur) -> None:
+    """Đợt 9: groups whose host put them on the public board between groups, and the
+    shuttles each month's top groups won (Tích cầu)."""
+    cur.execute("PRAGMA table_info(groups)")
+    cols = {r[1] for r in cur.fetchall()}
+    if "league_on" not in cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN league_on INTEGER NOT NULL DEFAULT 0")
+    if "league_on_at" not in cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN league_on_at TEXT DEFAULT NULL")
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS league_awards (
+            month TEXT NOT NULL,
+            group_id INTEGER NOT NULL,
+            rank INTEGER NOT NULL,
+            points INTEGER NOT NULL,
+            score REAL NOT NULL,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (month, group_id),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_league_awards_group ON league_awards(group_id);
+        """
+    )
+
+
+def _ensure_item_preset_table(cur) -> None:
+    """Đợt 8.2: the group's usual extras with their price (Revive 15k, thuê vợt 30k…), so the
+    host adds a per-person item at the end of a session in a couple of taps."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS item_presets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            amount INTEGER NOT NULL,
+            pricing_mode TEXT NOT NULL DEFAULT 'per_person',
+            sort INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_item_presets_group ON item_presets(group_id, sort, id);
+        """
+    )
+
+
+def _ensure_account_tables(cur) -> None:
+    """Đăng nhập nhanh (Đợt 7). An account hangs on what already exists: the devices that
+    were in a group (`access_tokens.account_id`) and the player's name in each group
+    (`account_links.member_id`). Nothing old is rewritten. Session and state ids are sha256
+    of the browser's token; times are epoch seconds."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS accounts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            last_login_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS account_identities (
+            provider TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            name TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            last_login_at TEXT,
+            PRIMARY KEY (provider, subject)
+        );
+        CREATE INDEX IF NOT EXISTS idx_account_identities_account ON account_identities(account_id);
+        CREATE TABLE IF NOT EXISTS account_sessions (
+            id TEXT PRIMARY KEY,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            created_at REAL NOT NULL,
+            last_seen REAL NOT NULL,
+            expires_at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_account_sessions_account ON account_sessions(account_id);
+        CREATE TABLE IF NOT EXISTS auth_states (
+            id TEXT PRIMARY KEY,
+            provider TEXT NOT NULL,
+            verifier TEXT NOT NULL,
+            current_account_id INTEGER,
+            hint_account_id INTEGER,
+            next TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS auth_merges (
+            id TEXT PRIMARY KEY,
+            provider TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            into_account_id INTEGER NOT NULL,
+            from_account_id INTEGER,
+            started_logged_in INTEGER NOT NULL DEFAULT 0,
+            next TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS account_links (
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            role TEXT NOT NULL DEFAULT 'member',
+            member_id INTEGER,
+            linked_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            PRIMARY KEY (account_id, group_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_account_links_group ON account_links(group_id, role);
+        """
+    )
+    cur.execute("PRAGMA table_info(access_tokens)")
+    if "account_id" not in {row["name"] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE access_tokens ADD COLUMN account_id INTEGER")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_access_tokens_account ON access_tokens(account_id)")
+
+
+def _ensure_ad_request_columns(cur) -> None:
+    """Đợt 6.4: the banner switched on from an ad order, so the order shows "Đang chạy"."""
+    cur.execute("PRAGMA table_info(ad_requests)")
+    if "sponsor_until" not in {row["name"] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE ad_requests ADD COLUMN sponsor_until TEXT NOT NULL DEFAULT ''")
+
+
+def _ensure_admin_sessions(cur) -> None:
+    """Phiên trang quản trị (Đợt 6.1). `id` = sha256(admin key, cookie token): a new key on
+    the server matches no old row, so every old session ends. Times are epoch seconds."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS admin_sessions (
+            id TEXT PRIMARY KEY,
+            created_at REAL NOT NULL,
+            last_seen REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            remember INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+
+
+def _ensure_guest_book(cur) -> None:
+    """Sổ khách vãng lai (Đợt 5.1): how the host reaches a guest and their level. A table of
+    its own so the contact never rides along with `SELECT m.*` to the other members."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS guest_book (
+            member_id INTEGER PRIMARY KEY,
+            group_id INTEGER NOT NULL,
+            contact TEXT NOT NULL DEFAULT '',
+            level TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_guest_book_group ON guest_book(group_id)")
+
+
+def _ensure_season_tables(cur) -> None:
+    """Đợt 4.4–4.5: gifts a group got once (Khai xuân PRO month), the lucky spin of a session,
+    and requests to turn shuttle points into a real tube. A request keeps the delivery name,
+    phone and address only until it is delivered or cancelled, then they are wiped."""
+    for stmt in (
+        "ALTER TABLE sessions ADD COLUMN lucky_member_id INTEGER DEFAULT NULL",
+        "ALTER TABLE sessions ADD COLUMN lucky_at TEXT DEFAULT NULL",
+        "ALTER TABLE sessions ADD COLUMN lucky_spins INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS group_gifts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            year INTEGER NOT NULL,
+            granted_at TEXT NOT NULL,
+            until TEXT NOT NULL DEFAULT '',
+            UNIQUE (group_id, kind, year),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS shuttle_redemptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            tube INTEGER NOT NULL,
+            cost INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            recipient TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            closed_at TEXT DEFAULT NULL,
+            batch_id INTEGER DEFAULT NULL,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_shuttle_redemptions_group ON shuttle_redemptions(group_id, status);
+        """
+    )
+
+
+def _ensure_reliability(cur) -> None:
+    """Hạn báo bận + sổ độ tin cậy (Đợt 4.1–4.2): a per-sheet deadline, "Mình vẫn đi"
+    confirmations, and a host-only book of early / late give-ups and no-shows.
+    Marks keep the name (people sign up by name) and never the raw device key."""
+    for stmt in (
+        "ALTER TABLE signups ADD COLUMN cancel_hours INTEGER NOT NULL DEFAULT 6",
+        "ALTER TABLE signups ADD COLUMN deposit_strikes INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE signup_entries ADD COLUMN confirmed_at TEXT",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS reliability_marks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            signup_id INTEGER,
+            entry_id INTEGER,
+            name TEXT NOT NULL DEFAULT '',
+            name_key TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            hours_before REAL,
+            created_at TEXT NOT NULL,
+            removed_at TEXT,
+            removed_note TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_reliability_group_key ON reliability_marks(group_id, name_key);
+        CREATE INDEX IF NOT EXISTS idx_reliability_entry ON reliability_marks(entry_id);
+        """
+    )
+
+
+def _ensure_recruit_columns(cur) -> None:
+    """Tuyển vãng lai (Đợt 3.2–3.3): male / female price, wanted level range, courts, what the
+    price covers and the shuttle on a signup sheet; gender + level a player picks when signing
+    up; a female drop-in price on sessions and a gender on members. Safe on every startup."""
+    for stmt in (
+        "ALTER TABLE signups ADD COLUMN fee_female INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE signups ADD COLUMN level_min TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signups ADD COLUMN level_max TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signups ADD COLUMN courts INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE signups ADD COLUMN includes TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signups ADD COLUMN shuttle TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signup_entries ADD COLUMN gender TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE signup_entries ADD COLUMN level TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE sessions ADD COLUMN guest_fee_female INTEGER NOT NULL DEFAULT 0",
+        # 0 for every session made before Đợt 3.3, so their money never changes; new sessions get 1.
+        "ALTER TABLE sessions ADD COLUMN guest_exact INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE members ADD COLUMN gender TEXT NOT NULL DEFAULT ''",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
 
 
 def _ensure_guest_fee_columns(cur) -> None:

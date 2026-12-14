@@ -21,7 +21,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from api.deps import _client_ip, _fund_link_limiter, require_access
-from api.routes_fund import _overview, _require_edit
+from api.routes_fund import _full_overview, _overview, _require_edit, claim_name
 from api.schemas import FundClaimConfirmIn, FundDeviceIn, FundPaidIn, FundPickIn, FundShareIn
 from autopay import note_with_code
 from database import db_cursor
@@ -212,7 +212,7 @@ def _statement(cur, group_id: int, member: Dict[str, Any], code: Optional[str] =
 
 def _public_view(cur, group, device_key: Optional[str]) -> Dict[str, Any]:
     group_id = int(group["id"])
-    overview = _overview(cur, {"group_id": group_id, "plan": group["plan"], "pro_until": group["pro_until"]})
+    overview = _full_overview(cur, {"group_id": group_id, "plan": group["plan"], "pro_until": group["pro_until"]})
     cur.execute("SELECT member_id FROM fund_viewers WHERE group_id = ?", (group_id,))
     taken = {int(r["member_id"]) for r in cur.fetchall()}
     mine = _device_member(cur, group_id, device_key)
@@ -267,29 +267,9 @@ def pick_name(token: str, payload: FundPickIn, request: Request):
     with db_cursor() as cur:
         group = _group_by_token(cur, token)
         group_id = int(group["id"])
-        mine = _device_member(cur, group_id, payload.device_key)
-        if mine is not None and mine != payload.member_id:
-            raise HTTPException(
-                status_code=409,
-                detail="Máy này đã mở sổ quỹ của một người khác. Mỗi máy chỉ xem được 1 người — chọn nhầm thì nhờ thủ quỹ bấm “Mở lại”.",
-            )
-        if mine is None:
-            cur.execute("SELECT name FROM members WHERE id = ? AND group_id = ? AND is_active = 1", (payload.member_id, group_id))
-            member = cur.fetchone()
-            if not member:
-                raise HTTPException(status_code=400, detail="Tên này không có trong nhóm.")
-            cur.execute("SELECT 1 FROM fund_viewers WHERE group_id = ? AND member_id = ?", (group_id, payload.member_id))
-            if cur.fetchone():
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Sổ quỹ của {member['name']} đã được mở trên một máy khác. Nếu không phải bạn mở, nhờ thủ quỹ bấm “Mở lại”.",
-                )
-            if not _fund_link_limiter.hit(_client_ip(request)):
-                raise HTTPException(status_code=429, detail="Thử lại sau ít phút nhé.")
-            cur.execute(
-                "INSERT INTO fund_viewers (group_id, member_id, device_key, claimed_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
-                (group_id, payload.member_id, payload.device_key, _now_vn(), _now_vn()),
-            )
+        if _device_member(cur, group_id, payload.device_key) is None and not _fund_link_limiter.hit(_client_ip(request)):
+            raise HTTPException(status_code=429, detail="Thử lại sau ít phút nhé.")
+        if claim_name(cur, group_id, payload.member_id, payload.device_key):
             record_monetization_event(cur, "fund_link", "claim", group_id=group_id)
         return _public_view(cur, group, payload.device_key)
 

@@ -74,7 +74,21 @@ def collect_referral_stats(cur) -> Dict[str, Any]:
         {"group_id": int(row["group_id"]), "total": int(row["total"] or 0), "active": int(row["active"] or 0)}
         for row in cur.fetchall()
     ]
+    # Where the ?ref= link was opened: the pay page after paying, the saved QR picture,
+    # the recap cards… ("" = an older link or the "Giới thiệu" button).
+    cur.execute(
+        "SELECT COALESCE(ref_source, '') AS src, COUNT(*) AS n FROM groups WHERE referred_by IS NOT NULL GROUP BY COALESCE(ref_source, '') ORDER BY n DESC"
+    )
+    by_source = [{"source": row["src"], "groups": int(row["n"] or 0)} for row in cur.fetchall()]
+    cur.execute(
+        "SELECT target_id AS src, COUNT(*) AS n FROM monetization_events WHERE event_type = 'ref_open' GROUP BY target_id ORDER BY n DESC LIMIT 12"
+    )
+    opens = {row["src"] or "": int(row["n"] or 0) for row in cur.fetchall()}
+    for row in by_source:
+        row["opens"] = opens.pop(row["source"], 0)
+    by_source.extend({"source": src, "groups": 0, "opens": n} for src, n in opens.items())
     return {
+        "by_source": by_source,
         "groups_referred": scalar("SELECT COUNT(*) FROM groups WHERE referred_by IS NOT NULL"),
         "groups_referred_30d": scalar(
             """

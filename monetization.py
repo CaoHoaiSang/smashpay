@@ -52,10 +52,22 @@ ALLOWED_EVENT_TYPES = frozenset(
         "autopay_open",
         "autopay_copy",
         "recap_open",
+        "league_open",  # Đợt 9: Khám phá → Thi đua opened
         "recap_share",
         "signup_notify",
         "signup_calendar",
         "signup_cancel",
+        "signup_confirm",
+        "khai_xuan",
+        "shuttle_points",
+        "pwa",
+        "cohost",
+        "login",
+        "guest_book",
+        "session_pass",
+        "keo",
+        "signup_remind",
+        "reliability",
         "fund_link_view",
         "fund_link_copy",
         "signup_deposit",
@@ -63,6 +75,19 @@ ALLOWED_EVENT_TYPES = frozenset(
         "open_tour_view",
         "open_tour_share",
         "open_tour_ref",
+        "notice_show",
+        "match_moment",
+        "partner_click",
+        "notice_close",
+        "notice_cta",
+        "recap_story",
+        "ref_open",
+        "pay_open",
+        "pay_copy",
+        "zalo_short",
+        "notice_switch",
+        "discover_open",
+        "host_tool",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -286,7 +311,7 @@ def _apply_env_overlay(raw: Dict[str, Any]) -> Dict[str, Any]:
         except json.JSONDecodeError:
             pass
     overlaid = {"tip": tip, "sponsor": sponsor, "affiliates": affiliates if isinstance(affiliates, list) else []}
-    for section in ("advertise", "social", "bank_offer", "pro", "advisor", "training", "site"):
+    for section in ("advertise", "social", "bank_offer", "pro", "advisor", "training", "site", "features"):
         if isinstance(raw.get(section), dict):
             overlaid[section] = raw[section]
     return overlaid
@@ -459,6 +484,7 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "note_prefix": ascii_note(_text(pro_raw.get("note_prefix"), 20), 20) or DEFAULT_PRO_NOTE,
         "trial_days": days_of("trial_days", DEFAULT_PRO_TRIAL_DAYS, MAX_PRO_TRIAL_DAYS, "số ngày dùng thử"),
         "referral_days": days_of("referral_days", DEFAULT_PRO_REFERRAL_DAYS, MAX_PRO_REFERRAL_DAYS, "số ngày tặng khi giới thiệu"),
+        "referral_gift_sessions": count_of("referral_gift_sessions", 3, 20, "số buổi nhóm được mời cần chơi để 2 nhóm nhận quà"),
         # When on, only PRO groups can add to the group fund (everyone can still read it).
         "fund_pro_only": _as_bool(pro_raw.get("fund_pro_only"), False),
         # Cọc giữ chỗ on sign-up sheets: a PRO tool for organisers unless switched off.
@@ -468,6 +494,10 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         # Giải mở có lệ phí: free registrations per tournament, then a one-off unlock.
         "tour_free_entries": count_of("tour_free_entries", DEFAULT_TOUR_FREE_ENTRIES, MAX_TOUR_FREE_ENTRIES, "số đăng ký miễn phí mỗi giải"),
         "tour_price": price_of("tour_price", DEFAULT_TOUR_PRICE, "giá mở khóa giải lớn"),
+        # Đợt 5.8: discounts with a first and last day (the site owner sets the %), and the
+        # owner-only PRO suggestions (25 evenings, 3 sheets in a row with a no-show).
+        "promos": _normalize_promos(pro_raw.get("promos"), strict),
+        "nudges": _as_bool(pro_raw.get("nudges"), True),
     }
 
     social_raw = raw.get("social") if isinstance(raw.get("social"), dict) else {}
@@ -519,7 +549,146 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         "advisor": _normalize_advisor(raw.get("advisor"), strict),
         "training": _normalize_training(raw.get("training"), url_of),
         "site": _normalize_site(raw.get("site"), strict),
+        "features": _normalize_features(raw.get("features"), strict),
+        "partners": _normalize_partners(raw.get("partners"), url_of, strict),
     }
+
+
+MAX_PRO_PROMOS = 6
+MAX_PROMO_DAYS = 92
+MAX_PARTNERS = 6
+
+
+def _iso_day(raw: Any) -> str:
+    try:
+        return date.fromisoformat(str(raw or "").strip()[:10]).isoformat()
+    except ValueError:
+        return ""
+
+
+def _normalize_promos(raw: Any, strict: bool = False) -> List[Dict[str, Any]]:
+    """PRO discounts for an occasion (Tết, back to school…): title, % off, first and last day."""
+    out: List[Dict[str, Any]] = []
+    for item in (raw if isinstance(raw, list) else [])[:MAX_PRO_PROMOS]:
+        if not isinstance(item, dict):
+            continue
+        title = _text(item.get("title"), 60)
+        start, end = _iso_day(item.get("starts_on")), _iso_day(item.get("ends_on"))
+        try:
+            percent = int(item.get("percent") or 0)
+        except (TypeError, ValueError):
+            percent = 0
+        if not (title or percent or start or end):
+            continue  # blank row from the form
+        problem = ""
+        if not 5 <= percent <= 90:
+            problem = "mức giảm từ 5% tới 90%"
+        elif not start or not end:
+            problem = "cần ngày bắt đầu và ngày kết thúc"
+        elif end < start:
+            problem = "ngày kết thúc phải từ ngày bắt đầu trở đi"
+        elif (date.fromisoformat(end) - date.fromisoformat(start)).days > MAX_PROMO_DAYS:
+            problem = "mỗi đợt dài tối đa 3 tháng"
+        if problem:
+            if strict:
+                raise ValueError(f'Ưu đãi PRO "{title or "?"}": {problem}')
+            continue
+        out.append({"title": title or "Ưu đãi PRO", "percent": percent, "starts_on": start, "ends_on": end})
+    return out
+
+
+def _normalize_partners(raw: Any, url_of, strict: bool = False) -> List[Dict[str, Any]]:
+    """Partner offers shown to owners of free groups as a notice labelled "Đối tác"."""
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    for idx, item in enumerate((raw if isinstance(raw, list) else [])[:MAX_PARTNERS]):
+        if not isinstance(item, dict):
+            continue
+        name = _text(item.get("name"), 40)
+        title = _text(item.get("title"), 80)
+        url = url_of(item.get("url"), f"Ưu đãi đối tác {name or idx + 1}")
+        if not (name or title or url):
+            continue
+        start, end = _iso_day(item.get("starts_on")), _iso_day(item.get("ends_on"))
+        if strict and not (name and title and url):
+            raise ValueError(f"Ưu đãi đối tác {idx + 1}: cần tên đối tác, nội dung ưu đãi và link https://")
+        if strict and start and end and end < start:
+            raise ValueError(f"Ưu đãi đối tác {name}: ngày kết thúc phải từ ngày bắt đầu trở đi")
+        base = _slug(item.get("id")) or f"doi-tac-{idx + 1}"
+        pid, n = base, 2
+        while pid in seen:
+            pid, n = f"{base[:36]}-{n}", n + 1
+        seen.add(pid)
+        out.append(
+            {
+                "id": pid,
+                "enabled": _as_bool(item.get("enabled"), True),
+                "name": name,
+                "title": title,
+                "body": _text(item.get("body"), 160),
+                "url": url,
+                "code": _text(item.get("code"), 30),
+                "starts_on": start,
+                "ends_on": end,
+            }
+        )
+    return out
+
+
+def active_promo(pro: Dict[str, Any], today: Optional[date] = None) -> Optional[Dict[str, Any]]:
+    day = (today or today_vn()).isoformat()
+    for promo in pro.get("promos") or []:
+        if promo["starts_on"] <= day <= promo["ends_on"]:
+            return promo
+    return None
+
+
+def live_partner_offers(today: Optional[date] = None) -> List[Dict[str, Any]]:
+    cfg, _, _ = _effective_editable()
+    day = (today or today_vn()).isoformat()
+    return [
+        p
+        for p in cfg.get("partners") or []
+        if p["enabled"] and p["name"] and p["title"] and p["url"]
+        and (not p["starts_on"] or p["starts_on"] <= day)
+        and (not p["ends_on"] or day <= p["ends_on"])
+    ]
+
+
+# Features that are built but stay off until the owner has checked them (handoff doc,
+# "Rủi ro cần xử lý trước khi bật"). Each switch defaults to off.
+FEATURE_SWITCHES = (
+    "bank_deeplink",  # "Mở app ngân hàng": link format only known from a third-party library
+    "prize_draw",  # draws that hand out prizes of value (shuttles, partner coupons)
+    "shuttle_redeem_orders",  # sending a real shuttle order to a shop for the group's points
+    "open_discovery",  # Tìm kèo open to people outside the group
+    "host_login",  # Đợt 7: a host who logged in once must be logged in for owner actions
+    "autopay",  # Đợt 8.10: new SePay connections (groups already connected keep working)
+)
+DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
+DEEPLINK_APPS = (
+    # Apps that fill in account, amount and note from the link (per the VietQR.Deeplink
+    # client library); other banks only open their home or scan screen.
+    {"id": "bidv", "name": "BIDV SmartBanking"},
+    {"id": "mb", "name": "MB Bank"},
+    {"id": "ocb", "name": "OCB OMNI"},
+    {"id": "tpb", "name": "TPBank Mobile"},
+    {"id": "cake", "name": "Cake"},
+    {"id": "momo", "name": "MoMo"},
+    {"id": "zalopay", "name": "ZaloPay"},
+)
+
+
+def _normalize_features(raw: Any, strict: bool = False) -> Dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    out: Dict[str, Any] = {key: _as_bool(raw.get(key), False) for key in FEATURE_SWITCHES}
+    template = _text(raw.get("deeplink_template"), 300) or DEFAULT_DEEPLINK_TEMPLATE
+    if not (template.startswith("https://") and _safe_http_url(template.replace("{", "").replace("}", ""))):
+        if strict:
+            raise ValueError("Mẫu link mở app ngân hàng phải bắt đầu bằng https://")
+        template = DEFAULT_DEEPLINK_TEMPLATE
+    out["deeplink_template"] = template
+    return out
 
 
 def _normalize_training(raw: Any, url_of) -> Dict[str, Any]:
@@ -671,6 +840,17 @@ def sponsor_is_live(sponsor: Dict[str, Any], today: Optional[date] = None) -> bo
     return not until or (today or today_vn()).isoformat() <= until
 
 
+def sponsor_state(sponsor: Dict[str, Any], today: Optional[date] = None) -> str:
+    """Why the banner shows or not, for the admin page: running / off / empty / expired."""
+    if sponsor_is_live(sponsor, today):
+        return "running"
+    if not sponsor.get("enabled"):
+        return "off"
+    if not (sponsor.get("title") and sponsor.get("url")):
+        return "empty"
+    return "expired"
+
+
 def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
     tip = cfg["tip"]
     tip_config = None
@@ -714,7 +894,21 @@ def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "pro": _public_pro(cfg["pro"], tip),
         # The template stays server-side: the advisor API returns ready-made links.
         "advisor": {"enabled": cfg["advisor"]["enabled"]},
+        "features": _public_features(cfg["features"]),
     }
+
+
+def _public_features(features: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {key: bool(features.get(key)) for key in FEATURE_SWITCHES}
+    if out["bank_deeplink"]:
+        out["deeplink_template"] = features["deeplink_template"]
+        out["deeplink_apps"] = list(DEEPLINK_APPS)
+    return out
+
+
+def feature_on(name: str) -> bool:
+    cfg, _, _ = _effective_editable()
+    return bool(cfg.get("features", {}).get(name))
 
 
 def advisor_settings() -> Dict[str, Any]:
@@ -738,15 +932,21 @@ def pro_settings() -> Dict[str, Any]:
     return cfg["pro"]
 
 
-def pro_plans(pro: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The month/year options the owner can buy (a price of 0 hides that option)."""
+def pro_plans(pro: Dict[str, Any], today: Optional[date] = None) -> List[Dict[str, Any]]:
+    """The month/year options the owner can buy (a price of 0 hides that option). During a
+    promo (Đợt 5.8) the price is the discounted one, rounded to 1.000đ, and full_price the
+    usual one, so the request and its VietQR ask for what the card shows."""
+    promo = active_promo(pro, today)
     plans = []
     for plan_id in ("month", "year"):
         price = int(pro.get(f"price_{plan_id}") or 0)
         if price > 0:
-            plans.append(
-                {"id": plan_id, "name": PRO_PLAN_NAMES[plan_id], "price": price, "days": PRO_PLAN_DAYS[plan_id]}
-            )
+            plan = {"id": plan_id, "name": PRO_PLAN_NAMES[plan_id], "price": price, "days": PRO_PLAN_DAYS[plan_id]}
+            if promo:
+                sale = max(1000, int(round(price * (100 - promo["percent"]) / 100 / 1000)) * 1000)
+                if sale < price:
+                    plan.update(price=sale, full_price=price, promo=promo["title"])
+            plans.append(plan)
     return plans
 
 
@@ -759,8 +959,12 @@ def _public_pro(pro: Dict[str, Any], tip: Dict[str, Any]) -> Optional[Dict[str, 
         "description": pro["description"],
         "note_prefix": pro["note_prefix"],
         "plans": plans,
+        "promo": (
+            {key: promo[key] for key in ("title", "percent", "ends_on")} if (promo := active_promo(pro)) else None
+        ),
         "trial_days": pro["trial_days"],
         "referral_days": pro["referral_days"],
+        "referral_gift_sessions": pro["referral_gift_sessions"],
         "fund_pro_only": pro["fund_pro_only"],
         "deposit_pro_only": pro["deposit_pro_only"],
         "autopay_pro_only": pro["autopay_pro_only"],
@@ -822,7 +1026,11 @@ def record_monetization_event(
 
 
 def _ad_request_dict(row) -> Dict[str, Any]:
-    return {key: row[key] for key in row.keys()}
+    out = {key: row[key] for key in row.keys()}
+    until = str(out.get("sponsor_until") or "")
+    # "Đang chạy": paid, and the banner switched on from this order has not ended yet.
+    out["running"] = out.get("status") == "done" and bool(until) and until >= today_vn().isoformat()
+    return out
 
 
 def create_ad_request(
@@ -868,11 +1076,19 @@ def list_ad_requests(cur, limit: int = 100) -> Dict[str, Any]:
     return {"items": items, "counts": counts}
 
 
-def update_ad_request_status(cur, request_id: int, status: str) -> Optional[Dict[str, Any]]:
-    cur.execute(
-        "UPDATE ad_requests SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
-        (status, int(request_id)),
-    )
+def update_ad_request_status(
+    cur, request_id: int, status: str, sponsor_until: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    if sponsor_until is None:
+        cur.execute(
+            "UPDATE ad_requests SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+            (status, int(request_id)),
+        )
+    else:
+        cur.execute(
+            "UPDATE ad_requests SET status = ?, sponsor_until = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+            (status, sponsor_until, int(request_id)),
+        )
     if cur.rowcount == 0:
         return None
     cur.execute("SELECT * FROM ad_requests WHERE id = ?", (int(request_id),))
@@ -991,6 +1207,7 @@ def collect_admin_stats(cur) -> Dict[str, Any]:
             "tip_active": cfg["tip"] is not None,
             "sponsor_active": cfg["sponsor"] is not None,
             "sponsor_until": editable["sponsor"]["active_until"],
+            "sponsor_state": sponsor_state(editable["sponsor"]),
             "advertise_active": cfg["advertise"] is not None,
             "bank_offer_active": cfg["bank_offer"] is not None,
             "pro_active": cfg["pro"] is not None,

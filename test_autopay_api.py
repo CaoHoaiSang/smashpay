@@ -17,8 +17,15 @@ from main import app
 SEPAY_ID = [9000]
 
 
+AUTOPAY_ON = {"value": True}
+
+
 @pytest.fixture(autouse=True)
-def _fresh_state():
+def _fresh_state(monkeypatch):
+    import api.routes_autopay as routes
+
+    AUTOPAY_ON["value"] = True  # Đợt 8.10: the site owner's switch, off by default
+    monkeypatch.setattr(routes, "feature_on", lambda name: name == "autopay" and AUTOPAY_ON["value"])
     init_db()
     reset_limiters()
     yield
@@ -185,3 +192,30 @@ def test_pro_switch_blocks_new_links_for_free_groups(monkeypatch):
         assert client.post("/api/autopay/hooks", headers=_auth(token), json={"member_id": ids["Tú"]}).status_code == 402
         assert client.post("/api/group/pro-trial", headers=_auth(token)).status_code == 200
         assert client.post("/api/autopay/hooks", headers=_auth(token), json={"member_id": ids["Tú"]}).status_code == 200
+
+
+def test_switch_off_blocks_new_links_but_connected_groups_keep_working():
+    with TestClient(app) as client:
+        token, ids = _group(client, "CLB Công Tắc SePay")
+        sid = _session(client, token, ids, "Buổi có sẵn kết nối")
+        hook = _hook(client, token, ids["Tú"])  # connected while the switch was on
+        AUTOPAY_ON["value"] = False
+        view = client.get("/api/autopay", headers=_auth(token)).json()
+        assert view["enabled"] is False and view["hooks"]  # still shown to the group that has it
+        code = next(s for s in client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()["settlements"] if s["from_member_id"] == ids["Lan"])["pay_code"]
+        assert code.startswith("SP")
+        res = _send(client, hook, f"{code} chuyen tien", 100000)
+        assert res.status_code == 200
+        lan = next(s for s in client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()["settlements"] if s["from_member_id"] == ids["Lan"])
+        assert lan["is_paid"]
+
+        other, other_ids = _group(client, "CLB Chưa Kết Nối")
+        res = client.post("/api/autopay/hooks", headers=_auth(other), json={"member_id": other_ids["Tú"]})
+        assert res.status_code == 403
+        fresh = client.get("/api/autopay", headers=_auth(other)).json()
+        assert fresh["enabled"] is False and fresh["hooks"] == []
+        sid2 = _session(client, other, other_ids, "Buổi trả tay như cũ")
+        transfers = client.get(f"/api/sessions/{sid2}", headers=_auth(other)).json()["settlements"]
+        assert transfers and not any(s.get("pay_code") for s in transfers)
+        mark = client.patch(f"/api/settlements/{transfers[0]['id']}", headers=_auth(other), json={"is_paid": True})
+        assert mark.status_code == 200

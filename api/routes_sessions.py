@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from api.deps import require_access, require_owner
 from api.ledger import (
@@ -29,7 +30,9 @@ from api.schemas import (
     TemplateFlag,
 )
 from api.paycodes import attach_debt_codes
+from api.money_log import actor_of, add_log, guard_session
 from database import db_cursor
+from monetization import today_vn
 
 router = APIRouter()
 
@@ -41,6 +44,12 @@ MAX_DEBT_SESSIONS = 60
 def list_sessions(access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
         return _history_cards(cur, access["group_id"])
+
+
+def _clock(value):
+    from api.routes_checkin import clean_clock
+
+    return clean_clock(value)
 
 
 def _guest_ids(cur, member_ids) -> set:
@@ -60,16 +69,20 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
         _assert_members_in_group(cur, list(pids), access["group_id"])
         cur.execute(
             """
-            INSERT INTO sessions (title, played_at, parking_fee, guest_fee, notes, group_id)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO sessions (title, played_at, parking_fee, guest_fee, guest_fee_female, notes, group_id,
+                                  guest_exact, start_time, end_time)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             """,
             (
                 payload.title.strip(),
                 payload.played_at.strip(),
                 payload.parking_fee,
                 payload.guest_fee,
+                payload.guest_fee_female,
                 payload.notes.strip(),
                 access["group_id"],
+                _clock(payload.start_time) or "",
+                _clock(payload.end_time) or "",
             ),
         )
         session_id = cur.lastrowid
@@ -132,22 +145,36 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(row["updated_at"], payload.base_updated_at)
+        guard_session(cur, session_id)
 
         title = payload.title.strip() if payload.title is not None else row["title"]
         played_at = payload.played_at.strip() if payload.played_at is not None else row["played_at"]
         parking_fee = payload.parking_fee if payload.parking_fee is not None else row["parking_fee"]
         guest_fee = payload.guest_fee if payload.guest_fee is not None else row["guest_fee"]
+        guest_fee_female = (
+            payload.guest_fee_female if payload.guest_fee_female is not None else row["guest_fee_female"]
+        )
         notes = payload.notes.strip() if payload.notes is not None else row["notes"]
         status = payload.status if payload.status is not None else row["status"]
+        start_time = _clock(payload.start_time)
+        end_time = _clock(payload.end_time)
+        cur.execute(
+            "UPDATE sessions SET start_time = ?, end_time = ? WHERE id = ?",
+            (
+                row["start_time"] if start_time is None else start_time,
+                row["end_time"] if end_time is None else end_time,
+                session_id,
+            ),
+        )
 
         cur.execute(
             """
             UPDATE sessions
-            SET title = ?, played_at = ?, parking_fee = ?, guest_fee = ?, notes = ?, status = ?,
-                updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')
+            SET title = ?, played_at = ?, parking_fee = ?, guest_fee = ?, guest_fee_female = ?, notes = ?,
+                status = ?, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')
             WHERE id = ? AND group_id = ?
             """,
-            (title, played_at, parking_fee, guest_fee, notes, status, session_id, access["group_id"]),
+            (title, played_at, parking_fee, guest_fee, guest_fee_female, notes, status, session_id, access["group_id"]),
         )
 
         if payload.participant_ids is not None:
@@ -166,6 +193,11 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
             new_guests = _guest_ids(cur, pids - set(existing_guest))
 
             cur.execute("DELETE FROM session_participants WHERE session_id = ?", (session_id,))
+            # Someone the host took out is no longer "checked in"; scanning again puts them back.
+            removed = set(existing_guest) - pids
+            if removed:
+                marks = ",".join("?" for _ in removed)
+                cur.execute(f"DELETE FROM session_checkins WHERE session_id = ? AND member_id IN ({marks})", (session_id, *removed))
             for mid in pids:
                 if payload.participant_payers is not None and mid in payload.participant_payers:
                     payer = payload.participant_payers[mid]
@@ -185,7 +217,7 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
                 )
             _prune_all_orphaned_expense_participants(cur, session_id=session_id)
 
-        return _load_session_full(cur, session_id, access["group_id"])
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
 @router.put("/api/sessions/{session_id}/participants/{member_id}/payer")
@@ -204,6 +236,7 @@ def set_participant_payer(session_id: int, member_id: int, payload: ParticipantP
         if not found:
             raise HTTPException(status_code=404, detail="Thành viên không nằm trong buổi đánh.")
         _guard_fresh(found["updated_at"], payload.base_updated_at)
+        guard_session(cur, session_id)
 
         payer = payload.payer_member_id
         if payer == member_id:
@@ -221,7 +254,25 @@ def set_participant_payer(session_id: int, member_id: int, payload: ParticipantP
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ? AND group_id = ?",
             (session_id, access["group_id"]),
         )
-        return _load_session_full(cur, session_id, access["group_id"])
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
+
+
+class ShuttleSplitIn(BaseModel):
+    by_matches: bool
+
+
+@router.put("/api/sessions/{session_id}/shuttle-split")
+def set_shuttle_split(session_id: int, payload: ShuttleSplitIn, access: Dict[str, Any] = Depends(require_access)):
+    """Đợt 8.3: share this session's shuttles by matches played (court stays per head)."""
+    with db_cursor() as cur:
+        guard_session(cur, session_id)
+        cur.execute(
+            "UPDATE sessions SET shuttle_by_matches = ?, updated_at = datetime('now', 'localtime') WHERE id = ? AND group_id = ?",
+            (1 if payload.by_matches else 0, session_id, access["group_id"]),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
 @router.delete("/api/sessions/{session_id}")
@@ -232,6 +283,18 @@ def delete_session(session_id: int, base_updated_at: Optional[str] = None, acces
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(row["updated_at"], base_updated_at)
+        guard_session(cur, session_id)
+        full = _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
+        people = len(full["participants"])
+        add_log(
+            cur,
+            access["group_id"],
+            None,
+            full["session"]["title"],
+            full["session"]["played_at"],
+            actor_of(access),
+            [f"Xóa buổi (tổng chi {full['summary']['total_spent']:,}đ".replace(",", ".") + f", {people} người)"],
+        )
         cur.execute("DELETE FROM sessions WHERE id = ? AND group_id = ?", (session_id, access["group_id"]))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
@@ -249,6 +312,7 @@ def create_expense(session_id: int, payload: ExpenseIn, access: Dict[str, Any] =
         if not session_row:
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(session_row["updated_at"], payload.base_updated_at)
+        guard_session(cur, session_id)
         _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
 
         allowed_pids = _session_participant_ids(cur, session_id)
@@ -275,7 +339,7 @@ def create_expense(session_id: int, payload: ExpenseIn, access: Dict[str, Any] =
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
             (session_id,),
         )
-        return _load_session_full(cur, session_id, access["group_id"])
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
 @router.put("/api/expenses/{expense_id}")
@@ -295,6 +359,7 @@ def update_expense(expense_id: int, payload: ExpenseIn, access: Dict[str, Any] =
             raise HTTPException(status_code=404, detail="Không tìm thấy khoản chi.")
         session_id = row["session_id"]
         _guard_fresh(row["updated_at"], payload.base_updated_at)
+        guard_session(cur, session_id)
         _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
 
         allowed_pids = _session_participant_ids(cur, session_id)
@@ -322,7 +387,7 @@ def update_expense(expense_id: int, payload: ExpenseIn, access: Dict[str, Any] =
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
             (session_id,),
         )
-        return _load_session_full(cur, session_id, access["group_id"])
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
 @router.delete("/api/expenses/{expense_id}")
@@ -342,12 +407,13 @@ def delete_expense(expense_id: int, base_updated_at: Optional[str] = None, acces
             raise HTTPException(status_code=404, detail="Không tìm thấy khoản chi.")
         session_id = row["session_id"]
         _guard_fresh(row["updated_at"], base_updated_at)
+        guard_session(cur, session_id)
         cur.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
         cur.execute(
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
             (session_id,),
         )
-        return _load_session_full(cur, session_id, access["group_id"])
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
 @router.get("/api/debts")
@@ -397,7 +463,7 @@ def mark_settlements_paid(payload: SettlementsPaidIn, access: Dict[str, Any] = D
                 (paid_at, *found),
             )
         for session_id in sorted({int(row["session_id"]) for row in rows}):
-            _load_session_full(cur, session_id, group_id)  # flips the session to "settled" when done
+            _load_session_full(cur, session_id, group_id, actor=actor_of(access))  # flips the session to "settled" when done
     return {"updated": len(found), "requested": len(ids)}
 
 
@@ -425,5 +491,51 @@ def toggle_settlement(settlement_id: int, payload: SettlementToggle, access: Dic
             "UPDATE settlements SET is_paid = ?, paid_at = ? WHERE id = ?",
             (1 if payload.is_paid else 0, paid_at, settlement_id),
         )
+        _fund_difference(cur, settlement_id, access["group_id"], payload.received if payload.is_paid else None)
 
-        return _load_session_full(cur, session_id, access["group_id"])
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
+
+
+def _fund_difference(cur, settlement_id: int, group_id: int, received: Optional[int]) -> None:
+    """8.1: paid more or less than asked to the fund holder → the difference stays on the
+    payer's fund balance (credit for next time, or a negative balance) instead of
+    sending small change back and forth. Un-marking takes the row away again."""
+    cur.execute("DELETE FROM fund_entries WHERE settlement_id = ? AND group_id = ?", (settlement_id, group_id))
+    if received is None:
+        return
+    cur.execute(
+        """
+        SELECT st.amount, st.from_member_id, st.to_member_id, s.title, s.played_at
+        FROM settlements st JOIN sessions s ON s.id = st.session_id
+        WHERE st.id = ? AND s.group_id = ?
+        """,
+        (settlement_id, group_id),
+    )
+    st = cur.fetchone()
+    diff = int(received) - int(st["amount"])
+    if diff == 0:
+        return
+    cur.execute("SELECT holder_member_id FROM fund_settings WHERE group_id = ?", (group_id,))
+    row = cur.fetchone()
+    if not row or row["holder_member_id"] is None or int(row["holder_member_id"]) != int(st["to_member_id"]):
+        raise HTTPException(
+            status_code=400,
+            detail="Phần chuyển dư / thiếu chỉ ghi được vào quỹ khi người nhận là thủ quỹ. Nhóm chưa có quỹ thì đánh dấu đã trả như thường.",
+        )
+    when = str(st["played_at"] or "")[:10]
+    label = f"{st['title']} {when[8:10]}/{when[5:7]}" if len(when) == 10 else str(st["title"])
+    cur.execute(
+        """
+        INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date, settlement_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            group_id,
+            int(st["from_member_id"]),
+            "deposit" if diff > 0 else "withdraw",
+            diff,
+            f"{'Chuyển dư' if diff > 0 else 'Chuyển thiếu'} · {label}"[:120],
+            today_vn(),
+            settlement_id,
+        ),
+    )

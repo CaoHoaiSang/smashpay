@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from api.referral_gifts import gift_progress, gift_settings, maybe_grant
 from api.deps import (
     _client_ip,
     _pro_request_limiter,
@@ -91,15 +92,35 @@ def _trial_info(group, pro: Dict[str, Any]) -> Dict[str, Any]:
 def get_group_pro(access: Dict[str, Any] = Depends(require_owner)):
     pro = pro_settings()
     with db_cursor() as cur:
+        if maybe_grant(cur, access["group_id"]):
+            cur.execute("SELECT plan, pro_until FROM groups WHERE id = ?", (access["group_id"],))
+            fresh = cur.fetchone()
+            access = {**access, "plan": fresh["plan"], "pro_until": fresh["pro_until"]}
         pending = _open_request(cur, access["group_id"])
         cur.execute("SELECT plan, pro_until, pro_trial_until FROM groups WHERE id = ?", (access["group_id"],))
         group = cur.fetchone()
+        gift = gift_settings()
+        cur.execute("SELECT COUNT(*) AS n FROM groups WHERE referred_by = ?", (access["group_id"],))
+        invited = int(cur.fetchone()["n"] or 0)
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM referral_gifts WHERE referrer_group_id = ? AND referrer_until != ''",
+            (access["group_id"],),
+        )
+        thanked = int(cur.fetchone()["n"] or 0)
+        referral = {
+            "gift_sessions": gift["need"],
+            "gift_days": gift["days"],
+            "invited": invited,
+            "gifts": thanked,
+            "mine": gift_progress(cur, access["group_id"]),
+        }
     return {
         **group_pro_status(access.get("plan"), access.get("pro_until")),
         "today": today_vn().isoformat(),
         "pending": pending,
         "trial": _trial_info(group, pro),
         "referral_days": int(pro.get("referral_days") or 0) if _selling(pro) else 0,
+        "referral": referral,
     }
 
 
@@ -126,7 +147,9 @@ def start_pro_trial(access: Dict[str, Any] = Depends(require_owner)):
 
 
 def _reward_referrer(cur, group) -> Optional[Dict[str, Any]]:
-    """First paid PRO of a referred group: give the referring group free PRO days, once."""
+    """First paid PRO of a referred group: give the referring group free PRO days, once.
+    The referrer is thanked once per invited group: by this or by the mutual gift (Đợt 5.6),
+    whichever comes first (both use groups.referral_rewarded)."""
     days = int(pro_settings().get("referral_days") or 0)
     ref_id = group["referred_by"]
     if days <= 0 or not ref_id or int(group["referral_rewarded"] or 0) or int(ref_id) == int(group["id"]):

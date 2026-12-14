@@ -334,5 +334,90 @@ class GuestFeeTests(unittest.TestCase):
         self.assertEqual(set(nets_clear_after_transfers(result).values()), {0})
 
 
+def guest_f(pid, name):
+    return {"id": pid, "name": name, "payer_member_id": None, "is_regular": 0, "gender": "f"}
+
+
+class GenderPriceTests(unittest.TestCase):
+    """Đợt 3.3: a female drop-in price, and exact prices for sessions made since then."""
+
+    def court_and_shuttle(self, ids, payer=1):
+        return [
+            {"id": 1, "category": "court", "split_type": "equal_split", "payer_id": payer, "total_amount": 240000, "participant_ids": ids},
+            {"id": 2, "category": "shuttle", "split_type": "equal_split", "payer_id": payer, "total_amount": 60000, "participant_ids": ids},
+        ]
+
+    def test_women_pay_their_own_price(self):
+        people = [person(1, "An"), person(2, "Binh"), guest(3, "Nam"), guest_f(4, "Nu")]
+        result = calculate_session_summary(people, self.court_and_shuttle([1, 2, 3, 4]), guest_fee=80000, guest_fee_female=60000)
+        rows = by_name(result)
+        self.assertEqual(rows["Nam"]["consumed"], 80000)
+        self.assertEqual(rows["Nu"]["consumed"], 60000)
+        self.assertEqual(rows["An"]["consumed"] + rows["Binh"]["consumed"], 160000)
+        self.assertEqual(result["guest_fee"]["prices"], {"3": 80000, "4": 60000})
+        self.assertEqual(set(nets_clear_after_transfers(result).values()), {0})
+
+    def test_a_female_price_alone_leaves_men_on_the_even_split(self):
+        people = [person(1, "An"), guest(3, "Nam"), guest_f(4, "Nu")]
+        result = calculate_session_summary(people, self.court_and_shuttle([1, 3, 4]), guest_fee_female=60000)
+        rows = by_name(result)
+        self.assertEqual(rows["Nu"]["consumed"], 60000)
+        self.assertEqual(rows["Nam"]["consumed"], rows["An"]["consumed"])
+        self.assertEqual(rows["Nam"]["consumed"] + rows["An"]["consumed"], 240000)
+
+    def test_old_sessions_without_a_female_price_do_not_change(self):
+        people = [person(1, "An"), person(2, "Binh"), guest_f(3, "Nu")]
+        before = calculate_session_summary(people, self.court_and_shuttle([1, 2, 3]), guest_fee=120000)
+        self.assertEqual(by_name(before)["Nu"]["consumed"], 120000)
+
+    def test_exact_prices_are_not_capped_and_regulars_keep_the_surplus(self):
+        people = [person(1, "An"), guest(2, "K1"), guest(3, "K2")]
+        result = calculate_session_summary(people, self.court_and_shuttle([1, 2, 3]), guest_fee=200000, guest_exact=True)
+        rows = by_name(result)
+        self.assertEqual(rows["K1"]["consumed"], 200000)
+        self.assertEqual(rows["K2"]["consumed"], 200000)
+        self.assertEqual(rows["An"]["consumed"], -100000)
+        self.assertEqual(sum(r["consumed"] for r in result["member_summaries"]), result["total_spent"])
+        for row in result["member_summaries"]:
+            self.assertEqual(sum(row["breakdown"].values()), row["consumed"])
+        self.assertEqual(result["guest_fee"]["margin"], 200000)
+        self.assertEqual(set(nets_clear_after_transfers(result).values()), {0})
+        self.assertFalse(any("vượt" in w for w in result["warnings"]))
+
+    def test_host_who_does_not_play_keeps_the_difference(self):
+        # Host (9) books the court and shuttles; six drop-in players pay 60k / 50k.
+        people = [guest(2, "K2"), guest(3, "K3"), guest(4, "K4"), guest(5, "K5"), guest_f(6, "N6"), guest_f(7, "N7")]
+        expenses = self.court_and_shuttle([2, 3, 4, 5, 6, 7], payer=9)
+        for exp in expenses:
+            exp["payer_name"] = "Host"
+        result = calculate_session_summary(people, expenses, guest_fee=60000, guest_fee_female=50000, guest_exact=True)
+        rows = by_name(result)
+        self.assertEqual(rows["K2"]["consumed"], 60000)
+        self.assertEqual(rows["N6"]["consumed"], 50000)
+        host = rows["Host"]
+        self.assertEqual(host["paid"], 300000)
+        self.assertEqual(host["consumed"], -40000)  # 4×60k + 2×50k = 340k collected for 300k
+        incoming = sum(t["amount"] for t in result["transfers"] if t["to_member_id"] == 9)
+        self.assertEqual(incoming - host["paid"], 40000)
+        self.assertEqual(set(nets_clear_after_transfers(result).values()), {0})
+
+    def test_host_covers_the_gap_when_prices_are_low(self):
+        people = [guest(2, "K2"), guest(3, "K3"), guest(4, "K4")]
+        expenses = self.court_and_shuttle([2, 3, 4], payer=9)
+        result = calculate_session_summary(people, expenses, guest_fee=80000, guest_exact=True)
+        rows = by_name(result)
+        incoming = sum(t["amount"] for t in result["transfers"] if t["to_member_id"] == 9)
+        self.assertEqual(incoming, 240000)
+        self.assertEqual(incoming - rows[next(n for n in rows if rows[n]["member_id"] == 9)]["paid"], -60000)
+
+    def test_exact_with_regulars_under_the_pool_matches_the_old_split(self):
+        people = [person(1, "An"), person(2, "Binh"), guest(3, "Khach")]
+        old = calculate_session_summary(people, self.court_and_shuttle([1, 2, 3]), guest_fee=120000)
+        new = calculate_session_summary(people, self.court_and_shuttle([1, 2, 3]), guest_fee=120000, guest_exact=True)
+        self.assertEqual(
+            [r["consumed"] for r in old["member_summaries"]], [r["consumed"] for r in new["member_summaries"]]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
