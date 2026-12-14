@@ -2540,6 +2540,7 @@ async function initApp() {
   if (groupToken()) {
     try {
       await enterGroup();
+      openTurnFromPush();
       return;
     } catch (_) {}
   }
@@ -6743,7 +6744,7 @@ function signupTrustHtml(e) {
   if (t.no_show) parts.push(`vắng ${t.no_show}`);
   if (!parts.length) return "";
   const warn = t.late + t.no_show > 0;
-  return ` <span class="signup-trust-pill ${warn ? "is-warn" : ""}" title="Sổ tin cậy: hủy muộn tính 30 ngày, vắng 90 ngày — chỉ bạn thấy">${escapeHtml(parts.join(" · "))}</span>`;
+  return ` <span class="signup-trust-pill ${warn ? "is-warn" : ""}" title="Sổ tin cậy: hủy muộn và vắng không báo tính 30 ngày — chỉ bạn thấy">${escapeHtml(parts.join(" · "))}</span>`;
 }
 
 function signupBookHtml(s) {
@@ -6761,7 +6762,7 @@ function signupBookHtml(s) {
           </li>`
         )
         .join("")}</ul>
-      <p class="muted small">Bỏ ghi khi bạn ấy có lý do chính đáng (ốm, việc gấp…). Hủy muộn tự hết sau 30 ngày, vắng không báo sau 90 ngày. Sổ không bao giờ hiện cho người khác.</p>
+      <p class="muted small">Bỏ ghi khi bạn ấy có lý do chính đáng (ốm, việc gấp…). Hủy muộn và vắng không báo đều tự hết sau 30 ngày. Sổ không bao giờ hiện cho người khác.</p>
     </details>`;
 }
 
@@ -6853,7 +6854,7 @@ function renderSignupManage() {
             <select name="to">${signupDepositReceiverOptions(s.deposit_member_id)}</select>
           </div>
         </div>
-        <label class="checkbox-inline"><input type="checkbox" name="strikes" ${s.deposit_strikes ? "checked" : ""} /> <span>Chỉ người đã hủy muộn (30 ngày) / vắng (90 ngày) từ 2 lần</span></label>
+        <label class="checkbox-inline"><input type="checkbox" name="strikes" ${s.deposit_strikes ? "checked" : ""} /> <span>Chỉ người đã hủy muộn / vắng (30 ngày) từ 2 lần</span></label>
         <div class="signup-deposit-edit-actions">
           <button type="submit" class="btn btn-primary btn-xs">Lưu</button>
           ${s.deposit ? `<button type="button" class="btn btn-ghost btn-xs" data-signup-deposit-off>Tắt cọc</button>` : ""}
@@ -14664,7 +14665,8 @@ function writePairing(data, opts = {}) {
 const boardState = { groupId: null, version: 0, timer: null, pushTimer: null, busy: false, told: "" };
 
 function boardHeaders() {
-  return authHeaders({ "Content-Type": "application/json" });
+  // The device key lets the server skip pushing "Đến lượt bạn" to the phone that made the change.
+  return authHeaders({ "Content-Type": "application/json", "X-Device-Key": signupDeviceKey() });
 }
 
 function pushPairingBoard() {
@@ -14750,6 +14752,185 @@ function tellMyTurn() {
   } catch (_) {}
 }
 
+// ----- Đợt 8.5 Web Push: "Đến lượt bạn" kể cả khi đã tắt app -----
+// The browser asks for permission ONLY after "Bật báo" is tapped. The server sends the push
+// when the shared queue puts this phone's name (Bạn là ai) on a court; push stays hidden
+// until the site owner sets the VAPID key on the server.
+const pushState = { groupId: null, enabled: false, publicKey: "", subscribed: false, memberId: null, busy: false, note: "" };
+
+function pushHeaders() {
+  return authHeaders({ "Content-Type": "application/json", "X-Device-Key": signupDeviceKey() });
+}
+
+function pushSupport() {
+  if ("serviceWorker" in navigator && "PushManager" in window && "Notification" in window) return "ok";
+  const ua = navigator.userAgent || "";
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
+  return ios && !standalone ? "ios-install" : "no";
+}
+
+function vapidKeyBytes(key) {
+  const pad = "=".repeat((4 - (key.length % 4)) % 4);
+  const raw = atob((key + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+function sameServerKey(sub, key) {
+  const have = sub?.options?.applicationServerKey;
+  if (!have) return true;
+  const a = new Uint8Array(have);
+  const b = vapidKeyBytes(key);
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+async function loadPushState() {
+  if (!state.group) return;
+  const groupId = state.group.id;
+  try {
+    const res = await fetch("/api/push/me", { headers: pushHeaders() });
+    if (!res.ok) return;
+    const body = await res.json();
+    if (!state.group || state.group.id !== groupId) return;
+    Object.assign(pushState, {
+      groupId,
+      enabled: Boolean(body.enabled),
+      publicKey: body.public_key || "",
+      subscribed: Boolean(body.subscribed),
+      memberId: body.member_id || null,
+    });
+    // Permission taken back in the browser settings: show it as off, not as a dead "on".
+    if (pushState.subscribed && pushSupport() === "ok" && Notification.permission !== "granted") pushState.subscribed = false;
+  } catch (_) {}
+  renderPushCard();
+}
+
+function pushMeSelect() {
+  const options = (state.members || [])
+    .slice()
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), "vi"))
+    .map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`)
+    .join("");
+  return `<select id="push-me-select" aria-label="Bạn là ai trong nhóm"><option value="">Chọn tên của bạn…</option>${options}</select>`;
+}
+
+function renderPushCard() {
+  const box = document.getElementById("pairing-push");
+  if (!box) return;
+  const support = pushSupport();
+  if (!state.group || !pushState.enabled || pushState.groupId !== state.group.id || support === "no") {
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  const bell = iconImg("bell", "ico");
+  const me = getMe();
+  let html;
+  if (support === "ios-install") {
+    html = `<p>${bell} <strong>Báo “Đến lượt bạn” kể cả khi tắt app:</strong> trên iPhone bấm Chia sẻ → <em>Thêm vào MH chính</em>, rồi mở SmashPay từ biểu tượng đó để bật.</p>`;
+  } else if (pushState.subscribed) {
+    html = `<p>${bell} Máy này được báo khi <strong>${escapeHtml(pairingMemberName(pushState.memberId))}</strong> tới lượt, kể cả khi đã tắt app.</p>
+      <div class="pairing-push-actions"><button type="button" class="pill-btn-action" data-push="test">Thử báo</button><button type="button" class="pill-btn-action" data-push="off">Tắt báo</button></div>`;
+  } else if (Notification.permission === "denied") {
+    html = `<p>${bell} Trình duyệt đang chặn thông báo của SmashPay. Mở cài đặt trang (ổ khóa cạnh địa chỉ) → cho phép <em>Thông báo</em>, rồi tải lại trang.</p>`;
+  } else if (!me) {
+    html = `<p>${bell} <strong>Báo “Đến lượt bạn” kể cả khi tắt app</strong> — chọn tên của bạn trước:</p>${pushMeSelect()}`;
+  } else {
+    html = `<p>${bell} <strong>Báo khi ${escapeHtml(pairingMemberName(me))} tới lượt</strong>, kể cả khi đã tắt app. Máy sẽ hỏi cho phép thông báo một lần.</p>
+      <div class="pairing-push-actions"><button type="button" class="pill-btn-action is-primary" data-push="on" ${pushState.busy ? "disabled" : ""}>Bật báo</button></div>`;
+  }
+  box.innerHTML = html + (pushState.note ? `<p class="small muted">${escapeHtml(pushState.note)}</p>` : "");
+}
+
+async function enablePush() {
+  const me = getMe();
+  if (!me || pushState.busy) return;
+  pushState.busy = true;
+  pushState.note = "";
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+      pushState.note = "Chưa cho phép thông báo nên chưa bật được.";
+      trackMonetizationEvent("push", "denied");
+      return;
+    }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !sameServerKey(sub, pushState.publicKey)) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(pushState.publicKey) });
+    const json = sub.toJSON();
+    const res = await fetch("/api/push/subscribe", {
+      method: "POST",
+      headers: pushHeaders(),
+      body: JSON.stringify({ member_id: me, endpoint: json.endpoint, keys: json.keys }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || "Chưa bật được báo.");
+    pushState.subscribed = true;
+    pushState.memberId = me;
+    showToast("🔔 Đã bật báo khi tới lượt bạn.");
+    trackMonetizationEvent("push", "on");
+  } catch (err) {
+    pushState.note = err.message || "Chưa bật được báo.";
+  } finally {
+    pushState.busy = false;
+    renderPushCard();
+  }
+}
+
+async function disablePush() {
+  if (pushState.busy) return;
+  pushState.busy = true;
+  try {
+    // The browser subscription stays (this phone may be told for another group); the server
+    // simply stops sending for this group.
+    await fetch("/api/push/subscribe", { method: "DELETE", headers: pushHeaders(), body: JSON.stringify({ endpoint: "" }) });
+    Object.assign(pushState, { subscribed: false, memberId: null, note: "" });
+    showToast("Đã tắt báo trên máy này.");
+    trackMonetizationEvent("push", "off");
+  } catch (_) {
+  } finally {
+    pushState.busy = false;
+    renderPushCard();
+  }
+}
+
+async function testPush() {
+  try {
+    const res = await fetch("/api/push/test", { method: "POST", headers: pushHeaders() });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || "Chưa gửi thử được.");
+    if (body.result === "ok") showToast("Đã gửi thử — xem thông báo trên máy nhé.");
+    else if (body.result === "gone") {
+      pushState.subscribed = false;
+      showToast("Máy này đã thôi nhận báo — bấm Bật báo lại.");
+    } else showToast("Chưa gửi được, thử lại sau ít phút.");
+    trackMonetizationEvent("push", "test");
+  } catch (err) {
+    showToast(err.message);
+  }
+  renderPushCard();
+}
+
+function handlePushAction(action) {
+  if (action === "on") return enablePush();
+  if (action === "off") return disablePush();
+  if (action === "test") return testPush();
+}
+
+// The notification opens /?luot=1: land on Trên sân, where the queue is.
+function openTurnFromPush() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("luot")) return;
+  params.delete("luot");
+  const q = params.toString();
+  history.replaceState(null, "", location.pathname + (q ? `?${q}` : "") + location.hash);
+  switchTab("scoreboard");
+}
+
 function boardPollDelay() {
   const onCourtTab = document.getElementById("tab-scoreboard")?.classList.contains("active");
   const popupOpen = !document.getElementById("modal-pairing")?.classList.contains("hidden");
@@ -14777,6 +14958,8 @@ function openPairingModal() {
   }
   pairingState.error = "";
   renderPairing();
+  renderPushCard();
+  loadPushState();
   openModal("modal-pairing");
   trackMonetizationEvent("pairing_open", "scoreboard");
 }
@@ -15112,7 +15295,15 @@ function bindPairingEvents() {
   document.getElementById("court-queue")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-open-pairing]")) openPairingModal();
   });
+  document.getElementById("modal-pairing")?.addEventListener("change", (e) => {
+    if (e.target.id === "push-me-select" && e.target.value) {
+      setMe(Number(e.target.value));
+      renderPushCard();
+    }
+  });
   document.getElementById("modal-pairing")?.addEventListener("click", (e) => {
+    const pushBtn = e.target.closest("[data-push]");
+    if (pushBtn) return handlePushAction(pushBtn.dataset.push);
     const member = e.target.closest("[data-pairing-member]");
     if (member) {
       const data = readPairing();
@@ -18533,7 +18724,7 @@ function guestFacts(g, days) {
         : `trả đủ · ${g.on_time}/${g.transfers} lần trong ${days} ngày`
     );
   }
-  if (g.late_or_absent) out.push(`${g.late_or_absent} lần hủy muộn (30 ngày) / vắng (90 ngày)`);
+  if (g.late_or_absent) out.push(`${g.late_or_absent} lần hủy muộn / vắng (30 ngày)`);
   return out.join(" · ");
 }
 

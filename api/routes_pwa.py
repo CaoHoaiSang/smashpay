@@ -6,6 +6,7 @@ registered before the SPA fallback in main.py. The worker never stores money: se
 static/sw.js.
 """
 
+import json
 from pathlib import Path
 
 from fastapi import APIRouter
@@ -23,6 +24,36 @@ def manifest():
         (STATIC_DIR / "manifest.json").read_text(encoding="utf-8"),
         media_type="application/manifest+json",
         headers=NO_CACHE,
+    )
+
+
+# /quan-tri as its own installed app: opens the admin page, not the player page, and shows a
+# violet icon so the owner can tell the two apart on the home screen.
+ADMIN_APP = {
+    "id": "/quan-tri",
+    "name": "SmashPay · Quản trị",
+    "short_name": "Quản trị SP",
+    "description": "Trang quản trị SmashPay — chỉ chủ web dùng",
+    "start_url": "/quan-tri",
+    "scope": "/quan-tri",
+    "background_color": "#4c1d95",
+    "theme_color": "#5b21b6",
+    "icons": [
+        {"src": "/static/icon-admin-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/static/icon-admin-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "/static/icon-admin-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    ],
+}
+
+
+@router.get("/quan-tri.webmanifest", include_in_schema=False)
+def admin_manifest():
+    data = json.loads((STATIC_DIR / "manifest.json").read_text(encoding="utf-8"))
+    data.update(ADMIN_APP)
+    return Response(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        media_type="application/manifest+json",
+        headers={**NO_CACHE, "X-Robots-Tag": "noindex, nofollow"},
     )
 
 

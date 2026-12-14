@@ -241,3 +241,58 @@ def test_deposit_only_after_two_strikes():
         # Everyone pays when the rule is off (as before).
         res = client.patch(f"/api/signups/{rule['id']}", headers=_auth(token), json={"deposit_strikes": 0}).json()
         assert all(e["needs_deposit"] for e in res["going"])
+
+
+@pytest.mark.parametrize("age_days", [29, 31])
+def test_no_show_expires_after_30_days_in_book_deposit_and_marks(age_days):
+    with TestClient(app) as client:
+        token, group, host = _group(client)
+        missed = _sheet(client, token, -2)
+        entry_id = _join(client, missed, "An", "device-an-0001")
+        res = client.post(
+            f"/api/signups/{missed['id']}/entries/{entry_id}/no-show",
+            headers=_auth(token),
+            json={"no_show": True},
+        )
+        assert res.status_code == 200, res.text
+        aged_at = (datetime.now(VN_TZ) - timedelta(days=age_days)).strftime("%Y-%m-%d %H:%M:%S")
+        with db_cursor() as cur:
+            cur.execute("UPDATE reliability_marks SET created_at = ? WHERE signup_id = ?", (aged_at, missed["id"]))
+            cur.execute("UPDATE signups SET starts_at = ? WHERE id = ?", (aged_at[:16], missed["id"]))
+
+        # A kept evening makes an expired absence leave a meaningful 1/1 ratio.
+        kept = _sheet(client, token, -1)
+        _join(client, kept, "An", "device-an-0001")
+        rule = _sheet(client, token, 50, deposit=50000, deposit_member_id=host, deposit_strikes=1)
+        _join(client, rule, "An", "device-an-0001")
+        active = age_days == 29
+        expected = {"late": 0, "no_show": int(active), "early": 0, "kept": 1, "promised": 1 + int(active)}
+        with db_cursor() as cur:
+            trust = routes._trust_book(cur, group["id"], {"an"})["an"]
+            assert trust == expected
+            assert routes._strikes(trust) == int(active)
+            assert [m["kind"] for m in routes._marks_for(cur, group["id"], {"an"})] == (["no_show"] if active else [])
+
+        owner = next(s for s in client.get("/api/signups", headers=_auth(token)).json() if s["id"] == rule["id"])
+        assert owner["going"][0]["trust"] == expected
+        assert owner["going"][0]["needs_deposit"] is active
+        assert [m["kind"] for m in owner["marks"]] == (["no_show"] if active else [])
+        mine = client.post(
+            f"/api/public/signups/{rule['token']}/mine", json={"device_key": "device-an-0001"}
+        ).json()["mine"][0]
+        assert mine["needs_deposit"] is active  # (pay_code only appears once the recipient has SePay connected)
+
+
+def test_early_cancel_still_counts_after_60_days():
+    with TestClient(app) as client:
+        token, group, _ = _group(client)
+        sheet = _sheet(client, token, 30)
+        entry_id = _join(client, sheet, "An", "device-an-0001")
+        _cancel(client, sheet, entry_id, "device-an-0001")
+        assert _marks(sheet["id"]) == [("An", "early_cancel")]
+        aged_at = (datetime.now(VN_TZ) - timedelta(days=60)).strftime("%Y-%m-%d %H:%M:%S")
+        with db_cursor() as cur:
+            cur.execute("UPDATE reliability_marks SET created_at = ? WHERE signup_id = ?", (aged_at, sheet["id"]))
+            trust = routes._trust_book(cur, group["id"], {"an"})["an"]
+            assert trust == {"late": 0, "no_show": 0, "early": 1, "kept": 0, "promised": 0}
+            assert routes._strikes(trust) == 0

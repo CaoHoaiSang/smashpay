@@ -7,14 +7,17 @@ the second gets 409 with the newer board and redraws, nothing is merged blindly.
 The board is for today only (Asia/Ho_Chi_Minh); yesterday's board reads as empty.
 """
 
+import hashlib
 import json
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+import push_notify
 from api.deps import require_access
+from api.routes_push import notify_turns
 from database import db_cursor
 from notices import vn_today
 
@@ -50,8 +53,15 @@ def get_board(access: Dict[str, Any] = Depends(require_access)):
 
 
 @router.put("/api/pairing-board")
-def put_board(payload: BoardIn, access: Dict[str, Any] = Depends(require_access)):
-    """Any phone of the group runs the rotation (as with Chia cặp before), with the version it saw."""
+def put_board(
+    payload: BoardIn,
+    background: BackgroundTasks,
+    access: Dict[str, Any] = Depends(require_access),
+    x_device_key: Optional[str] = Header(default=None),
+):
+    """Any phone of the group runs the rotation (as with Chia cặp before), with the version it saw.
+    A newly locked round pushes "Đến lượt bạn" to the phones that asked (routes_push), after
+    the answer is sent, skipping the phone that made the change."""
     today = vn_today().isoformat()
     data = {**payload.data, "day": today}
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
@@ -72,4 +82,8 @@ def put_board(payload: BoardIn, access: Dict[str, Any] = Depends(require_access)
             """,
             (group_id, today, text, version),
         )
-        return {"day": today, "version": version}
+    calls = push_notify.new_turns(current["data"], data)
+    if calls and push_notify.enabled():
+        writer = hashlib.sha256(x_device_key.strip().encode()).hexdigest()[:16] if x_device_key and x_device_key.strip() else ""
+        background.add_task(notify_turns, group_id, calls, writer)
+    return {"day": today, "version": version}

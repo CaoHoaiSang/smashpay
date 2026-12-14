@@ -24,6 +24,7 @@ from api import (
     routes_money_log,
     routes_levels,
     routes_league,
+    routes_push,
     routes_guests,
     routes_matches,
     routes_passes,
@@ -123,6 +124,7 @@ for module in (
     routes_money_log,
     routes_levels,
     routes_league,
+    routes_push,
 ):
     app.include_router(module.router)
 
@@ -133,18 +135,36 @@ if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
-_index_cache: dict = {"key": None, "html": ""}
+_index_cache: dict = {}
+
+# /quan-tri installs as its own home-screen app (its own manifest, name and violet icon);
+# with the player app's manifest, "Thêm vào màn hình chính" opened the player page.
+ADMIN_HEAD = (
+    ('<link rel="manifest" href="/manifest.webmanifest" />', '<link rel="manifest" href="/quan-tri.webmanifest" />'),
+    ('href="/static/apple-touch-icon-180.png"', 'href="/static/apple-touch-icon-admin-180.png"'),
+    ('<link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />', '<link rel="icon" type="image/png" sizes="192x192" href="/static/icon-admin-192.png" />'),
+    ('<meta name="apple-mobile-web-app-title" content="SmashPay" />', '<meta name="apple-mobile-web-app-title" content="Quản trị SP" />'),
+    ('<meta name="theme-color" content="#059669" />', '<meta name="theme-color" content="#5b21b6" />'),
+    ("<title>SmashPay · Chia Tiền Cầu Lông</title>", "<title>Quản trị · SmashPay</title>"),
+)
 
 
-def _index_with_verification(index_file: Path, token: str) -> str:
-    """index.html with Google Search Console's <meta> tag (token already validated)."""
-    key = (index_file.stat().st_mtime_ns, token)
-    if _index_cache["key"] != key:
+def _index_with_verification(index_file: Path, token: str, admin: bool = False) -> str:
+    """index.html with Google Search Console's <meta> tag (token already validated) and,
+    for /quan-tri, the admin app's own manifest / icon / name."""
+    key = (index_file.stat().st_mtime_ns, token, admin)
+    if key not in _index_cache:
         html = index_file.read_text(encoding="utf-8")
-        tag = f'<meta name="google-site-verification" content="{token}" />'
-        _index_cache["html"] = html.replace("<head>", f"<head>\n  {tag}", 1)
-        _index_cache["key"] = key
-    return _index_cache["html"]
+        if token:
+            tag = f'<meta name="google-site-verification" content="{token}" />'
+            html = html.replace("<head>", f"<head>\n  {tag}", 1)
+        if admin:
+            for old, new in ADMIN_HEAD:
+                html = html.replace(old, new, 1)
+        if len(_index_cache) > 8:  # old mtimes / tokens
+            _index_cache.clear()
+        _index_cache[key] = html
+    return _index_cache[key]
 
 
 @app.get("/{full_path:path}")
@@ -154,12 +174,13 @@ def serve_spa(full_path: str):
     index_file = STATIC_DIR / "index.html"
     if index_file.exists():
         headers = {"Cache-Control": "no-cache"}
-        if full_path.strip("/") == "quan-tri":
+        admin = full_path.strip("/") == "quan-tri"
+        if admin:
             # Trang quản trị (Đợt 6.1): same app shell, never in search results.
             headers["X-Robots-Tag"] = "noindex, nofollow"
         token = site_settings().get("google_verification") or ""
-        if token:
-            return HTMLResponse(_index_with_verification(index_file, token), headers=headers)
+        if token or admin:
+            return HTMLResponse(_index_with_verification(index_file, token, admin), headers=headers)
         # Always revalidate the shell (cheap 304 via ETag) so a deploy's new ?v= asset links
         # reach phones immediately instead of after the browser's heuristic cache expires.
         return FileResponse(index_file, headers=headers)

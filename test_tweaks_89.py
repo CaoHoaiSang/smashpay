@@ -49,7 +49,7 @@ def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_a_late_give_up_stops_counting_after_30_days_a_no_show_after_90():
+def test_late_give_ups_and_no_shows_both_stop_counting_after_30_days():
     from api.routes_signups import _trust_book, name_key
 
     with TestClient(app) as client:
@@ -58,7 +58,7 @@ def test_a_late_give_up_stops_counting_after_30_days_a_no_show_after_90():
             cur.execute("SELECT id FROM groups WHERE name = 'CLB Sổ Tin Cậy' ORDER BY id DESC LIMIT 1")
             gid = cur.fetchone()["id"]
             key = name_key("Tú")
-            for kind, days in (("late_cancel", 40), ("late_cancel", 10), ("no_show", 40), ("no_show", 100)):
+            for kind, days in (("late_cancel", 40), ("late_cancel", 10), ("no_show", 40), ("no_show", 10), ("no_show", 100)):
                 at = (today_vn() - timedelta(days=days)).isoformat() + " 20:00:00"
                 cur.execute(
                     "INSERT INTO reliability_marks (group_id, name, name_key, kind, created_at) VALUES (?, 'Tú', ?, ?, ?)",
@@ -66,7 +66,8 @@ def test_a_late_give_up_stops_counting_after_30_days_a_no_show_after_90():
                 )
             book = _trust_book(cur, gid, {key})[key]
         assert book["late"] == 1  # the 40-day-old late give-up has expired
-        assert book["no_show"] == 1  # the 40-day-old no-show still counts, the 100-day-old one not
+        # 14/12/2026 (owner agreed): no-shows expire after 30 days too; only the 10-day-old one counts.
+        assert book["no_show"] == 1
 
 
 def test_tim_keo_lets_known_players_in_and_strangers_wait(monkeypatch):

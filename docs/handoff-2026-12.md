@@ -162,15 +162,15 @@ Lý do và cách thay thế ở bảng "Từ chối và lý do" bên dưới.
 - **Service worker** `/sw.js` (ở gốc để điều khiển cả trang, `Cache-Control: no-cache`): **không lưu gì** — không trang, không API, không số tiền, không trạng thái "đã trả"; mọi yêu cầu đi mạng như cũ. Chỉ thêm trang "Mất kết nối mạng · Thử lại" khi tải trang không được. Chỉ đăng ký trên HTTPS hoặc localhost.
 - **Mời cài đúng lúc:** Android/Chrome giữ sự kiện `beforeinstallprompt` (không để Chrome tự hiện thanh nhỏ lúc bất kỳ) → thẻ **"Cài SmashPay lên điện thoại"** ở tab Nhóm có nút **Cài lên màn hình**; **iPhone Safari**: dòng hướng dẫn "Chia sẻ ↑ → Thêm vào MH chính" (Chrome/Firefox trên iPhone không hiện); **trong Zalo / Facebook**: hướng dẫn "••• → Mở bằng trình duyệt" + nút Copy link. Sau khi **một buổi vừa trả đủ** và nhóm đã có ≥ 2 buổi trả đủ: thẻ mời cài nổi lên (thay lời mời cà phê lần đó), tối đa **2 lần / máy, cách nhau 14 ngày**. Đã cài (chạy toàn màn hình) thì không mời nữa.
 - **Số trên biểu tượng app:** `navigator.setAppBadge(n)` = số khoản **chính máy này** (tên đã chọn) còn phải chuyển; chỉ khi đang chạy bản đã cài, máy hỗ trợ; 0 thì xóa số.
-- **Không hỏi quyền thông báo** ở bất kỳ đâu (test kiểm tra `requestPermission` không có trong app.js).
+- **Không hỏi quyền thông báo** khi mở trang. Từ 14/12/2026 chỉ có 1 chỗ hỏi: nút "Bật báo" trong popup Chia cặp (test kiểm tra `requestPermission` chỉ nằm trong `enablePush`).
 - Sự kiện `pwa` (`offer_<máy>`, `accepted_*` / `dismissed_*`, `installed`, `copy_link`).
-- **Thông báo đẩy (Web Push) — CHƯA LÀM, chờ duyệt thư viện:** cần cài **`pywebpush`** (gửi Web Push từ server theo chuẩn VAPID; kéo theo `py-vapid`, `http-ece`, `cryptography`, `requests`) và tạo **cặp khóa VAPID** đặt ở biến môi trường trên Botkeep (`SMASHPAY_VAPID_PUBLIC`, `SMASHPAY_VAPID_PRIVATE`, `SMASHPAY_VAPID_SUBJECT` = mailto của chủ web) — **không** ghi vào code. Khi được duyệt: bảng `push_subscriptions` (theo nhóm + thành viên), nút "Nhắc mình khi có buổi mới" (chỉ lúc bấm mới hỏi quyền), 3 công tắc riêng (lời chúc / nhắc đăng ký buổi tới / nhắc khoản chưa trả), `sw.js` thêm `push` + `notificationclick`. iPhone chỉ nhận Web Push khi đã cài ra màn hình chính (iOS 16.4+).
+- **Thông báo đẩy (Web Push) — đã làm cho "Đến lượt bạn" ngày 14/12/2026 (xem mục cuối). Ghi chú cũ:** cần cài **`pywebpush`** (gửi Web Push từ server theo chuẩn VAPID; kéo theo `py-vapid`, `http-ece`, `cryptography`, `requests`) và tạo **cặp khóa VAPID** đặt ở biến môi trường trên Botkeep (`SMASHPAY_VAPID_PUBLIC`, `SMASHPAY_VAPID_PRIVATE`, `SMASHPAY_VAPID_SUBJECT` = mailto của chủ web) — **không** ghi vào code. Khi được duyệt: bảng `push_subscriptions` (theo nhóm + thành viên), nút "Nhắc mình khi có buổi mới" (chỉ lúc bấm mới hỏi quyền), 3 công tắc riêng (lời chúc / nhắc đăng ký buổi tới / nhắc khoản chưa trả), `sw.js` thêm `push` + `notificationclick`. iPhone chỉ nhận Web Push khi đã cài ra màn hình chính (iOS 16.4+).
 - **Thử:** `test_pwa.py` (manifest + icon đúng kích thước, maskable nền kín, icon iPhone 180 không trong suốt, `sw.js` ở gốc không dùng `caches` / `indexedDB`, không hỏi quyền thông báo). Trình duyệt: service worker đăng ký ở phạm vi `/`; giả lập sự kiện cài của Chrome → nút "Cài lên màn hình" gọi hộp cài 1 lần rồi ẩn; giả lập iPhone Safari → lời mời sau khi trả đủ hiện 1 lần, lần 2 bị chặn; giả lập Zalo → hướng dẫn mở bằng trình duyệt. **Chưa thử trên điện thoại thật** (Chrome Android "Cài đặt ứng dụng", iPhone "Thêm vào MH chính") — cần làm sau deploy.
 
 ### Đợt 5.1 Sổ khách vãng lai + "mời lại": xong (chưa deploy)
 
 - **Code đã có:** thành viên "vãng lai" (`members.is_regular = 0`), số buổi đã đến (`session_participants`), lượt chuyển + giờ đánh dấu (`settlements.paid_at`), trình độ người chơi tự chọn trên phiếu (`signup_entries.level`), sổ tin cậy 90 ngày (`_trust_book`: hủy muộn / vắng). Thiếu: chỗ ghi Zalo / SĐT và trình của khách, một nơi gom các số này, và danh sách mời lại.
-- **Đã làm:** `GET /api/guests`, `PUT /api/guests/{member_id} {contact, level}` (**chỉ chủ nhóm**, `api/routes_guests.py`). Bảng riêng `guest_book` (không thêm cột vào `members` vì bảng đó được đọc bằng `SELECT m.*` ở các trang mọi máy trong nhóm đều thấy — SĐT khách chỉ chủ nhóm thấy). Mỗi khách: số buổi, lần gần nhất, số khoản đã trả / trả đúng hẹn (trong 3 ngày sau buổi) / còn nợ, số lần hủy muộn + vắng (90 ngày), trình (chủ nhóm ghi, không thì lấy từ phiếu), link `zalo.me/<số>` khi liên hệ là số điện thoại VN. **"Mời lại được"** = đến trong 6 tháng, không còn khoản chưa trả, không hủy muộn / vắng gần đây.
+- **Đã làm:** `GET /api/guests`, `PUT /api/guests/{member_id} {contact, level}` (**chỉ chủ nhóm**, `api/routes_guests.py`). Bảng riêng `guest_book` (không thêm cột vào `members` vì bảng đó được đọc bằng `SELECT m.*` ở các trang mọi máy trong nhóm đều thấy — SĐT khách chỉ chủ nhóm thấy). Mỗi khách: số buổi, lần gần nhất, số khoản đã trả / trả đúng hẹn (trong 3 ngày sau buổi) / còn nợ, số lần hủy muộn + vắng (30 ngày), trình (chủ nhóm ghi, không thì lấy từ phiếu), link `zalo.me/<số>` khi liên hệ là số điện thoại VN. **"Mời lại được"** = đến trong 6 tháng, không còn khoản chưa trả, không hủy muộn / vắng gần đây.
 - **Giao diện:** thẻ "Sổ khách vãng lai" ở tab Nhóm (chủ nhóm, khi có khách), popup 2 chip "Mời lại" / "Tất cả khách", mỗi khách: "Copy lời mời" (kèm link ghi tên của lịch **chưa bắt đầu** gần nhất còn chỗ, giá khách theo giới tính, `&src=moilai`), "Nhắn Zalo", "Sửa". Thẻ Đăng ký buổi tới có dòng **"Thiếu người? Mời lại khách quen →"** khi lịch sắp tới còn chỗ. Lời mời không có link quảng cáo. Sự kiện `guest_book` (`open`, `invite_copy`, `invite_copy_nolink`, `zalo`).
 - **Thử:** `test_guests.py` (link Zalo chỉ cho số điện thoại; máy thành viên → 403; SĐT không có trong `/api/members` hay buổi chơi của bất kỳ máy nào; đếm buổi / trả đúng hẹn / còn nợ; nhóm khác → 404; danh sách mời lại + lịch đang mở). Trình duyệt: lưu SĐT → nút "Nhắn Zalo" hiện, lịch đã bắt đầu / đã đủ chỗ không được chọn.
 
@@ -425,7 +425,7 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - Khi hết cách thì **giữ cặp ghim trước**, chỉ báo phần tách. Thuật toán chỉ đổi 1 lượt mỗi sân, không vét cạn, nên luôn xong ngay.
 - **Thử:** `test_pairing_rules.py` (chạy được cả `unittest`); trình duyệt: ghim Hà – Khoa → xếp 8 người 2 sân ra "Hà + Khoa vs Minh + Tuấn".
 
-### Đợt 8.5 Hàng chờ chung trên mọi máy, "Đến lượt bạn": xong phần trong app; thông báo đẩy chờ duyệt thư viện (chưa deploy)
+### Đợt 8.5 Hàng chờ chung trên mọi máy, "Đến lượt bạn": xong, kể cả thông báo đẩy khi tắt app (14/12/2026, chưa deploy)
 
 - **Trước đây:** hàng chờ 5.2 (ai có mặt, lượt, số trận, sân đang đánh) chỉ nằm trên máy người bấm Chia cặp.
 - **Giờ:**
@@ -433,7 +433,7 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - Máy đang mở tab Trên sân hoặc popup Chia cặp đọc lại 4 giây / lần; tab khác 20 giây / lần; máy ẩn (khóa màn hình) không đọc.
   - Bảng chỉ cho hôm nay theo giờ VN. Hôm sau đọc ra trống. Máy đã chạy lượt từ trước bản này thì tự đưa bảng của mình lên lần đầu.
 - **"Đến lượt bạn":** khi lượt được chốt có tên mà máy đã chọn ở "Bạn là ai", máy đang mở app hiện "🏸 Đến lượt bạn lên Sân 2!" và rung nhẹ, mỗi lượt 1 lần.
-- **Chưa làm — thông báo đẩy khi máy không mở app:** cần thư viện `pywebpush` + khóa VAPID ở biến môi trường. Thư viện này đang chờ bạn duyệt (Đợt 4.8). Duyệt xong thì gửi "Đến lượt bạn" qua Web Push, chỉ cho máy đã bấm cho phép (không bao giờ tự hỏi quyền khi mở trang).
+- **Thông báo đẩy khi máy không mở app:** đã làm ngày 14/12/2026 sau khi chủ dự án duyệt `pywebpush` + khóa VAPID — xem mục "14/12/2026" cuối tài liệu.
 - **Tiêu chí:**
   - hai máy thấy cùng thứ tự trong vài giây ✅ (trình duyệt: máy thứ hai chốt lượt 4, máy host thấy sau ~5 giây, có thông báo "Đến lượt bạn");
   - không gửi thông báo cho người chưa cho phép ✅ (chưa gửi thông báo đẩy nào; báo trong app chỉ hiện khi đang mở).
@@ -499,10 +499,10 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
 ### Đợt 8.9 Chỉnh nhỏ cho mục đã có: xong (chưa deploy)
 
 - **Sổ độ tin cậy (4.2): hủy muộn tự hết hạn sau 30 ngày** ✅ (`LATE_CANCEL_DAYS = 30`).
-  - Vắng không báo vẫn tính 90 ngày: nặng hơn hủy muộn, và luật strike của ShuttleUp nói về hủy muộn. Muốn vắng cũng 30 ngày thì sửa 1 dòng.
+  - ~~Vắng không báo vẫn tính 90 ngày~~ → từ 14/12/2026 (chủ dự án đồng ý) vắng không báo cũng tự hết sau 30 ngày. Hủy sớm vẫn 90 ngày.
   - Ảnh hưởng tới mọi nơi dùng sổ: nhãn trên phiếu, "Mời lại được" ở Sổ khách, luật "chỉ người hủy muộn / vắng từ N lần mới phải cọc". Chữ trên giao diện đã đổi theo.
 - **Duyệt đăng ký: người quen tự vào, người lạ host duyệt** ✅. Áp dụng cho **Tìm kèo (5.5)**, nơi duy nhất có bước duyệt; phiếu đăng ký thường vẫn ghi tên thẳng như cũ.
-  - Người quen = **cùng máy** đã từng ghi tên đó trên phiếu của nhóm + tên đó đã chơi **≥ 3 buổi** với nhóm + **không có** hủy muộn (30 ngày) / vắng (90 ngày).
+  - Người quen = **cùng máy** đã từng ghi tên đó trên phiếu của nhóm + tên đó đã chơi **≥ 3 buổi** với nhóm + **không có** hủy muộn / vắng (30 ngày).
   - Chỉ gõ trùng tên từ máy khác thì vẫn chờ duyệt (test có).
   - Host thấy "tự nhận (người quen, không lỗi hẹn)" trong mục Đã trả lời. Người xin thấy "Nhóm biết bạn rồi — đã có chỗ luôn!".
 - **Thẻ 10 buổi (5.4): nhắc gia hạn khi còn 2 lượt** — đã có từ lúc làm 5.4 (`RENEW_WHEN_LEFT = 2`, nút "Nhắc gia hạn"). Bỏ qua.
@@ -571,6 +571,50 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
 - **Thử:** `test_league.py` (8 bài thuần: trần buổi, đi đều theo ngày vào nhóm, hạn trả 3 ngày, thiếu dữ liệu, 100 điểm, bằng điểm, ≥ 5 nhóm mới có thưởng, tháng; 3 bài API: tắt công tắc → 403, chỉ nhóm tham gia lên bảng + không lộ tên người / id / mã mời + nhóm không bật thấy hạng của mình + rời bảng, top 3 tháng trước nhận 6/4/2 quả đúng 1 lần + nhóm vào muộn không được + quả vào Tích cầu).
 - **Tiêu chí:** không hiện tên người ✅; nhóm chưa bật không lên bảng chung ✅; chỉ dùng số liệu thật, thiếu thì không xếp ✅.
 
+### 14/12/2026 — 4 việc chủ dự án đồng ý: xong trên nhánh `feature/push-and-trust-fixes` (`v=5.25`, chưa gộp main, chưa deploy)
+
+1. **Web Push "Đến lượt bạn" khi tắt app (8.5).**
+   - **Thư viện mới:** `pywebpush>=2.0.0` (đã thêm vào `requirements.txt`; kéo theo `py-vapid`, `http-ece`, `cryptography`, `requests`, `aiohttp`).
+   - **Khóa:** chỉ 1 biến môi trường `SMASHPAY_VAPID_PRIVATE_KEY` (khóa công khai tự suy ra). Tùy chọn `SMASHPAY_VAPID_SUBJECT`, mặc định là `SMASHPAY_PUBLIC_URL`. Khóa riêng **không** nằm trong code, log, commit hay tài liệu. Tạo bằng `python tools/make_vapid_keys.py`: lệnh ghi ra tệp ngoài thư mục dự án và chỉ in khóa công khai. Chưa đặt khóa thì mọi thứ tắt, trong app không hiện gì.
+   - **Người dùng:** popup Chia cặp có thẻ "Báo khi … tới lượt, kể cả khi đã tắt app":
+     - chưa chọn tên → chọn tên;
+     - đã chọn tên → **Bật báo**: lúc này mới hỏi quyền thông báo, không bao giờ hỏi khi mở trang;
+     - đã bật → **Thử báo** / **Tắt báo**;
+     - trình duyệt chặn thông báo → hướng dẫn mở lại;
+     - iPhone chưa cài app → hướng dẫn "Thêm vào MH chính" (iOS 16.4+ chỉ nhận Web Push khi app đã cài).
+   - **Máy chủ:** khi một máy chốt lượt có tên đã bật báo, máy chủ gửi "🏸 Đến lượt bạn! · Nhóm — Lên Sân 2 ngay nhé · cùng X · gặp A & B". Bấm thông báo mở tab Trên sân.
+     - Máy vừa chốt lượt không bị báo.
+     - Mỗi lượt chỉ báo 1 lần.
+     - Thông báo sống 10 phút (quá giờ thì bỏ, không báo muộn).
+     - Chỉ gửi tới máy chủ push của Google, Mozilla, Apple, Windows.
+     - Máy đã thôi nhận (404/410) hoặc lỗi 5 lần liền thì bị xóa.
+     - Một nhóm tối đa 300 máy.
+   - **Thử:** `test_push.py` (API, bảng hàng chờ → gửi, bỏ máy vừa ghi, chống gửi lặp, xóa máy hỏng) và `test_push_send.py` (mã hóa + chữ ký VAPID thật, giải mã lại như trình duyệt; không gửi ra mạng). Trình duyệt thử trên máy (localhost, khóa thử riêng): các trạng thái của thẻ, link `/?luot=1` mở Trên sân, bảng gửi kèm mã máy. **Chưa thử trên điện thoại thật** (cần deploy và đặt khóa).
+2. **Vắng không báo tự hết sau 30 ngày**, giống hủy muộn (`LATE_CANCEL_DAYS`). Hủy sớm vẫn tính 90 ngày.
+   - Áp dụng ở mọi nơi dùng sổ tin cậy: nhãn trên phiếu, luật cọc theo số lần, "Mời lại được" ở Sổ khách, người quen ở Tìm kèo.
+   - Thử: `test_reliability.py` (vắng 29 ngày còn tính, 31 ngày hết; hủy sớm 60 ngày vẫn tính).
+3. **Buổi đã khóa (quá 7 ngày) vẫn đánh dấu đã trả, có nhật ký ai và lúc nào.** Code đã cho phép từ 8.7, nên không phải sửa app; chỉ thêm test `test_locked_paid.py` chứng minh:
+   - thêm / sửa khoản chi → 423;
+   - đánh dấu, bỏ đánh dấu, `mark-paid` nhiều khoản, xác nhận "Mình đã chuyển" từ link trả tiền → 200;
+   - nhật ký tiền ghi đúng máy và giờ VN.
+4. **Tích cầu không bắt điểm danh QR.** Code vốn không dùng điểm danh, nên không phải sửa app. Thêm test `test_points_no_checkin.py`: buổi 4 người đã trả đủ, không ai điểm danh, vẫn được 1 quả.
+
+**Thêm theo yêu cầu cùng ngày:**
+- **Đầu trang:** từ Đợt 3.1, khi đã vào nhóm thì chữ SmashPay bị thay bằng tên nhóm. Nay chữ **SmashPay** và hiệu ứng tráng gương luôn hiện. Nhãn **PRO** chỉ hiện khi nhóm đang có PRO (`body.is-pro-group`). Tên nhóm + mũi tên thành dòng phụ ngay dưới, bấm để đổi nhóm. Khi chưa vào nhóm, dòng phụ vẫn là "Chia tiền cầu lông · VietQR tức thì".
+- **Cài trang quản trị ra màn hình chính:** trước đây `/quan-tri` dùng chung manifest với app người chơi (`start_url` `/`), nên cài từ trang quản trị lại ra trang người chơi.
+  - Nay `/quan-tri` có manifest riêng `/quan-tri.webmanifest`, mở thẳng `/quan-tri`, tên "Quản trị SP", biểu tượng tím (`icon-admin-*.png`, `apple-touch-icon-admin-180.png`).
+  - App người chơi không đổi.
+  - Trên iPhone, app cài ra màn hình chính có kho cookie riêng, nên lần đầu mở phải dán khóa quản trị một lần. Bật "Nhớ máy này 30 ngày" để khỏi dán lại.
+  - Thử: `test_pwa.py::test_admin_page_installs_as_its_own_app`.
+
+**Để đưa lên bản thật (cần chủ dự án đồng ý từng bước):**
+1. gộp nhánh vào main;
+2. Botkeep đồng bộ GitHub (**Merge files**). Máy chủ phải có `pywebpush` (trong `requirements.txt`; `Dockerfile` tự cài). Nếu thiếu, app vẫn chạy, chỉ báo đẩy tự tắt;
+3. Botkeep → Environment: thêm dòng `SMASHPAY_VAPID_PRIVATE_KEY=…` từ tệp khóa;
+4. Stop / Start.
+
+Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp khóa công khai đã in lúc tạo.
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)
@@ -579,7 +623,7 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
 |---|---|---|---|
 | 3.1 Bản tin lấy "thẻ Nhìn lại mà nhóm khác chọn chia sẻ" | **Hoãn, chưa từ chối.** Chưa có cách để nhóm đồng ý cho người ngoài xem tên nhóm và số liệu. Đưa ra Khám phá là mở dữ liệu nhóm cho người lạ, cùng rủi ro với Tìm kèo (5.5). | Làm sau công tắc `open_discovery`: chủ nhóm bấm "Chia sẻ ra Khám phá" trên từng thẻ, chỉ số tổng (buổi, trận), không tên người, gỡ được. | Đồng ý (14/12/2026) |
 | 4.3 Phí hủy muộn tự cộng vào công nợ | **Từ chối.** Biến lời hứa thành "giá" làm người ta bùng nhiều hơn; công nợ chỉ dựng từ lượt chuyển của buổi; tạo khoản nợ host phải đi đòi. | Đã làm ở 4.2: chỉ thu cọc với người hủy muộn / vắng từ 2 lần + sổ tin cậy chỉ host thấy. | Đồng ý (14/12/2026) |
-| 8.5 Báo "Đến lượt bạn" khi máy đang tắt app (Web Push) | **Chờ duyệt, chưa làm.** Cần thư viện `pywebpush` và khóa VAPID ở biến môi trường. | Đã làm phần trong app (báo khi app đang mở). | Đồng ý (14/12/2026). Chưa duyệt cài `pywebpush` hay tạo khóa VAPID, nên phần Web Push vẫn chờ. |
+| 8.5 Báo "Đến lượt bạn" khi máy đang tắt app (Web Push) | **Chờ duyệt, chưa làm.** Cần thư viện `pywebpush` và khóa VAPID ở biến môi trường. | Đã làm phần trong app (báo khi app đang mở). | Đồng ý (14/12/2026) |
 | 8.9 "Gần tôi" theo vị trí điện thoại | **Làm khác.** Sân chỉ là chữ, không có tọa độ; vị trí người lạ là dữ liệu nhạy cảm. | "Gần tôi" = khu vực người xem gõ 1 lần, lưu trên máy. | Đồng ý (14/12/2026) |
 | 8.9 Người quen tự được duyệt khi đăng ký | **Làm một phần.** Chỉ Tìm kèo có bước duyệt. | Áp dụng cho Tìm kèo: cùng máy + ≥ 3 buổi + không lỗi hẹn → vào ngay. | Đồng ý (14/12/2026) |
 | 8.10 Nhãn trình cạnh Elo theo mốc điểm cố định | **Làm khác.** Elo tương đối trong từng nhóm. | 1000 = trình chuẩn của nhóm, mỗi 100 điểm một bậc, chỉ sau 5 trận. | Đồng ý (14/12/2026) |
