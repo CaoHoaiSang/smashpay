@@ -52,6 +52,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "autopay_open",
         "autopay_copy",
         "recap_open",
+        "league_open",  # Đợt 9: Khám phá → Thi đua opened
         "recap_share",
         "signup_notify",
         "signup_calendar",

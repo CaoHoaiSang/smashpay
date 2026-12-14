@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 import khai_xuan
 import shuttle_points as sp
 from api.deps import require_access, require_admin, require_admin_write, require_owner
+from api.routes_league import close_months, league_points
 from database import db_cursor
 from monetization import VN_TZ, feature_on, record_monetization_event, today_vn
 
@@ -238,7 +239,8 @@ def _points_state(cur, group_id: int, owner: bool) -> Dict[str, Any]:
         (group_id, start.isoformat(), sp.MIN_PLAYERS),
     )
     referrals = int(cur.fetchone()["n"] or 0)
-    total = sp.tally(counted, referrals)
+    close_months(cur)
+    total = sp.tally(counted, referrals, league=league_points(cur, group_id))
     cur.execute(
         "SELECT COALESCE(SUM(cost), 0) AS n FROM shuttle_redemptions WHERE group_id = ? AND status IN ('pending', 'delivered')",
         (group_id,),
@@ -273,6 +275,7 @@ def _points_state(cur, group_id: int, owner: bool) -> Dict[str, Any]:
         "total": total["total"],
         "earned": total["earned"],
         "gift": total["gift"],
+        "league": total["league"],
         "referrals": min(referrals, sp.REFERRAL_CAP),
         "sessions": total["sessions"],
         **sp.progress(total["total"], spent),

@@ -16791,3 +16791,49 @@ html::-webkit-scrollbar-track {
 .be-rates .check-row { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; margin: 4px 0 8px; }
 .be-rates .check-row input { width: auto; margin: 0; }
 .be-rates-actions { display: flex; justify-content: flex-end; }
+
+/* ===== Thi đua giữa các nhóm (Đợt 9) ===== */
+.league-head-top { display: flex; align-items: center; gap: 12px; }
+.league-head-top h4 { margin: 0 0 2px; font-size: 16px; color: #065f46; }
+.league-head-top p { margin: 0; }
+.league-month { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: #475569; }
+.league-month select { width: auto; min-height: 36px; padding: 4px 10px; border-radius: 10px; }
+.league-winners { margin: 10px 0 0; padding: 8px 10px; border-radius: 12px; background: #fef9c3; color: #713f12; font-size: 13px; }
+.league-mine { border: 2px solid #a7f3d0; background: linear-gradient(180deg, #f0fdf4, #fff); }
+.league-mine-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.league-mine-head h4 { margin: 0; font-size: 16px; }
+.league-score { font-size: 28px; font-weight: 800; color: #047857; line-height: 1; white-space: nowrap; }
+.league-score small { font-size: 13px; font-weight: 600; color: #64748b; }
+.league-score-none { font-size: 15px; color: #94a3b8; }
+.league-place { margin: 8px 0 4px; font-size: 14px; }
+.league-metric { margin-top: 10px; }
+.league-metric-top { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; }
+.league-metric-top span { font-weight: 700; color: #334155; }
+.league-metric-top small { color: #64748b; flex: 1; }
+.league-metric-top strong { color: #047857; }
+.league-metric-top strong small { color: #94a3b8; font-weight: 600; }
+.league-bar { height: 10px; margin-top: 4px; border-radius: 999px; background: #e0f2fe; overflow: hidden; }
+.league-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #7dd3fc, #34d399); transition: width 0.4s ease; }
+.league-missing { margin: 10px 0 4px; padding-left: 18px; font-size: 13px; color: #9a3412; }
+.league-join { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #fdf2f8; border: 1.5px dashed #f9a8d4; }
+.league-join p { margin: 0 0 8px; font-size: 13px; }
+.league-join.on { background: #ecfdf5; border-color: #6ee7b7; }
+.league-history { margin: 10px 0 0; font-size: 13px; color: #475569; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.league-list { list-style: none; margin: 0; padding: 0; }
+.league-row { display: flex; align-items: center; gap: 10px; padding: 10px 4px; border-bottom: 1px dashed #e2e8f0; }
+.league-row:last-child { border-bottom: 0; }
+.league-row.is-mine { background: #f0fdf4; border-radius: 12px; padding-left: 8px; padding-right: 8px; }
+.league-rank { flex: 0 0 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; color: #475569; background: #f1f5f9; }
+.league-row.top-1 .league-rank { background: #fde68a; color: #92400e; }
+.league-row.top-2 .league-rank { background: #e2e8f0; color: #334155; }
+.league-row.top-3 .league-rank { background: #fed7aa; color: #9a3412; }
+.league-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.league-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.league-name small { color: #64748b; font-size: 12px; }
+.league-row-score { display: flex; flex-direction: column; align-items: flex-end; font-weight: 800; color: #047857; }
+.league-prize { margin-top: 2px; padding: 1px 8px; border-radius: 999px; background: #fce7f3; color: #be185d; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.league-empty { display: flex; align-items: center; gap: 12px; }
+.league-empty p { margin: 0; color: #475569; }
+.league-rules summary { cursor: pointer; font-weight: 700; color: #065f46; }
+.league-rules ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: #334155; }
+.league-rules li { margin-bottom: 6px; }

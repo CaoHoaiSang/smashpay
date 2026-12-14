@@ -202,6 +202,7 @@ def init_db() -> None:
         _ensure_checkin_tables(cur)
         _ensure_money_log_tables(cur)
         _ensure_level_vote_table(cur)
+        _ensure_league_tables(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -982,6 +983,33 @@ def _ensure_pairing_board_table(cur) -> None:
             updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
             FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
         );
+        """
+    )
+
+
+def _ensure_league_tables(cur) -> None:
+    """Đợt 9: groups whose host put them on the public board between groups, and the
+    shuttles each month's top groups won (Tích cầu)."""
+    cur.execute("PRAGMA table_info(groups)")
+    cols = {r[1] for r in cur.fetchall()}
+    if "league_on" not in cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN league_on INTEGER NOT NULL DEFAULT 0")
+    if "league_on_at" not in cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN league_on_at TEXT DEFAULT NULL")
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS league_awards (
+            month TEXT NOT NULL,
+            group_id INTEGER NOT NULL,
+            rank INTEGER NOT NULL,
+            points INTEGER NOT NULL,
+            score REAL NOT NULL,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (month, group_id),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_league_awards_group ON league_awards(group_id);
         """
     )
 

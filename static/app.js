@@ -1953,6 +1953,7 @@ function discoverSubs() {
   return [
     { id: "keo", on: Boolean(features.open_discovery) }, // Tìm kèo cho người lạ (Đợt 5.5): off until the site owner switches it on
     { id: "giai", on: true },
+    { id: "dua", on: Boolean(features.open_discovery) }, // Thi đua giữa các nhóm (Đợt 9), same switch as Tìm kèo
     { id: "tin", on: true },
     { id: "uu", on: !groupIsPro() },
   ].filter((s) => s.on).map((s) => s.id);
@@ -1968,6 +1969,7 @@ function setDiscoverSub(sub) {
   document.querySelectorAll(".discover-pane").forEach((p) => p.classList.toggle("hidden", p.id !== `discover-pane-${navState.discoverSub}`));
   if (navState.discoverSub === "keo") renderDiscoverKeo();
   if (navState.discoverSub === "giai") renderDiscoverTours();
+  if (navState.discoverSub === "dua") renderDiscoverLeague();
   if (navState.discoverSub === "tin") renderDiscoverNews();
   if (navState.discoverSub === "uu") renderDiscoverDeals();
 }
@@ -2124,6 +2126,234 @@ function runNewsCta(n) {
   }
 }
 
+// ----- Thi đua giữa các nhóm (Đợt 9, công tắc features.open_discovery) -----
+// Xếp theo độ chăm chơi, không theo Elo. Bảng chung chỉ có tên nhóm + số tổng.
+
+const leagueState = { board: null, mine: null, month: "", groupId: -1, at: 0, loading: false, error: "", tracked: false };
+
+function leagueMonthLabel(month) {
+  const [y, m] = String(month || "").split("-");
+  return y && m ? `tháng ${Number(m)}/${y}` : "";
+}
+
+function leagueMonths() {
+  const now = new Date(Date.now() + 7 * 3600 * 1000); // giờ Việt Nam
+  const out = [];
+  for (let i = 0; i < 6; i += 1) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+async function loadLeague() {
+  if (leagueState.loading) return;
+  leagueState.loading = true;
+  leagueState.groupId = state.group ? state.group.id : 0;
+  leagueState.at = Date.now();
+  const q = leagueState.month ? `?month=${encodeURIComponent(leagueState.month)}` : "";
+  try {
+    const [board, mine] = await Promise.all([
+      fetch(`/api/league${q}`).then((r) => (r.ok ? r.json() : Promise.reject(new Error("league")))),
+      state.group ? api(`/api/league/mine${q}`).catch(() => null) : Promise.resolve(null),
+    ]);
+    leagueState.board = board;
+    leagueState.mine = mine;
+    leagueState.error = "";
+  } catch (_) {
+    leagueState.error = "Chưa tải được bảng thi đua. Thử lại sau nhé.";
+  }
+  leagueState.loading = false;
+  if (navState.discoverSub === "dua") renderDiscoverLeague();
+}
+
+function leagueMissingText(code, rules) {
+  if (code === "sessions") return `Cần ít nhất ${rules.min_sessions} buổi có từ ${rules.min_players} người và có chi tiền`;
+  if (code === "regulars") return `Cần ít nhất ${rules.min_regulars} thành viên cố định`;
+  return `Cần ít nhất ${rules.min_transfers} lượt chuyển khoản đã tới hạn`;
+}
+
+function leagueBar(label, detail, part, max) {
+  const pct = max ? Math.max(0, Math.min(100, Math.round((100 * part) / max))) : 0;
+  return `
+    <div class="league-metric">
+      <div class="league-metric-top"><span>${label}</span><small>${detail}</small><strong>${String(part).replace(".", ",")}<small>/${max}</small></strong></div>
+      <div class="league-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${part}"><i style="width:${pct}%"></i></div>
+    </div>`;
+}
+
+function leagueMineHtml(mine, board) {
+  if (!mine) {
+    return discoverCard({
+      kicker: "Nhóm của bạn",
+      title: "Vào nhóm để xem nhóm mình đứng thứ mấy",
+      body: "Điểm tính từ số buổi chơi, người đi đều và trả tiền đúng hạn.",
+      label: "Vào hoặc tạo nhóm",
+      attrs: `data-league-gate="1"`,
+    });
+  }
+  const s = mine.stats || {};
+  const rules = mine.rules || board.rules || {};
+  const w = rules.weights || { sessions: 40, regular: 30, on_time: 30 };
+  const parts = s.parts || {};
+  const scoreLine = s.ranked
+    ? `<span class="league-score">${String(s.score).replace(".", ",")}<small> điểm</small></span>`
+    : `<span class="league-score league-score-none">Chưa xếp</span>`;
+  let place = "";
+  if (s.ranked && mine.rank) place = `<p class="league-place">Hạng <strong>${mine.rank}</strong>/${mine.board_size} trên bảng chung ${leagueMonthLabel(mine.month)}</p>`;
+  else if (s.ranked && mine.would_rank) place = `<p class="league-place">Nếu lên bảng: khoảng hạng <strong>${mine.would_rank}</strong>/${mine.board_size}. <small class="muted">Chỉ nhóm bạn thấy dòng này.</small></p>`;
+  const missing = (s.missing || []).length
+    ? `<ul class="league-missing">${s.missing.map((m) => `<li>${leagueMissingText(m, rules)}</li>`).join("")}</ul>
+       <p class="muted small">Thiếu dữ liệu thì app không xếp hạng, không đoán.</p>`
+    : "";
+  let join = "";
+  if (mine.can_join) {
+    join = mine.joined
+      ? `<div class="league-join on"><p>✅ Nhóm đang có tên trên bảng chung.</p><button type="button" class="btn btn-secondary btn-sm" data-league-join="0">Rời bảng chung</button></div>`
+      : `<div class="league-join"><p>Bảng chung chỉ hiện <strong>tên nhóm và số tổng</strong> (buổi, % đi đều, % trả đúng hạn), không có tên ai. Rời bảng lúc nào cũng được.</p>
+         <button type="button" class="btn btn-primary btn-sm" data-league-join="1">Cho nhóm lên bảng chung</button></div>`;
+  } else if (!mine.joined) {
+    join = `<p class="muted small">Nhóm chưa lên bảng chung. Chủ nhóm bấm ở đây để tham gia.</p>`;
+  }
+  const history = (mine.awards || []).length
+    ? `<p class="league-history">${iconImg("tube", "ico")} Đã nhận: ${mine.awards
+        .map((a) => `${leagueMonthLabel(a.month)} hạng ${a.rank} · +${a.points} quả`)
+        .join(" · ")}</p>`
+    : "";
+  return `
+    <div class="card league-mine">
+      <div class="league-mine-head">
+        <div><p class="discover-kicker">Nhóm của bạn</p><h4>${escapeHtml(mine.name || "Nhóm")}</h4></div>
+        ${scoreLine}
+      </div>
+      ${place}
+      ${leagueBar("Buổi chơi", `${s.sessions || 0}/${s.session_cap || 12} buổi`, parts.sessions || 0, w.sessions)}
+      ${leagueBar("Đi đều", `${s.keen || 0}/${s.regulars || 0} người`, parts.regular || 0, w.regular)}
+      ${leagueBar("Trả đúng hạn", `${s.on_time || 0}/${s.due || 0} lượt`, parts.on_time || 0, w.on_time)}
+      ${missing}
+      ${join}
+      ${history}
+    </div>`;
+}
+
+function leagueRowsHtml(board, mineKey) {
+  const rules = board.rules || {};
+  const awards = rules.awards || {};
+  const label = leagueMonthLabel(board.month);
+  if (!board.rows || !board.rows.length) {
+    return `<div class="card league-empty">${iconImg("cup", "ico-lg")}<p>Chưa có nhóm nào lên bảng ${label}.<br />Nhóm đầu tiên sẽ đứng hạng 1!</p></div>`;
+  }
+  const rows = board.rows
+    .map((r) => {
+      const prize = board.awards_ready && awards[r.rank] && board.month >= rules.awards_from ? `<span class="league-prize">+${awards[r.rank]} quả</span>` : "";
+      const facts = [`${r.sessions} buổi`, r.keen_pct != null ? `${r.keen_pct}% đi đều` : "", r.on_time_pct != null ? `${r.on_time_pct}% trả đúng hạn` : ""]
+        .filter(Boolean)
+        .join(" · ");
+      return `
+        <li class="league-row${r.key === mineKey ? " is-mine" : ""}${r.rank <= 3 ? ` top-${r.rank}` : ""}">
+          <span class="league-rank">${r.rank}</span>
+          <span class="league-name"><strong>${escapeHtml(r.name)}</strong><small>${facts}</small></span>
+          <span class="league-row-score">${String(r.score).replace(".", ",")}${prize}</span>
+        </li>`;
+    })
+    .join("");
+  let note = "";
+  if (board.month < rules.awards_from) note = `Thưởng tích cầu bắt đầu từ ${leagueMonthLabel(rules.awards_from)}.`;
+  else if (!board.awards_ready) note = `Thưởng tích cầu khi bảng có từ ${rules.min_board} nhóm (hiện có ${board.groups}).`;
+  else if (!board.final) note = `Chốt thưởng ngày ${formatDateVi(board.closes_on)}, sau khi các lượt chuyển cuối tháng tới hạn.`;
+  return `
+    <div class="card league-board">
+      <ol class="league-list">${rows}</ol>
+      ${note ? `<p class="muted small">${note}</p>` : ""}
+    </div>`;
+}
+
+function renderDiscoverLeague() {
+  const pane = document.getElementById("discover-pane-dua");
+  if (!pane) return;
+  const gid = state.group ? state.group.id : 0;
+  const stale = !leagueState.board || leagueState.groupId !== gid || Date.now() - leagueState.at > 120000;
+  if (stale && !leagueState.loading) loadLeague();
+  if (!leagueState.board || leagueState.groupId !== gid) {
+    pane.innerHTML = leagueState.error ? `<p class="discover-empty">${leagueState.error}</p>` : `<p class="muted small discover-loading">Đang tải…</p>`;
+    return;
+  }
+  if (!leagueState.tracked) {
+    leagueState.tracked = true;
+    trackMonetizationEvent("league_open", gid ? "group" : "guest");
+  }
+  const board = leagueState.board;
+  const mine = leagueState.mine;
+  const rules = board.rules || {};
+  const awards = rules.awards || {};
+  const months = leagueMonths()
+    .map((m) => `<option value="${m}"${m === board.month ? " selected" : ""}>${m === leagueMonths()[0] ? "Tháng này" : leagueMonthLabel(m)}</option>`)
+    .join("");
+  const winners = (board.last_winners || []).length
+    ? `<p class="league-winners">${iconImg("medal", "ico")} ${leagueMonthLabel(board.last_month)}: ${board.last_winners
+        .map((w) => `${w.rank}. ${escapeHtml(w.name)} (+${w.points} quả)`)
+        .join(" · ")}</p>`
+    : "";
+  const w = rules.weights || {};
+  pane.innerHTML = `
+    <div class="card league-head">
+      <div class="league-head-top">
+        ${iconImg("cup", "ico-lg")}
+        <div>
+          <h4>Nhóm chăm nhất ${leagueMonthLabel(board.month)}</h4>
+          <p class="muted small">Xếp theo độ chăm chơi, không theo trình. Bảng làm mới ngày 1 mỗi tháng.</p>
+        </div>
+      </div>
+      <label class="league-month">Xem <select data-league-month="1">${months}</select></label>
+      ${winners}
+    </div>
+    ${leagueMineHtml(mine, board)}
+    ${leagueRowsHtml(board, mine ? mine.key : "")}
+    <details class="card league-rules">
+      <summary>Cách tính điểm</summary>
+      <ul>
+        <li><strong>Buổi chơi (${w.sessions} điểm):</strong> buổi có từ ${rules.min_players} người và có chi tiền, mỗi ngày 1 buổi, tối đa ${rules.week_cap} buổi/tuần, đủ ${rules.session_cap} buổi là đủ điểm.</li>
+        <li><strong>Đi đều (${w.regular} điểm):</strong> tỉ lệ thành viên cố định đi ít nhất nửa số buổi (tính từ lúc vào nhóm). Tính theo tỉ lệ nên nhóm nhỏ không thua nhóm đông.</li>
+        <li><strong>Trả đúng hạn (${w.on_time} điểm):</strong> tỉ lệ lượt chuyển khoản được đánh dấu đã trả trong ${rules.on_time_days} ngày sau buổi.</li>
+        <li><strong>Thưởng:</strong> hạng 1, 2, 3 được ${awards["1"]}, ${awards["2"]}, ${awards["3"]} quả tích cầu khi bảng có từ ${rules.min_board} nhóm.</li>
+        <li>Không dùng Elo: điểm trình chỉ so người trong cùng nhóm. Bảng chung không có tên người, chỉ tên nhóm và số tổng.</li>
+      </ul>
+    </details>`;
+}
+
+function handleLeagueClick(e) {
+  const join = e.target.closest("[data-league-join]");
+  if (join) {
+    const on = join.dataset.leagueJoin === "1";
+    join.disabled = true;
+    api("/api/league/join", { method: "PUT", body: JSON.stringify({ on }) })
+      .then(() => {
+        showToast(on ? "🏅 Nhóm đã lên bảng thi đua!" : "Đã rời bảng chung. Nhóm vẫn xem được điểm của mình.");
+        leagueState.at = 0;
+        loadLeague();
+      })
+      .catch((err) => {
+        join.disabled = false;
+        showToast(err.message || "Chưa lưu được.");
+      });
+    return true;
+  }
+  if (e.target.closest("[data-league-gate]")) {
+    openGroupGate(true);
+    return true;
+  }
+  return false;
+}
+
+function handleLeagueMonthChange(e) {
+  const select = e.target.closest("[data-league-month]");
+  if (!select) return;
+  leagueState.month = select.value === leagueMonths()[0] ? "" : select.value;
+  leagueState.board = null;
+  loadLeague();
+  renderDiscoverLeague();
+}
+
 function renderDiscoverDeals() {
   const shelf = document.getElementById("monetization-shelf");
   const empty = document.getElementById("discover-uu-empty");
@@ -2145,6 +2375,7 @@ function bindDiscoverEvents() {
       openPublicOpenTour(tourBtn.dataset.discoverTour);
       return;
     }
+    if (handleLeagueClick(e)) return;
     if (e.target.closest("[data-go-court]")) {
       switchTab("scoreboard");
       setCourtSub("tour");
@@ -2164,6 +2395,7 @@ function bindDiscoverEvents() {
     const newsBtn = e.target.closest("[data-news-cta]");
     if (newsBtn) runNewsCta((discoverState.news || [])[Number(newsBtn.dataset.newsCta)]);
   });
+  tab.addEventListener("change", handleLeagueMonthChange);
   // Swipe left / right between the sections, like the top tabs of a video app.
   tab.addEventListener(
     "touchstart",
@@ -21012,6 +21244,7 @@ function renderShuttlePointsCard() {
     ${mine ? `<p class="sp-mine">Bạn đã góp <strong>${quaText(mine.milli)} quả</strong> cho nhóm 💪</p>` : ""}
     <ul class="sp-people">${people}
       ${d.gift ? `<li class="sp-gift"><span>Quà SmashPay${d.referrals ? ` (nhóm mới + ${d.referrals} nhóm giới thiệu)` : " (nhóm mới)"}</span><strong>${d.gift} quả</strong></li>` : ""}
+      ${d.league ? `<li class="sp-gift"><span>Thưởng thi đua giữa các nhóm</span><strong>${d.league} quả</strong></li>` : ""}
     </ul>
     ${top && d.contributors.length > 6 ? `<p class="muted small">… và ${d.contributors.length - 6} người khác</p>` : ""}
     ${

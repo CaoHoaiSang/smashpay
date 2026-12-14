@@ -545,12 +545,44 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
   - Lưu ý: buổi tạo từ phiếu đăng ký chỉ có giờ bắt đầu (phiếu không có giờ kết thúc), nên host cần điền giờ kết thúc ở Sửa buổi.
 - **Thử:** `test_improvements_810.py` (người đi cùng: chỗ, hàng chờ, tên tự đặt, rút từng bạn, nhường chỗ kéo theo bạn, không ghi sổ, Hoa trả thay 300.000đ; giờ vàng: tách khung, qua nửa đêm, cuối tuần, không giờ = giá thường; lịch lặp lấy giá mới, phiếu giá tay giữ nguyên; thành viên không sửa giá sân), `test_autopay_api.py::test_switch_off_blocks_new_links_but_connected_groups_keep_working`, `test_guest_levels.py` (mốc trình + trình chuẩn), `test_recap.py::test_play_hours_only_from_a_start_and_an_end`.
 
+### Đợt 9 Thi đua giữa các nhóm: xong, **để tắt** cùng công tắc `features.open_discovery` (chưa deploy)
+
+Đọc code trước: chưa có gì giống (Elo chỉ trong nhóm; Tìm kèo là tin lịch, không xếp hạng). Dùng lại: công tắc `open_discovery` của Tìm kèo, luật "buổi thật ≥ 4 người" của Tích cầu, luật "trả đúng hẹn = trong 3 ngày" của Sổ khách.
+
+- **Chỗ:** Khám phá → mục **Thi đua**, ngay sau Giải đấu. Công tắc tắt thì mục này ẩn và mọi API trả 403.
+- **Không so trình:** không dùng Elo ở đâu cả.
+- **Cách cộng điểm (đề xuất, 100 điểm/tháng):**
+  - **Buổi chơi 40:** buổi có từ 4 người và có chi tiền; mỗi ngày tính 1 buổi, tối đa 3 buổi/tuần, đủ 12 buổi là đủ điểm (40 × buổi / 12). Chặn trần để đánh dày hơn 3 buổi/tuần không lợi gì.
+  - **Đi đều 30:** tỉ lệ thành viên cố định đi ít nhất nửa số buổi (tính từ ngày vào nhóm; người vào sau buổi cuối không tính).
+  - **Trả đúng hạn 30:** tỉ lệ lượt chuyển khoản được đánh dấu đã trả trong 3 ngày sau buổi; lượt chưa trả của 2 ngày gần nhất chưa tính là tới hạn.
+  - "Chia theo số thành viên": hai chỉ số sau là **tỉ lệ** nên nhóm 6 người và nhóm 30 người ngang nhau. Số buổi không phụ thuộc số người nên không chia.
+  - Bằng điểm: xét tỉ lệ trả đúng hạn, rồi số buổi; vẫn bằng thì cùng hạng.
+- **Thiếu dữ liệu thì không xếp:** dưới 2 buổi, dưới 4 thành viên cố định, hoặc dưới 3 lượt chuyển khoản tới hạn. Thẻ nhóm ghi rõ thiếu gì.
+- **Nhóm tự bật:** chủ nhóm bấm "Cho nhóm lên bảng chung" (`PUT /api/league/join`), rời lúc nào cũng được. Bảng chung (`GET /api/league`, công khai) chỉ có **tên nhóm + số tổng** (số buổi, % đi đều, % trả đúng hạn, số thành viên cố định); không tên người, không id nhóm (mỗi dòng có mã băm để tô dòng của mình).
+- **Nhóm không bật** vẫn thấy điểm của mình và "Nếu lên bảng: khoảng hạng 3/6", chỉ máy trong nhóm thấy (`GET /api/league/mine`).
+- **Làm mới mỗi tháng** theo giờ Việt Nam; xem lại được 5 tháng trước.
+- **Thưởng tích cầu (đề xuất):** hạng 1 / 2 / 3 được **6 / 4 / 2 quả** (6 quả ≈ nửa ống 12 quả; một nhóm đánh 2 buổi/tuần tự tích ~8 quả/tháng). Điều kiện:
+  - bảng tháng đó có **từ 5 nhóm** được xếp;
+  - nhóm đã tham gia **trước khi tháng kết thúc** (vào muộn để "nhặt" thưởng tháng trước thì không được);
+  - chốt **ngày 4 tháng sau** (đợi lượt chuyển cuối tháng tới hạn), mỗi tháng chốt 1 lần, lưu ở bảng `league_awards`;
+  - chỉ từ tháng Tích cầu bắt đầu (`SMASHPAY_POINTS_FROM`, mặc định 1/1/2027).
+  - Quả thưởng vào thẻ Tích cầu (dòng "Thưởng thi đua giữa các nhóm"), không chia cho từng người. Đổi ống thật vẫn sau công tắc `shuttle_redeem_orders` và chủ web duyệt tay từng đơn.
+- **Rủi ro còn lại:** nhóm có thể dựng buổi giả để lấy thưởng. Đã chặn bằng trần 3 buổi/tuần, ≥ 4 người, có chi tiền, ≥ 5 nhóm; chủ web vẫn hủy được đơn đổi ống đáng ngờ. **Chưa làm:** nút để chủ web gỡ một nhóm khỏi bảng (tên nhóm phản cảm) — hiện chỉ chủ nhóm tự rời.
+- **Thử:** `test_league.py` (8 bài thuần: trần buổi, đi đều theo ngày vào nhóm, hạn trả 3 ngày, thiếu dữ liệu, 100 điểm, bằng điểm, ≥ 5 nhóm mới có thưởng, tháng; 3 bài API: tắt công tắc → 403, chỉ nhóm tham gia lên bảng + không lộ tên người / id / mã mời + nhóm không bật thấy hạng của mình + rời bảng, top 3 tháng trước nhận 6/4/2 quả đúng 1 lần + nhóm vào muộn không được + quả vào Tích cầu).
+- **Tiêu chí:** không hiện tên người ✅; nhóm chưa bật không lên bảng chung ✅; chỉ dùng số liệu thật, thiếu thì không xếp ✅.
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)
 
-| Tính năng | Lý do | Đề xuất thay thế |
-|---|---|---|
-| 3.1 Bản tin lấy "thẻ Nhìn lại mà nhóm khác chọn chia sẻ" | Hoãn, chưa từ chối. Hiện chưa có cách để nhóm đồng ý cho người ngoài xem tên nhóm và số liệu; đưa ra Khám phá là mở dữ liệu nhóm cho người lạ, cùng rủi ro với Tìm kèo (Đợt 5.5). | Làm cùng Đợt 5.5, sau cùng công tắc `open_discovery`: chủ nhóm bấm "Chia sẻ ra Khám phá" trên từng thẻ, chỉ số tổng (buổi, trận), không tên người, gỡ được. Bản tin hiện dùng news.json + thẻ Nhìn lại của chính nhóm. |
-| 4.3 Phí hủy muộn tự cộng vào công nợ | (1) Đã có nghiên cứu: biến lời hứa thành "giá" làm người ta bùng **nhiều hơn** (Gneezy & Rustichini 2000), và AGENTS.md ghi "Tránh: chữ phạt / phạt tự động". (2) Công nợ trong app chỉ dựng từ lượt chuyển khoản của buổi; người hủy không có trong buổi, nên muốn cộng phí phải tạo khoản chi giả làm đổi tổng chi và phần của người khác. (3) Tạo ra một khoản nợ mà trưởng nhóm phải đi đòi — đúng việc khó nói nhất. | Đã làm ở 4.2: luật "chỉ thu cọc với người hủy muộn / vắng từ 2 lần" (cọc trừ thẳng vào tiền buổi, không thành nợ) + sổ tin cậy chỉ host thấy. Nếu vẫn muốn thu phí: host tự thêm khoản "Phí giữ sân" vào buổi như mọi khoản chi khác. |
+| Tính năng | Lý do | Đề xuất thay thế | Kết quả xem lại |
+|---|---|---|---|
+| 3.1 Bản tin lấy "thẻ Nhìn lại mà nhóm khác chọn chia sẻ" | **Hoãn, chưa từ chối.** Chưa có cách để nhóm đồng ý cho người ngoài xem tên nhóm và số liệu. Đưa ra Khám phá là mở dữ liệu nhóm cho người lạ, cùng rủi ro với Tìm kèo (5.5). | Làm sau công tắc `open_discovery`: chủ nhóm bấm "Chia sẻ ra Khám phá" trên từng thẻ, chỉ số tổng (buổi, trận), không tên người, gỡ được. | Đồng ý (14/12/2026) |
+| 4.3 Phí hủy muộn tự cộng vào công nợ | **Từ chối.** Biến lời hứa thành "giá" làm người ta bùng nhiều hơn; công nợ chỉ dựng từ lượt chuyển của buổi; tạo khoản nợ host phải đi đòi. | Đã làm ở 4.2: chỉ thu cọc với người hủy muộn / vắng từ 2 lần + sổ tin cậy chỉ host thấy. | Đồng ý (14/12/2026) |
+| 8.5 Báo "Đến lượt bạn" khi máy đang tắt app (Web Push) | **Chờ duyệt, chưa làm.** Cần thư viện `pywebpush` và khóa VAPID ở biến môi trường. | Đã làm phần trong app (báo khi app đang mở). | Đồng ý (14/12/2026). Chưa duyệt cài `pywebpush` hay tạo khóa VAPID, nên phần Web Push vẫn chờ. |
+| 8.9 "Gần tôi" theo vị trí điện thoại | **Làm khác.** Sân chỉ là chữ, không có tọa độ; vị trí người lạ là dữ liệu nhạy cảm. | "Gần tôi" = khu vực người xem gõ 1 lần, lưu trên máy. | Đồng ý (14/12/2026) |
+| 8.9 Người quen tự được duyệt khi đăng ký | **Làm một phần.** Chỉ Tìm kèo có bước duyệt. | Áp dụng cho Tìm kèo: cùng máy + ≥ 3 buổi + không lỗi hẹn → vào ngay. | Đồng ý (14/12/2026) |
+| 8.10 Nhãn trình cạnh Elo theo mốc điểm cố định | **Làm khác.** Elo tương đối trong từng nhóm. | 1000 = trình chuẩn của nhóm, mỗi 100 điểm một bậc, chỉ sau 5 trận. | Đồng ý (14/12/2026) |
+| 8.10 Tự xác nhận đã trả qua SePay "để tắt sẵn" | **Làm gần đúng.** Tắt hẳn làm hỏng nhóm đã kết nối. | Công tắc `features.autopay` mặc định tắt; nhóm đã kết nối vẫn chạy. | Đồng ý (14/12/2026) |
+| 9 Thưởng tích cầu cho nhóm top đầu | **Làm có điều kiện.** Tích cầu đổi được ống cầu thật (tiền của chủ web), nên dễ bị dựng buổi giả để lấy thưởng. | Thưởng 6 / 4 / 2 quả cho hạng 1–3 chỉ khi bảng có ≥ 5 nhóm, nhóm tham gia trước khi tháng kết thúc, từ 1/1/2027; chốt ngày 4 tháng sau; đổi ống vẫn do chủ web duyệt tay. | |
 

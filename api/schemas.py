@@ -339,6 +339,12 @@ class MonetizationConfigIn(BaseModel):
     partners: Optional[List[PartnerOfferIn]] = Field(default=None, max_length=6)
 
 
+class LeagueJoinIn(BaseModel):
+    """Đợt 9: the host puts the group on (or takes it off) the public board between groups."""
+
+    on: bool
+
+
 class FeaturesConfigIn(BaseModel):
     """Built but off until the owner has checked them (each defaults to off)."""
 

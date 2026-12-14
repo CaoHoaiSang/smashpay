@@ -86,17 +86,20 @@ def split_milli(total: int, ids: List[int]) -> Dict[int, int]:
     return {mid: base + (1 if i < rest else 0) for i, mid in enumerate(ids)}
 
 
-def tally(counted: List[Dict[str, Any]], referrals: int = 0, welcome: int = WELCOME) -> Dict[str, Any]:
+def tally(counted: List[Dict[str, Any]], referrals: int = 0, welcome: int = WELCOME, league: int = 0) -> Dict[str, Any]:
+    """league: shuttles the group won on the board between groups (Đợt 9), a gift like the others."""
     by_member: Dict[int, int] = {}
     for s in counted:
         for mid, share in split_milli(s["points"] * MILLI, s["players"]).items():
             by_member[mid] = by_member.get(mid, 0) + share
     gifts = welcome + REFERRAL_BONUS * min(max(0, referrals), REFERRAL_CAP)
     earned = sum(s["points"] for s in counted)
+    league = max(0, int(league or 0))
     return {
-        "total": earned + gifts,
+        "total": earned + gifts + league,
         "earned": earned,
         "gift": gifts,
+        "league": league,
         "sessions": len(counted),
         "by_member_milli": by_member,
     }

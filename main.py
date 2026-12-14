@@ -23,6 +23,7 @@ from api import (
     routes_checkin,
     routes_money_log,
     routes_levels,
+    routes_league,
     routes_guests,
     routes_matches,
     routes_passes,
@@ -121,6 +122,7 @@ for module in (
     routes_checkin,
     routes_money_log,
     routes_levels,
+    routes_league,
 ):
     app.include_router(module.router)
 
