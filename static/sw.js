@@ -1,4 +1,5 @@
-/* SmashPay service worker (Đợt 4.8): makes the site installable, nothing more.
+/* SmashPay service worker (Đợt 4.8): makes the site installable, and (Đợt 8.5) shows the
+ * "Đến lượt bạn" push a phone asked for in the app.
  *
  * It stores NOTHING: no page, no API answer, no amount, no "đã trả" state. Every request
  * goes to the network as before, so money is always fresh. The only extra is a short
@@ -16,6 +17,43 @@ button{margin-top:14px;border:0;border-radius:12px;background:#059669;color:#fff
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
+// Đợt 8.5 Web Push: the server sends {title, body, tag, url}; nothing is stored here.
+self.addEventListener("push", (event) => {
+  let msg = {};
+  try {
+    msg = event.data ? event.data.json() : {};
+  } catch (_) {
+    msg = { body: event.data ? event.data.text() : "" };
+  }
+  const title = msg.title || "SmashPay";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: msg.body || "",
+      tag: msg.tag || "smashpay",
+      renotify: true,
+      icon: "/static/icon-192.png",
+      badge: "/static/icon-192.png",
+      vibrate: [120, 60, 120],
+      data: { url: msg.url || "/" },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      const open = list.find((c) => c.url.startsWith(self.location.origin));
+      if (open) {
+        open.navigate(url).catch(() => {});
+        return open.focus();
+      }
+      return self.clients.openWindow(url);
+    })
+  );
+});
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;

@@ -15504,7 +15504,8 @@ button.ot-sched-m:hover {
   text-align: center;
 }
 body.has-group .top-group:not(.hidden) { display: inline-flex; }
-body.has-group .topbar .brand { display: none; }
+/* SmashPay + tráng gương luôn ở đầu trang; trong nhóm, dòng phụ đổi thành tên nhóm (bấm để đổi nhóm). */
+body.has-group .topbar .brand-sub { display: none !important; }
 .top-group.hidden,
 .top-icon-btn.hidden { display: none !important; }
 
@@ -15751,7 +15752,7 @@ body.in-fullscreen .court-tools { display: none !important; }
   body.has-group .topbar-actions { gap: 2px; }
 }
 @media (max-width: 380px) {
-  .top-group { font-size: 16px; max-width: 54vw; }
+  .top-group { max-width: 46vw; }
   .discover-tabs { gap: 14px; }
 }
 
@@ -16837,3 +16838,37 @@ html::-webkit-scrollbar-track {
 .league-rules summary { cursor: pointer; font-weight: 700; color: #065f46; }
 .league-rules ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: #334155; }
 .league-rules li { margin-bottom: 6px; }
+
+/* ===== Báo "Đến lượt bạn" khi tắt app (Đợt 8.5 Web Push) ===== */
+.pairing-push {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #fffbeb;
+  border: 1px dashed #fcd34d;
+  font-size: 0.9rem;
+  color: #78350f;
+}
+.pairing-push p { margin: 0 0 6px; }
+.pairing-push p:last-child { margin-bottom: 0; }
+.pairing-push .ico { width: 20px; height: 20px; vertical-align: -5px; }
+.pairing-push-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pairing-push-actions .is-primary { background: #059669; color: #fff; border-color: #059669; }
+.pairing-push select { width: 100%; margin-top: 4px; }
+
+/* ===== Đầu trang: giữ chữ SmashPay + tráng gương, tên nhóm là dòng phụ (14/12/2026) ===== */
+.topbar .brand { min-width: 0; }
+.brand-text { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.topbar .top-group {
+  gap: 2px;
+  min-height: 26px;
+  margin: 1px 0 0 -4px;
+  padding: 1px 4px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #047857;
+  max-width: min(52vw, 300px);
+}
+.topbar .top-group:hover { background: #ecfdf5; }
+.topbar .top-group svg { flex-shrink: 0; opacity: 0.8; }

@@ -339,6 +339,23 @@ class MonetizationConfigIn(BaseModel):
     partners: Optional[List[PartnerOfferIn]] = Field(default=None, max_length=6)
 
 
+class PushKeysIn(BaseModel):
+    p256dh: str = Field(..., min_length=20, max_length=200)
+    auth: str = Field(..., min_length=8, max_length=100)
+
+
+class PushSubscribeIn(BaseModel):
+    """Đợt 8.5: this phone wants "Đến lượt bạn" pushed for member_id (the name it chose)."""
+
+    member_id: int
+    endpoint: str = Field(..., min_length=10, max_length=1000)
+    keys: PushKeysIn
+
+
+class PushEndpointIn(BaseModel):
+    endpoint: str = Field(default="", max_length=1000)
+
+
 class LeagueJoinIn(BaseModel):
     """Đợt 9: the host puts the group on (or takes it off) the public board between groups."""
 

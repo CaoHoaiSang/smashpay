@@ -154,7 +154,7 @@ def guest_book(access: Dict[str, Any] = Depends(require_owner)):
             row["level_from"] = "crowd"
             row["crowd_votes"] = crowd[g["id"]]["votes"]
         # "Mời lại": came at least once in the last six months, nothing left to pay, no late
-        # give-up or no-show in the last 90 days.
+        # give-up or no-show in the last 30 days (both expire then).
         row["invite"] = bool(row["visits"] and row["last_visit"] >= recent and not row["unpaid"] and not late)
         out.append(row)
     out.sort(

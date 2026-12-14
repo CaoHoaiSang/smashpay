@@ -168,7 +168,7 @@ def hours_before_start(starts_at: str, now: Optional[datetime] = None) -> Option
 # ---------- Hạn báo bận + sổ độ tin cậy (Đợt 4.1–4.2) ----------
 # The book only looks back this far, so one bad month is forgiven.
 STRIKE_DAYS = 90
-LATE_CANCEL_DAYS = 30  # Đợt 8.9: a late give-up stops counting after 30 days (no-shows: 90)
+LATE_CANCEL_DAYS = 30  # Late give-ups and no-shows stop counting after 30 days.
 MARK_FIELDS = {"late_cancel": "late", "no_show": "no_show", "early_cancel": "early"}
 
 
@@ -215,28 +215,33 @@ def _record_mark(cur, signup, entry_id: int, name: str, kind: str, hours: Option
 
 
 def _trust_book(cur, group_id: int, keys: Set[str]) -> Dict[str, Dict[str, int]]:
-    """Per name key: late give-ups of the last 30 days, no-shows and early give-ups of the
-    last 90, and how many evenings they kept (on the list when it started, not marked
-    absent) of those promised in the last 90 days."""
+    """Per name key: late give-ups and no-shows of the last 30 days, early give-ups of
+    the last 90, and evenings kept/promised in the last 90 days. All 90-day no-shows
+    reduce kept; those older than 30 days also leave promised, so they leave the ratio."""
     keys = {k for k in keys if k}
     if not keys:
         return {}
     since = (today_vn() - timedelta(days=STRIKE_DAYS)).isoformat()
     late_since = (today_vn() - timedelta(days=LATE_CANCEL_DAYS)).isoformat()
     book = {k: {"late": 0, "no_show": 0, "early": 0, "kept": 0, "promised": 0} for k in keys}
+    no_shows_90 = {}
     marks = ",".join("?" * len(keys))
     cur.execute(
         f"""
-        SELECT name_key, kind, COUNT(*) AS n FROM reliability_marks
+        SELECT name_key, kind, COUNT(*) AS n,
+               SUM(CASE WHEN substr(created_at, 1, 10) >= ? THEN 1 ELSE 0 END) AS recent_n
+        FROM reliability_marks
         WHERE group_id = ? AND removed_at IS NULL AND name_key IN ({marks})
-          AND substr(created_at, 1, 10) >= CASE WHEN kind = 'late_cancel' THEN ? ELSE ? END
+          AND substr(created_at, 1, 10) >= ?
         GROUP BY name_key, kind
         """,
-        (group_id, *keys, late_since, since),
+        (late_since, group_id, *keys, since),
     )
     for r in cur.fetchall():
         if r["kind"] in MARK_FIELDS:
-            book[r["name_key"]][MARK_FIELDS[r["kind"]]] = int(r["n"])
+            book[r["name_key"]][MARK_FIELDS[r["kind"]]] = int(r["n"] if r["kind"] == "early_cancel" else r["recent_n"])
+        if r["kind"] == "no_show":
+            no_shows_90[r["name_key"]] = int(r["n"])
     cur.execute(
         "SELECT * FROM signups WHERE group_id = ? AND substr(starts_at, 1, 10) >= ? AND substr(starts_at, 1, 10) <= ?",
         (group_id, since, today_vn().isoformat()),
@@ -248,9 +253,10 @@ def _trust_book(cur, group_id: int, keys: Set[str]) -> Dict[str, Dict[str, int]]
             if e["name_key"] in book:
                 book[e["name_key"]]["promised"] += 1
                 book[e["name_key"]]["kept"] += 1
-    for b in book.values():
-        b["promised"] += b["late"]
-        b["kept"] = max(0, b["kept"] - b["no_show"])
+    for key, b in book.items():
+        absent = no_shows_90.get(key, 0)
+        b["promised"] += b["late"] - (absent - b["no_show"])
+        b["kept"] = max(0, b["kept"] - absent)
     return book
 
 
@@ -455,12 +461,11 @@ def _group_view(cur, signup, owner: bool = False) -> Dict[str, Any]:
 
 
 def _marks_for(cur, group_id: int, keys: Set[str]) -> List[Dict[str, Any]]:
-    """The late give-ups and no-shows behind the counts, newest first, so the owner can
-    take one back when there was a good reason."""
+    """Late give-ups and no-shows within 30 days, newest first, so the owner can take
+    one back when there was a good reason."""
     keys = {k for k in keys if k}
     if not keys:
         return []
-    since = (today_vn() - timedelta(days=STRIKE_DAYS)).isoformat()
     late_since = (today_vn() - timedelta(days=LATE_CANCEL_DAYS)).isoformat()
     marks = ",".join("?" * len(keys))
     cur.execute(
@@ -468,12 +473,12 @@ def _marks_for(cur, group_id: int, keys: Set[str]) -> List[Dict[str, Any]]:
         SELECT m.id, m.name, m.kind, m.created_at, m.hours_before, s.title, s.starts_at
         FROM reliability_marks m LEFT JOIN signups s ON s.id = m.signup_id
         WHERE m.group_id = ? AND m.removed_at IS NULL AND m.kind IN ('late_cancel', 'no_show')
-          AND substr(m.created_at, 1, 10) >= CASE WHEN m.kind = 'late_cancel' THEN ? ELSE ? END
+          AND substr(m.created_at, 1, 10) >= ?
           AND m.name_key IN ({marks})
         ORDER BY m.created_at DESC, m.id DESC
         LIMIT 30
         """,
-        (group_id, late_since, since, *keys),
+        (group_id, late_since, *keys),
     )
     return [
         {

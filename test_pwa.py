@@ -62,7 +62,44 @@ def test_service_worker_at_the_root_stores_nothing():
             assert stored not in code  # money is always fetched fresh
 
 
-def test_no_notification_permission_prompt_in_the_app():
+def test_notification_permission_is_asked_only_from_the_push_button():
+    """Đợt 8.5: never on page open. The one prompt lives in enablePush, which only the
+    "Bật báo" button (data-push="on") reaches."""
+    import re
+
     app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
-    assert "requestPermission" not in app_js
+    assert app_js.count("requestPermission") == 1
+    start = app_js.index("async function enablePush()")
+    end = app_js.index("\nasync function ", start + 1)
+    assert start < app_js.index("requestPermission") < end
+    callers = [m.start() for m in re.finditer(r"enablePush\(", app_js) if not app_js[max(0, m.start() - 15):m.start()].endswith("async function ")]
+    assert len(callers) == 1
+    assert 'if (action === "on") return enablePush();' in app_js
     assert "beforeinstallprompt" in app_js and "setAppBadge" in app_js
+
+
+def test_admin_page_installs_as_its_own_app():
+    """Thêm /quan-tri vào màn hình chính phải mở trang quản trị, không phải trang người chơi."""
+    from PIL import Image
+
+    with TestClient(app) as client:
+        admin = client.get("/quan-tri")
+        player = client.get("/")
+        man = client.get("/quan-tri.webmanifest")
+    assert admin.status_code == player.status_code == man.status_code == 200
+    assert '<link rel="manifest" href="/quan-tri.webmanifest" />' in admin.text
+    assert "/static/apple-touch-icon-admin-180.png" in admin.text
+    assert 'content="Quản trị SP"' in admin.text
+    assert admin.headers["x-robots-tag"].startswith("noindex")
+    assert '<link rel="manifest" href="/manifest.webmanifest" />' in player.text
+    assert "apple-touch-icon-admin" not in player.text and "quan-tri.webmanifest" not in player.text
+
+    data = man.json()
+    assert data["id"] == data["start_url"] == data["scope"] == "/quan-tri"
+    assert data["display"] == "standalone" and data["short_name"] == "Quản trị SP"
+    for icon in data["icons"]:
+        path = ROOT / icon["src"].lstrip("/")
+        size = int(icon["sizes"].split("x")[0])
+        assert Image.open(path).size == (size, size)
+    for name in ("apple-touch-icon-admin-180.png", "icon-admin-maskable-512.png"):
+        assert Image.open(ROOT / "static" / name).mode == "RGB"  # iPhone / Android mask: no transparency

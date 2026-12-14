@@ -203,6 +203,7 @@ def init_db() -> None:
         _ensure_money_log_tables(cur)
         _ensure_level_vote_table(cur)
         _ensure_league_tables(cur)
+        _ensure_push_tables(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
         _ensure_referral_gifts(cur)
@@ -983,6 +984,34 @@ def _ensure_pairing_board_table(cur) -> None:
             updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
             FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
         );
+        """
+    )
+
+
+def _ensure_push_tables(cur) -> None:
+    """Đợt 8.5 Web Push: one row per phone per group that asked to be told "Đến lượt bạn".
+    `device_hash` = sha256(device key)[:16] (never the key); `last_turn` = the day:round:court
+    already sent, so a call is not sent twice; `fails` = temporary errors in a row."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            device_hash TEXT NOT NULL,
+            endpoint TEXT NOT NULL,
+            p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            last_ok_at TEXT,
+            last_turn TEXT,
+            fails INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (group_id, device_hash),
+            UNIQUE (group_id, endpoint),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_push_subscriptions_member ON push_subscriptions(group_id, member_id);
         """
     )
 
