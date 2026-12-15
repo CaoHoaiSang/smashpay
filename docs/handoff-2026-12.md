@@ -615,7 +615,7 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
 
 Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp khóa công khai đã in lúc tạo.
 
-### 15/12/2026 — Đợt 10 chia tiền nhanh + 5 lỗi trên điện thoại: xong trên nhánh `feature/dot10-quick-split` (`v=5.28`, commit `24b09df`, chưa gộp main, chưa deploy)
+### 15/12/2026 — Đợt 10 chia tiền nhanh + 5 lỗi trên điện thoại: đã gộp main (PR #4 `5a1648c`) và deploy 15/12 17:25 qua Merge files (`v=5.28`)
 
 **Đợt 10 (đã có sẵn thì bỏ qua):**
 1. **10.1 Tự điền từ cài đặt nhóm.** Buổi chưa có khoản chi hiện thẻ "Chia tiền nhanh" (`#quick-split`, `renderQuickSplit`):
@@ -625,7 +625,7 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
    - Buổi đã có khoản khác nhưng chưa có tiền sân → chỉ hiện nút "Thêm tiền sân X". Nhóm chưa lưu giá sân → host thấy link "Lưu giá sân…".
 2. **10.2 Nhập một tổng.** Ô "Nhập một tổng" hiểu `450k`, `1tr2`, `1,5tr`, `450.000`, `450` (= 450.000) → Enter là chia đều cho người có mặt ("Tổng tiền buổi"). Tách từng khoản là tuỳ chọn (nút "Tách từng khoản ▾" mở lại các ô nhập nhanh cũ). Đồng lẻ vẫn tính như cũ (người ứng tiền).
 3. **10.3 Mỗi người tự thêm món riêng** trên trang trả tiền `/?tra=`: khung "Món riêng của bạn" → Nước / Đồ ăn, tên, giá → chỉ phần của người đó tăng, trả cho đúng người họ đang chuyển tiền. Xoá được trên chính máy đã thêm. Host thấy nhãn hồng "Lan tự thêm · 19:42" và sửa / xoá như khoản chi thường tới khi buổi khóa (7 ngày). Nhật ký tiền ghi "Lan (tự thêm qua link)". Khi trừ quỹ cho buổi, món này đi vào số dư quỹ của chính người đó (vì nó nằm trong phần của họ). Phần máy chủ do Grok viết, tôi rà lại và sửa 1 chỗ: mã băm máy không còn trả về cho các máy trong nhóm.
-4. **10.4 Chụp hoá đơn:** chưa làm — chờ chủ dự án chọn cách và duyệt chi phí (xem bảng "Từ chối và lý do").
+4. **10.4 Chụp hoá đơn:** không làm (xem bảng "Từ chối và lý do"): hoá đơn quán chỉ có tên món, không ghi ai uống gì; phần khó (ai uống gì) đã có 10.3, phần tổng tiền gõ "450k" nhanh hơn chụp ảnh.
 
 **5 lỗi thử trên khung điện thoại (`v=5.27`):**
 1. **QR khi người nhận chưa có STK:** khung QR không còn ép thẻ Cake vào ô vuông, nút × luôn thấy; biểu tượng trong thẻ giữ cỡ nhỏ.
@@ -640,7 +640,17 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 
 **Kiểm tra:** 478 test pytest + 15 bộ unittest trong AGENTS.md mục 4 qua; `node -c` 3 tệp JS; `tools/split_app.py --parts 4` chia được (app.js giờ ~1 MB, 3 phần thì quá 288 KB). Trình duyệt khung 375×812 trên máy: thẻ chia nhanh (600.000đ sân giờ vàng, 8 quả cầu 160.000đ, "1tr2"), món tự thêm (400k → 415k, nhãn phía host, nhật ký), xoá nhóm, popup mã chủ, QR không STK, tỷ số 30–2, màn nhóm trống.
 
-**Để đưa lên bản thật (cần chủ dự án đồng ý từng bước):** gộp nhánh vào main → Botkeep đồng bộ GitHub (**Merge files**). Không thêm thư viện, không thêm biến môi trường. Bảng `expenses` thêm 4 cột (ALTER tự chạy lúc khởi động).
+**Đưa lên bản thật (15/12, chủ dự án đồng ý "làm tất cả các việc còn lại"):** trước khi deploy đã khởi động bản mới trên DB tạo bằng `66a5538` (migration chạy, 17 API chính 200, tiền buổi cũ giữ nguyên, khởi động lần hai không lỗi). Gộp PR #4 → Botkeep Merge files 41 tệp, ~1,5 phút. Bảng `expenses` thêm 4 cột (ALTER tự chạy).
+
+**Trang Quyền riêng tư + Điều khoản (PR #5 `01f5876`, deploy 17:41):** `/quyen-rieng-tu`, `/dieu-khoan` (dựng ở máy chủ trong `seo_pages.py`), link ở chân app, chân các trang hướng dẫn và bản GitHub Pages. Nội dung khớp những gì app lưu (dữ liệu nhóm, mã máy, đăng nhập chỉ mã định danh + tên, SePay, sao lưu 14 ngày) và dịch vụ bên ngoài (Botkeep, VietQR, Google giọng nói, nhà cung cấp đăng nhập, dịch vụ thông báo, link tiếp thị). Email liên hệ tuỳ chọn `SMASHPAY_CONTACT_EMAIL` (chưa đặt).
+
+**Đăng nhập Google:** Google Cloud → project mới "SmashPay Login" (tài khoản Google của chủ web) → Google Auth Platform: tên SmashPay, đối tượng External, email hỗ trợ / liên hệ = Gmail của chủ web (hiện trên màn chọn tài khoản Google), chủ dự án đồng ý chính sách dữ liệu người dùng của Google API; client loại Web "SmashPay web", redirect `https://smashpay.bot-keep.xyz/api/auth/google/callback`; trang chủ / quyền riêng tư / điều khoản đã điền; đã **chuyển sang công khai** (không cần Google duyệt vì chỉ xin `openid profile`, không có logo). `SMASHPAY_GOOGLE_CLIENT_ID` đã đặt ở Botkeep → Environment. **Còn chủ dự án:** dán `SMASHPAY_GOOGLE_CLIENT_SECRET` (tick "Treat as secret"); mã bí mật chỉ hiện 1 lần lúc tạo — lỡ đóng thì vào Clients → SmashPay web → thêm mã bí mật mới. Sau đó Restart.
+
+**Web Push:** khoá đã tạo bằng `tools/make_vapid_keys.py` (tệp `smashpay-vapid.env` trong thư mục người dùng Windows, 1 dòng). Chủ dự án dán giá trị sau `SMASHPAY_VAPID_PRIVATE_KEY=` vào Botkeep → Environment (Treat as secret) rồi Restart. AI không đọc tệp này.
+
+**Nhóm thử "TEST Claude 14/12":** không có trong Chrome Windows (Browser 1) lẫn trình duyệt của app Claude. Chủ nhóm xoá bằng máy đang giữ nhóm: Nhóm → Cài đặt → Vùng cẩn thận → gõ đúng tên.
+
+**Search Console (thư ngày 14/12):** bản GitHub Pages `caohoaisang.github.io/smashpay/` đã có lượt hiển thị trên Google từ 12/12. Bản `smashpay.bot-keep.xyz` bị "noindex" — đúng như dự kiến (header của Botkeep, xem mục 2.22 AGENTS.md).
 
 ## Từ chối và lý do
 
@@ -656,4 +666,4 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 | 8.10 Nhãn trình cạnh Elo theo mốc điểm cố định | **Làm khác.** Elo tương đối trong từng nhóm. | 1000 = trình chuẩn của nhóm, mỗi 100 điểm một bậc, chỉ sau 5 trận. | Đồng ý (14/12/2026) |
 | 8.10 Tự xác nhận đã trả qua SePay "để tắt sẵn" | **Làm gần đúng.** Tắt hẳn làm hỏng nhóm đã kết nối. | Công tắc `features.autopay` mặc định tắt; nhóm đã kết nối vẫn chạy. | Đồng ý (14/12/2026) |
 | 9 Thưởng tích cầu cho nhóm top đầu | **Làm có điều kiện.** Tích cầu đổi được ống cầu thật (tiền của chủ web), nên dễ bị dựng buổi giả để lấy thưởng. | Thưởng 6 / 4 / 2 quả cho hạng 1–3 chỉ khi bảng có ≥ 5 nhóm, nhóm tham gia trước khi tháng kết thúc, từ 1/1/2027; chốt ngày 4 tháng sau; đổi ống vẫn do chủ web duyệt tay. | |
-| 10.4 Chụp hoá đơn / ảnh chuyển khoản để đọc số tiền | **Hoãn, chờ duyệt chi phí.** Máy chủ Botkeep không cài được Tesseract (chỉ cài thư viện Python). Hai cách chạy được: Tesseract.js trên điện thoại (0đ, đọc tốt ảnh chụp màn hình chuyển khoản, kém với hoá đơn giấy nhàu) hoặc Claude Haiku 5.5 qua API (~10đ / ảnh, cần khoá API ở biến môi trường, ảnh gửi sang Anthropic). | Đề xuất: Haiku 5.5, host luôn xác nhận số, giới hạn ảnh / ngày / nhóm; hoặc Tesseract.js nếu muốn 0đ. | |
+| 10.4 Chụp hoá đơn / ảnh chuyển khoản để đọc số tiền | **Từ chối.** Hoá đơn quán chỉ ghi tên món và tổng, không ghi ai uống gì, nên đọc được ảnh vẫn không chia được món riêng. Phần đó đã có 10.3 (mỗi người tự thêm món), còn tổng tiền thì gõ "450k" (10.2) nhanh hơn chụp, chờ đọc rồi sửa số. Làm thêm cần khoá API trả phí hoặc Tesseract.js (~10 MB tải về máy, đọc kém hoá đơn giấy). | Dùng 10.2 + 10.3. Nếu sau này cần: chụp hoá đơn → danh sách món → mỗi người bấm nhận món của mình trên link trả tiền (Haiku 5.5 ~10đ / ảnh). | |
