@@ -36,6 +36,8 @@ LINKS = {
     "rules_app": APP_URL + "/#luat",
     "racket": SITE_URL + "/vot-cau-long/",
     "rules": SITE_URL + "/luat-cau-long-3x15/",
+    "privacy": APP_URL + "/quyen-rieng-tu",
+    "terms": APP_URL + "/dieu-khoan",
     "favicon": SITE_URL + "/favicon.svg",
 }
 PAGES = ("/", "/vot-cau-long/", "/luat-cau-long-3x15/")
