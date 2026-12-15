@@ -85,3 +85,22 @@ def test_static_site_for_github_pages_has_absolute_links_and_no_shop_links(tmp_p
         build(other)
     with pytest.raises(ValueError):
         build(tmp_path / "x", google_file="../evil.html")
+
+
+def test_privacy_and_terms_pages(monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    monkeypatch.delenv("SMASHPAY_CONTACT_EMAIL", raising=False)
+    client = TestClient(app)
+    privacy = client.get("/quyen-rieng-tu")
+    assert privacy.status_code == 200 and "Chính sách quyền riêng tư" in privacy.text
+    assert "không bán" in privacy.text and "14 ngày" in privacy.text and "mailto:" not in privacy.text
+    assert 'rel="canonical" href="https://smashpay.bot-keep.xyz/quyen-rieng-tu"' in privacy.text
+    terms = client.get("/dieu-khoan")
+    assert terms.status_code == 200 and "không giữ tiền" in terms.text and 'href="/quyen-rieng-tu"' in terms.text
+    monkeypatch.setenv("SMASHPAY_CONTACT_EMAIL", "lienhe@example.com")
+    assert 'href="mailto:lienhe@example.com"' in client.get("/quyen-rieng-tu").text
+    monkeypatch.setenv("SMASHPAY_CONTACT_EMAIL", "<script>@x")
+    assert "<script>" not in client.get("/quyen-rieng-tu").text
+    assert 'href="/quyen-rieng-tu"' in client.get("/vot-cau-long").text

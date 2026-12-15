@@ -42,6 +42,8 @@ SERVER_LINKS = {
     "racket": "/vot-cau-long",
     "rules": "/luat-cau-long-3x15",
     "favicon": "/static/favicon.svg",
+    "privacy": "/quyen-rieng-tu",
+    "terms": "/dieu-khoan",
 }
 
 PAGE_CSS = """
@@ -106,6 +108,7 @@ def _page(base_url: str, path: str, title: str, description: str, body: str, lin
 <footer>
   <p>{SITE_NAME} — chia tiền sân, cầu sau mỗi buổi trong 1 phút bằng VietQR, xếp hạng Elo và giải mini cho nhóm cầu lông. Miễn phí.</p>
   <p><a href="{L['racket']}">Chọn vợt cầu lông</a> · <a href="{L['rules']}">Luật cầu lông 3×15</a> · <a href="{L['app']}">Mở ứng dụng</a></p>
+  <p><a href="{escape(links.get('privacy', '/quyen-rieng-tu'))}">Quyền riêng tư</a> · <a href="{escape(links.get('terms', '/dieu-khoan'))}">Điều khoản</a></p>
 </footer>
 </body>
 </html>"""
@@ -281,6 +284,84 @@ def landing_page(base_url: str, links: Dict[str, str], racket_count: int, path: 
         links,
         og_type="website",
     )
+
+
+LEGAL_UPDATED = "15/12/2026"
+
+
+def _contact_html(contact_email: str) -> str:
+    email = (contact_email or "").strip()
+    if email and "@" in email and " " not in email:
+        return f'Gửi câu hỏi về quyền riêng tư tới <a href="mailto:{escape(email)}">{escape(email)}</a>.'
+    return "Gửi câu hỏi về quyền riêng tư qua email hỗ trợ hiện trên màn hình đăng nhập Google của SmashPay."
+
+
+def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] = SERVER_LINKS, path: str = "/quyen-rieng-tu") -> str:
+    body = f"""
+<h1>Chính sách quyền riêng tư</h1>
+<p class="lead">SmashPay là ứng dụng miễn phí giúp nhóm cầu lông chia tiền sân, cầu sau mỗi buổi. Trang này nói rõ SmashPay lưu gì, dùng để làm gì, ai xem được và cách xoá. Cập nhật {LEGAL_UPDATED}.</p>
+<h2>SmashPay lưu những gì</h2>
+<ul>
+<li><strong>Dữ liệu nhóm do chủ nhóm và thành viên nhập:</strong> tên nhóm, tên thành viên, giới tính nếu được chọn, số tài khoản và tên chủ tài khoản ngân hàng (để tạo mã VietQR), buổi chơi, khoản chi, ai đã trả, quỹ nhóm, kho cầu, kết quả trận.</li>
+<li><strong>Phiếu đăng ký, giải đấu, sổ khách:</strong> tên người ghi tên, trình độ và giới tính tự chọn. Số điện thoại hoặc Zalo chỉ lưu khi bạn tự điền, và chỉ chủ nhóm hoặc ban tổ chức thấy.</li>
+<li><strong>Mã máy:</strong> một chuỗi ngẫu nhiên lưu trên điện thoại của bạn để nhận ra máy đã ghi tên, đã điểm danh, đã báo chuyển tiền. Nhiều nơi chỉ lưu bản băm của mã này.</li>
+<li><strong>Đăng nhập (không bắt buộc):</strong> mã định danh tài khoản Zalo, Facebook hoặc Google và tên hiển thị. SmashPay không lấy email, số điện thoại, danh bạ hay bạn bè của bạn.</li>
+<li><strong>Thông báo:</strong> địa chỉ nhận thông báo do trình duyệt cấp, chỉ khi bạn bấm "Bật báo".</li>
+<li><strong>Tự đánh dấu khi tiền về (SePay, nếu chủ nhóm tự kết nối):</strong> số tiền, thời gian và mã thanh toán của giao dịch tiền vào. Không lưu nội dung chuyển khoản, số dư hay tài khoản người gửi.</li>
+<li><strong>Số đếm sử dụng:</strong> ví dụ số lần mở một tính năng, gắn với nhóm chứ không gắn với người.</li>
+</ul>
+<p>SmashPay không giữ tiền, không hỏi mật khẩu ngân hàng, không lấy vị trí GPS.</p>
+<h2>Dùng để làm gì</h2>
+<p>Chỉ để chạy các tính năng bạn thấy trong app: tính tiền, hiện số phải trả, tạo mã VietQR, nhắc trả, xếp lịch, xếp hạng. SmashPay <strong>không bán</strong> và <strong>không chuyển</strong> dữ liệu của bạn cho sân, shop hay nhà quảng cáo.</p>
+<h2>Ai xem được</h2>
+<ul>
+<li>Máy đã vào nhóm (có mã mời) xem được dữ liệu của nhóm đó. Một số thông tin chỉ chủ nhóm thấy, như số điện thoại khách và sổ hủy muộn.</li>
+<li>Link công khai (ghi tên, trả tiền, giải đấu, sổ quỹ) chỉ hiện phần cần thiết. Link trả tiền và sổ quỹ chỉ hiện phần của người đã chọn tên trên máy đó.</li>
+</ul>
+<h2>Dịch vụ bên ngoài SmashPay dùng</h2>
+<ul>
+<li><strong>Botkeep:</strong> máy chủ chạy SmashPay và lưu cơ sở dữ liệu.</li>
+<li><strong>VietQR (img.vietqr.io):</strong> dựng ảnh mã QR, nhận ngân hàng, số tài khoản, tên, số tiền và nội dung chuyển khoản khi máy bạn mở mã QR.</li>
+<li><strong>Zalo, Facebook, Google:</strong> chỉ khi bạn chọn đăng nhập bằng họ.</li>
+<li><strong>Google:</strong> nhận đoạn ghi âm khi bạn dùng nhập điểm bằng giọng nói trên Bảng điểm.</li>
+<li><strong>Dịch vụ thông báo của trình duyệt</strong> (Google, Mozilla, Apple, Microsoft): khi bạn bật báo.</li>
+<li><strong>SePay:</strong> khi chủ nhóm tự kết nối tài khoản của mình.</li>
+<li><strong>Link mua hàng</strong> (Shopee, TikTok Shop…) là link tiếp thị và luôn có nhãn. Shop biết bạn đến từ SmashPay; SmashPay không gửi tên hay dữ liệu nhóm.</li>
+</ul>
+<h2>Cookie và dữ liệu trên máy</h2>
+<p>App lưu trên điện thoại của bạn: nhóm đã vào, tên đã chọn, cài đặt. Nếu đăng nhập, app dùng một cookie đăng nhập (180 ngày, trình duyệt không cho trang khác đọc). SmashPay không dùng cookie quảng cáo hay công cụ theo dõi của bên thứ ba.</p>
+<h2>Lưu bao lâu, xoá thế nào</h2>
+<ul>
+<li>Dữ liệu nhóm còn tới khi chủ nhóm xoá. Chủ nhóm xoá hẳn nhóm ở <strong>Nhóm → Cài đặt → Vùng cẩn thận</strong>.</li>
+<li>Xoá tài khoản đăng nhập ở thẻ <strong>Tài khoản → Xóa tài khoản</strong>; nhóm và tiền bạc của nhóm không bị xoá theo.</li>
+<li>Bản sao lưu hằng ngày được giữ 14 ngày rồi tự xoá.</li>
+<li>Muốn sửa hoặc xoá tên, số tài khoản của mình trong một nhóm: nhờ chủ nhóm sửa trong app.</li>
+</ul>
+<h2>Liên hệ</h2>
+<p>{_contact_html(contact_email)}</p>
+"""
+    return _page(base_url, path, "Chính sách quyền riêng tư | SmashPay",
+                 "SmashPay lưu gì, dùng để làm gì, ai xem được và cách xoá dữ liệu nhóm hoặc tài khoản.", body, links, og_type="website")
+
+
+def terms_page(base_url: str, contact_email: str = "", links: Dict[str, str] = SERVER_LINKS, path: str = "/dieu-khoan") -> str:
+    body = f"""
+<h1>Điều khoản sử dụng</h1>
+<p class="lead">Cập nhật {LEGAL_UPDATED}. Khi dùng SmashPay, bạn đồng ý với các điểm dưới đây.</p>
+<ul>
+<li><strong>Miễn phí.</strong> Các tính năng chính dùng miễn phí. Gói PRO của nhóm là tuỳ chọn, trả trước theo tháng hoặc năm và không tự gia hạn.</li>
+<li><strong>SmashPay không giữ tiền.</strong> Tiền chuyển thẳng giữa tài khoản của các thành viên qua ngân hàng. SmashPay không phải ví điện tử hay trung gian thanh toán, và không chịu trách nhiệm cho giao dịch giữa các thành viên.</li>
+<li><strong>Số liệu do nhóm nhập.</strong> App tính theo số tiền và danh sách người mà nhóm nhập. Hãy kiểm tra trước khi chuyển tiền; sai sót thì sửa trong app hoặc nhờ chủ nhóm sửa.</li>
+<li><strong>Không cá cược.</strong> Không dùng Elo, giải đấu hay bất kỳ tính năng nào để cá cược bằng tiền. Giải thưởng giải đấu do ban tổ chức hoặc nhà tài trợ trao.</li>
+<li><strong>Quảng cáo và link tiếp thị</strong> luôn có nhãn "Tài trợ" hoặc "Link tiếp thị". SmashPay có thể nhận hoa hồng khi bạn mua qua link đó.</li>
+<li><strong>Dùng đúng mục đích.</strong> Không dùng SmashPay để lừa đảo, quấy rối, đăng nội dung trái pháp luật hay dò mã nhóm của người khác. SmashPay có thể gỡ nội dung hoặc chặn truy cập khi có vi phạm.</li>
+<li><strong>Dịch vụ như hiện có.</strong> SmashPay cố gắng chạy ổn định nhưng có lúc gián đoạn. Nên xuất báo cáo hoặc chụp lại khi cần giữ số liệu quan trọng.</li>
+<li><strong>Thay đổi.</strong> Điều khoản có thể được cập nhật; ngày cập nhật ghi ở đầu trang.</li>
+</ul>
+<p>Xem thêm <a href="{escape(links.get('privacy', '/quyen-rieng-tu'))}">Chính sách quyền riêng tư</a>. {_contact_html(contact_email).replace('về quyền riêng tư ', '')}</p>
+"""
+    return _page(base_url, path, "Điều khoản sử dụng | SmashPay",
+                 "Điều khoản sử dụng SmashPay: miễn phí, không giữ tiền, không cá cược, link tiếp thị có nhãn.", body, links, og_type="website")
 
 
 def robots_txt(base_url: str) -> str:

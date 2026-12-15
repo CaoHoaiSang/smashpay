@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
 from advisor import load_catalog
 from monetization import advisor_settings, today_vn
-from seo_pages import racket_guide, robots_txt, rules_3x15, sitemap_xml
+from seo_pages import privacy_page, racket_guide, robots_txt, rules_3x15, sitemap_xml, terms_page
 
 router = APIRouter()
 
@@ -34,6 +34,20 @@ def racket_page(request: Request):
 @router.get("/luat-cau-long-3x15", response_class=HTMLResponse, include_in_schema=False)
 def rules_page(request: Request):
     return HTMLResponse(rules_3x15(_base(request)), headers=CACHE)
+
+
+def _contact() -> str:
+    return os.environ.get("SMASHPAY_CONTACT_EMAIL", "").strip()
+
+
+@router.get("/quyen-rieng-tu", response_class=HTMLResponse, include_in_schema=False)
+def privacy(request: Request):
+    return HTMLResponse(privacy_page(_base(request), _contact()), headers=CACHE)
+
+
+@router.get("/dieu-khoan", response_class=HTMLResponse, include_in_schema=False)
+def terms(request: Request):
+    return HTMLResponse(terms_page(_base(request), _contact()), headers=CACHE)
 
 
 @router.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
