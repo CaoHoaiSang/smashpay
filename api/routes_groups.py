@@ -21,6 +21,8 @@ from api.deps import (
     login_account_id,
     login_required_error,
     require_access,
+    require_admin,
+    require_admin_write,
     require_owner,
 )
 from api.schemas import DeviceRoleIn, GroupCreate, GroupDeleteIn, GroupJoin, GroupRequestIn
@@ -149,6 +151,62 @@ def delete_group(payload: GroupDeleteIn, access: Dict[str, Any] = Depends(requir
             deleted[table] = cur.fetchone()["n"]
         _delete_group_rows(cur, group_id)
         record_monetization_event(cur, "group_delete", group_id=None)
+    return {"ok": True, "deleted": deleted}
+
+
+def _group_counts(cur, group_id: int) -> Dict[str, int]:
+    out = {}
+    for table in ("sessions", "members", "matches"):
+        cur.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE group_id = ?", (group_id,))
+        out[table] = cur.fetchone()["n"]
+    return out
+
+
+@router.get("/api/admin/groups/find")
+def admin_find_group(name: str = "", _: str = Depends(require_admin)):
+    """Look up a group by its exact name (case and outer spaces ignored), for the site owner
+    to remove a test or abandoned group when no device holds its host rights any more. Only an
+    exact name matches, so the admin page cannot list or browse groups."""
+    wanted = name.strip()
+    if len(wanted) < 2:
+        raise HTTPException(status_code=400, detail="Gõ đúng tên nhóm (ít nhất 2 ký tự).")
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT id, name, created_at FROM groups WHERE trim(name) = ? COLLATE NOCASE ORDER BY id LIMIT 5",
+            (wanted,),
+        )
+        rows = cur.fetchall()
+        items = []
+        for row in rows:
+            cur.execute("SELECT MAX(played_at) AS last FROM sessions WHERE group_id = ?", (row["id"],))
+            last = cur.fetchone()["last"]
+            cur.execute("SELECT COUNT(*) AS n FROM access_tokens WHERE group_id = ?", (row["id"],))
+            items.append({
+                "id": row["id"],
+                "name": row["name"],
+                "created_at": row["created_at"],
+                "last_played": last or "",
+                "devices": cur.fetchone()["n"],
+                **_group_counts(cur, row["id"]),
+            })
+    return {"items": items}
+
+
+@router.delete("/api/admin/groups/{group_id}")
+def admin_delete_group(group_id: int, payload: GroupDeleteIn, _: str = Depends(require_admin_write)):
+    """Delete a whole group from the admin page: same cleanup as the host's own delete, and the
+    exact name must be typed again."""
+    with db_cursor() as cur:
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute("SELECT name FROM groups WHERE id = ?", (group_id,))
+        group = cur.fetchone()
+        if not group:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhóm này (có thể đã xoá).")
+        if payload.confirm_name.strip() != group["name"].strip():
+            raise HTTPException(status_code=400, detail="Gõ đúng tên nhóm để xác nhận xoá.")
+        deleted = _group_counts(cur, group_id)
+        _delete_group_rows(cur, group_id)
+        record_monetization_event(cur, "group_delete", "admin", None)
     return {"ok": True, "deleted": deleted}
 
 
