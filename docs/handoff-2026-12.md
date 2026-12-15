@@ -648,7 +648,7 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 
 **Web Push:** khoá tạo bằng `tools/make_vapid_keys.py`. Lần dán đầu, ô giá trị trên Botkeep chứa cả dòng `SMASHPAY_VAPID_PRIVATE_KEY=…` (lời dặn của tool cũ bảo dán cả dòng) nên máy chủ không đọc được khoá và push vẫn tắt. PR #7 (`5c53813`): `push_notify.private_key()` bỏ tên biến, dấu nháy, khoảng trắng thừa; sửa lời dặn của tool; 2 test mới. Deploy Merge files 10 tệp → `/api/push/config` trả `enabled: true`, khoá công khai 87 ký tự. Chủ dự án nên xoá tệp `smashpay-vapid.env` sau khi đã có bản lưu an toàn (mất khoá = mọi máy phải bật báo lại). AI không đọc tệp này.
 
-**Nhóm thử "TEST Claude 14/12":** không có trong Chrome Windows (Browser 1) lẫn trình duyệt của app Claude. Chủ nhóm xoá bằng máy đang giữ nhóm: Nhóm → Cài đặt → Vùng cẩn thận → gõ đúng tên.
+**Nhóm thử "TEST Claude 14/12":** không máy nào còn giữ quyền chủ (không có trong Chrome Windows, Chrome Mac, trình duyệt của app Claude; phiên thử 14/12 không ghi lại mã chủ). PR #9 (`e645fe9`, `v=5.29`, deploy Merge files 15/12): `/quan-tri` → Cài đặt → Vùng cẩn thận → **"Xoá một nhóm"** — `GET /api/admin/groups/find?name=` (chỉ khớp đúng tên, không liệt kê được nhóm, không trả mã mời / mã chủ) + `DELETE /api/admin/groups/{id} {confirm_name}` (khoá quản trị ≥ 12 ký tự). Thử trên localhost được. **Còn chủ web:** mở `/quan-tri`, dán khoá quản trị, gõ đúng tên nhóm → Tìm nhóm → Xoá (AI không nhập khoá quản trị). Đăng nhập Google: chủ dự án đã đăng nhập thử thành công.
 
 **Search Console (thư ngày 14/12):** bản GitHub Pages `caohoaisang.github.io/smashpay/` đã có lượt hiển thị trên Google từ 12/12. Bản `smashpay.bot-keep.xyz` bị "noindex" — đúng như dự kiến (header của Botkeep, xem mục 2.22 AGENTS.md).
 
