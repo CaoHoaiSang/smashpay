@@ -329,7 +329,7 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <li><strong>Link mua hàng</strong> (Shopee, TikTok Shop…) là link tiếp thị và luôn có nhãn. Shop biết bạn đến từ SmashPay; SmashPay không gửi tên hay dữ liệu nhóm.</li>
 </ul>
 <h2>Cookie và dữ liệu trên máy</h2>
-<p>App lưu trên điện thoại của bạn: nhóm đã vào, tên đã chọn, cài đặt. Nếu đăng nhập, app dùng một cookie đăng nhập (180 ngày, trình duyệt không cho trang khác đọc). SmashPay không dùng cookie quảng cáo hay công cụ theo dõi của bên thứ ba.</p>
+<p>App lưu trên điện thoại của bạn: nhóm đã vào, tên đã chọn, cài đặt. Nếu bạn dùng mục Tư vấn, máy còn nhớ các lựa chọn của bạn ở đó (lối đánh, trình độ, ngân sách…) để gợi ý hợp hơn: phần này chỉ nằm trên máy, app chỉ dùng sau khi bạn bấm đồng ý, và bạn sửa, xoá hoặc tắt được ở <strong>Khám phá → Tư vấn</strong>. Nếu đăng nhập, app dùng một cookie đăng nhập (180 ngày, trình duyệt không cho trang khác đọc). SmashPay không dùng cookie quảng cáo hay công cụ theo dõi của bên thứ ba.</p>
 <h2>Lưu bao lâu, xoá thế nào</h2>
 <ul>
 <li>Dữ liệu nhóm còn tới khi chủ nhóm xoá. Chủ nhóm xoá hẳn nhóm ở <strong>Nhóm → Cài đặt → Vùng cẩn thận</strong>.</li>

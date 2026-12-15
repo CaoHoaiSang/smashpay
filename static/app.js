@@ -1495,6 +1495,7 @@ function openModal(id) {
 function closeModal(id) {
   const el = document.getElementById(id);
   if (!el) return;
+  if (id === "modal-advisor" && !el.classList.contains("hidden")) leaveAdvisor();
   el.classList.add("hidden");
   updateBodyScrollLock();
   if (typeof renderNoticeBanner === "function") renderNoticeBanner();
@@ -2252,7 +2253,8 @@ function moveDiscoverInk(pull = 0) {
 
 function renderDiscoverAdvisor() {
   const pane = document.getElementById("discover-pane-tuvan");
-  if (!pane || pane.dataset.ready) return;
+  if (!pane) return;
+  if (pane.dataset.ready) return renderTasteCard();
   pane.dataset.ready = "1";
   const card = (icon, tab, title, body, tint) => `
     <button type="button" class="advice-card advice-${tint}" data-open-advisor="discover" data-advisor-tab="${tab}">
@@ -2261,13 +2263,513 @@ function renderDiscoverAdvisor() {
       <span class="advice-go" aria-hidden="true">›</span>
     </button>`;
   pane.innerHTML = `
+    <div id="taste-card"></div>
     <p class="discover-note">Miễn phí, không cần vào nhóm. Trả lời vài câu là có gợi ý hợp tay, hợp túi tiền.</p>
     <div class="advice-list">
       ${card("racket", "racket", "Chọn vợt", "Theo trình độ, lối đánh, sức tay và ngân sách", "mint")}
       ${card("shoe", "gear", "Giày · Cước · Cầu", "Giày hợp bàn chân, cước và độ căng, loại cầu", "peach")}
       ${card("rulebook", "rules", "Luật cầu lông", "Giao cầu, sân và vạch, lỗi hay gặp, luật 3×15", "lilac")}
     </div>`;
+  renderTasteCard();
 }
+
+// ---------- Hồ sơ cầu lông của tôi (static/taste.js) ----------
+// What the phone learnt from the advisor stays on the phone. The rules that tell a real answer
+// from a slip are in taste.js; here is only what the person sees: one question when the phone
+// is sure ("Có phải bạn đánh kiểu này?"), and after a yes the "Hợp với bạn" card, where every
+// suggestion says why it is there and can be hidden, and the whole profile can be edited,
+// deleted or switched off. Events sent to the server carry the action only, never the answers.
+
+const TASTE_LABELS = {
+  style: { attack: "Tấn công", defense: "Phòng thủ", allround: "Toàn diện", control: "Điều cầu" },
+  level: { new: "Mới tập", casual: "Phong trào", intermediate: "Khá", advanced: "Thi đấu" },
+  format: { doubles: "Đánh đôi", singles: "Đánh đơn", both: "Cả đơn và đôi" },
+  strength: { weak: "Tay hơi yếu", normal: "", strong: "Tay khỏe" },
+  racket_budget: { u700: "Vợt dưới 700k", "700_1500": "Vợt 700k – 1,5 triệu", "1500_3000": "Vợt 1,5 – 3 triệu", "3000p": "Vợt trên 3 triệu" },
+  brand: { any: "", yonex: "Thích Yonex", lining: "Thích Li-Ning", victor: "Thích Victor", budget: "Thích hãng giá tốt" },
+  pain: { 1: "Hay đau cổ tay / khuỷu", 0: "" },
+  foot: { normal: "", wide: "Bàn chân bè / mu cao" },
+  shoe_priority: { cushion: "Giày êm", stability: "Giày chắc cổ chân", light: "Giày nhẹ", durable: "Giày đế bền" },
+  shoe_budget: { u1000: "Giày dưới 1 triệu", "1000_2000": "Giày 1 – 2 triệu", "2000p": "Giày trên 2 triệu" },
+  string_feel: { durable: "Cước bền", repulsion: "Cước nảy", control: "Cước kiểm soát" },
+  breaks: { 1: "Hay đứt cước", 0: "" },
+};
+// What the edit form asks: the three things that make a "lối đánh". The rest comes from the advisor.
+const TASTE_QUESTIONS = [
+  { attr: "style", label: "Lối đánh" },
+  { attr: "level", label: "Trình độ" },
+  { attr: "format", label: "Hay đánh" },
+];
+// Training topics (training.py FOCUS ids) worth a look for each style, best first.
+const TASTE_FOCUS = {
+  attack: ["smash", "footwork"],
+  defense: ["defense", "footwork"],
+  control: ["net", "clear"],
+  allround: ["footwork", "clear"],
+};
+const TASTE_FOCUS_WHY = {
+  attack: "lối tấn công cần cú đập dốc và lùi về kịp",
+  defense: "lối phòng thủ sống nhờ thế thủ thấp và đẩy cầu ngang",
+  control: "lối điều cầu thắng ở lưới và cú phông hết sân",
+  allround: "lối toàn diện cần đôi chân tới cầu sớm",
+};
+const tasteState = { editing: false, draft: {}, open: "", rec: null, recKey: "", recBusy: false, asked: false };
+
+function taste() {
+  return window.SmashTaste || null;
+}
+
+function tasteLabel(attr, value) {
+  return (TASTE_LABELS[attr] || {})[value] || "";
+}
+
+function tasteChipsHtml(values) {
+  return (taste()?.ALL_ATTRS || [])
+    .map((attr) => (values && values[attr] !== undefined ? tasteLabel(attr, values[attr]) : ""))
+    .filter(Boolean)
+    .map((text) => `<span class="taste-chip">${escapeHtml(text)}</span>`)
+    .join("");
+}
+
+// ["2026-12-12", "2026-12-15"] → "12/12 và 15/12"
+function tasteDatesText(dates) {
+  const short = (dates || []).slice(-3).map((d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`);
+  if (short.length < 2) return short[0] || "";
+  return `${short.slice(0, -1).join(", ")} và ${short[short.length - 1]}`;
+}
+
+// Changes worth showing: "no preference" appearing where there was nothing is not news.
+function tasteVisibleChanges(q) {
+  return Object.keys(q?.changes || {})
+    .map((attr) => {
+      const { from, to } = q.changes[attr];
+      const was = tasteLabel(attr, from);
+      const now = tasteLabel(attr, to);
+      if (!was && !now) return null;
+      const text = was && now ? `${was} → ${now}` : now ? `Thêm: ${now}` : `Bỏ: ${was}`;
+      return { attr, to, text };
+    })
+    .filter(Boolean);
+}
+
+function tasteQuestion() {
+  const q = taste()?.ask() || null;
+  if (q && q.kind === "update" && !tasteVisibleChanges(q).length) return null;
+  return q;
+}
+
+const TASTE_FINE = `Chỉ lưu trên máy này. App dùng để đưa vợt, cước, bài tập hợp với bạn lên trước; gợi ý mua hàng luôn ghi "Link tiếp thị".`;
+
+function tasteAskHtml(q) {
+  if (!q) return "";
+  const when = tasteDatesText(q.dates);
+  const why = `Vì bạn chọn như vậy ở Tư vấn vào ${Math.max(2, (q.dates || []).length)} ngày khác nhau${when ? ` (${when})` : ""}.`;
+  const art = `<img class="taste-art" src="/static/img/icons/foryou.svg" alt="" aria-hidden="true" />`;
+  if (q.kind === "confirm") {
+    return `
+      <section class="taste-ask" aria-label="Hồ sơ cầu lông của tôi">
+        ${art}
+        <div class="taste-ask-main">
+          <strong>Có phải bạn đánh kiểu này?</strong>
+          <div class="taste-chips">${tasteChipsHtml(q.values)}</div>
+          <p class="taste-why">${why}</p>
+          <div class="taste-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-taste="yes">Đúng, nhớ giúp mình</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-taste="edit">Sửa</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-taste="no">Mình chỉ xem thử</button>
+          </div>
+          <p class="taste-fine">${TASTE_FINE}</p>
+        </div>
+      </section>`;
+  }
+  return `
+    <section class="taste-ask" aria-label="Hồ sơ cầu lông của tôi">
+      ${art}
+      <div class="taste-ask-main">
+        <strong>Dạo này bạn chọn khác hồ sơ đã lưu</strong>
+        <ul class="taste-changes">${tasteVisibleChanges(q)
+          .map((c) => `<li>${escapeHtml(c.text)}</li>`)
+          .join("")}</ul>
+        <p class="taste-why">${why}</p>
+        <div class="taste-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-taste="yes">Cập nhật hồ sơ</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-taste="no">Giữ nguyên</button>
+        </div>
+      </div>
+    </section>`;
+}
+
+function tasteEditHtml() {
+  const rows = TASTE_QUESTIONS.map(
+    (q) => `
+      <fieldset class="taste-q">
+        <legend>${q.label}</legend>
+        <div class="taste-opts">${Object.keys(TASTE_LABELS[q.attr])
+          .map((value) => {
+            const on = tasteState.draft[q.attr] === value;
+            return `<button type="button" class="taste-opt${on ? " is-on" : ""}" data-taste-pick="${q.attr}:${value}" aria-pressed="${on}">${escapeHtml(
+              TASTE_LABELS[q.attr][value]
+            )}</button>`;
+          })
+          .join("")}</div>
+      </fieldset>`
+  ).join("");
+  return `
+    <section class="taste-ask taste-edit" aria-label="Sửa hồ sơ cầu lông của tôi">
+      <div class="taste-ask-main">
+        <strong>Hồ sơ cầu lông của tôi</strong>
+        ${rows}
+        <div class="taste-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-taste="save">Lưu hồ sơ</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-taste="cancel">Thôi</button>
+        </div>
+        <p class="taste-fine">${TASTE_FINE} Sức tay, ngân sách, hãng: chọn trong Tư vấn → Chọn vợt rồi bấm "Cập nhật hồ sơ của tôi".</p>
+      </div>
+    </section>`;
+}
+
+function tasteRacketAnswers(values) {
+  return {
+    level: "casual",
+    style: "allround",
+    format: "doubles",
+    strength: "normal",
+    budget: "700_1500",
+    brand: "any",
+    pain: false,
+    ...(taste()?.answersFor("racket", values) || {}),
+  };
+}
+
+// The advisor's own answer for this profile. The request carries the choices and nothing else
+// (no name, group or device), and the server keeps nothing of it.
+async function loadTasteRec(values) {
+  const key = JSON.stringify(tasteRacketAnswers(values));
+  if (tasteState.recKey === key && (tasteState.rec || tasteState.recBusy)) return;
+  tasteState.recKey = key;
+  tasteState.rec = null;
+  tasteState.recBusy = true;
+  try {
+    const res = await fetch("/api/advisor/racket", { method: "POST", headers: { "Content-Type": "application/json" }, body: key });
+    const data = await res.json().catch(() => null);
+    if (tasteState.recKey === key) tasteState.rec = res.ok && data ? data : { failed: true };
+  } catch (_) {
+    if (tasteState.recKey === key) tasteState.rec = { failed: true };
+  } finally {
+    if (tasteState.recKey === key) {
+      tasteState.recBusy = false;
+      renderTasteCard();
+    }
+  }
+}
+
+function tasteFocusList() {
+  return trainingState.data && trainingState.data.enabled ? trainingState.data.focus || [] : [];
+}
+
+function tasteFocusIds(values) {
+  const ids = values.level === "new" ? ["serve", "clear", "footwork"] : [...(TASTE_FOCUS[values.style] || TASTE_FOCUS.allround)];
+  if (values.format === "doubles") ids.push("doubles");
+  if (values.format === "singles") ids.push("stamina");
+  return ids;
+}
+
+function tasteFocus(values) {
+  const list = tasteFocusList();
+  const id = tasteFocusIds(values).find((x) => list.some((f) => f.id === x));
+  return list.find((f) => f.id === id) || null;
+}
+
+// One suggestion from outside the profile, on purpose and labelled so: a profile that only
+// echoes itself never shows anything new. A different topic each week.
+function tasteExploreFocus(values) {
+  const mine = tasteFocusIds(values);
+  const others = tasteFocusList().filter((f) => !mine.includes(f.id));
+  return others.length ? others[Math.floor(Date.now() / (7 * 86400000)) % others.length] : null;
+}
+
+function tasteDrillsHtml(focus) {
+  return `<div class="taste-drills">${focus.drills
+    .map((dr) => `<article class="coach-drill"><h5>${escapeHtml(dr.title)}</h5><p>${escapeHtml(dr.how)}</p>${coachDrillLinksHtml(dr)}</article>`)
+    .join("")}</div>`;
+}
+
+function tasteRowHtml({ id, icon, kicker, title, sub, why, action, label, extra = "" }) {
+  if (taste()?.isHidden(`row:${id}`)) return "";
+  return `
+    <div class="taste-row" data-taste-row-id="${id}">
+      <span class="taste-row-ico">${icon.includes("/") ? `<img class="ico ico-lg" src="${icon}" alt="" aria-hidden="true" />` : iconImg(icon, "ico-lg")}</span>
+      <div class="taste-row-main">
+        <small>${escapeHtml(kicker)}</small>
+        <strong>${escapeHtml(title)}</strong>
+        ${sub ? `<span>${escapeHtml(sub)}</span>` : ""}
+        <em>Vì ${escapeHtml(why)}</em>
+        <div class="taste-row-actions">
+          <button type="button" class="btn btn-secondary btn-xs" data-taste="${action}">${escapeHtml(label)}</button>
+          <button type="button" class="link-btn taste-row-hide" data-taste="hide" data-taste-row="${id}">Không quan tâm</button>
+        </div>
+        ${extra}
+      </div>
+    </div>`;
+}
+
+function tasteRowsHtml(values) {
+  const rec = tasteState.rec;
+  const style = tasteLabel("style", values.style).toLowerCase();
+  const level = tasteLabel("level", values.level).toLowerCase();
+  const who = [style ? `bạn đánh ${style}` : "", level ? `trình ${level}` : ""].filter(Boolean).join(", ") || "hồ sơ bạn đã lưu";
+  const rows = [];
+  if (!rec) {
+    rows.push(`<p class="muted small taste-loading">Đang tìm gợi ý hợp với bạn…</p>`);
+  } else if (!rec.failed) {
+    const top = (rec.rackets || [])[0];
+    const p = rec.profile || {};
+    if (top) {
+      const price = Array.isArray(top.price_vnd) ? ` · ${vndShort(top.price_vnd[0])}–${vndShort(top.price_vnd[1])}` : "";
+      rows.push(
+        tasteRowHtml({
+          id: "racket",
+          icon: "racket",
+          kicker: "Vợt hợp nhất",
+          title: `${top.brand} ${top.model}`,
+          sub: `${Math.round(top.score)}% hợp${price}${p.balance_text ? ` · ${p.balance_text}` : ""}`,
+          // No budget in the profile: say which one the pick assumes instead of passing it off as theirs.
+          why: values.racket_budget ? who : `${who}; chưa biết ngân sách nên lấy tầm 700k – 1,5 triệu`,
+          action: "racket",
+          label: `Xem ${Math.max(1, (rec.rackets || []).length)} cây hợp`,
+        })
+      );
+    }
+    const string = (rec.strings || [])[0];
+    if (string && Array.isArray(p.tension)) {
+      rows.push(
+        tasteRowHtml({
+          id: "strings",
+          icon: "/static/img/aff/string.svg",
+          kicker: "Cước nên đan",
+          title: `${string.brand} ${string.model}`,
+          sub: `Căng ${p.tension[0]}–${p.tension[1]} lbs`,
+          why: values.pain === "1" ? "bạn hay đau cổ tay / khuỷu nên căng thấp cho êm" : who,
+          action: "strings",
+          label: "Xem cước",
+        })
+      );
+    }
+  }
+  const focus = tasteFocus(values);
+  if (focus) {
+    const open = tasteState.open === "train";
+    rows.push(
+      tasteRowHtml({
+        id: "train",
+        icon: "coach",
+        kicker: "Nên tập",
+        title: focus.name,
+        sub: focus.why,
+        why: values.level === "new" ? "người mới nên chắc giao cầu, phông cầu và di chuyển trước" : TASTE_FOCUS_WHY[values.style] || TASTE_FOCUS_WHY.allround,
+        action: "train",
+        label: open ? "Thu gọn" : `Xem ${focus.drills.length} bài tập`,
+        extra: open ? tasteDrillsHtml(focus) : "",
+      })
+    );
+  }
+  const other = tasteExploreFocus(values);
+  if (other) {
+    const open = tasteState.open === "explore";
+    rows.push(
+      tasteRowHtml({
+        id: "explore",
+        icon: "recap",
+        kicker: "Thử cái mới",
+        title: other.name,
+        sub: other.why,
+        why: "đây là gợi ý ngoài hồ sơ của bạn, đổi mỗi tuần, để bạn thử thêm",
+        action: "explore",
+        label: open ? "Thu gọn" : `Xem ${other.drills.length} bài tập`,
+        extra: open ? tasteDrillsHtml(other) : "",
+      })
+    );
+  }
+  if (values.foot === "wide" || values.shoe_priority) {
+    rows.push(
+      tasteRowHtml({
+        id: "shoes",
+        icon: "shoe",
+        kicker: "Giày",
+        title: [tasteLabel("shoe_priority", values.shoe_priority), tasteLabel("foot", values.foot)].filter(Boolean).join(" · "),
+        sub: "",
+        why: "bạn đã chọn như vậy khi xem giày",
+        action: "shoes",
+        label: "Xem giày hợp",
+      })
+    );
+  }
+  return rows.join("");
+}
+
+function renderTasteCard() {
+  const box = document.getElementById("taste-card");
+  const t = taste();
+  if (!box || !t) return;
+  if (t.isOff()) {
+    box.innerHTML = `<p class="taste-off muted small">Ghi nhớ lựa chọn ở Tư vấn đang tắt trên máy này. <button type="button" class="link-btn" data-taste="on">Bật lại</button></p>`;
+    return;
+  }
+  const profile = t.profile();
+  const q = tasteQuestion();
+  if (tasteState.editing) {
+    box.innerHTML = tasteEditHtml();
+    return;
+  }
+  if (!profile) {
+    box.innerHTML = tasteAskHtml(q);
+    if (q) tasteAskSeen();
+    return;
+  }
+  const values = profile.values;
+  loadTasteRec(values);
+  if (!trainingState.data && !trainingState.error) loadTraining().then(() => renderTasteCard());
+  const rows = tasteRowsHtml(values);
+  const saved = profile.at ? `${profile.at.slice(8, 10)}/${profile.at.slice(5, 7)}` : "";
+  box.innerHTML = `
+    <section class="taste-card" aria-label="Hợp với bạn">
+      <div class="taste-head">
+        <img class="taste-art" src="/static/img/icons/foryou.svg" alt="" aria-hidden="true" />
+        <div>
+          <h3>Hợp với bạn</h3>
+          <div class="taste-chips">${tasteChipsHtml(values)}</div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-xs" data-taste="edit">Sửa</button>
+      </div>
+      ${q ? tasteAskHtml(q) : ""}
+      <div class="taste-rows">${rows || `<p class="muted small">Bạn đã ẩn hết gợi ý. <button type="button" class="link-btn" data-taste="showall">Hiện lại</button></p>`}</div>
+      <details class="taste-about">
+        <summary>Vì sao tôi thấy các gợi ý này?</summary>
+        <p>Vì bạn đã lưu hồ sơ này${saved ? ` ngày ${saved}` : ""} (${
+          profile.via === "ask" ? "bạn bấm “Đúng, nhớ giúp mình”" : profile.via === "save" ? "bạn tự lưu trong Tư vấn" : "bạn tự sửa"
+        }). Hồ sơ chỉ nằm trên máy này. Khi lấy gợi ý, app chỉ gửi các lựa chọn, không kèm tên, nhóm hay mã máy, và máy chủ không lưu lại.</p>
+        <div class="taste-actions">
+          <button type="button" class="btn btn-ghost btn-xs" data-taste="forget">Xoá hồ sơ</button>
+          <button type="button" class="btn btn-ghost btn-xs" data-taste="off">Tắt ghi nhớ</button>
+        </div>
+      </details>
+    </section>`;
+  if (q) tasteAskSeen();
+}
+
+// The slot at the top of the advisor popup: only the question (or the edit form it opened).
+function renderAdvisorTaste() {
+  const box = document.getElementById("advisor-taste");
+  const t = taste();
+  if (!box || !t) return;
+  if (t.isOff()) {
+    box.innerHTML = "";
+    return;
+  }
+  const q = tasteQuestion();
+  box.innerHTML = tasteState.editing ? tasteEditHtml() : tasteAskHtml(q);
+  if (q) tasteAskSeen();
+}
+
+function tasteAskSeen() {
+  if (tasteState.asked) return;
+  tasteState.asked = true;
+  trackMonetizationEvent("taste", "ask_show");
+}
+
+function refreshTaste() {
+  renderTasteCard();
+  renderAdvisorTaste();
+}
+
+// "Lưu làm hồ sơ của tôi" under the racket result: saying it outright beats any guess.
+function tasteKeepFromAdvisor(answers) {
+  const t = taste();
+  if (!t) return;
+  t.agree(t.valuesFrom("racket", answers), "save");
+  tasteState.editing = false;
+  trackMonetizationEvent("taste", "save");
+  showToast("Đã lưu làm hồ sơ của bạn, chỉ trên máy này. Gợi ý nằm ở Khám phá → Tư vấn.");
+  refreshTaste();
+}
+
+function tasteOpenAdvisor(tab, gearKind) {
+  const profile = taste()?.profile();
+  trackMonetizationEvent("taste", `open_${gearKind || tab}`);
+  openAdvisor("taste", tab, { profile: profile?.values || null, gearKind: gearKind || "" });
+}
+
+function onTasteClick(e) {
+  const t = taste();
+  if (!t) return;
+  const pick = e.target.closest("[data-taste-pick]");
+  if (pick) {
+    const [attr, value] = pick.dataset.tastePick.split(":");
+    tasteState.draft[attr] = tasteState.draft[attr] === value ? "" : value;
+    return refreshTaste();
+  }
+  const btn = e.target.closest("[data-taste]");
+  if (!btn) return;
+  const action = btn.dataset.taste;
+  const q = tasteQuestion();
+  if (action === "yes" && q) {
+    const values = q.kind === "confirm" ? q.values : Object.fromEntries(tasteVisibleChanges(q).map((c) => [c.attr, c.to]));
+    t.agree(values, "ask");
+    trackMonetizationEvent("taste", q.kind === "confirm" ? "yes" : "update_yes");
+    showToast(q.kind === "confirm" ? "Đã nhớ, chỉ trên máy này. Gợi ý hợp với bạn nằm ở Khám phá → Tư vấn." : "Đã cập nhật hồ sơ của bạn.");
+  } else if (action === "no") {
+    t.notNow();
+    trackMonetizationEvent("taste", q && q.kind === "update" ? "update_no" : "no");
+    showToast("Đã hiểu. App không hỏi lại trong 30 ngày.");
+  } else if (action === "edit") {
+    const from = t.profile()?.values || q?.values || {};
+    tasteState.draft = Object.fromEntries(TASTE_QUESTIONS.map((x) => [x.attr, from[x.attr] || ""]));
+    tasteState.editing = true;
+  } else if (action === "save") {
+    if (!tasteState.draft.style && !tasteState.draft.level) return showToast("Chọn ít nhất lối đánh hoặc trình độ nhé.");
+    // What the phone was already sure of (arm strength, budget…) rides along with a first yes.
+    const base = !t.profile() && q && q.kind === "confirm" ? q.values : {};
+    t.agree({ ...base, ...tasteState.draft }, "edit");
+    tasteState.editing = false;
+    trackMonetizationEvent("taste", "edit");
+    showToast("Đã lưu hồ sơ, chỉ trên máy này.");
+  } else if (action === "cancel") {
+    tasteState.editing = false;
+  } else if (action === "forget") {
+    if (!confirm("Xoá hồ sơ cầu lông trên máy này? Các gợi ý “Hợp với bạn” sẽ biến mất.")) return;
+    t.forget();
+    tasteState.rec = null;
+    tasteState.recKey = "";
+    trackMonetizationEvent("taste", "forget");
+    showToast("Đã xoá hồ sơ trên máy này.");
+  } else if (action === "off") {
+    if (!confirm("Tắt ghi nhớ? App xoá hồ sơ và không ghi lại lựa chọn ở Tư vấn trên máy này nữa.")) return;
+    t.setOff(true);
+    trackMonetizationEvent("taste", "off");
+  } else if (action === "on") {
+    t.setOff(false);
+    trackMonetizationEvent("taste", "on");
+  } else if (action === "hide") {
+    t.hide(`row:${btn.dataset.tasteRow}`);
+    trackMonetizationEvent("taste", "hide");
+    showToast("Đã ẩn gợi ý này trong 60 ngày.");
+  } else if (action === "showall") {
+    t.showAll();
+  } else if (action === "train" || action === "explore") {
+    tasteState.open = tasteState.open === action ? "" : action;
+    if (tasteState.open) trackMonetizationEvent("taste", action === "train" ? "open_train" : "open_explore");
+  } else if (action === "racket") {
+    return tasteOpenAdvisor("racket", "");
+  } else if (action === "strings" || action === "shoes") {
+    return tasteOpenAdvisor("gear", action);
+  } else {
+    return;
+  }
+  refreshTaste();
+}
+
+window.renderAdvisorTaste = renderAdvisorTaste;
+window.tasteKeepFromAdvisor = tasteKeepFromAdvisor;
 
 function renderDiscover() {
   setDiscoverSub(navState.discoverSub);
@@ -5260,7 +5762,7 @@ async function handleShuttleLowAction(action) {
   }
   if (action === "advice") {
     closeModal("modal-shuttle-low");
-    return openAdvisor("shuttle_stock", "gear");
+    return openAdvisor("shuttle_stock", "gear", { gearKind: "shuttles" });
   }
   if (action === "later") {
     closeModal("modal-shuttle-low");
@@ -5754,7 +6256,7 @@ function goToShuttleCard() {
 function bindShuttleEvents() {
   document.getElementById("shuttle-card")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-shuttle-add]") || e.target.closest("[data-shuttle-bought]")) return openShuttleBatchModal();
-    if (e.target.closest("[data-shuttle-advice]")) return openAdvisor("shuttle_stock", "gear");
+    if (e.target.closest("[data-shuttle-advice]")) return openAdvisor("shuttle_stock", "gear", { gearKind: "shuttles" });
     const remind = e.target.closest("[data-shuttle-remind]");
     if (remind) return handleShuttleRemind(remind.dataset.shuttleRemind);
     const close = e.target.closest("[data-shuttle-close]");
@@ -6631,6 +7133,15 @@ function renderSignupsCard() {
   renderNavDot();
 }
 
+// Deposit fields or the PRO lock in the create form. Also run when the group's plan changes
+// while the form is open (trial started from the PRO popup), without touching what was typed.
+function syncSignupCreateDeposit() {
+  const locked = signupDepositLocked();
+  document.getElementById("signup-deposit-field")?.classList.toggle("hidden", locked);
+  document.getElementById("btn-signup-deposit-lock")?.classList.toggle("hidden", !locked);
+  return locked;
+}
+
 function openSignupCreate() {
   if (!state.group) return openGroupGate(true);
   const next = new Date();
@@ -6657,9 +7168,7 @@ function openSignupCreate() {
   document.getElementById("input-signup-note").value = "";
   document.getElementById("signup-vibe-new").innerHTML = signupVibeInputsHtml(last?.level || "", last?.tags || [], "select-signup");
   document.getElementById("input-signup-repeat").checked = Boolean(last?.repeat_weekly);
-  const locked = signupDepositLocked();
-  document.getElementById("signup-deposit-field").classList.toggle("hidden", locked);
-  document.getElementById("btn-signup-deposit-lock").classList.toggle("hidden", !locked);
+  const locked = syncSignupCreateDeposit();
   document.getElementById("input-signup-deposit").value = !locked && last?.deposit ? last.deposit : "";
   document.getElementById("select-signup-deposit-to").innerHTML = signupDepositReceiverOptions(last?.deposit_member_id);
   openModal("modal-signup-new");
@@ -7868,7 +8377,8 @@ function bindSignupEvents() {
     if (btn) removeSessionDeposit(Number(btn.dataset.prepaymentRemove));
   });
   document.getElementById("btn-signup-deposit-lock")?.addEventListener("click", () => {
-    closeModal("modal-signup-new");
+    // The create form stays open underneath (the PRO popup stacks above it): closing it here
+    // threw away everything typed so far.
     openDepositUpgrade();
   });
   document.getElementById("signups-list")?.addEventListener("click", (e) => {
@@ -13707,7 +14217,6 @@ function bindEvents() {
 
   document.getElementById("btn-empty-new-session").addEventListener("click", () => openNewSessionModal());
   document.getElementById("btn-new-session-top").addEventListener("click", () => openNewSessionModal());
-  document.getElementById("btn-history-new-session").addEventListener("click", () => openNewSessionModal());
   const btnClone = document.getElementById("btn-clone-session");
   if (btnClone) {
     btnClone.addEventListener("click", () => {
@@ -18040,6 +18549,8 @@ async function startProTrial() {
     state.group.pro_until = data.pro_until || "";
     state.pro = { ...(state.pro || {}), groupId: state.group.id, today: data.today, is_pro: true, pro_until: data.pro_until, trial: { days, available: false, active: true } };
     applyProGroupUi();
+    syncSignupCreateDeposit();
+    if (!document.getElementById("modal-signup-manage")?.classList.contains("hidden") && currentSignup()) renderSignupManage();
     closeModal("modal-pro");
     showToast(`🎁 Đã bật PRO dùng thử tới hết ${formatDateVi(data.pro_until)} cho cả nhóm!`);
   } catch (err) {
@@ -18387,7 +18898,14 @@ function advisorEnabled() {
   return !cfg || !cfg.advisor || cfg.advisor.enabled !== false;
 }
 
-function openAdvisor(source = "", tab = "") {
+// Closing the advisor (or leaving the page) ends the visit the on-device profile is counting.
+function leaveAdvisor() {
+  window.SmashAdvisor?.leave?.();
+  tasteState.editing = false;
+  renderTasteCard();
+}
+
+function openAdvisor(source = "", tab = "", opts = null) {
   if (!advisorEnabled()) {
     showToast("Mục tư vấn đang tạm tắt.");
     return;
@@ -18397,7 +18915,7 @@ function openAdvisor(source = "", tab = "") {
   const body = document.getElementById("advisor-body");
   if (!window.SmashAdvisor && body) body.innerHTML = `<p class="muted small">Đang tải…</p>`;
   loadAdvisorScript()
-    .then((advisor) => advisor.open(tab))
+    .then((advisor) => advisor.open(tab, opts))
     .catch((err) => {
       // Say it inside the popup (not only a toast) and offer a retry right there.
       if (!body) return showToast(err.message);
@@ -22477,6 +22995,10 @@ function bindGrowthEvents() {
     trackMonetizationEvent("share_image", "download")
   );
   document.getElementById("input-member-accno")?.addEventListener("input", updateMemberBankOffer);
+  document.addEventListener("click", onTasteClick);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) window.SmashAdvisor?.leave?.();
+  });
   document.addEventListener("click", (e) => {
     const refBtn = e.target.closest("[data-copy-ref]");
     if (refBtn) {

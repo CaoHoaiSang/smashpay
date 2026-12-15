@@ -11799,6 +11799,12 @@ body.is-pro-group .tip-nudge {
   z-index: 100020 !important;
 }
 
+/* The PRO popup is opened from inside other popups (create a sign-up sheet, manage one):
+   it stacks above them so closing it returns to what was being typed. */
+#modal-pro.modal-backdrop {
+  z-index: 100015 !important;
+}
+
 /* Mini tournament (giải mini) */
 .tournament-intro {
   margin: 0 0 12px;
@@ -17832,4 +17838,230 @@ html::-webkit-scrollbar-track {
   background: #fffbeb;
   border: 1px dashed #fcd34d;
   color: #78350f;
+}
+
+/* ---------- Hồ sơ cầu lông của tôi (taste.js): câu hỏi xác nhận + thẻ "Hợp với bạn" ---------- */
+#taste-card:empty,
+.advisor-taste:empty {
+  display: none;
+}
+#taste-card {
+  margin-bottom: 14px;
+}
+.advisor-taste {
+  margin: 10px 0 4px;
+}
+.taste-ask {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1.5px solid #fbcfe8;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #fdf2f8 0%, #fefce8 100%);
+}
+.taste-card .taste-ask {
+  margin: 12px 0 2px;
+}
+.taste-art {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+}
+.taste-ask-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.taste-ask-main > strong {
+  display: block;
+  color: #831843;
+  font-size: 15px;
+  line-height: 1.3;
+}
+.taste-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.taste-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1.5px solid #a7f3d0;
+  color: #065f46;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.taste-why {
+  margin: 8px 0 0;
+  color: #6b7280;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.taste-changes {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: #374151;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.taste-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.taste-fine {
+  margin: 10px 0 0;
+  color: #9ca3af;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.taste-q {
+  margin: 10px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.taste-q legend {
+  padding: 0;
+  color: #6b7280;
+  font-size: 12px;
+  font-weight: 700;
+}
+.taste-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.taste-opt {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid #e5e7eb;
+  background: #fff;
+  color: #374151;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.taste-opt.is-on {
+  border-color: #059669;
+  background: #ecfdf5;
+  color: #065f46;
+}
+.taste-card {
+  padding: 14px;
+  border: 1.5px solid #a7f3d0;
+  border-radius: 20px;
+  background: linear-gradient(160deg, #f0fdf4 0%, #fff 55%);
+  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.08);
+}
+.taste-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.taste-head > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.taste-head h3 {
+  margin: 2px 0 0;
+  color: #065f46;
+  font-size: 17px;
+}
+.taste-rows {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.taste-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px;
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+}
+.taste-row-ico {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: #ecfdf5;
+}
+.taste-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.taste-row-main > small {
+  color: #059669;
+  font-size: 11.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.taste-row-main > strong {
+  color: #111827;
+  font-size: 15px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.taste-row-main > span {
+  color: #4b5563;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.taste-row-main > em {
+  color: #9ca3af;
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.4;
+}
+.taste-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+.taste-row-hide {
+  color: #9ca3af;
+  font-size: 12px;
+}
+.taste-drills {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.taste-about {
+  margin-top: 12px;
+  color: #6b7280;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.taste-about summary {
+  cursor: pointer;
+  color: #059669;
+  font-weight: 700;
+}
+.taste-about p {
+  margin: 8px 0 0;
+}
+.taste-off {
+  margin: 0 0 10px;
+}
+.advisor-keep {
+  border-color: #fbcfe8;
+  color: #9d174d;
 }
