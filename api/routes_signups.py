@@ -34,14 +34,14 @@ import secrets
 import string
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from court_rates import clean_plan, clean_rates, court_cost, plan_price
 
-from api.deps import _client_ip, _signup_entry_limiter, require_access, require_owner
+from api.deps import _client_ip, _signup_entry_limiter, ensure_host, require_access, require_owner
 from api.ledger import _load_session_full
 from api.paycodes import deposit_codes
 from api.routes_pro import _selling
@@ -58,7 +58,7 @@ from api.schemas import (
     SignupPaidIn,
     SignupUpdate,
 )
-from api.money_log import actor_of, guard_session
+from api.money_log import actor_of, add_log, guard_session, now_vn_text
 from database import db_cursor
 from monetization import VN_TZ, pro_is_active, pro_settings, record_monetization_event, today_vn
 
@@ -725,6 +725,23 @@ def _deposit_settings(cur, access: Dict[str, Any], deposit: int, member_id: Opti
     return int(deposit), int(member_id)
 
 
+DEPOSIT_HOST_ONLY = "Chỉ chủ nhóm (host) đặt hoặc đổi cọc giữ chỗ và người nhận cọc."
+
+
+def _paid_deposits(cur, signup_id: int) -> Tuple[int, int]:
+    """(people, đồng) already paid on a sheet that has not become a session yet."""
+    cur.execute(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(paid_amount), 0) AS total FROM signup_entries WHERE signup_id = ? AND paid_amount > 0",
+        (signup_id,),
+    )
+    row = cur.fetchone()
+    return int(row["n"]), int(row["total"])
+
+
+def _deposit_log(cur, access: Dict[str, Any], line: str) -> None:
+    add_log(cur, access["group_id"], None, "Cọc giữ chỗ", now_vn_text()[:10], actor_of(access), [line])
+
+
 @router.get("/api/signups")
 def list_signups(access: Dict[str, Any] = Depends(require_access)):
     since = (today_vn() - timedelta(days=KEEP_DAYS)).isoformat()
@@ -757,6 +774,9 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
         if _open_count(cur, access["group_id"]) >= MAX_OPEN:
             raise HTTPException(status_code=409, detail="Nhóm đang mở 10 lịch đăng ký. Đóng bớt lịch cũ trước nhé.")
         deposit, receiver = _deposit_settings(cur, access, payload.deposit, payload.deposit_member_id)
+        if deposit:
+            # A deposit asks people outside the group to send money to a named account.
+            ensure_host(access, DEPOSIT_HOST_ONLY)
         cur.execute(
             """
             INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
@@ -813,6 +833,26 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
                 payload.deposit if payload.deposit is not None else deposit,
                 payload.deposit_member_id if payload.deposit_member_id is not None else receiver,
             )
+        was_deposit, was_receiver = int(row["deposit"] or 0), row["deposit_member_id"]
+        receiver_moved = bool(deposit) and bool(was_deposit) and receiver != was_receiver
+        if deposit != was_deposit or (deposit and receiver != was_receiver):
+            ensure_host(access, DEPOSIT_HOST_ONLY)
+            people, total = _paid_deposits(cur, signup_id) if not row["session_id"] else (0, 0)
+            if people and (receiver_moved or not deposit):
+                # The money already sits in the first receiver's account: a new receiver would be
+                # charged for it, and with the deposit off nobody would be credited at all.
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Đã có {people} người cọc ({total:,}đ)".replace(",", ".")
+                    + ". Hoàn cọc rồi bỏ đánh dấu “Đã cọc”, hoặc tạo buổi chơi từ danh sách, trước khi "
+                    + ("đổi người nhận cọc." if receiver_moved else "tắt cọc."),
+                )
+            _deposit_log(
+                cur,
+                access,
+                f"Phiếu “{row['title']}”: cọc {was_deposit:,}đ → {deposit:,}đ".replace(",", ".")
+                + (" · đổi người nhận cọc" if receiver != was_receiver else ""),
+            )
         level = payload.level if payload.level is not None else (row["level"] or "")
         tags = clean_tags(payload.tags) if payload.tags is not None else (row["tags"] or "")
 
@@ -864,7 +904,15 @@ def next_week_signup(signup_id: int, access: Dict[str, Any] = Depends(require_ac
 @router.delete("/api/signups/{signup_id}")
 def delete_signup(signup_id: int, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
-        _signup_for_group(cur, signup_id, access["group_id"])
+        row = _signup_for_group(cur, signup_id, access["group_id"])
+        people, total = _paid_deposits(cur, signup_id) if not row["session_id"] else (0, 0)
+        if people:
+            # Deleting the sheet would wipe who paid and make the public link 404.
+            raise HTTPException(
+                status_code=409,
+                detail=f"Phiếu này có {people} người đã cọc ({total:,}đ)".replace(",", ".")
+                + ". Tạo buổi chơi từ danh sách để tiền cọc được trừ vào tiền buổi, hoặc hoàn cọc rồi bỏ đánh dấu “Đã cọc” trước khi xóa.",
+            )
         cur.execute("DELETE FROM signup_entries WHERE signup_id = ?", (signup_id,))
         cur.execute("DELETE FROM signups WHERE id = ?", (signup_id,))
     return {"ok": True}
@@ -914,6 +962,14 @@ def mark_signup_paid(signup_id: int, entry_id: int, payload: SignupPaidIn, acces
         )
         if not cur.rowcount:
             raise HTTPException(status_code=404, detail="Không tìm thấy tên này trong danh sách.")
+        cur.execute("SELECT name FROM signup_entries WHERE id = ?", (entry_id,))
+        who = cur.fetchone()["name"]
+        _deposit_log(
+            cur,
+            access,
+            (f"Đánh dấu đã cọc: {who} {amount:,}đ".replace(",", ".") if payload.paid else f"Bỏ đánh dấu đã cọc: {who}")
+            + f" · phiếu “{row['title']}”",
+        )
         if payload.paid:
             record_monetization_event(cur, "signup_deposit", "paid", group_id=access["group_id"])
         return _group_view(cur, row, _is_owner(access))
