@@ -3497,8 +3497,16 @@ function playTournamentMatch(no) {
   renderScoreboard();
   renderMatchSaveButtons();
   closeModal("modal-tournament");
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  showScoreboardPane();
   showToast(`Trận giải ${t.points} điểm, 1 ván. Đánh xong bấm "Lưu vào giải mini".`);
+}
+
+// "Đánh … trên Bảng điểm" from Giải mini (it lives under Trên sân → Giải đấu) or from Chia cặp
+// (also opened from Buổi chơi): the board is under Trên sân → Trận đấu, so go there.
+function showScoreboardPane() {
+  if (currentActiveTab !== "scoreboard") switchTab("scoreboard");
+  setCourtSub("match");
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function unlinkTournamentMatch(render = true) {
@@ -16163,7 +16171,7 @@ function playPairingCourt(index) {
   if (hasScore) resetMatch();
   else renderScoreboard();
   closeModal("modal-pairing");
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  showScoreboardPane();
   showToast("Đã đặt tên hai đội. Đánh xong bấm Lưu kết quả — người chơi đã được chọn sẵn.");
 }
 
