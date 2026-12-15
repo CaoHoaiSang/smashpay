@@ -3365,7 +3365,8 @@ function renderTournamentActive(t) {
           .join("")}</tbody>
       </table>
     </div>
-    <p class="muted small">Xếp theo số trận thắng, rồi hiệu số điểm, rồi tổng điểm ghi được.</p>
+    ${tieNotesHtml(t.standings, t.group_done)}
+    <p class="muted small">${TIE_RULE_TEXT}</p>
     <h4 class="tournament-sub">Lịch thi đấu</h4>
     ${nextFinalNote}
     ${[...rounds.entries()]
@@ -3497,8 +3498,16 @@ function playTournamentMatch(no) {
   renderScoreboard();
   renderMatchSaveButtons();
   closeModal("modal-tournament");
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  showScoreboardPane();
   showToast(`Trận giải ${t.points} điểm, 1 ván. Đánh xong bấm "Lưu vào giải mini".`);
+}
+
+// "Đánh … trên Bảng điểm" from Giải mini (it lives under Trên sân → Giải đấu) or from Chia cặp
+// (also opened from Buổi chơi): the board is under Trên sân → Trận đấu, so go there.
+function showScoreboardPane() {
+  if (currentActiveTab !== "scoreboard") switchTab("scoreboard");
+  setCourtSub("match");
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function unlinkTournamentMatch(render = true) {
@@ -8438,13 +8447,38 @@ function otGroupsHtml(ev, selectedNo, organiser) {
             <thead><tr><th>#</th><th>${ev.kind === "doubles" ? "Cặp" : "VĐV"}</th><th>Tr</th><th>T</th><th>HS</th></tr></thead>
             <tbody>${rows}</tbody>
           </table></div>
+          ${tieNotesHtml(g.rows, g.done)}
           <ul class="ot-gm-list">${g.matches.map((m) => otGroupMatchHtml(m, selectedNo)).join("")}</ul>
         </div>`;
     })
     .join("");
   return `<h4 class="signup-sub ot-stage-head">Vòng bảng <small>· mỗi bảng lấy ${b.advance === 2 ? "nhất + nhì" : "đội nhất"} vào vòng trong</small></h4>
     <div class="ot-groups">${cards}</div>
+    <p class="muted small ot-tie-rule">${TIE_RULE_TEXT}</p>
     <h4 class="signup-sub ot-stage-head">Vòng loại trực tiếp <small>· ô trống tự điền khi bảng đánh xong</small></h4>`;
+}
+
+// Group tables use the BWF tie-break order (tournament.standings): each row's ahead_by says
+// why it sits above the next row although both won as many matches.
+const TIE_RULE_TEXT =
+  "Xếp theo số trận thắng. Bằng nhau: 2 đội thì đội thắng trận gặp nhau xếp trên; 3 đội trở lên thì xét hiệu số điểm, còn 2 đội bằng thì xét trận gặp nhau; vẫn bằng hoàn toàn thì app bốc thăm (luật BWF).";
+
+function tieNotesHtml(rows, done) {
+  if (!done || !rows?.length) return "";
+  const sign = (n) => `${n > 0 ? "+" : ""}${n}`;
+  const notes = [];
+  rows.forEach((r, i) => {
+    const next = rows[i + 1];
+    if (!r.ahead_by || !next) return;
+    const a = `<strong>${escapeHtml(r.name)}</strong>`;
+    const b = escapeHtml(next.name);
+    if (r.ahead_by === "h2h") notes.push(`${a} xếp trên ${b} vì thắng trận gặp nhau.`);
+    else if (r.ahead_by === "points") notes.push(`${a} xếp trên ${b} nhờ hiệu số điểm (${sign(r.diff)} so với ${sign(next.diff)}).`);
+    else if (r.ahead_by === "games") notes.push(`${a} xếp trên ${b} nhờ hiệu số trận.`);
+    else if (r.ahead_by === "scored") notes.push(`${a} xếp trên ${b} nhờ ghi nhiều điểm hơn.`);
+    else if (r.ahead_by === "lots") notes.push(`${a} và ${b} bằng nhau hoàn toàn (thắng, hiệu số, trận gặp nhau) — app bốc thăm: ${a} xếp trên.`);
+  });
+  return notes.length ? `<ul class="tour-tie-notes">${notes.map((n) => `<li>${n}</li>`).join("")}</ul>` : "";
 }
 
 function otGroupLockNote(ev, m) {
@@ -16163,7 +16197,7 @@ function playPairingCourt(index) {
   if (hasScore) resetMatch();
   else renderScoreboard();
   closeModal("modal-pairing");
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  showScoreboardPane();
   showToast("Đã đặt tên hai đội. Đánh xong bấm Lưu kết quả — người chơi đã được chọn sẵn.");
 }
 

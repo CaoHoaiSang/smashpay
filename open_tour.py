@@ -243,7 +243,8 @@ def make_group_bracket(
 
 
 def group_tables(data: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Per group: standings (wins, point difference, points) and whether it is complete."""
+    """Per group: standings (BWF order, tournament.standings) and whether it is complete.
+    Team ids are entry ids, unique across tours, so they alone seed the drawing of lots."""
     out = []
     for g, ids in enumerate(data.get("groups") or []):
         mine = [m for m in data.get("group_matches") or [] if int(m.get("group", -1)) == g]

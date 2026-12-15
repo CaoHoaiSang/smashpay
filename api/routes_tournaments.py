@@ -70,6 +70,11 @@ def _match_view(m: Dict[str, Any], names: Dict[int, str], rounds: int, fmt: str,
     return view
 
 
+def _lots_key(row) -> str:
+    """Seed for the drawing of lots on a full tie (tournament.standings): fixed per tournament."""
+    return f"giai-mini-{int(row['id'])}"
+
+
 def _view(cur, row) -> Dict[str, Any]:
     data = json.loads(row["data"] or "{}")
     fmt = _format(data)
@@ -84,8 +89,8 @@ def _view(cur, row) -> Dict[str, Any]:
         placements = [{**p, "name": names.get(p["team_id"], "")} for p in knockout_placements(teams, matches)]
         sources = knockout_sources(matches)
     else:
-        table = standings(teams, matches)
-        winner = champion(teams, matches, bool(row["with_final"]))
+        table = standings(teams, matches, _lots_key(row))
+        winner = champion(teams, matches, bool(row["with_final"]), _lots_key(row))
         placements = []
         sources = {}
     done = sum(1 for m in matches if m.get("score_a") is not None)
@@ -257,7 +262,7 @@ def _sync(data: Dict[str, Any], row) -> None:
     if _format(data) == KNOCKOUT:
         data["matches"] = sync_knockout(data["matches"])
     else:
-        data["matches"] = sync_final(data["teams"], data["matches"], bool(row["with_final"]))
+        data["matches"] = sync_final(data["teams"], data["matches"], bool(row["with_final"]), _lots_key(row))
 
 
 @router.put("/api/tournaments/{tournament_id}/matches/{match_no}")
