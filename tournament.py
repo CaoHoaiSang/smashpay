@@ -7,6 +7,7 @@ A team is {"id": 1.., "members": [member ids]}; a match is
 matches also carry "slot" (position in their round); a side is None until it is known.
 """
 
+import hashlib
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 MIN_TEAMS = 3
@@ -90,9 +91,25 @@ def is_scored(match: Dict[str, Any]) -> bool:
     return match.get("score_a") is not None and match.get("score_b") is not None
 
 
-def standings(teams: Sequence[Dict[str, Any]], matches: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Group stage table: wins first, then point difference, then points scored."""
-    rows = {int(t["id"]): {"team_id": int(t["id"]), "played": 0, "won": 0, "lost": 0, "points_for": 0, "points_against": 0} for t in teams}
+def standings(teams: Sequence[Dict[str, Any]], matches: Sequence[Dict[str, Any]], lots_key: str = "") -> List[Dict[str, Any]]:
+    """Group table in BWF round-robin order (General Competition Regulations 16.2):
+
+    1. matches won;
+    2. two level: the match between them;
+    3. three or more level: game difference, then point difference, in all group matches;
+       two still level after a step: the match between them;
+    4. still level once the group is finished: drawing of lots, done by the app from a
+       fixed seed (``lots_key`` + team id), so the order does not change on reload.
+
+    While the group is still being played, a level pair that has not met yet falls back
+    to the steps above, then points scored, then team order (no lots: the table is only
+    provisional). Each row gets ``ahead_by``: why it sits above the next row although both
+    won as many matches ("h2h", "games", "points", "scored", "lots"), else None."""
+    rows = {
+        int(t["id"]): {"team_id": int(t["id"]), "played": 0, "won": 0, "lost": 0, "points_for": 0, "points_against": 0, "ahead_by": None}
+        for t in teams
+    }
+    meetings: Dict[Tuple[int, int], List[int]] = {}
     for m in matches:
         if m.get("stage") != "group" or not is_scored(m):
             continue
@@ -108,13 +125,77 @@ def standings(teams: Sequence[Dict[str, Any]], matches: Sequence[Dict[str, Any]]
                 row["won"] += 1
             else:
                 row["lost"] += 1
+        winner = a["team_id"] if sa > sb else b["team_id"]
+        meetings.setdefault(_pair_key(a["team_id"], b["team_id"]), []).append(winner)
     table = list(rows.values())
     for row in table:
         row["diff"] = row["points_for"] - row["points_against"]
-    table.sort(key=lambda r: (-r["won"], -r["diff"], -r["points_for"], r["team_id"]))
-    for rank, row in enumerate(table, start=1):
+    ctx = {"meetings": meetings, "done": group_done(matches), "lots_key": lots_key}
+    ordered: List[Dict[str, Any]] = []
+    for won in sorted({r["won"] for r in table}, reverse=True):
+        block = sorted((r for r in table if r["won"] == won), key=lambda r: r["team_id"])
+        ordered += _break_tie(block, 0, ctx)
+    for rank, row in enumerate(ordered, start=1):
         row["rank"] = rank
-    return table
+    return ordered
+
+
+_TIE_STEPS = (("games", lambda r: r["won"] - r["lost"]), ("points", lambda r: r["diff"]))
+
+
+def _pair_key(a: int, b: int) -> Tuple[int, int]:
+    return (a, b) if a < b else (b, a)
+
+
+def _break_tie(block: List[Dict[str, Any]], step: int, ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Order rows that won as many matches (see standings)."""
+    if len(block) < 2:
+        return list(block)
+    if len(block) == 2:
+        pair = _head_to_head(block, ctx)
+        if pair:
+            return pair
+    for index in range(step, len(_TIE_STEPS)):
+        name, key = _TIE_STEPS[index]
+        values = sorted({key(r) for r in block}, reverse=True)
+        if len(values) == 1:
+            continue
+        out: List[Dict[str, Any]] = []
+        for value in values:
+            part = _break_tie([r for r in block if key(r) == value], index + 1, ctx)
+            if out:
+                out[-1]["ahead_by"] = name
+            out += part
+        return out
+    return _last_resort(block, ctx)
+
+
+def _head_to_head(pair: List[Dict[str, Any]], ctx: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    a, b = pair
+    wins = ctx["meetings"].get(_pair_key(a["team_id"], b["team_id"]), [])
+    won_a, won_b = wins.count(a["team_id"]), wins.count(b["team_id"])
+    if won_a == won_b:
+        return None  # not met yet (group still running)
+    first, second = (a, b) if won_a > won_b else (b, a)
+    first["ahead_by"] = "h2h"
+    return [first, second]
+
+
+def _lot(lots_key: str, team_id: int) -> str:
+    return hashlib.sha256(f"{lots_key}:{team_id}".encode("utf-8")).hexdigest()
+
+
+def _last_resort(block: List[Dict[str, Any]], ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
+    if ctx["done"]:
+        out = sorted(block, key=lambda r: _lot(ctx["lots_key"], r["team_id"]))
+        for row in out[:-1]:
+            row["ahead_by"] = "lots"
+        return out
+    out = sorted(block, key=lambda r: (-r["points_for"], r["team_id"]))
+    for upper, lower in zip(out, out[1:]):
+        if upper["points_for"] != lower["points_for"]:
+            upper["ahead_by"] = "scored"
+    return out
 
 
 def group_done(matches: Sequence[Dict[str, Any]]) -> bool:
@@ -122,7 +203,7 @@ def group_done(matches: Sequence[Dict[str, Any]]) -> bool:
     return bool(group) and all(is_scored(m) for m in group)
 
 
-def sync_final(teams: Sequence[Dict[str, Any]], matches: List[Dict[str, Any]], with_final: bool) -> List[Dict[str, Any]]:
+def sync_final(teams: Sequence[Dict[str, Any]], matches: List[Dict[str, Any]], with_final: bool, lots_key: str = "") -> List[Dict[str, Any]]:
     """Add (or refresh, while unplayed) the final between the top two once the group is done.
     An unplayed final disappears again if a group result is cleared."""
     final = next((m for m in matches if m.get("stage") == "final"), None)
@@ -132,7 +213,7 @@ def sync_final(teams: Sequence[Dict[str, Any]], matches: List[Dict[str, Any]], w
         if final is not None and not is_scored(final):
             matches = [m for m in matches if m is not final]
         return matches
-    table = standings(teams, matches)
+    table = standings(teams, matches, lots_key)
     top_a, top_b = table[0]["team_id"], table[1]["team_id"]
     if final is None:
         last_round = max(int(m["round"]) for m in matches)
@@ -153,7 +234,7 @@ def sync_final(teams: Sequence[Dict[str, Any]], matches: List[Dict[str, Any]], w
     return matches
 
 
-def champion(teams: Sequence[Dict[str, Any]], matches: Sequence[Dict[str, Any]], with_final: bool) -> Optional[int]:
+def champion(teams: Sequence[Dict[str, Any]], matches: Sequence[Dict[str, Any]], with_final: bool, lots_key: str = "") -> Optional[int]:
     if with_final:
         final = next((m for m in matches if m.get("stage") == "final"), None)
         if final is None or not is_scored(final):
@@ -161,7 +242,7 @@ def champion(teams: Sequence[Dict[str, Any]], matches: Sequence[Dict[str, Any]],
         return int(final["a"]) if int(final["score_a"]) > int(final["score_b"]) else int(final["b"])
     if not group_done(matches):
         return None
-    return standings(teams, matches)[0]["team_id"]
+    return standings(teams, matches, lots_key)[0]["team_id"]
 
 
 # ---------- Knockout (loại trực tiếp) ----------

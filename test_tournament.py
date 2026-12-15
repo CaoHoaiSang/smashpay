@@ -66,8 +66,8 @@ class ScheduleTests(unittest.TestCase):
 
 
 class StandingsTests(unittest.TestCase):
-    def _played(self, results):
-        teams = [{"id": i} for i in (1, 2, 3)]
+    def _played(self, results, ids=(1, 2, 3)):
+        teams = [{"id": i} for i in ids]
         matches = build_schedule(teams)
         for m in matches:
             key = (m["a"], m["b"])
@@ -84,6 +84,60 @@ class StandingsTests(unittest.TestCase):
         self.assertEqual([r["team_id"] for r in table], [1, 3, 2])
         self.assertEqual([r["won"] for r in table], [1, 1, 1])
         self.assertEqual(table[0]["diff"], 5)
+
+    def test_two_level_on_wins_go_by_the_match_between_them(self):
+        # BWF 16.2.2: 1 and 2 both won twice, 1 beat 2, so 1 is above 2 although 2 has the
+        # far better point difference. Same for 4 above 3 (4 beat 3).
+        teams, matches = self._played(
+            {(1, 2): (21, 19), (1, 4): (21, 19), (3, 1): (21, 10), (2, 3): (21, 5), (2, 4): (21, 5), (4, 3): (21, 19)},
+            ids=(1, 2, 3, 4),
+        )
+        table = standings(teams, matches)
+        self.assertEqual([r["team_id"] for r in table], [1, 2, 4, 3])
+        self.assertLess(table[0]["diff"], table[1]["diff"])
+        self.assertEqual([r["ahead_by"] for r in table], ["h2h", None, "h2h", None])
+        final = next(m for m in sync_final(teams, matches, True) if m["stage"] == "final")
+        self.assertEqual((final["a"], final["b"]), (1, 2))
+
+    def test_three_level_go_by_point_difference_then_the_match_between_the_last_two(self):
+        # 1, 2, 3 beat 4 and beat each other in a circle: 1 has +15, 2 and 3 have +9, 2 beat 3.
+        teams, matches = self._played(
+            {(1, 4): (21, 10), (2, 4): (21, 10), (3, 4): (21, 10), (1, 2): (21, 15), (2, 3): (21, 17), (3, 1): (21, 19)},
+            ids=(1, 2, 3, 4),
+        )
+        table = standings(teams, matches)
+        self.assertEqual([r["team_id"] for r in table], [1, 2, 3, 4])
+        self.assertEqual([r["diff"] for r in table[:3]], [15, 9, 9])
+        self.assertEqual([r["ahead_by"] for r in table], ["points", "h2h", None, None])
+
+    def test_full_tie_is_a_fixed_drawing_of_lots(self):
+        # Circle with identical scores: same wins, games, points. Lots, not team order.
+        teams, matches = self._played({(1, 2): (21, 19), (2, 3): (21, 19), (3, 1): (21, 19)})
+        orders = set()
+        for key in ("giai-mini-1", "giai-mini-2", "giai-mini-3", "giai-mini-4", "giai-mini-5", "giai-mini-6"):
+            first = [r["team_id"] for r in standings(teams, matches, key)]
+            again = standings(teams, matches, key)
+            self.assertEqual(first, [r["team_id"] for r in again])
+            self.assertEqual([r["ahead_by"] for r in again], ["lots", "lots", None])
+            orders.add(tuple(first))
+        self.assertGreater(len(orders), 1)
+
+    def test_running_group_is_provisional_without_lots(self):
+        teams = [{"id": i} for i in (1, 2, 3, 4)]
+        matches = build_schedule(teams)
+        table = standings(teams, matches)
+        self.assertEqual([r["team_id"] for r in table], [1, 2, 3, 4])
+        self.assertTrue(all(r["ahead_by"] is None for r in table))
+        # 1 and 2 won once and have not met yet: point difference decides for now.
+        for m in matches:
+            if {m["a"], m["b"]} == {1, 3}:
+                m["score_a"], m["score_b"] = (21, 10) if m["a"] == 1 else (10, 21)
+            if {m["a"], m["b"]} == {2, 4}:
+                m["score_a"], m["score_b"] = (21, 18) if m["a"] == 2 else (18, 21)
+        table = standings(teams, matches)
+        self.assertEqual([r["team_id"] for r in table[:2]], [1, 2])
+        self.assertEqual(table[0]["ahead_by"], "points")
+        self.assertNotIn("lots", [r["ahead_by"] for r in table])
 
     def test_final_appears_when_group_done_and_follows_changes(self):
         teams, matches = self._played({(1, 2): (21, 10), (2, 3): (21, 19)})
