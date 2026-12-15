@@ -657,6 +657,12 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 - Sau deploy: `app.js` trên máy chủ khớp sha256 bản git; `/`, `/api/health`, `/quan-tri`, `/quyen-rieng-tu`, `/api/news` 200; push vẫn bật, đăng nhập Google vẫn có.
 - **Chưa làm (đề xuất, cần chủ dự án đồng ý):** tác vụ chạy định kỳ trên cloud mỗi tuần soạn tin Bản tin từ tính năng mới đã gộp + kiểm tra luật BWF / VBF, mở PR để chủ dự án duyệt — không tự đăng.
 
+**Tối 15/12 — PR #14 (`764a724`, `v=5.34`, deploy Merge files 19:38, chủ dự án đồng ý "Thêm đối đầu, deploy"):**
+- Nút "Đánh trên Bảng điểm" (Giải mini ở Trên sân → Giải đấu) và "Đánh trận này trên Bảng điểm" (Chia cặp mở từ Buổi chơi) chỉ đóng popup, Bảng điểm vẫn ẩn → giờ `showScoreboardPane()` chuyển sang Trên sân → Trận đấu.
+- Xếp hạng vòng tròn (Giải mini + vòng bảng giải mở) theo luật BWF 16.2 (`tournament.standings`): thắng → 2 đội bằng thì trận gặp nhau → 3 đội trở lên thì hiệu số ván, hiệu số điểm, còn 2 thì trận gặp nhau → vẫn bằng khi bảng xong thì app bốc thăm cố định. Trước đây: thắng → hiệu số → điểm ghi → đội tạo trước. Giải đang đánh dở có thể đổi thứ tự sau khi deploy (đúng luật hơn); chung kết chưa đánh tự đổi theo. Dưới bảng đã xong có dòng "X xếp trên Y vì thắng trận gặp nhau" (icon `scale.svg`).
+- Sau deploy: `app.js`, `tournament.py`, `open_tour.py` trên máy chủ khớp bản git; push vẫn bật.
+- **Gợi ý sau:** cho ban tổ chức tự bốc thăm tay thay app khi bằng hoàn toàn.
+
 **Search Console (thư ngày 14/12):** bản GitHub Pages `caohoaisang.github.io/smashpay/` đã có lượt hiển thị trên Google từ 12/12. Bản `smashpay.bot-keep.xyz` bị "noindex" — đúng như dự kiến (header của Botkeep, xem mục 2.22 AGENTS.md).
 
 ## Từ chối và lý do
