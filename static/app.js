@@ -2273,14 +2273,63 @@ function renderDiscover() {
   requestAnimationFrame(() => moveDiscoverInk());
 }
 
-function discoverCard({ kicker, title, body, label, attrs }) {
+// Feed card of Khám phá (15/12/2026): a pastel cover with a cute illustration, a chip for
+// where it comes from, the title, two lines of text and one round button.
+// tone: mint · sky · peach · lilac · sun · pink. icon: a name in static/img/icons.
+function discoverCard({ kicker, title, body, label, attrs, icon = "", tone = "mint", date = "", fresh = false }) {
   return `
-    <div class="card discover-card">
-      ${kicker ? `<p class="discover-kicker">${kicker}</p>` : ""}
-      <h4>${title}</h4>
-      ${body ? `<p class="muted small">${body}</p>` : ""}
-      ${label ? `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${label}</button>` : ""}
+    <article class="card discover-card dc-${tone}">
+      <div class="dc-cover">
+        <div class="dc-meta">
+          ${kicker ? `<span class="dc-kicker">${kicker}</span>` : ""}
+          ${fresh ? `<span class="dc-new">Mới</span>` : ""}
+        </div>
+        ${date ? `<span class="dc-date">${date}</span>` : ""}
+        <span class="dc-blob" aria-hidden="true"></span>
+        <span class="dc-spark dc-spark-1" aria-hidden="true"></span>
+        <span class="dc-spark dc-spark-2" aria-hidden="true"></span>
+        ${icon ? `<img class="dc-art" src="/static/img/icons/${icon}.svg" alt="" aria-hidden="true" />` : ""}
+      </div>
+      <div class="dc-body">
+        <h4>${title}</h4>
+        ${body ? `<p>${body}</p>` : ""}
+        ${label ? `<button type="button" class="dc-cta" ${attrs}><span>${label}</span><i aria-hidden="true">›</i></button>` : ""}
+      </div>
+    </article>`;
+}
+
+// Empty state with a picture instead of a dashed box of text.
+function discoverEmpty(icon, title, text) {
+  return `
+    <div class="discover-empty dc-empty">
+      <img src="/static/img/icons/${icon}.svg" alt="" aria-hidden="true" />
+      <strong>${title}</strong>
+      <span>${text}</span>
     </div>`;
+}
+
+// News cards: a picture and a colour from what the item leads to (news.json stays text only).
+function newsLook(n) {
+  const cta = n.cta || {};
+  const arg = String(cta.arg || "");
+  let icon = { feature: "megaphone", tip: "coach", rules: "rulebook" }[n.kind] || "megaphone";
+  if (cta.action === "advisor") icon = arg === "rules" ? "rulebook" : arg === "gear" ? "shoe" : "racket";
+  else if (cta.action === "recap") icon = "recap";
+  else if (cta.action === "tab") {
+    const tab = arg.split(":")[0];
+    icon = { session: "bank", stats: "chart", scoreboard: "pairs", members: "piggy", discover: "gift" }[tab] || icon;
+  }
+  const tone = { feature: "mint", tip: "peach", rules: "lilac" }[n.kind] || "sky";
+  return { icon, tone };
+}
+
+function newsIsFresh(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) return false;
+  const now = vnNowParts();
+  const today = Date.UTC(now.year, now.month, now.day);
+  const [y, m, d] = String(date).split("-").map(Number);
+  const age = (today - Date.UTC(y, m - 1, d)) / 86400000;
+  return age >= 0 && age <= 7;
 }
 
 function myOpenTourTokens() {
@@ -2325,6 +2374,8 @@ function renderDiscoverTours() {
         body: escapeHtml([openTourWhen(tour), tour.venue].filter(Boolean).join(" · ")),
         label: "Xem lịch, nhánh đấu",
         attrs: `data-discover-tour="${escapeHtml(token)}"`,
+        icon: "medal",
+        tone: "sun",
       })
     )
     .join("");
@@ -2336,6 +2387,8 @@ function renderDiscoverTours() {
         body: ours.map((t) => escapeHtml(t.title)).join(" · "),
         label: "Quản lý ở Trên sân",
         attrs: `data-go-court="tour"`,
+        icon: "cup",
+        tone: "sky",
       })
     : "";
   const host =
@@ -2346,11 +2399,17 @@ function renderDiscoverTours() {
           body: "VĐV mọi CLB tự đăng ký qua link, lệ phí chuyển thẳng vào tài khoản ban tổ chức.",
           label: "Tạo giải",
           attrs: `data-discover-new-tour="1"`,
+          icon: "whistle",
+          tone: "pink",
         })
       : "";
   const empty =
     !mine && !ourRows
-      ? `<div class="discover-empty">Chưa có giải nào ở đây. Khi bạn đăng ký một giải qua link ban tổ chức gửi, giải đó sẽ hiện ở mục này để xem lịch và trận tới.</div>`
+      ? discoverEmpty(
+          "medal",
+          "Chưa có giải nào ở đây",
+          "Đăng ký một giải qua link ban tổ chức gửi, giải đó sẽ hiện ở mục này để xem lịch và trận tới."
+        )
       : "";
   pane.innerHTML = mine + ourRows + empty + host;
 }
@@ -2390,21 +2449,26 @@ function renderDiscoverNews() {
         body: "Ai chăm nhất, cặp nào ăn ý, trận nào kịch tính nhất — kèm ảnh gửi Zalo.",
         label: "Xem thẻ",
         attrs: `data-news-recap="${yearTime ? "year" : "month"}"`,
+        icon: "recap",
+        tone: "sun",
       })
     );
   }
   discoverState.news.forEach((n, i) =>
     cards.push(
       discoverCard({
-        kicker: `${escapeHtml(NEWS_KICKERS[n.kind] || "Tin")}${n.date ? ` · ${escapeHtml(shortDateVi(n.date))}` : ""}`,
+        kicker: escapeHtml(NEWS_KICKERS[n.kind] || "Tin"),
+        date: n.date ? escapeHtml(shortDateVi(n.date)) : "",
+        fresh: newsIsFresh(n.date),
         title: escapeHtml(n.title),
         body: escapeHtml(n.body || ""),
         label: n.cta ? escapeHtml(n.cta.label) : "",
         attrs: `data-news-cta="${i}"`,
+        ...newsLook(n),
       })
     )
   );
-  pane.innerHTML = cards.join("") || `<div class="discover-empty">Chưa có bản tin.</div>`;
+  pane.innerHTML = cards.join("") || discoverEmpty("megaphone", "Chưa có bản tin", "Tính năng mới và mẹo cầu lông sẽ hiện ở đây.");
 }
 
 function runNewsCta(n) {
@@ -2486,6 +2550,8 @@ function leagueMineHtml(mine, board) {
       body: "Điểm tính từ số buổi chơi, người đi đều và trả tiền đúng hạn.",
       label: "Vào hoặc tạo nhóm",
       attrs: `data-league-gate="1"`,
+      icon: "cup",
+      tone: "sun",
     });
   }
   const s = mine.stats || {};
