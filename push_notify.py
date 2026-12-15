@@ -31,7 +31,15 @@ def _b64url(raw: bytes) -> str:
 
 
 def private_key() -> str:
-    return os.environ.get(ENV_PRIVATE, "").strip()
+    """The key as pasted in the hosting panel. Accepts the whole line the key tool writes
+    (`SMASHPAY_VAPID_PRIVATE_KEY=...`) and surrounding quotes, since a panel with separate
+    name / value boxes makes that paste easy to get wrong."""
+    value = os.environ.get(ENV_PRIVATE, "").strip()
+    if value.startswith(ENV_PRIVATE + "="):
+        value = value[len(ENV_PRIVATE) + 1:].strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1].strip()
+    return value
 
 
 def subject() -> str:
