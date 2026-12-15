@@ -17733,3 +17733,103 @@ html::-webkit-scrollbar-track {
 .ot-tie-rule {
   margin: 4px 2px 10px;
 }
+
+/* ===== Kho cầu: nhắc mua đúng lúc + nhiều loại cầu (15/12/2026, v=5.35) ===== */
+.shuttle-habit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 2px 0;
+  font-size: 0.86rem;
+  color: #475569;
+}
+.shuttle-habit .ico { width: 18px; height: 18px; flex: none; }
+.shuttle-habit strong { color: #065f46; }
+.shuttle-low > span:not(.shuttle-low-actions) { flex: 1 1 180px; }
+.shuttle-remind { margin: 10px 0 0; }
+.shuttle-remind select { width: 100%; margin-top: 4px; }
+
+/* Pop-up "Kho cầu sắp hết" */
+.shuttle-low-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #fff7ed 0%, #fdf2f8 100%);
+  border: 1px solid #fed7aa;
+}
+.shuttle-low-hero img { width: 64px; height: 64px; flex: none; }
+.shuttle-low-hero strong {
+  display: block;
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #c2410c;
+}
+.shuttle-low-hero span { font-size: 0.92rem; color: #7c2d12; }
+.shuttle-low-facts {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+}
+.shuttle-low-facts li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: #334155;
+}
+.shuttle-low-facts .ico { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+.shuttle-low-main { margin-top: 14px; }
+.shuttle-low-main .btn { width: 100%; min-height: 46px; }
+.shuttle-low-main p { margin: 6px 2px 0; }
+.shuttle-low-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+}
+.shuttle-low-more .btn { min-height: 40px; }
+.shuttle-low-shop {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Buổi chơi: kho có nhiều loại cầu → mỗi loại một hàng − số + */
+.shuttle-kinds { display: grid; gap: 8px; margin-top: 10px; }
+.shuttle-kind {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid var(--border);
+}
+.shuttle-kind-name { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.shuttle-kind-name strong { overflow-wrap: anywhere; color: #065f46; }
+.shuttle-kind-name small { color: var(--text-muted); font-weight: 600; }
+.shuttle-kind .shuttle-stepper { margin: 0; flex: none; }
+.shuttle-kinds-note { margin: 8px 2px 0; font-size: 0.84rem; color: #475569; }
+.shuttle-kinds-note strong { color: #065f46; white-space: nowrap; }
+
+/* Form ghi lần mua: giá đổi / khác loại đang còn */
+.shuttle-brand-note:empty,
+.shuttle-price-note:empty { display: none; }
+.shuttle-brand-note { margin-top: 6px; }
+.shuttle-price-note { margin: 4px 0 0; color: #475569; }
+.shuttle-price-note.is-changed {
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1px dashed #fcd34d;
+  color: #78350f;
+}

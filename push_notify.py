@@ -18,6 +18,7 @@ ENV_PRIVATE = "SMASHPAY_VAPID_PRIVATE_KEY"
 ENV_SUBJECT = "SMASHPAY_VAPID_SUBJECT"
 DEFAULT_SUBJECT = "https://smashpay.bot-keep.xyz"
 TTL_SECONDS = 600  # a turn is stale after ~10 minutes: drop it rather than buzz late
+STOCK_TTL_SECONDS = 12 * 3600  # "kho cầu sắp hết" is still useful when the phone wakes later
 MAX_FAILS = 5  # temporary errors in a row before a subscription is dropped
 
 # The browsers' push services. The server POSTs to the endpoint a browser gives, so only
@@ -140,7 +141,7 @@ def turn_message(turn: Dict[str, Any], group_name: str = "") -> Dict[str, Any]:
     }
 
 
-def send(subscription: Dict[str, Any], message: Dict[str, Any]) -> str:
+def send(subscription: Dict[str, Any], message: Dict[str, Any], ttl: int = TTL_SECONDS, urgency: str = "high") -> str:
     """Send one notification. Returns "ok", "gone" (the browser dropped it: delete the row)
     or "error" (try again next time)."""
     import json
@@ -157,9 +158,9 @@ def send(subscription: Dict[str, Any], message: Dict[str, Any]) -> str:
             data=json.dumps(message, ensure_ascii=False),
             vapid_private_key=private_key(),
             vapid_claims={"sub": subject()},
-            ttl=TTL_SECONDS,
+            ttl=ttl,
             timeout=10,
-            headers={"Urgency": "high"},
+            headers={"Urgency": urgency},
         )
     except WebPushException as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)

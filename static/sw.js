@@ -1,5 +1,5 @@
 /* SmashPay service worker (Đợt 4.8): makes the site installable, and (Đợt 8.5) shows the
- * "Đến lượt bạn" push a phone asked for in the app.
+ * pushes a phone asked for in the app: "Đến lượt bạn" and (15/12/2026) "Kho cầu sắp hết".
  *
  * It stores NOTHING: no page, no API answer, no amount, no "đã trả" state. Every request
  * goes to the network as before, so money is always fresh. The only extra is a short
@@ -18,7 +18,9 @@ button{margin-top:14px;border:0;border-radius:12px;background:#059669;color:#fff
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
-// Đợt 8.5 Web Push: the server sends {title, body, tag, url}; nothing is stored here.
+// Đợt 8.5 Web Push: the server sends {title, body, tag, url, actions?}; nothing is stored here.
+// `actions` = up to 2 buttons [{action, title, url}] (Android / desktop show them; iPhone
+// shows none, there a tap opens `url`).
 self.addEventListener("push", (event) => {
   let msg = {};
   try {
@@ -27,6 +29,11 @@ self.addEventListener("push", (event) => {
     msg = { body: event.data ? event.data.text() : "" };
   }
   const title = msg.title || "SmashPay";
+  const buttons = (Array.isArray(msg.actions) ? msg.actions : []).filter((a) => a && a.action && a.title).slice(0, 2);
+  const links = {};
+  buttons.forEach((a) => {
+    if (a.url) links[a.action] = a.url;
+  });
   event.waitUntil(
     self.registration.showNotification(title, {
       body: msg.body || "",
@@ -35,14 +42,18 @@ self.addEventListener("push", (event) => {
       icon: "/static/icon-192.png",
       badge: "/static/icon-192.png",
       vibrate: [120, 60, 120],
-      data: { url: msg.url || "/" },
+      actions: buttons.map((a) => ({ action: String(a.action), title: String(a.title) })),
+      data: { url: msg.url || "/", links },
     })
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin).href;
+  const data = event.notification.data || {};
+  // A button of the notification (event.action) has its own page; a tap on the body opens `url`.
+  const path = (event.action && data.links && data.links[event.action]) || data.url || "/";
+  const url = new URL(path, self.location.origin).href;
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       const open = list.find((c) => c.url.startsWith(self.location.origin));

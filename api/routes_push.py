@@ -6,6 +6,9 @@ and the server sends it when the shared queue (routes_board) puts that name on a
 - Nothing here asks for notification permission: the browser asks only after the person taps
   "Bật báo" in the app.
 - Push is off (503 / enabled: false) until SMASHPAY_VAPID_PRIVATE_KEY is set on the server.
+- 15/12/2026: a row carries what the phone asked for: `turn` ("Đến lượt bạn") and / or `stock`
+  ("kho cầu sắp hết", api/shuttle_alerts.py). Each is switched on by its own button; turning
+  the last one off deletes the row.
 """
 
 import hashlib
@@ -55,7 +58,8 @@ def push_me(access: Dict[str, Any] = Depends(require_access), x_device_key: Opti
     return {
         "enabled": key is not None,
         "public_key": key,
-        "subscribed": bool(row),
+        "subscribed": bool(row and row["turn"]),
+        "stock": bool(row and row["stock"]),
         "member_id": int(row["member_id"]) if row else None,
     }
 
@@ -82,7 +86,15 @@ def push_subscribe(
         )
         if not cur.fetchone():
             raise HTTPException(status_code=404, detail="Không tìm thấy tên này trong nhóm.")
-        # The same phone re-subscribing in this group replaces its old row (other groups keep theirs).
+        # The same phone re-subscribing in this group replaces its old row (other groups keep
+        # theirs) and keeps what it had already asked for.
+        cur.execute(
+            "SELECT MAX(turn) AS turn, MAX(stock) AS stock FROM push_subscriptions WHERE group_id = ? AND (endpoint = ? OR device_hash = ?)",
+            (group_id, payload.endpoint, device),
+        )
+        had = cur.fetchone()
+        topics = {"turn": bool(had and had["turn"]), "stock": bool(had and had["stock"])}
+        topics[payload.topic] = True
         cur.execute(
             "DELETE FROM push_subscriptions WHERE group_id = ? AND (endpoint = ? OR device_hash = ?)",
             (group_id, payload.endpoint, device),
@@ -92,13 +104,22 @@ def push_subscribe(
             raise HTTPException(status_code=409, detail="Nhóm đã có quá nhiều máy bật báo.")
         cur.execute(
             """
-            INSERT INTO push_subscriptions (group_id, member_id, device_hash, endpoint, p256dh, auth)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO push_subscriptions (group_id, member_id, device_hash, endpoint, p256dh, auth, turn, stock)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (group_id, payload.member_id, device, payload.endpoint, payload.keys.p256dh, payload.keys.auth),
+            (
+                group_id,
+                payload.member_id,
+                device,
+                payload.endpoint,
+                payload.keys.p256dh,
+                payload.keys.auth,
+                int(topics["turn"]),
+                int(topics["stock"]),
+            ),
         )
-        record_monetization_event(cur, "push", "subscribe", group_id=group_id)
-    return {"subscribed": True, "member_id": payload.member_id}
+        record_monetization_event(cur, "push", "subscribe" if payload.topic == "turn" else "subscribe_stock", group_id=group_id)
+    return {"subscribed": topics["turn"], "stock": topics["stock"], "member_id": payload.member_id}
 
 
 @router.delete("/api/push/subscribe")
@@ -109,12 +130,16 @@ def push_unsubscribe(
 ):
     device = _device_hash(x_device_key)
     endpoint = (payload.endpoint if payload else "") or ""
+    topic = payload.topic if payload else "turn"
+    where = "group_id = ? AND (device_hash = ? OR endpoint = ?)"
+    args = (access["group_id"], device, endpoint)
     with db_cursor() as cur:
-        cur.execute(
-            "DELETE FROM push_subscriptions WHERE group_id = ? AND (device_hash = ? OR endpoint = ?)",
-            (access["group_id"], device, endpoint),
-        )
-    return {"subscribed": False}
+        # Only the topic asked for goes; a phone with nothing left to be told loses its row.
+        cur.execute(f"UPDATE push_subscriptions SET {topic} = 0 WHERE {where}", args)
+        cur.execute(f"DELETE FROM push_subscriptions WHERE {where} AND turn = 0 AND stock = 0", args)
+        cur.execute(f"SELECT MAX(turn) AS turn, MAX(stock) AS stock FROM push_subscriptions WHERE {where}", args)
+        left = cur.fetchone()
+    return {"subscribed": bool(left and left["turn"]), "stock": bool(left and left["stock"])}
 
 
 @router.post("/api/push/test")
@@ -169,7 +194,7 @@ def notify_turns(group_id: int, calls: Dict[int, Dict[str, Any]], writer_device:
         group = cur.fetchone()
         marks = ",".join("?" * len(calls))
         cur.execute(
-            f"SELECT * FROM push_subscriptions WHERE group_id = ? AND member_id IN ({marks})",
+            f"SELECT * FROM push_subscriptions WHERE group_id = ? AND turn = 1 AND member_id IN ({marks})",
             (group_id, *calls.keys()),
         )
         subs = [dict(r) for r in cur.fetchall()]

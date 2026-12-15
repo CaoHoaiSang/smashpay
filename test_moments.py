@@ -66,6 +66,10 @@ class GroupMomentTests(unittest.TestCase):
         self.assertIsNone(m.shuttle_low(12, True, True, "owner", today))
         self.assertIsNone(m.shuttle_low(5, True, False, "owner", today))  # stock not used lately
         self.assertIsNone(m.shuttle_low(5, True, True, "member", today))
+        # With the group's usual evening known, that is the line (not one tube).
+        self.assertIn("chưa đủ 1 buổi (~8 quả)", m.shuttle_low(7, True, True, "owner", today, need=8)["title"])
+        self.assertIsNone(m.shuttle_low(8, True, True, "owner", today, need=8))
+        self.assertIsNotNone(m.shuttle_low(13, True, True, "owner", today, need=16))
 
     def test_month_recap_end_and_start_of_month(self):
         rows = [{"played": f"2027-03-0{d}"} for d in (2, 5, 9)]

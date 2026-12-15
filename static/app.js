@@ -442,7 +442,9 @@ async function api(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const writing = method !== "GET" && method !== "HEAD";
   if (writing) state.saving = true;
-  const phone = String(url).startsWith("/api/fund") ? { "X-Device-Key": signupDeviceKey() } : {};
+  // Fund routes show a phone only its own money; the shuttle count of an evening carries the
+  // key so the phone that recorded it is not pushed the "kho sắp hết" it already shows.
+  const phone = /^\/api\/(fund|sessions\/\d+\/shuttles)/.test(String(url)) ? { "X-Device-Key": signupDeviceKey() } : {};
   const headers = authHeaders({ "Content-Type": "application/json", ...phone, ...(options.headers || {}) });
   let res;
   try {
@@ -2951,6 +2953,7 @@ async function initApp() {
     try {
       await enterGroup();
       openTurnFromPush();
+      openStockFromPush();
       return;
     } catch (_) {}
   }
@@ -4888,11 +4891,16 @@ const shuttleState = {
   session: null, // GET /api/sessions/{id}/shuttles for state.current
   sessionSig: "",
   draft: null, // count typed in the session box, before saving
+  picks: null, // stock with several kinds: {brand key: count} chosen in the session box
   editing: false,
   busy: false,
   historyOpen: false,
+  pending: null, // a "kho cầu" notification was tapped: {mode: "view" | "buy", groupId}
 };
 const SHUTTLE_PAYER_KEY = "smashpay.shuttlePayer";
+const SHUTTLE_ALERT_SEEN_KEY = "smashpay.shuttleAlertSeen";
+// Server weekdays (shuttle_habits.play_weekdays): 0 = Thứ 2 … 6 = Chủ nhật.
+const SHUTTLE_WEEKDAYS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"];
 
 function shuttleData() {
   return state.group && shuttleState.groupId === state.group.id ? shuttleState.data : null;
@@ -4916,6 +4924,67 @@ async function loadShuttles() {
   } catch (_) {}
   renderShuttleCard();
   refreshSessionShuttles(true);
+  // The "Bật nhắc" row needs to know whether this phone already asked (once per group).
+  if (pushState.groupId !== groupId) loadPushState();
+  runPendingShuttleOpen();
+}
+
+// Same rule as shuttle_habits.brand_key: two purchases are one kind when the names match,
+// ignoring case and extra spaces.
+function shuttleBrandKey(brand) {
+  return String(brand || "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+}
+
+function shuttleBrandName(brand) {
+  return String(brand || "").trim() || "Cầu chưa ghi tên";
+}
+
+function shuttlePlayDaysText(days) {
+  return (days || []).map((d) => SHUTTLE_WEEKDAYS[d]).filter(Boolean).join(", ");
+}
+
+// "Thứ 5 17/12 (còn 2 ngày)" from the server's next_play / days_to_play.
+function shuttleNextPlayText(d) {
+  if (!d || !d.next_play) return "";
+  const [y, m, day] = String(d.next_play).split("-").map(Number);
+  if (!y || !m || !day) return "";
+  const weekday = SHUTTLE_WEEKDAYS[(new Date(y, m - 1, day).getDay() + 6) % 7];
+  const n = Number(d.days_to_play);
+  const when = n === 0 ? "hôm nay" : n === 1 ? "ngày mai" : `còn ${n} ngày`;
+  return `${weekday} ${day}/${m} (${when})`;
+}
+
+// How to buy in time: online only when there are days left for delivery.
+function shuttleBuyAdvice(d) {
+  const n = d && d.next_play ? Number(d.days_to_play) : null;
+  if (n == null) return "Mua thêm cho buổi tới nhé.";
+  if (n <= 0) return "Mua ở sân hoặc shop gần sân cho kịp.";
+  if (n === 1) return "Mua ở shop gần sân cho kịp, đặt online dễ trễ.";
+  return "Đặt online thì nên đặt hôm nay cho kịp giao.";
+}
+
+// The newest purchase of each kind of shuttle the group has bought (newest kind first).
+function shuttleLastByKind(d) {
+  const seen = new Map();
+  for (const b of d?.batches || []) {
+    const key = shuttleBrandKey(b.brand);
+    if (!seen.has(key)) seen.set(key, b);
+  }
+  return [...seen.values()];
+}
+
+// "Muốn đủ khoảng 4 buổi: mua 3 ống": the number worked out, so nobody has to. The cost is
+// only shown when the group buys one kind (with several, which one is theirs to choose).
+function shuttleBuyPlan(d) {
+  const need = Number(d?.need) || 0;
+  if (!need) return "";
+  const kinds = shuttleLastByKind(d);
+  const last = kinds[0];
+  const per = Number(last?.per_tube) || 12;
+  const tubes = Math.min(10, Math.max(1, Math.ceil((need * 4 - d.stock) / per)));
+  const sessions = Math.floor((d.stock + tubes * per) / (Number(d.avg_per_session) || need));
+  const cost = kinds.length === 1 && last.price_per_tube ? ` (~${vnd(tubes * last.price_per_tube)} theo giá lần trước)` : "";
+  return `Muốn đủ khoảng ${sessions} buổi: mua <strong>${tubes} ống</strong>${cost}.`;
 }
 
 function shuttleCostOfFirst(count, price, perTube) {
@@ -4995,11 +5064,13 @@ function renderShuttleCard() {
     return;
   }
   const shop = shuttleShopAffiliate();
+  const nextPlay = shuttleNextPlayText(d);
   const low = d.low
     ? `<div class="shuttle-low">
-        <strong>${d.stock ? `Kho chỉ còn ${d.stock} quả` : "Kho cầu đã hết"}</strong>
-        <span>Mua thêm cho buổi tới nhé.</span>
+        <strong>${d.stock ? `Kho còn ${d.stock} quả${d.need ? ` — chưa đủ 1 buổi (~${d.need} quả)` : ""}` : "Kho cầu đã hết"}</strong>
+        <span>${nextPlay ? `Buổi tới ${escapeHtml(nextPlay)}. ` : ""}${shuttleBuyAdvice(d)}</span>
         <span class="shuttle-low-actions">
+          <button type="button" class="btn btn-secondary btn-xs" data-shuttle-bought>Đã mua rồi</button>
           ${
             shop
               ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${escapeHtml(shop.cta_text || "Mua cầu")} ↗</a><small class="ad-label">Link tiếp thị</small>`
@@ -5054,6 +5125,13 @@ function renderShuttleCard() {
         d.sessions_left == null ? "" : d.sessions_left ? ` · đủ khoảng <strong>${d.sessions_left} buổi</strong>` : " · <strong>chưa đủ 1 buổi</strong>"
       }`
     : "Dùng thử 1 buổi để app ước tính còn đủ bao nhiêu buổi.";
+  // What the app learnt from the group's own evenings: the days it plays, the next one.
+  const playDays = shuttlePlayDaysText(d.play_days);
+  const habit = playDays
+    ? `Nhóm hay đánh <strong>${escapeHtml(playDays)}</strong>${nextPlay ? ` · buổi tới ${escapeHtml(nextPlay)}` : ""}`
+    : nextPlay
+    ? `Buổi tới ${escapeHtml(nextPlay)}`
+    : "";
   card.innerHTML = `
     ${head(outlook)}
     <div class="shuttle-stock${d.low ? " is-low" : ""}">
@@ -5061,9 +5139,176 @@ function renderShuttleCard() {
       <span class="shuttle-stock-unit">quả còn trong kho<br /><small>${shuttleTubesText(d.stock)}</small></span>
       <button type="button" class="btn btn-primary btn-sm" data-shuttle-add>+ Mua thêm</button>
     </div>
+    ${habit ? `<p class="shuttle-habit">${iconImg("calendar")} <span>${habit}</span></p>` : ""}
     ${low}
+    ${shuttleRemindHtml()}
     <ul class="shuttle-batches">${batches}</ul>
     ${recent}`;
+}
+
+// "Nhắc máy này khi kho cầu sắp hết": its own switch, apart from "Đến lượt bạn". Shown in
+// the Kho cầu card and in the low-stock pop-up. Hidden while push is off on the server.
+function shuttleRemindHtml() {
+  const support = pushSupport();
+  if (!state.group || !pushState.enabled || pushState.groupId !== state.group.id || support === "no") return "";
+  const bell = iconImg("bell", "ico");
+  let body;
+  if (support === "ios-install") {
+    body = `<p>${bell} <strong>Nhắc khi kho cầu sắp hết:</strong> trên iPhone bấm Chia sẻ → <em>Thêm vào MH chính</em>, rồi mở SmashPay từ biểu tượng đó để bật.</p>`;
+  } else if (pushState.stock) {
+    body = `<p>${bell} Máy này được nhắc khi kho không đủ 1 buổi: ngay sau buổi đánh, rồi 2 ngày và 1 ngày trước buổi tới.</p>
+      <div class="pairing-push-actions"><button type="button" class="pill-btn-action" data-shuttle-remind="off" ${pushState.busy ? "disabled" : ""}>Tắt nhắc</button></div>`;
+  } else if (Notification.permission === "denied") {
+    body = `<p>${bell} Trình duyệt đang chặn thông báo của SmashPay. Mở cài đặt trang (ổ khóa cạnh địa chỉ) → cho phép <em>Thông báo</em>, rồi tải lại trang.</p>`;
+  } else if (!getMe()) {
+    body = `<p>${bell} <strong>Nhắc máy này khi kho cầu sắp hết</strong> — chọn tên của bạn trước:</p>${pushMeSelect("")}`;
+  } else {
+    body = `<p>${bell} <strong>Nhắc máy này khi kho cầu sắp hết</strong> — trước buổi tới 1–2 ngày để kịp mua. Máy sẽ hỏi cho phép thông báo một lần.</p>
+      <div class="pairing-push-actions"><button type="button" class="pill-btn-action is-primary" data-shuttle-remind="on" ${pushState.busy ? "disabled" : ""}>Bật nhắc</button></div>`;
+  }
+  return `<div class="pairing-push shuttle-remind">${body}${pushState.stockNote ? `<p class="small muted">${escapeHtml(pushState.stockNote)}</p>` : ""}</div>`;
+}
+
+function shuttleAlertSeen() {
+  try {
+    const seen = JSON.parse(localStorage.getItem(SHUTTLE_ALERT_SEEN_KEY) || "{}");
+    return seen && typeof seen === "object" ? seen : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+// Right after an evening's shuttles are recorded: the stock no longer covers one usual
+// evening → the pop-up, once per evening on this phone.
+function maybeShowShuttleAlert(sessionId) {
+  const d = shuttleData();
+  if (!d || !d.alert || d.snoozed || !state.group) return;
+  const seen = shuttleAlertSeen();
+  const key = `${d.alert_key}:${sessionId}`;
+  if (seen[state.group.id] === key) return;
+  seen[state.group.id] = key;
+  try {
+    localStorage.setItem(SHUTTLE_ALERT_SEEN_KEY, JSON.stringify(seen));
+  } catch (_) {}
+  openShuttleLowModal("session");
+}
+
+function renderShuttleLowModal() {
+  const body = document.getElementById("shuttle-low-body");
+  const d = shuttleData();
+  if (!body || !d) return;
+  const title = document.getElementById("shuttle-low-title");
+  if (title) title.textContent = d.stock ? "Kho cầu sắp hết" : "Kho cầu đã hết";
+  const last = d.batches[0];
+  const shop = shuttleShopAffiliate();
+  const next = shuttleNextPlayText(d);
+  const plan = shuttleBuyPlan(d);
+  const playDays = shuttlePlayDaysText(d.play_days);
+  const facts = [
+    next
+      ? `${iconImg("calendar")} <span>Buổi tới: <strong>${escapeHtml(next)}</strong>${playDays ? ` — nhóm hay đánh ${escapeHtml(playDays)}` : ""}. ${shuttleBuyAdvice(d)}</span>`
+      : "",
+    plan ? `${iconImg("tube")} <span>${plan}</span>` : "",
+    last
+      ? `${iconImg("ticket")} <span>Lần trước: ${shuttleLastByKind(d)
+          .slice(0, 3)
+          .map((b) => `<strong>${escapeHtml(shuttleBrandName(b.brand))}</strong> ${vnd(b.price_per_tube)}/ống (${escapeHtml(shortDateVi(b.bought_on))})`)
+          .join(" · ")}</span>`
+      : "",
+  ].filter(Boolean);
+  body.innerHTML = `
+    <div class="shuttle-low-hero">
+      <img src="/static/img/icons/tube-low.svg" alt="" aria-hidden="true" />
+      <div>
+        <strong>${d.stock ? `Còn ${d.stock} quả` : "Hết cầu rồi"}</strong>
+        <span>${
+          d.need
+            ? `Nhóm thường dùng ~${d.need} quả mỗi buổi${d.stock ? " — chưa đủ 1 buổi." : "."}`
+            : "Kho còn chưa tới nửa ống."
+        }</span>
+      </div>
+    </div>
+    ${facts.length ? `<ul class="shuttle-low-facts">${facts.map((f) => `<li>${f}</li>`).join("")}</ul>` : ""}
+    <div class="shuttle-low-main">
+      <button type="button" class="btn btn-primary" data-shuttle-low="bought">Đã mua rồi — ghi vào kho</button>
+      <p class="muted small">Ghi số ống và giá lần này (giá đổi thì sửa luôn) để kho và tiền cầu các buổi sau đúng.</p>
+    </div>
+    <div class="shuttle-low-more">
+      ${
+        shop
+          ? `<span class="shuttle-low-shop"><a class="btn btn-secondary btn-sm" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">Mua cầu online ↗</a><small class="ad-label">Link tiếp thị</small></span>`
+          : ""
+      }
+      ${advisorEnabled() ? `<button type="button" class="btn btn-secondary btn-sm" data-shuttle-low="advice">Nên mua cầu nào?</button>` : ""}
+      <button type="button" class="btn btn-ghost btn-sm" data-shuttle-low="later">Nhắc lại ngày mai</button>
+    </div>
+    ${shuttleRemindHtml()}`;
+}
+
+function openShuttleLowModal(source) {
+  if (!shuttleData()) return;
+  renderShuttleLowModal();
+  openModal("modal-shuttle-low");
+  trackMonetizationEvent("shuttle_alert", `show_${source || "card"}`);
+}
+
+async function handleShuttleLowAction(action) {
+  if (action === "bought") {
+    closeModal("modal-shuttle-low");
+    trackMonetizationEvent("shuttle_alert", "bought");
+    return openShuttleBatchModal();
+  }
+  if (action === "advice") {
+    closeModal("modal-shuttle-low");
+    return openAdvisor("shuttle_stock", "gear");
+  }
+  if (action === "later") {
+    closeModal("modal-shuttle-low");
+    try {
+      // The whole group's phones are left alone until tomorrow, not just this one.
+      const data = await api("/api/shuttles/alert/snooze", { method: "POST" });
+      if (state.group && data && Array.isArray(data.batches)) {
+        shuttleState.data = data;
+        shuttleState.groupId = state.group.id;
+      }
+    } catch (_) {}
+    showToast(pushState.stock ? "Ok, mai app nhắc lại nhé." : "Đã ẩn hôm nay. Bật nhắc trong Kho cầu để máy báo trước buổi tới.");
+  }
+}
+
+// The notification's "Đã mua rồi" opens /?kho=mua, a tap on it /?kho=1 (+ &g=<group id>).
+function openStockFromPush() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("kho")) return;
+  const mode = params.get("kho") === "mua" ? "buy" : "view";
+  const groupId = Number(params.get("g")) || 0;
+  params.delete("kho");
+  params.delete("g");
+  const q = params.toString();
+  history.replaceState(null, "", location.pathname + (q ? `?${q}` : "") + location.hash);
+  shuttleState.pending = { mode, groupId };
+  if (groupId && state.group && state.group.id !== groupId) {
+    // This phone holds several groups: open the one the notification is about.
+    if (getSavedGroups().some((g) => g.id === groupId)) return void switchToGroup(groupId).then(runPendingShuttleOpen);
+    shuttleState.pending = null;
+    return showToast("Thông báo này của một nhóm khác, máy này chưa vào nhóm đó.");
+  }
+  runPendingShuttleOpen();
+}
+
+// Runs when the stock of the right group is loaded (now, or when loadShuttles finishes).
+function runPendingShuttleOpen() {
+  const pending = shuttleState.pending;
+  const d = shuttleData();
+  if (!pending || !d || !state.group) return;
+  if (pending.groupId && state.group.id !== pending.groupId) return;
+  if (pending.mode === "buy" && !(state.members || []).length) return; // the form needs the member list
+  shuttleState.pending = null;
+  goToShuttleCard();
+  trackMonetizationEvent("shuttle_alert", pending.mode === "buy" ? "push_bought" : "push_open");
+  if (pending.mode === "buy") return openShuttleBatchModal();
+  if (d.low) return openShuttleLowModal("push");
+  showToast(`Kho cầu đã đủ: còn ${d.stock} quả.`);
 }
 
 function sessionShuttleSig() {
@@ -5088,6 +5333,7 @@ async function refreshSessionShuttles(force = false) {
   }
   if (shuttleState.session?.session_id !== c.session.id) {
     shuttleState.draft = null;
+    shuttleState.picks = null;
     shuttleState.editing = false;
   }
   shuttleState.sessionSig = sig;
@@ -5102,15 +5348,83 @@ async function refreshSessionShuttles(force = false) {
   renderQuickSplit(); // the "Chia tiền nhanh" card shows the shuttle count box once the stock is known
 }
 
+// Stock holding several kinds of shuttle (brands): they are never merged (each tube keeps
+// its own price), the box asks how many of each this evening used.
+function shuttleKinds(st) {
+  return st && Array.isArray(st.kinds) && st.kinds.length > 1 ? st.kinds : null;
+}
+
+function shuttleKindBatches(st, kind) {
+  const ids = new Set(kind.batch_ids || []);
+  return (st.batches || []).filter((b) => ids.has(b.id));
+}
+
+function shuttlePicksOf(lines) {
+  const picks = {};
+  for (const l of lines || []) {
+    const key = shuttleBrandKey(l.brand);
+    picks[key] = (picks[key] || 0) + Number(l.count || 0);
+  }
+  return picks;
+}
+
+// {brand key: count}: what was typed, else what the evening already took, else the usual
+// count taken oldest tube first (what the server does when no kind is chosen).
+function shuttleDraftPicks(st) {
+  if (shuttleState.picks) return shuttleState.picks;
+  if (st.applied) return shuttlePicksOf(st.applied.lines);
+  return shuttlePicksOf(shuttlePreview(st.batches, Math.min(st.suggested || 0, st.available)).lines);
+}
+
 function shuttleDraftCount(st) {
+  const kinds = shuttleKinds(st);
+  if (kinds) {
+    const picks = shuttleDraftPicks(st);
+    return kinds.reduce((sum, k) => sum + (picks[shuttleBrandKey(k.brand)] || 0), 0);
+  }
   if (shuttleState.draft != null) return shuttleState.draft;
   return st.applied ? st.applied.count : Math.min(st.suggested || 0, st.available);
 }
 
-function shuttlePreviewHtml(st, count) {
+function shuttleDraftPreview(st) {
+  const kinds = shuttleKinds(st);
+  if (!kinds) return shuttlePreview(st.batches, shuttleDraftCount(st));
+  const picks = shuttleDraftPicks(st);
+  const out = { lines: [], short: 0, amount: 0 };
+  for (const kind of kinds) {
+    const p = shuttlePreview(shuttleKindBatches(st, kind), picks[shuttleBrandKey(kind.brand)] || 0);
+    out.lines.push(...p.lines);
+    out.short += p.short;
+    out.amount += p.amount;
+  }
+  return out;
+}
+
+function shuttleDraftUnchanged(st) {
+  if (!st.applied) return false;
+  const kinds = shuttleKinds(st);
+  if (!kinds) return shuttleDraftCount(st) === st.applied.count;
+  const now = shuttleDraftPicks(st);
+  const was = shuttlePicksOf(st.applied.lines);
+  return kinds.every((k) => (now[shuttleBrandKey(k.brand)] || 0) === (was[shuttleBrandKey(k.brand)] || 0));
+}
+
+// "2 Hải Yến S70 + 4 Thành Công 77" when the evening took more than one kind (or could have).
+function shuttleAppliedKindsText(st) {
+  const byName = new Map();
+  for (const l of st.applied?.lines || []) {
+    const name = shuttleBrandName(l.brand);
+    byName.set(name, (byName.get(name) || 0) + Number(l.count || 0));
+  }
+  if (byName.size < 2 && !shuttleKinds(st)) return "";
+  return [...byName.entries()].map(([name, n]) => `${n} ${escapeHtml(name)}`).join(" + ");
+}
+
+function shuttlePreviewHtml(st, count, p = shuttlePreview(st.batches, count)) {
   if (!count) return `<span class="muted">Chọn số quả cầu trong kho đã dùng ở buổi này.</span>`;
-  const p = shuttlePreview(st.batches, count);
-  if (p.short) return `<span class="shuttle-warn">Kho chỉ còn ${st.available} quả.</span>`;
+  if (p.short) {
+    return `<span class="shuttle-warn">${shuttleKinds(st) ? "Có loại không đủ số quả đã chọn." : `Kho chỉ còn ${st.available} quả.`}</span>`;
+  }
   const people = st.participants || 0;
   return `<strong>${vnd(p.amount)}</strong>${
     people ? ` · chia đều ${people} người (~${vnd(Math.round(p.amount / people))}/người)` : ""
@@ -5137,12 +5451,13 @@ function renderSessionShuttles() {
   const st = shuttleState.session;
   if (!st || st.session_id !== c.session.id) return hide();
   if (st.applied && !shuttleState.editing) {
+    const kindsText = shuttleAppliedKindsText(st);
     box.innerHTML = `
       <div class="shuttle-applied">
         ${iconImg("tube", "ico-lg")}
         <div class="shuttle-applied-text">
           <strong>Đã lấy ${st.applied.count} quả trong kho · ${vnd(st.applied.amount)}</strong>
-          <small>${shuttlePayersText(st.applied.lines)} · kho còn ${st.available - st.applied.count} quả</small>
+          <small>${kindsText ? `${kindsText} · ` : ""}${shuttlePayersText(st.applied.lines)} · kho còn ${st.available - st.applied.count} quả</small>
         </div>
         <div class="shuttle-applied-actions">
           <button type="button" class="btn btn-secondary btn-xs" data-shuttle-edit>Sửa số quả</button>
@@ -5168,6 +5483,30 @@ function renderSessionShuttles() {
     return;
   }
   const count = shuttleDraftCount(st);
+  const kinds = shuttleKinds(st);
+  const picks = kinds ? shuttleDraftPicks(st) : null;
+  const stepper = kinds
+    ? `<div class="shuttle-kinds">${kinds
+        .map((k, i) => {
+          const name = escapeHtml(shuttleBrandName(k.brand));
+          return `
+          <div class="shuttle-kind">
+            <span class="shuttle-kind-name"><strong>${name}</strong><small>còn ${k.remaining} quả</small></span>
+            <span class="shuttle-stepper">
+              <button type="button" class="btn btn-secondary" data-shuttle-kind-step="-1" data-kind="${i}" aria-label="Bớt 1 quả ${name}">−</button>
+              <input type="number" class="shuttle-kind-input" data-kind="${i}" min="0" max="300" inputmode="numeric" value="${picks[shuttleBrandKey(k.brand)] || 0}" aria-label="Số quả ${name} đã dùng" />
+              <button type="button" class="btn btn-secondary" data-shuttle-kind-step="1" data-kind="${i}" aria-label="Thêm 1 quả ${name}">+</button>
+            </span>
+          </div>`;
+        })
+        .join("")}</div>
+      <p class="shuttle-kinds-note">Kho có ${kinds.length} loại cầu, mỗi loại một giá: chọn buổi này đã dùng loại nào. <strong id="shuttle-kinds-total">Tổng ${count} quả</strong></p>`
+    : `<div class="shuttle-stepper">
+        <button type="button" class="btn btn-secondary" data-shuttle-step="-1" aria-label="Bớt 1 quả">−</button>
+        <input type="number" id="input-shuttle-count" min="0" max="300" inputmode="numeric" value="${count}" aria-label="Số quả đã dùng" />
+        <button type="button" class="btn btn-secondary" data-shuttle-step="1" aria-label="Thêm 1 quả">+</button>
+        <span>quả</span>
+      </div>`;
   box.innerHTML = `
     <div class="shuttle-use">
       <div class="shuttle-use-head">
@@ -5177,13 +5516,8 @@ function renderSessionShuttles() {
           <small>Kho còn ${st.available} quả${st.suggested ? ` · mọi lần khoảng ${st.suggested} quả` : ""}</small>
         </div>
       </div>
-      <div class="shuttle-stepper">
-        <button type="button" class="btn btn-secondary" data-shuttle-step="-1" aria-label="Bớt 1 quả">−</button>
-        <input type="number" id="input-shuttle-count" min="0" max="300" inputmode="numeric" value="${count}" aria-label="Số quả đã dùng" />
-        <button type="button" class="btn btn-secondary" data-shuttle-step="1" aria-label="Thêm 1 quả">+</button>
-        <span>quả</span>
-      </div>
-      <p class="shuttle-preview" id="shuttle-preview">${shuttlePreviewHtml(st, count)}</p>
+      ${stepper}
+      <p class="shuttle-preview" id="shuttle-preview">${shuttlePreviewHtml(st, count, shuttleDraftPreview(st))}</p>
       <div class="shuttle-use-actions">
         <button type="button" class="btn btn-primary btn-sm" data-shuttle-apply>${st.applied ? "Cập nhật tiền cầu" : "Ghi tiền cầu vào buổi"}</button>
         ${st.applied ? `<button type="button" class="btn btn-ghost btn-sm" data-shuttle-cancel>Hủy</button>` : ""}
@@ -5198,8 +5532,29 @@ function syncShuttleApplyButton() {
   const btn = document.querySelector("#session-shuttle-box [data-shuttle-apply]");
   if (!st || !btn) return;
   const count = shuttleDraftCount(st);
-  const short = shuttlePreview(st.batches, count).short;
-  btn.disabled = shuttleState.busy || short > 0 || (!count && !st.applied) || (st.applied && count === st.applied.count);
+  const short = shuttleDraftPreview(st).short;
+  btn.disabled = shuttleState.busy || short > 0 || (!count && !st.applied) || shuttleDraftUnchanged(st);
+}
+
+// One kind's count in a stock with several kinds (index into shuttleKinds).
+function setShuttleKindDraft(index, value, clamp = false) {
+  const st = shuttleState.session;
+  const kinds = shuttleKinds(st);
+  const kind = kinds && kinds[index];
+  if (!kind) return;
+  let n = Math.max(0, Math.floor(Number(value) || 0));
+  if (clamp) n = Math.min(kind.remaining, n);
+  shuttleState.picks = { ...shuttleDraftPicks(st), [shuttleBrandKey(kind.brand)]: n };
+  if (clamp) {
+    const input = document.querySelector(`#session-shuttle-box .shuttle-kind-input[data-kind="${index}"]`);
+    if (input) input.value = String(n);
+  }
+  const count = shuttleDraftCount(st);
+  const total = document.getElementById("shuttle-kinds-total");
+  if (total) total.textContent = `Tổng ${count} quả`;
+  const preview = document.getElementById("shuttle-preview");
+  if (preview) preview.innerHTML = shuttlePreviewHtml(st, count, shuttleDraftPreview(st));
+  syncShuttleApplyButton();
 }
 
 function setShuttleDraft(value, rerenderInput = false) {
@@ -5221,20 +5576,30 @@ function setShuttleDraft(value, rerenderInput = false) {
 async function saveSessionShuttles(count) {
   const c = state.current;
   if (!c || shuttleState.busy) return;
+  // Several kinds in stock: say how many of each (count 0 = "Bỏ", nothing to choose).
+  const st = shuttleState.session;
+  const kinds = count ? shuttleKinds(st) : null;
+  const body = { count };
+  if (kinds) {
+    const picks = shuttleDraftPicks(st);
+    body.picks = kinds.map((k) => ({ brand: k.brand || "", count: picks[shuttleBrandKey(k.brand)] || 0 }));
+  }
   shuttleState.busy = true;
   syncShuttleApplyButton();
   try {
     const res = await api(`/api/sessions/${c.session.id}/shuttles`, {
       method: "PUT",
-      body: JSON.stringify(withSessionStamp({ count })),
+      body: JSON.stringify(withSessionStamp(body)),
     });
     state.current = res.session;
     shuttleState.session = res.shuttles;
     shuttleState.draft = null;
+    shuttleState.picks = null;
     shuttleState.editing = false;
     renderCurrentSession();
     showToast(count ? `Đã ghi ${count} quả cầu trong kho vào buổi.` : "Đã bỏ cầu trong kho khỏi buổi này.");
     await Promise.all([loadSessions(), loadShuttles()]);
+    if (count) maybeShowShuttleAlert(c.session.id);
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -5268,6 +5633,15 @@ function openShuttleBatchModal() {
   document.getElementById("input-shuttle-tubes").value = "1";
   document.getElementById("input-shuttle-per-tube").value = String(lastBatch?.per_tube || 12);
   document.getElementById("input-shuttle-price").value = lastBatch ? String(lastBatch.price_per_tube) : "";
+  shuttleState.pricePrefill = lastBatch ? String(lastBatch.price_per_tube) : "";
+  // The kinds this group has bought come first in the suggestions.
+  const brandList = document.getElementById("shuttle-brand-list");
+  if (brandList) {
+    if (!shuttleState.brandDefaults) shuttleState.brandDefaults = [...brandList.options].map((o) => o.value);
+    const names = [...shuttleLastByKind(shuttleData()).map((b) => b.brand), ...shuttleState.brandDefaults].filter(Boolean);
+    const unique = names.filter((n, i) => names.findIndex((x) => shuttleBrandKey(x) === shuttleBrandKey(n)) === i);
+    brandList.innerHTML = unique.map((n) => `<option value="${escapeHtml(n)}"></option>`).join("");
+  }
   document.getElementById("input-shuttle-date").value = localIsoDate();
   document.getElementById("input-shuttle-date").max = localIsoDate();
   document.getElementById("shuttle-batch-error").classList.add("hidden");
@@ -5283,6 +5657,34 @@ function updateShuttleBatchHint() {
   const price = Number(document.getElementById("input-shuttle-price").value) || 0;
   hint.textContent =
     tubes && per && price ? `${tubes * per} quả · tổng ${vnd(tubes * price)} · ~${vnd(Math.round(price / per))}/quả` : "";
+  // Price moved since the last purchase of this kind? Different kind from what is left?
+  const d = shuttleData();
+  const brand = document.getElementById("input-shuttle-brand").value.trim();
+  const key = shuttleBrandKey(brand);
+  const same = (d?.batches || []).find((b) => shuttleBrandKey(b.brand) === key); // newest first
+  const priceNote = document.getElementById("shuttle-price-note");
+  if (priceNote) {
+    const diff = same && price ? price - Number(same.price_per_tube) : 0;
+    priceNote.classList.toggle("is-changed", Boolean(diff));
+    priceNote.textContent = !same || !price
+      ? ""
+      : diff
+      ? `Lần trước ${vnd(same.price_per_tube)}/ống — lần này ${diff > 0 ? "đắt hơn" : "rẻ hơn"} ${vnd(Math.abs(diff))}. Ống mới tính giá mới, ống cũ còn lại vẫn tính giá cũ.`
+      : `Bằng giá lần trước (${shortDateVi(same.bought_on)}). Giá lần này khác thì sửa số ở trên.`;
+  }
+  const brandNote = document.getElementById("shuttle-brand-note");
+  if (brandNote) {
+    const left = (d?.kinds || []).filter((k) => k.remaining > 0);
+    const others = left.filter((k) => shuttleBrandKey(k.brand) !== key);
+    const mine = left.find((k) => shuttleBrandKey(k.brand) === key);
+    brandNote.textContent = !brand
+      ? ""
+      : others.length
+      ? `Kho còn ${others.map((k) => `${k.remaining} quả ${shuttleBrandName(k.brand)}`).join(", ")}. App giữ riêng từng loại vì giá khác nhau: mỗi buổi bạn chọn đã dùng loại nào (không chọn thì lấy ống cũ trước).`
+      : mine
+      ? `Cùng loại với ${mine.remaining} quả đang còn: cộng chung vào kho, mỗi ống vẫn tính đúng giá của nó.`
+      : "";
+  }
 }
 
 async function submitShuttleBatch(e) {
@@ -5297,6 +5699,9 @@ async function submitShuttleBatch(e) {
     payer_id: payerId,
     bought_on: document.getElementById("input-shuttle-date").value || "",
   };
+  // Same kind as one bought before, typed a little differently: keep one spelling.
+  const knownKind = shuttleLastByKind(shuttleData()).find((b) => shuttleBrandKey(b.brand) === shuttleBrandKey(body.brand));
+  if (knownKind) body.brand = knownKind.brand;
   if (body.tubes < 1) {
     err.textContent = "Nhập số ống (ít nhất 1).";
     err.classList.remove("hidden");
@@ -5319,7 +5724,9 @@ async function submitShuttleBatch(e) {
     closeModal("modal-shuttle-batch");
     renderShuttleCard();
     refreshSessionShuttles(true);
-    showToast(`Đã thêm ${body.tubes * body.per_tube} quả vào kho cầu.`);
+    showToast(
+      `Đã thêm ${body.tubes * body.per_tube} quả vào kho cầu.${data.sessions_left ? ` Kho đủ khoảng ${data.sessions_left} buổi.` : ""}`
+    );
   } catch (ex) {
     err.textContent = ex.message;
     err.classList.remove("hidden");
@@ -5346,8 +5753,10 @@ function goToShuttleCard() {
 
 function bindShuttleEvents() {
   document.getElementById("shuttle-card")?.addEventListener("click", (e) => {
-    if (e.target.closest("[data-shuttle-add]")) return openShuttleBatchModal();
+    if (e.target.closest("[data-shuttle-add]") || e.target.closest("[data-shuttle-bought]")) return openShuttleBatchModal();
     if (e.target.closest("[data-shuttle-advice]")) return openAdvisor("shuttle_stock", "gear");
+    const remind = e.target.closest("[data-shuttle-remind]");
+    if (remind) return handleShuttleRemind(remind.dataset.shuttleRemind);
     const close = e.target.closest("[data-shuttle-close]");
     if (close) {
       const closing = close.dataset.closed === "1";
@@ -5378,15 +5787,26 @@ function bindShuttleEvents() {
     if (e.target.closest("[data-shuttle-goto]")) return goToShuttleCard();
     const step = e.target.closest("[data-shuttle-step]");
     if (step) return setShuttleDraft(shuttleDraftCount(shuttleState.session) + Number(step.dataset.shuttleStep), true);
+    const kindStep = e.target.closest("[data-shuttle-kind-step]");
+    if (kindStep) {
+      const st = shuttleState.session;
+      const index = Number(kindStep.dataset.kind);
+      const kind = (shuttleKinds(st) || [])[index];
+      if (!kind) return;
+      const now = shuttleDraftPicks(st)[shuttleBrandKey(kind.brand)] || 0;
+      return setShuttleKindDraft(index, now + Number(kindStep.dataset.shuttleKindStep), true);
+    }
     if (e.target.closest("[data-shuttle-apply]")) return saveSessionShuttles(shuttleDraftCount(shuttleState.session));
     if (e.target.closest("[data-shuttle-edit]")) {
       shuttleState.editing = true;
       shuttleState.draft = null;
+      shuttleState.picks = null;
       return renderSessionShuttles();
     }
     if (e.target.closest("[data-shuttle-cancel]")) {
       shuttleState.editing = false;
       shuttleState.draft = null;
+      shuttleState.picks = null;
       return renderSessionShuttles();
     }
     if (e.target.closest("[data-shuttle-clear]")) {
@@ -5396,17 +5816,44 @@ function bindShuttleEvents() {
   });
   box?.addEventListener("input", (e) => {
     if (e.target.id === "input-shuttle-count") setShuttleDraft(e.target.value);
+    else if (e.target.classList?.contains("shuttle-kind-input")) setShuttleKindDraft(Number(e.target.dataset.kind), e.target.value);
   });
   box?.addEventListener("keydown", (e) => {
-    if (e.target.id === "input-shuttle-count" && e.key === "Enter") {
+    if ((e.target.id === "input-shuttle-count" || e.target.classList?.contains("shuttle-kind-input")) && e.key === "Enter") {
       e.preventDefault();
       const btn = box.querySelector("[data-shuttle-apply]");
       if (btn && !btn.disabled) btn.click();
     }
   });
   document.getElementById("form-shuttle-batch")?.addEventListener("submit", submitShuttleBatch);
-  ["input-shuttle-tubes", "input-shuttle-per-tube", "input-shuttle-price"].forEach((id) =>
+  // Picking a kind the group bought before fills in its last price, unless a price was typed.
+  document.getElementById("input-shuttle-brand")?.addEventListener("input", (e) => {
+    const price = document.getElementById("input-shuttle-price");
+    const known = shuttleLastByKind(shuttleData()).find((b) => shuttleBrandKey(b.brand) === shuttleBrandKey(e.target.value));
+    if (known && price && (!price.value || price.value === shuttleState.pricePrefill)) {
+      price.value = String(known.price_per_tube);
+      shuttleState.pricePrefill = price.value;
+      document.getElementById("input-shuttle-per-tube").value = String(known.per_tube || 12);
+    }
+  });
+  ["input-shuttle-brand", "input-shuttle-tubes", "input-shuttle-per-tube", "input-shuttle-price"].forEach((id) =>
     document.getElementById(id)?.addEventListener("input", updateShuttleBatchHint)
+  );
+  // Low-stock pop-up: Đã mua / Nên mua cầu nào / Nhắc lại ngày mai, and the "Bật nhắc" row.
+  const lowModal = document.getElementById("modal-shuttle-low");
+  lowModal?.addEventListener("click", (e) => {
+    const act = e.target.closest("[data-shuttle-low]");
+    if (act) return handleShuttleLowAction(act.dataset.shuttleLow);
+    const remind = e.target.closest("[data-shuttle-remind]");
+    if (remind) return handleShuttleRemind(remind.dataset.shuttleRemind);
+  });
+  [document.getElementById("shuttle-card"), lowModal].forEach((el) =>
+    el?.addEventListener("change", (e) => {
+      if (e.target.matches?.("[data-shuttle-me]") && e.target.value) {
+        setMe(Number(e.target.value));
+        renderShuttleRemind();
+      }
+    })
   );
 }
 
@@ -11248,6 +11695,7 @@ async function submitQuickAuto() {
     renderCurrentSession();
     showToast(`Đã chốt tiền sân ${vnd(court.total)}${shuttles ? ` + ${shuttles} quả cầu` : ""}.`);
     await Promise.all([loadSessions(), shuttles ? loadShuttles() : null]);
+    if (shuttles) maybeShowShuttleAlert(c.session.id);
   } catch (err) {
     showToast(err.message);
     if (state.current) renderCurrentSession();
@@ -15621,7 +16069,8 @@ function tellMyTurn() {
 // The browser asks for permission ONLY after "Bật báo" is tapped. The server sends the push
 // when the shared queue puts this phone's name (Bạn là ai) on a court; push stays hidden
 // until the site owner sets the VAPID key on the server.
-const pushState = { groupId: null, enabled: false, publicKey: "", subscribed: false, memberId: null, busy: false, note: "" };
+// `subscribed` = "Đến lượt bạn"; `stock` = "kho cầu sắp hết" (its own switch in the Kho cầu card).
+const pushState = { groupId: null, enabled: false, publicKey: "", subscribed: false, stock: false, memberId: null, busy: false, note: "", stockNote: "" };
 
 function pushHeaders() {
   return authHeaders({ "Content-Type": "application/json", "X-Device-Key": signupDeviceKey() });
@@ -15662,21 +16111,24 @@ async function loadPushState() {
       enabled: Boolean(body.enabled),
       publicKey: body.public_key || "",
       subscribed: Boolean(body.subscribed),
+      stock: Boolean(body.stock),
       memberId: body.member_id || null,
     });
     // Permission taken back in the browser settings: show it as off, not as a dead "on".
-    if (pushState.subscribed && pushSupport() === "ok" && Notification.permission !== "granted") pushState.subscribed = false;
+    if (pushSupport() === "ok" && Notification.permission !== "granted") Object.assign(pushState, { subscribed: false, stock: false });
   } catch (_) {}
   renderPushCard();
+  renderShuttleRemind();
 }
 
-function pushMeSelect() {
+// id "" → the Kho cầu card / low-stock pop-up copy (marked data-shuttle-me, may show twice).
+function pushMeSelect(id = "push-me-select") {
   const options = (state.members || [])
     .slice()
     .sort((a, b) => String(a.name).localeCompare(String(b.name), "vi"))
     .map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`)
     .join("");
-  return `<select id="push-me-select" aria-label="Bạn là ai trong nhóm"><option value="">Chọn tên của bạn…</option>${options}</select>`;
+  return `<select ${id ? `id="${id}"` : "data-shuttle-me"} aria-label="Bạn là ai trong nhóm"><option value="">Chọn tên của bạn…</option>${options}</select>`;
 }
 
 function renderPushCard() {
@@ -15707,35 +16159,42 @@ function renderPushCard() {
   box.innerHTML = html + (pushState.note ? `<p class="small muted">${escapeHtml(pushState.note)}</p>` : "");
 }
 
+// The one place that asks the browser for notification permission. Only two buttons reach
+// it: "Bật báo" (Đến lượt bạn → enablePush) and "Bật nhắc" in Kho cầu (→ enableStockPush).
+// `topic` = what this phone wants to be told; the server keeps what it had already asked for.
+async function pushSubscribe(topic) {
+  const me = getMe();
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") {
+    trackMonetizationEvent("push", "denied");
+    throw new Error("Chưa cho phép thông báo nên chưa bật được.");
+  }
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && !sameServerKey(sub, pushState.publicKey)) {
+    await sub.unsubscribe().catch(() => {});
+    sub = null;
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(pushState.publicKey) });
+  const json = sub.toJSON();
+  const res = await fetch("/api/push/subscribe", {
+    method: "POST",
+    headers: pushHeaders(),
+    body: JSON.stringify({ member_id: me, endpoint: json.endpoint, keys: json.keys, topic }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Chưa bật được báo.");
+  return body;
+}
+
 async function enablePush() {
   const me = getMe();
   if (!me || pushState.busy) return;
   pushState.busy = true;
   pushState.note = "";
   try {
-    const permission = await Notification.requestPermission();
-    if (permission !== "granted") {
-      pushState.note = "Chưa cho phép thông báo nên chưa bật được.";
-      trackMonetizationEvent("push", "denied");
-      return;
-    }
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (sub && !sameServerKey(sub, pushState.publicKey)) {
-      await sub.unsubscribe().catch(() => {});
-      sub = null;
-    }
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(pushState.publicKey) });
-    const json = sub.toJSON();
-    const res = await fetch("/api/push/subscribe", {
-      method: "POST",
-      headers: pushHeaders(),
-      body: JSON.stringify({ member_id: me, endpoint: json.endpoint, keys: json.keys }),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.detail || "Chưa bật được báo.");
-    pushState.subscribed = true;
-    pushState.memberId = me;
+    const body = await pushSubscribe("turn");
+    Object.assign(pushState, { subscribed: true, memberId: me, stock: Boolean(body.stock) });
     showToast("🔔 Đã bật báo khi tới lượt bạn.");
     trackMonetizationEvent("push", "on");
   } catch (err) {
@@ -15746,13 +16205,59 @@ async function enablePush() {
   }
 }
 
+// Kho cầu → "Bật nhắc": this phone is told when the stock no longer covers one evening.
+async function enableStockPush() {
+  if (!getMe() || pushState.busy) return;
+  pushState.busy = true;
+  pushState.stockNote = "";
+  renderShuttleRemind();
+  try {
+    const body = await pushSubscribe("stock");
+    Object.assign(pushState, { stock: true, subscribed: Boolean(body.subscribed), memberId: body.member_id || pushState.memberId });
+    showToast("🔔 Đã bật nhắc khi kho cầu sắp hết.");
+    trackMonetizationEvent("push", "stock_on");
+  } catch (err) {
+    pushState.stockNote = err.message || "Chưa bật được nhắc.";
+  } finally {
+    pushState.busy = false;
+    renderPushCard();
+    renderShuttleRemind();
+  }
+}
+
+async function disableStockPush() {
+  if (pushState.busy) return;
+  pushState.busy = true;
+  try {
+    await fetch("/api/push/subscribe", { method: "DELETE", headers: pushHeaders(), body: JSON.stringify({ endpoint: "", topic: "stock" }) });
+    Object.assign(pushState, { stock: false, stockNote: "" });
+    showToast("Đã tắt nhắc kho cầu trên máy này.");
+    trackMonetizationEvent("push", "stock_off");
+  } catch (_) {
+  } finally {
+    pushState.busy = false;
+    renderShuttleRemind();
+  }
+}
+
+function handleShuttleRemind(action) {
+  if (action === "on") return enableStockPush();
+  if (action === "off") return disableStockPush();
+}
+
+// The "Bật nhắc" row lives in the Kho cầu card and, while it is open, the low-stock pop-up.
+function renderShuttleRemind() {
+  renderShuttleCard();
+  if (!document.getElementById("modal-shuttle-low")?.classList.contains("hidden")) renderShuttleLowModal();
+}
+
 async function disablePush() {
   if (pushState.busy) return;
   pushState.busy = true;
   try {
     // The browser subscription stays (this phone may be told for another group); the server
     // simply stops sending for this group.
-    await fetch("/api/push/subscribe", { method: "DELETE", headers: pushHeaders(), body: JSON.stringify({ endpoint: "" }) });
+    await fetch("/api/push/subscribe", { method: "DELETE", headers: pushHeaders(), body: JSON.stringify({ endpoint: "", topic: "turn" }) });
     Object.assign(pushState, { subscribed: false, memberId: null, note: "" });
     showToast("Đã tắt báo trên máy này.");
     trackMonetizationEvent("push", "off");

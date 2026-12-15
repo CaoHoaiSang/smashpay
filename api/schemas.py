@@ -345,15 +345,18 @@ class PushKeysIn(BaseModel):
 
 
 class PushSubscribeIn(BaseModel):
-    """Đợt 8.5: this phone wants "Đến lượt bạn" pushed for member_id (the name it chose)."""
+    """Đợt 8.5: this phone wants "Đến lượt bạn" pushed for member_id (the name it chose).
+    topic "stock" (15/12/2026): it wants the "kho cầu sắp hết" reminders instead / as well."""
 
     member_id: int
     endpoint: str = Field(..., min_length=10, max_length=1000)
     keys: PushKeysIn
+    topic: Literal["turn", "stock"] = "turn"
 
 
 class PushEndpointIn(BaseModel):
     endpoint: str = Field(default="", max_length=1000)
+    topic: Literal["turn", "stock"] = "turn"
 
 
 class LeagueJoinIn(BaseModel):
@@ -536,10 +539,20 @@ class ShuttleCloseIn(BaseModel):
     closed: bool = True
 
 
+class ShuttlePickIn(BaseModel):
+    """Shuttles of one kind (brand name as shown in the stock) used by a session."""
+
+    brand: str = Field(default="", max_length=60)
+    count: int = Field(..., ge=0, le=300)
+
+
 class SessionShuttlesIn(BaseModel):
-    """Shuttles from the stock this session used (0 = none)."""
+    """Shuttles from the stock this session used (0 = none). Without `picks` the oldest tube
+    goes first; with `picks` (stock holding several kinds) each kind is taken as chosen and
+    `count` must be their sum."""
 
     count: int = Field(..., ge=0, le=300)
+    picks: Optional[List[ShuttlePickIn]] = Field(default=None, max_length=12)
     base_updated_at: Optional[str] = None
 
 

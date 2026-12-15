@@ -663,6 +663,14 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 - Sau deploy: `app.js`, `tournament.py`, `open_tour.py` trên máy chủ khớp bản git; push vẫn bật.
 - **Gợi ý sau:** cho ban tổ chức tự bốc thăm tay thay app khi bằng hoàn toàn.
 
+**Tối 15/12 — nhánh `feature/shuttle-low-reminders` (`v=5.35`, PR mở, CHƯA gộp main, CHƯA deploy — chờ chủ dự án đồng ý):**
+- Chủ dự án yêu cầu: thông báo đẩy khi sắp hết cầu, biết nhóm thường đánh mấy quả một buổi, popup ngay khi buổi vừa ghi cầu mà kho thiếu, nhắc trước ngày đánh 1–2 ngày, nút "Đã mua" để cập nhật kho + giá, và cách xử lý khi kho còn loại cầu khác với loại vừa mua.
+- Đã làm (chi tiết ở AGENTS.md mục 1 dòng `api/shuttle_alerts.py` và mục 2.24): ngưỡng "sắp hết" = không đủ 1 buổi; app học thứ nhóm hay đánh; popup sau khi ghi cầu; push `first` → `d2` → `d1` cho máy đã bấm "Bật nhắc" (không gửi 21:00–08:00, 1 lần / ngày, tối đa 4 lần một đợt); nút "Đã mua rồi" trên thông báo và popup mở form mua điền sẵn, báo giá đổi; kho nhiều loại cầu thì **không gộp**, mỗi buổi chọn số quả từng loại.
+- Kiểm tra: 509 test pytest + 16 bộ unittest qua; `node -c` 4 tệp JS; trên máy dev khung 375×812: thẻ Kho cầu (thói quen, công tắc nhắc 3 trạng thái), chọn 14 + 10 quả hai loại → tiền đúng giá từng loại → popup hiện, "Nhắc lại ngày mai", `/?kho=1&g=`, `/?kho=mua&g=`, form mua báo "đắt hơn 20.000đ", gõ tên loại cũ tự điền giá cũ.
+- **Chưa thử được:** thông báo đẩy thật và nút trên thông báo trên điện thoại thật (trình duyệt trong app chặn thông báo; phần gửi có test với hàm gửi giả). iPhone không hiện nút trên thông báo — bấm thông báo mở popup.
+- **Khi deploy:** migration tự chạy (2 cột mới ở `push_subscriptions`, bảng `shuttle_alerts`); máy đã bật "Đến lượt bạn" giữ nguyên, không ai tự nhận nhắc kho cầu cho tới khi bấm "Bật nhắc". Nhóm có kho từ 12 quả trở xuống nhưng vẫn đủ 1 buổi sẽ hết bị báo "sắp hết" (luật mới).
+- **Nghiên cứu "hiểu người dùng" (chủ dự án yêu cầu, cùng ngày):** kết luận và đề xuất nằm trong câu trả lời của phiên làm việc; chưa viết code nào cho phần gợi ý theo thói quen ngoài Kho cầu.
+
 **Search Console (thư ngày 14/12):** bản GitHub Pages `caohoaisang.github.io/smashpay/` đã có lượt hiển thị trên Google từ 12/12. Bản `smashpay.bot-keep.xyz` bị "noindex" — đúng như dự kiến (header của Botkeep, xem mục 2.22 AGENTS.md).
 
 ## Từ chối và lý do

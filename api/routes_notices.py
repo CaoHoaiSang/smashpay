@@ -16,6 +16,7 @@ import milestones
 import offers
 import notices
 from api.routes_shuttles import _batches as shuttle_batches, _recent_usage as shuttle_recent
+from shuttle_stock import estimate as shuttle_estimate
 from api.referral_gifts import gift_settings, recent_gifts
 from api.deps import require_access, require_owner
 from api.routes_discover import news_for
@@ -83,11 +84,12 @@ def _moments(cur, access: Dict[str, Any], today: date, since: Optional[date], me
             found.append(milestones.weekend_nudge([s["played"] for s in sessions], today, role, weekend_planned))
         batches = shuttle_batches(cur, group_id)
         if batches:
-            recent = shuttle_recent(cur, group_id, 1)
+            # Same rule as the Kho cầu card and the pushes: short for one usual evening.
+            recent = shuttle_recent(cur, group_id)
             used_recently = bool(recent) and str(recent[0]["played_at"] or "")[:10] >= (today - timedelta(days=30)).isoformat()
-            found.append(
-                milestones.shuttle_low(sum(b["remaining"] for b in batches), True, used_recently, role, today)
-            )
+            stock = sum(b["remaining"] for b in batches)
+            need = shuttle_estimate(stock, [r["count"] for r in recent])["need"]
+            found.append(milestones.shuttle_low(stock, True, used_recently, role, today, need))
     if role == "owner":
         # Đợt 5.6 / 5.8: thank the owner when an invited group earned both groups a PRO month.
         for gift in recent_gifts(cur, group_id):
