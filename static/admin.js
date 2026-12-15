@@ -1224,7 +1224,7 @@
       case "session":
         return adminState.remember ? "Nhớ máy này 30 ngày" : "Tự khóa sau 30 phút không dùng";
       case "danger":
-        return "Về mặc định";
+        return "Về mặc định · Xoá một nhóm";
       default:
         return "";
     }
@@ -1354,7 +1354,63 @@
           <input type="text" id="input-admin-reset-confirm" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="về mặc định" />
         </div>
         <button type="button" id="btn-admin-config-reset" class="btn btn-ghost-danger btn-sm" disabled>↺ Về mặc định</button>
+        <hr style="margin:16px 0;border:none;border-top:1px dashed #f3c4c4;" />
+        <p class="small" style="margin:0 0 8px;"><strong>Xoá một nhóm</strong> (nhóm thử, nhóm bỏ không còn máy nào giữ quyền chủ): xoá hẳn buổi chơi, thành viên, trận, quỹ, lịch đăng ký của nhóm đó. Chỉ tìm theo <strong>đúng tên</strong> nhóm. Không hoàn tác được. Chủ nhóm còn máy thì nên tự xoá ở Nhóm → Cài đặt.</p>
+        <div class="form-group">
+          <label for="input-admin-group-name">Tên nhóm</label>
+          <input type="text" id="input-admin-group-name" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80" placeholder="Gõ đúng tên nhóm" />
+        </div>
+        <button type="button" id="btn-admin-group-find" class="btn btn-secondary btn-sm">Tìm nhóm</button>
+        <div id="admin-group-find-result" style="margin-top:10px;"></div>
       </section>`;
+  }
+
+  function groupFindHtml(items, name) {
+    if (!items.length) return `<p class="muted small" style="margin:0;">Không có nhóm nào tên “${escapeHtml(name)}”.</p>`;
+    return items.map((g) => `
+      <div class="admin-config-section" style="margin:0 0 8px;padding:10px 12px;">
+        <div><strong>${escapeHtml(g.name)}</strong> <span class="muted small">· Nhóm #${Number(g.id)}</span></div>
+        <div class="muted small" style="margin:4px 0 8px;">Tạo ${escapeHtml(String(g.created_at || "").slice(0, 10))} · ${Number(g.sessions)} buổi${g.last_played ? ` (gần nhất ${escapeHtml(String(g.last_played).slice(0, 10))})` : ""} · ${Number(g.members)} thành viên · ${Number(g.matches)} trận · ${Number(g.devices)} máy</div>
+        <button type="button" class="btn btn-ghost-danger btn-xs" data-admin-group-delete="${Number(g.id)}">🗑 Xoá hẳn nhóm #${Number(g.id)}</button>
+      </div>`).join("");
+  }
+
+  async function findAdminGroup() {
+    const input = document.getElementById("input-admin-group-name");
+    const out = document.getElementById("admin-group-find-result");
+    const name = String(input?.value || "").trim();
+    if (!out) return;
+    if (name.length < 2) {
+      out.innerHTML = `<p class="muted small" style="margin:0;">Gõ đúng tên nhóm (ít nhất 2 ký tự).</p>`;
+      return;
+    }
+    try {
+      const res = await adminFetch(`/api/admin/groups/find?name=${encodeURIComponent(name)}`);
+      adminState.groupFind = { name, items: res.items || [] };
+      out.innerHTML = groupFindHtml(adminState.groupFind.items, name);
+    } catch (err) {
+      out.innerHTML = `<p class="small" style="margin:0;color:#b91c1c;">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  async function deleteAdminGroup(id) {
+    const g = (adminState.groupFind?.items || []).find((x) => Number(x.id) === Number(id));
+    if (!g) return;
+    const ok = confirm(`Xoá hẳn nhóm “${g.name}” (#${g.id})?\n${g.sessions} buổi, ${g.members} thành viên, ${g.matches} trận sẽ mất. Không hoàn tác được.`);
+    if (!ok) return;
+    try {
+      const res = await adminFetch(`/api/admin/groups/${Number(g.id)}`, {
+        method: "DELETE",
+        body: JSON.stringify({ confirm_name: g.name }),
+      });
+      const d = res.deleted || {};
+      adminState.groupFind = { name: adminState.groupFind.name, items: adminState.groupFind.items.filter((x) => x.id !== g.id) };
+      const out = document.getElementById("admin-group-find-result");
+      if (out) out.innerHTML = `<p class="small" style="margin:0;">✓ Đã xoá nhóm “${escapeHtml(g.name)}” (#${Number(g.id)}): ${Number(d.sessions) || 0} buổi, ${Number(d.members) || 0} thành viên, ${Number(d.matches) || 0} trận.</p>`;
+      showToast("Đã xoá nhóm ✓");
+    } catch (err) {
+      showAdminError(err.message);
+    }
   }
 
   function resetConfirmed() {
@@ -2048,6 +2104,9 @@
     if (e.target.closest("[data-admin-lock-now]")) return adminLogout();
     if (e.target.closest("[data-admin-revoke-all]")) return revokeAllAdmin();
     if (e.target.closest("#btn-admin-config-reset")) return resetAdminConfig();
+    if (e.target.closest("#btn-admin-group-find")) return findAdminGroup();
+    const groupDel = e.target.closest("[data-admin-group-delete]");
+    if (groupDel) return deleteAdminGroup(groupDel.dataset.adminGroupDelete);
     if (e.target.closest("[data-ad-pending-cancel]")) return revertSection(sectionDef("sponsor"));
     const untilBtn = e.target.closest("[data-until-add]");
     if (untilBtn) {
@@ -2518,6 +2577,13 @@
     configForm?.addEventListener("input", onAdminConfigInput);
     configForm?.addEventListener("change", onAdminConfigInput);
     configForm?.addEventListener("click", onAdminConfigClick);
+    configForm?.addEventListener("keydown", (e) => {
+      // Enter in the group-name box searches; it must not submit (save) the settings form.
+      if (e.key === "Enter" && e.target.id === "input-admin-group-name") {
+        e.preventDefault();
+        findAdminGroup();
+      }
+    });
     configForm?.addEventListener("submit", saveAdminSection);
     document.getElementById("admin-config-menu")?.addEventListener("click", (e) => {
       const row = e.target.closest("[data-admin-open]");
