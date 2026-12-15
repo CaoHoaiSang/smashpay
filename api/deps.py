@@ -42,6 +42,8 @@ _autopay_failures = SlidingWindowLimiter(limit=20, window_seconds=600)
 _login_start_limiter = SlidingWindowLimiter(limit=30, window_seconds=600)
 # Điểm danh QR (Đợt 8.6): a whole court on one wifi scans within minutes.
 _checkin_limiter = SlidingWindowLimiter(limit=120, window_seconds=600)
+# Nhận tên sau đăng nhập (15/12/2026): asking a host to confirm a name, per IP.
+_name_claim_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 MIN_ADMIN_KEY_LEN_FOR_WRITE = 12
 
 
@@ -64,6 +66,7 @@ def reset_limiters() -> None:
         _pay_link_limiter,
         _self_item_limiter,
         _checkin_limiter,
+        _name_claim_limiter,
         _autopay_failures,
         _login_start_limiter,
     ):

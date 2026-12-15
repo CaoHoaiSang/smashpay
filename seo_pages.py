@@ -305,7 +305,8 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <li><strong>Dữ liệu nhóm do chủ nhóm và thành viên nhập:</strong> tên nhóm, tên thành viên, giới tính nếu được chọn, số tài khoản và tên chủ tài khoản ngân hàng (để tạo mã VietQR), buổi chơi, khoản chi, ai đã trả, quỹ nhóm, kho cầu, kết quả trận.</li>
 <li><strong>Phiếu đăng ký, giải đấu, sổ khách:</strong> tên người ghi tên, trình độ và giới tính tự chọn. Số điện thoại hoặc Zalo chỉ lưu khi bạn tự điền, và chỉ chủ nhóm hoặc ban tổ chức thấy.</li>
 <li><strong>Mã máy:</strong> một chuỗi ngẫu nhiên lưu trên điện thoại của bạn để nhận ra máy đã ghi tên, đã điểm danh, đã báo chuyển tiền. Nhiều nơi chỉ lưu bản băm của mã này.</li>
-<li><strong>Đăng nhập (không bắt buộc):</strong> mã định danh tài khoản Zalo, Facebook hoặc Google và tên hiển thị. SmashPay không lấy email, số điện thoại, danh bạ hay bạn bè của bạn.</li>
+<li><strong>Đăng nhập (không bắt buộc):</strong> mã định danh tài khoản Zalo, Facebook hoặc Google và tên hiển thị. Với Google, SmashPay nhận địa chỉ email lúc bạn đăng nhập nhưng chỉ lưu dạng đã che (ví dụ h•••g@gmail.com), không lưu email đầy đủ. SmashPay không lấy số điện thoại, danh bạ hay bạn bè của bạn.</li>
+<li><strong>Nhận tên trong nhóm (không bắt buộc, sau khi đăng nhập):</strong> khi bạn chọn tên của mình trong một nhóm, chủ nhóm thấy tên hiển thị và email đã che của bạn để xác nhận đúng người. App ghi việc nhận, duyệt và gỡ tên vào nhật ký tiền của nhóm, vì từ đó chỉ bạn sửa được số tài khoản nhận tiền của tên này.</li>
 <li><strong>Thông báo:</strong> địa chỉ nhận thông báo do trình duyệt cấp, chỉ khi bạn bấm "Bật báo".</li>
 <li><strong>Tự đánh dấu khi tiền về (SePay, nếu chủ nhóm tự kết nối):</strong> số tiền, thời gian và mã thanh toán của giao dịch tiền vào. Không lưu nội dung chuyển khoản, số dư hay tài khoản người gửi.</li>
 <li><strong>Số đếm sử dụng:</strong> ví dụ số lần mở một tính năng, gắn với nhóm chứ không gắn với người.</li>

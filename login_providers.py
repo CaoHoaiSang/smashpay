@@ -87,7 +87,7 @@ def authorize_url(provider: str, state: str, verifier: str) -> str:
             "client_id": app_id,
             "redirect_uri": uri,
             "response_type": "code",
-            "scope": "openid profile",
+            "scope": "openid profile email",
             "state": state,
             "code_challenge": code_challenge(verifier),
             "code_challenge_method": "S256",
@@ -119,8 +119,20 @@ def _clean_name(value: Any) -> str:
     return " ".join(str(value or "").split())[:NAME_MAX]
 
 
+def mask_email(value: Any) -> str:
+    """h•••g@gmail.com: enough for a host to ask "is this you?", too little to write to.
+    Only this form is ever stored."""
+    text = str(value or "").strip().lower()
+    local, _, domain = text.partition("@")
+    if not local or "." not in domain or len(text) > 254 or any(ch.isspace() for ch in text):
+        return ""
+    tail = local[-1] if len(local) >= 3 else ""
+    return f"{local[0]}•••{tail}@{domain}"[:80]
+
+
 def fetch_profile(provider: str, code: str, verifier: str) -> Dict[str, str]:
-    """Trade the one-time code for the person's id at that provider and display name."""
+    """Trade the one-time code for the person's id at that provider and display name
+    (and, from Google, the masked e-mail a host sees when confirming a name)."""
     creds = credentials(provider)
     if not creds or not code:
         raise LoginError("not configured")
@@ -170,4 +182,4 @@ def fetch_profile(provider: str, code: str, verifier: str) -> Dict[str, str]:
         raise LoginError("unknown provider")
     if not subject or len(subject) > 128:
         raise LoginError("no id")
-    return {"subject": subject, "name": _clean_name(me.get("name"))}
+    return {"subject": subject, "name": _clean_name(me.get("name")), "hint": mask_email(me.get("email"))}

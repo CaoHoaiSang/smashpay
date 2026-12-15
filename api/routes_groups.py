@@ -635,7 +635,7 @@ def rotate_invite(access: Dict[str, Any] = Depends(require_owner)):
 
 # A group's backup never carries what lets its holder act as someone else, not even about the
 # group itself: sign-in tokens, device keys, the SePay webhook key, push addresses.
-_BACKUP_EMPTY_TABLES = ("access_tokens", "push_subscriptions", "account_links")
+_BACKUP_EMPTY_TABLES = ("access_tokens", "push_subscriptions", "account_links", "name_claims")
 _BACKUP_SECRET_COLUMNS = (
     "access_token",  # join_requests: the sign-in token handed to an approved phone
     "claim_code",

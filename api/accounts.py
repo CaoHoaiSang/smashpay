@@ -8,6 +8,7 @@ in the group is theirs (`account_links`), so a new phone can open the same group
 from typing import Any, Dict, List, Optional
 
 import login_providers
+from api import name_claims
 
 
 def link_token(cur, account_id: int, token_row: Dict[str, Any], member_id: Optional[int] = None) -> None:
@@ -23,6 +24,10 @@ def link_token(cur, account_id: int, token_row: Dict[str, Any], member_id: Optio
         )
         if not cur.fetchone():
             member_id = None
+    # The name a host confirmed wins over whatever name this phone happens to remember.
+    claim = name_claims.open_for_account(cur, group_id, account_id)
+    if claim and claim["status"] == "approved":
+        member_id = int(claim["member_id"])
     cur.execute("SELECT role, member_id FROM account_links WHERE account_id = ? AND group_id = ?", (account_id, group_id))
     old = cur.fetchone()
     if not old:
@@ -50,6 +55,8 @@ def device_removed(cur, token_row: Dict[str, Any]) -> None:
     )
     if not cur.fetchone():
         cur.execute("DELETE FROM account_links WHERE account_id = ? AND group_id = ?", (account_id, token_row["group_id"]))
+        # Out of the group: the name (and the account money goes to) is no longer theirs to hold.
+        name_claims.close_for_account(cur, int(token_row["group_id"]), int(account_id), "Máy host", "Host gỡ máy khỏi nhóm")
 
 
 def device_role_changed(cur, token_row: Dict[str, Any], role: str) -> None:
@@ -93,6 +100,7 @@ def absorb(cur, keep: int, gone: int) -> None:
             (role, link["member_id"], keep, link["group_id"]),
         )
     cur.execute("DELETE FROM account_links WHERE account_id = ?", (gone,))
+    name_claims.account_merged(cur, keep, gone)
     cur.execute("UPDATE auth_merges SET into_account_id = ? WHERE into_account_id = ?", (keep, gone))
     cur.execute("DELETE FROM accounts WHERE id = ?", (gone,))
 

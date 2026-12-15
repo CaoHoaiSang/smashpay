@@ -445,7 +445,9 @@ async function api(url, options = {}) {
   // Fund routes show a phone only its own money; the shuttle count of an evening carries the
   // key so the phone that recorded it is not pushed the "kho sắp hết" it already shows.
   const phone = /^\/api\/(fund|sessions\/\d+\/shuttles)/.test(String(url)) ? { "X-Device-Key": signupDeviceKey() } : {};
-  const headers = authHeaders({ "Content-Type": "application/json", ...phone, ...(options.headers || {}) });
+  // "X-SmashPay-App": routes that act on the login cookie (your own account number) only
+  // answer the app itself, never a form on another site.
+  const headers = authHeaders({ "Content-Type": "application/json", "X-SmashPay-App": "1", ...phone, ...(options.headers || {}) });
   let res;
   try {
     res = await fetch(url, { ...options, headers });
@@ -642,6 +644,7 @@ async function enterGroup() {
   renderTabPlaceholders();
   if (typeof renderLoginUi === "function") renderLoginUi();
   startBoardPolling();
+  loadClaims();
   closeGroupGate();
   showGroupError("");
   onRankingGroupChange();
@@ -867,6 +870,7 @@ function startLiveRefresh() {
   liveTimer = setInterval(() => {
     refreshOpenSession();
     refreshOwnerQueue();
+    claimLiveTick();
   }, 4000);
 }
 
@@ -3455,10 +3459,13 @@ async function initApp() {
   bindGroupEvents();
   bindMonetizationEvents();
   bindLoginEvents();
+  bindClaimEvents();
   initScoreboard();
   renderTabPlaceholders();
   loadMonetizationConfig();
-  loadLoginState().then(handleLoginReturn);
+  loadLoginState()
+    .then(handleLoginReturn)
+    .then(() => setTimeout(() => offerClaim(false), 2500)); // a person logged in before names could be claimed
   checkAdminStatsHash();
   checkAdvisorHash();
   captureReferralFromUrl();
@@ -11342,6 +11349,7 @@ function showDebtQr(p) {
   state.qrTarget = {
     from_name: p.from_name,
     to_name: p.to_name,
+    to_member_id: p.to_member_id,
     to_bank_id: p.to_bank_id,
     to_account_no: p.to_account_no,
     to_account_name: p.to_account_name,
@@ -12776,12 +12784,13 @@ function memberCardHtml(m, hidden) {
     ? `${m.bank_id} · ${m.account_no}${m.account_name ? ` (${m.account_name})` : ""}`
     : "Chưa có STK";
   const initials = getInitials(m.name);
+  const claimLine = hidden ? "" : memberClaimLineHtml(m); // host only: who holds this name
   const actions = hidden
     ? `<button class="btn btn-primary btn-sm owner-only" onclick="restoreMember(${m.id})">Hiện lại</button>`
     : `<button class="btn btn-secondary btn-sm btn-icon-action" onclick="openEditMember(${m.id})">${ICONS.edit} <span>Sửa</span></button>
        <button class="btn btn-danger btn-sm btn-icon-action owner-only" onclick="deleteMember(${m.id})">${ICONS.trash} <span>Ẩn</span></button>`;
   return `
-    <div class="member-card ${hidden ? "is-hidden-member" : ""}">
+    <div class="member-card ${hidden ? "is-hidden-member" : ""} ${m.claimed ? "has-claim" : ""}">
       <div class="member-card-main">
         <div class="avatar-circle avatar-member" style="${getAvatarStyle(m.name, m.id)}">${initials}</div>
         <div class="member-card-text">
@@ -12789,6 +12798,7 @@ function memberCardHtml(m, hidden) {
             <div class="member-name-wrap">
               <strong class="member-name">${escapeHtml(m.name)}</strong>
               ${hidden ? `<span class="badge badge-neutral">Đã ẩn</span>` : m.is_regular ? `<span class="badge badge-settled">Cố định</span>` : `<span class="badge badge-neutral">Vãng lai</span>`}
+              ${m.claimed && !claimLine ? `<span class="badge badge-claimed" title="Một người đã đăng nhập giữ tên này, host đã xác nhận">${iconImg("key")} Chính chủ</span>` : ""}
             </div>
             ${m.default_payer_name ? `<span class="badge badge-linked" title="Trả kèm cùng ${escapeHtml(m.default_payer_name)}">${ICONS.linked} Kèm ${escapeHtml(m.default_payer_name)}</span>` : ""}
           </div>
@@ -12796,6 +12806,7 @@ function memberCardHtml(m, hidden) {
         </div>
       </div>
       <div class="action-row">${actions}</div>
+      ${claimLine}
     </div>
   `;
 }
@@ -13852,6 +13863,7 @@ function renderQrModal(s, addInfo, subtitle) {
   btnPaid.textContent = s.is_paid ? `✓ Đã chuyển (${formatPaidTime(s.paid_at)})` : "✓ Đánh dấu đã chuyển";
   btnPaid.disabled = Boolean(s.is_paid);
   renderQrAutopay(s);
+  renderQrAccountNote(s.to_bank_id && s.to_account_no ? s.to_member_id : 0);
   renderQrQuick(s, addInfo);
 
   openModal("modal-qr");
@@ -14118,6 +14130,7 @@ function openAddMemberModal() {
   isMemberAccNameManual = false;
   populateDefaultPayerSelect(0, null);
   updateMemberBankOffer();
+  applyMemberBankLock(null);
   openModal("modal-member");
 }
 
@@ -14135,6 +14148,7 @@ window.openEditMember = function (memberId) {
   isMemberAccNameManual = Boolean(m.account_name);
   populateDefaultPayerSelect(m.id, m.default_payer_id);
   updateMemberBankOffer();
+  applyMemberBankLock(m);
   openModal("modal-member");
 };
 
@@ -14171,6 +14185,7 @@ async function submitMemberForm(e) {
     }
     closeModal("modal-member");
     await loadMembers();
+    if (editId && claimIsMine(Number(editId))) loadClaims(); // "bank_self" may have just turned on
     if (state.current) {
       await openSession(state.current.session.id);
     }
@@ -22442,6 +22457,11 @@ function payCopyButtonsHtml(p, key, withAcc = true) {
   </div>`;
 }
 
+function payAccountNoteHtml(p) {
+  const note = accountNoteHtml(p.to_name, p.account_changed || "", Boolean(p.account_self));
+  return note.html ? `<p class="qr-account-note ${note.fresh ? "is-fresh" : ""}">${note.html}</p>` : "";
+}
+
 function renderPublicPay() {
   const d = payPublic.data;
   const body = document.getElementById("pay-public-body");
@@ -22506,7 +22526,7 @@ function renderPublicPay() {
           ${qr}
           ${
             p.account_no
-              ? `<p class="pay-acc"><strong>${escapeHtml(p.bank_id)} · ${escapeHtml(p.account_no)}</strong>${p.account_name ? ` · ${escapeHtml(p.account_name)}` : ""}<br><small>Nội dung: ${escapeHtml(p.note)}${p.autopay ? " · ⚡ tiền về là tự đánh dấu" : ""}</small></p>`
+              ? `<p class="pay-acc"><strong>${escapeHtml(p.bank_id)} · ${escapeHtml(p.account_no)}</strong>${p.account_name ? ` · ${escapeHtml(p.account_name)}` : ""}<br><small>Nội dung: ${escapeHtml(p.note)}${p.autopay ? " · ⚡ tiền về là tự đánh dấu" : ""}</small></p>${payAccountNoteHtml(p)}`
               : ""
           }
           ${payCopyButtonsHtml(p, key)}
@@ -23855,6 +23875,7 @@ async function logoutLogin() {
   loginState.account = null;
   loginState.groups = [];
   renderLoginUi();
+  loadClaims();
   showToast("Đã đăng xuất");
   if (state.group) enterGroup().catch(() => {}); // host rights may need the login again
 }
@@ -23869,6 +23890,7 @@ async function deleteLoginAccount() {
     loginState.account = null;
     loginState.groups = [];
     renderLoginUi();
+    loadClaims();
     showToast("Đã xóa tài khoản đăng nhập");
     if (state.group) enterGroup().catch(() => {});
   } catch (err) {
@@ -23884,7 +23906,8 @@ async function handleLoginReturn() {
     await linkThisDevice();
     showToast(flag === "them" ? "Đã thêm cách đăng nhập ✓" : `Đã đăng nhập ✓ ${loginState.account?.name || ""}`.trim());
     if (!state.group && restorableGroups().length) openGroupGate();
-    if (state.group) enterGroup().catch(() => {}); // host rights may have changed
+    // Host rights may have changed; then: "which name in this group is you?"
+    if (state.group) enterGroup().then(() => offerClaim(true)).catch(() => {});
   } else if (flag === "gop") {
     openMergeQuestion();
   } else if (flag === "huy") {
@@ -23952,6 +23975,7 @@ function renderAccountCard() {
       <h3>Tài khoản: ${escapeHtml(acc.name || "bạn")}</h3>
       <p class="muted small">Đăng nhập bằng ${(acc.methods || []).map((m) => `<span class="account-method">${escapeHtml(m.label)}</span>`).join(" ")}</p>
     </div></div>
+    ${claimAccountRowHtml()}
     ${groups.length ? `<p class="small" style="margin:8px 0 4px;">Nhóm của bạn chưa mở trên máy này:</p><div class="account-groups">${loginGroupsHtml(groups)}</div>` : ""}
     <div class="account-actions">
       ${more ? `<button type="button" class="btn btn-secondary btn-sm" data-open-login="add">+ Thêm cách đăng nhập</button>` : ""}
@@ -24023,6 +24047,642 @@ function bindLoginEvents() {
     if (e.target.closest("#btn-login-copy-link")) {
       copyGroupText(location.href, "Đã sao chép link. Dán vào Chrome / Safari rồi đăng nhập nhé.");
     }
+  });
+}
+
+// ===== Tên của bạn trong nhóm (16/12/2026) =====
+// Right after logging in the person picks their name, reads what the group knows about it,
+// and says "Đúng, là tôi". A host confirms once. From then on only that person changes the
+// account money for the name is sent to. Nothing here is needed to pay or to see the group.
+
+const CLAIM_ASK_KEY = "smashpay.claimAsk"; // {groupId: do not open by itself before this time}
+const CLAIM_ASK_SNOOZE_MS = 7 * 24 * 3600 * 1000;
+const claimState = {
+  groupId: null,
+  data: null, // GET /api/claims
+  step: "pick", // pick | confirm | done | removed
+  picked: 0,
+  facts: null,
+  noName: false,
+  busy: false,
+  fresh: false, // opened right after a login
+  result: null, // what "Gỡ" / "Không phải tôi" gave back
+  lastStatus: "",
+  tick: 0,
+};
+
+function claimApi(url, options = {}) {
+  return api(url, { ...options, headers: { "X-Device-Key": signupDeviceKey(), ...(options.headers || {}) } });
+}
+
+function claimData() {
+  return state.group && claimState.groupId === state.group.id ? claimState.data : null;
+}
+
+function myClaim() {
+  return claimData()?.mine || null;
+}
+
+function claimIsMine(memberId) {
+  const mine = myClaim();
+  return Boolean(mine && mine.status === "approved" && Number(mine.member_id) === Number(memberId));
+}
+
+function claimOfMember(memberId) {
+  return (claimData()?.claimed || []).find((c) => Number(c.member_id) === Number(memberId)) || null;
+}
+
+async function loadClaims() {
+  if (!state.group) return;
+  const groupId = state.group.id;
+  // A phone that is neither logged in nor a host has nothing to ask about.
+  if (!loginState.account && state.group.role !== "owner") {
+    claimState.groupId = groupId;
+    claimState.data = null;
+    claimState.lastStatus = "";
+    renderClaimUi();
+    return;
+  }
+  try {
+    const data = await claimApi("/api/claims");
+    if (!state.group || state.group.id !== groupId) return;
+    const before = claimState.groupId === groupId ? claimState.lastStatus : "";
+    const beforeName = claimState.groupId === groupId ? claimState.data?.mine?.member_name || "" : "";
+    claimState.groupId = groupId;
+    claimState.data = data;
+    const now = data.mine?.status || "";
+    claimState.lastStatus = now;
+    if (before === "pending" && now === "approved") {
+      showToast(`Host đã duyệt: bạn là ${data.mine.member_name}`);
+      setMe(data.mine.member_id);
+      loadMembers().catch(() => {});
+    } else if (before === "pending" && !now) {
+      showToast(`Host chưa xác nhận tên ${beforeName}. Bạn chọn lại ở Nhóm → Cài đặt nhé.`);
+    } else if (before === "approved" && !now) {
+      showToast(`Bạn không còn giữ tên ${beforeName} trong nhóm này.`);
+      loadMembers().catch(() => {});
+    }
+    renderClaimUi();
+  } catch (_) {}
+}
+
+function claimLiveTick() {
+  // Rides on the 4-second refresh: a host waiting for requests and a person waiting for
+  // the host's answer look every ~30 seconds, nobody else asks at all.
+  claimState.tick += 1;
+  if (claimState.tick % 8 || document.hidden || !state.group) return;
+  if (state.group.role === "owner" || myClaim()?.status === "pending") loadClaims();
+}
+
+function claimAskMap() {
+  try {
+    return JSON.parse(localStorage.getItem(CLAIM_ASK_KEY) || "{}") || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function snoozeClaimAsk() {
+  if (!state.group) return;
+  const all = claimAskMap();
+  all[state.group.id] = Date.now() + CLAIM_ASK_SNOOZE_MS;
+  localStorage.setItem(CLAIM_ASK_KEY, JSON.stringify(all));
+}
+
+function claimAskBlocked() {
+  const body = document.body.classList;
+  if (body.contains("on-scoreboard") || body.contains("in-fullscreen") || body.contains("gate-open") || body.contains("group-locked")) return true;
+  return Boolean(document.querySelector(".modal-backdrop:not(.hidden)"));
+}
+
+// The sheet opens by itself right after a login, and once for a person who was already
+// logged in before names could be claimed. "Để sau" keeps it away for a week; the row in
+// Nhóm → Cài đặt is always there.
+async function offerClaim(afterLogin) {
+  if (!state.group || !loginState.account) return;
+  await loadClaims();
+  const data = claimData();
+  if (!data || !data.logged_in || data.mine || !data.names.length) return;
+  if (!afterLogin && Date.now() < Number(claimAskMap()[state.group.id] || 0)) return;
+  if (claimAskBlocked()) return;
+  snoozeClaimAsk();
+  openClaimSheet(Boolean(afterLogin));
+}
+
+function openClaimSheet(fresh = false) {
+  if (!state.group) return;
+  if (!loginState.account) {
+    openLogin("account");
+    return;
+  }
+  const names = claimData()?.names || [];
+  const here = getMe();
+  claimState.step = "pick";
+  claimState.fresh = fresh;
+  claimState.noName = false;
+  claimState.facts = null;
+  claimState.result = null;
+  claimState.picked = names.some((n) => n.id === here && !n.taken) ? here : 0;
+  renderClaimSheet();
+  openModal("modal-claim");
+  trackMonetizationEvent("name_claim", fresh ? "open_login" : "open");
+  if (!claimData()) loadClaims().then(renderClaimSheet);
+}
+
+function claimProviderMark(provider) {
+  const p = String(provider || "");
+  return p === "Facebook" ? "f" : p.charAt(0).toUpperCase() || "?";
+}
+
+function claimAccountHtml(person, tail = "") {
+  if (!person) return "";
+  const sub = [person.hint || person.provider, tail].filter(Boolean).join(" · ");
+  return `<div class="ck-acct"><span class="ck-g">${escapeHtml(claimProviderMark(person.provider))}</span><div><strong>${escapeHtml(
+    person.name || "Bạn"
+  )}</strong><small>${escapeHtml(sub)}</small></div></div>`;
+}
+
+function claimAvatar(name, id, cls = "") {
+  return `<span class="ck-av ${cls}" style="${getAvatarStyle(name, id)}">${getInitials(name)}</span>`;
+}
+
+function claimPlayedText(n) {
+  const kind = n.is_regular ? "Cố định" : "Khách";
+  if (!n.sessions) return `${kind} · chưa đi buổi nào`;
+  return `${kind} · ${n.sessions} buổi${n.last_played ? ` · gần nhất ${shortDateVi(n.last_played)}` : ""}`;
+}
+
+function claimPickHtml() {
+  const data = claimData();
+  if (!data) return `<p class="muted small">Đang tải danh sách tên…</p>`;
+  const here = getMe();
+  const rows = data.names
+    .map((n) => {
+      const on = claimState.picked === n.id;
+      const tag = n.id === here && !n.taken ? `<em class="ck-tag">Máy này đang dùng tên này</em>` : "";
+      if (n.taken) {
+        return `<div class="ck-row is-taken">${claimAvatar(n.name, n.id)}<div class="ck-row-main"><strong>${escapeHtml(n.name)}</strong>
+          <small>Đã có người nhận tên này</small>
+          <button type="button" class="ck-link" data-claim-pick="${n.id}" data-claim-go="1">Đây là tên của tôi?</button></div></div>`;
+      }
+      return `<button type="button" class="ck-row ${on ? "is-on" : ""}" data-claim-pick="${n.id}" role="radio" aria-checked="${on}">
+        ${claimAvatar(n.name, n.id)}<span class="ck-row-main"><strong>${escapeHtml(n.name)}${tag}</strong><small>${escapeHtml(
+          claimPlayedText(n)
+        )}</small></span><span class="ck-radio ${on ? "on" : ""}"></span></button>`;
+    })
+    .join("");
+  const host = state.group.role === "owner";
+  const none = claimState.noName
+    ? `<p class="ck-none-note">${
+        host
+          ? "Thêm tên của bạn ở Nhóm → Thành viên → Thêm thành viên, rồi quay lại đây chọn."
+          : "Nhắn host thêm tên bạn vào nhóm (Nhóm → Thành viên → Thêm thành viên), rồi quay lại đây chọn."
+      }</p>`
+    : `<button type="button" class="ck-none" data-claim-none>Tôi chưa có tên trong danh sách</button>`;
+  return `${claimAccountHtml(data.person, claimState.fresh ? "vừa đăng nhập" : "đang đăng nhập")}
+    <h3 class="ck-h">Bạn là ai trong ${/^nhóm\s/i.test(state.group.name) ? "" : "nhóm "}${escapeHtml(state.group.name)}?</h3>
+    <p class="ck-lead">Chọn đúng tên của mình. Host xác nhận một lần, sau đó máy nào bạn đăng nhập cũng nhớ.</p>
+    <div class="ck-list" role="radiogroup" aria-label="Tên trong nhóm">${rows || `<p class="muted small" style="padding:10px 12px;">Nhóm chưa có tên nào.</p>`}</div>
+    ${none}
+    <div class="ck-actions">
+      <button type="button" class="btn btn-primary" data-claim-next ${claimState.picked ? "" : "disabled"}>Tiếp tục</button>
+      <button type="button" class="btn btn-ghost" data-claim-later>Để sau</button>
+    </div>`;
+}
+
+function claimBankFact(m) {
+  if (!m || !m.account_no) return "Chưa có số tài khoản";
+  const tail = String(m.account_no).slice(-4);
+  let who = "";
+  if (m.bank_self) who = "chính chủ nhập";
+  else if (m.bank_changed_at) who = `${/host/i.test(m.bank_changed_by || "") ? "host nhập" : "cập nhật"} ${shortDateVi(String(m.bank_changed_at).slice(0, 10))}`;
+  return `${escapeHtml(m.bank_id || "")} •••• ${escapeHtml(tail)}${who ? `<i>${escapeHtml(who)}</i>` : ""}`;
+}
+
+function claimFactsRows(id) {
+  const f = claimState.facts;
+  const rows = [];
+  if (f && f.id === id) {
+    const [y, mo] = String(f.since || "").split("-");
+    rows.push(["Trong nhóm từ", `${mo && y ? `${mo}/${y} · ` : ""}${f.is_regular ? "thành viên cố định" : "khách vãng lai"}`]);
+    let went = "Chưa đi buổi nào";
+    if (f.sessions) {
+      const day = f.last_played ? new Date(`${f.last_played}T00:00:00`) : null;
+      const last = day && !Number.isNaN(day.getTime()) ? ` · gần nhất ${WEEKDAYS_VI[day.getDay()]}, ${shortDateVi(f.last_played)}` : "";
+      went = `${f.sessions} buổi${last}`;
+    }
+    rows.push(["Đã đi", went]);
+    if ((f.with || []).length) rows.push(["Hay đánh cùng", escapeHtml(f.with.join(", "))]);
+  }
+  const rated = rankingState.groupId === state.group.id ? (rankingState.data?.ratings || []).find((r) => Number(r.member_id) === id) : null;
+  if (rated && rated.matches) rows.push(["Trận đã lưu", `${rated.matches} trận · ${Number(rated.rating).toLocaleString("vi-VN")} điểm`]);
+  if (debtsState.groupId === state.group.id && debtsState.data) {
+    const mine = debtPairs().filter((p) => Number(p.from_member_id) === id);
+    const total = mine.reduce((sum, p) => sum + Number(p.total || 0), 0);
+    const nights = new Set(mine.flatMap((p) => (p.items || []).map((i) => i.session_id))).size;
+    rows.push(["Đang nợ", total ? `${vnd(total)} (${nights} buổi)` : "Không còn nợ"]);
+  }
+  rows.push(["Nhận tiền vào", claimBankFact(state.members.find((m) => Number(m.id) === id))]);
+  return rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+}
+
+function claimConfirmHtml() {
+  const data = claimData();
+  const n = (data?.names || []).find((x) => x.id === claimState.picked);
+  if (!n) return claimPickHtml();
+  const host = state.group.role === "owner";
+  const what = n.taken
+    ? `<div class="ck-what is-amber">${iconImg("key")}<div><strong>Tên này đang có người khác nhận</strong>
+        <ul><li>Host sẽ thấy cả hai người cạnh nhau và chọn một.</li><li>Trong lúc chờ, chưa có gì thay đổi.</li></ul></div></div>`
+    : `<div class="ck-what">${iconImg("key")}<div><strong>${host ? "Khi bạn nhận tên này" : "Sau khi host duyệt"}</strong>
+        <ul><li>Chỉ bạn sửa được số tài khoản nhận tiền của tên này. Host cũng không sửa được.</li>
+        <li>Máy nào bạn đăng nhập cũng tự biết bạn là ${escapeHtml(n.name)}.</li>
+        <li>Chọn nhầm vẫn đổi lại được ở Nhóm → Cài đặt.</li></ul></div></div>`;
+  const foot = n.taken || !host ? "Chưa có gì thay đổi cho tới khi host duyệt." : "Máy này là host nên tên được nhận ngay, không cần chờ duyệt.";
+  return `<h3 class="ck-h">Đây có phải là bạn?</h3>
+    <div class="ck-id"><div class="ck-id-head">${claimAvatar(n.name, n.id, "lg")}<div><strong>${escapeHtml(n.name)}</strong><small>${escapeHtml(
+      state.group.name
+    )}</small></div></div><dl class="ck-facts">${claimFactsRows(n.id)}</dl></div>
+    ${what}
+    <div class="ck-actions">
+      <button type="button" class="btn btn-primary" data-claim-yes ${claimState.busy ? "disabled" : ""}>Đúng, là tôi</button>
+      <button type="button" class="btn btn-secondary" data-claim-back>Chọn lại</button>
+    </div>
+    <p class="ck-foot">${foot}</p>`;
+}
+
+function claimDoneHtml() {
+  const mine = myClaim();
+  if (!mine) return claimPickHtml();
+  const m = state.members.find((x) => Number(x.id) === Number(mine.member_id));
+  if (mine.status === "approved") {
+    const bank = m && m.account_no
+      ? `<p class="ck-lead">Số tài khoản đang ghi cho tên này: <strong>${escapeHtml(m.bank_id || "")} •••• ${escapeHtml(
+          String(m.account_no).slice(-4)
+        )}</strong>. Mở ra kiểm tra, đúng thì bấm Lưu để xác nhận là của bạn.</p>`
+      : `<p class="ck-lead">Tên này chưa có số tài khoản. Thêm vào để người khác chuyển tiền cho bạn bằng mã QR.</p>`;
+    return `<div class="ck-done">${claimAvatar(mine.member_name, mine.member_id, "lg")}<h3 class="ck-h">Bạn đang là ${escapeHtml(mine.member_name)}</h3></div>
+      ${bank}
+      <div class="ck-actions">
+        <button type="button" class="btn btn-primary" data-claim-bank>${m && m.account_no ? "Kiểm tra số tài khoản" : "Thêm số tài khoản"}</button>
+        <button type="button" class="btn btn-ghost" data-close-modal="modal-claim">Xong</button>
+      </div>`;
+  }
+  return `<div class="ck-done">${claimAvatar(mine.member_name, mine.member_id, "lg")}<h3 class="ck-h">Đã gửi cho host</h3></div>
+    <p class="ck-lead">Đang chờ host xác nhận bạn là <strong>${escapeHtml(mine.member_name)}</strong>. Nhắn host một tiếng cho nhanh. Trong lúc chờ, bạn vẫn xem nhóm và trả tiền như thường.</p>
+    <div class="ck-actions"><button type="button" class="btn btn-primary" data-close-modal="modal-claim">Xong</button></div>`;
+}
+
+function claimPaidListHtml(result) {
+  const paid = result?.paid_during || [];
+  if (!paid.length) return "";
+  const total = paid.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  return `<div class="ck-what is-amber">${iconImg("moneylog")}<div><strong>${paid.length} lượt đã trả trong lúc gắn tên · ${vnd(total)}</strong>
+      <ul>${paid
+        .map((p) => `<li>${escapeHtml(p.from_name)} ${vnd(p.amount)} · ${escapeHtml(p.title)}${p.played_at ? ` (${shortDateVi(p.played_at)})` : ""}</li>`)
+        .join("")}</ul>
+      <p class="ck-note">App không giữ tiền nên không hoàn được. Nhóm tự đối chiếu với người vừa rời tên này.</p></div></div>`;
+}
+
+function claimRemovedHtml() {
+  const r = claimState.result || {};
+  return `<h3 class="ck-h">${escapeHtml(r.title || "Đã gỡ")}</h3>
+    <p class="ck-lead">${
+      r.restored
+        ? "Số tài khoản người đó tự điền đã rời khỏi tên này. Tên này trở lại số trước đó (nếu có). Cạnh mã QR sẽ có dòng “Số tài khoản vừa đổi” trong 7 ngày."
+        : "Số tài khoản của tên này giữ nguyên."
+    } Nhật ký tiền đã ghi lại.</p>
+    ${claimPaidListHtml(r)}
+    <div class="ck-actions"><button type="button" class="btn btn-primary" data-close-modal="modal-claim">Xong</button></div>`;
+}
+
+function renderClaimSheet() {
+  const body = document.getElementById("claim-body");
+  if (!body || !state.group) return;
+  const html = { pick: claimPickHtml, confirm: claimConfirmHtml, done: claimDoneHtml, removed: claimRemovedHtml }[claimState.step] || claimPickHtml;
+  const title = document.getElementById("claim-title");
+  if (title) title.textContent = claimState.step === "removed" ? "Nhận tên trong nhóm" : "Tên của bạn trong nhóm";
+  body.innerHTML = html();
+}
+
+async function claimGoConfirm() {
+  if (!claimState.picked) return;
+  claimState.step = "confirm";
+  claimState.facts = null;
+  renderClaimSheet();
+  const id = claimState.picked;
+  if (rankingState.groupId !== state.group.id && typeof loadRanking === "function") loadRanking().catch(() => {});
+  try {
+    const facts = await claimApi(`/api/claims/names/${id}`);
+    if (claimState.picked !== id || claimState.step !== "confirm") return;
+    claimState.facts = facts;
+    renderClaimSheet();
+  } catch (_) {}
+}
+
+async function claimSayYes() {
+  if (claimState.busy || !claimState.picked) return;
+  claimState.busy = true;
+  renderClaimSheet();
+  try {
+    const data = await claimApi("/api/claims", { method: "POST", body: JSON.stringify({ member_id: claimState.picked }) });
+    claimState.groupId = state.group.id;
+    claimState.data = data;
+    claimState.lastStatus = data.mine?.status || "";
+    claimState.step = "done";
+    if (data.mine) setMe(data.mine.member_id);
+    if (data.mine?.status === "approved") await loadMembers().catch(() => {});
+  } catch (err) {
+    showToast(err.message);
+  }
+  claimState.busy = false;
+  renderClaimSheet();
+  renderClaimUi();
+}
+
+async function claimRelease() {
+  const mine = myClaim();
+  if (!mine) return;
+  const held = mine.status === "approved";
+  const ask = held
+    ? `Bạn không phải ${mine.member_name}? Tên này sẽ rời khỏi tài khoản của bạn. Số tài khoản bạn tự điền (nếu có) cũng rời theo, tên này trở lại số trước đó. Nhận tên khác phải được host duyệt lại.`
+    : `Huỷ yêu cầu nhận tên ${mine.member_name}?`;
+  if (!confirm(ask)) return;
+  try {
+    const data = await claimApi("/api/claims/mine/release", { method: "POST", body: "{}" });
+    claimState.data = data;
+    claimState.lastStatus = "";
+    renderClaimUi();
+    if (held) {
+      await loadMembers().catch(() => {});
+      claimState.step = "removed";
+      claimState.result = { title: `Bạn không còn là ${mine.member_name}`, restored: data.restored, paid_during: data.paid_during };
+      renderClaimSheet();
+      openModal("modal-claim");
+    } else {
+      showToast("Đã huỷ yêu cầu.");
+    }
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function claimAnswer(claimId, action) {
+  const data = claimData();
+  const row = (data?.pending || []).find((c) => c.id === claimId);
+  if (!row) return;
+  if (action === "approve" && row.holder) {
+    const ok = confirm(
+      `Duyệt ${row.person.name} là ${row.member_name}? ${row.holder.person.name} sẽ rời tên này; số tài khoản người đó tự điền (nếu có) cũng rời theo.`
+    );
+    if (!ok) return;
+  }
+  try {
+    const next = await claimApi(`/api/claims/${claimId}/${action}`, { method: "POST", body: "{}" });
+    claimState.data = next;
+    renderClaimUi();
+    await loadMembers().catch(() => {});
+    showToast(action === "approve" ? `Đã duyệt: ${row.person.name} là ${row.member_name}` : "Đã trả lời: không phải.");
+  } catch (err) {
+    showToast(err.message);
+    loadClaims();
+  }
+}
+
+async function claimRemove(claimId) {
+  const row = (claimData()?.claimed || []).find((c) => c.id === claimId);
+  if (!row) return;
+  const ok = confirm(
+    `Gỡ ${row.person.name} khỏi tên ${row.member_name}? Số tài khoản người đó tự điền (nếu có) rời khỏi tên này, tên trở lại số trước đó. Người đó muốn nhận tên khác phải được duyệt lại.`
+  );
+  if (!ok) return;
+  try {
+    const next = await claimApi(`/api/claims/${claimId}/remove`, { method: "POST", body: "{}" });
+    claimState.data = next;
+    closeModal("modal-member");
+    await loadMembers().catch(() => {});
+    renderClaimUi();
+    claimState.step = "removed";
+    claimState.result = { title: `Đã gỡ ${row.person.name} khỏi tên ${row.member_name}`, restored: next.restored, paid_during: next.paid_during };
+    renderClaimSheet();
+    openModal("modal-claim");
+  } catch (err) {
+    showToast(err.message);
+    loadClaims();
+  }
+}
+
+function claimRequestHtml(c) {
+  const kind = `${c.is_regular ? "Thành viên cố định" : "Khách vãng lai"} · ${c.sessions ? `${c.sessions} buổi` : "chưa đi buổi nào"}`;
+  const proof = (c.lines || []).map((l) => `<li class="${l.ok ? "ok" : "no"}">${escapeHtml(l.text)}</li>`).join("");
+  const holder = c.holder
+    ? `<p class="ck-holder">Tên này đang gắn với <strong>${escapeHtml(c.holder.person.name)}</strong>${
+        c.holder.person.hint ? ` · ${escapeHtml(c.holder.person.hint)}` : ""
+      }${c.holder.since ? ` từ ${shortDateVi(c.holder.since)}` : ""}. Chọn một trong hai người: duyệt người mới thì người cũ rời tên này.</p>`
+    : "";
+  const buttons = c.warn
+    ? `<p class="ck-ask">Nên hỏi lại người này trước khi duyệt.</p>
+       <div class="ck-actions"><button type="button" class="btn btn-secondary" data-claim-decline="${c.id}">Không phải</button>
+       <button type="button" class="btn btn-ghost" data-claim-approve="${c.id}">Vẫn duyệt</button></div>`
+    : `<div class="ck-actions"><button type="button" class="btn btn-primary" data-claim-approve="${c.id}">Duyệt</button>
+       <button type="button" class="btn btn-secondary" data-claim-decline="${c.id}">Không phải</button></div>`;
+  return `<div class="ck-req ${c.warn ? "is-warn" : ""}">
+    <div class="ck-pair">${claimAccountHtml(c.person)}
+      <div class="ck-claim"><span class="ck-arrow">nhận tên</span>${claimAvatar(c.member_name, c.member_id)}<div><strong>${escapeHtml(
+        c.member_name
+      )}</strong><small>${escapeHtml(kind)}</small></div></div></div>
+    ${holder}<ul class="ck-proof">${proof}</ul>${buttons}</div>`;
+}
+
+function renderClaimsCard() {
+  const card = document.getElementById("claims-card");
+  const banner = document.getElementById("claims-banner");
+  const pending = state.group?.role === "owner" ? claimData()?.pending || [] : [];
+  if (banner) {
+    banner.classList.toggle("hidden", !pending.length);
+    banner.textContent = pending.length === 1 ? `${pending[0].person.name} chờ xác nhận tên` : `${pending.length} người chờ xác nhận tên`;
+  }
+  if (!card) return;
+  card.classList.toggle("hidden", !pending.length);
+  if (!pending.length) {
+    card.innerHTML = "";
+    return;
+  }
+  card.innerHTML = `<h3 class="ck-h">${pending.length} người chờ xác nhận tên</h3>
+    <p class="ck-lead">Chỉ host thấy. Duyệt là cho người này tự giữ số tài khoản nhận tiền của tên đó.</p>
+    ${pending.map(claimRequestHtml).join("")}
+    <p class="ck-foot">Duyệt nhầm vẫn gỡ được: Nhóm → Thành viên → bấm Gỡ cạnh tên.</p>`;
+}
+
+// The row inside the account card (Nhóm → Cài đặt).
+function claimAccountRowHtml() {
+  const data = claimData();
+  if (!state.group || !loginState.account || !data || !data.logged_in) return "";
+  const mine = data.mine;
+  if (!mine) {
+    return `<div class="ck-mini is-empty">${iconImg("key")}<div><strong>Bạn chưa chọn tên trong nhóm này</strong>
+        <small>Chọn tên để tự giữ số tài khoản nhận tiền của mình.</small></div>
+      <button type="button" class="btn btn-primary btn-xs" data-claim-open>Chọn tên</button></div>`;
+  }
+  const av = claimAvatar(mine.member_name, mine.member_id);
+  if (mine.status === "pending") {
+    return `<div class="ck-mini">${av}<div><strong>Đang chờ host duyệt: ${escapeHtml(mine.member_name)}</strong>
+        <small>Gửi ${shortDateVi(String(mine.created_at || "").slice(0, 10))} · chưa có gì thay đổi</small></div>
+      <button type="button" class="btn btn-secondary btn-xs" data-claim-release>Huỷ</button></div>`;
+  }
+  const m = state.members.find((x) => Number(x.id) === Number(mine.member_id));
+  const bank = m && m.account_no ? `${m.bank_id || ""} •••• ${String(m.account_no).slice(-4)}` : "chưa có số tài khoản";
+  return `<div class="ck-mini">${av}<div><strong>Bạn đang là ${escapeHtml(mine.member_name)}</strong>
+      <small>Host duyệt ${shortDateVi(String(mine.decided_at || "").slice(0, 10))} · ${escapeHtml(bank)}</small></div>
+    <button type="button" class="btn btn-secondary btn-xs" data-claim-release>Không phải tôi</button></div>
+    <button type="button" class="btn btn-secondary btn-sm ck-bank-btn" data-claim-bank>${iconImg("bank")} ${
+      m && m.account_no ? "Sửa số tài khoản nhận tiền" : "Thêm số tài khoản nhận tiền"
+    }</button>`;
+}
+
+function renderClaimUi() {
+  renderClaimsCard();
+  if (typeof renderAccountCard === "function") renderAccountCard();
+  if (state.members.length) renderMembers();
+  const modal = document.getElementById("modal-claim");
+  if (modal && !modal.classList.contains("hidden") && claimState.step === "pick") renderClaimSheet();
+}
+
+// A name somebody holds: only that person types its account. Everybody else sees why the
+// fields are closed; a host also sees who holds it and can take the claim away.
+function memberBankLockHtml(m) {
+  const host = state.group?.role === "owner";
+  if (m && m.claimed) {
+    if (claimIsMine(m.id)) {
+      const typed = m.account_no && !m.bank_self;
+      return {
+        locked: false,
+        html: `${iconImg("key")}<div><strong>Chỉ bạn sửa được số tài khoản của tên này</strong>
+          <small>${typed ? "Số đang ghi do người khác nhập. Đúng là của bạn thì bấm Lưu để xác nhận." : "Host cũng không sửa thay được."}</small></div>`,
+      };
+    }
+    const c = claimOfMember(m.id);
+    if (host && c) {
+      return {
+        locked: true,
+        html: `${iconImg("key")}<div><strong>Gắn với ${escapeHtml(c.person.name)}</strong>
+          <small>${c.person.hint ? `${escapeHtml(c.person.hint)} · ` : ""}từ ${shortDateVi(c.since)} · số tài khoản do chính người này giữ, host không sửa thay được</small></div>
+          <button type="button" class="btn btn-secondary btn-xs" data-claim-remove="${c.id}">Gỡ</button>`,
+      };
+    }
+    return {
+      locked: true,
+      html: `${iconImg("key")}<div><strong>Tên này đã có người nhận</strong><small>Số tài khoản do chính người đó giữ sau khi đăng nhập.</small></div>`,
+    };
+  }
+  if (!host) {
+    return {
+      locked: true,
+      html: `${iconImg("key")}<div><strong>Số tài khoản nhận tiền: chỉ host thêm hoặc đổi</strong>
+        <small>${loginAvailable() ? "Là tên của bạn? Đăng nhập rồi nhận tên này ở Nhóm → Cài đặt để tự giữ số của mình." : "Nhờ host sửa giúp nhé."}</small></div>`,
+    };
+  }
+  return { locked: false, html: "" };
+}
+
+function applyMemberBankLock(m) {
+  const note = document.getElementById("member-claim-note");
+  const lock = memberBankLockHtml(m);
+  if (note) {
+    note.innerHTML = lock.html;
+    note.classList.toggle("hidden", !lock.html);
+    note.classList.toggle("is-locked", lock.locked);
+  }
+  ["custom-select-bank-trigger", "input-member-accno", "input-member-accname"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = lock.locked;
+  });
+  document.getElementById("custom-select-bank")?.classList.toggle("is-locked", lock.locked);
+}
+
+function memberClaimLineHtml(m) {
+  if (!m.claimed) return "";
+  const c = state.group?.role === "owner" ? claimOfMember(m.id) : null;
+  if (!c) return "";
+  return `<div class="member-claim-line">${iconImg("key")}<span>Gắn với <strong>${escapeHtml(c.person.name)}</strong>${
+    c.person.hint ? ` · ${escapeHtml(c.person.hint)}` : ""
+  } từ ${shortDateVi(c.since)}</span><button type="button" class="btn btn-secondary btn-xs" data-claim-remove="${c.id}">Gỡ</button></div>`;
+}
+
+const ACCOUNT_NOTICE_DAYS = 7;
+
+// Next to a QR: the number changed this week (ask before paying), or the person typed it.
+function accountNoteHtml(name, changedDay, self) {
+  if (changedDay) {
+    return {
+      fresh: true,
+      html: `Số tài khoản của ${escapeHtml(name)} vừa đổi ${shortDateVi(changedDay)}. Chưa chắc thì hỏi ${escapeHtml(name)} trước khi chuyển.`,
+    };
+  }
+  if (self) return { fresh: false, html: `✓ ${escapeHtml(name)} tự nhập số này sau khi đăng nhập.` };
+  return { fresh: false, html: "" };
+}
+
+function memberAccountChangedDay(m) {
+  if (!m || !m.account_no || !m.bank_changed_at) return "";
+  const when = new Date(String(m.bank_changed_at).replace(" ", "T") + "+07:00");
+  if (Number.isNaN(when.getTime()) || Date.now() - when.getTime() > ACCOUNT_NOTICE_DAYS * 86400000) return "";
+  return String(m.bank_changed_at).slice(0, 10);
+}
+
+function renderQrAccountNote(memberId) {
+  const el = document.getElementById("qr-account-note");
+  if (!el) return;
+  const m = state.members.find((x) => Number(x.id) === Number(memberId)) || (state.hiddenMembers || []).find((x) => Number(x.id) === Number(memberId));
+  const note = m && m.account_no ? accountNoteHtml(m.name, memberAccountChangedDay(m), Boolean(m.bank_self)) : { html: "" };
+  el.innerHTML = note.html;
+  el.classList.toggle("hidden", !note.html);
+  el.classList.toggle("is-fresh", Boolean(note.fresh));
+}
+
+function bindClaimEvents() {
+  document.addEventListener("click", (e) => {
+    const pick = e.target.closest("[data-claim-pick]");
+    if (pick) {
+      claimState.picked = Number(pick.dataset.claimPick);
+      if (pick.dataset.claimGo) claimGoConfirm();
+      else renderClaimSheet();
+      return;
+    }
+    if (e.target.closest("[data-claim-next]")) return void claimGoConfirm();
+    if (e.target.closest("[data-claim-back]")) {
+      claimState.step = "pick";
+      renderClaimSheet();
+      return;
+    }
+    if (e.target.closest("[data-claim-none]")) {
+      claimState.noName = true;
+      renderClaimSheet();
+      return;
+    }
+    if (e.target.closest("[data-claim-later]")) {
+      snoozeClaimAsk();
+      closeModal("modal-claim");
+      trackMonetizationEvent("name_claim", "later");
+      return;
+    }
+    if (e.target.closest("[data-claim-yes]")) return void claimSayYes();
+    if (e.target.closest("[data-claim-open]")) return void openClaimSheet(false);
+    if (e.target.closest("[data-claim-release]")) return void claimRelease();
+    if (e.target.closest("[data-claim-bank]")) {
+      const mine = myClaim();
+      closeModal("modal-claim");
+      if (mine) openEditMember(Number(mine.member_id));
+      return;
+    }
+    const approve = e.target.closest("[data-claim-approve]");
+    if (approve) return void claimAnswer(Number(approve.dataset.claimApprove), "approve");
+    const decline = e.target.closest("[data-claim-decline]");
+    if (decline) return void claimAnswer(Number(decline.dataset.claimDecline), "decline");
+    const remove = e.target.closest("[data-claim-remove]");
+    if (remove) return void claimRemove(Number(remove.dataset.claimRemove));
+    if (e.target.closest("#claim-body [data-close-modal]")) return void closeModal("modal-claim");
+    if (e.target.closest("#claims-banner")) goToGroupCard("claims-card");
   });
 }
 
