@@ -694,3 +694,8 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 | 8.10 Tự xác nhận đã trả qua SePay "để tắt sẵn" | **Làm gần đúng.** Tắt hẳn làm hỏng nhóm đã kết nối. | Công tắc `features.autopay` mặc định tắt; nhóm đã kết nối vẫn chạy. | Đồng ý (14/12/2026) |
 | 9 Thưởng tích cầu cho nhóm top đầu | **Làm có điều kiện.** Tích cầu đổi được ống cầu thật (tiền của chủ web), nên dễ bị dựng buổi giả để lấy thưởng. | Thưởng 6 / 4 / 2 quả cho hạng 1–3 chỉ khi bảng có ≥ 5 nhóm, nhóm tham gia trước khi tháng kết thúc, từ 1/1/2027; chốt ngày 4 tháng sau; đổi ống vẫn do chủ web duyệt tay. | |
 | 10.4 Chụp hoá đơn / ảnh chuyển khoản để đọc số tiền | **Từ chối.** Hoá đơn quán chỉ ghi tên món và tổng, không ghi ai uống gì, nên đọc được ảnh vẫn không chia được món riêng. Phần đó đã có 10.3 (mỗi người tự thêm món), còn tổng tiền thì gõ "450k" (10.2) nhanh hơn chụp, chờ đọc rồi sửa số. Làm thêm cần khoá API trả phí hoặc Tesseract.js (~10 MB tải về máy, đọc kém hoá đơn giấy). | Dùng 10.2 + 10.3. Nếu sau này cần: chụp hoá đơn → danh sách món → mỗi người bấm nhận món của mình trên link trả tiền (Haiku 5.5 ~10đ / ảnh). | |
+
+### 15/12/2026 tối — chủ web duyệt thiết kế thẻ trên ảnh (`v=5.37`)
+
+Chủ web xem 7 ảnh thiết kế rồi chọn: **Hợp với bạn = phương án B** (một danh sách có vạch mảnh, "Ẩn bớt gợi ý" thay cho × từng dòng); **Công nợ chưa trả = bản gọn** đã đề xuất; **Bản tin Khám phá giữ ảnh nền như cũ** (không đổi thành danh sách ảnh nhỏ, "để tránh tất cả như một gây chán") nhưng chữ và nút nằm ngay trên nền; **mọi nút vuông thành nút bo tròn**. Chi tiết ở `AGENTS.md` mục 5.17. Đã kiểm ở 375×812 và máy tính; 516 test qua.
+

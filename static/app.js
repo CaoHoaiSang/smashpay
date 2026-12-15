@@ -2313,7 +2313,7 @@ const TASTE_FOCUS_WHY = {
   control: "lối điều cầu thắng ở lưới và cú phông hết sân",
   allround: "lối toàn diện cần đôi chân tới cầu sớm",
 };
-const tasteState = { editing: false, draft: {}, open: "", rec: null, recKey: "", recBusy: false, asked: false };
+const tasteState = { editing: false, draft: {}, open: "", rec: null, recKey: "", recBusy: false, asked: false, pruning: false };
 
 function taste() {
   return window.SmashTaste || null;
@@ -2501,23 +2501,27 @@ function tasteDrillsHtml(focus) {
 function tasteRowHtml({ id, icon, kicker, more = "", title, sub = "", why, action, open = null, extra = "" }) {
   if (taste()?.isHidden(`row:${id}`)) return "";
   const art = icon.includes("/") ? `<img class="ico" src="${icon}" alt="" aria-hidden="true" />` : iconImg(icon);
-  // Compact on purpose: the whole row is the button (no row of buttons under it), the icon is
-  // small, each text is one or two short lines, and what opens (drills) uses the full width.
-  // open: null = goes somewhere else; true / false = unfolds in place.
+  // One list with hairlines (the owner picked this layout, 15/12/2026): the whole row is the
+  // button, three one-line texts (label · detail, title, reason), a chevron at the end. No "×"
+  // on the rows: "Ẩn bớt gợi ý" under the list turns every row into a "tap to hide" row.
+  // open: null = goes somewhere else; true / false = unfolds in place (full width).
+  const pruning = tasteState.pruning;
+  const side = [sub, more].filter(Boolean).join(" · ");
+  const attrs = pruning
+    ? ` data-taste="hide" data-taste-row="${id}" aria-label="Ẩn gợi ý: ${escapeHtml(kicker)}"`
+    : ` data-taste="${action}"${open === null ? "" : ` aria-expanded="${open}"`}`;
   return `
-    <div class="taste-row${open === null ? "" : " is-fold"}${open ? " is-open" : ""}" data-taste-row-id="${id}">
-      <button type="button" class="taste-row-open" data-taste="${action}"${open === null ? "" : ` aria-expanded="${open}"`}>
+    <div class="taste-row${open === null ? "" : " is-fold"}${open && !pruning ? " is-open" : ""}${pruning ? " is-pruning" : ""}" data-taste-row-id="${id}">
+      <button type="button" class="taste-row-open"${attrs}>
         <span class="taste-row-ico">${art}</span>
         <span class="taste-row-main">
-          <small>${escapeHtml(kicker)}${more ? `<i> · ${escapeHtml(more)}</i>` : ""}</small>
+          <small>${escapeHtml(kicker)}${side ? `<i> · ${escapeHtml(side)}</i>` : ""}</small>
           <strong>${escapeHtml(title)}</strong>
-          ${sub ? `<span>${escapeHtml(sub)}</span>` : ""}
           <em>Vì ${escapeHtml(why)}</em>
         </span>
-        <span class="taste-row-go" aria-hidden="true">›</span>
+        <span class="taste-row-go" aria-hidden="true">${pruning ? "×" : "›"}</span>
       </button>
-      <button type="button" class="taste-row-hide" data-taste="hide" data-taste-row="${id}" aria-label="Không quan tâm gợi ý này" title="Không quan tâm">×</button>
-      ${extra}
+      ${pruning ? "" : extra}
     </div>`;
 }
 
@@ -2542,8 +2546,8 @@ function tasteRowsHtml(values) {
           more: (rec.rackets || []).length > 1 ? `+${rec.rackets.length - 1} cây khác` : "",
           title: `${top.brand} ${top.model}`,
           sub: `${Math.round(top.score)}% hợp${price}${p.balance_text ? ` · ${p.balance_text}` : ""}`,
-          // No budget in the profile: say which one the pick assumes instead of passing it off as theirs.
-          why: values.racket_budget ? who : `${who}; chưa biết ngân sách nên lấy tầm 700k – 1,5 triệu`,
+          // The reason is one line; the budget the pick assumes is said under "Vì sao…".
+          why: who,
           action: "racket",
         })
       );
@@ -2638,7 +2642,10 @@ function renderTasteCard() {
   // The "×" on a row is small and easy to hit by accident, so a hidden row always leaves a
   // way back, not only when every row is gone.
   const hiddenRows = ["racket", "strings", "train", "explore", "shoes"].filter((id) => t.isHidden(`row:${id}`)).length;
+  if (!rows) tasteState.pruning = false;
   const saved = profile.at ? `${profile.at.slice(8, 10)}/${profile.at.slice(5, 7)}` : "";
+  // No budget in the profile: say which one the racket pick assumes instead of passing it off as theirs.
+  const assumed = !values.racket_budget && !t.isHidden("row:racket") ? " Chưa biết ngân sách nên vợt đang lấy tầm 700k – 1,5 triệu." : "";
   box.innerHTML = `
     <section class="taste-card" aria-label="Hợp với bạn">
       <div class="taste-head">
@@ -2648,22 +2655,26 @@ function renderTasteCard() {
       </div>
       <p class="taste-sum">${tasteValueLabels(values).map(escapeHtml).join(" · ")}</p>
       ${q ? tasteAskHtml(q) : ""}
+      ${tasteState.pruning ? `<p class="taste-prune-hint">Bấm vào gợi ý bạn không quan tâm để ẩn nó 60 ngày.</p>` : ""}
       <div class="taste-rows">${rows}</div>
       ${
         hiddenRows
           ? `<p class="taste-hidden">${rows ? `Đã ẩn ${hiddenRows} gợi ý.` : "Bạn đã ẩn hết gợi ý."} <button type="button" class="link-btn" data-taste="showall">Hiện lại</button></p>`
           : ""
       }
-      <details class="taste-about">
-        <summary>Vì sao tôi thấy các gợi ý này?</summary>
-        <p>Vì bạn đã lưu hồ sơ này${saved ? ` ngày ${saved}` : ""} (${
-          profile.via === "ask" ? "bạn bấm “Đúng, nhớ giúp mình”" : profile.via === "save" ? "bạn tự lưu trong Tư vấn" : "bạn tự sửa"
-        }). Hồ sơ chỉ nằm trên máy này. Khi lấy gợi ý, app chỉ gửi các lựa chọn, không kèm tên, nhóm hay mã máy, và máy chủ không lưu lại.</p>
-        <div class="taste-actions">
-          <button type="button" class="btn btn-ghost btn-xs" data-taste="forget">Xoá hồ sơ</button>
-          <button type="button" class="btn btn-ghost btn-xs" data-taste="off">Tắt ghi nhớ</button>
-        </div>
-      </details>
+      <div class="taste-foot">
+        <details class="taste-about">
+          <summary>Vì sao tôi thấy các gợi ý này?</summary>
+          <p>Vì bạn đã lưu hồ sơ này${saved ? ` ngày ${saved}` : ""} (${
+            profile.via === "ask" ? "bạn bấm “Đúng, nhớ giúp mình”" : profile.via === "save" ? "bạn tự lưu trong Tư vấn" : "bạn tự sửa"
+          }).${assumed} Hồ sơ chỉ nằm trên máy này. Khi lấy gợi ý, app chỉ gửi các lựa chọn, không kèm tên, nhóm hay mã máy, và máy chủ không lưu lại.</p>
+          <div class="taste-actions">
+            <button type="button" class="btn btn-ghost btn-xs" data-taste="forget">Xoá hồ sơ</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-taste="off">Tắt ghi nhớ</button>
+          </div>
+        </details>
+        ${rows ? `<button type="button" class="taste-prune" data-taste="prune">${tasteState.pruning ? "Xong" : "Ẩn bớt gợi ý"}</button>` : ""}
+      </div>
     </section>`;
   if (q) tasteAskSeen();
 }
@@ -2764,6 +2775,9 @@ function onTasteClick(e) {
     t.hide(`row:${btn.dataset.tasteRow}`);
     trackMonetizationEvent("taste", "hide");
     showToast("Đã ẩn gợi ý này trong 60 ngày. Bấm “Hiện lại” bên dưới nếu lỡ tay.");
+  } else if (action === "prune") {
+    tasteState.pruning = !tasteState.pruning;
+    tasteState.open = "";
   } else if (action === "showall") {
     t.showAll();
   } else if (action === "train" || action === "explore") {
@@ -2788,27 +2802,30 @@ function renderDiscover() {
   requestAnimationFrame(() => moveDiscoverInk());
 }
 
-// Feed card of Khám phá (15/12/2026): a pastel cover with a cute illustration, a chip for
-// where it comes from, the title, two lines of text and one round button.
+// Feed card of Khám phá: the pastel background with a cute illustration IS the card (the
+// owner kept the picture so the feed does not look like every other list, 15/12/2026); the
+// chip, title, text and the round button all sit on it, so there is no white half below.
 // tone: mint · sky · peach · lilac · sun · pink. icon: a name in static/img/icons.
 function discoverCard({ kicker, title, body, label, attrs, icon = "", tone = "mint", date = "", fresh = false }) {
   return `
-    <article class="card discover-card dc-${tone}">
-      <div class="dc-cover">
+    <article class="card discover-card dc-${tone}${icon ? "" : " dc-plain"}">
+      <span class="dc-blob" aria-hidden="true"></span>
+      <span class="dc-spark dc-spark-1" aria-hidden="true"></span>
+      <span class="dc-spark dc-spark-2" aria-hidden="true"></span>
+      ${icon ? `<img class="dc-art" src="/static/img/icons/${icon}.svg" alt="" aria-hidden="true" />` : ""}
+      <div class="dc-top">
         <div class="dc-meta">
           ${kicker ? `<span class="dc-kicker">${kicker}</span>` : ""}
           ${fresh ? `<span class="dc-new">Mới</span>` : ""}
         </div>
-        ${date ? `<span class="dc-date">${date}</span>` : ""}
-        <span class="dc-blob" aria-hidden="true"></span>
-        <span class="dc-spark dc-spark-1" aria-hidden="true"></span>
-        <span class="dc-spark dc-spark-2" aria-hidden="true"></span>
-        ${icon ? `<img class="dc-art" src="/static/img/icons/${icon}.svg" alt="" aria-hidden="true" />` : ""}
+        <h4>${title}</h4>
       </div>
       <div class="dc-body">
-        <h4>${title}</h4>
         ${body ? `<p>${body}</p>` : ""}
-        ${label ? `<button type="button" class="dc-cta" ${attrs}><span>${label}</span><i aria-hidden="true">›</i></button>` : ""}
+        <div class="dc-foot">
+          ${label ? `<button type="button" class="dc-cta" ${attrs}><span>${label}</span><i aria-hidden="true">›</i></button>` : "<span></span>"}
+          ${date ? `<span class="dc-date">${date}</span>` : ""}
+        </div>
       </div>
     </article>`;
 }
@@ -11236,48 +11253,47 @@ function renderDebts() {
   }
   card.classList.remove("hidden");
   document.getElementById("debts-total").textContent = vnd(data.total_unpaid);
-  document.getElementById("debts-sub").textContent = `${data.people_owing} người còn phải chuyển · ${data.sessions} buổi chưa xong. Gửi lời nhắc kèm mã QR, hoặc đánh dấu đã trả cho nhiều buổi một lần.`;
+  document.getElementById("debts-sub").textContent = `${data.people_owing} người · ${data.sessions} buổi chưa xong`;
   const shown = debtsState.showAll ? pairs : pairs.slice(0, DEBTS_PREVIEW);
   const more = pairs.length - shown.length;
   list.innerHTML = shown
     .map((p, i) => {
       const open = debtsState.open.has(`${p.from_member_id}-${p.to_member_id}`);
-      const dates = p.items.map((it) => shortDateVi(it.played_at)).join(" · ");
       const offset =
         p.reverse_total > 0
           ? `<p class="debt-offset">${escapeHtml(p.to_name)} cũng còn nợ ${escapeHtml(p.from_name)} ${vnd(p.reverse_total)}${
               p.total > p.reverse_total ? ` — bù trừ thì ${escapeHtml(p.from_name)} chỉ cần chuyển ${vnd(p.total - p.reverse_total)}` : ""
             }.</p>`
           : "";
+      // Compact (owner's pick, 15/12/2026): one list with hairlines; a row is avatar, who owes
+      // whom, the amount, then three equal pill buttons. The dates show when the row is opened.
       return `
         <article class="debt-row">
           <button type="button" class="debt-main" data-debt-toggle="${i}" aria-expanded="${open}">
-            <span class="debt-people">
-              <span class="avatar-sm" style="${getAvatarStyle(p.from_name, p.from_member_id)}">${getInitials(p.from_name)}</span>
-              <strong>${escapeHtml(p.from_name)}</strong>
-              <span class="debt-arrow" aria-hidden="true">→</span>
-              <strong>${escapeHtml(p.to_name)}</strong>
+            <span class="avatar-sm" style="${getAvatarStyle(p.from_name, p.from_member_id)}">${getInitials(p.from_name)}</span>
+            <span class="debt-who">
+              <strong>${escapeHtml(p.from_name)} <i class="debt-arrow" aria-hidden="true">→</i> ${escapeHtml(p.to_name)}</strong>
+              <small>${p.items.length} buổi · ${open ? "bấm để thu gọn" : "bấm để xem từng buổi"}</small>
             </span>
             <span class="debt-amount">${vnd(p.total)}</span>
           </button>
-          <p class="debt-dates">${p.items.length} buổi: ${escapeHtml(dates)}</p>
           ${
             open
               ? `<ul class="debt-items">${p.items
                   .map(
                     (it) =>
-                      `<li><button type="button" class="btn-link-tip" onclick="openSession(${it.session_id})">${escapeHtml(it.session_title)}</button><span>${vnd(
-                        it.amount
-                      )}</span></li>`
+                      `<li><button type="button" class="btn-link-tip" onclick="openSession(${it.session_id})">${escapeHtml(it.session_title)} · ${escapeHtml(
+                        shortDateVi(it.played_at)
+                      )}</button><span>${vnd(it.amount)}</span></li>`
                   )
                   .join("")}</ul>`
               : ""
           }
           ${offset}
           <div class="debt-actions">
-            <button type="button" class="btn btn-secondary btn-xs" data-debt-remind="${i}">Nhắc qua Zalo</button>
-            <button type="button" class="btn btn-secondary btn-xs" data-debt-qr="${i}">Mã QR ${vnd(p.total)}</button>
-            <button type="button" class="btn btn-primary btn-xs" data-debt-paid="${i}">Đã trả hết</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-debt-remind="${i}">Nhắc Zalo</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-debt-qr="${i}">Mã QR</button>
+            <button type="button" class="btn btn-primary btn-xs" data-debt-paid="${i}">✓ Đã trả hết</button>
           </div>
         </article>`;
     })
