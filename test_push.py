@@ -365,3 +365,20 @@ def test_gone_and_five_errors_delete_the_subscription(monkeypatch):
         assert _subs(gid) == []
         assert sum(1 for ep, _ in sent if ep == AN_ENDPOINT) == push_notify.MAX_FAILS
         assert sum(1 for ep, _ in sent if ep == CHI_ENDPOINT) == 1
+
+
+def test_private_key_accepts_whole_line_and_quotes(monkeypatch):
+    import push_notify
+
+    for pasted in ("abc123", "  abc123 ", "SMASHPAY_VAPID_PRIVATE_KEY=abc123", '"abc123"', "'abc123'", 'SMASHPAY_VAPID_PRIVATE_KEY="abc123"'):
+        monkeypatch.setenv("SMASHPAY_VAPID_PRIVATE_KEY", pasted)
+        assert push_notify.private_key() == "abc123", pasted
+
+
+def test_public_key_from_whole_pasted_line(monkeypatch):
+    import push_notify
+    from tools.make_vapid_keys import make_pair
+
+    private, public = make_pair()
+    monkeypatch.setenv("SMASHPAY_VAPID_PRIVATE_KEY", f"SMASHPAY_VAPID_PRIVATE_KEY={private}")
+    assert push_notify.public_key() == public

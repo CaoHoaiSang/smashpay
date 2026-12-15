@@ -4,7 +4,8 @@
 
 Writes ONE line `SMASHPAY_VAPID_PRIVATE_KEY=<base64url>` to `path` (default
 ~/smashpay-vapid.env), outside the repository so it can never be committed. The private key
-is never printed. Paste that line into Botkeep → Environment, restart the server, then
+is never printed. In Botkeep → Environment add the name SMASHPAY_VAPID_PRIVATE_KEY and paste the
+part after `=` as its value (the server also accepts the whole line), restart the server, then
 delete the file. The public key (safe to share) is printed so you can check the server:
 GET /api/push/config must answer with the same `public_key`.
 
