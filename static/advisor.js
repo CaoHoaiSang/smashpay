@@ -454,6 +454,9 @@
     },
   };
 
+  // Cute icon for each topic card (static/img/icons).
+  const RULE_TOPIC_ICONS = { serve: "racket", court: "pairs", faults: "whistle", let: "replay", etiquette: "together" };
+
   // Topic cards (plain facts; HTML allowed only in our own strings).
   const RULE_TOPICS = [
     {
@@ -588,7 +591,7 @@
       .map(
         (f) => `
         <details class="rules-faq" open>
-          <summary>${escapeHtml(f.q)}</summary>
+          <summary><span class="rules-q" aria-hidden="true">?</span><span class="rules-sum-text">${escapeHtml(f.q)}</span><span class="rules-chev" aria-hidden="true"></span></summary>
           <p>${escapeHtml(f.a)}</p>
         </details>`
       )
@@ -754,8 +757,12 @@
 
       ${RULE_TOPICS.map(
         (t) => `
-        <details class="rules-topic">
-          <summary>${escapeHtml(t.title)}</summary>
+        <details class="rules-topic rules-topic-${t.id}">
+          <summary>
+            <span class="rules-bubble"><img src="/static/img/icons/${RULE_TOPIC_ICONS[t.id] || "rulebook"}.svg" alt="" aria-hidden="true" /></span>
+            <span class="rules-sum-text">${escapeHtml(t.title)}<small>${t.points.length} ý chính</small></span>
+            <span class="rules-chev" aria-hidden="true"></span>
+          </summary>
           <ul>${t.points.map((p) => `<li>${p}</li>`).join("")}</ul>
         </details>`
       ).join("")}

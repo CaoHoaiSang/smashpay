@@ -2182,27 +2182,95 @@ function discoverSubs() {
     { id: "giai", on: true },
     { id: "dua", on: Boolean(features.open_discovery) }, // Thi đua giữa các nhóm (Đợt 9), same switch as Tìm kèo
     { id: "tin", on: true },
+    { id: "tuvan", on: advisorEnabled() },
     { id: "uu", on: !groupIsPro() },
   ].filter((s) => s.on).map((s) => s.id);
 }
 
 function setDiscoverSub(sub) {
   const subs = discoverSubs();
+  const before = navState.discoverSub;
   navState.discoverSub = subs.includes(sub) ? sub : subs.includes("keo") ? "keo" : "tin";
   document.querySelectorAll("[data-discover]").forEach((b) => {
     b.classList.toggle("hidden", !subs.includes(b.dataset.discover));
     b.setAttribute("aria-selected", b.dataset.discover === navState.discoverSub ? "true" : "false");
   });
-  document.querySelectorAll(".discover-pane").forEach((p) => p.classList.toggle("hidden", p.id !== `discover-pane-${navState.discoverSub}`));
+  // Video-app top tabs: the new section slides in from the side it lies on.
+  const step = subs.indexOf(navState.discoverSub) - subs.indexOf(before);
+  document.querySelectorAll(".discover-pane").forEach((p) => {
+    const on = p.id === `discover-pane-${navState.discoverSub}`;
+    p.classList.toggle("hidden", !on);
+    p.classList.remove("pane-in-left", "pane-in-right");
+    p.style.transform = "";
+    p.style.opacity = "";
+    if (on && before && before !== navState.discoverSub && subs.includes(before)) {
+      void p.offsetWidth;
+      p.classList.add(step > 0 ? "pane-in-right" : "pane-in-left");
+    }
+  });
+  moveDiscoverInk();
+  // Many sections on a narrow phone: keep the open one in the middle of the bar.
+  const bar = document.querySelector(".discover-tabs");
+  const active = bar?.querySelector(`[data-discover="${navState.discoverSub}"]`);
+  if (bar && active && bar.scrollWidth > bar.clientWidth) {
+    const left = active.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2;
+    bar.scrollTo({ left: Math.max(0, left), behavior: before ? "smooth" : "auto" });
+  }
   if (navState.discoverSub === "keo") renderDiscoverKeo();
   if (navState.discoverSub === "giai") renderDiscoverTours();
   if (navState.discoverSub === "dua") renderDiscoverLeague();
   if (navState.discoverSub === "tin") renderDiscoverNews();
+  if (navState.discoverSub === "tuvan") renderDiscoverAdvisor();
   if (navState.discoverSub === "uu") renderDiscoverDeals();
+}
+
+// The short bar under the open section (like the For You tab of a video app). `pull` is how
+// far a swipe has gone towards the neighbouring section: -1 … 1.
+function moveDiscoverInk(pull = 0) {
+  const bar = document.querySelector(".discover-tabs");
+  const ink = bar?.querySelector(".discover-ink");
+  if (!ink) return;
+  const tabs = [...bar.querySelectorAll("[data-discover]:not(.hidden)")];
+  const i = tabs.findIndex((b) => b.dataset.discover === navState.discoverSub);
+  if (i < 0 || !tabs[i].offsetWidth) {
+    ink.style.opacity = "0";
+    return;
+  }
+  const spot = (b) => ({ x: b.offsetLeft + b.offsetWidth / 2, w: Math.max(18, Math.min(28, b.offsetWidth * 0.42)) });
+  const here = spot(tabs[i]);
+  const there = tabs[i + Math.sign(pull)] ? spot(tabs[i + Math.sign(pull)]) : here;
+  const t = Math.min(1, Math.abs(pull));
+  const x = here.x + (there.x - here.x) * t;
+  const w = here.w + (there.w - here.w) * t;
+  ink.style.opacity = "1";
+  ink.style.width = `${w}px`;
+  ink.style.transform = `translateX(${x - w / 2}px)`;
+  ink.classList.toggle("is-dragging", pull !== 0);
+}
+
+function renderDiscoverAdvisor() {
+  const pane = document.getElementById("discover-pane-tuvan");
+  if (!pane || pane.dataset.ready) return;
+  pane.dataset.ready = "1";
+  const card = (icon, tab, title, body, tint) => `
+    <button type="button" class="advice-card advice-${tint}" data-open-advisor="discover" data-advisor-tab="${tab}">
+      <span class="advice-bubble">${iconImg(icon, "ico-lg")}</span>
+      <span class="advice-text"><strong>${title}</strong><small>${body}</small></span>
+      <span class="advice-go" aria-hidden="true">›</span>
+    </button>`;
+  pane.innerHTML = `
+    <p class="discover-note">Miễn phí, không cần vào nhóm. Trả lời vài câu là có gợi ý hợp tay, hợp túi tiền.</p>
+    <div class="advice-list">
+      ${card("racket", "racket", "Chọn vợt", "Theo trình độ, lối đánh, sức tay và ngân sách", "mint")}
+      ${card("shoe", "gear", "Giày · Cước · Cầu", "Giày hợp bàn chân, cước và độ căng, loại cầu", "peach")}
+      ${card("rulebook", "rules", "Luật cầu lông", "Giao cầu, sân và vạch, lỗi hay gặp, luật 3×15", "lilac")}
+    </div>`;
 }
 
 function renderDiscover() {
   setDiscoverSub(navState.discoverSub);
+  // The bar is only measurable once the tab is on screen.
+  requestAnimationFrame(() => moveDiscoverInk());
 }
 
 function discoverCard({ kicker, title, body, label, attrs }) {
@@ -2624,14 +2692,49 @@ function bindDiscoverEvents() {
     if (newsBtn) runNewsCta((discoverState.news || [])[Number(newsBtn.dataset.newsCta)]);
   });
   tab.addEventListener("change", handleLeagueMonthChange);
-  // Swipe left / right between the sections, like the top tabs of a video app.
+  // Swipe left / right between the sections, like the top tabs of a video app: the bar and
+  // the section follow the finger, then settle on the neighbour or spring back.
+  const openPane = () => document.getElementById(`discover-pane-${navState.discoverSub}`);
+  const springBack = () => {
+    const pane = openPane();
+    if (!pane) return;
+    pane.style.transition = "transform 0.25s ease, opacity 0.25s ease";
+    pane.style.transform = "";
+    pane.style.opacity = "";
+    setTimeout(() => (pane.style.transition = ""), 260);
+    moveDiscoverInk();
+  };
   tab.addEventListener(
     "touchstart",
     (e) => {
       const t = e.touches[0];
-      const busy = e.target.closest(".aff-carousel, input, textarea, select, .discover-tabs");
+      const busy = e.target.closest(".aff-carousel, input, textarea, select, .discover-tabs, .ot-bracket, .table-wrap");
       navState.touchX = busy ? null : t.clientX;
       navState.touchY = t.clientY;
+      navState.swiping = false;
+    },
+    { passive: true }
+  );
+  tab.addEventListener(
+    "touchmove",
+    (e) => {
+      if (navState.touchX === null) return;
+      const t = e.touches[0];
+      const dx = t.clientX - navState.touchX;
+      const dy = t.clientY - navState.touchY;
+      if (!navState.swiping && (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.2)) return;
+      navState.swiping = true;
+      const subs = discoverSubs();
+      const i = subs.indexOf(navState.discoverSub);
+      const edge = (dx > 0 && i === 0) || (dx < 0 && i === subs.length - 1);
+      const width = tab.offsetWidth || 360;
+      const pull = Math.max(-1, Math.min(1, -dx / width)) * (edge ? 0.25 : 1);
+      moveDiscoverInk(pull);
+      const pane = openPane();
+      if (pane) {
+        pane.style.transform = `translateX(${dx * (edge ? 0.15 : 0.45)}px)`;
+        pane.style.opacity = String(1 - Math.min(0.35, Math.abs(pull) * 0.6));
+      }
     },
     { passive: true }
   );
@@ -2643,13 +2746,25 @@ function bindDiscoverEvents() {
       const dx = t.clientX - navState.touchX;
       const dy = t.clientY - navState.touchY;
       navState.touchX = null;
-      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      const swiped = navState.swiping;
+      navState.swiping = false;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) {
+        if (swiped) springBack();
+        return;
+      }
       const subs = discoverSubs();
       const i = subs.indexOf(navState.discoverSub) + (dx < 0 ? 1 : -1);
       if (i >= 0 && i < subs.length) setDiscoverSub(subs[i]);
+      else springBack();
     },
     { passive: true }
   );
+  tab.addEventListener("touchcancel", () => {
+    if (navState.swiping) springBack();
+    navState.touchX = null;
+    navState.swiping = false;
+  });
+  window.addEventListener("resize", () => moveDiscoverInk());
 }
 
 function bindNavEvents() {
@@ -13968,25 +14083,39 @@ function playSampleSound(samples, volumeMultiplier = 1) {
   }
 }
 
+// Wake the sound up once, on a real tap. Before 15/12/2026 this ran on EVERY touchstart,
+// touchend, pointerdown and click of the whole app: 4 new silent <audio> players and 4 queued
+// speech lines per tap. After a while of use the speech queue and the players piled up and
+// the phone stopped answering taps (scrolling still worked). Now: once per page load, and a
+// cheap resume when the phone put the sound to sleep (after the app was in the background).
+const audioUnlock = { done: false, silent: null };
+
 function unlockAudio() {
+  const ctx = scoreVoiceState.audioCtx;
+  if (audioUnlock.done) {
+    if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+    return;
+  }
+  audioUnlock.done = true;
   if ("audioSession" in navigator) {
     try { navigator.audioSession.type = "playback"; } catch (e) {}
   }
-  const ctx = getScoreAudioCtx();
-  if (ctx && ctx.state === "suspended") {
-    ctx.resume().catch(() => {});
-  }
-  // Silent audio trigger to wake up iOS media audio session
+  getScoreAudioCtx();
+  // Silent audio trigger to wake up iOS media audio session (one player, reused).
   try {
-    const silent = new Audio("data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA");
-    silent.play().catch(() => {});
+    audioUnlock.silent = audioUnlock.silent || new Audio("data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA");
+    audioUnlock.silent.play().catch(() => {});
   } catch (e) {}
   primeSpeechOutput();
 }
 
-// Unlock Web Audio immediately on first user touch / click
-["touchstart", "touchend", "click", "pointerdown"].forEach((evt) => {
-  window.addEventListener(evt, unlockAudio, { passive: true, once: false });
+// Unlock Web Audio on a real tap (touchend / click count as a gesture on iOS).
+["touchend", "click"].forEach((evt) => {
+  window.addEventListener(evt, unlockAudio, { passive: true });
+});
+// Back from the background (iOS may have put the sound to sleep): wake it once more on the next tap.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) audioUnlock.done = false;
 });
 
 function playVoiceChime(previewType) {
@@ -14014,6 +14143,8 @@ function playVoiceChime(previewType) {
 
 function primeSpeechOutput() {
   if (!window.speechSynthesis) return;
+  // Never stack silent lines behind each other (or behind a score being read out).
+  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
   const utter = new SpeechSynthesisUtterance(" ");
   utter.volume = 0;
   utter.lang = "vi-VN";
@@ -15573,8 +15704,11 @@ function boardPollDelay() {
 
 function startBoardPolling() {
   clearTimeout(boardState.timer);
+  // A tick still waiting on the network when this runs again must not start a second loop.
+  const run = (boardState.run = (boardState.run || 0) + 1);
   const tick = async () => {
     await syncPairingBoard();
+    if (run !== boardState.run) return;
     boardState.timer = setTimeout(tick, boardPollDelay());
   };
   boardState.timer = setTimeout(tick, 600);
@@ -15628,24 +15762,38 @@ function renderPairingRules() {
   const list = rules.length
     ? `<ul class="pairing-rule-list">${rules
         .map(
-          (r) => `<li><span>${escapeHtml(r.a_name)} ${r.kind === "together" ? "🤝 luôn chung đội với" : "↔ không chung đội với"} ${escapeHtml(r.b_name)}</span>${
-            owner ? `<button type="button" class="item-preset-x" data-pairing-rule-del="${r.a_id}-${r.b_id}" aria-label="Bỏ luật này">&times;</button>` : ""
+          (r) => `<li class="rule-chip rule-${r.kind === "together" ? "together" : "apart"}">${iconImg(r.kind === "together" ? "together" : "apart", "rule-chip-ico")}<span><b>${escapeHtml(r.a_name)}</b> ${
+            r.kind === "together" ? "luôn chung đội với" : "không chung đội với"
+          } <b>${escapeHtml(r.b_name)}</b></span>${
+            owner ? `<button type="button" class="rule-chip-x" data-pairing-rule-del="${r.a_id}-${r.b_id}" aria-label="Bỏ luật này">&times;</button>` : ""
           }</li>`
         )
         .join("")}</ul>`
     : `<p class="muted small">Chưa có luật nào. VD: vợ chồng luôn chung đội, hai tay vợt mạnh nhất không chung đội.</p>`;
+  // Singles has no teammates: pinned / split pairs simply don't apply (owner report 15/12/2026).
+  const singlesNote =
+    rules.length && readPairing().mode === "singles"
+      ? `<p class="rule-singles-note">Đang chọn <b>Đánh đơn</b> nên luật ghim / tách không dùng. Chọn <b>Đánh đôi</b> để app giữ đúng các cặp này.</p>`
+      : "";
   const options = (state.members || [])
     .filter((m) => m.is_active !== 0)
     .map((m) => `<option value="${Number(m.id)}">${escapeHtml(m.name)}</option>`)
     .join("");
-  body.innerHTML = `${list}${
+  body.innerHTML = `${singlesNote}${list}${
     owner
       ? `<div class="pairing-rule-form">
-          <select id="pairing-rule-a" aria-label="Người thứ nhất"><option value="">Người 1</option>${options}</select>
-          <select id="pairing-rule-b" aria-label="Người thứ hai"><option value="">Người 2</option>${options}</select>
-          <div class="pairing-rule-actions">
-            <button type="button" class="btn btn-secondary btn-sm" data-pairing-rule-add="together">Luôn chung đội</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-pairing-rule-add="apart">Không chung đội</button>
+          <div class="rule-pick">
+            <select id="pairing-rule-a" aria-label="Người thứ nhất"><option value="">Người 1</option>${options}</select>
+            <span class="rule-and" aria-hidden="true">&amp;</span>
+            <select id="pairing-rule-b" aria-label="Người thứ hai"><option value="">Người 2</option>${options}</select>
+          </div>
+          <div class="rule-choices">
+            <button type="button" class="rule-choice rule-choice-together" data-pairing-rule-add="together">
+              ${iconImg("together", "rule-choice-ico")}<span><strong>Luôn chung đội</strong><small>Cùng lên sân, cùng chờ</small></span>
+            </button>
+            <button type="button" class="rule-choice rule-choice-apart" data-pairing-rule-add="apart">
+              ${iconImg("apart", "rule-choice-ico")}<span><strong>Không chung đội</strong><small>Luôn ở hai phe</small></span>
+            </button>
           </div>
         </div>
         <p class="muted small">Chỉ áp cho đánh đôi. Cặp đã ghim cùng lên sân hoặc cùng chờ. Không giữ được luật thì app báo ngay dưới kết quả.</p>`
@@ -15823,6 +15971,7 @@ function renderPairingResult(data) {
         .join("")}
     </div>
     ${plan.note ? `<p class="warning-banner">${escapeHtml(plan.note)}</p>` : ""}
+    ${pairingRuleStatusHtml(plan, data)}
     ${
       plan.bench.length
         ? `<p class="pairing-bench"><strong>Ngồi chờ:</strong> ${plan.bench.map((p) => escapeHtml(p.name || pairingMemberName(p.id))).join(", ")} <span class="muted">— lượt sau được ưu tiên vào sân.</span></p>`
@@ -15838,6 +15987,44 @@ function renderPairingResult(data) {
       <button type="button" class="btn btn-ghost btn-sm" id="btn-pairing-copy">Copy gửi Zalo</button>
     </div>
     ${data.round ? `<div class="pairing-tonight"><strong>Số trận tối nay</strong>${pairingCountsHtml(pairingQueue(data))}</div>` : ""}`;
+}
+
+// One line per group rule under the plan: kept, both waiting, someone absent, or not used in
+// singles, so nobody has to guess whether "Xếp kiểu khác" respected it.
+function pairingRuleStatusHtml(plan, data) {
+  const rules = pairingRuleState.groupId === state.group?.id ? pairingRuleState.rules : [];
+  if (!rules.length || !plan || !plan.courts) return "";
+  const side = {};
+  plan.courts.forEach((c) => {
+    c.side_a.forEach((p) => (side[Number(p.id)] = `${c.court}a`));
+    c.side_b.forEach((p) => (side[Number(p.id)] = `${c.court}b`));
+  });
+  const present = new Set((data.present || []).map(Number));
+  const singles = plan.per_court === 2;
+  const rows = rules.map((r) => {
+    const a = Number(r.a_id);
+    const b = Number(r.b_id);
+    const who = `${escapeHtml(r.a_name)} + ${escapeHtml(r.b_name)}`;
+    let ok = true;
+    let text;
+    if (!present.has(a) || !present.has(b)) text = `${who}: có người vắng hôm nay`;
+    else if (singles) {
+      ok = null;
+      text = `${who}: đánh đơn nên không áp dụng`;
+    } else if (r.kind === "together") {
+      if (side[a] && side[a] === side[b]) text = `${who} chung đội`;
+      else if (!side[a] && !side[b]) text = `${who} cùng ngồi chờ`;
+      else {
+        ok = false;
+        text = `${who} chưa được xếp chung`;
+      }
+    } else if (side[a] && side[a] === side[b]) {
+      ok = false;
+      text = `${who} đang chung đội`;
+    } else text = `${who} không chung đội`;
+    return `<li class="${ok === false ? "is-broken" : ok === null ? "is-off" : "is-kept"}">${ok === false ? "!" : ok === null ? "–" : "✓"} ${text}</li>`;
+  });
+  return `<ul class="pairing-rule-status" aria-label="Luật ghim cặp của nhóm">${rows.join("")}</ul>`;
 }
 
 async function requestPairing(seed) {

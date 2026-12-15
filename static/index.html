@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.29" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.30" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -500,12 +500,15 @@
         <button type="button" role="tab" data-discover="giai" aria-selected="false">Giải đấu</button>
         <button type="button" role="tab" data-discover="dua" class="hidden" aria-selected="false">Thi đua</button>
         <button type="button" role="tab" data-discover="tin" aria-selected="false">Bản tin</button>
+        <button type="button" role="tab" data-discover="tuvan" aria-selected="false">Tư vấn</button>
         <button type="button" role="tab" data-discover="uu" aria-selected="false">Ưu đãi</button>
+        <span class="discover-ink" aria-hidden="true"></span>
       </div>
       <div id="discover-pane-keo" class="discover-pane hidden" aria-live="polite"></div>
       <div id="discover-pane-giai" class="discover-pane hidden" aria-live="polite"></div>
       <div id="discover-pane-dua" class="discover-pane hidden" aria-live="polite"></div>
       <div id="discover-pane-tin" class="discover-pane hidden" aria-live="polite"></div>
+      <div id="discover-pane-tuvan" class="discover-pane hidden"></div>
       <div id="discover-pane-uu" class="discover-pane hidden">
         <p class="discover-note">Thẻ có nhãn <strong>Tài trợ</strong> hoặc <strong>Liên kết tiếp thị</strong> là của đối tác. SmashPay không bán số điện thoại hay dữ liệu của nhóm.</p>
         <div id="discover-uu-empty" class="discover-empty hidden">Chưa có ưu đãi nào lúc này.</div>
@@ -721,8 +724,8 @@
     <!-- TAB 4: SCOREBOARD (BẢNG ĐIỂM THI ĐẤU) -->
     <section id="tab-scoreboard" class="tab-panel">
       <div class="court-seg subnav" role="tablist" aria-label="Mục trên sân">
-        <button type="button" role="tab" data-court-sub="match" aria-selected="true">Trận đấu</button>
-        <button type="button" role="tab" data-court-sub="tour" aria-selected="false">Giải đấu</button>
+        <button type="button" role="tab" data-court-sub="match" aria-selected="true"><img class="seg-ico" src="/static/img/icons/scorecard.svg" alt="" aria-hidden="true" />Trận đấu</button>
+        <button type="button" role="tab" data-court-sub="tour" aria-selected="false"><img class="seg-ico" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />Giải đấu</button>
       </div>
       <div id="court-pane-match" class="court-pane">
         <div class="card scoreboard-card" id="scoreboard-arena">
@@ -2629,6 +2632,6 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/app.js?v=5.29"></script>
+  <script src="/static/app.js?v=5.30"></script>
 </body>
 </html>
