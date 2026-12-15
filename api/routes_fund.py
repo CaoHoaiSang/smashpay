@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 import fund_outlook
-from api.deps import require_access
+from api.deps import ensure_host, require_access
 from api.ledger import _load_session_full
 from api.paycodes import fund_codes
 from api.routes_pro import _selling
@@ -453,8 +453,26 @@ def update_fund_settings(payload: FundSettingsIn, access: Dict[str, Any] = Depen
     _require_edit(access)
     group_id = access["group_id"]
     with db_cursor() as cur:
-        if payload.holder_member_id is not None:
-            _member(cur, payload.holder_member_id, group_id)
+        new_holder = _member(cur, payload.holder_member_id, group_id) if payload.holder_member_id is not None else None
+        cur.execute(
+            "SELECT s.holder_member_id, m.name FROM fund_settings s LEFT JOIN members m ON m.id = s.holder_member_id WHERE s.group_id = ?",
+            (group_id,),
+        )
+        saved = cur.fetchone()
+        old_holder = saved["holder_member_id"] if saved else None
+        if payload.holder_member_id != old_holder:
+            # Fund payments are addressed to the holder's account: whoever picks the holder
+            # picks where everyone's money goes.
+            ensure_host(access, "Chỉ chủ nhóm (host) chọn hoặc đổi thủ quỹ — tiền nộp quỹ chuyển vào tài khoản thủ quỹ.")
+            add_log(
+                cur,
+                group_id,
+                None,
+                "Quỹ nhóm",
+                today_vn().isoformat(),
+                actor_of(access),
+                [f"Đổi thủ quỹ: {(saved['name'] if saved and saved['name'] else 'chưa có')} → {(new_holder['name'] if new_holder else 'không có')}"],
+            )
         cur.execute(
             """
             INSERT INTO fund_settings (group_id, holder_member_id, monthly_amount, updated_at)

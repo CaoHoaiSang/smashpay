@@ -33,8 +33,9 @@ from referrals import referral_summary, resolve_referrer
 router = APIRouter()
 
 
-def _delete_group_rows(cur, group_id: int) -> None:
-    """Discover owned rows before deleting children ahead of their parents."""
+def _mark_group_rows(cur, group_id: int):
+    """Fill temp.group_delete_rows with every row this group owns: the group row, rows that
+    carry its group_id, and rows hanging off those by foreign key or by column name."""
     def quoted(name):
         return '"' + name.replace('"', '""') + '"'
 
@@ -103,6 +104,12 @@ def _delete_group_rows(cur, group_id: int) -> None:
                     [table, *args, parent],
                 )
                 changed = changed or cur.rowcount > 0
+    return tables, relations, quoted, related
+
+
+def _delete_group_rows(cur, group_id: int) -> None:
+    """Discover owned rows before deleting children ahead of their parents."""
+    tables, relations, quoted, related = _mark_group_rows(cur, group_id)
 
     # Keep surviving groups and clear their references to deleted rows.
     for table in tables:
@@ -626,23 +633,80 @@ def rotate_invite(access: Dict[str, Any] = Depends(require_owner)):
     return _public_group(access)
 
 
+# A group's backup never carries what lets its holder act as someone else, not even about the
+# group itself: sign-in tokens, device keys, the SePay webhook key, push addresses.
+_BACKUP_EMPTY_TABLES = ("access_tokens", "push_subscriptions", "account_links")
+_BACKUP_SECRET_COLUMNS = (
+    "access_token",  # join_requests: the sign-in token handed to an approved phone
+    "claim_code",
+    "device_key",
+    "saved_by",
+    "added_device",
+    "api_key",  # SePay webhook: whoever holds these can report money that never arrived
+    "hook_token",
+    "endpoint",
+    "p256dh",
+    "auth",
+)
+
+
+def _strip_to_group(path: Path, group_id: int) -> None:
+    """Turn a full copy of the database into this group's own backup, in place.
+
+    A backup is never the whole file. A row stays only when it belongs to this group; tables
+    with no tie to a group (site settings, admin and account sessions) come out empty, and
+    VACUUM rewrites the file so no deleted row is left in a free page."""
+    con = sqlite3.connect(path, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    try:
+        con.execute("PRAGMA journal_mode = DELETE")
+        con.execute("PRAGMA foreign_keys = OFF")
+        cur = con.cursor()
+        cur.execute("BEGIN")
+        tables, _relations, quoted, _related = _mark_group_rows(cur, group_id)
+        for table in tables:
+            if table in _BACKUP_EMPTY_TABLES:
+                cur.execute(f"DELETE FROM {quoted(table)}")
+                continue
+            cur.execute(
+                f"DELETE FROM {quoted(table)} WHERE rowid NOT IN (SELECT rid FROM group_delete_rows WHERE tbl = ?)",
+                (table,),
+            )
+            cur.execute(f"PRAGMA table_info({quoted(table)})")
+            for column in [row["name"] for row in cur.fetchall()]:
+                if column in _BACKUP_SECRET_COLUMNS:
+                    cur.execute(
+                        f"UPDATE {quoted(table)} SET {quoted(column)} = 'removed-' || rowid "
+                        f"WHERE {quoted(column)} IS NOT NULL AND {quoted(column)} != ''"
+                    )
+        cur.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'")
+        if cur.fetchone():
+            cur.execute("DELETE FROM sqlite_sequence")  # row counts of the other groups
+        cur.execute("DROP TABLE IF EXISTS temp.group_delete_rows")
+        cur.execute("COMMIT")
+        con.execute("VACUUM")
+    finally:
+        con.close()
+
+
 @router.get("/api/group/backup")
 def download_group_backup(access: Dict[str, Any] = Depends(require_owner)):
-    del access
     fd, name = tempfile.mkstemp(suffix=".db", dir=str(DB_PATH.parent))
     os.close(fd)
     path = Path(name)
-    source = sqlite3.connect(DB_PATH)
-    target = sqlite3.connect(path)
     try:
-        source.backup(target)
-    finally:
-        target.close()
-        source.close()
-    try:
+        source = sqlite3.connect(DB_PATH)
+        target = sqlite3.connect(path)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+        _strip_to_group(path, int(access["group_id"]))
         payload = path.read_bytes()
     finally:
-        path.unlink(missing_ok=True)
+        for leftover in (path, Path(f"{path}-wal"), Path(f"{path}-shm"), Path(f"{path}-journal")):
+            leftover.unlink(missing_ok=True)
     filename = f"smashpay-{datetime.now().strftime('%Y%m%d')}.db"
     return Response(
         content=payload,

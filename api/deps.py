@@ -211,6 +211,15 @@ def require_owner(access: Dict[str, Any] = Depends(require_access)) -> Dict[str,
     return access
 
 
+def ensure_host(access: Dict[str, Any], detail: str = "Chỉ chủ nhóm làm được việc này.") -> None:
+    """For a route any member may call where one part of it (changing who receives money)
+    is the host's alone."""
+    if access.get("role") != "owner":
+        if access.get("host_needs_login"):
+            raise login_required_error()
+        raise HTTPException(status_code=403, detail=detail)
+
+
 def require_pro_owner(access: Dict[str, Any] = Depends(require_owner)) -> Dict[str, Any]:
     """Owner of a group whose PRO plan is running (402 for free / expired groups)."""
     if not pro_is_active(access.get("plan"), access.get("pro_until")):

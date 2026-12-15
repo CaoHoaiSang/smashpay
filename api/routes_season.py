@@ -14,6 +14,7 @@ POST /api/admin/redemptions/{id}/cancel    site owner: cancelled -> contact wipe
 """
 
 import secrets
+import sqlite3
 from datetime import date, datetime
 from typing import Any, Dict, List, Literal, Optional
 
@@ -313,13 +314,17 @@ def redeem_points(payload: RedeemIn, access: Dict[str, Any] = Depends(require_ow
         cost = sp.TUBES[payload.tube]
         if state["available"] < cost:
             raise HTTPException(status_code=409, detail=f"Cần {cost} quả để đổi ống {payload.tube} — nhóm đang có {state['available']} quả.")
-        cur.execute(
-            """
-            INSERT INTO shuttle_redemptions (group_id, tube, cost, recipient, phone, address, note, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (group_id, payload.tube, cost, payload.recipient.strip(), payload.phone.strip(), payload.address.strip(), payload.note.strip(), _now()),
-        )
+        try:
+            cur.execute(
+                """
+                INSERT INTO shuttle_redemptions (group_id, tube, cost, recipient, phone, address, note, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (group_id, payload.tube, cost, payload.recipient.strip(), payload.phone.strip(), payload.address.strip(), payload.note.strip(), _now()),
+            )
+        except sqlite3.IntegrityError:
+            # Two orders at the same moment: the unique index lets only one through.
+            raise HTTPException(status_code=409, detail="Nhóm đang có 1 yêu cầu đổi chờ giao. Đợi giao xong rồi đổi tiếp nhé.")
         record_monetization_event(cur, "shuttle_points", f"redeem_{payload.tube}", group_id=group_id)
         return _points_state(cur, group_id, True)
 
