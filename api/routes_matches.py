@@ -298,7 +298,7 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
     if len(set(side_a + side_b)) != len(side_a) + len(side_b):
         raise HTTPException(status_code=400, detail="Mỗi người chỉ được chọn một lần trong trận.")
     try:
-        summary = summarize_sets(payload.set_scores)
+        summary = summarize_sets(payload.set_scores, payload.points)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     set_scores_json = json.dumps(summary["set_scores"], separators=(",", ":"))

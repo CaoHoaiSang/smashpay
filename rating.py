@@ -45,7 +45,22 @@ def match_points(side_a_ratings: Sequence[float], side_b_ratings: Sequence[float
     return -_round_half_up(k * (1.0 - expected_score(rating_b, rating_a)))
 
 
-def summarize_sets(set_scores: Iterable[Sequence[int]]) -> Dict[str, Any]:
+def game_valid(a: int, b: int, points: int) -> bool:
+    """Whether a finished game obeys the target, deuce and cap rules."""
+    if points == 0:
+        return any(game_valid(a, b, target) for target in (11, 15, 21))
+    if not 5 <= points <= 40:
+        return False
+    winner, loser = max(a, b), min(a, b)
+    cap = {21: 30, 15: 21, 11: 15}.get(points, points + 9)
+    return (
+        (winner == points and 0 <= loser <= points - 2)
+        or (points < winner <= cap and loser == winner - 2)
+        or (winner == cap and loser == cap - 1)
+    )
+
+
+def summarize_sets(set_scores: Iterable[Sequence[int]], points: int = 0) -> Dict[str, Any]:
     """Validate per-game scores like [[21, 18], [19, 21], [21, 15]] and count games won.
 
     Raises ValueError (message in Vietnamese, shown to the user) for empty, tied or
@@ -60,6 +75,18 @@ def summarize_sets(set_scores: Iterable[Sequence[int]]) -> Dict[str, Any]:
             raise ValueError("Tỷ số ván không hợp lệ.")
         if a == b:
             raise ValueError("Một ván không thể hòa.")
+        if not game_valid(a, b, points):
+            if points == 0:
+                rule = "Ván phải đúng luật 11, 15 hoặc 21 điểm; ván 21 điểm cần hơn 2 điểm, chạm 30 là thắng."
+            elif 5 <= points <= 40:
+                cap = {21: 30, 15: 21, 11: 15}.get(points, points + 9)
+                rule = (
+                    f"Ván {points} điểm kết thúc ở {points} (đối thủ tối đa {points - 2}), "
+                    f"hoặc hơn 2 điểm sau {points - 1}–{points - 1}, chạm {cap} là thắng."
+                )
+            else:
+                rule = "Điểm thắng mỗi ván phải từ 5 đến 40."
+            raise ValueError(f"Ván {len(pairs) + 1}: tỷ số {a}–{b} không hợp lệ. {rule}")
         pairs.append((a, b))
     if not pairs:
         raise ValueError("Cần ít nhất 1 ván đã đánh xong.")

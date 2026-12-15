@@ -36,7 +36,8 @@ def _score_all_group(client, token, view, winner_first=True):
     for m in view["matches"]:
         if m["stage"] != "group":
             continue
-        score = {"score_a": 21, "score_b": 15} if winner_first else {"score_a": 15, "score_b": 21}
+        target = view["points"]
+        score = {"score_a": target, "score_b": target - 6} if winner_first else {"score_a": target - 6, "score_b": target}
         res = client.put(f"/api/tournaments/{view['id']}/matches/{m['no']}", headers=_auth(token), json=score)
         assert res.status_code == 200, res.text
         view = res.json()
@@ -78,11 +79,12 @@ def test_doubles_round_robin_with_final_and_elo():
 
         # Editing a result replaces its Elo match instead of adding another.
         first = view["matches"][0]
-        client.put(f"/api/tournaments/{view['id']}/matches/{first['no']}", headers=_auth(token), json={"score_a": 18, "score_b": 21})
+        edited = client.put(f"/api/tournaments/{view['id']}/matches/{first['no']}", headers=_auth(token), json={"score_a": 12, "score_b": 15})
+        assert edited.status_code == 200, edited.text
         assert len(client.get("/api/matches", headers=_auth(token)).json()["matches"]) == 3
 
         view = client.put(
-            f"/api/tournaments/{view['id']}/matches/{final[0]['no']}", headers=_auth(token), json={"score_a": 21, "score_b": 19}
+            f"/api/tournaments/{view['id']}/matches/{final[0]['no']}", headers=_auth(token), json={"score_a": 15, "score_b": 13}
         ).json()
         final = next(m for m in view["matches"] if m["stage"] == "final")
         assert view["champion"]["team_id"] == final["a"]
@@ -133,6 +135,25 @@ def test_manual_teams_singles_without_elo_and_isolation():
         assert client.delete(f"/api/tournaments/{view['id']}", headers=_auth(other)).status_code == 404
         assert client.delete(f"/api/tournaments/{view['id']}", headers=_auth(token)).json() == {"ok": True}
         assert client.get("/api/tournaments", headers=_auth(token)).json()["active"] is None
+
+
+@pytest.mark.parametrize("target", [11, 15, 21])
+@pytest.mark.parametrize("save_elo", [False, True])
+def test_tournament_scores_follow_target_and_invalid_edits_keep_old_result(target, save_elo):
+    with TestClient(app) as client:
+        token, ids = _group(client, ["An", "Bình", "Chi"])
+        view = client.post("/api/tournaments", headers=_auth(token), json={
+            "mode": "singles", "member_ids": list(ids.values()), "points": target, "save_elo": save_elo,
+        }).json()
+        url = f"/api/tournaments/{view['id']}/matches/1"
+        good = client.put(url, headers=_auth(token), json={"score_a": target, "score_b": target - 2})
+        assert good.status_code == 200, good.text
+        before = client.get("/api/matches", headers=_auth(token)).json()
+        bad = client.put(url, headers=_auth(token), json={"score_a": target, "score_b": target - 1})
+        assert bad.status_code == 400 and f"Ván {target} điểm" in bad.json()["detail"]
+        after = client.get("/api/matches", headers=_auth(token)).json()
+        assert after["ratings"] == before["ratings"] and after["total_matches"] == before["total_matches"]
+        assert client.get("/api/tournaments", headers=_auth(token)).json()["active"] == good.json()
 
 
 def test_knockout_bracket_byes_third_place_and_locked_edits():

@@ -140,10 +140,10 @@ def _drop_elo(cur, group_id: int, match: Dict[str, Any]) -> None:
     match["elo_match_id"] = None
 
 
-def _record_elo(cur, group_id: int, teams: Dict[int, Dict[str, Any]], match: Dict[str, Any]) -> None:
+def _record_elo(cur, group_id: int, teams: Dict[int, Dict[str, Any]], match: Dict[str, Any], points: int) -> None:
     side_a = [int(x) for x in teams[int(match["a"])]["members"]]
     side_b = [int(x) for x in teams[int(match["b"])]["members"]]
-    summary = summarize_sets([[int(match["score_a"]), int(match["score_b"])]])
+    summary = summarize_sets([[int(match["score_a"]), int(match["score_b"])]], points)
     cur.execute(
         """
         INSERT INTO matches (group_id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner)
@@ -272,10 +272,14 @@ def score_match(tournament_id: int, match_no: int, payload: TournamentScoreIn, a
         data = json.loads(row["data"])
         match = _match(data, match_no)
         _check_knockout_edit(data, match, scoring=True)
+        try:
+            summarize_sets([[payload.score_a, payload.score_b]], row["points"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         _drop_elo(cur, group_id, match)
         match["score_a"], match["score_b"] = payload.score_a, payload.score_b
         if row["save_elo"]:
-            _record_elo(cur, group_id, {int(t["id"]): t for t in data["teams"]}, match)
+            _record_elo(cur, group_id, {int(t["id"]): t for t in data["teams"]}, match, row["points"])
         _sync(data, row)
         _save(cur, row, data)
         return _view(cur, _tournament(cur, tournament_id, group_id))

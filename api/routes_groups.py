@@ -23,12 +23,133 @@ from api.deps import (
     require_access,
     require_owner,
 )
-from api.schemas import DeviceRoleIn, GroupCreate, GroupJoin, GroupRequestIn
+from api.schemas import DeviceRoleIn, GroupCreate, GroupDeleteIn, GroupJoin, GroupRequestIn
 from database import DB_PATH, db_cursor, make_code
 from monetization import feature_on, group_pro_status, record_monetization_event
 from referrals import referral_summary, resolve_referrer
 
 router = APIRouter()
+
+
+def _delete_group_rows(cur, group_id: int) -> None:
+    """Discover owned rows before deleting children ahead of their parents."""
+    def quoted(name):
+        return '"' + name.replace('"', '""') + '"'
+
+    cur.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    tables = [row["name"] for row in cur.fetchall()]
+    columns, links = {}, {}
+    for table in tables:
+        cur.execute(f"PRAGMA table_info({quoted(table)})")
+        columns[table] = {row["name"]: dict(row) for row in cur.fetchall()}
+        cur.execute(f"PRAGMA foreign_key_list({quoted(table)})")
+        links[table] = [dict(row) for row in cur.fetchall()]
+    relations = {table: [] for table in tables}
+    for table in tables:
+        grouped = {}
+        for fk in links[table]:
+            parent = fk["table"]
+            if parent not in columns:
+                continue
+            target = fk["to"]
+            if target is None:
+                target = next(c for c, info in columns[parent].items() if info["pk"] == fk["seq"] + 1)
+            grouped.setdefault(fk["id"], (parent, []))[1].append((fk["from"], target))
+        relations[table].extend(grouped.values())
+        declared = {fk["from"] for fk in links[table]}
+        for column in columns[table]:
+            parent = None
+            if column == "session_id":
+                parent = "sessions"
+            elif column == "member_id" or column.endswith("_member_id"):
+                parent = "members"
+            elif column == "group_id" or column.endswith("_group_id") or (table == "groups" and column == "referred_by"):
+                parent = "groups"
+            if parent and column not in declared:
+                relations[table].append((parent, [(column, "id")]))
+
+    cur.execute("DROP TABLE IF EXISTS temp.group_delete_rows")
+    cur.execute("CREATE TEMP TABLE group_delete_rows (tbl TEXT, rid INTEGER, PRIMARY KEY (tbl, rid))")
+    cur.execute("INSERT INTO group_delete_rows SELECT 'groups', rowid FROM groups WHERE id = ?", (group_id,))
+    for table in tables:
+        if "group_id" in columns[table]:
+            cur.execute(
+                f"INSERT OR IGNORE INTO group_delete_rows SELECT ?, rowid FROM {quoted(table)} WHERE group_id = ?",
+                (table, group_id),
+            )
+
+    def related(parent, pairs):
+        join = " AND ".join(f"c.{quoted(child)} = p.{quoted(target)}" for child, target in pairs)
+        return (
+            f"EXISTS (SELECT 1 FROM {quoted(parent)} p JOIN group_delete_rows d "
+            f"ON d.tbl = ? AND d.rid = p.rowid WHERE {join})"
+        )
+
+    changed = True
+    while changed:
+        changed = False
+        for table in tables:
+            scope, args = "1", []
+            if table == "groups":
+                scope, args = "c.id = ?", [group_id]
+            elif "group_id" in columns[table]:
+                scope, args = "(c.group_id IS NULL OR c.group_id = ?)", [group_id]
+            for parent, pairs in relations[table]:
+                cur.execute(
+                    f"INSERT OR IGNORE INTO group_delete_rows SELECT ?, c.rowid FROM {quoted(table)} c "
+                    f"WHERE {scope} AND {related(parent, pairs)}",
+                    [table, *args, parent],
+                )
+                changed = changed or cur.rowcount > 0
+
+    # Keep surviving groups and clear their references to deleted rows.
+    for table in tables:
+        for parent, pairs in relations[table]:
+            assignments = ", ".join(f"{quoted(child)} = NULL" for child, _ in pairs)
+            cur.execute(
+                f"UPDATE {quoted(table)} AS c SET {assignments} "
+                "WHERE c.rowid NOT IN (SELECT rid FROM group_delete_rows WHERE tbl = ?) "
+                f"AND {related(parent, pairs)}",
+                (table, parent),
+            )
+
+    visited = set()
+
+    def delete(table):
+        if table in visited:
+            return
+        visited.add(table)
+        for child in tables:
+            if child != table and any(parent == table for parent, _ in relations[child]):
+                delete(child)
+        cur.execute(
+            f"DELETE FROM {quoted(table)} WHERE rowid IN (SELECT rid FROM group_delete_rows WHERE tbl = ?)",
+            (table,),
+        )
+
+    delete("groups")
+    for table in tables:
+        delete(table)
+
+
+@router.delete("/api/group")
+def delete_group(payload: GroupDeleteIn, access: Dict[str, Any] = Depends(require_owner)):
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute("SELECT name FROM groups WHERE id = ?", (group_id,))
+        group = cur.fetchone()
+        if not group:
+            raise HTTPException(status_code=401, detail="Nhóm không còn tồn tại.")
+        if payload.confirm_name.strip() != group["name"].strip():
+            raise HTTPException(status_code=400, detail="Gõ đúng tên nhóm để xác nhận xoá.")
+        deleted = {}
+        for table in ("sessions", "members", "matches"):
+            cur.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE group_id = ?", (group_id,))
+            deleted[table] = cur.fetchone()["n"]
+        _delete_group_rows(cur, group_id)
+        record_monetization_event(cur, "group_delete", group_id=None)
+    return {"ok": True, "deleted": deleted}
 
 
 def _public_group(access: Dict[str, Any]) -> Dict[str, Any]:

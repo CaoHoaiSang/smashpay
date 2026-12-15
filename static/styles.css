@@ -2492,6 +2492,351 @@ textarea:focus {
   margin: 0 auto 18px;
 }
 
+.qr-image-wrap.no-qr {
+  /* Receiver has no account: a text box + bank offer, not a square QR. */
+  display: block;
+  aspect-ratio: auto;
+  max-width: 100%;
+  padding: 4px 12px 12px;
+  text-align: left;
+}
+
+.qr-no-account {
+  margin: 10px 0 0;
+  line-height: 1.5;
+}
+
+/* ".qr-image-wrap img" stretches the QR picture; the offer's small icons keep their own size. */
+.qr-image-wrap.no-qr img {
+  width: auto;
+  height: auto;
+}
+
+.qr-image-wrap.no-qr .bank-offer-icon img {
+  width: 42px;
+  height: 42px;
+}
+
+.qr-image-wrap.no-qr .bank-offer-bonus img {
+  width: 18px;
+  height: 18px;
+  vertical-align: -3px;
+}
+
+.advisor-load-error {
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* Đợt 10: Chia tiền nhanh (empty session) */
+#expenses-card.split-collapsed .quick-add-grid,
+#expenses-card.qs-shuttles #session-shuttle-box {
+  display: none;
+}
+
+.quick-split {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1.5px solid #a7f3d0;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #f0fdf4 0%, #fdf2f8 100%);
+}
+
+.qs-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.qs-head div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.qs-head small,
+.qs-note {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.qs-payer,
+.qs-shuttles,
+.qs-total label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.qs-payer select,
+.qs-shuttles input,
+.qs-total input,
+.qs-times input {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0 12px;
+  font-size: 16px;
+  background: #fff;
+}
+
+.qs-block {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.qs-court {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.qs-label {
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.qs-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.qs-stepper .btn {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.qs-amount {
+  font-size: 18px;
+  color: #065f46;
+  justify-self: end;
+}
+
+.qs-times {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.qs-times input {
+  flex: 1;
+  min-width: 0;
+}
+
+.qs-court .qs-note {
+  grid-column: 1 / -1;
+}
+
+.qs-total-row {
+  display: flex;
+  gap: 8px;
+}
+
+.qs-total-row input {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+}
+
+.qs-total-row .btn {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+.qs-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.qs-or::before,
+.qs-or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.qs-link,
+.qs-items-toggle {
+  border: 0;
+  background: none;
+  padding: 6px 0;
+  color: #047857;
+  font-weight: 600;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.qs-items-toggle {
+  justify-self: center;
+}
+
+.group-danger {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px dashed #fca5a5;
+  border-radius: 14px;
+  background: #fff7f7;
+}
+
+.group-danger summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.group-danger p {
+  margin: 8px 0;
+}
+
+.pay-self {
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid #fbcfe8;
+  border-radius: 16px;
+  background: #fff7fb;
+}
+
+.pay-self-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.pay-self-head small,
+.pay-self-list small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.pay-self-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.pay-self-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed #fbcfe8;
+}
+
+.pay-self-list li span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.pay-self-form {
+  display: grid;
+  grid-template-columns: 1fr 110px auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.pay-self-form .pay-self-kinds,
+.pay-self-form small {
+  grid-column: 1 / -1;
+}
+
+.pay-self-kinds {
+  display: flex;
+  gap: 6px;
+}
+
+.pay-self-kinds .chip-btn.active {
+  background: #db2777;
+  border-color: #db2777;
+  color: #fff;
+}
+
+.pay-self-form input {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  font-size: 16px;
+}
+
+.tag-pill-self {
+  background: #fdf2f8;
+  color: #be185d;
+  border: 1px solid #fbcfe8;
+}
+
+/* Owner code popup right after a group is created */
+.owner-code-card {
+  max-width: 420px;
+}
+
+.owner-code-lead {
+  margin: 0 0 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.owner-code-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 12px;
+  border: 2px dashed #f9a8d4;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #fff1f8 0%, #ecfdf5 100%);
+}
+
+.owner-code-value {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  color: #065f46;
+  word-break: break-all;
+  text-align: center;
+  user-select: all;
+}
+
+.owner-code-why {
+  margin: 12px 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+
+.owner-code-why li + li {
+  margin-top: 6px;
+}
+
+.owner-code-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.owner-code-done {
+  width: 100%;
+  margin-top: 8px;
+}
+
 .qr-image-wrap img {
   width: 100%;
   height: 100%;

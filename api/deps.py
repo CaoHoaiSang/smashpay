@@ -34,6 +34,8 @@ _open_tour_ref_limiter = SlidingWindowLimiter(limit=600, window_seconds=600)
 _fund_link_limiter = SlidingWindowLimiter(limit=20, window_seconds=3600)
 # Trang trả tiền of one evening: "Mình đã chuyển" reports, per IP.
 _pay_link_limiter = SlidingWindowLimiter(limit=30, window_seconds=3600)
+# Personal drinks/snacks added from that same pay page, per IP.
+_self_item_limiter = SlidingWindowLimiter(limit=30, window_seconds=3600)
 # SePay webhook calls with a wrong token or key, per IP (stops guessing).
 _autopay_failures = SlidingWindowLimiter(limit=20, window_seconds=600)
 # Đăng nhập nhanh (Đợt 7): starting a login with Zalo / Facebook / Google, per IP.
@@ -60,6 +62,7 @@ def reset_limiters() -> None:
         _open_tour_ref_limiter,
         _fund_link_limiter,
         _pay_link_limiter,
+        _self_item_limiter,
         _checkin_limiter,
         _autopay_failures,
         _login_start_limiter,

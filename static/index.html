@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.27" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.28" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -292,13 +292,14 @@
           </div>
 
           <!-- Quick Add Expenses: Modern Grid with Crisp SVGs -->
-          <div class="card">
+          <div class="card" id="expenses-card">
             <div class="section-head">
               <div>
                 <h3>Nhập nhanh chi phí</h3>
                 <p class="muted small">Bấm chọn loại chi để nhập tiền và chia tự động.</p>
               </div>
             </div>
+            <div id="quick-split" class="quick-split hidden" aria-live="polite"></div>
             <div class="quick-add-grid">
               <button class="quick-tile tile-court" data-quick-cat="court">
                 <div class="tile-icon-wrap">
@@ -684,6 +685,13 @@
 
           <!-- 4. Gói PRO của nhóm (chỉ chủ nhóm; nội dung do app.js vẽ) -->
           <div id="group-pro-card" class="group-pro-card owner-only hidden" aria-live="polite"></div>
+
+          <!-- 5. Vùng cẩn thận: xoá hẳn nhóm (chỉ chủ nhóm, phải gõ đúng tên) -->
+          <details id="group-danger" class="group-danger owner-only">
+            <summary>Vùng cẩn thận</summary>
+            <p class="muted small">Xoá nhóm là xoá hẳn trên máy chủ: mọi buổi chơi, tiền, trận đấu, quỹ, kho cầu của nhóm, và mọi máy trong nhóm mất quyền vào. Không khôi phục được — nên bấm <strong>Sao lưu</strong> trước.</p>
+            <button id="btn-delete-group" class="btn btn-ghost-danger btn-sm" type="button">Xoá nhóm này…</button>
+          </details>
         </div>
         <div id="account-card" class="card account-card hidden" aria-live="polite"></div>
         <div id="install-card" class="card install-card hidden" aria-live="polite"></div>
@@ -1197,6 +1205,55 @@
           <button type="button" class="btn btn-secondary hidden" id="btn-share-image-copy">Sao chép chữ</button>
         </div>
         <p class="muted small hidden" id="share-image-text-note">Zalo trên iPhone hay bỏ chữ khi gửi kèm ảnh: gửi ảnh trước, rồi bấm "Sao chép chữ" và dán vào tin nhắn.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: GIỮ MÃ CHỦ NHÓM (sau khi tạo nhóm) -->
+  <div id="modal-owner-code" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="owner-code-title">
+    <div class="modal-card owner-code-card">
+      <div class="modal-head">
+        <h3 id="owner-code-title"><img class="ico ico-title" src="/static/img/icons/key.svg" alt="" aria-hidden="true" /> Giữ mã chủ nhóm</h3>
+        <button class="icon-close" data-close-modal="modal-owner-code" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="owner-code-lead" id="owner-code-lead"></p>
+        <div class="owner-code-box">
+          <code id="owner-code-value" class="owner-code-value"></code>
+          <span class="muted small">Mã chủ nhóm · chỉ mình bạn giữ</span>
+        </div>
+        <ul class="owner-code-why muted small">
+          <li>Đổi máy, xoá lịch sử trình duyệt hay mất điện thoại: gõ mã này ở màn hình vào nhóm là lấy lại quyền chủ nhóm.</li>
+          <li>Đừng gửi mã này vào nhóm Zalo chung. Mời người khác thì dùng nút <strong>Mời</strong> (mã mời riêng, cần duyệt).</li>
+        </ul>
+        <div class="owner-code-actions">
+          <button type="button" class="btn btn-primary" id="btn-owner-code-share">Gửi vào Cloud của tôi (Zalo)</button>
+          <button type="button" class="btn btn-secondary" id="btn-owner-code-copy">Sao chép mã</button>
+        </div>
+        <button type="button" class="btn btn-ghost owner-code-done" id="btn-owner-code-done">Mình đã lưu mã</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: XOÁ NHÓM (chủ nhóm, gõ đúng tên) -->
+  <div id="modal-delete-group" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="delete-group-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="delete-group-title">Xoá hẳn nhóm?</h3>
+        <button class="icon-close" data-close-modal="modal-delete-group" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p>Mọi buổi chơi, khoản chi, lượt chuyển, trận đấu, quỹ, kho cầu và lịch đăng ký của nhóm <strong id="delete-group-name"></strong> sẽ bị xoá trên máy chủ. Mọi máy trong nhóm mất quyền vào. <strong>Không khôi phục được.</strong></p>
+        <p class="muted small">Chỉ muốn bỏ nhóm khỏi máy này? Dùng nút <strong>Rời nhóm</strong> — dữ liệu vẫn giữ.</p>
+        <div class="form-group">
+          <label for="input-delete-group">Gõ đúng tên nhóm để xác nhận</label>
+          <input type="text" id="input-delete-group" autocomplete="off" />
+        </div>
+        <p id="delete-group-error" class="warning-banner hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-delete-group">Thôi</button>
+          <button type="button" class="btn btn-danger" id="btn-delete-group-confirm" disabled>Xoá vĩnh viễn</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2572,6 +2629,6 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/app.js?v=5.27"></script>
+  <script src="/static/app.js?v=5.28"></script>
 </body>
 </html>
