@@ -2323,10 +2323,14 @@ function tasteLabel(attr, value) {
   return (TASTE_LABELS[attr] || {})[value] || "";
 }
 
-function tasteChipsHtml(values) {
+function tasteValueLabels(values) {
   return (taste()?.ALL_ATTRS || [])
     .map((attr) => (values && values[attr] !== undefined ? tasteLabel(attr, values[attr]) : ""))
-    .filter(Boolean)
+    .filter(Boolean);
+}
+
+function tasteChipsHtml(values) {
+  return tasteValueLabels(values)
     .map((text) => `<span class="taste-chip">${escapeHtml(text)}</span>`)
     .join("");
 }
@@ -2489,27 +2493,31 @@ function tasteExploreFocus(values) {
 }
 
 function tasteDrillsHtml(focus) {
-  return `<div class="taste-drills">${focus.drills
+  return `<div class="taste-drills"><p class="taste-drills-lead">${escapeHtml(focus.why)}</p>${focus.drills
     .map((dr) => `<article class="coach-drill"><h5>${escapeHtml(dr.title)}</h5><p>${escapeHtml(dr.how)}</p>${coachDrillLinksHtml(dr)}</article>`)
     .join("")}</div>`;
 }
 
-function tasteRowHtml({ id, icon, kicker, title, sub, why, action, label, extra = "" }) {
+function tasteRowHtml({ id, icon, kicker, more = "", title, sub = "", why, action, open = null, extra = "" }) {
   if (taste()?.isHidden(`row:${id}`)) return "";
+  const art = icon.includes("/") ? `<img class="ico" src="${icon}" alt="" aria-hidden="true" />` : iconImg(icon);
+  // Compact on purpose: the whole row is the button (no row of buttons under it), the icon is
+  // small, each text is one or two short lines, and what opens (drills) uses the full width.
+  // open: null = goes somewhere else; true / false = unfolds in place.
   return `
-    <div class="taste-row" data-taste-row-id="${id}">
-      <span class="taste-row-ico">${icon.includes("/") ? `<img class="ico ico-lg" src="${icon}" alt="" aria-hidden="true" />` : iconImg(icon, "ico-lg")}</span>
-      <div class="taste-row-main">
-        <small>${escapeHtml(kicker)}</small>
-        <strong>${escapeHtml(title)}</strong>
-        ${sub ? `<span>${escapeHtml(sub)}</span>` : ""}
-        <em>Vì ${escapeHtml(why)}</em>
-        <div class="taste-row-actions">
-          <button type="button" class="btn btn-secondary btn-xs" data-taste="${action}">${escapeHtml(label)}</button>
-          <button type="button" class="link-btn taste-row-hide" data-taste="hide" data-taste-row="${id}">Không quan tâm</button>
-        </div>
-        ${extra}
-      </div>
+    <div class="taste-row${open === null ? "" : " is-fold"}${open ? " is-open" : ""}" data-taste-row-id="${id}">
+      <button type="button" class="taste-row-open" data-taste="${action}"${open === null ? "" : ` aria-expanded="${open}"`}>
+        <span class="taste-row-ico">${art}</span>
+        <span class="taste-row-main">
+          <small>${escapeHtml(kicker)}${more ? `<i> · ${escapeHtml(more)}</i>` : ""}</small>
+          <strong>${escapeHtml(title)}</strong>
+          ${sub ? `<span>${escapeHtml(sub)}</span>` : ""}
+          <em>Vì ${escapeHtml(why)}</em>
+        </span>
+        <span class="taste-row-go" aria-hidden="true">›</span>
+      </button>
+      <button type="button" class="taste-row-hide" data-taste="hide" data-taste-row="${id}" aria-label="Không quan tâm gợi ý này" title="Không quan tâm">×</button>
+      ${extra}
     </div>`;
 }
 
@@ -2531,12 +2539,12 @@ function tasteRowsHtml(values) {
           id: "racket",
           icon: "racket",
           kicker: "Vợt hợp nhất",
+          more: (rec.rackets || []).length > 1 ? `+${rec.rackets.length - 1} cây khác` : "",
           title: `${top.brand} ${top.model}`,
           sub: `${Math.round(top.score)}% hợp${price}${p.balance_text ? ` · ${p.balance_text}` : ""}`,
           // No budget in the profile: say which one the pick assumes instead of passing it off as theirs.
           why: values.racket_budget ? who : `${who}; chưa biết ngân sách nên lấy tầm 700k – 1,5 triệu`,
           action: "racket",
-          label: `Xem ${Math.max(1, (rec.rackets || []).length)} cây hợp`,
         })
       );
     }
@@ -2551,7 +2559,6 @@ function tasteRowsHtml(values) {
           sub: `Căng ${p.tension[0]}–${p.tension[1]} lbs`,
           why: values.pain === "1" ? "bạn hay đau cổ tay / khuỷu nên căng thấp cho êm" : who,
           action: "strings",
-          label: "Xem cước",
         })
       );
     }
@@ -2564,11 +2571,11 @@ function tasteRowsHtml(values) {
         id: "train",
         icon: "coach",
         kicker: "Nên tập",
+        more: `${focus.drills.length} bài tập`,
         title: focus.name,
-        sub: focus.why,
         why: values.level === "new" ? "người mới nên chắc giao cầu, phông cầu và di chuyển trước" : TASTE_FOCUS_WHY[values.style] || TASTE_FOCUS_WHY.allround,
         action: "train",
-        label: open ? "Thu gọn" : `Xem ${focus.drills.length} bài tập`,
+        open,
         extra: open ? tasteDrillsHtml(focus) : "",
       })
     );
@@ -2581,11 +2588,11 @@ function tasteRowsHtml(values) {
         id: "explore",
         icon: "recap",
         kicker: "Thử cái mới",
+        more: `${other.drills.length} bài tập`,
         title: other.name,
-        sub: other.why,
-        why: "đây là gợi ý ngoài hồ sơ của bạn, đổi mỗi tuần, để bạn thử thêm",
+        why: "đây là gợi ý ngoài hồ sơ, đổi mỗi tuần",
         action: "explore",
-        label: open ? "Thu gọn" : `Xem ${other.drills.length} bài tập`,
+        open,
         extra: open ? tasteDrillsHtml(other) : "",
       })
     );
@@ -2597,10 +2604,8 @@ function tasteRowsHtml(values) {
         icon: "shoe",
         kicker: "Giày",
         title: [tasteLabel("shoe_priority", values.shoe_priority), tasteLabel("foot", values.foot)].filter(Boolean).join(" · "),
-        sub: "",
         why: "bạn đã chọn như vậy khi xem giày",
         action: "shoes",
-        label: "Xem giày hợp",
       })
     );
   }
@@ -2630,19 +2635,25 @@ function renderTasteCard() {
   loadTasteRec(values);
   if (!trainingState.data && !trainingState.error) loadTraining().then(() => renderTasteCard());
   const rows = tasteRowsHtml(values);
+  // The "×" on a row is small and easy to hit by accident, so a hidden row always leaves a
+  // way back, not only when every row is gone.
+  const hiddenRows = ["racket", "strings", "train", "explore", "shoes"].filter((id) => t.isHidden(`row:${id}`)).length;
   const saved = profile.at ? `${profile.at.slice(8, 10)}/${profile.at.slice(5, 7)}` : "";
   box.innerHTML = `
     <section class="taste-card" aria-label="Hợp với bạn">
       <div class="taste-head">
         <img class="taste-art" src="/static/img/icons/foryou.svg" alt="" aria-hidden="true" />
-        <div>
-          <h3>Hợp với bạn</h3>
-          <div class="taste-chips">${tasteChipsHtml(values)}</div>
-        </div>
+        <h3>Hợp với bạn</h3>
         <button type="button" class="btn btn-ghost btn-xs" data-taste="edit">Sửa</button>
       </div>
+      <p class="taste-sum">${tasteValueLabels(values).map(escapeHtml).join(" · ")}</p>
       ${q ? tasteAskHtml(q) : ""}
-      <div class="taste-rows">${rows || `<p class="muted small">Bạn đã ẩn hết gợi ý. <button type="button" class="link-btn" data-taste="showall">Hiện lại</button></p>`}</div>
+      <div class="taste-rows">${rows}</div>
+      ${
+        hiddenRows
+          ? `<p class="taste-hidden">${rows ? `Đã ẩn ${hiddenRows} gợi ý.` : "Bạn đã ẩn hết gợi ý."} <button type="button" class="link-btn" data-taste="showall">Hiện lại</button></p>`
+          : ""
+      }
       <details class="taste-about">
         <summary>Vì sao tôi thấy các gợi ý này?</summary>
         <p>Vì bạn đã lưu hồ sơ này${saved ? ` ngày ${saved}` : ""} (${
@@ -2752,7 +2763,7 @@ function onTasteClick(e) {
   } else if (action === "hide") {
     t.hide(`row:${btn.dataset.tasteRow}`);
     trackMonetizationEvent("taste", "hide");
-    showToast("Đã ẩn gợi ý này trong 60 ngày.");
+    showToast("Đã ẩn gợi ý này trong 60 ngày. Bấm “Hiện lại” bên dưới nếu lỡ tay.");
   } else if (action === "showall") {
     t.showAll();
   } else if (action === "train" || action === "explore") {
