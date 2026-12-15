@@ -650,6 +650,13 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 
 **Nhóm thử "TEST Claude 14/12":** không máy nào còn giữ quyền chủ (không có trong Chrome Windows, Chrome Mac, trình duyệt của app Claude; phiên thử 14/12 không ghi lại mã chủ). PR #9 (`e645fe9`, `v=5.29`, deploy Merge files 15/12): `/quan-tri` → Cài đặt → Vùng cẩn thận → **"Xoá một nhóm"** — `GET /api/admin/groups/find?name=` (chỉ khớp đúng tên, không liệt kê được nhóm, không trả mã mời / mã chủ) + `DELETE /api/admin/groups/{id} {confirm_name}` (khoá quản trị ≥ 12 ký tự). Thử trên localhost được. Chủ web đã xoá nhóm này bằng chức năng trên (15/12; AI không nhập khoá quản trị nên không tự kiểm lại được). Đăng nhập Google: chủ dự án đã đăng nhập thử thành công.
 
+**Tối 15/12 — PR #12 (`86c763c`, `v=5.32`, deploy Merge files 19:03, chủ dự án đồng ý "Gộp và deploy"):**
+- **Trang đứng sau một lúc dùng** (chủ dự án báo: lướt được, bấm không ăn): `unlockAudio` gắn vào mọi `touchstart` / `touchend` / `pointerdown` / `click` — mỗi lần chạm 4 trình phát `<audio>` câm mới + 4 câu `speechSynthesis` xếp hàng. Giờ 1 lần mỗi lần mở trang (mở lại khi app quay về từ nền); thử 100 sự kiện chạm → 1 câu đọc, 1 trình phát. Chưa tái hiện được cảnh đứng trên điện thoại thật — nếu còn, hỏi máy / trình duyệt. Vòng hỏi Hàng chờ chung không chạy 2 vòng song song nữa.
+- **"Quỳnh luôn chung đội với Hồ Minh" bị tách khi Xếp kiểu khác:** do đang chọn Đánh đơn (luật ghim chỉ cho đánh đôi; thuật toán đã thử 31 lượt đánh đôi + hàng nghìn lượt `plan_round`, không tách lần nào). Giờ mục ghim cặp báo rõ khi Đánh đơn, và dưới kết quả có dòng tình trạng từng luật.
+- Giao diện: tab Khám phá kiểu app video + mục **Tư vấn** (chủ dự án đề xuất chuyển vào Khám phá), thanh Trận đấu · Giải đấu / 3 mục Nhóm viên thuốc pastel, 2 ô chọn luật ghim cặp ngang nhau (icon `together` / `apart`), thẻ luật trong Tư vấn có icon + số ý + nút mũi tên, thẻ Giải đấu / Bản tin / Thi đua có bìa pastel + hình (tự chọn theo loại tin, `news.json` không đổi).
+- Sau deploy: `app.js` trên máy chủ khớp sha256 bản git; `/`, `/api/health`, `/quan-tri`, `/quyen-rieng-tu`, `/api/news` 200; push vẫn bật, đăng nhập Google vẫn có.
+- **Chưa làm (đề xuất, cần chủ dự án đồng ý):** tác vụ chạy định kỳ trên cloud mỗi tuần soạn tin Bản tin từ tính năng mới đã gộp + kiểm tra luật BWF / VBF, mở PR để chủ dự án duyệt — không tự đăng.
+
 **Search Console (thư ngày 14/12):** bản GitHub Pages `caohoaisang.github.io/smashpay/` đã có lượt hiển thị trên Google từ 12/12. Bản `smashpay.bot-keep.xyz` bị "noindex" — đúng như dự kiến (header của Botkeep, xem mục 2.22 AGENTS.md).
 
 ## Từ chối và lý do
