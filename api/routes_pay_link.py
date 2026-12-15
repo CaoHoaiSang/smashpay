@@ -163,6 +163,12 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
             "receive_total": sum(int(s["amount"]) for s in incoming),
             "receive_open": sum(int(s["amount"]) for s in incoming if not int(s["is_paid"])),
         }
+    # Drinks/snacks this person added from the pay page. Only their own rows.
+    extra: Dict[str, Any] = {}
+    if me_view is not None:
+        from api.routes_self_items import self_pay_extra
+
+        extra = self_pay_extra(cur, full, int(me), str(device_key or "")[:64])
     return {
         "group_name": srow["group_name"],
         "ref_code": ensure_ref_code(cur, group_id),
@@ -173,6 +179,7 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
         "per_person": round(total / len(people)) if people else 0,
         "names": people,
         "me": me_view,
+        **extra,
     }
 
 

@@ -35,6 +35,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "bank_offer_click",
         "referral_share",
         "share_image",
+        "owner_code",
+        "quick_split",
         "pro_open",
         "pro_plan",
         "advisor_open",

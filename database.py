@@ -215,6 +215,7 @@ def init_db() -> None:
         _ensure_scale_indexes(cur)
         _ensure_referrals(cur)
         _ensure_pay_link_tables(cur)
+        _ensure_self_item_columns(cur)
         _attach_legacy_rows(cur)
 
 
@@ -265,6 +266,24 @@ def _ensure_pay_link_tables(cur) -> None:
         """
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_settlement_claims_session ON settlement_claims(session_id, status)")
+
+
+def _ensure_self_item_columns(cur) -> None:
+    """A drink/snack someone added for themselves from the public pay page.
+
+    Still a normal expense (so the calculator, fund and money log stay unchanged).
+    added_device is sha256(device key)[:16], never the raw key.
+    """
+    cur.execute("PRAGMA table_info(expenses)")
+    cols = {row[1] for row in cur.fetchall()}
+    if "added_by" not in cols:
+        cur.execute("ALTER TABLE expenses ADD COLUMN added_by INTEGER DEFAULT NULL")
+    if "added_via" not in cols:
+        cur.execute("ALTER TABLE expenses ADD COLUMN added_via TEXT NOT NULL DEFAULT ''")
+    if "added_at" not in cols:
+        cur.execute("ALTER TABLE expenses ADD COLUMN added_at TEXT DEFAULT NULL")
+    if "added_device" not in cols:
+        cur.execute("ALTER TABLE expenses ADD COLUMN added_device TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_monetization_tables(cur) -> None:

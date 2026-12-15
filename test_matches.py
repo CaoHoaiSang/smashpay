@@ -55,6 +55,34 @@ def _save(client, token, side_a, side_b, set_scores):
     )
 
 
+def test_impossible_games_never_change_matches_or_elo():
+    with TestClient(app) as client:
+        token, group, ids = _new_group(client, "CLB Luật tỷ số", ["An", "Bình"])
+
+        def post(scores, points=0):
+            return client.post("/api/matches", headers=_auth(token), json={
+                "side_a": [ids["An"]], "side_b": [ids["Bình"]], "set_scores": scores, "points": points,
+            })
+
+        assert post([[21, 18]], 21).status_code == 201
+        before = client.get("/api/matches", headers=_auth(token)).json()
+        for points in (0, 21):
+            bad = post([[30, 2]], points)
+            assert bad.status_code == 400 and "30–2" in bad.json()["detail"]
+            after = client.get("/api/matches", headers=_auth(token)).json()
+            assert after["ratings"] == before["ratings"]
+            assert after["total_matches"] == before["total_matches"]
+        with db_cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS n FROM matches WHERE group_id = ?", (group["id"],))
+            assert cur.fetchone()["n"] == 1
+        assert post([[21, 19]], 21).status_code == 201
+        assert post([[21, 20]], 21).status_code == 400
+        assert post([[31, 29]], 31).status_code == 201
+        assert post([[40, 39]], 31).status_code == 201
+        assert post([[31, 30]], 31).status_code == 400
+        assert post([[40, 38]], 40).status_code == 201
+
+
 def test_saved_matches_build_an_elo_table_per_group():
     with TestClient(app) as client:
         token_a, _, ids = _new_group(client, "CLB Elo A", ["An", "Bình", "Chi", "Dũng"])

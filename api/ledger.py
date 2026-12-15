@@ -161,6 +161,9 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
         (session_id,),
     )
     expense_rows = [dict(r) for r in cur.fetchall()]
+    for exp in expense_rows:
+        # Which phone added a self item stays on the server (pay page checks it there).
+        exp.pop("added_device", None)
 
     expenses: List[Dict[str, Any]] = []
     for exp in expense_rows:
@@ -562,6 +565,9 @@ def _copy_session_expenses(cur, source_id: int, dest_id: int, participant_ids: s
     expenses = [dict(row) for row in cur.fetchall()]
     for exp in expenses:
         if exp["id"] in from_stock:
+            continue
+        # A personal item from the pay link belongs to that evening only.
+        if str(exp.get("added_via") or "") == "self":
             continue
         cur.execute(
             "SELECT member_id FROM expense_participants WHERE expense_id = ? ORDER BY member_id ASC",

@@ -615,6 +615,33 @@ Vì vậy 8.1 và 8.2 chỉ làm **phần còn thiếu**, không dựng lại s�
 
 Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp khóa công khai đã in lúc tạo.
 
+### 15/12/2026 — Đợt 10 chia tiền nhanh + 5 lỗi trên điện thoại: xong trên nhánh `feature/dot10-quick-split` (`v=5.28`, commit `24b09df`, chưa gộp main, chưa deploy)
+
+**Đợt 10 (đã có sẵn thì bỏ qua):**
+1. **10.1 Tự điền từ cài đặt nhóm.** Buổi chưa có khoản chi hiện thẻ "Chia tiền nhanh" (`#quick-split`, `renderQuickSplit`):
+   - nhóm đã lưu giá sân theo khung giờ → chọn số sân, giờ (lấy giờ của buổi nếu có) → app tính tiền sân bằng `courtCost` (cùng công thức `court_rates.py`);
+   - nhóm có kho cầu → host chỉ gõ **số quả**, app lấy giá từ kho (ống cũ trước, người mua ống là người được hoàn);
+   - chọn người ứng tiền sân (máy nhớ lần trước), bấm **"Chốt tiền"** → tạo khoản "Tiền sân · 2 sân 19:00–21:00" + "Cầu trong kho · N quả".
+   - Buổi đã có khoản khác nhưng chưa có tiền sân → chỉ hiện nút "Thêm tiền sân X". Nhóm chưa lưu giá sân → host thấy link "Lưu giá sân…".
+2. **10.2 Nhập một tổng.** Ô "Nhập một tổng" hiểu `450k`, `1tr2`, `1,5tr`, `450.000`, `450` (= 450.000) → Enter là chia đều cho người có mặt ("Tổng tiền buổi"). Tách từng khoản là tuỳ chọn (nút "Tách từng khoản ▾" mở lại các ô nhập nhanh cũ). Đồng lẻ vẫn tính như cũ (người ứng tiền).
+3. **10.3 Mỗi người tự thêm món riêng** trên trang trả tiền `/?tra=`: khung "Món riêng của bạn" → Nước / Đồ ăn, tên, giá → chỉ phần của người đó tăng, trả cho đúng người họ đang chuyển tiền. Xoá được trên chính máy đã thêm. Host thấy nhãn hồng "Lan tự thêm · 19:42" và sửa / xoá như khoản chi thường tới khi buổi khóa (7 ngày). Nhật ký tiền ghi "Lan (tự thêm qua link)". Khi trừ quỹ cho buổi, món này đi vào số dư quỹ của chính người đó (vì nó nằm trong phần của họ). Phần máy chủ do Grok viết, tôi rà lại và sửa 1 chỗ: mã băm máy không còn trả về cho các máy trong nhóm.
+4. **10.4 Chụp hoá đơn:** chưa làm — chờ chủ dự án chọn cách và duyệt chi phí (xem bảng "Từ chối và lý do").
+
+**5 lỗi thử trên khung điện thoại (`v=5.27`):**
+1. **QR khi người nhận chưa có STK:** khung QR không còn ép thẻ Cake vào ô vuông, nút × luôn thấy; biểu tượng trong thẻ giữ cỡ nhỏ.
+2. **Chia cặp đánh đôi 3 người:** trên máy thử, máy chủ đã báo đúng "Cần ít nhất 4 người…"; không tái hiện được "Có lỗi xảy ra". Đã thêm kiểm tra ngay trên máy trước khi gửi ("Đánh đôi cần ít nhất 4 người có mặt (đang chọn 3)…") và đổi mọi lỗi 422 của FastAPI thành câu đọc được.
+3. **Nhập trận tỷ số vô lý (30–2):** chặn cả ở máy và máy chủ theo luật ván (21 điểm: thắng 21 khi đội kia ≤ 19, hoặc hơn 2 sau 20–20, chạm 30; 15 điểm chạm 21; 11 điểm chạm 15). Ô "Ván đến" 21/15/11 trong Nhập trận. Bảng điểm gửi `points` thật; giải mini kiểm theo số điểm của giải. Trận cũ đã lưu không bị đụng.
+4. **Mã chủ nhóm dễ mất:** tạo nhóm xong mở popup "Giữ mã chủ nhóm" (mã to, Sao chép kèm lời dặn / Sao chép mã / "Mình đã lưu mã", nhắc đừng gửi vào nhóm Zalo). Nhóm chưa có buổi chỉ còn **1** nút tạo buổi (ẩn nút nổi và khung Lịch sử trống).
+5. **"Đọc luật mới" lần đầu báo không tải được:** trên máy thử lần đầu vẫn mở được, không tái hiện. Đã cho tự thử lại 1 lần sau 0,7 giây và hiện nút "Thử lại" ngay trong popup.
+
+**Thêm:** đổi nhóm khi đang mở một buổi thì trước đây vẫn hiện buổi của **nhóm cũ** dưới tên nhóm mới — đã sửa (`switchToGroup` bỏ buổi đang mở và `?session=`).
+
+**C. Xoá nhóm thử "TEST Claude 14/12" trên bản thật:** bản đang chạy **không có** lệnh xoá nhóm (chỉ "Rời nhóm" trên máy, dữ liệu vẫn còn). Đã làm `DELETE /api/group` (chủ nhóm, gõ đúng tên) + giao diện Nhóm → Cài đặt → "Vùng cẩn thận" → "Xoá nhóm này…". Chỉ xoá được **sau khi deploy**, từ máy đang giữ quyền chủ của nhóm đó (trình duyệt trong app Claude không giữ nhóm này; Chrome có 2 máy đang nối, chưa kiểm tra). Không sửa thẳng DB trên máy chủ.
+
+**Kiểm tra:** 478 test pytest + 15 bộ unittest trong AGENTS.md mục 4 qua; `node -c` 3 tệp JS; `tools/split_app.py --parts 4` chia được (app.js giờ ~1 MB, 3 phần thì quá 288 KB). Trình duyệt khung 375×812 trên máy: thẻ chia nhanh (600.000đ sân giờ vàng, 8 quả cầu 160.000đ, "1tr2"), món tự thêm (400k → 415k, nhãn phía host, nhật ký), xoá nhóm, popup mã chủ, QR không STK, tỷ số 30–2, màn nhóm trống.
+
+**Để đưa lên bản thật (cần chủ dự án đồng ý từng bước):** gộp nhánh vào main → Botkeep đồng bộ GitHub (**Merge files**). Không thêm thư viện, không thêm biến môi trường. Bảng `expenses` thêm 4 cột (ALTER tự chạy lúc khởi động).
+
 ## Từ chối và lý do
 
 (Ghi khi gặp; bản sao ở cuối Claude Doc.)
@@ -629,4 +656,4 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 | 8.10 Nhãn trình cạnh Elo theo mốc điểm cố định | **Làm khác.** Elo tương đối trong từng nhóm. | 1000 = trình chuẩn của nhóm, mỗi 100 điểm một bậc, chỉ sau 5 trận. | Đồng ý (14/12/2026) |
 | 8.10 Tự xác nhận đã trả qua SePay "để tắt sẵn" | **Làm gần đúng.** Tắt hẳn làm hỏng nhóm đã kết nối. | Công tắc `features.autopay` mặc định tắt; nhóm đã kết nối vẫn chạy. | Đồng ý (14/12/2026) |
 | 9 Thưởng tích cầu cho nhóm top đầu | **Làm có điều kiện.** Tích cầu đổi được ống cầu thật (tiền của chủ web), nên dễ bị dựng buổi giả để lấy thưởng. | Thưởng 6 / 4 / 2 quả cho hạng 1–3 chỉ khi bảng có ≥ 5 nhóm, nhóm tham gia trước khi tháng kết thúc, từ 1/1/2027; chốt ngày 4 tháng sau; đổi ống vẫn do chủ web duyệt tay. | |
-
+| 10.4 Chụp hoá đơn / ảnh chuyển khoản để đọc số tiền | **Hoãn, chờ duyệt chi phí.** Máy chủ Botkeep không cài được Tesseract (chỉ cài thư viện Python). Hai cách chạy được: Tesseract.js trên điện thoại (0đ, đọc tốt ảnh chụp màn hình chuyển khoản, kém với hoá đơn giấy nhàu) hoặc Claude Haiku 5.5 qua API (~10đ / ảnh, cần khoá API ở biến môi trường, ảnh gửi sang Anthropic). | Đề xuất: Haiku 5.5, host luôn xác nhận số, giới hạn ảnh / ngày / nhóm; hoặc Tesseract.js nếu muốn 0đ. | |

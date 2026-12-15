@@ -173,6 +173,14 @@ async function switchToGroup(groupId) {
   closeModal("modal-switch-group");
   closeGroupGate();
   showToast(`Chuyển sang nhóm: ${target.name}`);
+  // The open evening belongs to the old group: drop it so the new group starts on its own home.
+  state.current = null;
+  setSessionView("home");
+  const url = new URL(window.location.href);
+  if (url.searchParams.has("session")) {
+    url.searchParams.delete("session");
+    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+  }
   try {
     await enterGroup();
   } catch (err) {
@@ -408,6 +416,15 @@ function authHeaders(extra = {}) {
 
 function errorDetail(data, fallback) {
   if (data && typeof data.detail === "string" && data.detail) return data.detail;
+  // FastAPI 422: detail is a list of field errors; say which field instead of a bare "Có lỗi xảy ra".
+  if (data && Array.isArray(data.detail) && data.detail.length) {
+    const first = data.detail[0] || {};
+    const field = Array.isArray(first.loc) ? String(first.loc[first.loc.length - 1] ?? "") : "";
+    const type = String(first.type || "");
+    if (/too_short/.test(type)) return `${fallback}: chưa chọn đủ${field ? ` (${field})` : ""}.`;
+    if (/too_long/.test(type)) return `${fallback}: chọn quá nhiều${field ? ` (${field})` : ""}.`;
+    if (/greater_than|less_than|_type|parsing|missing/.test(type)) return `${fallback}: giá trị chưa hợp lệ${field ? ` (${field})` : ""}.`;
+  }
   return fallback;
 }
 
@@ -675,6 +692,108 @@ function animateCopyButtonSuccess(btn) {
       btn.innerHTML = COPY_ICON_SVG;
     }, 1800);
   }
+}
+
+// ----- Mã chủ nhóm: hiện rõ ngay sau khi tạo nhóm (trước đây chỉ một dòng nhắc chạy qua) -----
+const OWNER_CODE_SAVED_KEY = "smashpay.ownerCodeSaved";
+
+function ownerCodeText() {
+  const g = state.group || {};
+  return `Mã chủ nhóm SmashPay "${g.name || ""}": ${g.owner_code || ""}\nGiữ riêng, đừng gửi vào nhóm. Đổi máy thì mở ${location.origin}, gõ mã này để lấy lại quyền chủ nhóm.`;
+}
+
+function openOwnerCodeModal(fresh = false) {
+  const g = state.group;
+  if (!g || g.role !== "owner" || !g.owner_code) return;
+  document.getElementById("owner-code-lead").textContent = fresh
+    ? `Đã tạo nhóm "${g.name}". Lưu mã chủ nhóm ngay để không mất quyền khi đổi máy.`
+    : `Mã chủ nhóm của "${g.name}".`;
+  document.getElementById("owner-code-value").textContent = g.owner_code;
+  // Web Share opens Zalo's share sheet on phones; elsewhere this button just copies.
+  document.getElementById("btn-owner-code-share").textContent = navigator.share ? "Gửi vào Cloud của tôi (Zalo)" : "Sao chép kèm lời dặn";
+  openModal("modal-owner-code");
+  trackMonetizationEvent("owner_code", fresh ? "open_new" : "open");
+}
+
+function markOwnerCodeSaved() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(OWNER_CODE_SAVED_KEY) || "{}");
+    if (state.group) saved[state.group.id] = localIsoDate();
+    localStorage.setItem(OWNER_CODE_SAVED_KEY, JSON.stringify(saved));
+  } catch (_) {}
+}
+
+function bindOwnerCodeModal() {
+  document.getElementById("btn-owner-code-copy")?.addEventListener("click", (e) => {
+    copyGroupText(state.group?.owner_code, `Đã sao chép mã chủ nhóm: ${state.group?.owner_code}`, e.currentTarget);
+    markOwnerCodeSaved();
+    trackMonetizationEvent("owner_code", "copy");
+  });
+  document.getElementById("btn-owner-code-share")?.addEventListener("click", async (e) => {
+    const text = ownerCodeText();
+    markOwnerCodeSaved();
+    trackMonetizationEvent("owner_code", "share");
+    if (navigator.share) {
+      try {
+        await navigator.share({ text });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    copyGroupText(text, "Đã sao chép mã kèm lời dặn. Dán vào Cloud của tôi trong Zalo hoặc ghi chú.", e.currentTarget);
+  });
+  document.getElementById("btn-owner-code-done")?.addEventListener("click", () => {
+    markOwnerCodeSaved();
+    closeModal("modal-owner-code");
+    showToast("Bấm Mời ở đầu trang để gửi link vào nhóm.");
+  });
+}
+
+// ----- Xoá hẳn nhóm (chủ nhóm): DELETE /api/group, phải gõ đúng tên nhóm -----
+function openDeleteGroupModal() {
+  if (!state.group || state.group.role !== "owner") return;
+  document.getElementById("delete-group-name").textContent = `"${state.group.name}"`;
+  const input = document.getElementById("input-delete-group");
+  input.value = "";
+  input.placeholder = state.group.name;
+  document.getElementById("btn-delete-group-confirm").disabled = true;
+  document.getElementById("delete-group-error").classList.add("hidden");
+  openModal("modal-delete-group");
+}
+
+async function confirmDeleteGroup() {
+  const g = state.group;
+  const input = document.getElementById("input-delete-group");
+  const btn = document.getElementById("btn-delete-group-confirm");
+  const err = document.getElementById("delete-group-error");
+  if (!g || input.value.trim() !== String(g.name).trim()) return;
+  btn.disabled = true;
+  try {
+    await api("/api/group", { method: "DELETE", body: JSON.stringify({ confirm_name: input.value.trim() }) });
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove("hidden");
+    btn.disabled = false;
+    return;
+  }
+  closeModal("modal-delete-group");
+  // The group is gone on the server: forget it here without the "rời nhóm?" question.
+  const rest = getSavedGroups().filter((x) => x.id !== g.id);
+  localStorage.setItem(SAVED_GROUPS_KEY, JSON.stringify(rest));
+  if (joinTimer) clearInterval(joinTimer);
+  localStorage.removeItem(JOIN_CLAIM_KEY);
+  if (rest.length) switchToGroup(rest[0].id);
+  else dropGroupAccess();
+  showToast(`Đã xoá hẳn nhóm "${g.name}".`);
+}
+
+function bindDeleteGroup() {
+  document.getElementById("btn-delete-group")?.addEventListener("click", openDeleteGroupModal);
+  document.getElementById("input-delete-group")?.addEventListener("input", (e) => {
+    document.getElementById("btn-delete-group-confirm").disabled = !state.group || e.target.value.trim() !== String(state.group.name).trim();
+  });
+  document.getElementById("btn-delete-group-confirm")?.addEventListener("click", confirmDeleteGroup);
 }
 
 async function copyGroupText(text, okMsg, btn) {
@@ -1090,7 +1209,7 @@ function bindGroupEvents() {
         }
         if (ref) localStorage.removeItem(REFERRAL_KEY);
         await acceptGroupLogin(data);
-        showToast("Đã tạo nhóm. Bấm Mời để gửi link, và giữ mã chủ.");
+        openOwnerCodeModal(true);
       } catch (err) {
         showGroupError(err.message || "Không tạo được nhóm.");
       }
@@ -1496,7 +1615,8 @@ function renderSessionChrome() {
   const onSession = currentActiveTab === "session";
   const detail = onSession && navState.sessionView === "detail";
   document.body.classList.toggle("session-detail-open", detail);
-  document.getElementById("fab-new-session")?.classList.toggle("hidden", !(onSession && !detail && state.group));
+  // An empty group already has the big "+ Tạo buổi đánh mới" button: no second one floating.
+  document.getElementById("fab-new-session")?.classList.toggle("hidden", !(onSession && !detail && state.group && state.sessions.length));
   renderSessionActbar();
 }
 
@@ -4789,6 +4909,7 @@ async function refreshSessionShuttles(force = false) {
     shuttleState.session = null;
   }
   renderSessionShuttles();
+  renderQuickSplit(); // the "Chia tiền nhanh" card shows the shuttle count box once the stock is known
 }
 
 function shuttleDraftCount(st) {
@@ -10599,9 +10720,371 @@ function renderPublicCheckin() {
     <p class="muted small">${d.count} người đã điểm danh · ${escapeHtml(checkinWindowText(w))}.</p>${foot}`;
 }
 
+// ----- Đợt 10: Chia tiền nhanh — host gõ một con số, app điền phần còn lại -----
+// Empty session: "Nhập một tổng" (450k → chia đều) or, when the group saved court prices, "Tự điền":
+// court cost from the price bands × courts × hours, + shuttles from the Kho cầu (only the count is typed).
+// Splitting item by item (the quick-add grid) stays, folded under "Tách từng khoản".
+const QUICK_SPLIT_KEY = "smashpay.quickSplit"; // { [group id]: { courts, payer, start, end } }
+const quickSplitState = { sessionId: null, courts: 1, start: "", end: "", payer: 0, total: "", shuttles: "", splitOpen: false, busy: false, ratesTried: null };
+
+// "450k", "1tr2", "1,5tr", "450.000", "450" (→ 450.000đ: a session never costs 450đ) → đồng; 0 when unreadable.
+function parseMoneyText(raw) {
+  const s = String(raw || "").toLowerCase().replace(/\s+/g, "").replace(/(vnđ|vnd|đ|d)$/, "");
+  if (!s) return 0;
+  let m = /^(\d+)(?:[.,](\d+))?(tr|triệu|trieu|m)(\d*)$/.exec(s);
+  if (m) {
+    const frac = m[4] ? Number(`0.${m[4]}`) : m[2] ? Number(`0.${m[2]}`) : 0;
+    return Math.round((Number(m[1]) + frac) * 1000000);
+  }
+  m = /^(\d+)(?:[.,](\d+))?(k|nghìn|nghin|ng|n)$/.exec(s);
+  if (m) return Math.round(Number(`${m[1]}.${m[2] || 0}`) * 1000);
+  if (/^\d{1,3}([.,]\d{3})+$/.test(s)) return Number(s.replace(/[.,]/g, ""));
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    return n < 10000 ? n * 1000 : n;
+  }
+  return 0;
+}
+
+function quickSplitPrefs() {
+  try {
+    return (JSON.parse(localStorage.getItem(QUICK_SPLIT_KEY) || "{}") || {})[state.group?.id] || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveQuickSplitPrefs(patch) {
+  if (!state.group) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(QUICK_SPLIT_KEY) || "{}") || {};
+    all[state.group.id] = { ...(all[state.group.id] || {}), ...patch };
+    localStorage.setItem(QUICK_SPLIT_KEY, JSON.stringify(all));
+  } catch (_) {}
+}
+
+function quickHours(start, end) {
+  const a = clockMinutes(start);
+  const b = clockMinutes(end);
+  if (a == null || b == null || a === b) return 0;
+  return ((b - a + 1440) % 1440) / 60; // past midnight counts too
+}
+
+function quickHoursText(h) {
+  return String(Math.round(h * 10) / 10).replace(".", ",");
+}
+
+function quickSplitPayerId(people) {
+  const ids = people.map((p) => Number(p.id));
+  const picked = [quickSplitState.payer, quickSplitPrefs().payer, getMe()].map(Number).find((id) => id && ids.includes(id));
+  return picked || ids[0] || 0;
+}
+
+function quickCourt() {
+  const c = state.current;
+  const rates = courtRatesState.groupId === state.group?.id ? courtRatesState.rates : null;
+  if (!c || !rates?.normal) return null;
+  const start = c.session.start_time || quickSplitState.start;
+  const end = c.session.end_time || quickSplitState.end;
+  const hours = quickHours(start, end);
+  const day = String(c.session.played_at || "").slice(0, 10);
+  const cost = hours ? courtCost(rates, day, start, hours, quickSplitState.courts) : { total: 0, peakHours: 0 };
+  return { rates, start, end, hours, ...cost };
+}
+
+function quickShuttleInfo() {
+  const st = shuttleState.session;
+  const c = state.current;
+  if (!st || !c || st.session_id !== c.session.id || st.applied || !st.available) return null;
+  return st;
+}
+
+function quickSplitText() {
+  const c = state.current;
+  const people = c.participants.length;
+  const total = parseMoneyText(quickSplitState.total);
+  const court = quickCourt();
+  const shuttles = Math.max(0, Math.floor(Number(quickSplitState.shuttles) || 0));
+  const st = quickShuttleInfo();
+  return {
+    totalPreview: total
+      ? `= ${vnd(total)} · mỗi người khoảng ${vnd(Math.round(total / people))} (đồng lẻ tính vào người ứng tiền)`
+      : `Gõ 450k, 1tr2 hay 450.000 — chia đều cho ${people} người.`,
+    courtAmount: court && court.total ? vnd(court.total) : "—",
+    courtNote: !court
+      ? ""
+      : !court.hours
+      ? "Chọn giờ chơi để tính tiền sân."
+      : `${quickSplitState.courts} sân × ${quickHoursText(court.hours)} giờ${court.peakHours ? ` · ${quickHoursText(court.peakHours)} giờ vàng` : ""} · giá đã lưu của nhóm`,
+    shuttleNote: st
+      ? shuttles > st.available
+        ? `Kho chỉ còn ${st.available} quả.`
+        : `Kho còn ${st.available} quả${st.suggested ? ` · mọi lần khoảng ${st.suggested} quả` : ""}`
+      : "",
+    autoLabel: court && court.total ? `Chốt tiền: sân ${vndShort(court.total)}${shuttles ? ` + ${shuttles} quả cầu` : ""}` : "Chốt tiền",
+    autoReady: Boolean(court && court.total) && !(st && shuttles > st.available),
+    total,
+  };
+}
+
+function renderQuickSplit() {
+  const box = document.getElementById("quick-split");
+  const card = document.getElementById("expenses-card");
+  if (!box || !card) return;
+  const c = state.current;
+  const hide = () => {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    box.dataset.mode = "";
+    card.classList.remove("split-collapsed", "qs-shuttles");
+  };
+  if (!c || !state.group || c.session.locked || !(c.participants || []).length) return hide();
+  if (quickSplitState.sessionId !== c.session.id) {
+    const prefs = quickSplitPrefs();
+    Object.assign(quickSplitState, {
+      sessionId: c.session.id,
+      courts: Math.min(20, Math.max(1, Number(prefs.courts) || 1)),
+      start: prefs.start || "",
+      end: prefs.end || "",
+      payer: 0,
+      total: "",
+      shuttles: "",
+      splitOpen: false,
+    });
+  }
+  if (courtRatesState.groupId !== state.group.id && quickSplitState.ratesTried !== state.group.id) {
+    quickSplitState.ratesTried = state.group.id; // once per group, so a failed load does not loop
+    loadCourtRates().then(() => state.current === c && renderQuickSplit());
+  }
+  const expenses = c.expenses || [];
+  const empty = !expenses.length;
+  const court = quickCourt();
+  const hasCourt = expenses.some((e) => e.category === "court");
+  const mode = empty ? "empty" : !hasCourt && court ? "court" : "none";
+  if (mode === "none") return hide();
+  // Typing inside the card: only refresh the numbers, never steal the focus.
+  if (box.dataset.mode === `${mode}:${c.session.id}` && box.contains(document.activeElement)) return updateQuickSplitNumbers();
+  box.dataset.mode = `${mode}:${c.session.id}`;
+
+  const people = c.participants;
+  const payer = quickSplitPayerId(people);
+  const st = empty && court ? quickShuttleInfo() : null; // the count box lives in "Tự điền" only
+  const t = quickSplitText();
+  const payerSelect = `
+    <label class="qs-payer">Ai ứng tiền?
+      <select id="qs-payer">${people
+        .map((p) => `<option value="${p.id}"${Number(p.id) === payer ? " selected" : ""}>${escapeHtml(p.name)}</option>`)
+        .join("")}</select>
+    </label>`;
+  const timeInputs = c.session.start_time && c.session.end_time
+    ? `<span class="qs-times">${escapeHtml(c.session.start_time)}–${escapeHtml(c.session.end_time)}</span>`
+    : `<span class="qs-times"><input type="time" id="qs-start" value="${escapeHtml(court?.start || "")}" aria-label="Giờ bắt đầu" />–<input type="time" id="qs-end" value="${escapeHtml(court?.end || "")}" aria-label="Giờ kết thúc" /></span>`;
+  const autoBlock = court
+    ? `
+    <div class="qs-block qs-auto">
+      <div class="qs-court">
+        <span class="qs-label">Tiền sân</span>
+        <div class="qs-stepper">
+          <button type="button" class="btn btn-secondary btn-xs" data-qs-courts="-1" aria-label="Bớt 1 sân">−</button>
+          <strong id="qs-courts">${quickSplitState.courts}</strong> sân
+          <button type="button" class="btn btn-secondary btn-xs" data-qs-courts="1" aria-label="Thêm 1 sân">+</button>
+        </div>
+        ${timeInputs}
+        <strong class="qs-amount" id="qs-court-amount">${t.courtAmount}</strong>
+        <small class="qs-note" id="qs-court-note">${escapeHtml(t.courtNote)}</small>
+      </div>
+      ${
+        st
+          ? `<label class="qs-shuttles">Số quả cầu trong kho đã dùng
+              <input type="number" id="qs-shuttles" min="0" max="300" inputmode="numeric" placeholder="${st.suggested || ""}" value="${escapeHtml(quickSplitState.shuttles)}" />
+              <small class="qs-note" id="qs-shuttle-note">${escapeHtml(t.shuttleNote)}</small>
+            </label>`
+          : ""
+      }
+      ${empty ? "" : payerSelect}
+      <button type="button" class="btn btn-primary" data-qs="auto" id="qs-auto-btn" ${t.autoReady ? "" : "disabled"}>${escapeHtml(empty ? t.autoLabel : `Thêm tiền sân ${t.courtAmount}`)}</button>
+    </div>`
+    : "";
+  box.innerHTML = empty
+    ? `
+    <div class="qs-head">
+      ${iconImg("piggy", "ico-lg")}
+      <div><strong>Chia tiền nhanh</strong><small>${people.length} người trong buổi · sửa lại từng khoản lúc nào cũng được</small></div>
+    </div>
+    ${payerSelect}
+    ${autoBlock}
+    ${court ? `<div class="qs-or"><span>hoặc</span></div>` : ""}
+    <div class="qs-block qs-total">
+      <label for="qs-total">Nhập một tổng</label>
+      <div class="qs-total-row">
+        <input type="text" id="qs-total" inputmode="decimal" autocomplete="off" placeholder="VD 450k" value="${escapeHtml(quickSplitState.total)}" />
+        <button type="button" class="btn ${court ? "btn-secondary" : "btn-primary"}" data-qs="total" id="qs-total-btn" ${t.total ? "" : "disabled"}>Chia đều</button>
+      </div>
+      <small class="qs-note" id="qs-total-preview">${escapeHtml(t.totalPreview)}</small>
+    </div>
+    ${
+      !court && state.group.role === "owner"
+        ? `<button type="button" class="qs-link" data-qs="rates">Lưu giá sân của nhóm một lần → lần sau app tự điền tiền sân</button>`
+        : ""
+    }
+    <button type="button" class="qs-items-toggle" data-qs="items" aria-expanded="${quickSplitState.splitOpen}">${quickSplitState.splitOpen ? "Ẩn bảng tách khoản ▴" : "Tách từng khoản (sân, cầu, nước…) ▾"}</button>`
+    : autoBlock;
+  box.classList.remove("hidden");
+  card.classList.toggle("split-collapsed", empty && !quickSplitState.splitOpen);
+  card.classList.toggle("qs-shuttles", Boolean(st));
+}
+
+function updateQuickSplitNumbers() {
+  const t = quickSplitText();
+  const set = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  set("qs-total-preview", t.totalPreview);
+  set("qs-court-amount", t.courtAmount);
+  set("qs-court-note", t.courtNote);
+  set("qs-shuttle-note", t.shuttleNote);
+  set("qs-courts", String(quickSplitState.courts));
+  const totalBtn = document.getElementById("qs-total-btn");
+  if (totalBtn) totalBtn.disabled = !t.total || quickSplitState.busy;
+  const autoBtn = document.getElementById("qs-auto-btn");
+  if (autoBtn) {
+    autoBtn.disabled = !t.autoReady || quickSplitState.busy;
+    if ((state.current?.expenses || []).length) autoBtn.textContent = `Thêm tiền sân ${t.courtAmount}`;
+    else autoBtn.textContent = t.autoLabel;
+  }
+}
+
+function quickExpensePayload(title, total, payerId) {
+  return withSessionStamp({
+    category: "court",
+    title,
+    split_type: "equal_split",
+    payer_id: payerId,
+    total_amount: total,
+    parking_mode: null,
+    unit_fee: 5000,
+    participant_ids: state.current.participants.map((p) => Number(p.id)),
+    items: [],
+  });
+}
+
+async function submitQuickTotal() {
+  const c = state.current;
+  const total = parseMoneyText(quickSplitState.total);
+  if (!c || !total || quickSplitState.busy) return;
+  if (total > 50000000) return showToast("Số tiền lớn quá — kiểm tra lại nhé.");
+  const payer = quickSplitPayerId(c.participants);
+  quickSplitState.busy = true;
+  updateQuickSplitNumbers();
+  try {
+    state.current = await api(`/api/sessions/${c.session.id}/expenses`, {
+      method: "POST",
+      body: JSON.stringify(quickExpensePayload("Tổng tiền buổi", total, payer)),
+    });
+    saveQuickSplitPrefs({ payer });
+    trackMonetizationEvent("quick_split", "total");
+    quickSplitState.total = "";
+    renderCurrentSession();
+    await loadSessions();
+    showToast(`Đã chia đều ${vnd(total)} cho ${c.participants.length} người.`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    quickSplitState.busy = false;
+    updateQuickSplitNumbers();
+  }
+}
+
+async function submitQuickAuto() {
+  const c = state.current;
+  const court = quickCourt();
+  if (!c || !court || !court.total || quickSplitState.busy) return;
+  const empty = !(c.expenses || []).length;
+  const st = empty ? quickShuttleInfo() : null; // court is set here, same rule as the card
+  const shuttles = st ? Math.max(0, Math.floor(Number(quickSplitState.shuttles) || 0)) : 0;
+  if (st && shuttles > st.available) return showToast(`Kho chỉ còn ${st.available} quả.`);
+  const payer = quickSplitPayerId(c.participants);
+  quickSplitState.busy = true;
+  updateQuickSplitNumbers();
+  try {
+    // Times typed here are saved on the session too (QR check-in and the sign-up sheet use them).
+    if (!c.session.start_time || !c.session.end_time) {
+      state.current = await api(`/api/sessions/${c.session.id}`, {
+        method: "PUT",
+        body: JSON.stringify(withSessionStamp({ start_time: court.start, end_time: court.end })),
+      });
+    }
+    state.current = await api(`/api/sessions/${c.session.id}/expenses`, {
+      method: "POST",
+      body: JSON.stringify(quickExpensePayload(`Tiền sân · ${quickSplitState.courts} sân ${court.start}–${court.end}`, court.total, payer)),
+    });
+    if (shuttles) {
+      const res = await api(`/api/sessions/${c.session.id}/shuttles`, {
+        method: "PUT",
+        body: JSON.stringify(withSessionStamp({ count: shuttles })),
+      });
+      state.current = res.session;
+      shuttleState.session = res.shuttles;
+      shuttleState.draft = null;
+    }
+    saveQuickSplitPrefs({ payer, courts: quickSplitState.courts, start: court.start, end: court.end });
+    trackMonetizationEvent("quick_split", shuttles ? "auto_shuttle" : "auto");
+    renderCurrentSession();
+    showToast(`Đã chốt tiền sân ${vnd(court.total)}${shuttles ? ` + ${shuttles} quả cầu` : ""}.`);
+    await Promise.all([loadSessions(), shuttles ? loadShuttles() : null]);
+  } catch (err) {
+    showToast(err.message);
+    if (state.current) renderCurrentSession();
+  } finally {
+    quickSplitState.busy = false;
+    updateQuickSplitNumbers();
+  }
+}
+
+function bindQuickSplit() {
+  const box = document.getElementById("quick-split");
+  if (!box) return;
+  box.addEventListener("input", (e) => {
+    const id = e.target.id;
+    if (id === "qs-total") quickSplitState.total = e.target.value;
+    else if (id === "qs-shuttles") quickSplitState.shuttles = e.target.value;
+    else if (id === "qs-start") quickSplitState.start = e.target.value;
+    else if (id === "qs-end") quickSplitState.end = e.target.value;
+    else if (id === "qs-payer") quickSplitState.payer = Number(e.target.value) || 0;
+    updateQuickSplitNumbers();
+  });
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    if (e.target.id === "qs-total") {
+      e.preventDefault();
+      submitQuickTotal();
+    } else if (e.target.id === "qs-shuttles") {
+      e.preventDefault();
+      submitQuickAuto();
+    }
+  });
+  box.addEventListener("click", (e) => {
+    const step = e.target.closest("[data-qs-courts]");
+    if (step) {
+      quickSplitState.courts = Math.min(20, Math.max(1, quickSplitState.courts + Number(step.dataset.qsCourts)));
+      return updateQuickSplitNumbers();
+    }
+    const act = e.target.closest("[data-qs]")?.dataset.qs;
+    if (act === "total") return submitQuickTotal();
+    if (act === "auto") return submitQuickAuto();
+    if (act === "rates") return openBreakEven();
+    if (act === "items") {
+      quickSplitState.splitOpen = !quickSplitState.splitOpen;
+      renderQuickSplit();
+    }
+  });
+}
+
 function renderCurrentSession() {
   renderCurrentSessionInner();
   renderShuttleSplit();
+  renderQuickSplit();
   if (!state.current) setSessionView("home");
   renderSessionHome();
   renderSessionChrome();
@@ -10768,9 +11251,15 @@ function renderExpensesList(expenses, participants) {
           .join("");
         detailHtml = `<div class="expense-meta">${payerText}</div><ul class="expense-subitems">${rows}</ul>`;
       }
+      // Đợt 10.3: a player added this themselves from the pay link; the host can still edit or delete it.
+      if (exp.added_via === "self") {
+        const who = nameById[exp.added_by] || "Một bạn";
+        const at = String(exp.added_at || "").slice(11, 16);
+        detailHtml += `<div class="expense-meta"><span class="tag-pill tag-pill-self">${escapeHtml(who)} tự thêm${at ? ` · ${escapeHtml(at)}` : ""}</span></div>`;
+      }
 
       return `
-        <div class="expense-card">
+        <div class="expense-card${exp.added_via === "self" ? " is-self-added" : ""}">
           <div class="expense-main">
             <div class="expense-top">
               <div class="expense-icon-badge ${meta.colorClass}">${meta.iconSvg}</div>
@@ -11045,6 +11534,9 @@ window.openCoupleLinkModal = function (memberId) {
 function renderHistory() {
   renderRecapCard();
   const container = document.getElementById("history-list");
+  // No session yet: the empty card above says so and has the one create button.
+  document.getElementById("history-content-box")?.classList.toggle("hidden", Boolean(state.group) && !state.sessions.length);
+  renderSessionChrome();
   if (!state.sessions.length) {
     container.innerHTML = `<p class="muted small">Chưa có lịch sử buổi đánh nào.</p>`;
     return;
@@ -12129,6 +12621,8 @@ function renderQrModal(s, addInfo, subtitle) {
   document.getElementById("qr-subtitle").textContent = subtitle;
 
   const wrap = document.getElementById("qr-image-wrap");
+  // No account: text + bank offer do not fit the square QR box (it overflowed over the × button).
+  wrap.classList.toggle("no-qr", !(s.to_bank_id && s.to_account_no));
   if (s.to_bank_id && s.to_account_no) {
     const qrUrl = buildVietQrUrl({
       bankId: s.to_bank_id,
@@ -12139,9 +12633,9 @@ function renderQrModal(s, addInfo, subtitle) {
     });
     wrap.innerHTML = `<img src="${qrUrl}" alt="Mã VietQR chuyển khoản" />`;
   } else {
-    wrap.innerHTML = `<p class="muted small" style="padding:18px 8px;">Thành viên <strong>${escapeHtml(
+    wrap.innerHTML = `<p class="muted small qr-no-account">Thành viên <strong>${escapeHtml(
       s.to_name
-    )}</strong> chưa cập nhật ngân hàng & số tài khoản. Vào tab <strong>Thành viên</strong> để bổ sung và tự động hiện mã VietQR.</p>${bankOfferHtml(
+    )}</strong> chưa cập nhật ngân hàng & số tài khoản. Vào tab <strong>Nhóm</strong> để bổ sung và tự động hiện mã VietQR.</p>${bankOfferHtml(
       "qr"
     )}`;
   }
@@ -13776,15 +14270,37 @@ function renderSaveMatchSides(picks) {
   if (radio) radio.checked = true;
 }
 
+// A finished game to `target` points (same rule as rating.game_valid): reach the target with a
+// 2-point lead, or win by 2 after deuce, or reach the cap (30 for 21, 21 for 15, 15 for 11).
+function gameScoreProblem(a, b, target) {
+  const w = Math.max(a, b);
+  const l = Math.min(a, b);
+  const cap = gameCap(target);
+  const ok = (w === target && l <= target - 2) || (w > target && w <= cap && l === w - 2) || (w === cap && l === cap - 1);
+  if (ok) return "";
+  return `Tỷ số ${a}–${b} không hợp lệ: ván ${target} điểm kết thúc ở ${target} (đội thua tối đa ${target - 2}), hoặc hơn 2 điểm sau ${target - 1}–${target - 1}, chạm ${cap} là thắng.`;
+}
+
+function manualMatchTarget() {
+  const v = Number(document.getElementById("input-manual-points")?.value);
+  return [11, 15, 21].includes(v) ? v : 21;
+}
+
 function manualMatchSummary() {
   const pairs = [];
   let invalid = "";
-  document.querySelectorAll("#save-match-summary [data-manual-game]").forEach((row) => {
+  const target = manualMatchTarget();
+  document.querySelectorAll("#save-match-summary [data-manual-game]").forEach((row, i) => {
     const [a, b] = [...row.querySelectorAll("input")].map((input) => input.value.trim());
     if (a === "" && b === "") return;
+    if (invalid) return;
     if (a === "" || b === "") invalid = "Mỗi ván cần điểm của cả hai đội.";
     else if (Number(a) === Number(b)) invalid = "Một ván không thể hòa.";
-    else pairs.push([Number(a), Number(b)]);
+    else {
+      const problem = gameScoreProblem(Number(a), Number(b), target);
+      if (problem) invalid = `Ván ${i + 1}: ${problem}`;
+      else pairs.push([Number(a), Number(b)]);
+    }
   });
   const setsA = pairs.filter(([a, b]) => a > b).length;
   const setsB = pairs.length - setsA;
@@ -13809,6 +14325,12 @@ function renderManualMatchForm() {
       <div class="form-group manual-date">
         <label for="input-manual-date">Ngày đánh</label>
         <input type="date" id="input-manual-date" value="${iso(today)}" min="${iso(min)}" max="${iso(today)}" />
+      </div>
+      <div class="form-group manual-points">
+        <label for="input-manual-points">Ván đến</label>
+        <select id="input-manual-points">
+          ${[21, 15, 11].map((p) => `<option value="${p}"${p === (GAME_CAPS[scoreState.maxPoints] ? scoreState.maxPoints : 21) ? " selected" : ""}>${p} điểm (chạm ${gameCap(p)})</option>`).join("")}
+        </select>
       </div>
       <div class="manual-games">${[1, 2, 3].map(game).join("")}</div>
       <p class="muted small manual-hint" id="manual-match-hint">Nhập điểm từng ván. Đánh 1 ván thì chỉ cần điền Ván 1.</p>
@@ -13929,7 +14451,7 @@ async function submitSaveMatch(e) {
         side_b: sideB,
         set_scores: setScores,
         played_on: playedOn,
-        points: manual ? 0 : Number(scoreState.maxPoints) || 0,
+        points: manual ? manualMatchTarget() : Number(scoreState.maxPoints) || 0,
       }),
     });
     writeMatchLineup({ mode, a: sideA, b: sideB });
@@ -15320,8 +15842,13 @@ function renderPairingResult(data) {
 
 async function requestPairing(seed) {
   const data = readPairing();
-  if (data.present.length < 2) {
-    pairingState.error = "Chọn ít nhất 2 người có mặt.";
+  const need = data.mode === "singles" ? 2 : 4;
+  if (data.present.length < need) {
+    const n = data.present.length;
+    pairingState.error =
+      data.mode === "singles"
+        ? `Đánh đơn cần ít nhất 2 người có mặt (đang chọn ${n}).`
+        : `Đánh đôi cần ít nhất 4 người có mặt (đang chọn ${n}). Chọn thêm người${n >= 2 ? " hoặc chuyển sang Đánh đơn" : ""}.`;
     renderPairingResult(data);
     return;
   }
@@ -15422,6 +15949,7 @@ function bindPairingEvents() {
       const id = Number(member.dataset.pairingMember);
       data.present = data.present.includes(id) ? data.present.filter((x) => x !== id) : [...data.present, id];
       if (!data.locked) data.plan = null; // the line-up on screen no longer matches who is here
+      pairingState.error = "";
       writePairing(data);
       renderPairing();
       return;
@@ -15431,6 +15959,7 @@ function bindPairingEvents() {
       const data = readPairing();
       data.mode = mode.dataset.pairingMode === "singles" ? "singles" : "doubles";
       if (!data.locked) data.plan = null;
+      pairingState.error = "";
       writePairing(data);
       renderPairing();
       return;
@@ -15440,6 +15969,7 @@ function bindPairingEvents() {
       const data = readPairing();
       data.courts = Math.min(8, Math.max(1, data.courts + Number(step.dataset.pairingCourts)));
       if (!data.locked) data.plan = null;
+      pairingState.error = "";
       writePairing(data);
       renderPairing();
       return;
@@ -15454,6 +15984,7 @@ function bindPairingEvents() {
       const data = readPairing();
       data.present = (state.members || []).map((m) => Number(m.id));
       if (!data.locked) data.plan = null;
+      pairingState.error = "";
       writePairing(data);
       renderPairing();
       return;
@@ -17029,20 +17560,31 @@ function loadAdminScript() {
 // The badminton advisor lives in static/advisor.js and is fetched the first time it is opened.
 let advisorScriptPromise = null;
 
+// One try of the lazy advisor script; `retry` adds a cache-buster so a broken first answer is not reused.
+function injectAdvisorScript(retry) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `/static/advisor.js?v=${encodeURIComponent(APP_ASSET_VERSION)}${retry ? `&r=${Date.now()}` : ""}`;
+    script.onload = () => (window.SmashAdvisor ? resolve(window.SmashAdvisor) : reject(new Error("bad")));
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("net"));
+    };
+    document.head.appendChild(script);
+  });
+}
+
 function loadAdvisorScript() {
   if (window.SmashAdvisor) return Promise.resolve(window.SmashAdvisor);
   if (!advisorScriptPromise) {
-    advisorScriptPromise = new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = `/static/advisor.js?v=${encodeURIComponent(APP_ASSET_VERSION)}`;
-      script.onload = () =>
-        window.SmashAdvisor ? resolve(window.SmashAdvisor) : reject(new Error("Không tải được mục tư vấn."));
-      script.onerror = () => {
+    // The first tap used to fail on a slow / dropped first load and only the second tap worked:
+    // try once more by itself before telling the person.
+    advisorScriptPromise = injectAdvisorScript(false)
+      .catch(() => new Promise((r) => setTimeout(r, 700)).then(() => injectAdvisorScript(true)))
+      .catch(() => {
         advisorScriptPromise = null;
-        reject(new Error("Không tải được mục tư vấn. Kiểm tra mạng rồi thử lại."));
-      };
-      document.head.appendChild(script);
-    });
+        throw new Error("Không tải được mục tư vấn. Kiểm tra mạng rồi bấm Thử lại.");
+      });
   }
   return advisorScriptPromise;
 }
@@ -17060,9 +17602,16 @@ function openAdvisor(source = "", tab = "") {
   }
   openModal("modal-advisor");
   trackMonetizationEvent("advisor_open", source);
+  const body = document.getElementById("advisor-body");
+  if (!window.SmashAdvisor && body) body.innerHTML = `<p class="muted small">Đang tải…</p>`;
   loadAdvisorScript()
     .then((advisor) => advisor.open(tab))
-    .catch((err) => showToast(err.message));
+    .catch((err) => {
+      // Say it inside the popup (not only a toast) and offer a retry right there.
+      if (!body) return showToast(err.message);
+      body.innerHTML = `<div class="advisor-load-error"><p>${escapeHtml(err.message)}</p><button type="button" class="btn btn-primary btn-sm" id="btn-advisor-retry">Thử lại</button></div>`;
+      document.getElementById("btn-advisor-retry")?.addEventListener("click", () => openAdvisor(source, tab));
+    });
 }
 
 const ADVISOR_HASHES = { "#tu-van": "", "#tu-van-vot": "racket", "#luat": "rules", "#luat-cau-long": "rules" };
@@ -20452,7 +21001,7 @@ function bindStoryEvents() {
 
 const PAY_ME_KEY = "smashpay.payMe";
 const BANK_APP_KEY = "smashpay.bankApp";
-const payPublic = { token: "", data: null, busy: false, qrFiles: {} };
+const payPublic = { token: "", data: null, busy: false, qrFiles: {}, selfOpen: false, selfKind: "drink" };
 
 function payMeFor(token) {
   try {
@@ -20634,6 +21183,7 @@ function renderPublicPay() {
       .join("");
   }
   const showInvite = !open.length || open.some((p) => p.claim);
+  const keep = paySelfDraft();
   body.innerHTML = `${head}
     <div class="fundpub-me">
       <span class="avatar-sm" style="${getAvatarStyle(me.name, me.member_id)}">${getInitials(me.name)}</span>
@@ -20641,8 +21191,109 @@ function renderPublicPay() {
       <button type="button" class="btn-link-tip" data-pay-switch>Không phải bạn?</button>
     </div>
     ${main}
+    ${paySelfHtml(d)}
     ${showInvite ? payInviteHtml(d) : ""}`;
+  paySelfRestore(keep);
   prepareQrFiles(me.pays);
+}
+
+// ----- Đợt 10.3: món riêng tự thêm (nước, đồ ăn) — chỉ cộng vào phần của chính mình -----
+function paySelfHtml(d) {
+  const add = d.self_add;
+  if (!add) return "";
+  const items = d.self_items || [];
+  if (!items.length && !add.allowed) return "";
+  const list = items
+    .map(
+      (it) => `<li>
+        <span>${escapeHtml(it.name)}<small>${it.kind === "snack" ? "Đồ ăn" : "Nước"}${it.added_at ? ` · ${escapeHtml(String(it.added_at).slice(11, 16))}` : ""}</small></span>
+        <strong>${vnd(it.amount)}</strong>
+        ${it.can_delete ? `<button type="button" class="btn-link-tip" data-self-del="${it.id}">Xoá</button>` : ""}
+      </li>`
+    )
+    .join("");
+  const to = add.receiver_name ? ` · trả cho <strong>${escapeHtml(add.receiver_name)}</strong>` : "";
+  let form = "";
+  if (add.allowed && payPublic.selfOpen) {
+    const k = payPublic.selfKind === "snack" ? "snack" : "drink";
+    form = `<div class="pay-self-form">
+      <div class="pay-self-kinds" role="group" aria-label="Loại món">
+        <button type="button" class="chip-btn${k === "drink" ? " active" : ""}" data-self-kind="drink">Nước</button>
+        <button type="button" class="chip-btn${k === "snack" ? " active" : ""}" data-self-kind="snack">Đồ ăn</button>
+      </div>
+      <input type="text" id="pay-self-name" maxlength="40" placeholder="${k === "snack" ? "VD: Bánh mì" : "VD: Revive"}" autocomplete="off" />
+      <input type="text" id="pay-self-amount" inputmode="decimal" placeholder="Giá, VD 15k" autocomplete="off" />
+      <button type="button" class="btn btn-primary btn-sm" data-self-add>Thêm</button>
+      <small class="muted">Chỉ cộng vào phần của bạn, không đổi tiền của ai khác. Còn thêm được ${add.left} món.</small>
+    </div>`;
+  } else if (add.allowed) {
+    form = `<button type="button" class="btn btn-secondary btn-sm" data-self-open>+ Thêm nước / đồ ăn của mình</button>`;
+  } else if (add.reason) {
+    form = `<p class="muted small">${escapeHtml(add.reason)}</p>`;
+  }
+  return `<div class="pay-self">
+    <div class="pay-self-head"><strong>Món riêng của bạn</strong>${items.length ? `<small>${items.length} món${to}</small>` : `<small>Gọi thêm nước, bánh? Tự ghi vào đây${to}.</small>`}</div>
+    ${items.length ? `<ul class="pay-self-list">${list}</ul>` : ""}
+    ${form}
+  </div>`;
+}
+
+function paySelfDraft() {
+  const name = document.getElementById("pay-self-name");
+  const amount = document.getElementById("pay-self-amount");
+  return name || amount ? { name: name?.value || "", amount: amount?.value || "" } : null;
+}
+
+function paySelfRestore(keep) {
+  if (!keep) return;
+  const name = document.getElementById("pay-self-name");
+  const amount = document.getElementById("pay-self-amount");
+  if (name) name.value = keep.name;
+  if (amount) amount.value = keep.amount;
+}
+
+async function paySelfAdd(btn) {
+  const d = payPublic.data;
+  if (!d?.me || payPublic.busy) return;
+  const nameEl = document.getElementById("pay-self-name");
+  const amountEl = document.getElementById("pay-self-amount");
+  const name = (nameEl?.value || "").trim();
+  const amount = parseMoneyText(amountEl?.value || "");
+  if (!name) return nameEl?.focus(), showToast("Nhập tên món nhé.");
+  if (amount < 1000) return amountEl?.focus(), showToast("Nhập giá món, VD 15k.");
+  if (amount > Number(d.self_add?.max_amount || 500000)) return showToast(`Một món tối đa ${vnd(d.self_add.max_amount)}.`);
+  payPublic.busy = true;
+  if (btn) btn.disabled = true;
+  try {
+    payPublic.data = await payPublicApi(`/api/public/pay/${payPublic.token}/items`, {
+      method: "POST",
+      body: JSON.stringify({ member_id: d.me.member_id, name, amount, kind: payPublic.selfKind === "snack" ? "snack" : "drink" }),
+    });
+    payPublic.selfOpen = false;
+    if (nameEl) nameEl.value = "";
+    if (amountEl) amountEl.value = "";
+    renderPublicPay();
+    showToast(`Đã thêm ${name} · ${vnd(amount)} vào phần của bạn.`);
+  } catch (err) {
+    showToast(err.message);
+    if (btn) btn.disabled = false;
+  } finally {
+    payPublic.busy = false;
+  }
+}
+
+async function paySelfDelete(id) {
+  if (payPublic.busy) return;
+  payPublic.busy = true;
+  try {
+    payPublic.data = await payPublicApi(payPublicPath(`/items/${Number(id)}`), { method: "DELETE" });
+    renderPublicPay();
+    showToast("Đã xoá món.");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    payPublic.busy = false;
+  }
 }
 
 async function prepareQrFiles(pays) {
@@ -20782,6 +21433,12 @@ function bindPublicPayEvents() {
     else localStorage.removeItem(BANK_APP_KEY);
     renderPublicPay();
   });
+  body.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.target.id === "pay-self-amount" || e.target.id === "pay-self-name")) {
+      e.preventDefault();
+      paySelfAdd(body.querySelector("[data-self-add]"));
+    }
+  });
   body.addEventListener("click", async (e) => {
     const d = payPublic.data;
     if (!d) return;
@@ -20809,6 +21466,25 @@ function bindPublicPayEvents() {
       const how = await shareOrDownloadFile(file, "Mã VietQR");
       if (how === "download") showToast("Đã tải mã QR về máy.");
       return;
+    }
+    if (e.target.closest("[data-self-open]")) {
+      payPublic.selfOpen = true;
+      renderPublicPay();
+      document.getElementById("pay-self-name")?.focus();
+      return;
+    }
+    const kind = e.target.closest("[data-self-kind]");
+    if (kind) {
+      payPublic.selfKind = kind.dataset.selfKind;
+      renderPublicPay();
+      return;
+    }
+    const addBtn = e.target.closest("[data-self-add]");
+    if (addBtn) return paySelfAdd(addBtn);
+    const del = e.target.closest("[data-self-del]");
+    if (del) {
+      if (!confirm("Xoá món này khỏi phần của bạn?")) return;
+      return paySelfDelete(del.dataset.selfDel);
     }
     if (e.target.closest("[data-bankapp-open]")) trackMonetizationEvent("pay_copy", "bank_app");
     const paid = e.target.closest("[data-pay-paid]");
@@ -20982,6 +21658,9 @@ function bindGrowthEvents() {
   bindOpenTourEvents();
   bindFundEvents();
   bindShuttleEvents();
+  bindOwnerCodeModal();
+  bindDeleteGroup();
+  bindQuickSplit();
   bindAutopayEvents();
   bindMatchUndoEvents();
   bindTournamentEvents();

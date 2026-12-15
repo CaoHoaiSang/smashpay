@@ -5,6 +5,7 @@ from rating import (
     K_FACTOR,
     compute_ratings,
     expected_score,
+    game_valid,
     leaderboard,
     match_points,
     summarize_sets,
@@ -16,6 +17,46 @@ def m(match_id, side_a, side_b, winner):
 
 
 class RatingMathTests(unittest.TestCase):
+    def test_finished_games_for_each_target(self):
+        cases = {
+            11: ([(11, 0), (11, 9), (12, 10), (15, 13), (15, 14)], [(10, 8), (11, 10), (12, 9), (15, 2), (16, 14)]),
+            15: ([(15, 0), (15, 13), (16, 14), (21, 19), (21, 20)], [(14, 12), (15, 14), (16, 13), (21, 2), (22, 20)]),
+            21: ([(21, 0), (21, 19), (22, 20), (25, 23), (30, 28), (30, 29)], [(20, 18), (21, 20), (22, 15), (30, 2), (31, 29)]),
+            31: ([(31, 0), (31, 29), (32, 30), (40, 38), (40, 39)], [(30, 28), (31, 30), (32, 25), (40, 2), (41, 39)]),
+            5: ([(5, 0), (5, 3), (6, 4), (14, 13)], [(4, 2), (5, 4), (14, 1), (15, 13)]),
+            40: ([(40, 0), (40, 38), (41, 39), (49, 48)], [(39, 37), (40, 39), (49, 2), (50, 48)]),
+        }
+        for target, (valid, invalid) in cases.items():
+            for scores, expected in ((valid, True), (invalid, False)):
+                for a, b in scores:
+                    with self.subTest(target=target, score=(a, b)):
+                        self.assertEqual(game_valid(a, b, target), expected)
+                        self.assertEqual(game_valid(b, a, target), expected)
+                        if expected:
+                            self.assertEqual(summarize_sets([[a, b]], target)["winner"], "A")
+                        else:
+                            with self.assertRaises(ValueError):
+                                summarize_sets([[a, b]], target)
+        self.assertFalse(game_valid(21, -1, 21))
+        self.assertFalse(game_valid(4, 0, 4))
+        self.assertFalse(game_valid(41, 0, 41))
+
+    def test_unknown_target_is_the_union_of_standard_games(self):
+        for score in ([11, 9], [15, 14], [20, 18], [21, 20], [30, 29]):
+            self.assertTrue(game_valid(*score, 0))
+            self.assertEqual(summarize_sets([score])["winner"], "A")
+        for score in ([30, 2], [22, 15], [31, 29], [20, 17], [31, 0]):
+            self.assertFalse(game_valid(*score, 0))
+            with self.assertRaises(ValueError):
+                summarize_sets([score])
+        self.assertEqual(summarize_sets([[11, 9], [9, 15], [30, 29]])["winner"], "A")
+
+    def test_invalid_game_message_names_game_score_and_rule(self):
+        with self.assertRaisesRegex(ValueError, "Ván 2: tỷ số 30–2 không hợp lệ.*Ván 21 điểm.*tối đa 19.*20–20.*chạm 30"):
+            summarize_sets([[21, 19], [30, 2]], 21)
+        with self.assertRaisesRegex(ValueError, "Ván 1: tỷ số 30–2.*11, 15 hoặc 21.*chạm 30"):
+            summarize_sets([[30, 2]])
+
     def test_expected_score_is_symmetric(self):
         self.assertAlmostEqual(expected_score(1000, 1000), 0.5)
         self.assertAlmostEqual(expected_score(1200, 1000) + expected_score(1000, 1200), 1.0)
