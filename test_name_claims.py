@@ -384,6 +384,14 @@ def test_erasing_the_login_gives_the_name_back_to_the_host():
         assert host.put(f"/api/members/{ids['Hoàng']}", headers=_auth(owner), json={"name": "Hoàng", **BANK_A}).status_code == 200
 
 
+def test_the_browser_counts_the_sheet_but_cannot_fake_an_approval():
+    with TestClient(app) as client:
+        seen = client.post("/api/monetization/events", json={"event_type": "name_claim_view", "target_id": "open_login"})
+        assert seen.status_code == 200, seen.text
+        # "name_claim" (request / approve / decline / remove) is written by the server only.
+        assert client.post("/api/monetization/events", json={"event_type": "name_claim", "target_id": "approve"}).status_code == 400
+
+
 def test_other_groups_cannot_see_or_touch_a_claim():
     with TestClient(app) as host, TestClient(app) as stranger:
         owner, group, ids = _setup(host, "Nhóm Riêng A")

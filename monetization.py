@@ -58,6 +58,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "push",  # Đợt 8.5 Web Push: on / off / test; 15/12/2026 stock_on / stock_off
         "taste",  # on-device play-style profile: the action only (ask_show / yes / no / save…), never the answers
         "shuttle_alert",  # 15/12/2026 low-stock pop-up: show_session / show_push / bought / push_open …
+        "name_claim_view",  # 16/12/2026 the "tên của bạn" sheet: open_login / open / later (request, approve… are server-only "name_claim")
         "recap_share",
         "signup_notify",
         "signup_calendar",

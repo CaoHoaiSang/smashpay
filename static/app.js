@@ -14406,27 +14406,6 @@ function bindEvents() {
     });
   }
 
-  document.getElementById("btn-copy-stk").addEventListener("click", () => {
-    const stk = state.qrTarget?.to_account_no;
-    if (!stk) {
-      showToast("Chưa có số tài khoản để copy.");
-      return;
-    }
-    const btn = document.getElementById("btn-copy-stk");
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(stk).then(() => {
-        showToast(`Đã copy STK: ${stk}`);
-        if (btn) animateCopyButtonSuccess(btn);
-      }).catch(() => {
-        prompt("Copy STK:", stk);
-        if (btn) animateCopyButtonSuccess(btn);
-      });
-    } else {
-      prompt("Copy STK:", stk);
-      if (btn) animateCopyButtonSuccess(btn);
-    }
-  });
-
   document.getElementById("btn-qr-mark-paid").addEventListener("click", async () => {
     if (!state.qrTarget) return;
     if (state.qrTarget.debtIds) {
@@ -22449,11 +22428,16 @@ function bankAppHtml(p, key) {
   </div>`;
 }
 
-function payCopyButtonsHtml(p, key, withAcc = true) {
-  return `<div class="pay-copy-row">
-    ${withAcc && p.account_no ? `<button type="button" class="btn btn-ghost btn-sm" data-pay-copy="acc" data-key="${escapeHtml(key)}">Chép STK</button>` : ""}
-    <button type="button" class="btn btn-ghost btn-sm" data-pay-copy="amount" data-key="${escapeHtml(key)}">Chép số tiền</button>
-    <button type="button" class="btn btn-ghost btn-sm" data-pay-copy="note" data-key="${escapeHtml(key)}">Chép nội dung</button>
+// The buttons under a QR are one grid of equal pills, two per row: copy the account, the
+// amount, the note, and save the picture. `saveAttr` is the data attribute of the save button.
+function payCopyButtonsHtml(p, key, saveAttr = "") {
+  const k = escapeHtml(key);
+  const pill = (attrs, label) => `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${label}</button>`;
+  return `<div class="pay-grid">
+    ${p.account_no ? pill(`data-pay-copy="acc" data-key="${k}"`, "Chép STK") : ""}
+    ${pill(`data-pay-copy="amount" data-key="${k}"`, "Chép số tiền")}
+    ${pill(`data-pay-copy="note" data-key="${k}"`, "Chép nội dung")}
+    ${saveAttr && p.bank_id && p.account_no ? pill(saveAttr, `${iconImg("picture")} Lưu mã QR`) : ""}
   </div>`;
 }
 
@@ -22529,10 +22513,7 @@ function renderPublicPay() {
               ? `<p class="pay-acc"><strong>${escapeHtml(p.bank_id)} · ${escapeHtml(p.account_no)}</strong>${p.account_name ? ` · ${escapeHtml(p.account_name)}` : ""}<br><small>Nội dung: ${escapeHtml(p.note)}${p.autopay ? " · ⚡ tiền về là tự đánh dấu" : ""}</small></p>${payAccountNoteHtml(p)}`
               : ""
           }
-          ${payCopyButtonsHtml(p, key)}
-          <div class="pay-tools">
-            ${p.bank_id && p.account_no ? `<button type="button" class="btn btn-secondary btn-sm" data-pay-saveqr="${key}">${iconImg("picture")} Lưu mã QR</button>` : ""}
-          </div>
+          ${payCopyButtonsHtml(p, key, `data-pay-saveqr="${key}"`)}
           ${bankAppHtml(p, key)}
           ${claim}
         </div>`;
@@ -22973,9 +22954,7 @@ async function renderQrQuick(s, addInfo) {
   qrModalFile = null;
   const p = { bank_id: s.to_bank_id, account_no: s.to_account_no, account_name: s.to_account_name, amount: s.amount, note: addInfo, to_name: s.to_name };
   state.qrQuick = p;
-  // "Copy STK" is already the popup's own button below.
-  box.innerHTML = `${payCopyButtonsHtml(p, "qr", false)}
-    ${s.to_bank_id && s.to_account_no ? `<div class="pay-tools"><button type="button" class="btn btn-secondary btn-sm" data-qr-save>${iconImg("picture")} Lưu mã QR</button></div>` : ""}
+  box.innerHTML = `${payCopyButtonsHtml(p, "qr", "data-qr-save")}
     ${bankAppHtml(p, "qr")}`;
   if (s.to_bank_id && s.to_account_no) {
     try {
@@ -24185,7 +24164,7 @@ function openClaimSheet(fresh = false) {
   claimState.picked = names.some((n) => n.id === here && !n.taken) ? here : 0;
   renderClaimSheet();
   openModal("modal-claim");
-  trackMonetizationEvent("name_claim", fresh ? "open_login" : "open");
+  trackMonetizationEvent("name_claim_view", fresh ? "open_login" : "open");
   if (!claimData()) loadClaims().then(renderClaimSheet);
 }
 
@@ -24604,9 +24583,12 @@ function memberClaimLineHtml(m) {
   if (!m.claimed) return "";
   const c = state.group?.role === "owner" ? claimOfMember(m.id) : null;
   if (!c) return "";
-  return `<div class="member-claim-line">${iconImg("key")}<span>Gắn với <strong>${escapeHtml(c.person.name)}</strong>${
-    c.person.hint ? ` · ${escapeHtml(c.person.hint)}` : ""
-  } từ ${shortDateVi(c.since)}</span><button type="button" class="btn btn-secondary btn-xs" data-claim-remove="${c.id}">Gỡ</button></div>`;
+  const hint = c.person.hint ? `${escapeHtml(c.person.hint)} · ` : "";
+  return `<div class="member-claim-line">
+    <span class="member-claim-ico">${iconImg("key")}</span>
+    <span class="member-claim-text"><span>Gắn với <strong>${escapeHtml(c.person.name)}</strong></span><small>${hint}từ ${shortDateVi(c.since)}</small></span>
+    <button type="button" class="btn btn-secondary btn-sm" data-claim-remove="${c.id}">Gỡ</button>
+  </div>`;
 }
 
 const ACCOUNT_NOTICE_DAYS = 7;
@@ -24663,7 +24645,7 @@ function bindClaimEvents() {
     if (e.target.closest("[data-claim-later]")) {
       snoozeClaimAsk();
       closeModal("modal-claim");
-      trackMonetizationEvent("name_claim", "later");
+      trackMonetizationEvent("name_claim_view", "later");
       return;
     }
     if (e.target.closest("[data-claim-yes]")) return void claimSayYes();
