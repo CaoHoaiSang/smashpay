@@ -396,12 +396,47 @@ function toVietnameseUpperNoTones(str) {
     .toUpperCase();
 }
 
+// Toasts drop from the top like the iPhone Dynamic Island (17/12/2026, owner approved mockup 4):
+// a black pill, readable on light and dark pages. A done message ("Đã …", "✅ …") gets a green
+// check; anything else (hints, errors) a neutral "i". "Title\nmore" = bold line + a smaller one.
+const TOAST_OK = /^(✅|Đã|Lưu|Copy|Đã copy|Xong|Tiền đã về)/i;
+
 function showToast(msg) {
   const el = document.getElementById("toast");
-  el.textContent = msg;
-  el.classList.remove("hidden");
+  if (!el) return;
+  let text = String(msg ?? "").trim();
+  const ok = TOAST_OK.test(text);
+  text = text.replace(/^✅\s*/, "");
+  const [title, ...rest] = text.split("\n");
+  el.replaceChildren();
+  const ico = document.createElement("span");
+  ico.className = `toast-ico ${ok ? "is-ok" : "is-info"}`;
+  ico.setAttribute("aria-hidden", "true");
+  ico.innerHTML = ok
+    ? '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 11v6"/><circle cx="12" cy="7.2" r="1.2" fill="currentColor" stroke="none"/></svg>';
+  const body = document.createElement("span");
+  body.className = "toast-body";
+  const b = document.createElement("b");
+  b.textContent = title;
+  body.append(b);
+  if (rest.length) {
+    const sub = document.createElement("small");
+    sub.textContent = rest.join("\n");
+    body.append(sub);
+  }
+  el.append(ico, body);
+  el.classList.remove("hidden", "is-leaving");
+  // replay the drop each time, also when a toast replaces the one on screen
+  el.style.animation = "none";
+  void el.offsetWidth;
+  el.style.animation = "";
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.add("hidden"), 2600);
+  clearTimeout(showToast._h);
+  showToast._t = setTimeout(() => {
+    el.classList.add("is-leaving");
+    showToast._h = setTimeout(() => el.classList.add("hidden"), 260);
+  }, 2600);
 }
 
 function groupToken() {
@@ -1629,6 +1664,7 @@ function closeModal(id, fromHistory = false) {
   if (!el) return;
   const wasOpen = !el.classList.contains("hidden");
   if (id === "modal-advisor" && wasOpen) leaveAdvisor();
+  if (el.classList.contains("as-ring")) leaveRingSheet(el);
   el.classList.add("hidden");
   if (wasOpen && fromHistory !== true) dropLayer((l) => l.kind === "modal" && l.id === id);
   updateBodyScrollLock();
@@ -1854,6 +1890,7 @@ function renderSessionChrome() {
   // An empty group already has the big "+ Tạo buổi đánh mới" button: no second one floating.
   document.getElementById("fab-new-session")?.classList.toggle("hidden", !(onSession && !detail && state.group && state.sessions.length));
   renderSessionActbar();
+  if (onSession && !detail) maybeCelebrateStreak();
 }
 
 function renderSessionHome() {
@@ -2157,20 +2194,36 @@ function bindSessionActbarEvents() {
     } else if (act === "collect") {
       openActionSheet("Thu tiền buổi này", [
         { label: "Gửi vào nhóm Zalo", sub: "Tin ngắn: bao nhiêu bạn đã trả + link trả tiền", run: () => clickById("btn-zalo-short") },
-        { label: "Tin chi tiết", sub: "Từng khoản chi và từng lượt chuyển", run: () => clickById("btn-copy-zalo") },
+        { label: "Tin chi tiết", sub: "Từng khoản chi và từng lượt chuyển", run: copyZaloSummary },
         { label: "Xem ai chưa trả", sub: "Bấm \"Đã trả\" khi nhận tiền", run: scrollToSettlements },
       ]);
     } else if (act === "more") {
       openActionSheet("Thêm cho buổi này", [
-        { label: "Thêm khoản chi", sub: "Tiền sân, cầu, nước…", run: () => document.querySelector(".quick-add-grid")?.scrollIntoView({ block: "center", behavior: "smooth" }) },
+        { label: "Thêm khoản chi", sub: "Tiền sân, cầu, nước…", run: openAddExpenseSheet },
         state.group?.role === "owner" && { label: "Điểm danh QR tại sân", sub: "Mọi người quét mã, chọn tên — tự vào buổi", run: () => openCheckinModal(false) },
-        { label: "Ảnh tổng kết buổi", sub: "Ảnh gửi nhóm Zalo", run: () => clickById("btn-share-image") },
+        { label: "Ảnh tổng kết buổi", sub: "Ảnh gửi nhóm Zalo", run: openShareImage },
         { label: "Nhật ký sửa tiền", sub: "Ai sửa gì, lúc nào — cả nhóm xem được", run: () => openMoneyLog("session") },
         { label: "Sửa buổi", sub: "Tên, ngày, ghi chú, giá khách", run: () => clickById("btn-edit-session") },
         { label: "Tạo buổi giống buổi này", run: () => clickById("btn-clone-session") },
       ]);
     }
   });
+}
+
+// ⋯ → Thêm khoản chi: pick the kind here. (It used to scroll to the "Nhập nhanh" tiles, which
+// did nothing when they were already on screen or folded away.)
+function openAddExpenseSheet() {
+  openActionSheet(
+    "Thêm khoản chi",
+    [
+      ["court", "Tiền sân"],
+      ["shuttle", "Tiền cầu"],
+      ["parking", "Gửi xe"],
+      ["snack", "Bánh ngọt"],
+      ["drink", "Nước uống"],
+      ["other", "Khoản khác"],
+    ].map(([cat, label]) => ({ label, run: () => openQuickExpense(cat) }))
+  );
 }
 
 // ----- Bảng chọn dùng chung (bottom sheet) -----
@@ -2183,8 +2236,8 @@ function openActionSheet(title, rows) {
   document.getElementById("action-sheet-body").innerHTML = actionSheetRows
     .map(
       (r, i) => `
-      <button type="button" class="row-link" data-sheet-row="${i}">
-        <span><strong>${escapeHtml(r.label)}</strong>${r.sub ? `<small>${escapeHtml(r.sub)}</small>` : ""}</span>
+      <button type="button" class="row-link${r.icon ? " has-ico" : ""}" data-sheet-row="${i}">
+        ${r.icon ? iconImg(r.icon, "sheet-row-ico") : ""}<span><strong>${escapeHtml(r.label)}</strong>${r.sub ? `<small>${escapeHtml(r.sub)}</small>` : ""}</span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
       </button>`
     )
@@ -2221,53 +2274,147 @@ function renderTopBar() {
   });
   document.getElementById("btn-top-bell")?.classList.toggle("hidden", !has);
   document.getElementById("btn-top-invite")?.classList.toggle("hidden", !has);
-  const count = bellItems().filter((it) => it.counts).length;
-  const badge = document.getElementById("top-bell-count");
-  if (badge) {
-    badge.textContent = String(count);
-    badge.classList.toggle("hidden", !count);
-  }
+  renderBellBadge();
   renderGroupSummary();
+}
+
+// The bell (17/12/2026, mockup n4): what needs this device, the group's news, offers. A notice
+// is unread until the sheet has shown it and the person tapped it or "Đã xem hết".
+function bellSectionOf(n) {
+  if (n.kind === "promo" || n.kind === "tip") return "offer";
+  return n.kind === "system" ? "todo" : "news";
 }
 
 function bellItems() {
   const items = [];
   if (!state.group) return items;
+  const log = noticeLog();
   const joins = (state.joinRequests || []).length;
   if (state.group.role === "owner" && joins) {
-    items.push({ counts: true, label: `${joins} máy xin vào nhóm`, sub: "Duyệt hoặc từ chối", run: () => openDevices().catch((err) => showToast(err.message)) });
+    items.push({ section: "todo", counts: true, icon: "phone", tone: "sky", label: `${joins} máy xin vào nhóm`, sub: "Duyệt hoặc từ chối", run: () => openDevices().catch((err) => showToast(err.message)) });
   }
   const claims = state.current ? (state.current.settlements || []).filter((s) => !s.is_paid && s.claim) : [];
   if (claims.length) {
     const sid = state.current.session.id;
     items.push({
+      section: "todo",
       counts: true,
+      icon: "moneylog",
+      tone: "mint",
       label: `${claims.length} bạn báo đã chuyển tiền`,
       sub: `${state.current.session.title || "Buổi gần nhất"} · bấm "Đã nhận" khi thấy tiền về`,
       run: () => openSession(sid).then(scrollToSettlements),
     });
   }
   (noticeState.list || []).forEach((n) => {
+    const section = bellSectionOf(n);
+    const unread = !(log[n.id] || {}).seen;
     items.push({
-      counts: false,
+      section,
+      notice: n,
+      unread,
+      // A new device keeps quiet for its first minutes (Đợt 4.7): no number on the bell then.
+      counts: unread && !noticeState.quiet,
+      icon: n.icon || "cup",
+      tone: section === "todo" ? "mint" : section === "offer" ? "grey" : n.kind === "news" ? "rose" : "amber",
       label: n.title,
       sub: n.body || "",
-      run: () => {
-        if (n.cta) runNoticeCta(n);
-        else switchTab("session");
-      },
+      // Ads are labelled wherever they show (Luật Quảng cáo 75/2025).
+      tag: n.kind === "promo" ? n.badge || "Khuyến mãi" : "",
+      run: n.cta ? () => runNoticeCta(n) : null,
     });
   });
   return items;
 }
 
-function openBell() {
+function bellBadgeCount() {
+  return bellItems().filter((it) => it.counts).length;
+}
+
+function renderBellBadge() {
+  const badge = document.getElementById("top-bell-count");
+  if (!badge) return;
+  const count = bellBadgeCount();
+  badge.textContent = String(count);
+  badge.classList.toggle("hidden", !count);
+}
+
+const BELL_SECTIONS = [
+  ["todo", "Cần bạn làm"],
+  ["news", "Tin của nhóm"],
+  ["offer", "Ưu đãi"],
+];
+let bellRows = [];
+
+function renderBell() {
+  const body = document.getElementById("bell-body");
+  if (!body) return;
   const items = bellItems();
+  bellRows = items;
+  document.getElementById("btn-bell-seen")?.classList.toggle("hidden", !items.some((it) => it.unread));
   if (!items.length) {
-    openActionSheet("Thông báo", [{ label: "Chưa có gì mới 🎉", sub: "Lời chúc theo dịp và việc cần làm sẽ hiện ở đây.", run: () => {} }]);
+    body.innerHTML = `<div class="ios-list"><div class="ios-row"><span class="ios-ico is-mint">${iconImg("bell")}</span>
+      <span class="ios-text"><b>Chưa có gì mới</b><small>Việc cần làm, lời chúc và tin của nhóm sẽ hiện ở đây.</small></span></div></div>`;
     return;
   }
-  openActionSheet("Thông báo", items);
+  body.innerHTML = BELL_SECTIONS.map(([key, title]) => {
+    const rows = items
+      .map((it, i) => [it, i])
+      .filter(([it]) => it.section === key)
+      .map(([it, i]) => {
+        const tail = it.unread || (it.counts && !it.notice) ? `<span class="ios-dot" aria-label="Mới"></span>` : it.run ? `<span class="ios-chev" aria-hidden="true">›</span>` : "";
+        const sub = `${it.tag ? `<em class="bell-tag">${escapeHtml(it.tag)}</em> · ` : ""}${escapeHtml(it.sub)}`;
+        const inner = `<span class="ios-ico is-${it.tone}">${iconImg(it.icon)}</span>
+          <span class="ios-text"><b>${escapeHtml(it.label)}</b>${it.sub || it.tag ? `<small>${sub}</small>` : ""}</span>${tail}`;
+        return it.run || it.unread
+          ? `<button type="button" class="ios-row" data-bell-row="${i}">${inner}</button>`
+          : `<div class="ios-row">${inner}</div>`;
+      })
+      .join("");
+    return rows ? `<div class="ios-sec"><span>${title}</span></div><div class="ios-list">${rows}</div>` : "";
+  }).join("");
+}
+
+function markNoticesSeen(ids) {
+  if (!ids.length) return;
+  const log = noticeLog();
+  ids.forEach((id) => {
+    log[id] = { ...(log[id] || {}), seen: true };
+  });
+  saveNoticeLog(log);
+}
+
+function openBell() {
+  renderBell();
+  // One "notice_show" per notice per page load, when the sheet first shows it.
+  bellRows.forEach((it) => {
+    if (!it.notice || noticeState.counted.has(it.notice.id)) return;
+    noticeState.counted.add(it.notice.id);
+    trackMonetizationEvent("notice_show", it.notice.id);
+  });
+  openModal("modal-bell");
+}
+
+function bindBellEvents() {
+  document.getElementById("bell-body")?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-bell-row]");
+    if (!row) return;
+    const it = bellRows[Number(row.dataset.bellRow)];
+    if (!it) return;
+    if (it.notice) {
+      markNoticesSeen([it.notice.id]);
+      if (it.run) trackMonetizationEvent("notice_cta", it.notice.id);
+      renderBellBadge();
+    }
+    if (!it.run) return renderBell();
+    closeModal("modal-bell");
+    it.run(); // same tap: copy still allowed on iPhone
+  });
+  document.getElementById("btn-bell-seen")?.addEventListener("click", () => {
+    markNoticesSeen(bellRows.filter((it) => it.notice && it.unread).map((it) => it.notice.id));
+    renderBell();
+    renderBellBadge();
+  });
 }
 
 function renderGroupSummary() {
@@ -2301,6 +2448,9 @@ function bindTopBarEvents() {
     openModal("modal-switch-group");
   });
   document.getElementById("btn-top-bell")?.addEventListener("click", openBell);
+  bindBellEvents();
+  bindStatsRings();
+  bindMoneyTiles();
   document.getElementById("btn-top-invite")?.addEventListener("click", openShareSheet);
   document.getElementById("group-summary")?.addEventListener("click", (e) => {
     const act = e.target.closest("[data-group-act]")?.dataset.groupAct;
@@ -2349,6 +2499,13 @@ function setGroupSub(sub, opts = {}) {
 // Open the Nhóm tab on the small tab that holds this card, then scroll to it.
 function goToGroupCard(id, block = "start", delay = 120) {
   switchTab("members");
+  // Quỹ, Kho cầu… live in sheets behind the Quỹ · Cầu tiles (17/12/2026): open the sheet.
+  const sheet = document.getElementById(id)?.closest(".modal-backdrop");
+  if (sheet) {
+    setGroupSub("money");
+    openModal(sheet.id);
+    return;
+  }
   const pane = document.getElementById(id)?.closest(".group-pane");
   setGroupSub(pane ? pane.id.replace("group-pane-", "") : "people");
   setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block }), delay);
@@ -3627,6 +3784,7 @@ function bindNavEvents() {
   bindMeTodoEvents();
   bindSessionActbarEvents();
   bindActionSheetEvents();
+  bindStreakBadges();
   bindTopBarEvents();
   bindDiscoverEvents();
 }
@@ -4753,6 +4911,7 @@ function fundClaimsHtml(f) {
 }
 
 function renderFundCard() {
+  scheduleMoneyTiles();
   const card = document.getElementById("fund-card");
   if (!card) return;
   if (!state.group) {
@@ -5887,6 +6046,7 @@ function shuttleShopAffiliate() {
 }
 
 function renderShuttleCard() {
+  scheduleMoneyTiles();
   const card = document.getElementById("shuttle-card");
   if (!card) return;
   if (!state.group) {
@@ -6815,6 +6975,7 @@ function autopayEventsHtml(d) {
 }
 
 function renderAutopayCard() {
+  scheduleMoneyTiles();
   const card = document.getElementById("autopay-card");
   if (!card) return;
   if (!state.group) {
@@ -7457,6 +7618,53 @@ async function loadSignups() {
   if (keoOn() && state.group?.role === "owner") loadKeoHost();
 }
 
+// "18" under "THỨ 5": the date tile of a sign-up row.
+function signupDateTile(startsAt) {
+  const [y, m, d] = String(startsAt || "").split(" ")[0].split("-").map(Number);
+  if (!y || !m || !d) return `<span class="next-date" aria-hidden="true"><i>—</i><b>?</b></span>`;
+  const wd = new Date(y, m - 1, d).getDay();
+  return `<span class="next-date" aria-hidden="true"><i>${wd === 0 ? "CN" : `THỨ ${wd + 1}`}</i><b>${d}</b></span>`;
+}
+
+function signupFeeShort(n) {
+  const v = Number(n) || 0;
+  return v % 1000 === 0 ? `${v / 1000}k` : vnd(v);
+}
+
+function signupRowHtml(s) {
+  const open = s.status === "open" && !s.session_id;
+  const going = s.going || [];
+  const time = String(s.starts_at || "").split(" ")[1] || "";
+  const meta = [time, s.venue, Number(s.guest_fee) > 0 ? `khách ${signupFeeShort(s.guest_fee)}` : ""].filter(Boolean).join(" · ");
+  const faces = going
+    .slice(0, 5)
+    .map((e) => `<span class="avatar-sm" style="${getAvatarStyle(e.name, e.member_id)}">${escapeHtml(getInitials(e.name).slice(0, 1))}</span>`)
+    .join("");
+  const wait = (s.waitlist || []).length;
+  const count = `${going.length}${s.slots ? `/${s.slots}` : ""} người${wait ? ` · ${wait} chờ` : ""}${
+    s.session_id ? " · đã tạo buổi" : s.status !== "open" ? " · đã đóng" : ""
+  }`;
+  const fresh = signupFreshPromotions(s).length;
+  return `
+    <div class="ios-row next-row${open ? "" : " is-closed"}">
+      <button type="button" class="next-main" data-signup-manage="${s.id}" aria-label="${escapeHtml(`${s.title}, ${signupWhen(s.starts_at)}, ${count}`)}">
+        ${signupDateTile(s.starts_at)}
+        <span class="next-text">
+          <b>${escapeHtml(s.title)}${s.repeat_weekly ? ` <span class="signup-weekly-pill">Hằng tuần</span>` : ""}</b>
+          ${meta ? `<small>${escapeHtml(meta)}</small>` : ""}
+          <span class="next-who">${faces ? `<span class="next-faces">${faces}</span>` : ""}<em>${escapeHtml(count)}</em>${
+            fresh ? ` <span class="signup-promo-pill">${fresh} vừa có chỗ</span>` : ""
+          }${keoPendingPill(s)}</span>
+        </span>
+      </button>
+      ${
+        open
+          ? `<button type="button" class="next-send" data-signup-send="${s.id}" aria-label="Gửi link ghi tên">${iconImg("send")}</button>`
+          : `<span class="ios-chev" aria-hidden="true">›</span>`
+      }
+    </div>`;
+}
+
 function renderSignupsCard() {
   const card = document.getElementById("signups-card");
   if (!card) return;
@@ -7466,30 +7674,27 @@ function renderSignupsCard() {
   }
   card.classList.remove("hidden");
   const list = signupState.groupId === state.group.id ? signupState.list : [];
-  const rows = list
-    .map(
-      (s) => `
-      <button type="button" class="signup-row ${s.status !== "open" ? "is-closed" : ""}" data-signup-manage="${s.id}">
-        <span class="signup-row-main">
-          <strong>${escapeHtml(s.title)}${s.repeat_weekly ? ` <span class="signup-weekly-pill">Hằng tuần</span>` : ""}</strong>
-          <small>${escapeHtml(signupWhen(s.starts_at))}${s.venue ? ` · ${escapeHtml(s.venue)}` : ""}</small>
-        </span>
-        <span class="signup-row-seats">${escapeHtml(signupSeatsText(s))}${s.session_id ? " · đã tạo buổi" : s.status !== "open" ? " · đã đóng" : ""}${
-          signupFreshPromotions(s).length ? ` <span class="signup-promo-pill">${signupFreshPromotions(s).length} vừa có chỗ</span>` : ""
-        }${keoPendingPill(s)}</span>
-      </button>`
-    )
-    .join("");
+  // No sheet yet: the row itself is the way in, so the "+ Tạo lịch" link above would say it twice.
+  document.getElementById("btn-signup-new").classList.toggle("hidden", !list.length);
+  const rows = list.length
+    ? list.map(signupRowHtml).join("")
+    : `<button type="button" class="ios-row" data-signup-create>
+        <span class="ios-ico is-mint">${iconImg("calendar")}</span>
+        <span class="ios-text"><b>Tạo lịch buổi tới</b><small>Gửi link vào nhóm Zalo — ai đánh tự ghi tên giữ chỗ</small></span>
+        <span class="ios-chev" aria-hidden="true">›</span></button>`;
   document.getElementById("signups-list").innerHTML = rows;
   // Thiếu người cho buổi chưa bắt đầu ("YYYY-MM-DD HH:MM" giờ VN, so như chuỗi).
   const nowVn = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16).replace("T", " ");
   const short =
     state.group.role === "owner" &&
     list.some((s) => s.status === "open" && !s.session_id && signupSeatsLeft(s) > 0 && String(s.starts_at || "") > nowVn);
-  document.getElementById("signups-list").insertAdjacentHTML(
-    "beforeend",
-    short ? `<button type="button" class="link-btn signup-invite-guests" data-guest-book="invite">Thiếu người? Mời lại khách quen →</button>` : ""
-  );
+  const extra = card.querySelector(".signup-invite-guests");
+  if (extra) extra.remove();
+  if (short)
+    card.insertAdjacentHTML(
+      "beforeend",
+      `<button type="button" class="link-btn signup-invite-guests" data-guest-book="invite">Thiếu người? Mời lại khách quen →</button>`
+    );
   renderNavDot();
 }
 
@@ -8071,6 +8276,7 @@ function pnlWord(n) {
 }
 
 function renderHostPnl() {
+  scheduleMoneyTiles();
   const card = document.getElementById("host-pnl-card");
   if (!card || card.classList.contains("hidden")) return;
   const head = `<div class="section-head"><h3>${iconImg("piggy", "ico-title")} Dư / bù của bạn</h3></div>`;
@@ -8742,6 +8948,12 @@ function bindSignupEvents() {
     openDepositUpgrade();
   });
   document.getElementById("signups-list")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-signup-create]")) return openSignupCreate();
+    const send = e.target.closest("[data-signup-send]");
+    if (send) {
+      const s = signupState.list.find((x) => Number(x.id) === Number(send.dataset.signupSend));
+      return s && shareSignup(s);
+    }
     const row = e.target.closest("[data-signup-manage]");
     if (row) openSignupManage(Number(row.dataset.signupManage));
   });
@@ -13793,6 +14005,40 @@ function setExpenseHead(category, text) {
   document.getElementById("modal-expense-title").textContent = text;
   const ico = document.getElementById("expense-head-icon");
   if (ico) ico.src = expenseIcon(category);
+  state.expenseDraft.defaultTitle = (CAT_META[category] || CAT_META.other).label;
+}
+
+// The name sits in the title (17/12/2026, owner approved mockup 3): the field grows with the
+// text, a dashed line + pencil say it can be changed, the line below says what the default is.
+function syncExpenseTitle() {
+  const input = document.getElementById("input-expense-title");
+  const wrap = document.getElementById("expense-title-edit");
+  const hint = document.getElementById("expense-title-hint");
+  if (!input || !wrap) return;
+  wrap.dataset.value = input.value || input.placeholder || " ";
+  const def = state.expenseDraft.defaultTitle || "";
+  const editing = Boolean(document.getElementById("expense-edit-id").value);
+  const custom = def && input.value.trim() && input.value.trim() !== def;
+  if (hint) hint.textContent = editing ? "Đang sửa · chạm tên để đổi" : custom ? `Chạm tên để đổi · mặc định "${def}"` : "Chạm tên để đổi";
+}
+
+function bindExpenseTitle() {
+  const input = document.getElementById("input-expense-title");
+  if (!input || input.dataset.bound) return;
+  input.dataset.bound = "1";
+  input.addEventListener("input", syncExpenseTitle);
+  input.addEventListener("focus", () => input.select());
+  // Enter only closes the keyboard: the field belongs to the form, so it would add the expense
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      input.blur();
+    }
+  });
+  input.addEventListener("blur", () => {
+    if (!input.value.trim()) input.value = state.expenseDraft.defaultTitle || "Khoản chi";
+    syncExpenseTitle();
+  });
 }
 
 // The big amount: digits only, shown with dots as they are typed ("240.000").
@@ -13888,6 +14134,8 @@ function openQuickExpense(category) {
   document.getElementById("expense-category").value = category;
   document.getElementById("expense-split-type").value = meta.defaultSplit;
   document.getElementById("input-expense-title").value = meta.label;
+  bindExpenseTitle();
+  syncExpenseTitle();
   populatePayerSelect(participants[0]?.id);
 
   configureExpenseModalBlocks(meta.defaultSplit);
@@ -13932,6 +14180,8 @@ window.openEditExpense = function (expenseId) {
   document.getElementById("expense-category").value = exp.category;
   document.getElementById("expense-split-type").value = exp.split_type;
   document.getElementById("input-expense-title").value = exp.title;
+  bindExpenseTitle();
+  syncExpenseTitle();
   populatePayerSelect(exp.payer_id);
 
   configureExpenseModalBlocks(exp.split_type);
@@ -14076,22 +14326,37 @@ async function loadItemPresets(force = false) {
   return itemPresetState.items;
 }
 
+// Saved items belong to the kind of expense they were saved from (17/12/2026): snacks among
+// snacks, drinks among drinks. Saved before kinds existed ('') = shown in every kind.
+function expenseKind() {
+  return document.getElementById("expense-category")?.value || "";
+}
+
+function presetsOfKind(kind = expenseKind()) {
+  const items = itemPresetState.groupId === state.group?.id ? itemPresetState.items : [];
+  return items.filter((p) => !p.kind || p.kind === kind);
+}
+
+const PRESET_LABELS = { snack: "Bánh hay dùng:", drink: "Nước hay dùng:" };
+
 function renderItemPresets() {
   const box = document.getElementById("item-presets");
   if (!box) return;
-  const items = itemPresetState.groupId === state.group?.id ? itemPresetState.items : [];
+  const items = presetsOfKind();
   const owner = state.group?.role === "owner";
   if (!items.length && !owner) {
     box.innerHTML = "";
     return;
   }
   box.innerHTML = items.length
-    ? `<span class="item-presets-label">Món hay dùng:</span>${items
+    ? `<span class="item-presets-label">${PRESET_LABELS[expenseKind()] || "Món hay dùng:"}</span>${items
         .map(
           (p) => `<span class="item-preset">
-            <button type="button" class="chip" data-item-preset="${Number(p.id)}">+ ${escapeHtml(p.name)} <b>${vndShort(p.amount)}${
-            p.pricing_mode === "split_total" ? " chia" : ""
-          }</b></button>${owner ? `<button type="button" class="item-preset-x" data-item-preset-del="${Number(p.id)}" aria-label="Bỏ ${escapeHtml(p.name)} khỏi món hay dùng">&times;</button>` : ""}
+            <button type="button" class="chip" data-item-preset="${Number(p.id)}">${escapeHtml(p.name)} <b>${vndShort(
+            p.amount
+          )}${p.pricing_mode === "split_total" ? " chia" : ""}</b></button>${
+            owner ? `<button type="button" class="item-preset-x" data-item-preset-del="${Number(p.id)}" aria-label="Bỏ ${escapeHtml(p.name)} khỏi món hay dùng">&times;</button>` : ""
+          }
           </span>`
         )
         .join("")}`
@@ -14114,24 +14379,60 @@ async function savePresetList(list, okText) {
   try {
     const data = await api("/api/item-presets", {
       method: "PUT",
-      body: JSON.stringify({ items: list.map((p) => ({ name: p.name, amount: Number(p.amount) || 0, pricing_mode: p.pricing_mode || "per_person" })) }),
+      body: JSON.stringify({
+        items: list.map((p) => ({ name: p.name, amount: Number(p.amount) || 0, pricing_mode: p.pricing_mode || "per_person", kind: p.kind || "" })),
+      }),
     });
     itemPresetState.groupId = state.group.id;
     itemPresetState.items = data.items || [];
     renderItemPresets();
+    if (!document.getElementById("modal-expense")?.classList.contains("hidden")) renderItemizedRows();
     if (okText) showToast(okText);
   } catch (err) {
     showToast(err.message);
   }
 }
 
+// The saved preset this row matches: same name (any case), same price, same way of counting.
+function itemPresetFor(it) {
+  const name = String(it?.item_name || "").trim().toLowerCase();
+  if (!name || itemPresetState.groupId !== state.group?.id) return null;
+  return (
+    presetsOfKind().find(
+      (p) =>
+        p.name.toLowerCase() === name &&
+        Number(p.amount) === Number(it.amount) &&
+        (p.pricing_mode || "per_person") === (it.pricing_mode || "per_person")
+    ) || null
+  );
+}
+
+const STAR_SVG =
+  '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3.2l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.6l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+
+// ☆ → ★ saves the price; tapping ★ again takes it off the list.
 window.saveItemAsPreset = function (idx) {
   const it = state.expenseDraft.items[idx];
   const name = String(it?.item_name || "").trim();
   if (!name || !(Number(it.amount) >= 0) || it.amount === "") return showToast("Điền tên món và giá trước nhé");
-  const rest = itemPresetState.items.filter((p) => p.name.toLowerCase() !== name.toLowerCase());
+  itemPresetState.pop = idx;
+  const saved = itemPresetFor(it);
+  if (saved) {
+    return savePresetList(
+      itemPresetState.items.filter((p) => Number(p.id) !== Number(saved.id)),
+      `Đã bỏ ${name} khỏi món hay dùng`
+    );
+  }
+  // the same name in this kind (or saved with no kind) is this item at an old price: replace it
+  const kind = expenseKind();
+  const same = (p) => p.name.toLowerCase() === name.toLowerCase() && (!p.kind || p.kind === kind);
+  const rest = itemPresetState.items.filter((p) => !same(p));
   if (rest.length >= 20) return showToast("Đã đủ 20 món hay dùng — bỏ bớt 1 món trước");
-  savePresetList([...rest, { name, amount: Number(it.amount), pricing_mode: it.pricing_mode }], `Đã lưu ${name} vào món hay dùng ☆`);
+  const updating = rest.length < itemPresetState.items.length;
+  savePresetList(
+    [...rest, { name, amount: Number(it.amount), pricing_mode: it.pricing_mode, kind }],
+    updating ? `Đã cập nhật giá ${name}` : `Đã lưu ${name} vào món hay dùng`
+  );
 };
 
 function bindItemPresetEvents() {
@@ -14152,7 +14453,12 @@ function bindItemPresetEvents() {
 function renderItemizedRows() {
   bindItemPresetEvents();
   renderItemPresets();
-  if (itemPresetState.groupId !== state.group?.id) loadItemPresets().then(renderItemPresets);
+  if (itemPresetState.groupId !== state.group?.id)
+    loadItemPresets().then(() => {
+      renderItemPresets();
+      // the stars depend on the list: draw the rows again once it is here (only if it loaded)
+      if (itemPresetState.groupId === state.group?.id && !document.getElementById("modal-expense")?.classList.contains("hidden")) renderItemizedRows();
+    });
   const wrap = document.getElementById("itemized-rows");
   const participants = state.current?.participants || [];
   const sessionPids = sessionParticipantIdSet();
@@ -14173,27 +14479,37 @@ function renderItemizedRows() {
         .join("");
       const icon = expenseIcon(document.getElementById("expense-category").value || "drink");
       const perPerson = item.pricing_mode !== "split_total";
+      const price = Number(item.amount) ? Number(item.amount).toLocaleString("vi-VN").replace(/,/g, ".") : "";
+      // 17/12/2026 (owner approved mockup 3): name + total, then price + a two-part switch that
+      // says both choices, then the sum written out so nobody has to try the switch to see it.
       return `
         <div class="sf-item" data-item-idx="${idx}">
           <div class="sf-item-top">
             <img class="sf-item-ico" src="${icon}" alt="" aria-hidden="true" />
-            <span class="sf-item-nm">
-              <input type="text" class="sf-item-name" value="${escapeHtml(item.item_name)}" placeholder="Tên món" aria-label="Tên món" oninput="updateItemField(${idx}, 'item_name', this.value)" />
-              <span class="sf-item-sub">
-                <input type="text" inputmode="numeric" autocomplete="off" class="sf-item-price" value="${
-                  Number(item.amount) ? Number(item.amount).toLocaleString("vi-VN").replace(/,/g, ".") : ""
-                }" style="--len:${Math.max(3, String(Number(item.amount) ? Number(item.amount).toLocaleString("vi-VN") : "").length)}" placeholder="Giá" aria-label="Giá" oninput="formatMoneyField(this); updateItemField(${idx}, 'amount', this.value ? String(moneyDigits(this.value)) : '')" />
-                <button type="button" class="sf-item-mode" onclick="setItemMode(${idx}, '${perPerson ? "split_total" : "per_person"}')" aria-label="Đổi cách tính: ${perPerson ? "đang tính mỗi người" : "đang chia tổng"}">${
-                  perPerson ? "đ mỗi người" : "đ · chia tổng"
-                } <span aria-hidden="true">⇄</span></button>
-              </span>
-            </span>
+            <input type="text" class="sf-item-name" value="${escapeHtml(item.item_name)}" placeholder="Tên món" aria-label="Tên món" oninput="updateItemField(${idx}, 'item_name', this.value)" />
             <span class="sf-item-tot">${vnd(sub)}</span>
           </div>
-          <div class="sf-minis">${minis}<em class="sf-item-who">${itemWhoText(item, sessionPids)}</em>
+          <div class="sf-item-mid">
+            <label class="sf-item-pricebox"><input type="text" inputmode="numeric" autocomplete="off" class="sf-item-price" value="${price}" style="--len:${Math.max(
+              3,
+              price.length
+            )}" placeholder="Giá" aria-label="Giá" oninput="formatMoneyField(this); updateItemField(${idx}, 'amount', this.value ? String(moneyDigits(this.value)) : '')" /><span aria-hidden="true">đ</span></label>
+            <span class="sf-mode" role="radiogroup" aria-label="Cách tính giá món">
+              <button type="button" role="radio" aria-checked="${perPerson}" onclick="setItemMode(${idx}, 'per_person')">Mỗi người</button>
+              <button type="button" role="radio" aria-checked="${!perPerson}" onclick="setItemMode(${idx}, 'split_total')">Chia tổng</button>
+            </span>
+          </div>
+          <p class="sf-item-calc">${itemCalcHtml(item, sessionPids)}</p>
+          <div class="sf-minis"><span class="sf-minis-l">${minis}</span>
             <span class="sf-item-tools">${
               state.group?.role === "owner"
-                ? `<button type="button" class="sf-mini-btn" onclick="saveItemAsPreset(${idx})" title="Lưu giá món này để lần sau chỉ cần chạm" aria-label="Lưu vào món hay dùng">☆</button>`
+                ? (() => {
+                    const on = Boolean(itemPresetFor(item));
+                    const pop = itemPresetState.pop === idx ? " pop" : "";
+                    return `<button type="button" class="sf-mini-btn sf-star${on ? " on" : ""}${pop}" onclick="saveItemAsPreset(${idx})" aria-pressed="${on}" title="${
+                      on ? "Đã lưu vào món hay dùng — chạm để bỏ" : "Lưu giá món này để lần sau chỉ cần chạm"
+                    }" aria-label="${on ? "Bỏ khỏi món hay dùng" : "Lưu vào món hay dùng"}">${STAR_SVG}</button>`;
+                  })()
                 : ""
             }<button type="button" class="sf-mini-btn" onclick="removeItemRow(${idx})" title="Xoá món" aria-label="Xoá món">&times;</button></span>
           </div>
@@ -14201,19 +14517,34 @@ function renderItemizedRows() {
       `;
     })
     .join("");
+  itemPresetState.pop = null; // the pop plays once, on the star just tapped
 
   document.getElementById("itemized-grand-total").textContent = vnd(grandTotal);
   syncExpenseFooter();
 }
 
-function itemWhoText(item, pids = sessionParticipantIdSet()) {
-  const { cnt } = itemCalcDisplay(item, pids);
-  if (!cnt) return "Chạm người dùng món";
-  return item.pricing_mode === "split_total" && Number(item.amount) > 0 ? `${vnd(Math.round(Number(item.amount) / cnt))} mỗi người` : `${cnt} người`;
+// "12.000đ × 3 người = 36.000đ" / "250.000đ ÷ 5 người = 50.000đ mỗi người"
+function itemCalcHtml(item, pids = sessionParticipantIdSet()) {
+  const { cnt, sub } = itemCalcDisplay(item, pids);
+  const amt = Number(item.amount) || 0;
+  const perPerson = item.pricing_mode !== "split_total";
+  if (!amt) return perPerson ? "Gõ giá một phần · mỗi người dùng trả giá này" : "Gõ tổng tiền · chia đều cho người dùng món";
+  if (!cnt) return perPerson ? `${vnd(amt)} mỗi người · chạm tên người dùng món` : `${vnd(amt)} chia đều · chạm tên người dùng món`;
+  return perPerson
+    ? `${vnd(amt)} × ${cnt} người = <b>${vnd(sub)}</b>`
+    : `${vnd(amt)} ÷ ${cnt} người = <b>${vnd(Math.round(amt / cnt))} mỗi người</b>`;
 }
 
 window.updateItemField = function (idx, field, val) {
   state.expenseDraft.items[idx][field] = field === "amount" ? (val === "" ? "" : Number(val)) : val;
+  // keep the star honest while typing (no redraw: the field keeps focus)
+  const star = document.querySelectorAll("#itemized-rows .sf-item")[idx]?.querySelector(".sf-star");
+  if (star) {
+    const on = Boolean(itemPresetFor(state.expenseDraft.items[idx]));
+    star.classList.toggle("on", on);
+    star.setAttribute("aria-pressed", String(on));
+    star.setAttribute("aria-label", on ? "Bỏ khỏi món hay dùng" : "Lưu vào món hay dùng");
+  }
   if (field === "amount") {
     // Recompute totals smoothly without losing input focus
     const sessionPids = sessionParticipantIdSet();
@@ -14225,7 +14556,7 @@ window.updateItemField = function (idx, field, val) {
       const card = cards[i];
       if (card) {
         card.querySelector(".sf-item-tot").textContent = vnd(sub);
-        card.querySelector(".sf-item-who").textContent = itemWhoText(item, sessionPids);
+        card.querySelector(".sf-item-calc").innerHTML = itemCalcHtml(item, sessionPids);
       }
     });
     document.getElementById("itemized-grand-total").textContent = vnd(grandTotal);
@@ -14891,7 +15222,13 @@ function bindEvents() {
     setGroupSub("people");
   });
   document.getElementById("btn-add-member").addEventListener("click", openAddMemberModal);
-  document.getElementById("btn-copy-zalo").addEventListener("click", copyZaloSummary);
+  // ⋯ beside "Gửi vào nhóm Zalo": the other two ways to send (17/12/2026, mockup 2)
+  document.getElementById("btn-share-more")?.addEventListener("click", () =>
+    openActionSheet("Kiểu gửi khác", [
+      { icon: "picture", label: "Ảnh tổng kết buổi", sub: "Ai chuyển cho ai, trong một ảnh", run: openShareImage },
+      { icon: "copy", label: "Tin chi tiết từng khoản", sub: "Từng khoản chi và từng lượt chuyển", run: copyZaloSummary },
+    ])
+  );
   document.getElementById("btn-zalo-short")?.addEventListener("click", copyZaloShort);
   bindQrQuickEvents();
 
@@ -20677,6 +21014,7 @@ function recapMonthKey() {
 }
 
 function renderRecapCard() {
+  renderStatsRings();
   const card = document.getElementById("recap-card");
   if (!card) return;
   const show = Boolean(state.group) && Array.isArray(state.sessions) && state.sessions.length > 0;
@@ -21240,7 +21578,7 @@ async function loadNotices() {
   noticeState.streak = null;
   noticeState.groupId = state.group?.id || null;
   renderNoticeBanner();
-  renderStreakChips();
+  renderStreakBadges();
   if (!state.group) return;
   try {
     const params = new URLSearchParams();
@@ -21268,7 +21606,7 @@ async function loadNotices() {
     noticeState.hints = [];
   }
   renderNoticeBanner();
-  renderStreakChips();
+  renderStreakBadges();
   renderNoticeSwitch();
   if (typeof renderZaloShortExtras === "function") renderZaloShortExtras();
 }
@@ -21280,7 +21618,7 @@ function pickNotice(log) {
     const kept = noticeState.list.find((x) => x.id === noticeState.shownId);
     return kept && !(log[kept.id] || {}).dismissed ? kept : null;
   }
-  return noticeState.list.find((x) => noticeAllowed(x, log)) || null;
+  return noticeState.list.find((x) => x.place === "modal" && noticeAllowed(x, log)) || null;
 }
 
 function countNoticeView(n, log) {
@@ -21308,19 +21646,14 @@ function noticeInnerHtml(n) {
 function renderNoticeBanner() {
   const el = document.getElementById("notice-banner");
   if (!el) return;
+  // 17/12/2026 (mockup n4): banners no longer sit on Buổi chơi, they wait in the bell. Only a rare
+  // "modal" notice (a big occasion, at most once a week) still opens by itself.
+  el.classList.add("hidden");
+  renderBellBadge();
   const log = noticeLog();
   const n = pickNotice(log);
-  if (!n || n.place === "modal") {
-    el.classList.add("hidden");
-    // A modal opens once per page load; closing it must not bring it back.
-    if (n && n.place === "modal" && !noticeState.counted.has(n.id)) showNoticeModal(n, log);
-    return;
-  }
-  countNoticeView(n, log);
-  el.dataset.noticeId = n.id;
-  el.innerHTML = `${noticeInnerHtml(n)}
-    <button type="button" class="notice-close" data-notice-close aria-label="Tắt thông báo này">&times;</button>`;
-  el.classList.remove("hidden");
+  // A modal opens once per page load; closing it must not bring it back.
+  if (n && n.place === "modal" && !noticeState.counted.has(n.id)) showNoticeModal(n, log);
 }
 
 function showNoticeModal(n, log) {
@@ -22092,6 +22425,7 @@ function passPayText(p) {
 }
 
 function renderPassesCard() {
+  scheduleMoneyTiles();
   const card = document.getElementById("passes-card");
   if (!card) return;
   const owner = state.group?.role === "owner";
@@ -22458,27 +22792,196 @@ function setAppBadgeCount(n) {
 
 // ---------- Chuỗi tuần, mốc khi trả đủ (Đợt 4.7) ----------
 
-function renderStreakChips() {
+// ----- Chuỗi tuần: ngọn lửa cạnh tiêu đề (17/12/2026, owner approved mockups 5–6) -----
+// No card: a flame + the number beside the big title says it at a glance. The flame grows with
+// the weeks and burns hotter: red → orange → yellow → white → blue, like real fire (owner, 17/12).
+// Grey + clock: this week has no evening yet. Ice + snowflake: a week off / Tết, the streak holds.
+const STREAK_TIERS = [
+  { min: 31, key: "blue", name: "xanh" },
+  { min: 17, key: "white", name: "trắng" },
+  { min: 9, key: "yellow", name: "vàng" },
+  { min: 5, key: "orange", name: "cam" },
+  { min: 0, key: "red", name: "đỏ" },
+];
+const STREAK_SEEN_KEY = "smashpay.streakSeen";
+
+function streakTier(weeks) {
+  return STREAK_TIERS.find((t) => weeks >= t.min) || STREAK_TIERS[STREAK_TIERS.length - 1];
+}
+
+function streakNextTier(weeks) {
+  return [...STREAK_TIERS].reverse().find((t) => t.min > weeks) || null;
+}
+
+function streakState(s) {
+  if (s.this_week) return "lit";
+  return s.resting || s.tet_now ? "rest" : "wait";
+}
+
+// 0 at 3 weeks → 1 at a year: the size and how wildly it flickers
+function streakHeat(weeks) {
+  return Math.max(0, Math.min(1, (Number(weeks) - 3) / 49));
+}
+
+function flameSvg(tierKey, sparks = 0) {
+  const sp = Array.from({ length: sparks }, (_, i) => `<circle class="fl-spark fl-spark-${i + 1}" cx="${[22, 42, 32][i]}" cy="16" r="2.2" />`).join("");
+  return `<svg class="flame-svg tier-${tierKey}" viewBox="0 0 64 64" aria-hidden="true">
+    <g class="fl-body">
+      <path class="fl-out" d="M32 6q4 10 12 16q8 7 8 18q0 16-20 18q-20-2-20-18q0-9 6-15q1 6 6 8q-3-14 8-27Z" />
+      <path class="fl-in" d="M32 30q3 5 7 8q4 4 4 9q0 9-11 10q-11-1-11-10q0-5 4-8q1 3 4 4q-1-8 3-13Z" />
+      <circle cx="27.4" cy="45" r="1.8" fill="#7c2d12" /><circle cx="36.6" cy="45" r="1.8" fill="#7c2d12" />
+      <circle cx="28" cy="44.4" r="0.6" fill="#fff" /><circle cx="37.2" cy="44.4" r="0.6" fill="#fff" />
+      <path d="M30 49q2 1.8 4 0" fill="none" stroke="#7c2d12" stroke-width="1.8" stroke-linecap="round" />
+      <ellipse cx="24.6" cy="49" rx="2.1" ry="1.2" fill="#fb7185" /><ellipse cx="39.4" cy="49" rx="2.1" ry="1.2" fill="#fb7185" />
+    </g>${sp}
+  </svg>`;
+}
+
+const SNOW_SVG =
+  '<svg class="streak-mark" viewBox="0 0 24 24" fill="none" stroke="#3b9bd8" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17M9 4l3 2 3-2M9 20l3-2 3 2"/></svg>';
+
+function streakFlameHtml(s, opts = {}) {
+  const tier = streakTier(s.weeks);
+  const st = opts.state || streakState(s);
+  const sparks = st === "lit" ? STREAK_TIERS.length - 1 - STREAK_TIERS.indexOf(tier) - 1 : 0; // yellow 1, white 2, blue 3
+  const mark = st === "wait" ? iconImg("clock", "streak-mark") : st === "rest" ? SNOW_SVG : "";
+  return `<span class="streak-flame st-${st}" style="--heat:${streakHeat(s.weeks).toFixed(2)}">${flameSvg(st === "rest" ? "ice" : tier.key, Math.max(0, sparks))}${mark}</span>`;
+}
+
+function streakLabel(s) {
+  const st = streakState(s);
+  const base = `Nhóm đã chơi ${s.weeks} tuần liền`;
+  if (st === "wait") return `${base}. Tuần này chưa có buổi.`;
+  if (st === "rest") return `${base}. Đang nghỉ, chuỗi vẫn giữ.`;
+  return `${base}.`;
+}
+
+function renderStreakBadges() {
   const s = noticeState.streak;
-  for (const id of ["streak-home", "streak-stats"]) {
-    const el = document.getElementById(id);
-    if (!el) continue;
+  document.querySelectorAll("[data-streak-badge]").forEach((el) => {
     el.classList.toggle("hidden", !s);
     if (!s) {
       el.innerHTML = "";
-      continue;
+      return;
     }
-    const off = [];
-    if (s.tet_weeks) off.push(`nghỉ Tết ${s.tet_weeks} tuần`);
-    if (s.leave_used) off.push(`nghỉ phép ${s.leave_used} tuần`);
-    const note = s.this_week
-      ? "Tuần này đã có buổi ✓"
-      : `Tuần này chưa có buổi${s.leave_left ? ` · năm nay còn ${s.leave_left} tuần nghỉ phép, chuỗi vẫn giữ` : ""}`;
-    el.innerHTML = `
-      <img class="streak-flame" src="/static/img/icons/flame.svg" alt="" aria-hidden="true" />
-      <span class="streak-text"><strong>Nhóm đã chơi ${s.weeks} tuần liền</strong>
-      <span class="muted small">${escapeHtml(note)}${off.length ? ` · ${escapeHtml(off.join(", "))}` : ""}</span></span>`;
-  }
+    const st = streakState(s);
+    el.className = `streak-badge tier-${streakTier(s.weeks).key} st-${st}`;
+    el.innerHTML = `${streakFlameHtml(s)}<b>${Number(s.weeks)}</b>`;
+    el.setAttribute("aria-label", `${streakLabel(s)} Chạm để xem.`);
+  });
+  maybeCelebrateStreak();
+}
+
+function streakDotsHtml(s, n = 6) {
+  const lit = Math.min(n, Number(s.weeks) || 0);
+  return Array.from({ length: n }, (_, i) => {
+    const on = i >= n - lit;
+    const last = i === n - 1;
+    const tier = streakTier(s.weeks).key;
+    if (last && !s.this_week) return `<span class="sd-dot is-open" title="Tuần này"></span>`;
+    return on ? `<span class="sd-dot is-on tier-${tier}">${iconImg("flame", "")}</span>` : `<span class="sd-dot"></span>`;
+  }).join("");
+}
+
+// Big once, in the middle, when the streak grows on this phone (at most once a week: the
+// number only grows weekly), then it flies to the badge beside "Buổi chơi".
+function maybeCelebrateStreak() {
+  clearTimeout(maybeCelebrateStreak._t);
+  maybeCelebrateStreak._t = setTimeout(() => {
+    const s = noticeState.streak;
+    const gid = state.group?.id;
+    if (!s || !gid || !s.this_week) return;
+    if (currentActiveTab !== "session" || navState.sessionView !== "home") return;
+    const b = document.body.classList;
+    if (b.contains("modal-open") || b.contains("gate-open") || b.contains("in-fullscreen")) return;
+    let seen = {};
+    try {
+      seen = JSON.parse(localStorage.getItem(STREAK_SEEN_KEY) || "{}") || {};
+    } catch (_) {}
+    if (seen[gid] && Number(seen[gid]) >= Number(s.weeks)) return;
+    seen[gid] = Number(s.weeks);
+    try {
+      localStorage.setItem(STREAK_SEEN_KEY, JSON.stringify(seen));
+    } catch (_) {}
+    showStreakCelebration(s);
+  }, 700);
+}
+
+function showStreakCelebration(s) {
+  const wrap = document.getElementById("streak-celebrate");
+  if (!wrap) return;
+  const tier = streakTier(s.weeks);
+  document.getElementById("streak-celebrate-flame").innerHTML = streakFlameHtml(s, { state: "lit" });
+  document.getElementById("streak-celebrate-num").textContent = String(s.weeks);
+  document.getElementById("streak-celebrate-dots").innerHTML = streakDotsHtml(s);
+  const next = streakNextTier(s.weeks);
+  document.getElementById("streak-celebrate-tier").textContent = next
+    ? `Lửa ${tier.name} · thêm ${next.min - s.weeks} tuần nữa thành lửa ${next.name}`
+    : `Lửa ${tier.name} · nóng nhất rồi!`;
+  wrap.className = `streak-celebrate tier-${tier.key}`;
+  wrap.classList.remove("hidden");
+  trackMonetizationEvent("streak", "celebrate");
+  const close = () => {
+    wrap.removeEventListener("click", close);
+    const flame = document.getElementById("streak-celebrate-flame");
+    const badge = document.querySelector("#tab-session [data-streak-badge]");
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (flame && badge && !reduce && flame.animate) {
+      const a = flame.getBoundingClientRect();
+      const t = badge.getBoundingClientRect();
+      const dx = t.left + t.width / 2 - (a.left + a.width / 2);
+      const dy = t.top + t.height / 2 - (a.top + a.height / 2);
+      const k = Math.max(0.12, t.height / Math.max(1, a.height));
+      wrap.classList.add("is-leaving");
+      flame
+        .animate([{ transform: "none" }, { transform: `translate(${dx}px, ${dy}px) scale(${k})` }], { duration: 520, easing: "cubic-bezier(0.5, 0, 0.3, 1)" })
+        .finished.finally(() => {
+          wrap.classList.add("hidden");
+          wrap.classList.remove("is-leaving");
+          badge.classList.add("is-landing");
+          setTimeout(() => badge.classList.remove("is-landing"), 600);
+        });
+    } else {
+      wrap.classList.add("hidden");
+    }
+  };
+  setTimeout(() => wrap.addEventListener("click", close), 250);
+}
+
+function openStreakDetail() {
+  const s = noticeState.streak;
+  if (!s) return;
+  const st = streakState(s);
+  const tier = streakTier(s.weeks);
+  const next = streakNextTier(s.weeks);
+  const notes = [];
+  if (st === "lit") notes.push("Tuần này nhóm đã đánh — lửa đang cháy.");
+  else if (st === "wait") notes.push("Tuần này chưa có buổi. Đánh một buổi trước Chủ nhật để giữ lửa.");
+  else notes.push(s.tet_now ? "Tuần Tết: nghỉ thoải mái, chuỗi vẫn giữ." : "Nhóm đang nghỉ, chuỗi vẫn giữ.");
+  if (s.tet_weeks) notes.push(`Đã nghỉ Tết ${s.tet_weeks} tuần trong chuỗi — không tính là đứt.`);
+  notes.push(`Năm nay còn ${s.leave_left} tuần nghỉ phép không đứt chuỗi.`);
+  const ladder = [...STREAK_TIERS]
+    .reverse()
+    .map(
+      (t) => `<span class="sl-step${t.key === tier.key ? " is-now" : ""}">${streakFlameHtml({ ...s, weeks: Math.max(3, t.min) }, { state: "lit" })}<small>${
+        t.min ? `${t.min}+` : "3+"
+      } tuần</small></span>`
+    )
+    .join("");
+  document.getElementById("streak-detail-body").innerHTML = `
+    <div class="streak-hero tier-${tier.key}">${streakFlameHtml(s)}<b>${Number(s.weeks)}</b><span>tuần liền</span></div>
+    <div class="sc-dots streak-dots-row">${streakDotsHtml(s)}</div>
+    <ul class="streak-notes">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
+    <p class="streak-ladder-title">${next ? `Thêm ${next.min - s.weeks} tuần nữa lửa chuyển sang ${next.name}` : "Lửa xanh — nóng nhất rồi!"}</p>
+    <div class="streak-ladder">${ladder}</div>`;
+  openModal("modal-streak");
+  trackMonetizationEvent("streak", "detail");
+}
+
+function bindStreakBadges() {
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-streak-badge]")) openStreakDetail();
+  });
 }
 
 function hideMomentNudge() {
@@ -24224,6 +24727,7 @@ function khaiXuanGiftLine(d) {
 }
 
 function renderKhaiXuanCard() {
+  renderStatsRings();
   const card = document.getElementById("khai-xuan-card");
   if (!card) return;
   const d = state.group ? khaiXuanState.data : null;
@@ -24565,9 +25069,13 @@ document.addEventListener("click", (e) => {
   if (!(t instanceof Element)) return;
   if (t.closest("[data-kx-lixi]")) return openLixi();
   if (t.closest("[data-kx-spin]")) return spinLucky();
-  if (t.closest("[data-kx-create]")) return openNewSessionModal();
+  if (t.closest("[data-kx-create]")) {
+    closeModal("modal-khai-xuan");
+    return openNewSessionModal();
+  }
   const open = t.closest("[data-kx-open-session]");
   if (open) {
+    closeModal("modal-khai-xuan");
     switchTab("session");
     return openSession(Number(open.dataset.kxOpenSession));
   }
@@ -24597,6 +25105,319 @@ document.addEventListener("click", (e) => {
     if (pick) copyPlain(lixiText(pick), t.closest("button"), "Đã copy lời chúc!");
   }
 });
+
+// ---------- Nhóm → Quỹ · Cầu: ô tóm tắt (17/12/2026, owner approved mockup n3) ----------
+// Four long cards became tiles like Apple Health: one number and one small picture each (a ring
+// of evenings the fund covers, a battery of shuttles, a line of the host's month). A tile opens
+// the whole card in a sheet. A feature not set up yet is a dashed "+ Bật" tile, not a 3-step guide.
+let moneyTilesQueued = false;
+function scheduleMoneyTiles() {
+  if (moneyTilesQueued) return;
+  moneyTilesQueued = true;
+  queueMicrotask(() => {
+    moneyTilesQueued = false;
+    renderMoneyTiles();
+  });
+}
+
+function fundRingSvg(left) {
+  const n = left == null ? null : Math.max(0, Math.floor(Number(left)));
+  const frac = n == null ? 0 : Math.min(1, n / 8); // 8 evenings or more = a full ring
+  const c = 2 * Math.PI * 22;
+  return `<svg class="mt-ring" width="46" height="46" viewBox="0 0 54 54" aria-hidden="true">
+    <circle cx="27" cy="27" r="22" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="7"/>
+    ${frac > 0 ? `<circle cx="27" cy="27" r="22" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(c * frac).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 27 27)"/>` : ""}
+    <text x="27" y="31.5" text-anchor="middle" font-size="13" font-weight="800" fill="currentColor">${n == null ? "–" : n > 99 ? "99+" : n}</text></svg>`;
+}
+
+function sparkSvg(values) {
+  if (values.length < 2) return "";
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const pts = values.map((v, i) => `${(2 + (i * 66) / (values.length - 1)).toFixed(1)} ${(22 - ((v - min) / span) * 18).toFixed(1)}`);
+  return `<svg class="mt-spark" width="70" height="26" viewBox="0 0 70 26" aria-hidden="true"><path d="M${pts.join(" L")}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+function moneyTileHtml(t) {
+  return `<button type="button" class="money-tile${t.empty ? " is-empty" : ""}${t.wide ? " is-wide" : ""}" data-money-open="${t.sheet}">
+    <span class="mt-lab">${iconImg(t.icon)}<span>${escapeHtml(t.label)}</span></span>
+    ${t.art || ""}
+    <span class="mt-val${t.tone ? ` is-${t.tone}` : ""}">${t.value}</span>
+    <span class="mt-sub">${t.sub}</span></button>`;
+}
+
+function renderMoneyTiles() {
+  const box = document.getElementById("money-tiles");
+  const rows = document.getElementById("money-rows");
+  if (!box || !rows) return;
+  if (!state.group) {
+    box.innerHTML = "";
+    rows.classList.add("hidden");
+    return;
+  }
+  const tiles = [];
+  // Quỹ nhóm
+  const f = fundData();
+  if (!f) tiles.push({ sheet: "modal-fund", icon: "piggy", label: "Quỹ nhóm", value: "…", sub: "Đang tải" });
+  else if (!f.has_fund) tiles.push({ sheet: "modal-fund", icon: "piggy", label: "Quỹ nhóm", empty: true, value: "+ Lập quỹ", sub: "Góp trước, mỗi buổi tự trừ" });
+  else if (f.private_view) {
+    const mine = f.members[0];
+    tiles.push({
+      sheet: "modal-fund",
+      icon: "piggy",
+      label: "Quỹ nhóm",
+      value: mine ? signedVnd(mine.balance) : vnd(f.cash),
+      tone: mine && mine.balance < 0 ? "neg" : "",
+      sub: mine ? `Số dư của bạn · quỹ giữ ${vndShort(f.cash)}` : "Chọn tên để xem số dư của bạn",
+    });
+  } else {
+    const short = f.members.filter((m) => m.balance < 0 || m.status === "low").length;
+    const left = f.outlook && f.outlook.avg_session_cost ? f.outlook.sessions_left : null;
+    tiles.push({
+      sheet: "modal-fund",
+      icon: "piggy",
+      label: "Quỹ nhóm",
+      art: fundRingSvg(left),
+      value: `${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}`,
+      tone: f.cash < 0 ? "neg" : "",
+      sub: `${left == null ? "Chưa đủ buổi để ước tính" : left < 1 ? "chưa đủ 1 buổi" : `đủ ~${left} buổi`}${short ? ` · <b class="is-neg">${short} bạn sắp hết</b>` : ""}`,
+    });
+  }
+  // Kho cầu
+  const d = shuttleData();
+  if (!d) tiles.push({ sheet: "modal-stock", icon: "tube", label: "Kho cầu", value: "…", sub: "Đang tải" });
+  else if (!d.batches.length) tiles.push({ sheet: "modal-stock", icon: "tube", label: "Kho cầu", empty: true, value: "+ Ghi kho", sub: "Mua theo ống, mỗi buổi tự tính" });
+  else {
+    const left = d.sessions_left == null ? (d.need ? Math.floor(d.stock / d.need) : null) : Number(d.sessions_left);
+    const filled = Math.min(6, Math.max(0, left == null ? Math.ceil(d.stock / 12) : left));
+    const cells = Array.from({ length: 6 }, (_, k) => `<i class="${k < filled ? "on" : ""}"></i>`).join("");
+    const brand = (d.batches.find((b) => !b.closed && b.remaining) || d.batches[0])?.brand || "";
+    tiles.push({
+      sheet: "modal-stock",
+      icon: "tube",
+      label: "Kho cầu",
+      art: `<span class="mt-batt${d.low ? " is-low" : ""}" aria-hidden="true">${cells}</span>`,
+      value: `${d.stock} quả`,
+      tone: d.low ? "neg" : "",
+      sub: `${left == null ? "" : left < 1 ? "chưa đủ 1 buổi" : `đủ ~${left} buổi`}${brand ? `${left == null ? "" : " · "}${escapeHtml(brand)}` : ""}`,
+    });
+  }
+  // Dư / bù của host (chỉ máy chủ nhóm)
+  if (state.group.role === "owner") {
+    const h = hostPnlState.data;
+    if (!getMe()) tiles.push({ sheet: "modal-host-pnl", icon: "scale", label: "Dư / bù", empty: true, value: "+ Chọn tên", sub: "Xem mỗi buổi bạn dư hay bù" });
+    else if (!h || h.error) tiles.push({ sheet: "modal-host-pnl", icon: "scale", label: "Dư / bù", value: "…", sub: h?.error ? "Chưa tải được" : "Đang tính" });
+    else {
+      let run = 0;
+      const line = [0, ...[...(h.sessions || [])].reverse().map((r) => (run += Number(r.projected) || 0))];
+      tiles.push({
+        sheet: "modal-host-pnl",
+        icon: "scale",
+        label: `Dư / bù tháng ${Number(String(h.month || "").slice(5)) || ""}`,
+        art: h.count ? sparkSvg(line) : "",
+        value: h.count ? signedVnd(h.projected) : "0đ",
+        tone: h.projected > 0 ? "pos" : h.projected < 0 ? "neg" : "",
+        sub: h.count ? `${h.count} buổi · bạn đang ${h.projected > 0 ? "dư" : h.projected < 0 ? "bù" : "hòa vốn"}` : "Tháng này chưa ứng buổi nào",
+      });
+    }
+  }
+  // Tự đánh dấu khi tiền về: only when its card shows
+  const apCard = document.getElementById("autopay-card");
+  const ap = autopayData();
+  if (apCard && !apCard.classList.contains("hidden")) {
+    const hooks = ap?.hooks || [];
+    tiles.push(
+      hooks.length
+        ? { sheet: "modal-autopay", icon: "autopay", label: "Tự đánh dấu", value: "Đang bật", tone: "pos", sub: ap.month_count ? `${ap.month_count} lần tiền về tháng này` : "Tiền về là tự đánh dấu" }
+        : { sheet: "modal-autopay", icon: "autopay", label: "Tự đánh dấu", empty: true, value: "+ Bật", sub: "Chưa bật · cài 2 phút qua SePay" }
+    );
+  }
+  if (tiles.length % 2) tiles[tiles.length - 1].wide = true;
+  box.innerHTML = tiles.map(moneyTileHtml).join("");
+  // Thẻ 10 buổi: a plain row under the tiles (its card shows only for the host with guests)
+  const pCard = document.getElementById("passes-card");
+  const showPasses = pCard && !pCard.classList.contains("hidden");
+  rows.classList.toggle("hidden", !showPasses);
+  if (showPasses) {
+    const list = passState.groupId === state.group.id ? passState.list || [] : [];
+    const active = list.filter((x) => x.active).length;
+    rows.innerHTML = `<button type="button" class="ios-row" data-money-open="modal-passes">
+      <span class="ios-ico is-sky">${iconImg("ticket")}</span>
+      <span class="ios-text"><b>Thẻ 10 buổi</b><small>${active ? `${active} thẻ đang dùng` : "Khách quen trả trước, mỗi buổi tự trừ 1 lượt"}</small></span>
+      <span class="ios-chev" aria-hidden="true">›</span></button>`;
+  }
+}
+
+function bindMoneyTiles() {
+  document.getElementById("group-pane-money")?.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-money-open]");
+    if (!t) return;
+    const id = t.dataset.moneyOpen;
+    trackMonetizationEvent("money_tile", id.replace("modal-", ""));
+    if (id === "modal-host-pnl") loadHostPnl();
+    openModal(id);
+  });
+}
+
+// ---------- Thành tích: hàng vòng tròn (17/12/2026, owner approved mockup n2) ----------
+// Nhìn lại tháng / năm, Tích cầu, Khai xuân and Giải mini were cards one under the other. Now a
+// row of rings like Instagram Stories: a coloured ring has something new since this phone last
+// looked, a grey one does not. A ring opens its sheet full screen; a sideways swipe (or the bars on
+// top) moves to the next ring. Nothing plays by itself and nothing counts down.
+const RING_SEEN_KEY = "smashpay.ringSeen";
+const ringState = { list: [], index: -1, switching: false };
+
+function ringSeenStore() {
+  try {
+    const v = JSON.parse(localStorage.getItem(RING_SEEN_KEY) || "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function statsRings() {
+  if (!state.group) return [];
+  const rings = [];
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  if (sessions.length) {
+    const month = recapMonthKey();
+    const inMonth = sessions.filter((x) => String(x.played_at || "").slice(0, 7) === month).length;
+    const year = recapYearKey();
+    rings.push({ key: "month", icon: "recap", label: `Tháng ${Number(month.slice(5))}`, sig: `${month}:${inMonth}`, modal: "modal-recap", open: () => openRecap("month") });
+    rings.push({ key: "year", icon: "recap", label: `Năm ${year}`, sig: `${year}:${sessions.length}`, modal: "modal-recap", open: () => openRecap("year") });
+  }
+  const sp = pointsState.groupId === state.group.id ? pointsState.data : null;
+  if (sp) rings.push({ key: "sp", icon: "tube", label: "Tích cầu", sig: String(sp.available), count: Number(sp.available) || 0, modal: "modal-points", open: () => openModal("modal-points") });
+  const kx = khaiXuanState.groupId === state.group.id ? khaiXuanState.data : null;
+  if (kx?.season && (kx.session || kx.active))
+    rings.push({ key: "kx", icon: "lixi", label: "Khai xuân", sig: `${kx.season.year}:${kx.session?.id || 0}`, modal: "modal-khai-xuan", open: () => openModal("modal-khai-xuan") });
+  // Nothing to say "new" about without loading the tournament: always grey.
+  rings.push({ key: "tour", icon: "medal", label: "Giải mini", sig: "", modal: "modal-tournament", open: () => openTournamentModal() });
+  return rings;
+}
+
+function renderStatsRings() {
+  const row = document.getElementById("stats-rings");
+  if (!row) return;
+  const rings = statsRings();
+  ringState.list = rings;
+  row.classList.toggle("hidden", !rings.length);
+  const seen = ringSeenStore()[state.group?.id] || {};
+  row.innerHTML = rings
+    .map((r, i) => {
+      const fresh = Boolean(r.sig) && seen[r.key] !== r.sig;
+      // "2": shuttles the group earned since this phone last opened Tích cầu.
+      const gained = r.key === "sp" && seen.spCount != null ? r.count - Number(seen.spCount) : 0;
+      return `<button type="button" class="ring-item" data-ring="${i}" aria-label="${escapeHtml(r.label)}${fresh ? " · có điều mới" : ""}">
+        <span class="ring${fresh ? "" : " is-seen"}"><span class="ring-in">${iconImg(r.icon)}${gained > 0 ? `<b class="ring-badge">${gained}</b>` : ""}</span></span>
+        <small>${escapeHtml(r.label)}</small></button>`;
+    })
+    .join("");
+}
+
+function markRingSeen(r) {
+  if (!state.group || !r) return;
+  const store = ringSeenStore();
+  const mine = { ...(store[state.group.id] || {}) };
+  if (r.sig) mine[r.key] = r.sig;
+  if (r.key === "sp") mine.spCount = r.count;
+  store[state.group.id] = mine;
+  try {
+    localStorage.setItem(RING_SEEN_KEY, JSON.stringify(store));
+  } catch (_) {}
+}
+
+function ringSegsHtml() {
+  return ringState.list
+    .map((r, i) => `<button type="button" class="ring-seg${i < ringState.index ? " is-done" : i === ringState.index ? " is-on" : ""}" data-ring-go="${i}" aria-label="${escapeHtml(r.label)}"></button>`)
+    .join("");
+}
+
+function openRing(i, dir = 0) {
+  const r = ringState.list[i];
+  if (!r) return;
+  const prev = ringState.list[ringState.index];
+  ringState.switching = true;
+  if (prev && prev.modal !== r.modal) closeModal(prev.modal);
+  ringState.switching = false;
+  ringState.index = i;
+  markRingSeen(r);
+  trackMonetizationEvent("stats_ring", r.key);
+  r.open();
+  const el = document.getElementById(r.modal);
+  const card = el?.querySelector(".modal-card");
+  if (!el || !card) return;
+  el.classList.add("as-ring");
+  let segs = card.querySelector(".ring-segs");
+  if (!segs) {
+    segs = document.createElement("div");
+    segs.className = "ring-segs";
+    card.prepend(segs);
+  }
+  segs.innerHTML = ringSegsHtml();
+  card.querySelector(".modal-body")?.scrollTo?.(0, 0);
+  if (dir) {
+    card.classList.remove("ring-from-left", "ring-from-right");
+    void card.offsetWidth;
+    card.classList.add(dir > 0 ? "ring-from-right" : "ring-from-left");
+  }
+  renderStatsRings();
+}
+
+function leaveRingSheet(el) {
+  el.classList.remove("as-ring");
+  el.querySelector(".ring-segs")?.remove();
+  el.querySelector(".modal-card")?.classList.remove("ring-from-left", "ring-from-right");
+  if (!ringState.switching) ringState.index = -1;
+}
+
+// Something on the way scrolls sideways itself (a bracket, a chip row): that swipe is its own.
+function scrollsSideways(node, stop) {
+  for (let n = node; n && n !== stop; n = n.parentElement) {
+    if (n.scrollWidth > n.clientWidth + 4 && /(auto|scroll)/.test(getComputedStyle(n).overflowX)) return true;
+  }
+  return false;
+}
+
+function bindStatsRings() {
+  document.getElementById("stats-rings")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ring]");
+    if (b) openRing(Number(b.dataset.ring));
+  });
+  document.addEventListener("click", (e) => {
+    const go = e.target.closest?.(".ring-segs [data-ring-go]");
+    if (!go) return;
+    const to = Number(go.dataset.ringGo);
+    openRing(to, to > ringState.index ? 1 : -1);
+  });
+  let start = null;
+  document.addEventListener(
+    "touchstart",
+    (e) => {
+      const card = e.target.closest?.(".as-ring .modal-card");
+      const t = e.touches[0];
+      // The left edge belongs to "swipe back" (installed iPhone app).
+      start = card && e.touches.length === 1 && t.clientX > 28 && !scrollsSideways(e.target, card) ? { x: t.clientX, y: t.clientY } : null;
+    },
+    { passive: true }
+  );
+  document.addEventListener(
+    "touchend",
+    (e) => {
+      if (!start || ringState.index < 0) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      start = null;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+      const to = ringState.index + (dx < 0 ? 1 : -1);
+      if (to >= 0 && to < ringState.list.length) openRing(to, dx < 0 ? 1 : -1);
+    },
+    { passive: true }
+  );
+}
 
 // ---------- Tích cầu cho cả nhóm (Đợt 4.5) ----------
 // A session of 4+ people, all paid = +1 shuttle for the group (2 sessions a week at most).
@@ -24632,6 +25453,7 @@ function quaText(milli) {
 }
 
 function renderShuttlePointsCard() {
+  renderStatsRings();
   const card = document.getElementById("shuttle-points-card");
   if (!card) return;
   const d = state.group ? pointsState.data : null;

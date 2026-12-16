@@ -237,7 +237,18 @@ def weekly_streak(play_dates: Iterable[Any], today: date) -> Dict[str, Any]:
     played = {week_start(d) for d in (_d(x) for x in play_dates) if d and d <= today}
     current = week_start(today)
     this_week = current in played
-    result = {"weeks": 0, "this_week": this_week, "leave_used": 0, "tet_weeks": 0, "leave_left": STREAK_LEAVE_PER_YEAR, "last_played": None}
+    result = {
+        "weeks": 0,
+        "this_week": this_week,
+        "leave_used": 0,
+        "tet_weeks": 0,
+        "leave_left": STREAK_LEAVE_PER_YEAR,
+        "last_played": None,
+        # for the flame badge (17/12/2026): no evening last week either, yet the streak holds
+        # (a week off / Tết) -> the flame rests ("resting"); this week is a Tết week ("tet_now")
+        "resting": False,
+        "tet_now": False,
+    }
     if not played:
         return result
     first = min(played)
@@ -273,6 +284,8 @@ def weekly_streak(play_dates: Iterable[Any], today: date) -> Dict[str, Any]:
         tet_weeks=tet,
         leave_left=max(0, STREAK_LEAVE_PER_YEAR - kept_by_year.get(today.year, 0)),
         last_played=last_played.isoformat() if last_played else None,
+        resting=bool(weeks and not this_week and last_played and last_played < current - timedelta(days=7)),
+        tet_now=current in free,
     )
     return result
 

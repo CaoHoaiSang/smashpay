@@ -244,6 +244,7 @@
         <div class="ag-nav-spacer"></div>
         <button type="button" id="btn-admin-logout" class="ag-nav-item ag-nav-lock">${iconImg("key")}<span>Khóa trang</span></button>
       </nav>
+      <div class="ag-topband" aria-hidden="true"><b id="admin-title-mini"></b></div>
       <main class="ag-main">
         <header id="admin-heading" class="ag-heading"><div><h1 id="admin-title">Hôm nay</h1><p id="admin-subtitle" class="ag-sub"></p></div>
           <button type="button" class="ag-lock ag-glass" data-admin-lock-now aria-label="Khóa trang">${iconImg("key")}</button>
@@ -600,32 +601,32 @@
       .join("")}</div>`;
   }
 
-  // Trang trả tiền bị báo cáo (12/2026): one card per group. The exact group name is there so
-  // "Xoá một nhóm" (Cài đặt → Vùng cẩn thận) finds it when the group is fake.
+  // Trang trả tiền bị báo cáo (12/2026): one row per group (17/12/2026, owner approved mockup n1).
+  // Tapping the row opens the group, where "Xoá nhóm này…" is, for a group made up to collect money.
   function payReportCardsHtml(items) {
-    return `<div class="admin-ads-list">${items
+    return `<div class="ag-jobs">${items
       .map((g) => {
         const [y, m] = String(g.since || "").split("-");
+        const reasons = Object.entries(g.reasons || {})
+          .map(([r, n]) => `${PAY_REPORT_REASONS[r] || r}${Number(n) > 1 ? ` ${Number(n)}` : ""}`)
+          .join(", ");
         return `
-        <div class="admin-ads-card is-new">
-          <div class="admin-ads-head">
-            <strong>🚩 ${escapeHtml(g.group_name || `Nhóm #${g.group_id}`)}</strong>
-            <span>${Number(g.reports)} người báo</span>
-          </div>
-          <p class="admin-ads-meta">${Object.entries(g.reasons || {})
-            .map(([r, n]) => `${escapeHtml(PAY_REPORT_REASONS[r] || r)} ${Number(n)}`)
-            .join(", ")} · ${Number(g.evenings)} buổi bị báo · ${escapeHtml(String(g.last_at || "").slice(0, 16))}</p>
-          <p class="admin-ads-meta">Nhóm dùng app từ ${y && m ? `${Number(m)}/${y}` : "?"} · đã chơi ${Number(g.sessions) || 0} buổi${g.new ? " · <strong>nhóm mới</strong>" : ""}</p>
-          <div class="admin-ads-actions">
-            <button type="button" class="btn btn-ghost btn-xs" data-pay-report-dismiss="${Number(g.group_id)}">Nhóm ổn · bỏ qua báo cáo</button>
-          </div>
+        <div class="ag-job">
+          <button type="button" class="ag-job-main" data-pay-report-open="${Number(g.group_id)}">
+            ${groupAvatar({ name: g.group_name || "Nhóm", id: Number(g.group_id) || 0 })}
+            <span class="ag-job-text"><b>${escapeHtml(g.group_name || `Nhóm #${g.group_id}`)}</b>
+              <small>${Number(g.reports)} người báo · ${escapeHtml(reasons)} · ${escapeHtml(dateShort(g.last_at))}</small>
+              <small>Dùng từ ${y && m ? `${Number(m)}/${y}` : "?"} · ${Number(g.sessions) || 0} buổi${g.new ? " · nhóm mới" : ""}</small></span>
+          </button>
+          <button type="button" class="ag-job-pill" data-pay-report-dismiss="${Number(g.group_id)}">Nhóm ổn</button>
         </div>`;
       })
       .join("")}</div>
-      <p class="admin-ads-meta muted">Nhóm giả lập ra để thu tiền: mục Nhóm → tìm tên nhóm này → "Xoá nhóm này…".</p>`;
+      <p class="ag-job-foot">Nhóm lập ra để lừa thu tiền: bấm vào nhóm → "Xoá nhóm này…".</p>`;
   }
 
   // Setup still missing in the config. The affiliate one is a money leak, so it counts as a job.
+  // Each is one row: a short title, one line of why, a chevron (17/12/2026, mockup n1).
   function adminSetupTodos(cfg) {
     const items = [];
     const affs = Array.isArray(cfg.affiliates) ? cfg.affiliates : [];
@@ -634,14 +635,19 @@
       items.push({
         urgent: true,
         target: "admin-sec-affiliates",
-        text: `${notAffiliate} thẻ sản phẩm còn link tìm kiếm thường, bấm vào chưa có hoa hồng. Thay bằng link s.shopee.vn / TikTok Shop của bạn.`,
+        icon: "gift",
+        tone: "amber",
+        title: `${notAffiliate} thẻ sản phẩm chưa có hoa hồng`,
+        sub: "Đang là link tìm kiếm thường · đổi sang link tiếp thị của bạn",
       });
     if (!(cfg.advisor || {}).link_template)
-      items.push({ target: "admin-f-advisor-link_template", text: "Tư vấn chọn vợt chưa có mẫu link affiliate: link mua trong Tư vấn và trang /vot-cau-long chưa có hoa hồng." });
+      items.push({ target: "admin-f-advisor-link_template", icon: "racket", short: "Tư vấn", title: "Tư vấn chưa có mẫu link tiếp thị", sub: "Link mua trong Tư vấn và trang /vot-cau-long chưa có hoa hồng" });
     if (!(cfg.site || {}).google_verification)
-      items.push({ target: "admin-f-site-google_verification", text: "Chưa xác minh trang với Google Search Console (để Google tìm thấy trang và đọc sitemap)." });
-    if (!(cfg.social || {}).tiktok_url) items.push({ target: "admin-f-social-tiktok_url", text: "Chưa có link kênh TikTok của bạn (hiện ở chân trang và Góc tập luyện)." });
-    if (!(cfg.bank_offer || {}).url) items.push({ target: "admin-f-bank_offer-url", text: "Chưa có link giới thiệu mở tài khoản ngân hàng." });
+      items.push({ target: "admin-f-site-google_verification", icon: "chart", short: "Google", title: "Chưa xác minh Google Search Console", sub: "Để Google tìm thấy trang và đọc sitemap" });
+    if (!(cfg.social || {}).tiktok_url)
+      items.push({ target: "admin-f-social-tiktok_url", icon: "megaphone", short: "kênh TikTok", title: "Chưa có link kênh TikTok", sub: "Hiện ở chân trang và Góc tập luyện" });
+    if (!(cfg.bank_offer || {}).url)
+      items.push({ target: "admin-f-bank_offer-url", icon: "bank", short: "link ngân hàng", title: "Chưa có link mở tài khoản ngân hàng", sub: "Thẻ giới thiệu hiện khi thành viên chưa có số tài khoản" });
     return items;
   }
 
@@ -671,10 +677,24 @@
     badge.classList.toggle("hidden", !n);
   }
 
+  function todoRowHtml(t) {
+    return `<button type="button" class="ag-job ag-job-main" data-admin-jump="${t.target}">
+      <span class="ag-job-ico is-${t.tone || "grey"}">${iconImg(t.icon || "shield")}</span>
+      <span class="ag-job-text"><b>${escapeHtml(t.title)}</b><small>${escapeHtml(t.sub)}</small></span>
+      <span class="ag-job-chev" aria-hidden="true">›</span></button>`;
+  }
+
   function todoListHtml(items) {
-    return `<ul class="admin-todo-list">${items
-      .map((t) => `<li><button type="button" class="admin-todo-item" data-admin-jump="${t.target}">${escapeHtml(t.text)} <b>Sửa ›</b></button></li>`)
-      .join("")}</ul>`;
+    return `<div class="ag-jobs">${items.map(todoRowHtml).join("")}</div>`;
+  }
+
+  // "Khi rảnh" is one row; it opens in place to the jobs inside.
+  function laterJobsHtml(items) {
+    const names = items.map((t) => t.short).filter(Boolean).join(", ");
+    return `<details class="ag-jobs ag-later-jobs"><summary class="ag-job ag-job-main">
+      <span class="ag-job-ico is-grey">${iconImg("clock")}</span>
+      <span class="ag-job-text"><b>Khi rảnh · ${items.length} việc</b><small>${escapeHtml(names)}</small></span>
+      <span class="ag-job-chev" aria-hidden="true">›</span></summary>${items.map(todoRowHtml).join("")}</details>`;
   }
 
   function renderTodoPanel() {
@@ -690,7 +710,7 @@
       ${reports.length ? `<h3 class="ag-section-title">Tin Tìm kèo bị báo cáo · ${reports.length}</h3>${plainAdminText(keoReportCardsHtml(reports))}` : ""}
       ${urgent.length ? `<h3 class="ag-section-title">Cần xử lý · ${urgent.length}</h3>${todoListHtml(urgent)}` : ""}
       ${overviewHtml()}
-      ${later.length ? `<details class="ag-later"><summary>Khi rảnh · ${later.length}</summary>${todoListHtml(later)}</details>` : ""}`;
+      ${later.length ? laterJobsHtml(later) : ""}`;
   }
 
   function renderOrdersPanel() {
@@ -823,6 +843,11 @@
     const statusBtn = e.target.closest("[data-order-status]");
     const redeemBtn = e.target.closest("[data-redeem-close]");
     if (redeemBtn) return closeRedemption(redeemBtn);
+    const payReportOpen = e.target.closest("[data-pay-report-open]");
+    if (payReportOpen) {
+      if (setAdminTab("groups")) openAdminGroup(payReportOpen.dataset.payReportOpen);
+      return;
+    }
     const payReportBtn = e.target.closest("[data-pay-report-dismiss]");
     if (payReportBtn) {
       payReportBtn.disabled = true;
@@ -2726,8 +2751,29 @@
     }
   }
 
+  // Phone: once the big title has scrolled under the top band, a small copy shows in the band.
+  function bindAdminTitleBand() {
+    const page = document.getElementById("modal-admin-stats");
+    const shell = document.getElementById("admin-shell");
+    if (!page || !shell || page.dataset.titleBand) return;
+    page.dataset.titleBand = "1";
+    let raf = 0;
+    page.addEventListener("scroll", () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const title = document.getElementById("admin-title");
+        if (!title) return;
+        const past = title.getBoundingClientRect().bottom < page.getBoundingClientRect().top + 30;
+        if (past) document.getElementById("admin-title-mini").textContent = title.textContent;
+        shell.classList.toggle("ag-scrolled", past);
+      });
+    }, { passive: true });
+  }
+
   function bindAdminDirectoryEvents() {
     const shell = document.getElementById("admin-shell");
+    bindAdminTitleBand();
     let searchTimer;
     shell.addEventListener("click", (e) => {
       if (e.target.closest("[data-admin-lock-now]")) return adminLogout();

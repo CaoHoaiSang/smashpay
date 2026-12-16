@@ -57,6 +57,9 @@ ALLOWED_EVENT_TYPES = frozenset(
         "league_open",  # Đợt 9: Khám phá → Thi đua opened
         "push",  # Đợt 8.5 Web Push: on / off / test; 15/12/2026 stock_on / stock_off
         "taste",  # on-device play-style profile: the action only (ask_show / yes / no / save…), never the answers
+        "streak",  # weekly streak flame: celebrate (shown big once) / detail (badge tapped)
+        "stats_ring",  # Thành tích ring opened (17/12/2026): month / year / sp / kx / tour
+        "money_tile",  # Nhóm → Quỹ · Cầu tile opened (17/12/2026): fund / stock / host-pnl / passes / autopay
         "shuttle_alert",  # 15/12/2026 low-stock pop-up: show_session / show_push / bought / push_open …
         "name_claim_view",  # 16/12/2026 the "tên của bạn" sheet: open_login / open / later (request, approve… are server-only "name_claim")
         "recap_share",

@@ -260,3 +260,73 @@ html[data-theme="dark"] #admin-shell .ag-primary, html[data-theme="dark"] #admin
 /* Search: the pill itself lights up while typing (the app's square focus ring sat off the pill) */
 #admin-shell .ag-search input:focus, #admin-shell .ag-search input:focus-visible { outline: none !important; box-shadow: none !important; border-color: transparent !important; }
 #admin-shell .ag-search:focus-within { box-shadow: 0 0 0 2px rgba(0, 168, 134, .45); }
+
+/* Phone (17/12/2026, owner: "Hôm nay … cũng bị tình trạng tương tự … thanh bar bên dưới hiện bị cao
+   hơn hẳn"): the same top and bottom as the player app. A blurred band over the status bar; once
+   the big title scrolls away, a small one stays in that band (iPhone large title). The bar sits
+   just above the home bar (--tabbar-gap, theme.css) over a blurred strip, with a sliding pill. */
+#admin-shell .ag-topband { display: none; }
+@media (max-width: 768px), ((orientation: landscape) and (max-height: 550px)) {
+  #admin-shell .ag-main { padding-top: calc(env(safe-area-inset-top,0px) + 6px); padding-bottom: calc(var(--tabbar-gap, 12px) + 100px); }
+  #admin-shell .ag-topband {
+    display: flex; align-items: flex-end; justify-content: center; position: fixed; top: 0; left: 0; right: 0; z-index: 5;
+    height: calc(env(safe-area-inset-top,0px) + 14px); padding: 0 60px 11px; pointer-events: none;
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%);
+    -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 12px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 12px), transparent);
+    transition: height .25s ease;
+  }
+  #admin-shell .ag-topband b { font-size: 17px; font-weight: 750; color: var(--text); opacity: 0; transform: translateY(6px); transition: opacity .2s ease, transform .25s ease; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #admin-shell.ag-scrolled .ag-topband { height: calc(env(safe-area-inset-top,0px) + 50px); }
+  #admin-shell.ag-scrolled .ag-topband b { opacity: 1; transform: none; }
+  #admin-shell.ag-detail-open .ag-topband { display: none; }
+  #admin-shell::after {
+    content: ""; position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; pointer-events: none;
+    height: calc(var(--tabbar-gap, 12px) + 62px + 28px);
+    background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--bg) 70%, transparent) 55%);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 45%); mask-image: linear-gradient(180deg, transparent, #000 45%);
+  }
+  #admin-shell.ag-detail-open::after { display: none; }
+  #admin-shell .ag-nav { bottom: var(--tabbar-gap, 12px); padding: 0 5px; justify-content: stretch; }
+  #admin-shell .ag-nav-item { flex: 1; width: auto; z-index: 1; }
+  #admin-shell .ag-nav-item.active { background: transparent; box-shadow: none; color: var(--accent-text); }
+  #admin-shell .ag-nav::before {
+    content: ""; position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 5); border-radius: 999px; pointer-events: none;
+    background: var(--tab-sel, var(--ag-chip)); box-shadow: inset 0 1px 0 var(--glass-line), 0 6px 16px -8px rgba(0,0,0,.25);
+    transform: translateX(calc(var(--ag-i, 0) * 100%)); transition: transform .42s cubic-bezier(.3,1.25,.5,1);
+  }
+  #admin-shell .ag-nav:not(:has(.ag-nav-item.active))::before { opacity: 0; }
+  #admin-shell .ag-nav:has(> button.ag-nav-item:nth-of-type(2).active) { --ag-i: 1; }
+  #admin-shell .ag-nav:has(> button.ag-nav-item:nth-of-type(3).active) { --ag-i: 2; }
+  #admin-shell .ag-nav:has(> button.ag-nav-item:nth-of-type(4).active) { --ag-i: 3; }
+  #admin-shell .ag-nav:has(> button.ag-nav-item:nth-of-type(5).active) { --ag-i: 4; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #admin-shell .ag-nav::before, #admin-shell .ag-topband, #admin-shell .ag-topband b { transition: none; }
+}
+
+/* "Hôm nay" jobs as one list (17/12/2026, owner approved mockup n1): icon · short title · one line
+   of why · chevron, like iPhone Settings. "Khi rảnh" is one row that opens in place. */
+#admin-shell .ag-jobs { border-radius: 22px; background: var(--ag-group); box-shadow: var(--glass-shadow); overflow: hidden; }
+#admin-shell .ag-jobs + .ag-jobs { margin-top: 12px; }
+#admin-shell .ag-job { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; position: relative; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; }
+#admin-shell .ag-jobs > .ag-job + .ag-job::before, #admin-shell .ag-later-jobs[open] > .ag-job::before { content: ""; position: absolute; left: 62px; right: 0; top: 0; height: 1px; background: var(--hair); }
+#admin-shell .ag-later-jobs > summary.ag-job::before { display: none; }
+#admin-shell .ag-job > .ag-job-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; }
+#admin-shell .ag-job-ico { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; flex: none; background: var(--chip, rgba(15,40,35,.05)); }
+#admin-shell .ag-job-ico .ico { width: 26px; height: 26px; }
+#admin-shell .ag-job-ico.is-amber { background: #fff1cf; }
+html[data-theme="dark"] #admin-shell .ag-job-ico.is-amber { background: rgba(251,191,36,.16); }
+#admin-shell .ag-job-text { flex: 1; min-width: 0; }
+#admin-shell .ag-job-text b { display: block; font-size: 15px; font-weight: 700; line-height: 1.3; }
+#admin-shell .ag-job-text small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 500; line-height: 1.35; color: var(--text-2); }
+#admin-shell .ag-job-chev { flex: none; color: var(--ag-muted); font-size: 22px; font-weight: 500; line-height: 1; transition: transform .2s ease; }
+#admin-shell .ag-job .ag-avatar { width: 36px; height: 36px; font-size: 12px; flex: none; }
+#admin-shell .ag-job-pill { flex: none; height: 32px; padding: 0 13px; border: 0; border-radius: 999px; background: var(--chip, rgba(15,40,35,.05)); color: var(--text); font: inherit; font-size: 13px; font-weight: 700; }
+#admin-shell .ag-job-foot { margin: 7px 14px 0; font-size: 12px; line-height: 1.4; color: var(--ag-muted); }
+#admin-shell .ag-later-jobs > summary { list-style: none; cursor: pointer; }
+#admin-shell .ag-later-jobs > summary::-webkit-details-marker { display: none; }
+#admin-shell .ag-later-jobs[open] > summary .ag-job-chev { transform: rotate(90deg); }
+#admin-shell .ag-jobs .ag-job:hover, #admin-shell .ag-jobs .ag-job-main:hover { background: transparent; }
+@media (hover: hover) { #admin-shell button.ag-job:hover, #admin-shell .ag-later-jobs > summary:hover { background: var(--chip, rgba(15,40,35,.05)); } }
