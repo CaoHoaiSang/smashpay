@@ -40,6 +40,7 @@ from api import (
     routes_season,
     routes_open_tours,
     routes_open_tour_push,
+    routes_admin_groups,
     routes_pay_link,
     routes_self_items,
     routes_pro,
@@ -143,6 +144,7 @@ for module in (
     routes_league,
     routes_push,
     routes_open_tour_push,
+    routes_admin_groups,
 ):
     app.include_router(module.router)
 

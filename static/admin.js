@@ -7,6 +7,18 @@
 (function () {
   "use strict";
 
+  // app.js versions its lazy-loaded admin script. Keep this stylesheet on that version,
+  // without changing the shared index.html while another developer is working on it.
+  const adminScript = document.currentScript || [...document.scripts].find((s) => s.src.includes("admin.js"));
+  const adminVersion = new URL(adminScript?.src || "/static/admin.js", location.href).searchParams.get("v");
+  if (!document.getElementById("smash-admin-style")) {
+    const link = document.createElement("link");
+    link.id = "smash-admin-style";
+    link.rel = "stylesheet";
+    link.href = `/static/admin.css${adminVersion ? `?v=${encodeURIComponent(adminVersion)}` : ""}`;
+    document.head.append(link);
+  }
+
   // Older versions kept the raw key here: remove it so it does not linger in this tab.
   try {
     sessionStorage.removeItem("smashpay.adminKey");
@@ -23,7 +35,7 @@
   const MAX_ADMIN_AFFILIATES = 12;
   const MAX_ADMIN_AD_PACKAGES = 4;
   // Đợt 6: Việc cần làm · Đơn và tiền · Nội dung · Cài đặt · Số liệu.
-  const ADMIN_TABS = ["todo", "orders", "content", "settings", "stats"];
+  const ADMIN_TABS = ["todo", "groups", "orders", "stats", "settings"];
   const adminState = {
     unlocked: false,
     remember: false,
@@ -51,6 +63,14 @@
     inboxSeq: 0,
     training: null, // GET /api/training (drill list + search links) for the video editor
     trainingLoading: false,
+    overview: null,
+    groups: null,
+    groupQuery: "",
+    groupFilter: "all",
+    groupSort: "active",
+    groupSeq: 0,
+    detailSeq: 0,
+    selectedGroup: null,
   };
 
   const TIKTOK_VIDEO = /^https:\/\/((www|vt|vm|m)\.)?tiktok\.com\//i;
@@ -209,37 +229,233 @@
     }
   }
 
+  const ADMIN_NAV = [
+    ["todo", "Hôm nay", "bell"], ["groups", "Nhóm", "pairs"],
+    ["orders", "Tiền", "piggy"], ["stats", "Số liệu", "chart"], ["settings", "Cài đặt", "shield"],
+  ];
+
+  function buildAdminShell() {
+    const shell = document.getElementById("admin-shell");
+    if (!shell) return;
+    shell.innerHTML = `
+      <nav id="admin-tabs" class="ag-nav ag-glass" aria-label="Khu vực quản trị">
+        <div class="ag-brand"><span class="ag-logo"></span>Quản trị</div>
+        ${ADMIN_NAV.map(([id, label, icon]) => `<button type="button" class="ag-nav-item" data-admin-tab="${id}">${iconImg(icon)}<span>${label}</span>${id === "todo" ? '<span id="admin-todo-badge" class="ag-badge hidden"></span>' : ""}</button>`).join("")}
+        <div class="ag-nav-spacer"></div>
+        <button type="button" id="btn-admin-logout" class="ag-nav-item ag-nav-lock">${iconImg("key")}<span>Khóa trang</span></button>
+      </nav>
+      <main class="ag-main">
+        <header id="admin-heading" class="ag-heading"><div><h1 id="admin-title">Hôm nay</h1><p id="admin-subtitle" class="ag-sub"></p></div>
+          <button type="button" class="ag-lock ag-glass" data-admin-lock-now aria-label="Khóa trang">${iconImg("key")}</button>
+          <label class="ag-search" id="admin-search-wrap"><span class="ag-search-icon" aria-hidden="true">⌕</span><input type="search" id="admin-group-search" autocomplete="off" placeholder="Tìm nhóm, nội dung chuyển khoản…" aria-label="Tìm nhóm theo tên hoặc số nhóm" /><kbd>Ctrl K</kbd></label>
+        </header>
+        <p id="admin-stats-error" class="warning-banner hidden" role="alert"></p>
+        <section id="admin-todo-panel"></section>
+        <section id="admin-groups-panel" class="hidden"></section>
+        <section id="admin-orders-panel" class="hidden"></section>
+        <section id="admin-config-panel" class="hidden">
+          <p id="admin-config-status" class="admin-config-status"></p><div id="admin-config-menu"></div>
+          <button type="button" id="btn-admin-section-back" class="admin-section-back hidden">‹ Cài đặt</button>
+          <form id="form-admin-config" novalidate><div id="admin-config-fields"></div>
+            <div id="admin-section-bar" class="admin-section-bar hidden"><span id="admin-section-dirty">Chưa có thay đổi</span>
+              <button type="button" id="btn-admin-section-cancel" class="btn btn-ghost btn-sm" disabled>Hủy</button>
+              <button type="submit" id="btn-admin-config-save" class="btn btn-primary btn-sm" disabled>Lưu</button>
+            </div>
+          </form>
+          <span id="admin-session-chip" class="ag-note"></span>
+        </section>
+        <section id="admin-stats-content" class="hidden"></section>
+      </main>`;
+  }
+
+  function vnToday() {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  }
+
+  function dateShort(value) {
+    const m = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}` : "—";
+  }
+
+  function relativeDay(value) {
+    if (!value) return "Chưa chơi";
+    const n = daysBetweenIso(String(value).slice(0, 10), adminState.today || vnToday());
+    return n === 0 ? "Hôm nay" : n === 1 ? "Hôm qua" : n > 1 ? `${n} ngày trước` : dateShort(value);
+  }
+
+  function relativeTime(value) {
+    if (!value) return "";
+    const at = new Date(String(value).replace(" ", "T") + (/[Z+]/.test(value) ? "" : "+07:00"));
+    const hours = Math.floor((Date.now() - at.getTime()) / 3600000);
+    return Number.isNaN(hours) ? dateShort(value) : hours < 1 ? "Vừa xong" : hours < 24 ? `${hours} giờ trước` : relativeDay(value);
+  }
+
+  function updateAdminHeading() {
+    const tab = adminState.tab;
+    document.getElementById("admin-title").textContent = ADMIN_NAV.find((n) => n[0] === tab)?.[1] || "Cài đặt";
+    const day = new Date(`${adminState.today || vnToday()}T12:00:00+07:00`);
+    const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Ho_Chi_Minh", weekday: "short" }).format(day);
+    const dow = { Sun: "Chủ nhật", Mon: "Thứ 2", Tue: "Thứ 3", Wed: "Thứ 4", Thu: "Thứ 5", Fri: "Thứ 6", Sat: "Thứ 7" }[weekday];
+    const groups = adminState.groups;
+    document.getElementById("admin-subtitle").textContent = tab === "todo"
+      ? `${dow}, ${dateShort(adminState.today || vnToday())} · Quản trị SmashPay`
+      : tab === "groups" && groups ? `${groups.counts.all} nhóm · ${groups.active_7d} đang chơi tuần này${matchMedia("(min-width: 769px)").matches && groups.counts.pro ? ` · ${groups.counts.pro} PRO` : ""}` : "";
+    document.getElementById("admin-search-wrap").classList.toggle("hidden", tab !== "todo" && tab !== "groups");
+    document.getElementById("admin-group-search").placeholder = tab === "todo" ? "Tìm nhóm, nội dung chuyển khoản…" : "Tìm tên nhóm hoặc #số nhóm…";
+    document.getElementById("admin-shell").dataset.tab = tab;
+  }
+
   function showAdminPanels() {
     document.querySelectorAll("#admin-tabs [data-admin-tab]").forEach((btn) => {
       const active = btn.dataset.adminTab === adminState.tab;
       btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", active ? "true" : "false");
+      btn.setAttribute("aria-current", active ? "page" : "false");
     });
     const loggedIn = Boolean(adminState.stats);
     const tab = adminState.tab;
     const config = tab === "content" || tab === "settings";
-    document.getElementById("admin-todo-panel")?.classList.toggle("hidden", !loggedIn || tab !== "todo");
-    document.getElementById("admin-orders-panel")?.classList.toggle("hidden", !loggedIn || tab !== "orders");
+    for (const [id, name] of [["admin-todo-panel", "todo"], ["admin-groups-panel", "groups"], ["admin-orders-panel", "orders"], ["admin-stats-content", "stats"]]) {
+      document.getElementById(id)?.classList.toggle("hidden", !loggedIn || tab !== name);
+    }
     document.getElementById("admin-config-panel")?.classList.toggle("hidden", !loggedIn || !config);
-    document.getElementById("admin-stats-content")?.classList.toggle("hidden", !loggedIn || tab !== "stats");
     if (loggedIn && config) renderConfigView();
+    updateAdminHeading();
   }
 
   function setAdminTab(tab) {
     const next = ADMIN_TABS.includes(tab) ? tab : "todo";
-    if (adminState.section && !leaveSectionOk()) return;
+    if (adminState.section && !leaveSectionOk()) return false;
     adminState.section = null;
     adminState.tab = next;
+    document.getElementById("admin-shell").classList.remove("ag-detail-open");
     showAdminPanels();
+    document.getElementById("modal-admin-stats").scrollTop = 0;
     if (adminState.stats && (next === "todo" || next === "orders")) loadAdminInbox();
+    if (next === "groups") loadAdminGroups();
+    return true;
+  }
+
+  function groupAvatar(g) {
+    const initials = g.name.trim().split(/\s+/).slice(0, 2).map((s) => s[0]).join("").toLocaleUpperCase("vi");
+    return `<span class="ag-avatar ag-a${g.id % 6}" aria-hidden="true">${escapeHtml(initials)}</span>`;
+  }
+
+  function groupTag(g, full = false) {
+    const p = g.plan;
+    if (!full && p.state === "free" && g.dup_name) return ""; // the row says "Trùng tên" instead (mockup)
+    const left = daysBetweenIso(adminState.today || vnToday(), p.until) + 1;
+    const label = p.state === "pro" ? (full ? `PRO đến ${viDate(p.until)}` : `PRO · ${dateShort(p.until)}`)
+      : p.state === "trial" ? `Dùng thử · ${left} ngày` : p.state === "expired" ? `PRO hết ${dateShort(p.until)}` : "Miễn phí";
+    return `<span class="ag-tag ag-${{ pro: "mint", trial: "lilac", expired: "warn", free: "grey" }[p.state]}">${escapeHtml(label)}</span>`;
+  }
+
+  async function loadAdminGroups(more = false) {
+    const seq = ++adminState.groupSeq;
+    const panel = document.getElementById("admin-groups-panel");
+    if (!adminState.groups) panel.innerHTML = '<p class="ag-note" role="status">Đang tải nhóm…</p>';
+    const offset = more ? adminState.groups?.items.length || 0 : 0;
+    const params = new URLSearchParams({ q: adminState.groupQuery, filter: adminState.groupFilter, sort: adminState.groupSort, offset, limit: 50 });
+    try {
+      const result = await adminFetch(`/api/admin/groups?${params}`);
+      if (seq !== adminState.groupSeq || !adminState.unlocked) return;
+      if (more) result.items = [...adminState.groups.items, ...result.items];
+      if (adminState.selectedGroup && !result.items.some((g) => g.id === adminState.selectedGroup.id)) {
+        adminState.detailSeq += 1;
+        adminState.selectedGroup = null;
+      }
+      adminState.groups = result;
+      renderAdminGroups();
+      updateAdminHeading();
+      // The desktop mockup always shows a selected group; phone opens only on a tap.
+      if (matchMedia("(min-width: 769px)").matches && !adminState.selectedGroup && result.items.length) openAdminGroup(result.items[0].id, false);
+    } catch (err) {
+      if (seq === adminState.groupSeq && err.status !== 401) showAdminError(err.message);
+    }
+  }
+
+  function renderAdminGroups() {
+    const d = adminState.groups;
+    if (!d) return;
+    const chips = [["all", "Tất cả"], ["pro", "PRO"], ["trial", "Dùng thử"], ["new", "Mới"], ["sleeping", "Ngủ 30 ngày"]];
+    const sortOptions = [["active", "Chơi gần nhất"], ["created", "Mới tạo"], ["members", "Thành viên"], ["sessions", "Buổi chơi"], ["name", "Tên nhóm"]];
+    document.getElementById("admin-groups-panel").innerHTML = `
+      <div class="ag-chips" aria-label="Lọc nhóm">${chips.map(([id, label]) => `<button type="button" class="ag-pill${adminState.groupFilter === id ? " is-on" : ""}" data-group-filter="${id}" aria-pressed="${adminState.groupFilter === id}">${label} ${d.counts[id]}</button>`).join("")}</div>
+      <div class="ag-sort"><span>${d.total} nhóm${adminState.groupQuery ? ` khớp “${escapeHtml(adminState.groupQuery)}”` : ""}</span><select id="admin-group-sort" aria-label="Sắp xếp nhóm">${sortOptions.map(([v, t]) => `<option value="${v}"${adminState.groupSort === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div class="ag-split"><div class="ag-directory-wrap"><div class="ag-directory ag-glass">
+        <div class="ag-table-head"><span>Nhóm</span><span>Gói</span><span>Người</span><span>Buổi</span><button type="button" data-group-sort-active>Chơi gần nhất ▾</button><span>Tạo</span></div>
+        ${d.items.map((g) => `<button type="button" class="ag-group-row${adminState.selectedGroup?.id === g.id ? " is-selected" : ""}" data-group-open="${g.id}" aria-label="Mở nhóm ${escapeHtml(g.name)} #${g.id}">
+          <span class="ag-group-name">${groupAvatar(g)}<span class="ag-group-label"><b>${escapeHtml(g.name)} <small class="ag-desktop-id">#${g.id}</small></b><small class="ag-phone-meta">#${g.id} · ${g.members} người · ${g.sessions} buổi · tạo ${dateShort(g.created_at)}</small></span></span>
+          <span class="ag-group-side"><span class="ag-tags">${groupTag(g)}${g.dup_name ? '<span class="ag-tag ag-warn">Trùng tên</span>' : ""}</span><small class="ag-phone-meta">${relativeDay(g.last_played).toLocaleLowerCase("vi")}</small></span>
+          <span class="ag-cell">${g.members}</span><span class="ag-cell">${g.sessions}</span><span class="ag-cell">${relativeDay(g.last_played)}</span><span class="ag-cell ag-muted">${dateShort(g.created_at)}</span><span class="ag-chevron">›</span>
+        </button>`).join("") || '<p class="ag-note ag-empty">Không tìm thấy nhóm nào.</p>'}
+        ${d.items.length < d.total ? '<button type="button" class="ag-pill ag-more" data-group-more>Xem thêm</button>' : ""}
+      </div><p class="ag-note ag-privacy">Danh sách chỉ có tên nhóm và con số. Không có tên thành viên, số điện thoại, số tài khoản hay mã mời.</p></div>
+      <aside id="admin-group-detail" class="ag-detail ag-glass" aria-label="Chi tiết nhóm">${adminState.selectedGroup ? groupDetailHtml(adminState.selectedGroup) : '<p class="ag-note">Chọn một nhóm để xem.</p>'}</aside></div>`;
+  }
+
+  function groupDetailHtml(g) {
+    const facts = [["Chơi gần nhất", relativeDay(g.last_played), "phone"], ["Buổi chơi", g.sessions, "sessions"], ["Thành viên", g.members, "members"], ["Tạo ngày", dateShort(g.created_at), "phone"], ["Máy đang dùng", g.devices, "devices"], ["Đăng nhập", g.logins, "logins"]];
+    const eventText = (e) => e.kind === "pro_trial" ? `Dùng thử ${Number(e.value) || 14} ngày`
+      : e.kind === "pro_referral_reward" ? "Thưởng vì giới thiệu nhóm khác"
+      : e.value === "off" ? "Tắt PRO (bấm ở trang quản trị)"
+      : Number(e.value) < 30 ? `Tặng ${Number(e.value)} ngày` : `Bật tay +${Number(e.value)} ngày`;
+    const events = (g.pro_events || []).map((e) => `<div class="ag-history-row"><span>${dateShort(e.at)} · ${eventText(e)}</span></div>`).join("");
+    const history = events + (g.pro_history || []).map((r) => `<div class="ag-history-row"><span>${dateShort(r.created_at)} · ${escapeHtml(r.plan_label || `Gói ${r.days} ngày`)}<small>${r.status === "done" ? "Đã nhận" : r.status === "contacted" ? "Đang chờ tiền" : r.status === "rejected" ? "Đã bỏ qua" : "Chờ xử lý"} ${vnd(r.price)}${r.transfer_note ? ` · ND ${escapeHtml(r.transfer_note)}` : ""}</small></span><span class="ag-history-price">${vnd(r.price)}</span></div>`).join("");
+    return `<button type="button" class="ag-back" data-group-back>‹ Nhóm</button>
+      <div class="ag-detail-head">${groupAvatar(g)}<div><h2>${escapeHtml(g.name)} <small class="ag-desktop-id">#${g.id}</small></h2><span class="ag-phone-meta ag-detail-id">Nhóm #${g.id} · </span>${groupTag(g, true)}</div></div>
+      <div class="ag-facts">${facts.map(([label, value, type]) => `<div class="ag-fact ag-fact-${type}"><small>${label}</small><b>${value}</b></div>`).join("")}</div>
+      <h3 class="ag-section-title">Gói PRO</h3><div class="ag-pro-group"><div class="ag-button-grid">${[[30, "+ 1 tháng"], [365, "+ 1 năm"], [14, "Tặng 14 ngày"], [0, "Tắt PRO"]].filter(([n]) => n || ["pro", "trial"].includes(g.plan.state)).map(([n, label]) => `<button type="button" class="ag-pill ${n >= 30 ? "ag-primary" : n === 0 ? "ag-danger" : "ag-ghost"}" data-pro-activate="${n}" data-group-id="${g.id}" data-group-name="${escapeHtml(g.name)}">${label}</button>`).join("")}</div>
+      <h3 class="ag-section-title ag-history-title">Lịch sử</h3><div class="ag-history">${history}${g.trial_until ? `<div class="ag-history-row"><span>Dùng thử đến ${viDate(g.trial_until)}</span></div>` : ""}${!history && !g.trial_until ? '<p class="ag-note">Chưa có lịch sử PRO.</p>' : ""}</div>
+      <div class="ag-history-row ag-referral"><span>Đến từ<small>${g.referred_by ? `Link giới thiệu của nhóm “${escapeHtml(g.referred_by.name)}”` : "Nhóm tự tạo"}${g.referrals ? ` · Đã giới thiệu ${g.referrals} nhóm` : ""}</small></span></div></div>
+      <h3 class="ag-section-title">Vùng cẩn thận</h3><div class="ag-danger-group"><button type="button" class="ag-pill ag-danger" data-group-delete="${g.id}">Xoá nhóm này…<span class="ag-chevron">›</span></button></div>`;
+  }
+
+  async function openAdminGroup(id, push = true) {
+    const seq = ++adminState.detailSeq;
+    if (push) document.getElementById("admin-shell").classList.add("ag-detail-open");
+    const detail = document.getElementById("admin-group-detail");
+    if (detail) detail.innerHTML = '<p class="ag-note" role="status">Đang tải nhóm…</p>';
+    try {
+      const g = await adminFetch(`/api/admin/groups/${Number(id)}`);
+      if (seq !== adminState.detailSeq || !adminState.unlocked) return;
+      adminState.selectedGroup = g;
+      renderAdminGroups();
+      if (push) document.getElementById("modal-admin-stats").scrollTop = 0;
+    } catch (err) {
+      if (seq === adminState.detailSeq) {
+        document.getElementById("admin-shell").classList.remove("ag-detail-open");
+        if (err.status !== 401) showAdminError(err.message);
+      }
+    }
+  }
+
+  async function loadAdminOverview() {
+    try {
+      const data = await adminFetch("/api/admin/overview");
+      if (!adminState.unlocked) return;
+      adminState.overview = data;
+      renderTodoPanel();
+    } catch (err) { if (err.status !== 401) showAdminError(err.message); }
+  }
+
+  function overviewHtml() {
+    const d = adminState.overview;
+    if (!d) return '<p class="ag-note" role="status">Đang tải số liệu tháng…</p>';
+    const delta = d.active_groups_7d - d.active_groups_previous_7d;
+    const labels = { shuttle: "Kho cầu", advisor: "Tư vấn", affiliate: "Sản phẩm" };
+    const tiles = [["Nhóm chơi 7 ngày", d.active_groups_7d, `${delta > 0 ? "+" : ""}${delta} so với tuần trước`],
+      ["Nhóm mới", d.new_groups_month, `${d.new_groups_referred_month} từ link giới thiệu`],
+      ["Tiền PRO đã nhận", d.pro_received_month >= 1000 ? `${Math.round(d.pro_received_month / 1000)}k` : vnd(d.pro_received_month), `${d.pro_groups_active} nhóm đang PRO`],
+      ["Bấm link tiếp thị", d.affiliate_clicks_month, d.affiliate_sources.map((s) => `${labels[s.source] || s.source} ${s.count}`).join(" · ") || "Chưa có lượt bấm"]];
+    return `<h3 class="ag-section-title">Tháng ${Number(d.month.slice(5))}</h3><div class="ag-kpis">${tiles.map(([label, value, note]) => `<div class="ag-kpi ag-glass"><small>${label}</small><b>${value}</b><em>${note}</em></div>`).join("")}</div>`;
   }
 
   // ---------- Đợt 6.2 / 6.4: Việc cần làm + Đơn và tiền ----------
   // One load fills both tabs: PRO / tournament requests, ad orders, tube deliveries and Tìm kèo
   // reports. Every action reloads it, so a handled job leaves the list without a page reload.
 
-  const ORDER_STAGES = { new: "🆕 Mới", contacted: "📞 Đã liên hệ", paid: "✅ Đã nhận tiền", running: "🟢 Đang chạy", rejected: "✖ Bỏ qua" };
-  const ORDER_KINDS = { pro: "⭐ PRO", ad: "📣 Quảng cáo", tour: "🏆 Mở khóa giải" };
+  const ORDER_STAGES = { new: "Mới", contacted: "Đang chờ tiền", paid: "Đã nhận tiền", running: "Đang chạy", rejected: "Bỏ qua" };
+  const ORDER_KINDS = { pro: "PRO", ad: "Quảng cáo", tour: "Mở khóa giải" };
   const KEO_REASONS = { spam: "spam", fake: "tin giả", rude: "thô lỗ", other: "khác" };
   const PAY_REPORT_REASONS = { wrong_account: "STK không phải người nhận", unknown: "không ở trong nhóm", scam: "nghi lừa đảo", other: "khác" };
 
@@ -308,82 +524,28 @@
     }`;
   }
 
-  function proUntilText(g, today) {
-    if (!g.pro_until) return "Miễn phí";
-    const left = daysBetweenIso(today, g.pro_until) + 1;
-    if (left <= 0) return `⛔ Hết hạn ${viDate(g.pro_until)}`;
-    return `⭐ PRO tới hết ${viDate(g.pro_until)} (còn ${left} ngày)`;
+  function plainAdminText(value) {
+    return String(value || "").replace(/✅/gu, "✓").replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").trim();
   }
 
-  function orderCardHtml(o) {
+  function orderCardHtml(o, compact = false) {
     const r = o.r;
-    const stage = orderStage(o);
     const open = isOpenOrder(o);
-    const lines = [];
-    let title = "";
-    let main = "";
-    if (o.kind === "ad") {
-      title = escapeHtml(r.shop_name || "");
-      lines.push(`📦 ${r.package_label ? `${escapeHtml(r.package_label)} · <strong>${vnd(r.price || 0)}</strong>` : "Chưa chọn gói"} · 🕒 ${escapeHtml(r.created_at || "")}`);
-      lines.push(`📞 <strong>${escapeHtml(r.contact || "")}</strong>${contactLinks(r.contact)}`);
-      if (r.message) lines.push(`💬 ${escapeHtml(r.message)}`);
-      lines.push(
-        `<span class="muted">Nội dung CK nếu khách chuyển trước: <strong>${escapeHtml(
-          (adminState.config?.advertise?.note_prefix || "QC SmashPay") + " " + r.id
-        )}</strong></span>`
-      );
-      if (r.sponsor_until) {
-        lines.push(o.running ? `🟢 Banner chạy tới hết ${escapeHtml(viDate(r.sponsor_until))}` : `Banner đã hết ngày ${escapeHtml(viDate(r.sponsor_until))}`);
-      }
-      if (open) {
-        main = `<button type="button" class="btn btn-primary btn-xs" data-ad-paid="${Number(r.id)}">✅ Đã nhận tiền · mở banner +${adPackageDays(r)} ngày</button>`;
-      }
-    } else {
-      title = escapeHtml(r.group_name || "(nhóm)");
-      const rotated =
-        !r.tour && r.current_invite_code && r.transfer_note && !r.transfer_note.endsWith(r.current_invite_code)
-          ? ` · mã mời hiện tại: <strong>${escapeHtml(r.current_invite_code)}</strong>`
-          : "";
-      lines.push(`📦 ${escapeHtml(r.plan_label || "")} · <strong>${vnd(r.price || 0)}</strong> · 🕒 ${escapeHtml(r.created_at || "")}`);
-      lines.push(`💬 Nội dung CK: <strong>${escapeHtml(r.transfer_note || "")}</strong>${rotated}`);
-      if (r.contact) lines.push(`📞 <strong>${escapeHtml(r.contact)}</strong>${contactLinks(r.contact)}`);
-      if (o.kind === "tour") {
-        lines.push(
-          `🏆 ${
-            r.tour.missing
-              ? "Giải đã bị xóa"
-              : `<strong>${escapeHtml(r.tour.title || "")}</strong> · ${Number(r.tour.entries) || 0} đăng ký · ${r.tour.unlocked ? "✅ đã mở khóa" : "chưa mở khóa"}`
-          }`
-        );
-        if (open && !r.tour.missing && !r.tour.unlocked) {
-          main = `<button type="button" class="btn btn-primary btn-xs" data-tour-unlock="${r.tour.id}" data-request-id="${r.id}" data-tour-title="${escapeHtml(r.tour.title || "")}" data-price="${Number(r.price) || 0}" data-note="${escapeHtml(r.transfer_note || "")}">✅ Đã nhận tiền · mở khóa giải</button>`;
-        }
-      } else {
-        const groupNow = r.group_is_pro ? `⭐ đang PRO tới hết ${escapeHtml(viDate(r.group_pro_until))}` : "đang dùng miễn phí";
-        lines.push(`<span class="muted">Nhóm ${groupNow}</span>`);
-        if (open && r.group_id) {
-          main = `<button type="button" class="btn btn-primary btn-xs" data-pro-activate="${Number(r.days) || 30}" data-group-id="${r.group_id}" data-request-id="${r.id}" data-group-name="${escapeHtml(r.group_name || "")}" data-price="${Number(r.price) || 0}" data-note="${escapeHtml(r.transfer_note || "")}">✅ Đã nhận tiền · bật +${Number(r.days) || 30} ngày</button>`;
-        }
-      }
-    }
-    const statusButtons = ["contacted", "rejected", "new"]
-      .filter((s) => s !== r.status && (s !== "new" || r.status !== "done"))
-      .map(
-        (s) =>
-          `<button type="button" class="btn btn-ghost btn-xs" data-order-status="${s}" data-order-kind="${o.kind}" data-order-id="${Number(r.id)}">${
-            s === "new" ? "↩ Mở lại" : ORDER_STAGES[s]
-          }</button>`
-      )
-      .join("");
-    return `
-      <div class="admin-ads-card is-${escapeHtml(stage)}">
-        <div class="admin-ads-head">
-          <strong><span class="admin-order-kind">${ORDER_KINDS[o.kind]}</span> #${Number(r.id)} · ${title}</strong>
-          <span>${ORDER_STAGES[stage] || escapeHtml(r.status)}</span>
-        </div>
-        ${lines.map((l) => `<p class="admin-ads-meta">${l}</p>`).join("")}
-        <div class="admin-ads-actions">${main}${statusButtons}</div>
-      </div>`;
+    const group = o.kind === "ad" ? r.shop_name : r.group_name;
+    const plan = o.kind === "ad" ? `Quảng cáo ${r.package_label || `${adPackageDays(r)} ngày`}` : r.plan_label || "PRO";
+    const attrs = o.kind === "ad" ? `data-ad-paid="${r.id}"`
+      : o.kind === "tour" ? `data-tour-unlock="${r.tour.id}" data-tour-title="${escapeHtml(r.tour.title || "")}" data-request-id="${r.id}" data-price="${r.price}" data-note="${escapeHtml(r.transfer_note || "")}"`
+      : `data-pro-activate="${Number(r.days) || 30}" data-group-id="${r.group_id}" data-request-id="${r.id}" data-group-name="${escapeHtml(group || "")}" data-price="${r.price}" data-note="${escapeHtml(r.transfer_note || "")}"`;
+    const canActivate = open && (o.kind !== "tour" || (!r.tour.missing && !r.tour.unlocked));
+    const contact = contactLinks(r.contact).replace("Mở Zalo", "Nhắn Zalo");
+    const note = o.kind === "ad" ? `Đang chờ tiền · ${relativeTime(r.created_at)}`
+      : `ND chuyển khoản: <strong>${escapeHtml(r.transfer_note || "")}</strong> · ${relativeTime(r.created_at)}`;
+    const status = r.status === "contacted" ? "Đang chờ tiền" : plainAdminText(ORDER_STAGES[orderStage(o)] || r.status);
+    const statusButtons = ["contacted", "rejected", "new"].filter((v) => v !== r.status && (v !== "new" || r.status !== "done"))
+      .map((v) => `<button type="button" class="ag-pill ag-ghost" data-order-status="${v}" data-order-kind="${o.kind}" data-order-id="${r.id}">${v === "contacted" ? "Chưa thấy" : v === "rejected" ? "Bỏ qua" : "Mở lại"}</button>`).join("");
+    return `<article class="ag-todo ag-glass"><div class="ag-todo-top"><span class="ag-icon-box ag-${o.kind === "ad" ? "pink" : "warn"}">${iconImg(o.kind === "ad" ? "megaphone" : o.kind === "tour" ? "cup" : "medal")}</span><div class="ag-todo-title"><b>${escapeHtml(group || "(nhóm)")} · ${escapeHtml(plan)}</b><span>${note}</span>${r.status === "contacted" ? '<span class="ag-waiting">Đang chờ tiền</span>' : ""}</div><strong class="ag-money">${vnd(r.price || 0)}</strong></div>
+      <div class="ag-todo-actions">${o.kind === "ad" && contact ? `<span class="ag-contact">${contact}</span>` : ""}${canActivate ? `<button type="button" class="ag-pill ag-primary" ${attrs}>✓ Đã nhận tiền</button>` : `<span class="ag-note">${status}</span>`}${compact && o.kind !== "ad" && r.status === "new" ? `<button type="button" class="ag-pill ag-ghost" data-order-status="contacted" data-order-kind="${o.kind}" data-order-id="${r.id}">Chưa thấy</button>` : ""}</div>
+      ${compact ? "" : `<div class="ag-order-meta"><span>${status} · #${r.id}</span>${r.contact ? `<p>${escapeHtml(r.contact)}${o.kind !== "ad" ? contact : ""}</p>` : ""}${r.message ? `<p>${escapeHtml(r.message)}</p>` : ""}${o.kind === "tour" ? `<p>${r.tour.missing ? "Giải đã bị xóa" : escapeHtml(r.tour.title || "")}</p>` : ""}${o.kind === "ad" ? `<p>ND chuyển khoản: ${escapeHtml((adminState.config?.advertise?.note_prefix || "QC SmashPay") + " " + r.id)}</p>${r.sponsor_until ? `<p>Banner đến ${viDate(r.sponsor_until)}</p>` : ""}` : ""}<div class="ag-todo-actions">${statusButtons}</div></div>`}</article>`;
   }
 
   function redemptionCardsHtml(rows) {
@@ -460,7 +622,7 @@
         </div>`;
       })
       .join("")}</div>
-      <p class="admin-ads-meta muted">Nhóm giả lập ra để thu tiền: Cài đặt → Vùng cẩn thận → "Xoá một nhóm", gõ đúng tên ở trên.</p>`;
+      <p class="admin-ads-meta muted">Nhóm giả lập ra để thu tiền: mục Nhóm → tìm tên nhóm này → "Xoá nhóm này…".</p>`;
   }
 
   // Setup still missing in the config. The affiliate one is a money leak, so it counts as a job.
@@ -519,25 +681,22 @@
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
     const { orders, tubes, reports, payReports, urgent, later, count } = adminTodoParts();
-    panel.innerHTML = `
-      <p class="admin-todo-lead">${
-        count
-          ? `Còn <strong>${count}</strong> việc đang chờ bạn. Xử lý xong việc nào thì việc đó tự biến mất.`
-          : "🎉 Không còn việc nào đang chờ. Đơn mới, ống cầu cần giao hay tin bị báo cáo sẽ hiện ở đây."
-      }</p>
-      ${orders.length ? `<h4 class="admin-todo-h">💰 Đơn chờ xử lý (${orders.length})</h4><div class="admin-ads-list">${orders.map(orderCardHtml).join("")}</div>` : ""}
-      ${tubes.length ? `<h4 class="admin-todo-h">📦 Ống cầu chờ giao (${tubes.length})</h4>${redemptionCardsHtml(tubes)}` : ""}
-      ${payReports.length ? `<h4 class="admin-todo-h">🛡️ Trang trả tiền bị báo cáo (${payReports.length})</h4>${payReportCardsHtml(payReports)}` : ""}
-      ${reports.length ? `<h4 class="admin-todo-h">🚩 Tin Tìm kèo bị báo cáo (${reports.length})</h4>${keoReportCardsHtml(reports)}` : ""}
-      ${urgent.length ? `<h4 class="admin-todo-h">🛒 Link chưa có hoa hồng</h4>${todoListHtml(urgent)}` : ""}
-      ${later.length ? `<h4 class="admin-todo-h is-later">📝 Khi rảnh (${later.length}) <small>không tính vào số đỏ</small></h4>${todoListHtml(later)}` : ""}`;
+    // "Chờ bạn" heads the orders; with none, each kind of job below carries its own count.
+    panel.innerHTML = `${orders.length ? `<h3 class="ag-section-title">Chờ bạn · ${orders.length}</h3>` : ""}
+      ${orders.map((o) => orderCardHtml(o, true)).join("")}
+      ${!count ? '<p class="ag-note">Không còn việc nào đang chờ. Đơn mới và báo cáo sẽ hiện ở đây.</p>' : ""}
+      ${tubes.length ? `<h3 class="ag-section-title">Ống cầu chờ giao · ${tubes.length}</h3>${plainAdminText(redemptionCardsHtml(tubes))}` : ""}
+      ${payReports.length ? `<h3 class="ag-section-title">Trang trả tiền bị báo cáo · ${payReports.length}</h3>${plainAdminText(payReportCardsHtml(payReports))}` : ""}
+      ${reports.length ? `<h3 class="ag-section-title">Tin Tìm kèo bị báo cáo · ${reports.length}</h3>${plainAdminText(keoReportCardsHtml(reports))}` : ""}
+      ${urgent.length ? `<h3 class="ag-section-title">Cần xử lý · ${urgent.length}</h3>${todoListHtml(urgent)}` : ""}
+      ${overviewHtml()}
+      ${later.length ? `<details class="ag-later"><summary>Khi rảnh · ${later.length}</summary>${todoListHtml(later)}</details>` : ""}`;
   }
 
   function renderOrdersPanel() {
     const panel = document.getElementById("admin-orders-panel");
     const data = adminState.pro;
     if (!panel || !data) return;
-    const today = data.today || adminState.today;
     const all = adminOrders();
     const kind = adminState.orderType;
     const typed = all.filter((o) => kind === "all" || o.kind === kind);
@@ -565,45 +724,16 @@
         return `<button type="button" class="admin-nav-chip${statusFilter === id ? " is-on" : ""}" data-order-status-filter="${id}">${label} · ${n}</button>`;
       })
       .join("");
-    const groups = Array.isArray(data.groups) ? data.groups : [];
-    const groupCards = groups
-      .map(
-        (g) => `
-          <div class="admin-ads-card ${g.is_pro ? "is-pro-on" : "is-done"}">
-            <div class="admin-ads-head">
-              <strong>#${g.id} · ${escapeHtml(g.name)}</strong>
-              <span>${g.is_trial ? "🎁 Dùng thử · " : ""}${escapeHtml(proUntilText(g, today))}</span>
-            </div>
-            <p class="admin-ads-meta">Mã mời: <strong>${escapeHtml(g.invite_code)}</strong></p>
-            <div class="admin-ads-actions">
-              <button type="button" class="btn btn-secondary btn-xs" data-pro-activate="30" data-group-id="${g.id}" data-group-name="${escapeHtml(g.name)}">+30 ngày</button>
-              <button type="button" class="btn btn-secondary btn-xs" data-pro-activate="365" data-group-id="${g.id}" data-group-name="${escapeHtml(g.name)}">+365 ngày</button>
-              ${g.is_pro ? `<button type="button" class="btn btn-ghost-danger btn-xs" data-pro-activate="0" data-group-id="${g.id}" data-group-name="${escapeHtml(g.name)}">Tắt PRO</button>` : ""}
-            </div>
-          </div>`
-      )
-      .join("");
     const tubes = adminState.redemptions || [];
     const redeemOn = Boolean(adminState.config?.features?.shuttle_redeem_orders);
     panel.innerHTML = `
       <p class="muted small" style="margin:0 0 10px;">
-        Mọi đơn trả tiền cho bạn: gói PRO, quảng cáo sân / shop, mở khóa giải lớn. Tiền vào tài khoản "Mời cà phê" (tab Cài đặt).
-        Khớp số tiền và nội dung chuyển khoản rồi bấm <strong>✅ Đã nhận tiền</strong>. Đơn quảng cáo mở sẵn banner với số ngày của gói.
+        Đơn trả tiền cho bạn: gói PRO, quảng cáo sân / shop, mở khóa giải lớn. Tiền vào tài khoản "Mời cà phê" (Cài đặt).
+        Khớp số tiền và nội dung chuyển khoản rồi bấm <strong>Đã nhận tiền</strong>. Đơn quảng cáo mở sẵn banner với số ngày của gói.
       </p>
       <div class="admin-nav admin-order-filter" aria-label="Lọc theo loại">${typeChips}</div>
       <div class="admin-nav admin-order-filter" aria-label="Lọc theo trạng thái">${statusChips}</div>
-      <div class="admin-ads-list">${list.map(orderCardHtml).join("") || `<p class="muted small">Không có đơn nào ở mục này.</p>`}</div>
-      <form id="form-admin-pro-manual" class="admin-pro-manual" novalidate>
-        <div class="form-group">
-          <label for="input-admin-pro-code">Bật PRO theo mã mời nhóm (khách trả qua Zalo, tặng...)</label>
-          <input type="text" id="input-admin-pro-code" maxlength="20" placeholder="VD: ABC234" autocomplete="off" autocapitalize="characters" spellcheck="false" />
-        </div>
-        <button type="button" class="btn btn-secondary btn-xs" data-pro-manual="30">+30 ngày</button>
-        <button type="button" class="btn btn-secondary btn-xs" data-pro-manual="365">+365 ngày</button>
-      </form>
-      <h4 style="margin:14px 0 6px;">Nhóm PRO (${groups.filter((g) => g.is_pro).length} đang chạy)</h4>
-      <p class="muted small" style="margin:0 0 8px;">Còn hạn thì cộng nối tiếp; hạn tính theo giờ Việt Nam (hết ngày cuối mới tắt).</p>
-      <div class="admin-pro-groups">${groupCards || `<p class="muted small">Chưa có nhóm nào dùng PRO.</p>`}</div>
+      <div class="admin-ads-list">${list.map((o) => orderCardHtml(o)).join("") || `<p class="muted small">Không có đơn nào ở mục này.</p>`}</div>
       <h4 style="margin:14px 0 6px;">Đổi ống cầu từ điểm tích (${tubes.filter((r) => r.status === "pending").length} chờ giao)</h4>
       <p class="muted small" style="margin:0 0 8px;">${
         redeemOn
@@ -640,6 +770,8 @@
         : `Đã tắt PRO cho "${g.name || label}"`
     );
     await loadAdminInbox();
+    await Promise.all([loadAdminGroups(), loadAdminOverview()]);
+    if (adminState.selectedGroup) await openAdminGroup(adminState.selectedGroup.id, false);
     adminFetch("/api/admin/stats")
       .then((data) => {
         adminState.stats = data;
@@ -748,40 +880,23 @@
         });
       return;
     }
-    const activateBtn = e.target.closest("[data-pro-activate]");
-    const manualBtn = e.target.closest("[data-pro-manual]");
-    const btn = activateBtn || manualBtn;
-    if (!btn) return;
-    let action;
-    if (activateBtn) {
-      const days = Number(activateBtn.dataset.proActivate) || 0;
-      const name = activateBtn.dataset.groupName || "nhóm";
-      const price = Number(activateBtn.dataset.price) || 0;
-      const question =
-        days === 0
-          ? `Tắt PRO cho nhóm "${name}" ngay bây giờ? Số ngày còn lại sẽ mất.`
-          : price
-            ? `Bật PRO +${days} ngày cho nhóm "${name}"?\n\nChỉ bấm khi đã nhận đủ ${vnd(price)} với nội dung "${activateBtn.dataset.note || ""}".`
-            : `Bật PRO +${days} ngày cho nhóm "${name}"?`;
-      if (!confirm(question)) return;
-      const body = { group_id: Number(activateBtn.dataset.groupId), days };
-      if (activateBtn.dataset.requestId) body.request_id = Number(activateBtn.dataset.requestId);
-      action = () => activateGroupPro(body, name);
-    } else {
-      const input = document.getElementById("input-admin-pro-code");
-      const code = String(input?.value || "").trim().toUpperCase();
-      if (code.length < 4) {
-        showAdminError("Nhập mã mời của nhóm (6 ký tự, xem trong tab Thành viên của nhóm đó).");
-        return;
-      }
-      const days = Number(manualBtn.dataset.proManual) || 30;
-      if (!confirm(`Bật PRO +${days} ngày cho nhóm có mã mời ${code}?`)) return;
-      action = () => activateGroupPro({ invite_code: code, days }, code);
-    }
+    const btn = e.target.closest("[data-pro-activate]");
+    if (!btn || btn.disabled) return;
+    const days = Number(btn.dataset.proActivate) || 0;
+    const name = `${btn.dataset.groupName || "nhóm"} (#${btn.dataset.groupId})`;
+    const price = Number(btn.dataset.price) || 0;
+    const question = days === 0
+      ? `Tắt PRO cho nhóm "${name}" ngay bây giờ? Số ngày còn lại sẽ mất.`
+      : price
+        ? `Bật PRO +${days} ngày cho nhóm "${name}"?\n\nChỉ bấm khi đã nhận đủ ${vnd(price)} với nội dung "${btn.dataset.note || ""}".`
+        : `Bật PRO +${days} ngày cho nhóm "${name}"?`;
+    if (!confirm(question)) return;
+    const body = { group_id: Number(btn.dataset.groupId), days };
+    if (btn.dataset.requestId) body.request_id = Number(btn.dataset.requestId);
     btn.disabled = true;
     showAdminError("");
     try {
-      await action();
+      await activateGroupPro(body, name);
     } catch (err) {
       btn.disabled = false;
       showAdminError(err.message);
@@ -798,6 +913,7 @@
         adminFetch("/api/admin/stats"),
         adminFetch("/api/admin/monetization"),
       ]);
+      if (!adminState.unlocked) return;
       document.getElementById("admin-tabs")?.classList.remove("hidden");
       adminState.stats = data;
       renderAdminStats(data);
@@ -806,6 +922,8 @@
       else renderAdminConfigForm();
       showAdminPanels();
       loadAdminInbox();
+      loadAdminOverview();
+      if (adminState.tab === "groups") loadAdminGroups();
     } catch (err) {
       if (err.status === 401) return; // the lock screen is up; data stays as it was
       adminState.stats = null;
@@ -1092,7 +1210,7 @@
         </p>
         ${
           todoCount
-            ? `<p class="admin-link-hint is-warn">✅ Có <strong>${todoCount}</strong> việc đang chờ — xem tab <strong>Việc cần làm</strong>.</p>`
+            ? `<p class="admin-link-hint is-warn">Có <strong>${todoCount}</strong> việc đang chờ — xem mục <strong>Hôm nay</strong>.</p>`
             : ""
         }
         <div class="admin-stats-grid">
@@ -1286,19 +1404,15 @@
     const menu = document.getElementById("admin-config-menu");
     if (!menu || !adminState.config) return;
     const open = sectionDef(adminState.section);
-    const defs = ADMIN_SECTIONS.filter((d) => d.tab === adminState.tab && (!d.key || adminState.config[d.key] != null));
+    const defs = ADMIN_SECTIONS.filter((d) => !d.key || adminState.config[d.key] != null);
     menu.classList.toggle("hidden", Boolean(open));
-    document.getElementById("admin-config-status")?.classList.toggle("hidden", Boolean(open) || adminState.tab !== "content");
+    document.getElementById("admin-config-status")?.classList.toggle("hidden", Boolean(open) || adminState.tab !== "settings");
     if (!open) {
-      menu.innerHTML = `<div class="admin-menu-list">${defs
-        .map((d) => {
-          const n = sectionChanges(d);
-          return `<button type="button" class="admin-menu-row${d.id === "danger" ? " is-danger" : ""}" data-admin-open="${d.id}">
-            <span class="admin-menu-text"><strong>${escapeHtml(d.title)}</strong><small>${escapeHtml(sectionSummary(d))}</small>${
-              n ? `<em class="admin-menu-dirty">● ${n} thay đổi chưa lưu</em>` : ""
-            }</span><b aria-hidden="true">›</b></button>`;
-        })
-        .join("")}</div>`;
+      const sectionIcons = { affiliates: "gift", sponsor: "ticket", advertise: "megaphone", partners: "together", advisor: "racket", training: "coach", social: "send", bank: "bank", pro: "medal", tours: "cup", tip: "coffee", site: "chart", features: "rulebook", session: "key", danger: "shield" };
+      menu.innerHTML = ["content", "settings"].map((tab) => `<h3 class="ag-section-title">${tab === "content" ? "Nội dung" : "Cài đặt"}</h3><div class="admin-menu-list">${defs.filter((d) => d.tab === tab).map((d) => {
+        const n = sectionChanges(d);
+        return `<button type="button" class="admin-menu-row${d.id === "danger" ? " is-danger" : ""}" data-admin-open="${d.id}"><span class="ag-icon-box ag-${d.id === "danger" ? "pink" : "mint"}">${iconImg(sectionIcons[d.id])}</span><span class="admin-menu-text"><strong>${escapeHtml(sectionName(d))}</strong><small>${escapeHtml(sectionSummary(d))}</small>${n ? `<em class="admin-menu-dirty">${n} thay đổi chưa lưu</em>` : ""}</span><b aria-hidden="true">›</b></button>`;
+      }).join("")}</div>`).join("") + `<div class="admin-menu-list ag-session-actions"><button type="button" class="admin-menu-row" data-admin-lock-now>${iconImg("key")}<span>Khóa trang</span><b>›</b></button><button type="button" class="admin-menu-row is-danger" data-admin-revoke-all>${iconImg("shield")}<span>Đăng xuất mọi máy</span><b>›</b></button></div>`;
     }
     document.querySelectorAll("#admin-config-fields > .admin-config-section").forEach((sec) => {
       sec.classList.toggle("hidden", !open || sec.id !== `admin-sec-${open.id}`);
@@ -1348,8 +1462,8 @@
     if (!def) return false;
     if (adminState.section !== id && !leaveSectionOk()) return false;
     adminState.section = id;
-    if (adminState.tab !== def.tab) {
-      adminState.tab = def.tab;
+    if (adminState.tab !== "settings") {
+      adminState.tab = "settings";
       showAdminPanels();
     } else {
       renderConfigView();
@@ -1446,9 +1560,12 @@
   }
 
   async function deleteAdminGroup(id) {
-    const g = (adminState.groupFind?.items || []).find((x) => Number(x.id) === Number(id));
+    const g = adminState.selectedGroup?.id === Number(id) ? adminState.selectedGroup : (adminState.groupFind?.items || []).find((x) => Number(x.id) === Number(id));
     if (!g) return;
-    const ok = confirm(`Xoá hẳn nhóm “${g.name}” (#${g.id})?\n${g.sessions} buổi, ${g.members} thành viên, ${g.matches} trận sẽ mất. Không hoàn tác được.`);
+    const typed = prompt(`Gõ đúng tên nhóm “${g.name}” (#${g.id}) để xoá hẳn. Không hoàn tác được.`);
+    if (typed === null) return;
+    if (typed !== g.name) return showAdminError("Tên xác nhận chưa khớp. Nhóm chưa bị xoá.");
+    const ok = confirm(`Xoá hẳn nhóm “${g.name}” (#${g.id})?\n${g.sessions} buổi, ${g.members} thành viên, ${g.matches ?? "Toàn bộ"} trận sẽ mất. Không hoàn tác được.`);
     if (!ok) return;
     try {
       const res = await adminFetch(`/api/admin/groups/${Number(g.id)}`, {
@@ -1456,7 +1573,11 @@
         body: JSON.stringify({ confirm_name: g.name }),
       });
       const d = res.deleted || {};
-      adminState.groupFind = { name: adminState.groupFind.name, items: adminState.groupFind.items.filter((x) => x.id !== g.id) };
+      adminState.groupFind = { name: adminState.groupFind?.name || "", items: (adminState.groupFind?.items || []).filter((x) => x.id !== g.id) };
+      adminState.selectedGroup = null;
+      adminState.detailSeq += 1;
+      document.getElementById("admin-shell").classList.remove("ag-detail-open");
+      await Promise.all([loadAdminGroups(), loadAdminOverview(), loadAdminInbox()]);
       const out = document.getElementById("admin-group-find-result");
       if (out) out.innerHTML = `<p class="small" style="margin:0;">✓ Đã xoá nhóm “${escapeHtml(g.name)}” (#${Number(g.id)}): ${Number(d.sessions) || 0} buổi, ${Number(d.members) || 0} thành viên, ${Number(d.matches) || 0} trận.</p>`;
       showToast("Đã xoá nhóm ✓");
@@ -1836,7 +1957,7 @@
           <h4>📣 Bán vị trí quảng cáo (sân / shop tự đặt)</h4>
           ${adminSwitch("advertise.enabled", ad.enabled, "Bật")}
         </div>
-        <p class="muted small" style="margin:0 0 10px;">Khi chưa có banner tài trợ đang chạy, app hiện ô "Vị trí còn trống" để sân/shop xem giá và gửi yêu cầu. Yêu cầu hiện ở tab <strong>Việc cần làm</strong> và <strong>💰 Đơn và tiền</strong>; tiền chuyển vào tài khoản "Mời cà phê" (tab Cài đặt).</p>
+        <p class="muted small" style="margin:0 0 10px;">Khi chưa có banner tài trợ đang chạy, app hiện ô "Vị trí còn trống" để sân/shop xem giá và gửi yêu cầu. Yêu cầu hiện ở mục <strong>Hôm nay</strong> và <strong>Tiền</strong>; tiền chuyển vào tài khoản "Mời cà phê" (Cài đặt).</p>
         ${adminInput("advertise.title", ad.title, { label: "Tiêu đề", maxlength: 80 })}
         ${adminInput("advertise.description", ad.description, { label: "Mô tả cho chủ sân/shop", type: "textarea", maxlength: 300 })}
         <div class="form-row admin-row-3">
@@ -1860,7 +1981,7 @@
           <h4>⭐ Gói PRO cho nhóm (trưởng nhóm / CLB)</h4>
           ${adminSwitch("pro.enabled", pro.enabled, "Bật bán")}
         </div>
-        <p class="muted small" style="margin:0 0 10px;">Chủ nhóm thấy thẻ "Nâng cấp PRO" trong tab Thành viên, chọn gói và quét VietQR vào tài khoản "Mời cà phê" bên dưới (nội dung CK: tiền tố + mã mời nhóm). Kích hoạt ở tab <strong>💰 Đơn và tiền</strong>. Đặt giá 0 để ẩn gói đó. PRO đang có: ẩn khu vực quảng cáo cho cả nhóm + xuất báo cáo tháng (CSV).</p>
+        <p class="muted small" style="margin:0 0 10px;">Chủ nhóm thấy thẻ "Nâng cấp PRO" trong tab Thành viên, chọn gói và quét VietQR vào tài khoản "Mời cà phê" bên dưới (nội dung CK: tiền tố + mã mời nhóm). Kích hoạt ở mục <strong>Hôm nay</strong> hoặc <strong>Nhóm</strong>. Đặt giá 0 để ẩn gói đó. PRO đang có: ẩn khu vực quảng cáo cho cả nhóm + xuất báo cáo tháng (CSV).</p>
         ${adminInput("pro.title", pro.title, { label: "Tiêu đề", maxlength: 80 })}
         ${adminInput("pro.description", pro.description, { label: "Mô tả cho chủ nhóm", type: "textarea", maxlength: 300 })}
         <div class="form-row admin-row-3">
@@ -1888,7 +2009,7 @@
           ${adminInput("pro.tour_free_entries", pro.tour_free_entries ?? 24, { label: "Số đăng ký miễn phí mỗi giải (0 = không giới hạn)", type: "number", extra: 'min="0" max="512" step="1" inputmode="numeric"' })}
           ${adminInput("pro.tour_price", pro.tour_price ?? 199000, { label: "Giá mở khóa giải lớn (đ, 0 = miễn phí)", type: "number", extra: 'min="0" step="1000" inputmode="numeric"' })}
         </div>
-        <p class="muted small" style="margin:12px 0 0;">Ban tổ chức nhận miễn phí tới số đăng ký trên; muốn nhận thêm thì chuyển giá mở khóa vào tài khoản Tip (nội dung <strong>GIAI &lt;mã giải&gt;</strong>) và bạn bấm "Đã nhận tiền · mở khóa giải" ở tab 💰 Đơn và tiền. Lệ phí của VĐV luôn vào thẳng tài khoản ban tổ chức.</p>
+        <p class="muted small" style="margin:12px 0 0;">Ban tổ chức nhận miễn phí tới số đăng ký trên; muốn nhận thêm thì chuyển giá mở khóa vào tài khoản Tip (nội dung <strong>GIAI &lt;mã giải&gt;</strong>) và bạn bấm "Đã nhận tiền" ở mục Hôm nay. Lệ phí của VĐV luôn vào thẳng tài khoản ban tổ chức.</p>
       </section>`
           : ""
       }
@@ -2429,6 +2550,7 @@
 
   function showAdminLock(message) {
     adminState.unlocked = false;
+    document.getElementById("admin-shell")?.classList.add("hidden");
     document.getElementById("admin-lock")?.classList.remove("hidden");
     const lead = document.getElementById("admin-lock-lead");
     if (lead) {
@@ -2457,6 +2579,8 @@
 
   function clearAdminData() {
     Object.assign(adminState, {
+      groups: null, overview: null, selectedGroup: null, groupQuery: "", groupFilter: "all", groupSort: "active",
+      groupSeq: adminState.groupSeq + 1, detailSeq: adminState.detailSeq + 1, inboxSeq: adminState.inboxSeq + 1,
       stats: null,
       config: null,
       saved: null,
@@ -2470,11 +2594,12 @@
     payReports: null,
       pendingAdOrder: null,
     });
-    ["admin-todo-panel", "admin-orders-panel", "admin-stats-content", "admin-config-menu", "admin-config-fields"].forEach((id) => {
+    ["admin-todo-panel", "admin-groups-panel", "admin-orders-panel", "admin-stats-content", "admin-config-menu", "admin-config-fields"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.innerHTML = "";
     });
     document.getElementById("admin-todo-badge")?.classList.add("hidden");
+    document.getElementById("admin-group-search").value = "";
     showAdminPanels();
     showAdminError("");
     document.getElementById("admin-shell")?.classList.add("hidden");
@@ -2596,6 +2721,49 @@
     }
   }
 
+  function bindAdminDirectoryEvents() {
+    const shell = document.getElementById("admin-shell");
+    let searchTimer;
+    shell.addEventListener("click", (e) => {
+      if (e.target.closest("[data-admin-lock-now]")) return adminLogout();
+      if (e.target.closest("[data-admin-revoke-all]") && !e.target.closest("#form-admin-config")) return revokeAllAdmin();
+      const filter = e.target.closest("[data-group-filter]");
+      if (filter) { adminState.groupFilter = filter.dataset.groupFilter; return loadAdminGroups(); }
+      if (e.target.closest("[data-group-more]")) { e.target.closest("button").disabled = true; return loadAdminGroups(true); }
+      const open = e.target.closest("[data-group-open]");
+      if (open) return openAdminGroup(open.dataset.groupOpen);
+      if (e.target.closest("[data-group-back]")) {
+        adminState.detailSeq += 1;
+        shell.classList.remove("ag-detail-open");
+        return;
+      }
+      const del = e.target.closest("[data-group-delete]");
+      if (del) return deleteAdminGroup(Number(del.dataset.groupDelete));
+      if (e.target.closest("#admin-group-detail [data-pro-activate]")) return onProPanelClick(e);
+      if (e.target.closest("[data-group-sort-active]")) { adminState.groupSort = "active"; return loadAdminGroups(); }
+    });
+    shell.addEventListener("change", (e) => {
+      if (e.target.matches("#admin-group-sort")) { adminState.groupSort = e.target.value; loadAdminGroups(); }
+    });
+    document.getElementById("admin-group-search").addEventListener("input", (e) => {
+      const value = e.target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        adminState.groupQuery = value.trim();
+        adminState.groupFilter = "all";
+        if (adminState.tab !== "groups") setAdminTab("groups");
+        else loadAdminGroups();
+      }, 280);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (adminState.unlocked && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (setAdminTab("groups")) document.getElementById("admin-group-search").focus();
+      }
+      if (adminState.unlocked && e.key === "Escape") shell.classList.remove("ag-detail-open");
+    });
+  }
+
   function bindAdminEvents() {
     document.getElementById("form-admin-stats-auth")?.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -2650,11 +2818,7 @@
     ["admin-todo-panel", "admin-orders-panel"].forEach((id) => {
       const panel = document.getElementById(id);
       panel?.addEventListener("click", onInboxClick);
-      panel?.addEventListener("submit", (e) => {
-        // Enter in the invite-code box = +30 days.
-        e.preventDefault();
-        panel.querySelector('[data-pro-manual="30"]')?.click();
-      });
+
     });
     window.addEventListener("beforeunload", (e) => {
       if (adminState.unlocked && anyAdminChanges()) {
@@ -2664,6 +2828,8 @@
     });
   }
 
+  buildAdminShell();
   bindAdminEvents();
+  bindAdminDirectoryEvents();
   window.SmashAdmin = { open: openAdmin };
 })();

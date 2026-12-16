@@ -51,9 +51,37 @@ class ThemeFilesTests(unittest.TestCase):
         self.assertNotIn('M4 12h16M12 3v18M4 7h16M4 17h16', INDEX)
         self.assertEqual(INDEX.count('<rect x="2" y="6" width="20" height="12" rx="1.5"/><path d="M12 3.4v17.2"/>'), 2)
 
-    def test_scrollbar_only_while_scrolling(self):
-        self.assertIn(".is-scrolling::-webkit-scrollbar-thumb", THEME)
-        self.assertIn("bindScrollIndicators", (ROOT / "static" / "app.js").read_text(encoding="utf-8"))
+    def test_no_scroll_bars_like_an_app(self):
+        # owner, 16/12/2026: no scroll bar anywhere; scrolling itself still works
+        self.assertIn("scrollbar-width: none !important", THEME)
+        self.assertIn("html *::-webkit-scrollbar", THEME)
+        self.assertNotIn("bindScrollIndicators", (ROOT / "static" / "app.js").read_text(encoding="utf-8"))
+
+    def test_mint_fills_carry_dark_text(self):
+        # owner, 16/12/2026: white on mint was hard to read (1.9–2.7); dark green on mint is 4.9–7.0
+        light = THEME[: THEME.index('html[data-theme="dark"]')]
+        self.assertIn("--btn-on: #053d31", light)
+        self.assertRegex(THEME, r"\.chip\.selected,\s*\.pick-chip\.active\s*\{[^}]*color: var\(--mint-text\)")
+
+    def test_back_button_closes_popups_and_sessions(self):
+        # Back / edge swipe closes the top layer; only pushLayer adds history entries
+        app = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertEqual(app.count("history.pushState("), 1)
+        self.assertIn('window.addEventListener("popstate"', app)
+        block = app[app.index("const NO_HISTORY_MODALS") : app.index("]);", app.index("const NO_HISTORY_MODALS"))]
+        for page in ("modal-pay-public", "modal-signup-public", "modal-open-tour-public", "modal-open-tour-ref"):
+            self.assertIn(f'"{page}"', block)
+        self.assertIn('pushLayer({ kind: "session" })', app)
+
+    def test_sheet_forms_keep_the_ids_the_code_reads(self):
+        for i in ("input-session-title", "input-session-date", "input-session-start", "input-session-end", "input-session-parking",
+                  "input-session-guest-fee", "input-session-guest-fee-female", "input-session-notes", "session-participants-chips",
+                  "session-couple-pairs-list", "input-expense-title", "input-expense-payer", "input-expense-total",
+                  "equal-participants-chips", "input-parking-unit", "parking-participants-chips", "itemized-rows",
+                  "btn-add-item-row", "itemized-grand-total", "item-presets"):
+            self.assertEqual(INDEX.count(f'id="{i}"'), 1, i)
+        self.assertEqual(INDEX.count('name="parking_mode"'), 2)
+        self.assertIn('class="modal-card sheet-form"', INDEX)
 
     def test_qr_frames_stay_white(self):
         dark = (ROOT / "static" / "theme-dark.css").read_text(encoding="utf-8")

@@ -514,6 +514,9 @@ def admin_activate_pro(payload: ProActivateIn, _: str = Depends(require_admin_wr
             # Paid PRO (a month or more): thank the group whose ?ref= link brought this one.
             if payload.days >= 30:
                 reward = _reward_referrer(cur, group)
+        if not payload.request_id:
+            # A tap in the admin page leaves no PRO request: keep a line for the group's history.
+            record_monetization_event(cur, "pro_admin", "off" if payload.days == 0 else f"+{payload.days}", group_id=group["id"])
         cur.execute("SELECT * FROM groups WHERE id = ?", (group["id"],))
         updated = _admin_group(cur.fetchone())
     return {"ok": True, "group": updated, "today": today_vn().isoformat(), "referral_reward": reward}

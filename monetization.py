@@ -679,6 +679,11 @@ DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{ba
 # account, amount and note filled in (VietQR's flag); the others only open, so the page copies
 # the transfer details first for the person to paste. Logos: cdn.vietqr.io/bank-app-icon/<id>.
 # MoMo and ZaloPay are not in VietQR's lists, so they are not offered.
+# How autofill works (VietQR docs, re-checked 16/12/2026): dl.vietqr.io records the transfer and
+# sends the phone to the bare app scheme; an autofill app then claims the transfer from VietQR's
+# server by the phone's IP (5 claims / minute / IP). So the redirect carries no data on purpose.
+# MB opens empty when the note is long (>~25 chars), so app.js sends a short ASCII note
+# (bankDeeplinkUrl / deeplinkNote). Safari with iCloud Private Relay changes the IP: no autofill.
 DEEPLINK_APPS = (
     {"id": "mb", "name": "MB Bank", "short": "MB", "autofill": True},
     {"id": "vcb", "name": "VCB Digibank", "short": "VCB", "autofill": False},
