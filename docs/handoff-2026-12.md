@@ -663,7 +663,7 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 - Sau deploy: `app.js`, `tournament.py`, `open_tour.py` trên máy chủ khớp bản git; push vẫn bật.
 - **Gợi ý sau:** cho ban tổ chức tự bốc thăm tay thay app khi bằng hoàn toàn.
 
-**Tối 15/12 — nhánh `feature/shuttle-low-reminders` (`v=5.35`, PR mở, CHƯA gộp main, CHƯA deploy — chờ chủ dự án đồng ý):**
+**Tối 15/12 — nhánh `feature/shuttle-low-reminders` (`v=5.35` → `v=5.37`, PR #16 — chủ dự án đồng ý 16/12/2026: đã gộp main `f0ec920` và deploy 11:15 cùng ngày qua Merge files):**
 - Chủ dự án yêu cầu: thông báo đẩy khi sắp hết cầu, biết nhóm thường đánh mấy quả một buổi, popup ngay khi buổi vừa ghi cầu mà kho thiếu, nhắc trước ngày đánh 1–2 ngày, nút "Đã mua" để cập nhật kho + giá, và cách xử lý khi kho còn loại cầu khác với loại vừa mua.
 - Đã làm (chi tiết ở AGENTS.md mục 1 dòng `api/shuttle_alerts.py` và mục 2.24): ngưỡng "sắp hết" = không đủ 1 buổi; app học thứ nhóm hay đánh; popup sau khi ghi cầu; push `first` → `d2` → `d1` cho máy đã bấm "Bật nhắc" (không gửi 21:00–08:00, 1 lần / ngày, tối đa 4 lần một đợt); nút "Đã mua rồi" trên thông báo và popup mở form mua điền sẵn, báo giá đổi; kho nhiều loại cầu thì **không gộp**, mỗi buổi chọn số quả từng loại.
 - Kiểm tra: 509 test pytest + 16 bộ unittest qua; `node -c` 4 tệp JS; trên máy dev khung 375×812: thẻ Kho cầu (thói quen, công tắc nhắc 3 trạng thái), chọn 14 + 10 quả hai loại → tiền đúng giá từng loại → popup hiện, "Nhắc lại ngày mai", `/?kho=1&g=`, `/?kho=mua&g=`, form mua báo "đắt hơn 20.000đ", gõ tên loại cũ tự điền giá cũ.
