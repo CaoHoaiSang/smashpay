@@ -25,6 +25,7 @@ from rating import (
     compute_ratings,
     leaderboard,
     player_profile,
+    rated_only,
     summarize_sets,
 )
 
@@ -58,7 +59,7 @@ def _side(row, first: str, second: str) -> List[int]:
 def _load_matches(cur, group_id: int) -> List[Dict[str, Any]]:
     cur.execute(
         """
-        SELECT id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner
+        SELECT id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner, friendly
         FROM matches WHERE group_id = ?
         ORDER BY played_at ASC, id ASC
         """,
@@ -80,6 +81,7 @@ def _load_matches(cur, group_id: int) -> List[Dict[str, Any]]:
                 "sets_b": int(row["sets_b"]),
                 "set_scores": set_scores,
                 "winner": row["winner"],
+                "friendly": bool(row["friendly"]),
             }
         )
     return matches
@@ -153,7 +155,7 @@ def list_matches(
     # Bảng tiến bộ: points gained in the last 30 days, so a newer or weaker player who
     # keeps improving can top it.
     since = (_now_vn() - timedelta(days=PROGRESS_DAYS)).strftime(_TIME_FMT)
-    progress = progress_board(matches, result["deltas"], since, active_players.keys())
+    progress = progress_board(rated_only(matches), result["deltas"], since, active_players.keys())
     for row in progress:
         row["name"] = members.get(row["member_id"], {}).get("name", "?")
 
@@ -194,7 +196,7 @@ def get_player_profile(member_id: int, access: Dict[str, Any] = Depends(require_
         members = _member_names(cur, group_id)
         if member_id not in members:
             raise HTTPException(status_code=404, detail="Không tìm thấy thành viên trong nhóm.")
-        matches = _load_matches(cur, group_id)
+        matches = rated_only(_load_matches(cur, group_id))  # giao hữu is not part of a profile
     result = compute_ratings(matches)
     profile = player_profile(matches, result["deltas"], member_id)
     stats = result["players"].get(member_id)
@@ -327,8 +329,8 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
         cur.execute(
             """
             INSERT INTO matches (group_id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner,
-                                 saved_by, saved_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 saved_by, saved_at, friendly)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 group_id,
@@ -343,10 +345,12 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
                 summary["winner"],
                 device_key or None,
                 now.strftime(_TIME_FMT),
+                1 if payload.friendly else 0,
             ),
         )
         match_id = int(cur.lastrowid)
-        record_monetization_event(cur, "match_save", "doubles" if len(side_a) == 2 else "singles", group_id=group_id)
+        kind = "doubles" if len(side_a) == 2 else "singles"
+        record_monetization_event(cur, "match_save", f"{kind}_friendly" if payload.friendly else kind, group_id=group_id)
         response = _match_response(cur, group_id, match_id, device_key)
         moments = [] if backdated else _match_moments(cur, group_id, match_id, summary["set_scores"], payload.points)
         return {**response, "duplicate": False, "moments": moments}

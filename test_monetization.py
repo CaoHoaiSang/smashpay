@@ -1020,6 +1020,12 @@ def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
         on = client.get("/api/monetization/config").json()["features"]
         assert on["bank_deeplink"] is True and on["prize_draw"] is False
         assert on["deeplink_template"].startswith("https://") and on["deeplink_apps"]
+        # VietQR's own lists (16/12/2026): only these 5 apps open on a filled-in transfer.
+        apps = {a["id"]: a for a in on["deeplink_apps"]}
+        assert {i for i, a in apps.items() if a["autofill"]} == {"mb", "icb", "bidv", "acb", "ocb"}
+        assert not apps["cake"]["autofill"] and not apps["tpb"]["autofill"]
+        assert "momo" not in apps and "zalopay" not in apps  # not in VietQR's lists
+        assert all(a["name"] and a["short"] for a in apps.values())
         assert monetization.feature_on("bank_deeplink") and not monetization.feature_on("open_discovery")
 
         cfg["features"] = {"bank_deeplink": True, "deeplink_template": "javascript:alert(1)"}

@@ -15,19 +15,20 @@ own transfers. The phone remembers which name it picked (localStorage), nothing 
 import hashlib
 import secrets
 import string
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 
 from api import name_claims
-from api.deps import _client_ip, _pay_link_limiter, require_access
+from api.deps import _client_ip, _pay_link_limiter, _pay_report_limiter, require_access, require_admin, require_admin_write
 from api.ledger import _load_session_full
-from api.schemas import FundDeviceIn, PayClaimIn
+from api.schemas import FundDeviceIn, PayClaimIn, PayPromiseIn, PayReportIn
 from autopay import note_with_code
 from api.money_log import actor_of
+import promises
 from database import db_cursor
-from monetization import ascii_note, record_monetization_event
+from monetization import VN_TZ, ascii_note, record_monetization_event, today_vn
 from referrals import ensure_ref_code
 
 router = APIRouter()
@@ -36,6 +37,10 @@ TOKEN_ALPHABET = string.ascii_uppercase + string.digits
 TOKEN_LEN = 10
 MAX_PENDING = 2  # "Mình đã chuyển" reports waiting, per transfer
 NOT_FOUND = "Link trả tiền không đúng hoặc buổi chơi đã bị xóa. Xin link mới trong nhóm nhé."
+# A group younger than this, or with fewer evenings played, gets the "ask first" line.
+NEW_GROUP_DAYS = 14
+NEW_GROUP_SESSIONS = 3
+REPORT_DAYS = 30  # the site owner sees reports from the last 30 days
 
 
 def _utc_now() -> str:
@@ -106,6 +111,34 @@ def _pending_claims(cur, session_id: int) -> List[Dict[str, Any]]:
     return [dict(r) for r in cur.fetchall()]
 
 
+def group_trust(cur, group_id: int) -> Dict[str, Any]:
+    """What a stranger holding the pay link can check before sending money: since when the
+    group uses the app and how many real evenings (2 people or more, not in the future) it
+    has played. Nothing about who is in it."""
+    cur.execute("SELECT created_at FROM groups WHERE id = ?", (group_id,))
+    row = cur.fetchone()
+    created = str((row["created_at"] if row else "") or "")[:10]
+    today = today_vn()
+    cur.execute(
+        """
+        SELECT COUNT(*) AS n FROM sessions s
+        WHERE s.group_id = ? AND s.is_template = 0 AND substr(s.played_at, 1, 10) <= ?
+          AND (SELECT COUNT(*) FROM session_participants p WHERE p.session_id = s.id) >= 2
+        """,
+        (group_id, today.isoformat()),
+    )
+    sessions = int(cur.fetchone()["n"])
+    try:
+        age = (today - date.fromisoformat(created)).days
+    except ValueError:
+        age = 0
+    return {
+        "since": created[:7],
+        "sessions": sessions,
+        "new": age < NEW_GROUP_DAYS or sessions < NEW_GROUP_SESSIONS,
+    }
+
+
 def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str, Any]:
     session_id, group_id = int(srow["id"]), int(srow["group_id"])
     full = _load_session_full(cur, session_id, group_id)
@@ -118,6 +151,12 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
     total = int(full["summary"].get("total_spent") or 0)
     claims = _pending_claims(cur, session_id)
     mine_hash = _device_hash(device_key) if device_key else ""
+    today = today_vn()
+    cur.execute(
+        "SELECT from_member_id, to_member_id, due_on, device_hash FROM pay_promises WHERE session_id = ?",
+        (session_id,),
+    )
+    promised = {(int(r["from_member_id"]), int(r["to_member_id"])): dict(r) for r in cur.fetchall()}
 
     me_view = None
     if me is not None and (me in ids or any(int(s["from_member_id"]) == me or int(s["to_member_id"]) == me for s in settlements)):
@@ -137,6 +176,13 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
                 (c for c in claims if c["from_member_id"] == me and c["to_member_id"] == int(s["to_member_id"])),
                 None,
             )
+            kept = promised.get((me, int(s["to_member_id"])))
+            promise = None
+            if kept and not int(s["is_paid"]):
+                promise = {
+                    **(promises.describe(kept["due_on"], today) or {}),
+                    "mine": bool(mine_hash) and kept["device_hash"] == mine_hash,
+                }
             pays.append(
                 {
                     "to_member_id": int(s["to_member_id"]),
@@ -157,6 +203,7 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
                         if claim and not int(s["is_paid"])
                         else None
                     ),
+                    "promise": promise,
                 }
             )
         incoming = [s for s in settlements if int(s["to_member_id"]) == me]
@@ -185,6 +232,9 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
         "per_person": round(total / len(people)) if people else 0,
         "names": people,
         "me": me_view,
+        "trust": group_trust(cur, group_id),
+        "promise_options": promises.options(today),
+        "promise_max_days": promises.MAX_DAYS,
         **extra,
     }
 
@@ -243,6 +293,149 @@ def cancel_report(token: str, claim_id: int, payload: FundDeviceIn, me: Optional
         if not cur.rowcount:
             raise HTTPException(status_code=404, detail="Không tìm thấy lần báo này trên máy của bạn.")
         return _public_view(cur, srow, me, payload.device_key)
+
+
+def _open_transfer(cur, session_id: int, group_id: int, frm: int, to: int):
+    _load_session_full(cur, session_id, group_id)  # settlements up to date
+    cur.execute(
+        "SELECT amount, is_paid FROM settlements WHERE session_id = ? AND from_member_id = ? AND to_member_id = ?",
+        (session_id, frm, to),
+    )
+    st = cur.fetchone()
+    if not st:
+        raise HTTPException(status_code=404, detail="Không còn khoản chuyển này (số tiền buổi chơi vừa đổi). Tải lại trang nhé.")
+    if int(st["is_paid"]):
+        raise HTTPException(status_code=409, detail="Khoản này đã được đánh dấu là đã trả rồi 🎉")
+    return st
+
+
+@router.post("/api/public/pay/{token}/promise")
+def promise_day(token: str, payload: PayPromiseIn, request: Request):
+    """"Hẹn ngày chuyển": the person who owes says when. Only the phone that set the day
+    changes it; the receiver and host see it in the app. Nothing is sent automatically."""
+    with db_cursor() as cur:
+        srow = _session_by_token(cur, token)
+        session_id, group_id = int(srow["id"]), int(srow["group_id"])
+        _open_transfer(cur, session_id, group_id, payload.from_member_id, payload.to_member_id)
+        day = promises.parse_due(payload.due_on, today_vn())
+        if not day:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Chọn một ngày từ hôm nay tới {promises.MAX_DAYS} ngày tới nhé.",
+            )
+        mine = _device_hash(payload.device_key)
+        cur.execute(
+            "SELECT device_hash FROM pay_promises WHERE session_id = ? AND from_member_id = ? AND to_member_id = ?",
+            (session_id, payload.from_member_id, payload.to_member_id),
+        )
+        row = cur.fetchone()
+        if row and row["device_hash"] != mine:
+            raise HTTPException(status_code=409, detail="Khoản này đã có ngày hẹn từ một máy khác.")
+        if not _pay_link_limiter.hit(_client_ip(request)):
+            raise HTTPException(status_code=429, detail="Thử lại sau ít phút nhé.")
+        cur.execute(
+            """
+            INSERT INTO pay_promises (group_id, session_id, from_member_id, to_member_id, due_on, device_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id, from_member_id, to_member_id) DO UPDATE SET due_on = excluded.due_on, created_at = excluded.created_at
+            """,
+            (group_id, session_id, payload.from_member_id, payload.to_member_id, day.isoformat(), mine, _utc_now()),
+        )
+        kind = next((o["key"] for o in promises.options(today_vn()) if o["due_on"] == day.isoformat()), "other")
+        record_monetization_event(cur, "pay_promise", kind, group_id=group_id)
+        return _public_view(cur, srow, payload.from_member_id, payload.device_key)
+
+
+@router.post("/api/public/pay/{token}/promise/cancel")
+def cancel_promise(token: str, payload: PayClaimIn):
+    with db_cursor() as cur:
+        srow = _session_by_token(cur, token)
+        cur.execute(
+            "DELETE FROM pay_promises WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND device_hash = ?",
+            (int(srow["id"]), payload.from_member_id, payload.to_member_id, _device_hash(payload.device_key)),
+        )
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ngày hẹn này trên máy của bạn.")
+        return _public_view(cur, srow, payload.from_member_id, payload.device_key)
+
+
+def _ip_hash(ip: str) -> str:
+    return hashlib.sha256(f"pay-report:{ip}".encode()).hexdigest()[:16]
+
+
+@router.post("/api/public/pay/{token}/report")
+def report_pay_page(token: str, payload: PayReportIn, request: Request):
+    """"Báo cáo trang này": goes to the site owner only. It changes nothing on the page and
+    nothing in the group, so a bored member cannot use it to hurt a host."""
+    if not _pay_report_limiter.hit(_client_ip(request)):
+        raise HTTPException(status_code=429, detail="Bạn đã báo nhiều lần rồi. Cảm ơn bạn!")
+    with db_cursor() as cur:
+        srow = _session_by_token(cur, token)
+        cur.execute(
+            "INSERT OR IGNORE INTO pay_reports (group_id, session_id, ip_hash, reason, created_at) VALUES (?, ?, ?, ?, ?)",
+            (
+                int(srow["group_id"]),
+                int(srow["id"]),
+                _ip_hash(_client_ip(request)),
+                payload.reason,
+                datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+            ),
+        )
+        if cur.rowcount:
+            record_monetization_event(cur, "pay_report", payload.reason, group_id=int(srow["group_id"]))
+    return {"ok": True}
+
+
+# ---------- Chủ web: trang trả tiền bị báo cáo (tab Việc cần làm) ----------
+# Grouped by group: name (exact, so "Xoá một nhóm" can find it), since when, evenings
+# played, how many phones reported and why. No IP, no device, no member names.
+
+
+def _reported_groups(cur) -> List[Dict[str, Any]]:
+    since = (today_vn() - timedelta(days=REPORT_DAYS)).isoformat()
+    cur.execute(
+        """
+        SELECT r.group_id, r.reason, COUNT(DISTINCT r.ip_hash) AS n, MAX(r.created_at) AS last_at,
+               g.name AS group_name
+        FROM pay_reports r JOIN groups g ON g.id = r.group_id
+        WHERE r.created_at >= ?
+        GROUP BY r.group_id, r.reason
+        """,
+        (since,),
+    )
+    out: Dict[int, Dict[str, Any]] = {}
+    for r in cur.fetchall():
+        gid = int(r["group_id"])
+        item = out.setdefault(gid, {"group_id": gid, "group_name": r["group_name"], "reasons": {}, "last_at": r["last_at"]})
+        item["reasons"][r["reason"]] = int(r["n"])
+        item["last_at"] = max(item["last_at"], r["last_at"])
+    for gid, item in out.items():
+        cur.execute(
+            "SELECT COUNT(DISTINCT ip_hash) AS n, COUNT(DISTINCT session_id) AS evenings FROM pay_reports WHERE group_id = ? AND created_at >= ?",
+            (gid, since),
+        )
+        row = cur.fetchone()
+        item["reports"] = int(row["n"])
+        item["evenings"] = int(row["evenings"])
+        item.update(group_trust(cur, gid))
+    items = sorted(out.values(), key=lambda i: i["last_at"], reverse=True)
+    return sorted(items, key=lambda i: i["reports"], reverse=True)
+
+
+@router.get("/api/admin/pay-reports")
+def admin_pay_reports(_: str = Depends(require_admin)):
+    with db_cursor() as cur:
+        return {"items": _reported_groups(cur), "days": REPORT_DAYS}
+
+
+@router.post("/api/admin/pay-reports/{group_id}/dismiss")
+def admin_pay_reports_dismiss(group_id: int, _: str = Depends(require_admin_write)):
+    """Checked, the group is fine: forget its reports."""
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM pay_reports WHERE group_id = ?", (group_id,))
+        if cur.rowcount:
+            record_monetization_event(cur, "pay_report", "admin_dismiss", group_id=group_id)
+        return {"items": _reported_groups(cur)}
 
 
 # ---------- Group side (in the app) ----------

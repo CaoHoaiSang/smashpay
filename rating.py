@@ -120,9 +120,12 @@ def compute_ratings(matches: Iterable[Dict[str, Any]], k: int = K_FACTOR) -> Dic
     """Replay matches (already in the order they were played) and return everyone's rating.
 
     Each match: {"id", "side_a": [member ids], "side_b": [member ids], "winner": "A"|"B",
-    optional "played_at"}. Returns {"players": {member_id: stats}, "deltas": {match_id: {...}}}
-    where a delta is {"a": points for side A, "b": points for side B,
-    "rating_a"/"rating_b": side ratings before the match}.
+    optional "played_at", optional "friendly"}. Returns {"players": {member_id: stats},
+    "deltas": {match_id: {...}}} where a delta is {"a": points for side A, "b": points for
+    side B, "rating_a"/"rating_b": side ratings before the match}.
+
+    A friendly match ("giao hữu") gets a 0-point delta marked "friendly" and changes nobody's
+    rating, match count, wins or form.
     """
     players: Dict[int, Dict[str, Any]] = {}
     deltas: Dict[Any, Dict[str, Any]] = {}
@@ -138,6 +141,15 @@ def compute_ratings(matches: Iterable[Dict[str, Any]], k: int = K_FACTOR) -> Dic
         winner = match["winner"]
         before_a = [player(m)["rating"] for m in side_a]
         before_b = [player(m)["rating"] for m in side_b]
+        if match.get("friendly"):
+            deltas[match.get("id")] = {
+                "a": 0,
+                "b": 0,
+                "rating_a": _round_half_up(team_rating(before_a)),
+                "rating_b": _round_half_up(team_rating(before_b)),
+                "friendly": True,
+            }
+            continue
         points_a = match_points(before_a, before_b, winner, k)
         deltas[match.get("id")] = {
             "a": points_a,
@@ -160,6 +172,11 @@ def compute_ratings(matches: Iterable[Dict[str, Any]], k: int = K_FACTOR) -> Dic
         stats["win_rate"] = round(100.0 * stats["wins"] / stats["matches"]) if stats["matches"] else 0
         stats["provisional"] = stats["matches"] < PROVISIONAL_MATCHES
     return {"players": players, "deltas": deltas}
+
+
+def rated_only(matches: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The matches that count for Elo, wins, streaks and records (giao hữu left out)."""
+    return [m for m in matches if not m.get("friendly")]
 
 
 def leaderboard(players: Dict[int, Dict[str, Any]], names: Optional[Dict[int, str]] = None) -> List[Dict[str, Any]]:
@@ -194,6 +211,8 @@ def player_profile(matches: Iterable[Dict[str, Any]], deltas: Dict[Any, Dict[str
     records = {"singles": {"played": 0, "wins": 0}, "doubles": {"played": 0, "wins": 0}}
     streak_kind, streak_len, best_win_streak = "", 0, 0
     for match in matches:
+        if match.get("friendly"):
+            continue  # giao hữu: not part of anyone's record
         side_a = [int(m) for m in match["side_a"]]
         side_b = [int(m) for m in match["side_b"]]
         if member_id in side_a:

@@ -44,6 +44,7 @@
     pro: null,
     redemptions: null,
     keo: null,
+    payReports: null,
     orderType: "all",
     orderStatus: "open",
     pendingAdOrder: null, // ad order whose banner is being filled in (Đợt 6.4)
@@ -240,6 +241,7 @@
   const ORDER_STAGES = { new: "🆕 Mới", contacted: "📞 Đã liên hệ", paid: "✅ Đã nhận tiền", running: "🟢 Đang chạy", rejected: "✖ Bỏ qua" };
   const ORDER_KINDS = { pro: "⭐ PRO", ad: "📣 Quảng cáo", tour: "🏆 Mở khóa giải" };
   const KEO_REASONS = { spam: "spam", fake: "tin giả", rude: "thô lỗ", other: "khác" };
+  const PAY_REPORT_REASONS = { wrong_account: "STK không phải người nhận", unknown: "không ở trong nhóm", scam: "nghi lừa đảo", other: "khác" };
 
   function viDate(iso) {
     const [y, m, d] = String(iso || "").split("-");
@@ -249,14 +251,15 @@
   async function loadAdminInbox() {
     const seq = (adminState.inboxSeq = (adminState.inboxSeq || 0) + 1);
     try {
-      const [pro, ads, redemptions, keo] = await Promise.all([
+      const [pro, ads, redemptions, keo, payReports] = await Promise.all([
         adminFetch("/api/admin/pro"),
         adminFetch("/api/admin/ad-requests"),
         adminFetch("/api/admin/redemptions").catch(() => []),
         adminFetch("/api/admin/keo-reports").catch(() => ({ items: [] })),
+        adminFetch("/api/admin/pay-reports").catch(() => ({ items: [] })),
       ]);
       if (seq !== adminState.inboxSeq) return; // a newer load is on its way
-      Object.assign(adminState, { pro, adRequests: ads, redemptions: Array.isArray(redemptions) ? redemptions : [], keo });
+      Object.assign(adminState, { pro, adRequests: ads, redemptions: Array.isArray(redemptions) ? redemptions : [], keo, payReports });
       renderInbox();
     } catch (err) {
       if (err.status !== 401) showAdminError(err.message);
@@ -435,6 +438,31 @@
       .join("")}</div>`;
   }
 
+  // Trang trả tiền bị báo cáo (12/2026): one card per group. The exact group name is there so
+  // "Xoá một nhóm" (Cài đặt → Vùng cẩn thận) finds it when the group is fake.
+  function payReportCardsHtml(items) {
+    return `<div class="admin-ads-list">${items
+      .map((g) => {
+        const [y, m] = String(g.since || "").split("-");
+        return `
+        <div class="admin-ads-card is-new">
+          <div class="admin-ads-head">
+            <strong>🚩 ${escapeHtml(g.group_name || `Nhóm #${g.group_id}`)}</strong>
+            <span>${Number(g.reports)} người báo</span>
+          </div>
+          <p class="admin-ads-meta">${Object.entries(g.reasons || {})
+            .map(([r, n]) => `${escapeHtml(PAY_REPORT_REASONS[r] || r)} ${Number(n)}`)
+            .join(", ")} · ${Number(g.evenings)} buổi bị báo · ${escapeHtml(String(g.last_at || "").slice(0, 16))}</p>
+          <p class="admin-ads-meta">Nhóm dùng app từ ${y && m ? `${Number(m)}/${y}` : "?"} · đã chơi ${Number(g.sessions) || 0} buổi${g.new ? " · <strong>nhóm mới</strong>" : ""}</p>
+          <div class="admin-ads-actions">
+            <button type="button" class="btn btn-ghost btn-xs" data-pay-report-dismiss="${Number(g.group_id)}">Nhóm ổn · bỏ qua báo cáo</button>
+          </div>
+        </div>`;
+      })
+      .join("")}</div>
+      <p class="admin-ads-meta muted">Nhóm giả lập ra để thu tiền: Cài đặt → Vùng cẩn thận → "Xoá một nhóm", gõ đúng tên ở trên.</p>`;
+  }
+
   // Setup still missing in the config. The affiliate one is a money leak, so it counts as a job.
   function adminSetupTodos(cfg) {
     const items = [];
@@ -460,8 +488,17 @@
     const orders = adminOrders().filter(isOpenOrder);
     const tubes = (adminState.redemptions || []).filter((r) => r.status === "pending");
     const reports = adminState.keo?.items || [];
+    const payReports = adminState.payReports?.items || [];
     const urgent = setup.filter((t) => t.urgent);
-    return { orders, tubes, reports, urgent, later: setup.filter((t) => !t.urgent), count: orders.length + tubes.length + reports.length + urgent.length };
+    return {
+      orders,
+      tubes,
+      reports,
+      payReports,
+      urgent,
+      later: setup.filter((t) => !t.urgent),
+      count: orders.length + tubes.length + reports.length + payReports.length + urgent.length,
+    };
   }
 
   function renderAdminBadge() {
@@ -481,7 +518,7 @@
   function renderTodoPanel() {
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
-    const { orders, tubes, reports, urgent, later, count } = adminTodoParts();
+    const { orders, tubes, reports, payReports, urgent, later, count } = adminTodoParts();
     panel.innerHTML = `
       <p class="admin-todo-lead">${
         count
@@ -490,6 +527,7 @@
       }</p>
       ${orders.length ? `<h4 class="admin-todo-h">💰 Đơn chờ xử lý (${orders.length})</h4><div class="admin-ads-list">${orders.map(orderCardHtml).join("")}</div>` : ""}
       ${tubes.length ? `<h4 class="admin-todo-h">📦 Ống cầu chờ giao (${tubes.length})</h4>${redemptionCardsHtml(tubes)}` : ""}
+      ${payReports.length ? `<h4 class="admin-todo-h">🛡️ Trang trả tiền bị báo cáo (${payReports.length})</h4>${payReportCardsHtml(payReports)}` : ""}
       ${reports.length ? `<h4 class="admin-todo-h">🚩 Tin Tìm kèo bị báo cáo (${reports.length})</h4>${keoReportCardsHtml(reports)}` : ""}
       ${urgent.length ? `<h4 class="admin-todo-h">🛒 Link chưa có hoa hồng</h4>${todoListHtml(urgent)}` : ""}
       ${later.length ? `<h4 class="admin-todo-h is-later">📝 Khi rảnh (${later.length}) <small>không tính vào số đỏ</small></h4>${todoListHtml(later)}` : ""}`;
@@ -653,6 +691,20 @@
     const statusBtn = e.target.closest("[data-order-status]");
     const redeemBtn = e.target.closest("[data-redeem-close]");
     if (redeemBtn) return closeRedemption(redeemBtn);
+    const payReportBtn = e.target.closest("[data-pay-report-dismiss]");
+    if (payReportBtn) {
+      payReportBtn.disabled = true;
+      showAdminError("");
+      try {
+        await adminFetch(`/api/admin/pay-reports/${payReportBtn.dataset.payReportDismiss}/dismiss`, { method: "POST" });
+        showToast("Đã bỏ qua báo cáo ✓");
+        await loadAdminInbox();
+      } catch (err) {
+        payReportBtn.disabled = false;
+        showAdminError(err.message);
+      }
+      return;
+    }
     if (keoBtn || statusBtn) {
       const btn = keoBtn || statusBtn;
       if (keoBtn && keoBtn.dataset.keoAct === "unlist" && !confirm("Gỡ lịch này khỏi Tìm kèo? Nhóm vẫn giữ lịch và danh sách tên; chủ nhóm đăng lại được.")) return;
@@ -1927,7 +1979,7 @@
         </div>
         <p class="muted small" style="margin:0 0 10px;">Mỗi công tắc mặc định <strong>tắt</strong>. Đọc lời nhắc bên dưới, thử trên máy thật rồi mới bật.</p>
         ${[
-          ["bank_deeplink", "Nút “Mở app ngân hàng” (VietQR deeplink)", "Định dạng link lấy theo thư viện VietQR.Deeplink bên thứ ba, chưa có tài liệu chính thức của NAPAS. Chỉ vài app (BIDV, MB, OCB, TPBank…) tự điền số tiền + nội dung; app khác chỉ mở màn hình chính. Thử với app ngân hàng của bạn trước khi bật."],
+          ["bank_deeplink", "Nút “Mở app ngân hàng” (VietQR deeplink)", "Link mở app của VietQR (dl.vietqr.io), chưa có tài liệu chính thức của NAPAS. Theo danh sách của VietQR chỉ 5 app tự điền STK + số tiền + nội dung (MB, VietinBank, BIDV, ACB, OCB); app khác chỉ mở lên, nên trang chép sẵn thông tin để người trả dán. Người trả chọn app bằng logo, máy nhớ lựa chọn."],
           ["prize_draw", "Rút thăm quà có giá trị", "Quà có giá trị (ống cầu, voucher đối tác) có thể bị coi là khuyến mại có thưởng — cần hỏi luật về thể lệ / đăng ký trước khi bật. Quay may mắn trong buổi (ai mua nước) không cần công tắc này."],
           ["shuttle_redeem_orders", "Đổi điểm lấy ống cầu thật", "Bật là app gửi đơn đổi quà thật — cần có shop đồng ý giao, giá ống cầu và cách đối soát. Điểm tích vẫn chạy khi tắt."],
           ["open_discovery", "Tìm kèo cho người lạ + Thi đua giữa các nhóm", "Người lạ thấy lịch đánh của nhóm và xin vào; mục Thi đua hiện bảng xếp hạng các nhóm (chỉ nhóm có chủ nhóm bấm tham gia, chỉ tên nhóm và số tổng). Cần quy định chặn spam / báo xấu trước khi bật."],
@@ -2415,6 +2467,7 @@
       pro: null,
       redemptions: null,
       keo: null,
+    payReports: null,
       pendingAdOrder: null,
     });
     ["admin-todo-panel", "admin-orders-panel", "admin-stats-content", "admin-config-menu", "admin-config-fields"].forEach((id) => {

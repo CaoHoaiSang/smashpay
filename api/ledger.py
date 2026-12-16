@@ -7,7 +7,9 @@ from fastapi import HTTPException
 from api.paycodes import attach_settlement_codes
 from api.schemas import ExpenseIn
 from api.money_log import LOCK_DAYS, frozen_matches, frozen_states, is_locked, log_money, stored_state
+import promises
 from calculator import calculate_session_summary, session_is_settled
+from monetization import today_vn
 from session_passes import EARLIEST, allocate as allocate_passes, to_utc
 
 
@@ -260,8 +262,14 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
     reports: Dict[Any, Dict[str, Any]] = {}
     for r in cur.fetchall():
         reports.setdefault((int(r["from_member_id"]), int(r["to_member_id"])), {"id": int(r["id"]), "created_at": r["created_at"]})
+    # "Hẹn ngày chuyển" from the same page: the day the person who owes said they would pay.
+    cur.execute("SELECT from_member_id, to_member_id, due_on FROM pay_promises WHERE session_id = ?", (session_id,))
+    promised = {(int(r["from_member_id"]), int(r["to_member_id"])): r["due_on"] for r in cur.fetchall()}
+    today = today_vn()
     for st in settlements:
-        st["claim"] = None if int(st["is_paid"]) else reports.get((int(st["from_member_id"]), int(st["to_member_id"])))
+        key = (int(st["from_member_id"]), int(st["to_member_id"]))
+        st["claim"] = None if int(st["is_paid"]) else reports.get(key)
+        st["promise"] = None if int(st["is_paid"]) or key not in promised else promises.describe(promised[key], today)
 
     # Attach computed total to each expense for UI convenience
     computed_map = summary.get("expense_computed_totals", {})
@@ -725,6 +733,7 @@ def _outstanding_debts(fulls: List[Dict[str, Any]]) -> Dict[str, Any]:
                     "session_title": session.get("title") or "",
                     "played_at": session.get("played_at") or "",
                     "amount": int(st["amount"]),
+                    "promise": st.get("promise"),
                 }
             )
             sessions_with_debt.add(int(session["id"]))
@@ -732,6 +741,7 @@ def _outstanding_debts(fulls: List[Dict[str, Any]]) -> Dict[str, Any]:
     for (frm, to), pair in pairs.items():
         pair["items"].sort(key=lambda item: (item["played_at"], item["session_id"]))
         pair["reverse_total"] = pairs[(to, frm)]["total"] if (to, frm) in pairs else 0
+        pair["promise"] = promises.latest(pair["items"], today_vn())
         out.append(pair)
     out.sort(key=lambda p: (-p["total"], p["from_name"].lower(), p["to_name"].lower()))
     return {

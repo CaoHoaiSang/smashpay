@@ -17,7 +17,7 @@ from api.routes_matches import _load_matches, _member_names
 from api.routes_tournaments import _view as _tournament_view
 from database import db_cursor
 from monetization import today_vn
-from rating import compute_ratings
+from rating import compute_ratings, rated_only
 
 router = APIRouter()
 
@@ -129,7 +129,7 @@ def group_recap(
         session_ids = [int(r["id"]) for r in cur.fetchall()]
         sessions = [_session_input(_load_session_full(cur, sid, group_id)) for sid in session_ids]
 
-        matches = _load_matches(cur, group_id)
+        matches = rated_only(_load_matches(cur, group_id))  # giao hữu: no wins, streaks or Elo
         games = recap.match_recap(matches, compute_ratings(matches)["deltas"], span["start"], span["end"])
 
         cur.execute(
@@ -212,7 +212,7 @@ def session_highlights(session_id: int, access: Dict[str, Any] = Depends(require
         day = str(row["played_at"] or "")[:10]
         names = _member_names(cur, group_id)
 
-        matches = _load_matches(cur, group_id)
+        matches = rated_only(_load_matches(cur, group_id))
         night = recap.night_highlights(recap.match_recap(matches, compute_ratings(matches)["deltas"], day, day))
 
         # First-timers: in this evening and in no earlier evening of the group. On the

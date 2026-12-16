@@ -8,6 +8,8 @@ from rating import (
     game_valid,
     leaderboard,
     match_points,
+    player_profile,
+    rated_only,
     summarize_sets,
 )
 
@@ -134,6 +136,25 @@ class ComputeRatingsTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in rows], ["Chi", "Bình", "An"])
         self.assertEqual([r["rank"] for r in rows], [1, 2, 3])
         self.assertNotIn(9, [r["member_id"] for r in rows])
+
+    def test_friendly_match_moves_nobody(self):
+        """Giao hữu: a 0-point delta, no match/win/form for anyone, and the next rated
+        match is worth exactly what it would be without it."""
+        friendly = {**m(1, [1], [2], "B"), "friendly": True}
+        result = compute_ratings([friendly, m(2, [1], [2], "A")])
+        alone = compute_ratings([m(2, [1], [2], "A")])
+        self.assertEqual(result["deltas"][1]["a"], 0)
+        self.assertEqual(result["deltas"][1]["b"], 0)
+        self.assertTrue(result["deltas"][1]["friendly"])
+        self.assertEqual(result["deltas"][1]["rating_a"], BASE_RATING)
+        self.assertEqual(result["players"], alone["players"])
+        only_friendly = compute_ratings([friendly])
+        self.assertTrue(all(p["matches"] == 0 and p["rating"] == BASE_RATING for p in only_friendly["players"].values()))
+        self.assertEqual(leaderboard(only_friendly["players"]), [])
+        self.assertEqual(rated_only([friendly, m(2, [1], [2], "A")]), [m(2, [1], [2], "A")])
+        profile = player_profile([friendly, m(2, [1], [2], "A")], result["deltas"], 1)
+        self.assertEqual([h["match_id"] for h in profile["history"]], [2])
+        self.assertEqual(profile["records"]["singles"]["played"], 1)
 
 
 class SetScoreTests(unittest.TestCase):

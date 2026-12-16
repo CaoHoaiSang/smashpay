@@ -94,6 +94,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "notice_switch",
         "discover_open",
         "host_tool",
+        "theme",  # Giao diện: auto / light / dark picked in Nhóm → Cài đặt
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -672,16 +673,46 @@ FEATURE_SWITCHES = (
     "autopay",  # Đợt 8.10: new SePay connections (groups already connected keep working)
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
+# Bank apps the "Mở app ngân hàng" picker offers, most used first. Taken from VietQR's own
+# public lists (api.vietqr.io/v2/android-app-deeplinks and /ios-app-deeplinks, read
+# 16/12/2026; apps on both phones only). `autofill`: the app opens on a transfer with the
+# account, amount and note filled in (VietQR's flag); the others only open, so the page copies
+# the transfer details first for the person to paste. Logos: cdn.vietqr.io/bank-app-icon/<id>.
+# MoMo and ZaloPay are not in VietQR's lists, so they are not offered.
 DEEPLINK_APPS = (
-    # Apps that fill in account, amount and note from the link (per the VietQR.Deeplink
-    # client library); other banks only open their home or scan screen.
-    {"id": "bidv", "name": "BIDV SmartBanking"},
-    {"id": "mb", "name": "MB Bank"},
-    {"id": "ocb", "name": "OCB OMNI"},
-    {"id": "tpb", "name": "TPBank Mobile"},
-    {"id": "cake", "name": "Cake"},
-    {"id": "momo", "name": "MoMo"},
-    {"id": "zalopay", "name": "ZaloPay"},
+    {"id": "mb", "name": "MB Bank", "short": "MB", "autofill": True},
+    {"id": "vcb", "name": "VCB Digibank", "short": "VCB", "autofill": False},
+    {"id": "vba", "name": "Agribank Plus", "short": "Agribank", "autofill": False},
+    {"id": "icb", "name": "VietinBank iPay", "short": "VietinBank", "autofill": True},
+    {"id": "bidv", "name": "BIDV SmartBanking", "short": "BIDV", "autofill": True},
+    {"id": "tcb", "name": "Techcombank Mobile", "short": "Techcom", "autofill": False},
+    {"id": "vpb", "name": "VPBank NEO", "short": "VPBank", "autofill": False},
+    {"id": "cake", "name": "Cake", "short": "Cake", "autofill": False},
+    {"id": "ocb", "name": "OCB OMNI", "short": "OCB", "autofill": True},
+    {"id": "tpb", "name": "TPBank Mobile", "short": "TPBank", "autofill": False},
+    {"id": "acb", "name": "ACB ONE", "short": "ACB", "autofill": True},
+    {"id": "lpb", "name": "LPBank", "short": "LPBank", "autofill": False},
+    {"id": "timo", "name": "Timo", "short": "Timo", "autofill": False},
+    {"id": "vib-2", "name": "MyVIB", "short": "VIB", "autofill": False},
+    {"id": "hdb", "name": "HDBank", "short": "HDBank", "autofill": False},
+    {"id": "shb", "name": "SHB SAHA", "short": "SHB", "autofill": False},
+    {"id": "seab", "name": "SeAMobile", "short": "SeABank", "autofill": False},
+    {"id": "shbvn", "name": "Shinhan SOL", "short": "Shinhan", "autofill": False},
+    {"id": "scb", "name": "SCB Mobile Banking", "short": "SCB", "autofill": False},
+    {"id": "abb", "name": "ABBank", "short": "ABBank", "autofill": False},
+    {"id": "eib", "name": "Eximbank EDigi", "short": "Eximbank", "autofill": False},
+    {"id": "coopbank", "name": "Co-opBank Mobile", "short": "Co-opBank", "autofill": False},
+    {"id": "pvcb", "name": "PVConnect", "short": "PVcomBank", "autofill": False},
+    {"id": "wvn", "name": "Woori WON", "short": "Woori", "autofill": False},
+    {"id": "klb", "name": "KienlongBank Plus", "short": "Kienlong", "autofill": False},
+    {"id": "bvb", "name": "BAOVIET Smart", "short": "BaoViet", "autofill": False},
+    {"id": "vab", "name": "Vietbank Digital", "short": "Vietbank", "autofill": False},
+    {"id": "ncb", "name": "NCB iziMobile", "short": "NCB", "autofill": False},
+    {"id": "acb-biz", "name": "ACB ONE Biz", "short": "ACB Biz", "autofill": False},
+    {"id": "mbv", "name": "MBV Bank", "short": "MBV", "autofill": False},
+    {"id": "pbvn", "name": "PB engage VN", "short": "Public Bank", "autofill": False},
+    {"id": "sgicb", "name": "SAIGONBANK Smart", "short": "Saigonbank", "autofill": False},
+    {"id": "cimb", "name": "Octo by CIMB", "short": "CIMB", "autofill": False},
 )
 
 

@@ -44,6 +44,22 @@ def note_with_code(code: Optional[str], note: str, limit: int = 50) -> str:
     return f"{code} {note}".strip()[:limit]
 
 
+def same_account(member_account: Any, *reported: Any) -> bool:
+    """SePay names the account the money came into (`accountNumber`, and `subAccount` when
+    the payer used a virtual account). One SePay login can link several bank accounts to the
+    same webhook, so a code is only trusted when the money reached the member's own account.
+    True when one of the reported numbers is the member's, or when SePay sent none."""
+
+    def clean(value: Any) -> str:
+        return re.sub(r"[^0-9A-Za-z]", "", str(value or "")).upper()
+
+    seen = [clean(x) for x in reported if clean(x)]
+    if not seen:
+        return True
+    mine = clean(member_account)
+    return bool(mine) and mine in seen
+
+
 def parse_amount(raw: Any) -> int:
     try:
         value = int(round(float(raw)))

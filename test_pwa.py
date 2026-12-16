@@ -63,9 +63,10 @@ def test_service_worker_at_the_root_stores_nothing():
 
 
 def test_notification_permission_is_asked_only_from_the_push_buttons():
-    """Đợt 8.5: never on page open. The one prompt lives in pushSubscribe, which only two
-    buttons reach: "Bật báo" (data-push="on" → enablePush) and, since 15/12/2026, "Bật nhắc"
-    in Kho cầu (data-shuttle-remind="on" → enableStockPush)."""
+    """Đợt 8.5: never on page open. The one prompt lives in pushSubscribe, which only three
+    buttons reach: "Bật báo" (data-push="on" → enablePush), since 15/12/2026 "Bật nhắc"
+    in Kho cầu (data-shuttle-remind="on" → enableStockPush), and since 12/2026 "Bật báo trận"
+    on an open tournament page (data-ot-push="on" → otEnablePush)."""
     import re
 
     app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
@@ -77,8 +78,12 @@ def test_notification_permission_is_asked_only_from_the_push_buttons():
     def callers(name):
         return [m.start() for m in re.finditer(name + r"\(", app_js) if not app_js[max(0, m.start() - 15):m.start()].endswith("async function ")]
 
-    assert len(callers("pushSubscribe")) == 2
+    # 12/2026: a third button, "Bật báo trận" on an open tournament's page (data-ot-push="on").
+    assert len(callers("pushSubscribe")) == 3
     assert 'await pushSubscribe("turn")' in app_js and 'await pushSubscribe("stock")' in app_js
+    assert 'await pushSubscribe("match", ' in app_js
+    assert len(callers("otEnablePush")) == 1
+    assert 'otPush.dataset.otPush === "on" ? otEnablePush() : otDisablePush()' in app_js
     assert len(callers("enablePush")) == 1
     assert 'if (action === "on") return enablePush();' in app_js
     assert len(callers("enableStockPush")) == 1

@@ -4832,6 +4832,13 @@ body:not(.is-owner) .group-role-badge {
   border: 1px solid #a7f3d0;
 }
 
+.group-owner-rotate {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--text-muted, #78716c);
+}
+
 .group-code-owner {
   background: #fae8ff;
   color: #86198f;
@@ -8293,6 +8300,45 @@ body.is-pro-group .tip-nudge {
 .match-sub .btn-ghost-danger {
   padding: 2px 8px !important;
   font-size: 12px !important;
+}
+
+/* Giao hữu (12/2026): a lilac pill instead of ± points */
+.match-friendly {
+  display: inline-block;
+  padding: 1px 8px;
+  margin-right: 2px;
+  border-radius: 999px;
+  background: #f3e8ff;
+  color: #7c3aed;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.save-match-friendly {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 4px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.save-match-friendly input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  flex: none;
+  accent-color: #7c3aed;
+}
+
+.save-match-friendly:has(input:checked) {
+  border-color: #c4b5fd;
+  background: #faf5ff;
 }
 
 .ranking-more {
@@ -15794,6 +15840,161 @@ button.ot-sched-m:hover {
   margin: 8px 0;
   font-weight: 600;
 }
+/* Hẹn ngày chuyển (12/2026) */
+.promise-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: #075985;
+}
+.promise-note .ico {
+  width: 18px;
+  height: 18px;
+}
+.promise-note.is-late {
+  color: var(--text-muted, #78716c);
+}
+.pay-promise-link {
+  margin: 8px 0 0;
+  text-align: center;
+}
+.pay-promise-link .btn-link-tip {
+  font-size: 0.85rem;
+}
+.pay-promise {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f0f9ff;
+  color: #075985;
+  font-size: 0.88rem;
+}
+.pay-promise .ico {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+.pay-promise p {
+  margin: 0;
+  line-height: 1.4;
+}
+.pay-promise.is-open {
+  display: block;
+  background: #f8fafc;
+  border: 1px solid var(--border, #e5e7eb);
+  color: inherit;
+}
+.pay-promise.is-open p {
+  margin-bottom: 8px;
+}
+.pay-promise-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pay-promise-chips .chip-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 14px;
+  line-height: 1.2;
+}
+.pay-promise-chips .chip-btn small {
+  font-size: 0.72rem;
+  color: var(--text-muted, #78716c);
+}
+.pay-promise-other {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 4px;
+  font-size: 0.85rem;
+}
+.pay-promise-other input {
+  width: auto;
+  padding: 4px 8px;
+}
+/* Trust box + "Báo cáo trang này" (12/2026) */
+.pay-summary:has(+ .pay-trust) {
+  margin-bottom: 6px;
+}
+.pay-trust {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid #ccfbf1;
+  border-radius: 12px;
+  font-size: 0.86rem;
+  color: #115e59;
+}
+.pay-trust .ico {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.pay-trust p {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pay-trust small {
+  color: #92400e;
+  line-height: 1.35;
+}
+.pay-trust.is-new {
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+.pay-report-link {
+  margin: 14px 0 0;
+  text-align: center;
+}
+.pay-report-link .btn-link-tip {
+  color: var(--text-muted, #78716c);
+  font-size: 0.82rem;
+}
+.pay-report {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 14px;
+  font-size: 0.88rem;
+}
+.pay-report p {
+  margin: 0 0 8px;
+  line-height: 1.4;
+}
+.pay-report.is-sent {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+}
+.pay-report.is-sent p {
+  margin: 0;
+}
+.pay-report-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pay-report-reasons .chip-btn.active {
+  border-color: #f59e0b;
+  background: #fef3c7;
+  color: #92400e;
+}
+.pay-report-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
 .fundpub-me [data-pay-switch] {
   margin-left: auto;
 }
@@ -17707,7 +17908,8 @@ html::-webkit-scrollbar-track {
 .league-rules li { margin-bottom: 6px; }
 
 /* ===== Báo "Đến lượt bạn" khi tắt app (Đợt 8.5 Web Push) ===== */
-.pairing-push {
+.pairing-push,
+.ot-push {
   margin: 4px 0 12px;
   padding: 10px 12px;
   border-radius: 14px;
@@ -17716,9 +17918,13 @@ html::-webkit-scrollbar-track {
   font-size: 0.9rem;
   color: #78350f;
 }
-.pairing-push p { margin: 0 0 6px; }
-.pairing-push p:last-child { margin-bottom: 0; }
-.pairing-push .ico { width: 20px; height: 20px; vertical-align: -5px; }
+.pairing-push p,
+.ot-push p { margin: 0 0 6px; }
+.pairing-push p:last-child,
+.ot-push p:last-child { margin-bottom: 0; }
+.ot-push { margin-top: 12px; }
+.pairing-push .ico,
+.ot-push .ico { width: 20px; height: 20px; vertical-align: -5px; }
 .pairing-push-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pairing-push-actions .is-primary { background: #059669; color: #fff; border-color: #059669; }
 .pairing-push select { width: 100%; margin-top: 4px; }
@@ -18807,22 +19013,360 @@ button.ck-row {
   margin: 0;
 }
 
-/* Under a QR: one grid of equal pills (two per row), then one full-width main button. */
-.pay-grid {
+/* Under a QR (16/12/2026, layout of the mockup the owner approved, colours of the app's
+   pastel style): QR thumbnail left + details right, "Chép thông tin" (mint), the payer's bank
+   app, Lưu (sky) · Gửi (pink), then "Mình đã chuyển" (deep green). */
+.pay-card {
+  background: linear-gradient(180deg, #f0fdf9 0%, #ffffff 150px);
+  border: 1px solid #ccfbf1;
+  border-radius: 22px;
+  box-shadow: 0 10px 24px -14px rgba(13, 148, 136, 0.45);
+  gap: 10px;
+}
+.pay-top {
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+.pay-top:not(:has(.pay-qr-thumb)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pay-qr-thumb {
+  position: relative;
+  display: block;
+  width: 118px;
+  padding: 6px;
+  border: 2px solid #a7f3d0;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 6px 14px -8px rgba(5, 150, 105, 0.5);
+  cursor: zoom-in;
+}
+.pay-qr-thumb .pay-qr {
   width: 100%;
+  margin: 0;
+  border-radius: 10px;
+}
+.pay-qr-zoom {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: #fef9c3;
+  border: 2px solid #fde047;
+  color: #854d0e;
+  font-size: 13px;
+  font-weight: 800;
+}
+.pay-top.is-zoomed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pay-top.is-zoomed .pay-qr-thumb {
+  width: min(280px, 100%);
+  margin: 0 auto;
+  cursor: zoom-out;
+}
+.pay-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #44403c;
+}
+.pay-info small {
+  color: #78716c;
+  font-size: 12px;
+}
+.pay-info .pay-amount {
+  font-size: 1.45rem;
+  line-height: 1.2;
+  color: #047857;
+}
+.pay-holder {
+  font-weight: 600;
+  color: #1c1917;
+  overflow-wrap: anywhere;
+}
+.pay-accno {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pay-accno b {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 0.3px;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+.pay-note {
+  color: #78716c;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.pay-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #047857;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pay-auto .ico {
+  width: 18px;
+  height: 18px;
+}
+.pay-copyall {
+  width: 100%;
+}
+.pay-copyall-btn {
+  width: 100%;
+  min-height: 50px;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(135deg, #34d399 0%, #10b981 100%);
+  color: #fff;
+  font-weight: 800;
+  font-size: 14.5px;
+  white-space: nowrap;
+  box-shadow: 0 8px 16px -8px rgba(16, 185, 129, 0.75);
+}
+.pay-copyall-btn:hover {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+}
+.pay-copyall-btn.is-copied {
+  background: #d1fae5;
+  color: #065f46;
+  box-shadow: none;
+}
+.pay-btn-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: #fff;
+}
+.pay-btn-ico img {
+  width: 20px;
+  height: 20px;
+}
+.pay-hint {
+  margin: 6px 8px 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #78716c;
+}
+.pay-mini-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  margin: -4px 0 -4px 4px;
+  padding: 0;
+  border: 1.5px solid #a7f3d0;
+  border-radius: 999px;
+  background: #ecfdf5;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.pay-mini-copy img {
+  width: 18px;
+  height: 18px;
+}
+.pay-pill {
+  min-height: 46px;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 999px;
+  border: 1.5px solid #bbf7d0;
+  background: #fff;
+  color: #065f46;
+  font-weight: 700;
+  font-size: 14px;
+  text-decoration: none;
+}
+.pay-pill .ico {
+  width: 24px;
+  height: 24px;
+}
+.pay-pill:hover {
+  background: #f0fdf4;
+}
+.pay-pill-sky {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+  color: #075985;
+}
+.pay-pill-sky:hover {
+  background: #e0f2fe;
+}
+.pay-pill-pink {
+  border-color: #fbcfe8;
+  background: #fdf2f8;
+  color: #9d174d;
+}
+.pay-pill-pink:hover {
+  background: #fce7f3;
+}
+.pay-twin {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+  width: 100%;
 }
-.pay-grid .btn {
-  min-height: 44px;
+.pay-twin .btn {
   padding: 8px 10px;
-  justify-content: center;
   white-space: nowrap;
-  font-size: 13.5px;
 }
-.pay-grid .btn:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
+.pay-bankapp {
+  display: block;
+  width: 100%;
+}
+.pay-bankapp-row {
+  display: flex;
+  gap: 8px;
+}
+.pay-bankapp-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pay-bankapp-open:hover {
+  background: #d1fae5;
+}
+.pay-bankapp > .pay-bankapp-open {
+  width: 100%;
+}
+.pay-bankapp-change {
+  flex: 0 0 auto;
+  min-width: 72px;
+}
+.pay-bankapp-open .bankapp-logo,
+.pay-bankapp-open .ico {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+.pay-bankapp.is-picking {
+  padding: 14px 12px 12px;
+  border: 1.5px dashed #a7f3d0;
+  border-radius: 20px;
+  background: #f0fdfa;
+}
+.bankapp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  color: #065f46;
+}
+.bankapp-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 6px;
+  margin-top: 12px;
+}
+.bankapp-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 2px 6px;
+  border: 1.5px solid transparent;
+  border-radius: 16px;
+  background: transparent;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: #44403c;
+  text-align: center;
+  cursor: pointer;
+}
+.bankapp-item span:not(.bankapp-logo) {
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.bankapp-item:hover,
+.bankapp-item.is-on {
+  border-color: #a7f3d0;
+  background: #fff;
+}
+.bankapp-item .bankapp-logo {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 3px 8px -4px rgba(15, 23, 42, 0.35);
+}
+.bankapp-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 800;
+  color: #0d9488;
+}
+.bankapp-tag {
+  position: absolute;
+  top: -5px;
+  right: -2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef9c3;
+  border: 1px solid #fde047;
+  color: #854d0e;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.pay-hint .bankapp-tag {
+  position: static;
+}
+.pay-paid {
+  width: 100%;
+  min-height: 52px;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #059669 0%, #065f46 100%);
+  color: #fff;
+  font-weight: 800;
+  font-size: 15.5px;
+  box-shadow: 0 10px 18px -10px rgba(6, 95, 70, 0.85);
+}
+.pay-paid:hover {
+  background: linear-gradient(135deg, #047857 0%, #064e3b 100%);
+}
+.pay-paid:disabled {
+  background: #d1fae5;
+  color: #065f46;
+  box-shadow: none;
+  opacity: 1;
+  cursor: default;
 }
 #modal-qr .qr-quick {
   width: 100%;
@@ -18836,4 +19380,16 @@ button.ck-row {
 #modal-qr .qr-actions .btn {
   min-height: 46px;
   font-size: 15px;
+}
+@media (max-width: 350px) {
+  .pay-copyall-btn {
+    font-size: 13px;
+    white-space: normal;
+  }
+  .pay-top {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+  .pay-qr-thumb {
+    width: 96px;
+  }
 }

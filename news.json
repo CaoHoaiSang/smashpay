@@ -1,6 +1,30 @@
 {
-  "_doc": "Bản tin trong tab Khám phá. Mỗi tin một dòng: id (không đổi), date (YYYY-MM-DD, giờ Việt Nam — tin chỉ hiện từ ngày này), kind (feature = tính năng mới của SmashPay, tip = mẹo từ Tư vấn cầu lông, rules = luật), title, body, cta {label, action, arg} tùy chọn. action: advisor (arg = racket | gear | rules), recap (arg = month | year), tab (arg = session | scoreboard[:match|tour] | discover[:giai|tin|uu] | stats | members). Chỉ viết tin về tính năng đã chạy thật; không đặt link ngoài, không quảng cáo (quảng cáo ở mục Ưu đãi, có nhãn).",
+  "_doc": "Bản tin trong tab Khám phá. Mỗi tin một dòng: id (không đổi), date (YYYY-MM-DD, giờ Việt Nam — tin chỉ hiện từ ngày này), kind (feature = tính năng mới của SmashPay, tip = mẹo từ Tư vấn cầu lông, rules = luật), title, body, cta {label, action, arg} tùy chọn. action: advisor (arg = racket | gear | rules), recap (arg = month | year), tab (arg = session | scoreboard[:match|tour] | discover[:giai|tin|uu|tuvan] | stats | members[:people|money|setup]). Chỉ viết tin về tính năng đã chạy thật; không đặt link ngoài, không quảng cáo (quảng cáo ở mục Ưu đãi, có nhãn).",
   "items": [
+    {
+      "id": "name-claim",
+      "date": "2026-12-16",
+      "kind": "feature",
+      "title": "Số tài khoản của bạn, chỉ bạn đổi được",
+      "body": "Đăng nhập rồi chọn tên mình trong nhóm, host xác nhận một lần. Từ đó chỉ chính bạn đổi được số tài khoản nhận tiền của tên này, kể cả host cũng không đổi hộ được. Chọn nhầm thì bấm \"Không phải tôi\".",
+      "cta": {"label": "Đăng nhập & nhận tên", "action": "tab", "arg": "members:setup"}
+    },
+    {
+      "id": "taste-profile",
+      "date": "2026-12-16",
+      "kind": "feature",
+      "title": "Gợi ý hợp với lối đánh của bạn",
+      "body": "Tư vấn tự nhớ những gì bạn chọn, chỉ lưu trên máy bạn. Khi đã chắc, app hỏi bạn một lần; bạn đồng ý mới có thẻ \"Hợp với bạn\": vợt, cước, bài nên tập. Sửa, xoá hay tắt lúc nào cũng được.",
+      "cta": {"label": "Mở Tư vấn", "action": "tab", "arg": "discover:tuvan"}
+    },
+    {
+      "id": "shuttle-alerts",
+      "date": "2026-12-16",
+      "kind": "feature",
+      "title": "Kho cầu báo trước khi hết",
+      "body": "App biết nhóm thường dùng mấy quả một buổi. Kho không đủ cho buổi tới là báo ngay, kèm số ống cần mua. Bấm \"Bật nhắc\" ở thẻ Kho cầu để được nhắc thêm 2 ngày và 1 ngày trước buổi đánh. Nhiều loại cầu thì mỗi loại giữ giá riêng.",
+      "cta": {"label": "Xem Kho cầu", "action": "tab", "arg": "members:money"}
+    },
     {
       "id": "pay-link",
       "date": "2026-12-13",

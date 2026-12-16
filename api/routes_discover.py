@@ -23,8 +23,9 @@ ACTIONS = {
     "advisor": {"racket", "gear", "rules"},
     "recap": {"month", "year"},
     "tab": {
-        "session", "scoreboard", "scoreboard:match", "scoreboard:tour", "stats", "members",
-        "discover", "discover:giai", "discover:tin", "discover:uu",
+        "session", "scoreboard", "scoreboard:match", "scoreboard:tour", "stats",
+        "members", "members:people", "members:money", "members:setup",
+        "discover", "discover:giai", "discover:tin", "discover:uu", "discover:tuvan",
     },
 }
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
