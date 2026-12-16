@@ -59,11 +59,11 @@ def _hook(client, token, member_id):
     return next(h for h in res.json()["hooks"] if h["member_id"] == member_id)
 
 
-def _send(client, hook, content, amount, sepay_id=None, key=None, kind="in"):
+def _send(client, hook, content, amount, sepay_id=None, key=None, kind="in", account="0011223344", sub=None):
     if sepay_id is None:
         SEPAY_ID[0] += 1
         sepay_id = SEPAY_ID[0]
-    body = {"id": sepay_id, "gateway": "Vietcombank", "transactionDate": "2026-12-12 21:30:00", "accountNumber": "0011223344",
+    body = {"id": sepay_id, "gateway": "Vietcombank", "transactionDate": "2026-12-12 21:30:00", "accountNumber": account, "subAccount": sub,
             "code": None, "content": content, "transferType": kind, "transferAmount": amount, "accumulated": 9999999,
             "referenceCode": f"FT{sepay_id}", "description": f"BankAPINotify {content}"}
     path = "/api/hooks/sepay/" + hook["webhook_url"].rsplit("/", 1)[1]
@@ -219,3 +219,27 @@ def test_switch_off_blocks_new_links_but_connected_groups_keep_working():
         assert transfers and not any(s.get("pay_code") for s in transfers)
         mark = client.patch(f"/api/settlements/{transfers[0]['id']}", headers=_auth(other), json={"is_paid": True})
         assert mark.status_code == 200
+
+
+def test_money_into_another_linked_account_pays_nothing():
+    """One SePay login can link several bank accounts to one webhook (16/12/2026): a code only
+    counts when the money reached the connected member's own account."""
+    with TestClient(app) as client:
+        token, ids = _group(client, "CLB Nhiều Tài Khoản")
+        sid = _session(client, token, ids, "Cầu T7")
+        hook = _hook(client, token, ids["Tú"])
+        code = _st(client, token, sid, ids["Lan"])["pay_code"]
+
+        assert _send(client, hook, f"{code} LAN", 100000, account="9999888877").status_code == 200
+        assert _st(client, token, sid, ids["Lan"])["is_paid"] == 0
+        event = client.get("/api/autopay", headers=_auth(token)).json()["events"][0]
+        assert event["result"] == "wrong_account" and "…8877" in event["detail"]
+
+        # Paid into a virtual account of Tú's: SePay reports Tú's number as the sub-account.
+        assert _send(client, hook, f"{code} LAN", 100000, account="5550001111", sub="0011223344").status_code == 200
+        assert _st(client, token, sid, ids["Lan"])["is_paid"] == 1
+
+        # Nothing reported at all (an older payload): still matched by the code, as before.
+        minh = _st(client, token, sid, ids["Minh"])["pay_code"]
+        assert _send(client, hook, f"{minh} MINH", 100000, account=None).status_code == 200
+        assert _st(client, token, sid, ids["Minh"])["is_paid"] == 1

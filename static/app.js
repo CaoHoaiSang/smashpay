@@ -45,19 +45,20 @@ const ICONS = {
   plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="svg-icon"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>`,
 };
 
+// Liquid Glass (17/12/2026): soft two-tone gradients like the approved mockup, white initials.
 const AVATAR_PALETTES = [
-  { bg: "linear-gradient(135deg, #10b981 0%, #059669 100%)", color: "#ffffff", shadow: "rgba(16, 185, 129, 0.3)" },
-  { bg: "linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)", color: "#ffffff", shadow: "rgba(59, 130, 246, 0.3)" },
-  { bg: "linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)", color: "#ffffff", shadow: "rgba(139, 92, 246, 0.3)" },
-  { bg: "linear-gradient(135deg, #f59e0b 0%, #d97706 100%)", color: "#ffffff", shadow: "rgba(245, 158, 11, 0.3)" },
-  { bg: "linear-gradient(135deg, #ec4899 0%, #be185d 100%)", color: "#ffffff", shadow: "rgba(236, 72, 153, 0.3)" },
-  { bg: "linear-gradient(135deg, #06b6d4 0%, #0e7490 100%)", color: "#ffffff", shadow: "rgba(6, 182, 212, 0.3)" },
-  { bg: "linear-gradient(135deg, #6366f1 0%, #4338ca 100%)", color: "#ffffff", shadow: "rgba(99, 102, 241, 0.3)" },
-  { bg: "linear-gradient(135deg, #14b8a6 0%, #0f766e 100%)", color: "#ffffff", shadow: "rgba(20, 184, 166, 0.3)" },
-  { bg: "linear-gradient(135deg, #f97316 0%, #c2410c 100%)", color: "#ffffff", shadow: "rgba(249, 115, 22, 0.3)" },
-  { bg: "linear-gradient(135deg, #a855f7 0%, #7e22ce 100%)", color: "#ffffff", shadow: "rgba(168, 85, 247, 0.3)" },
-  { bg: "linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)", color: "#ffffff", shadow: "rgba(14, 165, 233, 0.3)" },
-  { bg: "linear-gradient(135deg, #84cc16 0%, #4d7c0f 100%)", color: "#ffffff", shadow: "rgba(132, 204, 22, 0.3)" },
+  { bg: "linear-gradient(160deg, #6ee7c8, #1fbf98)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #8ec5fc, #5a8dee)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #a18cd1, #7f6cf0)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #ffd36e, #f6a43a)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #ff9a8b, #ff6a88)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #5ee7df, #28b8d5)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #b8a6ff, #8b7bff)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #4fd1c5, #2c9fae)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #ffb88c, #ff8460)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #e5a1ff, #b86bf0)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #7cc8ff, #3d9be9)", color: "#ffffff" },
+  { bg: "linear-gradient(160deg, #b6e38a, #7cc45a)", color: "#ffffff" },
 ];
 
 function getAvatarStyle(name, id = null) {
@@ -74,7 +75,7 @@ function getAvatarStyle(name, id = null) {
     idx = (hash >>> 0) % AVATAR_PALETTES.length;
   }
   const p = AVATAR_PALETTES[idx];
-  return `background: ${p.bg}; color: ${p.color}; box-shadow: 0 2px 6px ${p.shadow}; border: 1.5px solid rgba(255, 255, 255, 0.7);`;
+  return `background: ${p.bg}; color: ${p.color}; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);`;
 }
 
 const CAT_META = {
@@ -701,6 +702,7 @@ function animateCopyButtonSuccess(btn) {
 
 // ----- Mã chủ nhóm: hiện rõ ngay sau khi tạo nhóm (trước đây chỉ một dòng nhắc chạy qua) -----
 const OWNER_CODE_SAVED_KEY = "smashpay.ownerCodeSaved";
+let ownerCodeMode = false;
 
 function ownerCodeText() {
   const g = state.group || {};
@@ -710,14 +712,35 @@ function ownerCodeText() {
 function openOwnerCodeModal(fresh = false) {
   const g = state.group;
   if (!g || g.role !== "owner" || !g.owner_code) return;
-  document.getElementById("owner-code-lead").textContent = fresh
-    ? `Đã tạo nhóm "${g.name}". Lưu mã chủ nhóm ngay để không mất quyền khi đổi máy.`
-    : `Mã chủ nhóm của "${g.name}".`;
+  // fresh: true = group just created, "rotated" = the code was just changed.
+  document.getElementById("owner-code-lead").textContent =
+    fresh === "rotated"
+      ? `Đã đổi mã chủ nhóm của "${g.name}". Mã cũ không dùng được nữa — lưu mã mới này ngay.`
+      : fresh
+        ? `Đã tạo nhóm "${g.name}". Lưu mã chủ nhóm ngay để không mất quyền khi đổi máy.`
+        : `Mã chủ nhóm của "${g.name}".`;
   document.getElementById("owner-code-value").textContent = g.owner_code;
   // Web Share opens Zalo's share sheet on phones; elsewhere this button just copies.
   document.getElementById("btn-owner-code-share").textContent = navigator.share ? "Gửi vào Cloud của tôi (Zalo)" : "Sao chép kèm lời dặn";
   openModal("modal-owner-code");
-  trackMonetizationEvent("owner_code", fresh ? "open_new" : "open");
+  ownerCodeMode = fresh;
+  trackMonetizationEvent("owner_code", fresh === "rotated" ? "open_rotated" : fresh ? "open_new" : "open");
+}
+
+// Mã chủ nhóm bị lộ (12/2026): a new code; hosts keep their place, the old code stops working.
+async function rotateOwnerCode() {
+  if (!state.group || state.group.role !== "owner") return;
+  const ask =
+    "Đổi mã chủ nhóm?\n\nMã cũ không vào được nữa. Các máy đang là chủ nhóm vẫn giữ quyền.\n" +
+    "Nếu có máy lạ đã vào bằng mã cũ: bấm Duyệt máy rồi gỡ máy đó.";
+  if (!confirm(ask)) return;
+  try {
+    state.group = await api("/api/group/owner-code/rotate", { method: "POST" });
+    renderGroupBar();
+    openOwnerCodeModal("rotated");
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 function markOwnerCodeSaved() {
@@ -751,7 +774,7 @@ function bindOwnerCodeModal() {
   document.getElementById("btn-owner-code-done")?.addEventListener("click", () => {
     markOwnerCodeSaved();
     closeModal("modal-owner-code");
-    showToast("Bấm Mời ở đầu trang để gửi link vào nhóm.");
+    showToast(ownerCodeMode === "rotated" ? "Đã lưu mã chủ nhóm mới." : "Bấm Mời ở đầu trang để gửi link vào nhóm.");
   });
 }
 
@@ -1433,6 +1456,7 @@ function bindGroupEvents() {
       }
     });
   }
+  document.getElementById("btn-rotate-owner")?.addEventListener("click", rotateOwnerCode);
   const rotateBtn = document.getElementById("btn-rotate-invite");
   if (rotateBtn) {
     rotateBtn.addEventListener("click", async () => {
@@ -1983,6 +2007,13 @@ function renderTopBar() {
     groupBtn.classList.toggle("hidden", !has);
     document.getElementById("top-group-name").textContent = has ? state.group.name || "Nhóm" : "";
   }
+  // Đầu trang kiểu B: the group name sits in a chip beside each tab's large title.
+  document.querySelectorAll("[data-group-chip]").forEach((chip) => {
+    chip.classList.toggle("hidden", !has);
+    const name = has ? state.group.name || "Nhóm" : "";
+    chip.querySelector(".group-chip-name").textContent = name;
+    chip.title = name ? `Nhóm ${name} · bấm để đổi nhóm` : "";
+  });
   document.getElementById("btn-top-bell")?.classList.toggle("hidden", !has);
   document.getElementById("btn-top-invite")?.classList.toggle("hidden", !has);
   const count = bellItems().filter((it) => it.counts).length;
@@ -2056,6 +2087,11 @@ function renderGroupSummary() {
 
 function bindTopBarEvents() {
   document.getElementById("btn-top-group")?.addEventListener("click", () => {
+    renderSavedGroupsModalList();
+    openModal("modal-switch-group");
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("[data-group-chip]")) return;
     renderSavedGroupsModalList();
     openModal("modal-switch-group");
   });
@@ -2853,7 +2889,10 @@ function newsLook(n) {
   else if (cta.action === "recap") icon = "recap";
   else if (cta.action === "tab") {
     const tab = arg.split(":")[0];
-    icon = { session: "bank", stats: "chart", scoreboard: "pairs", members: "piggy", discover: "gift" }[tab] || icon;
+    icon =
+      { "members:money": "tube", "members:setup": "key", "discover:tuvan": "foryou" }[arg] ||
+      { session: "bank", stats: "chart", scoreboard: "pairs", members: "piggy", discover: "gift" }[tab] ||
+      icon;
   }
   const tone = { feature: "mint", tip: "peach", rules: "lilac" }[n.kind] || "sky";
   return { icon, tone };
@@ -3450,7 +3489,102 @@ function setupCustomSelectEvents() {
 
 // ---------- Data Loading ----------
 
+// ---------- Giao diện sáng / tối (17/12/2026, mẫu Liquid Glass chủ web duyệt) ----------
+// "auto" follows the phone. index.html sets data-theme before the first paint; this keeps it in
+// step, colours the phone's status bar and fades softly when the person switches.
+const THEME_KEY = "smashpay.theme";
+const THEME_BAR = { light: "#f2f6f8", dark: "#070b10" };
+
+function themePref() {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === "light" || v === "dark" ? v : "auto";
+  } catch (_) {
+    return "auto";
+  }
+}
+
+function themeWanted(pref = themePref()) {
+  if (pref === "light" || pref === "dark") return pref;
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function paintThemeBar(mode) {
+  if (window.location.pathname.replace(/\/+$/, "") === "/quan-tri") return; // the admin app keeps its violet bar
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", THEME_BAR[mode] || THEME_BAR.light);
+}
+
+function applyTheme(animate = false) {
+  const root = document.documentElement;
+  const next = themeWanted();
+  paintThemeBar(next);
+  document.querySelectorAll("[data-theme-pick]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.themePick === themePref())));
+  if (root.dataset.theme === next) return;
+  const swap = () => {
+    root.dataset.theme = next;
+  };
+  const still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!animate || still) return swap();
+  if (document.startViewTransition) {
+    root.classList.add("theme-switching");
+    const t = document.startViewTransition(swap);
+    t.finished.finally(() => root.classList.remove("theme-switching"));
+    return;
+  }
+  root.classList.add("theme-fading"); // browsers without view transitions: colours ease over
+  swap();
+  setTimeout(() => root.classList.remove("theme-fading"), 500);
+}
+
+function setThemePref(pref) {
+  try {
+    if (pref === "auto") localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, pref);
+  } catch (_) {}
+  trackMonetizationEvent("theme", pref);
+  applyTheme(true);
+}
+
+// Thanh cuộn kiểu iOS (17/12/2026): the thumb only shows while something scrolls (theme.css §19).
+const scrollIndicatorTimers = new WeakMap();
+function bindScrollIndicators() {
+  document.addEventListener(
+    "scroll",
+    (e) => {
+      const t = e.target;
+      const el = !t || t === document || t === document.body ? document.documentElement : t;
+      if (!el.classList) return;
+      if (!el.classList.contains("is-scrolling")) el.classList.add("is-scrolling");
+      clearTimeout(scrollIndicatorTimers.get(el));
+      scrollIndicatorTimers.set(
+        el,
+        setTimeout(() => el.classList.remove("is-scrolling"), 900)
+      );
+    },
+    { capture: true, passive: true }
+  );
+}
+
+function bindTheme() {
+  bindScrollIndicators();
+  applyTheme(false);
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-theme-pick]");
+    if (b) setThemePref(b.dataset.themePick);
+  });
+  const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+  if (mq) {
+    const onChange = () => {
+      if (themePref() === "auto") applyTheme(true);
+    };
+    if (mq.addEventListener) mq.addEventListener("change", onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  }
+}
+
 async function initApp() {
+  bindTheme();
   registerServiceWorker();
   renderInstallCard();
   populateBankSelect();
@@ -8708,6 +8842,9 @@ const openTourState = {
   publicTimer: null, // refreshes the public page while matches are being called
   manageTimer: null, // refreshes the organiser view while referees work
   seenCalls: null, // "event:match:court" calls this phone was already told about
+  push: null, // Web Push for this phone in this tournament: {enabled, public_key, subscribed, can}
+  pushBusy: false,
+  pushNote: "",
 };
 const OT_GROUP_MIN = 3;
 const OT_GROUP_MAX = 8;
@@ -10012,6 +10149,87 @@ async function openPublicOpenTour(token) {
   renderPublicOpenTour();
   clearInterval(openTourState.publicTimer);
   openTourState.publicTimer = setInterval(otPublicTick, 30000);
+  otLoadPush();
+}
+
+// ----- Báo VĐV khi đã đóng trang (Web Push, 12/2026) -----
+// "Bật báo trận" in "Đăng ký của bạn": the server pushes when a referee calls this phone's
+// match to a court and when it is about to go on. Permission is asked only on that tap.
+async function otLoadPush() {
+  const token = openTourState.publicToken;
+  if (!token) return;
+  try {
+    const res = await fetch(`/api/public/open-tours/${token}/push`, { headers: { "X-Device-Key": signupDeviceKey() } });
+    if (!res.ok || token !== openTourState.publicToken) return;
+    openTourState.push = await res.json();
+    if (pushSupport() === "ok" && Notification.permission !== "granted") openTourState.push.subscribed = false;
+  } catch (_) {
+    return;
+  }
+  otRenderPushBox();
+}
+
+function otPushHtml(t) {
+  const push = openTourState.push;
+  const support = pushSupport();
+  if (!push || !push.enabled || !push.can || support === "no" || t.status === "finished") return "";
+  const bell = iconImg("bell", "ico");
+  let html;
+  if (support === "ios-install") {
+    html = `<p>${bell} <strong>Báo khi tới trận, kể cả khi đóng trang:</strong> trên iPhone bấm Chia sẻ → <em>Thêm vào MH chính</em>, mở SmashPay từ biểu tượng đó rồi mở lại link giải này để bật.</p>`;
+  } else if (push.subscribed) {
+    html = `<p>${bell} Máy này sẽ được báo khi trọng tài <strong>gọi bạn vào sân</strong> và khi <strong>sắp tới trận</strong>, kể cả khi đã đóng trang.</p>
+      <div class="pairing-push-actions"><button type="button" class="pill-btn-action" data-ot-push="off">Tắt báo</button></div>`;
+  } else if (Notification.permission === "denied") {
+    html = `<p>${bell} Trình duyệt đang chặn thông báo. Mở cài đặt trang (ổ khóa cạnh địa chỉ) → cho phép <em>Thông báo</em>, rồi tải lại trang.</p>`;
+  } else {
+    html = `<p>${bell} <strong>Báo khi tới trận</strong> — khi trọng tài gọi bạn vào sân, và khi chỉ còn vài trận trước bạn. Máy sẽ hỏi cho phép thông báo một lần.</p>
+      <div class="pairing-push-actions"><button type="button" class="pill-btn-action is-primary" data-ot-push="on" ${openTourState.pushBusy ? "disabled" : ""}>Bật báo trận</button></div>`;
+  }
+  return `<div class="ot-push" id="ot-push">${html}${openTourState.pushNote ? `<p class="small muted">${escapeHtml(openTourState.pushNote)}</p>` : ""}</div>`;
+}
+
+function otRenderPushBox() {
+  const t = openTourState.publicData;
+  const box = document.getElementById("ot-push");
+  const html = t ? otPushHtml(t) : "";
+  if (box) {
+    if (html) box.outerHTML = html;
+    else box.remove();
+  } else if (html) {
+    document.querySelector("#open-tour-public-body .ot-mine")?.insertAdjacentHTML("beforeend", html);
+  }
+}
+
+async function otEnablePush() {
+  const push = openTourState.push;
+  const token = openTourState.publicToken;
+  if (!push || !token || openTourState.pushBusy) return;
+  openTourState.pushBusy = true;
+  openTourState.pushNote = "";
+  otRenderPushBox();
+  try {
+    await pushSubscribe("match", { url: `/api/public/open-tours/${token}/push`, key: push.public_key });
+    push.subscribed = true;
+    showToast("🔔 Đã bật báo khi tới trận.");
+    trackMonetizationEvent("open_tour_view", "push_on");
+  } catch (err) {
+    openTourState.pushNote = err.message || "Chưa bật được báo.";
+  } finally {
+    openTourState.pushBusy = false;
+    otRenderPushBox();
+  }
+}
+
+async function otDisablePush() {
+  const token = openTourState.publicToken;
+  if (!token || !openTourState.push) return;
+  try {
+    await fetch(`/api/public/open-tours/${token}/push`, { method: "DELETE", headers: { "X-Device-Key": signupDeviceKey() } });
+  } catch (_) {}
+  openTourState.push.subscribed = false;
+  trackMonetizationEvent("open_tour_view", "push_off");
+  otRenderPushBox();
 }
 
 // Matches of this phone's registrations that a referee has called to a court.
@@ -10167,7 +10385,7 @@ function otMyEntriesHtml(t, mine) {
     })
     .join("");
   const pay = unpaid.length && !finished ? otPayBoxHtml(t, unpaid, "ot-fee-pay") : "";
-  return `<div class="ot-mine">${banner}<h4 class="signup-sub">Đăng ký của bạn</h4><ul class="ot-mine-list">${rows}</ul>${pay}</div>`;
+  return `<div class="ot-mine">${banner}<h4 class="signup-sub">Đăng ký của bạn</h4><ul class="ot-mine-list">${rows}</ul>${pay}${otPushHtml(t)}</div>`;
 }
 
 function renderPublicOpenTourForm() {
@@ -10344,6 +10562,7 @@ async function onPublicOpenTourSubmit(e) {
     if (!res.duplicate) setOtMine(t.token, [...otMine(t.token), res.entry_id]);
     else if (!otMine(t.token).includes(res.entry_id)) setOtMine(t.token, [...otMine(t.token), res.entry_id]);
     renderPublicOpenTour(res.entry_id);
+    if (!openTourState.push?.can) otLoadPush();
     const mineEntry = otAllEntries(res).find((x) => x.id === res.entry_id);
     showToast(
       res.duplicate
@@ -10409,6 +10628,8 @@ async function onPublicOpenTourClick(e) {
     document.getElementById("ot-entry-pay")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     return;
   }
+  const otPush = e.target.closest("[data-ot-push]");
+  if (otPush) return otPush.dataset.otPush === "on" ? otEnablePush() : otDisablePush();
   const withdraw = e.target.closest("[data-ot-withdraw]");
   if (withdraw) {
     const entry = otAllEntries(t).find((x) => x.id === Number(withdraw.dataset.otWithdraw));
@@ -11280,7 +11501,9 @@ function renderDebts() {
             <span class="avatar-sm" style="${getAvatarStyle(p.from_name, p.from_member_id)}">${getInitials(p.from_name)}</span>
             <span class="debt-who">
               <strong>${escapeHtml(p.from_name)} <i class="debt-arrow" aria-hidden="true">→</i> ${escapeHtml(p.to_name)}</strong>
-              <small>${p.items.length} buổi · ${open ? "bấm để thu gọn" : "bấm để xem từng buổi"}</small>
+              <small>${p.items.length} buổi${
+                p.promise ? ` · ${p.promise.late ? "đã qua ngày hẹn" : "hẹn"} ${escapeHtml(p.promise.today ? "hôm nay" : p.promise.day)}` : ""
+              } · ${open ? "bấm để thu gọn" : "bấm để xem từng buổi"}</small>
             </span>
             <span class="debt-amount">${vnd(p.total)}</span>
           </button>
@@ -11334,6 +11557,8 @@ function remindDebt(p) {
     ...p.items.map((it) => `• ${it.session_title} (${shortDateVi(it.played_at)}): ${vnd(it.amount)}`),
     `Tổng: ${vnd(p.total)}`,
   ];
+  // The day they picked themselves on the pay page: a reminder of their own word, no pressure.
+  if (p.promise && !p.promise.late) lines.push(`📅 Bạn hẹn chuyển ${p.promise.today ? "hôm nay" : p.promise.day} — mình nhắc trước cho đỡ quên.`);
   if (p.to_bank_id && p.to_account_no) {
     lines.push(`STK: ${p.to_bank_id} ${p.to_account_no}${p.to_account_name ? ` (${p.to_account_name})` : ""}`);
     lines.push(`Quét mã QR đúng số tiền: ${debtQrUrl(p, "png")}`);
@@ -12565,6 +12790,7 @@ function renderSettlementsList(settlements) {
                 }
               </div>
               ${payClaimHtml(s)}
+              ${payPromiseNoteHtml(s.from_name, s.promise)}
               ${fundDifferenceHtml(s)}
             </div>
           </div>
@@ -13853,10 +14079,10 @@ function renderQrModal(s, addInfo, subtitle) {
 
   document.getElementById("qr-details").innerHTML = `
     <div><span>Ngân hàng:</span><strong>${escapeHtml(s.to_bank_id || "Chưa có")}</strong></div>
-    <div><span>Số tài khoản:</span><strong>${escapeHtml(s.to_account_no || "Chưa có")}</strong></div>
+    <div><span>Số tài khoản:</span><strong>${escapeHtml(s.to_account_no || "Chưa có")}${s.to_account_no ? payMiniCopyHtml("acc", "qr", "Chép số tài khoản") : ""}</strong></div>
     <div><span>Chủ tài khoản:</span><strong>${escapeHtml(s.to_account_name || s.to_name)}</strong></div>
     <div><span>Số tiền:</span><strong style="color:var(--primary-dark);">${vnd(s.amount)}</strong></div>
-    <div><span>Nội dung:</span><strong>${escapeHtml(addInfo)}</strong></div>
+    <div><span>Nội dung:</span><strong>${escapeHtml(addInfo)}${payMiniCopyHtml("note", "qr", "Chép nội dung")}</strong></div>
   `;
 
   const btnPaid = document.getElementById("btn-qr-mark-paid");
@@ -15575,11 +15801,23 @@ function openManualMatchModal() {
   openSaveMatchModal("manual");
 }
 
+// Giao hữu (12/2026): off every time the popup opens, so a forgotten tick never leaves a
+// whole evening unrated; the button says which kind of save it is.
+function syncMatchFriendly() {
+  const on = Boolean(document.getElementById("input-match-friendly")?.checked);
+  const btn = document.getElementById("btn-save-match-submit");
+  if (btn) btn.textContent = on ? "Lưu trận giao hữu" : "Lưu kết quả";
+  document.querySelector(".save-match-note")?.classList.toggle("hidden", on);
+}
+
 function openSaveMatchModal(context = "match") {
   if (!state.group) {
     openGroupGate(true);
     return;
   }
+  const friendlyBox = document.getElementById("input-match-friendly");
+  if (friendlyBox) friendlyBox.checked = false;
+  syncMatchFriendly();
   if (context === "manual") {
     rankingState.saveContext = "manual";
     const members = state.members || [];
@@ -15652,6 +15890,7 @@ async function submitSaveMatch(e) {
   const btn = document.getElementById("btn-save-match-submit");
   if (btn) btn.disabled = true;
   showSaveMatchError("");
+  const friendly = Boolean(document.getElementById("input-match-friendly")?.checked);
   try {
     const data = await api("/api/matches", {
       method: "POST",
@@ -15661,6 +15900,7 @@ async function submitSaveMatch(e) {
         set_scores: setScores,
         played_on: playedOn,
         points: manual ? manualMatchTarget() : Number(scoreState.maxPoints) || 0,
+        friendly,
       }),
     });
     writeMatchLineup({ mode, a: sideA, b: sideB });
@@ -15677,9 +15917,12 @@ async function submitSaveMatch(e) {
     renderMatchSaveButtons();
     // Khoảnh khắc (Đợt 5.7): a line under "Đã lưu", only after saving, never during play.
     const moment = (data.moments || []).map((m) => m.text).filter(Boolean).slice(0, 2).join("\n");
-    const moves = `${(data.players || [])
-      .map((p) => `${p.name} ${p.points >= 0 ? "+" : "−"}${Math.abs(p.points)}`)
-      .join(" · ")}${moment ? `\n${moment}` : ""}`;
+    const isFriendly = Boolean(data.match && data.match.friendly);
+    const moves = `${
+      isFriendly
+        ? "Trận giao hữu, không ai bị cộng trừ điểm."
+        : (data.players || []).map((p) => `${p.name} ${p.points >= 0 ? "+" : "−"}${Math.abs(p.points)}`).join(" · ")
+    }${moment ? `\n${moment}` : ""}`;
     if (moment) trackMonetizationEvent("match_moment", (data.moments || []).map((m) => m.kind).join("+"));
     const matchId = Number(data.match && data.match.id);
     if (matchId) {
@@ -16346,17 +16589,19 @@ function renderRanking() {
     }
     return `<button type="button" class="btn btn-ghost-danger btn-xs owner-only" onclick="deleteMatch(${Number(m.id)})">Xóa</button>`;
   };
+  // Giao hữu: kept in the list, no ± points (it moved nobody's Elo).
+  const pts = (m, value) => (m.friendly ? "" : rankingPointsHtml(value));
   const matchRows = (data.matches || [])
     .map(
       (m) => `
-        <li class="match-row${matchUndoSecondsLeft(m) > 0 ? " is-undoable" : ""}">
+        <li class="match-row${matchUndoSecondsLeft(m) > 0 ? " is-undoable" : ""}${m.friendly ? " is-friendly" : ""}">
           <div class="match-line">
-            <span class="match-side${m.winner === "A" ? " is-winner" : ""}">${m.winner === "A" ? "🏆 " : ""}${names(m.side_a)} ${rankingPointsHtml(m.points_a)}</span>
+            <span class="match-side${m.winner === "A" ? " is-winner" : ""}">${m.winner === "A" ? "🏆 " : ""}${names(m.side_a)} ${pts(m, m.points_a)}</span>
             <span class="match-score">${m.sets_a}–${m.sets_b}</span>
-            <span class="match-side match-side-b${m.winner === "B" ? " is-winner" : ""}">${rankingPointsHtml(m.points_b)} ${names(m.side_b)}${m.winner === "B" ? " 🏆" : ""}</span>
+            <span class="match-side match-side-b${m.winner === "B" ? " is-winner" : ""}">${pts(m, m.points_b)} ${names(m.side_b)}${m.winner === "B" ? " 🏆" : ""}</span>
           </div>
           <div class="match-sub">
-            <span>${formatMatchTime(m.played_at)} · ${(m.set_scores || []).map(([a, b]) => `${a}–${b}`).join(", ")}</span>
+            <span>${m.friendly ? `<b class="match-friendly" title="Không cộng trừ điểm Elo">Giao hữu</b> ` : ""}${formatMatchTime(m.played_at)} · ${(m.set_scores || []).map(([a, b]) => `${a}–${b}`).join(", ")}</span>
             ${matchAction(m)}
           </div>
         </li>`
@@ -16419,6 +16664,7 @@ function bindRankingEvents() {
   });
   document.getElementById("btn-sb-set-save")?.addEventListener("click", () => openSaveMatchModal("set"));
   document.getElementById("form-save-match")?.addEventListener("submit", submitSaveMatch);
+  document.getElementById("input-match-friendly")?.addEventListener("change", syncMatchFriendly);
   document.getElementById("btn-ranking-refresh")?.addEventListener("click", () => loadRanking());
   document.querySelectorAll('input[name="match_mode"]').forEach((radio) => {
     radio.addEventListener("change", (e) => {
@@ -16692,8 +16938,10 @@ function renderPushCard() {
 // The one place that asks the browser for notification permission. Only two buttons reach
 // it: "Bật báo" (Đến lượt bạn → enablePush) and "Bật nhắc" in Kho cầu (→ enableStockPush).
 // `topic` = what this phone wants to be told; the server keeps what it had already asked for.
-async function pushSubscribe(topic) {
+// topic "match" (12/2026): a player of an open tournament; `target` = {url, key} of that page.
+async function pushSubscribe(topic, target = null) {
   const me = getMe();
+  const serverKey = target ? target.key : pushState.publicKey;
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
     trackMonetizationEvent("push", "denied");
@@ -16701,17 +16949,23 @@ async function pushSubscribe(topic) {
   }
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
-  if (sub && !sameServerKey(sub, pushState.publicKey)) {
+  if (sub && !sameServerKey(sub, serverKey)) {
     await sub.unsubscribe().catch(() => {});
     sub = null;
   }
-  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(pushState.publicKey) });
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(serverKey) });
   const json = sub.toJSON();
-  const res = await fetch("/api/push/subscribe", {
-    method: "POST",
-    headers: pushHeaders(),
-    body: JSON.stringify({ member_id: me, endpoint: json.endpoint, keys: json.keys, topic }),
-  });
+  const res = target
+    ? await fetch(target.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Device-Key": signupDeviceKey() },
+        body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
+      })
+    : await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: pushHeaders(),
+        body: JSON.stringify({ member_id: me, endpoint: json.endpoint, keys: json.keys, topic }),
+      });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Chưa bật được báo.");
   return body;
@@ -22332,7 +22586,7 @@ function bindStoryEvents() {
 
 const PAY_ME_KEY = "smashpay.payMe";
 const BANK_APP_KEY = "smashpay.bankApp";
-const payPublic = { token: "", data: null, busy: false, qrFiles: {}, selfOpen: false, selfKind: "drink" };
+const payPublic = { token: "", data: null, busy: false, qrFiles: {}, selfOpen: false, selfKind: "drink", reportOpen: false, reportReason: "", reportSent: "", promiseOpen: "" };
 
 function payMeFor(token) {
   try {
@@ -22414,31 +22668,210 @@ function bankDeeplinkUrl(p, appId) {
     .replace("{note}", encodeURIComponent(p.note || ""));
 }
 
+// ----- Under a QR (16/12/2026, the owner chose the design): one "copy everything" button, a
+// small copy for the account and the note, and the payer's own bank app picked from logos. -----
+// Web pages cannot see which apps a phone has, so the picker lists VietQR's apps (most used
+// first) and the phone remembers the pick. Only apps marked autofill open on a filled-in
+// transfer; for the others the page copies the details first, to paste in the app.
+const BANK_APP_SHOWN = 11;
+const bankPick = { open: "", all: false }; // which QR's picker is open, and "N app khác" shown
+
+function bankApps() {
+  return (state.monetization?.features?.deeplink_apps || []).filter((a) => a && a.id);
+}
+
+function chosenBankApp() {
+  const id = localStorage.getItem(BANK_APP_KEY) || "";
+  return bankApps().find((a) => a.id === id) || null;
+}
+
+function bankAppLogo(a) {
+  return `<img class="bankapp-logo" src="https://cdn.vietqr.io/bank-app-icon/${encodeURIComponent(a.id)}-android.webp" alt="" aria-hidden="true" loading="lazy" referrerpolicy="no-referrer" />`;
+}
+
+function bankDisplayName(code) {
+  const c = String(code || "").toUpperCase();
+  const b = BANKS.find((x) => x.code === c);
+  return b && b.code ? b.label.replace(/\s*\(\d+\)$/, "") : c;
+}
+
+// One block that a bank app's paste / quick transfer (Cake, TPBank, MB…) reads in one go.
+function payTransferText(p) {
+  const lines = [];
+  if (p.bank_id) lines.push(`Ngân hàng: ${bankDisplayName(p.bank_id)}`);
+  if (p.account_no) lines.push(`Số tài khoản: ${String(p.account_no).replace(/\s+/g, "")}`);
+  const holder = p.account_name || (p.to_name ? removeVietnameseTones(p.to_name).toUpperCase() : "");
+  if (holder) lines.push(`Chủ tài khoản: ${holder}`);
+  lines.push(`Số tiền: ${Math.round(Number(p.amount) || 0)} VND`);
+  if (p.note) lines.push(`Nội dung: ${p.note}`);
+  return lines.join("\n");
+}
+
+// Copy without asking: opening the bank app must not stop on a prompt if the copy fails.
+function copySilently(text) {
+  const legacy = () => {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;";
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (_) {}
+    ta.remove();
+    return ok;
+  };
+  try {
+    if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text).then(() => true, legacy);
+  } catch (_) {}
+  return Promise.resolve(legacy());
+}
+
 function bankAppHtml(p, key) {
   const f = state.monetization?.features || {};
-  if (!f.bank_deeplink || !(f.deeplink_apps || []).length || !p.account_no) return "";
-  const chosen = localStorage.getItem(BANK_APP_KEY) || "";
-  const url = bankDeeplinkUrl(p, chosen);
-  return `<div class="pay-bankapp">
-    <select data-bankapp-pick="${escapeHtml(key)}" aria-label="App ngân hàng của bạn">
-      <option value="">— App ngân hàng của bạn —</option>
-      ${f.deeplink_apps.map((a) => `<option value="${escapeHtml(a.id)}"${a.id === chosen ? " selected" : ""}>${escapeHtml(a.name)}</option>`).join("")}
-    </select>
-    ${url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(url)}" rel="noopener" data-bankapp-open>Mở app ngân hàng</a>` : ""}
+  const apps = bankApps();
+  if (!f.bank_deeplink || !apps.length || !p.account_no) return "";
+  const k = escapeHtml(key);
+  const app = chosenBankApp();
+  if (bankPick.open !== key) {
+    if (!app) {
+      return `<div class="pay-bankapp" data-bankapp-box="${k}">
+        <button type="button" class="btn pay-pill pay-bankapp-open" data-bankapp-choose data-key="${k}">${iconImg("bank")} Mở app ngân hàng</button>
+      </div>`;
+    }
+    const url = bankDeeplinkUrl(p, app.id);
+    return `<div class="pay-bankapp" data-bankapp-box="${k}">
+      <div class="pay-bankapp-row">
+        <a class="btn pay-pill pay-bankapp-open" href="${escapeHtml(url)}" rel="noopener" data-bankapp-open data-key="${k}">${bankAppLogo(app)} Mở ${escapeHtml(app.name)}</a>
+        <button type="button" class="btn pay-pill pay-bankapp-change" data-bankapp-change data-key="${k}">Đổi</button>
+      </div>
+      <p class="pay-hint">${
+        app.autofill
+          ? "Mở ra là có sẵn STK, số tiền, nội dung — xem lại rồi chuyển."
+          : `${escapeHtml(app.short || app.name)} chưa tự điền: bấm mở là app chép sẵn thông tin cho bạn dán.`
+      }</p>
+    </div>`;
+  }
+  const list = bankPick.all ? apps : apps.slice(0, BANK_APP_SHOWN);
+  const rest = apps.length - list.length;
+  return `<div class="pay-bankapp is-picking" data-bankapp-box="${k}">
+    <div class="bankapp-head"><strong>Chọn app ngân hàng của bạn</strong><button type="button" class="btn-link-tip" data-bankapp-cancel data-key="${k}">Thôi</button></div>
+    <p class="pay-hint">Lần sau app nhớ, chỉ hiện một nút. Nhãn <b class="bankapp-tag">Điền sẵn</b>: mở ra là có đủ STK, số tiền, nội dung.</p>
+    <div class="bankapp-grid">${list
+      .map(
+        (a) => `<button type="button" class="bankapp-item${app && app.id === a.id ? " is-on" : ""}" data-bankapp-app="${escapeHtml(a.id)}" data-key="${k}">
+          ${a.autofill ? `<b class="bankapp-tag">Điền sẵn</b>` : ""}${bankAppLogo(a)}<span>${escapeHtml(a.short || a.name)}</span>
+        </button>`
+      )
+      .join("")}${
+      rest > 0
+        ? `<button type="button" class="bankapp-item bankapp-more" data-bankapp-more data-key="${k}"><span class="bankapp-logo bankapp-dots">···</span><span>${rest} app khác</span></button>`
+        : ""
+    }</div>
   </div>`;
 }
 
-// The buttons under a QR are one grid of equal pills, two per row: copy the account, the
-// amount, the note, and save the picture. `saveAttr` is the data attribute of the save button.
-function payCopyButtonsHtml(p, key, saveAttr = "") {
-  const k = escapeHtml(key);
-  const pill = (attrs, label) => `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${label}</button>`;
-  return `<div class="pay-grid">
-    ${p.account_no ? pill(`data-pay-copy="acc" data-key="${k}"`, "Chép STK") : ""}
-    ${pill(`data-pay-copy="amount" data-key="${k}"`, "Chép số tiền")}
-    ${pill(`data-pay-copy="note" data-key="${k}"`, "Chép nội dung")}
-    ${saveAttr && p.bank_id && p.account_no ? pill(saveAttr, `${iconImg("picture")} Lưu mã QR`) : ""}
+// Picker and "Mở app" taps, shared by the in-app QR popup and the pay page. `p` = the
+// transfer the QR is for, `redraw` repaints that QR's picker. True when the tap was handled.
+function handleBankAppTap(e, p, redraw) {
+  const open = e.target.closest("[data-bankapp-open]");
+  if (open) {
+    const app = chosenBankApp();
+    copySilently(payTransferText(p));
+    trackMonetizationEvent("pay_copy", "bank_app");
+    showToast(app && app.autofill ? `Đang mở ${app.name}…` : "Đã chép thông tin chuyển khoản · trong app, dán vào ô chuyển tiền nhanh");
+    return true; // the link itself opens the app
+  }
+  if (e.target.closest("[data-bankapp-choose], [data-bankapp-change]")) {
+    bankPick.open = e.target.closest("[data-key]").dataset.key;
+    bankPick.all = false;
+    redraw();
+    return true;
+  }
+  if (e.target.closest("[data-bankapp-cancel]")) {
+    bankPick.open = "";
+    redraw();
+    return true;
+  }
+  if (e.target.closest("[data-bankapp-more]")) {
+    bankPick.all = true;
+    redraw();
+    return true;
+  }
+  const pick = e.target.closest("[data-bankapp-app]");
+  if (pick) {
+    const app = bankApps().find((a) => a.id === pick.dataset.bankappApp);
+    if (!app) return true;
+    localStorage.setItem(BANK_APP_KEY, app.id);
+    bankPick.open = "";
+    trackMonetizationEvent("pay_copy", "bank_pick");
+    copySilently(payTransferText(p));
+    const url = bankDeeplinkUrl(p, app.id);
+    redraw();
+    showToast(app.autofill ? `Đang mở ${app.name}…` : `Đã chép thông tin · đang mở ${app.name}, dán vào ô chuyển tiền nhanh`);
+    if (url) window.location.href = url;
+    return true;
+  }
+  return false;
+}
+
+function payCopyButtonsHtml(p, key) {
+  return `<div class="pay-copyall">
+    <button type="button" class="btn pay-copyall-btn" data-pay-copy="all" data-key="${escapeHtml(key)}"><span class="pay-btn-ico">${iconImg("copy", "")}</span> Chép thông tin chuyển khoản</button>
+    <p class="pay-hint">Chép cả ngân hàng, STK, tên, số tiền, nội dung. Vào app chọn chuyển tiền nhanh / dán — nhiều app (Cake, TPBank, MB…) tự điền.</p>
   </div>`;
+}
+
+// Small copy button for one field (the account, the note), for apps with no paste box.
+function payMiniCopyHtml(what, key, label) {
+  return `<button type="button" class="pay-mini-copy" data-pay-copy="${what}" data-key="${escapeHtml(key)}" aria-label="${label}" title="${label}">${iconImg("copy", "")}</button>`;
+}
+
+// "Lưu" keeps the picture (bank apps scan a QR from Photos), "Gửi" shares it (Zalo, Messenger…).
+function paySaveQrHtml(p, saveAttr) {
+  if (!p.bank_id || !p.account_no) return "";
+  return `<div class="pay-twin">
+    <button type="button" class="btn pay-pill pay-pill-sky" ${saveAttr} data-how="save">${iconImg("picture")} Lưu mã QR</button>
+    <button type="button" class="btn pay-pill pay-pill-pink" ${saveAttr} data-how="send">${iconImg("send")} Gửi mã QR</button>
+  </div>`;
+}
+
+// iPhone keeps pictures in Photos only through the share sheet ("Lưu hình ảnh"); elsewhere a
+// download lands in the gallery / Downloads.
+async function saveOrSendQr(file, how) {
+  if (how === "send" || isIosDevice()) {
+    const done = await shareOrDownloadFile(file, "Mã VietQR");
+    if (done === "download") showToast("Đã tải mã QR về máy.");
+    else if (done === "native" && how !== "send") showToast("Chọn “Lưu hình ảnh” để cất mã QR vào Ảnh.");
+    return done;
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  showToast("Đã lưu mã QR về máy.");
+  return "download";
+}
+
+const PAY_COPY_TOASTS = {
+  all: "Đã chép thông tin. Mở app ngân hàng, chọn chuyển tiền rồi dán.",
+  acc: "Đã chép số tài khoản.",
+  note: "Đã chép nội dung chuyển khoản.",
+  amount: "Đã chép số tiền.",
+};
+
+function payCopyTap(p, btn) {
+  const what = btn.dataset.payCopy;
+  trackMonetizationEvent("pay_copy", what);
+  if (what === "all") return copyPlain(payCopyValue(p, what), btn, PAY_COPY_TOASTS.all);
+  return copyPlain(payCopyValue(p, what), null, PAY_COPY_TOASTS[what] || "Đã chép.");
 }
 
 function payAccountNoteHtml(p) {
@@ -22446,19 +22879,152 @@ function payAccountNoteHtml(p) {
   return note.html ? `<p class="qr-account-note ${note.fresh ? "is-fresh" : ""}">${note.html}</p>` : "";
 }
 
+// Trust box (12/2026): since when the group uses the app and how many evenings it played,
+// so someone who only got a link can tell a real group from a page made to collect money.
+const PAY_REPORT_REASONS = [
+  ["wrong_account", "Số tài khoản không phải của người nhận"],
+  ["unknown", "Mình không ở trong nhóm này"],
+  ["scam", "Nghi là lừa đảo"],
+  ["other", "Lý do khác"],
+];
+
+// "Hẹn ngày chuyển" (12/2026): the person who owes picks a day; the receiver and the host see
+// it in the app. Nothing is sent automatically, a passed day is never shown in red.
+function payPromiseHtml(d, p, key) {
+  if (p.claim) return "";
+  const pr = p.promise;
+  if (pr && payPublic.promiseOpen !== key) {
+    const when = pr.today ? `hôm nay (${escapeHtml(pr.day)})` : escapeHtml(pr.day);
+    return `<div class="pay-promise">
+      ${iconImg("calendar")}
+      <p>${pr.late ? `Bạn đã hẹn chuyển ${when}. Chuyển khi tiện nhé.` : `Bạn hẹn chuyển <strong>${when}</strong>.`}${
+        pr.mine
+          ? ` <button type="button" class="btn-link-tip" data-pay-promise-open="${key}">Đổi ngày</button> · <button type="button" class="btn-link-tip" data-pay-promise-cancel="${key}">Bỏ hẹn</button>`
+          : ""
+      }</p>
+    </div>`;
+  }
+  if (payPublic.promiseOpen !== key) {
+    return `<p class="pay-promise-link"><button type="button" class="btn-link-tip" data-pay-promise-open="${key}">Chưa chuyển được? Hẹn ngày chuyển</button></p>`;
+  }
+  const opts = d.promise_options || [];
+  const max = opts.length ? addDaysIso(opts[0].due_on, Number(d.promise_max_days) || 45) : "";
+  return `<div class="pay-promise is-open">
+    <p><strong>Khi nào bạn chuyển được?</strong> Ngày bạn chọn hiện cạnh khoản này trong app của nhóm, để ${escapeHtml(p.to_name)} khỏi phải hỏi.</p>
+    <div class="pay-promise-chips">${opts
+      .map(
+        (o) => `<button type="button" class="chip-btn${pr && pr.due_on === o.due_on ? " active" : ""}" data-pay-promise-day="${key}" data-due="${escapeHtml(o.due_on)}">${escapeHtml(o.label)}<small>${escapeHtml(o.day)}</small></button>`
+      )
+      .join("")}</div>
+    <label class="pay-promise-other">Ngày khác <input type="date" data-pay-promise-date="${key}" min="${escapeHtml(opts[0]?.due_on || "")}" max="${escapeHtml(max)}" value="${escapeHtml(pr?.due_on || "")}" /></label>
+    <button type="button" class="btn-link-tip" data-pay-promise-close>Thôi</button>
+  </div>`;
+}
+
+function addDaysIso(iso, days) {
+  const [y, m, dd] = String(iso || "").split("-").map(Number);
+  if (!y || !m || !dd) return "";
+  const t = new Date(Date.UTC(y, m - 1, dd + days));
+  return t.toISOString().slice(0, 10);
+}
+
+async function savePayPromise(p, due, cancel = false) {
+  const d = payPublic.data;
+  if (!d?.me || payPublic.busy) return;
+  payPublic.busy = true;
+  try {
+    payPublic.data = await payPublicApi(`/api/public/pay/${payPublic.token}/promise${cancel ? "/cancel" : ""}`, {
+      method: "POST",
+      body: JSON.stringify({
+        from_member_id: d.me.member_id,
+        to_member_id: p.to_member_id,
+        device_key: signupDeviceKey(),
+        ...(cancel ? {} : { due_on: due }),
+      }),
+    });
+    payPublic.promiseOpen = "";
+    renderPublicPay();
+    if (!cancel) {
+      const saved = payPublic.data.me?.pays?.find((x) => x.to_member_id === p.to_member_id)?.promise;
+      showToast(saved ? `Đã hẹn chuyển ${saved.day}. Cảm ơn bạn đã báo 🙏` : "Đã lưu ngày hẹn.");
+    }
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    payPublic.busy = false;
+  }
+}
+
+function payTrustHtml(d) {
+  const t = d.trust;
+  if (!t) return "";
+  const [y, m] = String(t.since || "").split("-");
+  const since = y && m ? `tháng ${Number(m)}/${y}` : "";
+  const played = Number(t.sessions) || 0;
+  const line = `Nhóm dùng SmashPay${since ? ` từ ${since}` : ""} · ${played ? `đã chơi ${played} buổi` : "chưa có buổi nào trước đây"}`;
+  return `<div class="pay-trust${t.new ? " is-new" : ""}">
+    ${iconImg("shield")}
+    <p><span>${escapeHtml(line)}</span>${
+      t.new ? `<small>Nhóm mới dùng app. Chưa quen người nhận thì hỏi lại trong nhóm Zalo trước khi chuyển.</small>` : ""
+    }</p>
+  </div>`;
+}
+
+function payReportHtml() {
+  const sent = payPublic.reportSent === payPublic.token;
+  if (sent) {
+    return `<div class="pay-report is-sent"><p><strong>Cảm ơn bạn đã báo.</strong> SmashPay sẽ xem lại nhóm này. Chưa chắc thì đừng chuyển tiền — hỏi trực tiếp người nhận trước.</p></div>`;
+  }
+  if (!payPublic.reportOpen) {
+    return `<p class="pay-report-link"><button type="button" class="btn-link-tip" data-pay-report-open>Báo cáo trang này</button></p>`;
+  }
+  const pick = payPublic.reportReason || "";
+  return `<div class="pay-report">
+    <p><strong>Có gì không ổn?</strong> Chỉ SmashPay đọc báo cáo này, nhóm không biết ai báo.</p>
+    <div class="pay-report-reasons">${PAY_REPORT_REASONS.map(
+      ([id, label]) => `<button type="button" class="chip-btn${pick === id ? " active" : ""}" data-pay-report-reason="${id}">${label}</button>`
+    ).join("")}</div>
+    <div class="pay-report-actions">
+      <button type="button" class="btn btn-secondary btn-sm" data-pay-report-cancel>Thôi</button>
+      <button type="button" class="btn btn-primary btn-sm" data-pay-report-send${pick ? "" : " disabled"}>Gửi báo cáo</button>
+    </div>
+  </div>`;
+}
+
+async function sendPayReport(btn) {
+  if (!payPublic.reportReason || payPublic.busy) return;
+  payPublic.busy = true;
+  if (btn) btn.disabled = true;
+  try {
+    await payPublicApi(`/api/public/pay/${payPublic.token}/report`, {
+      method: "POST",
+      body: JSON.stringify({ reason: payPublic.reportReason }),
+    });
+    payPublic.reportSent = payPublic.token;
+    payPublic.reportOpen = false;
+    renderPublicPay();
+  } catch (err) {
+    showToast(err.message);
+    if (btn) btn.disabled = false;
+  } finally {
+    payPublic.busy = false;
+  }
+}
+
 function renderPublicPay() {
   const d = payPublic.data;
   const body = document.getElementById("pay-public-body");
   if (!d || !body) return;
   const s = d.session;
-  const head = `<div class="pay-head">
-      ${iconImg("racket", "ico-lg")}
-      <div><small>${escapeHtml(d.group_name)}</small><h4>${escapeHtml(s.title)} · ${escapeHtml(payShortDate(s.played_at))}</h4></div>
-    </div>
-    <p class="pay-summary">👥 ${d.people} người${d.per_person ? ` · 💸 ~${vnd(d.per_person)}/người` : ""} · ✅ ${d.done}/${d.people} bạn đã xong</p>`;
+  // Liquid Glass (17/12/2026, mẫu chủ web duyệt): small centred sheet title, then a large title.
+  const sheetTitle = document.querySelector("#modal-pay-public .modal-head h3");
+  if (sheetTitle) sheetTitle.textContent = `Trả tiền buổi chơi · ${s.title} · ${payShortDate(s.played_at)}`;
+  const summary = `<p class="pay-summary">${escapeHtml(d.group_name)} · ${d.people} người${d.per_person ? ` · ~${vnd(d.per_person)}/người` : ""} · ${d.done}/${d.people} bạn đã xong</p>`;
+  const head = payTrustHtml(d);
   if (!d.me) {
-    body.innerHTML = `${head}
-      <p class="pay-ask">Bạn là ai? Chọn tên mình để xem số tiền và mã QR của bạn.</p>
+    body.innerHTML = `<h1 class="large-title pay-title">Bạn là ai?</h1>
+      ${head}
+      <p class="pay-ask">Chọn tên mình để xem số tiền và mã QR của bạn.</p>
       <div class="fundpub-names">${d.names
         .map(
           (n) => `<button type="button" class="fundpub-name" data-pay-pick="${n.id}">
@@ -22467,7 +23033,9 @@ function renderPublicPay() {
           </button>`
         )
         .join("")}</div>
-      <p class="fundpub-privacy">🔒 Trang này không ghi ai chưa trả. Mỗi người chỉ cần xem phần của mình.</p>`;
+      <p class="fundpub-privacy">🔒 Trang này không ghi ai chưa trả. Mỗi người chỉ cần xem phần của mình.</p>
+      ${summary}
+      ${payReportHtml()}`;
     return;
   }
   const me = d.me;
@@ -22503,34 +23071,49 @@ function renderPublicPay() {
           ? `<p class="pay-claim">⏳ Đã báo chuyển ${escapeHtml(formatPaidTime(p.claim.created_at))} · chờ ${escapeHtml(p.to_name)} xác nhận${
               p.claim.mine ? ` <button type="button" class="btn-link-tip" data-pay-cancel="${p.claim.id}">Hủy</button>` : ""
             }</p>`
-          : `<button type="button" class="btn btn-primary pay-paid" data-pay-paid="${key}">Mình đã chuyển</button>
-             <small class="muted">Bấm sau khi chuyển xong — ${escapeHtml(p.to_name)} kiểm tra tài khoản rồi xác nhận.</small>`;
+          : `<button type="button" class="btn pay-paid" data-pay-paid="${key}">✓ Mình đã chuyển</button>
+             <small class="pay-hint">Bấm sau khi chuyển xong — ${escapeHtml(p.to_name)} kiểm tra tài khoản rồi xác nhận.</small>`;
+        const holder = p.account_name || removeVietnameseTones(p.to_name).toUpperCase();
         return `<div class="pay-card">
-          <div class="pay-card-head"><span>Chuyển cho <strong>${escapeHtml(p.to_name)}</strong></span><strong class="pay-amount">${vnd(p.amount)}</strong></div>
-          ${qr}
-          ${
-            p.account_no
-              ? `<p class="pay-acc"><strong>${escapeHtml(p.bank_id)} · ${escapeHtml(p.account_no)}</strong>${p.account_name ? ` · ${escapeHtml(p.account_name)}` : ""}<br><small>Nội dung: ${escapeHtml(p.note)}${p.autopay ? " · ⚡ tiền về là tự đánh dấu" : ""}</small></p>${payAccountNoteHtml(p)}`
-              : ""
-          }
-          ${payCopyButtonsHtml(p, key, `data-pay-saveqr="${key}"`)}
+          <div class="pay-top">
+            ${
+              p.account_no
+                ? `<button type="button" class="pay-qr-thumb" data-pay-zoom aria-label="Phóng to mã QR">${qr}<span class="pay-qr-zoom" aria-hidden="true">⤢</span></button>`
+                : ""
+            }
+            <div class="pay-info">
+              <small>Chuyển cho <b>${escapeHtml(p.to_name)}</b></small>
+              <strong class="pay-amount">${vnd(p.amount)}</strong>
+              ${
+                p.account_no
+                  ? `<span class="pay-holder">${escapeHtml(holder)} · ${escapeHtml(p.bank_id)}</span>
+                     <span class="pay-accno"><b>${escapeHtml(p.account_no)}</b>${payMiniCopyHtml("acc", key, "Chép số tài khoản")}</span>
+                     <span class="pay-note">ND: ${escapeHtml(p.note)}</span>
+                     ${p.autopay ? `<span class="pay-auto">${iconImg("autopay")} Tiền về là tự đánh dấu</span>` : ""}`
+                  : qr
+              }
+            </div>
+          </div>
+          ${p.account_no ? payAccountNoteHtml(p) : ""}
+          ${p.account_no ? payCopyButtonsHtml(p, key) : ""}
           ${bankAppHtml(p, key)}
+          ${paySaveQrHtml(p, `data-pay-saveqr="${key}"`)}
           ${claim}
+          ${payPromiseHtml(d, p, key)}
         </div>`;
       })
       .join("");
   }
   const showInvite = !open.length || open.some((p) => p.claim);
   const keep = paySelfDraft();
-  body.innerHTML = `${head}
-    <div class="fundpub-me">
-      <span class="avatar-sm" style="${getAvatarStyle(me.name, me.member_id)}">${getInitials(me.name)}</span>
-      <div><small>Phần của bạn${me.consumed ? `: ${vnd(me.consumed)}` : ""}</small><h4>${escapeHtml(me.name)}</h4></div>
-      <button type="button" class="btn-link-tip" data-pay-switch>Không phải bạn?</button>
-    </div>
+  body.innerHTML = `<h1 class="large-title pay-title">Phần của ${escapeHtml(me.name)}</h1>
+    <p class="pay-me-line">${me.consumed ? `Cả buổi bạn chịu ${vnd(me.consumed)} · ` : ""}<button type="button" class="btn-link-tip" data-pay-switch>Không phải bạn?</button></p>
+    ${head}
     ${main}
+    ${summary}
     ${paySelfHtml(d)}
-    ${showInvite ? payInviteHtml(d) : ""}`;
+    ${showInvite ? payInviteHtml(d) : ""}
+    ${payReportHtml()}`;
   paySelfRestore(keep);
   prepareQrFiles(me.pays);
 }
@@ -22756,6 +23339,7 @@ function copyPlain(text, btn, okToast) {
 }
 
 function payCopyValue(p, what) {
+  if (what === "all") return payTransferText(p);
   if (what === "acc") return String(p.account_no || "").replace(/\s+/g, "");
   if (what === "amount") return String(Math.round(Number(p.amount) || 0));
   return String(p.note || "");
@@ -22765,11 +23349,12 @@ function bindPublicPayEvents() {
   const body = document.getElementById("pay-public-body");
   if (!body) return;
   body.addEventListener("change", (e) => {
-    const pick = e.target.closest("[data-bankapp-pick]");
-    if (!pick) return;
-    if (pick.value) localStorage.setItem(BANK_APP_KEY, pick.value);
-    else localStorage.removeItem(BANK_APP_KEY);
-    renderPublicPay();
+    const dateInput = e.target.closest("[data-pay-promise-date]");
+    if (dateInput && dateInput.value && payPublic.data?.me) {
+      const p = payPublic.data.me.pays[Number(dateInput.dataset.payPromiseDate)];
+      if (p) savePayPromise(p, dateInput.value);
+      return;
+    }
   });
   body.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.target.id === "pay-self-amount" || e.target.id === "pay-self-name")) {
@@ -22789,20 +23374,64 @@ function bindPublicPayEvents() {
       savePayMe(payPublic.token, 0);
       return openPublicPay(payPublic.token);
     }
+    const promiseOpen = e.target.closest("[data-pay-promise-open]");
+    if (promiseOpen) {
+      payPublic.promiseOpen = promiseOpen.dataset.payPromiseOpen;
+      return renderPublicPay();
+    }
+    if (e.target.closest("[data-pay-promise-close]")) {
+      payPublic.promiseOpen = "";
+      return renderPublicPay();
+    }
+    const promiseDay = e.target.closest("[data-pay-promise-day]");
+    if (promiseDay && d.me) {
+      const p = d.me.pays[Number(promiseDay.dataset.payPromiseDay)];
+      return p ? savePayPromise(p, promiseDay.dataset.due) : undefined;
+    }
+    const promiseCancel = e.target.closest("[data-pay-promise-cancel]");
+    if (promiseCancel && d.me) {
+      const p = d.me.pays[Number(promiseCancel.dataset.payPromiseCancel)];
+      return p ? savePayPromise(p, "", true) : undefined;
+    }
+    if (e.target.closest("[data-pay-report-open]")) {
+      payPublic.reportOpen = true;
+      payPublic.reportReason = "";
+      trackMonetizationEvent("pay_open", "report_open");
+      return renderPublicPay();
+    }
+    const reason = e.target.closest("[data-pay-report-reason]");
+    if (reason) {
+      payPublic.reportReason = reason.dataset.payReportReason;
+      return renderPublicPay();
+    }
+    if (e.target.closest("[data-pay-report-cancel]")) {
+      payPublic.reportOpen = false;
+      return renderPublicPay();
+    }
+    const reportSend = e.target.closest("[data-pay-report-send]");
+    if (reportSend) return sendPayReport(reportSend);
     const copy = e.target.closest("[data-pay-copy]");
     if (copy && d.me) {
       const p = d.me.pays[Number(copy.dataset.key)];
-      if (!p) return;
-      trackMonetizationEvent("pay_copy", copy.dataset.payCopy);
-      return copyPlain(payCopyValue(p, copy.dataset.payCopy), copy);
+      return p ? payCopyTap(p, copy) : undefined;
+    }
+    const bankTap = e.target.closest("[data-bankapp-open], [data-bankapp-choose], [data-bankapp-change], [data-bankapp-cancel], [data-bankapp-more], [data-bankapp-app]");
+    if (bankTap && d.me) {
+      const p = d.me.pays[Number(bankTap.dataset.key)];
+      if (p) handleBankAppTap(e, p, renderPublicPay);
+      return;
+    }
+    const zoom = e.target.closest("[data-pay-zoom]");
+    if (zoom) {
+      zoom.closest(".pay-top")?.classList.toggle("is-zoomed");
+      return;
     }
     const save = e.target.closest("[data-pay-saveqr]");
     if (save && d.me) {
       const file = payPublic.qrFiles[save.dataset.paySaveqr];
       if (!file) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
-      trackMonetizationEvent("pay_copy", "save_qr");
-      const how = await shareOrDownloadFile(file, "Mã VietQR");
-      if (how === "download") showToast("Đã tải mã QR về máy.");
+      trackMonetizationEvent("pay_copy", save.dataset.how === "send" ? "send_qr" : "save_qr");
+      await saveOrSendQr(file, save.dataset.how);
       return;
     }
     if (e.target.closest("[data-self-open]")) {
@@ -22824,7 +23453,6 @@ function bindPublicPayEvents() {
       if (!confirm("Xoá món này khỏi phần của bạn?")) return;
       return paySelfDelete(del.dataset.selfDel);
     }
-    if (e.target.closest("[data-bankapp-open]")) trackMonetizationEvent("pay_copy", "bank_app");
     const paid = e.target.closest("[data-pay-paid]");
     if (paid && d.me && !payPublic.busy) {
       const p = d.me.pays[Number(paid.dataset.payPaid)];
@@ -22888,6 +23516,17 @@ function payClaimHtml(s) {
     <button type="button" class="btn btn-primary btn-xs" onclick="confirmPayClaim(${s.claim.id}, true)">Đã nhận</button>
     <button type="button" class="btn btn-ghost btn-xs" onclick="confirmPayClaim(${s.claim.id}, false)">Chưa thấy</button>
   </div>`;
+}
+
+// Hẹn ngày chuyển, seen in the app by the receiver and the host. A passed day is grey, never red.
+function payPromiseNoteHtml(name, pr) {
+  if (!pr) return "";
+  const text = pr.late
+    ? `${escapeHtml(name)} hẹn chuyển ${escapeHtml(pr.day)} · đã qua ngày hẹn`
+    : pr.today
+      ? `${escapeHtml(name)} hẹn chuyển hôm nay`
+      : `${escapeHtml(name)} hẹn chuyển ${escapeHtml(pr.day)}`;
+  return `<p class="promise-note${pr.late ? " is-late" : ""}">${iconImg("calendar")}<span>${text}</span></p>`;
 }
 
 const payLinks = {};
@@ -22954,8 +23593,10 @@ async function renderQrQuick(s, addInfo) {
   qrModalFile = null;
   const p = { bank_id: s.to_bank_id, account_no: s.to_account_no, account_name: s.to_account_name, amount: s.amount, note: addInfo, to_name: s.to_name };
   state.qrQuick = p;
-  box.innerHTML = `${payCopyButtonsHtml(p, "qr", "data-qr-save")}
-    ${bankAppHtml(p, "qr")}`;
+  bankPick.open = "";
+  box.innerHTML = `${payCopyButtonsHtml(p, "qr")}
+    ${bankAppHtml(p, "qr")}
+    ${paySaveQrHtml(p, "data-qr-save")}`;
   if (s.to_bank_id && s.to_account_no) {
     try {
       const ref = await loadReferral();
@@ -22971,20 +23612,22 @@ function bindQrQuickEvents() {
     const p = state.qrQuick;
     if (!p) return;
     const copy = e.target.closest("[data-pay-copy]");
-    if (copy) return copyPlain(payCopyValue(p, copy.dataset.payCopy), copy);
-    if (e.target.closest("[data-qr-save]")) {
+    if (copy) return payCopyTap(p, copy);
+    const redraw = () => {
+      const holder = box.querySelector("[data-bankapp-box]");
+      if (holder) holder.outerHTML = bankAppHtml(p, "qr");
+    };
+    if (handleBankAppTap(e, p, redraw)) return;
+    const save = e.target.closest("[data-qr-save]");
+    if (save) {
       if (!qrModalFile) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
-      const how = await shareOrDownloadFile(qrModalFile, "Mã VietQR");
-      if (how === "download") showToast("Đã tải mã QR về máy.");
+      await saveOrSendQr(qrModalFile, save.dataset.how);
     }
   });
-  box.addEventListener("change", (e) => {
-    const pick = e.target.closest("[data-bankapp-pick]");
-    if (!pick || !state.qrQuick) return;
-    if (pick.value) localStorage.setItem(BANK_APP_KEY, pick.value);
-    else localStorage.removeItem(BANK_APP_KEY);
-    const holder = box.querySelector(".pay-bankapp");
-    if (holder) holder.outerHTML = bankAppHtml(state.qrQuick, "qr");
+  // Small copy buttons next to the account and the note in the details above the buttons.
+  document.getElementById("qr-details")?.addEventListener("click", (e) => {
+    const copy = e.target.closest("[data-pay-copy]");
+    if (copy && state.qrQuick) payCopyTap(state.qrQuick, copy);
   });
 }
 

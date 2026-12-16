@@ -28,7 +28,7 @@ from api.paycodes import now_vn
 from api.routes_fund import _fund_access, _settings
 from api.routes_pro import _selling
 from api.schemas import AutopayHookIn
-from autopay import check_auth, cover_oldest, find_codes, parse_amount
+from autopay import check_auth, cover_oldest, find_codes, parse_amount, same_account
 from api.money_log import SEPAY_ACTOR
 from database import db_cursor
 from monetization import feature_on, pro_is_active, pro_settings, record_monetization_event, today_vn
@@ -436,11 +436,20 @@ async def sepay_webhook(token: str, request: Request):
         except sqlite3.IntegrityError:
             return {"success": True}  # SePay retried a transfer already handled
         event_id = cur.lastrowid
-        result, detail = "unmatched", "Mã không thuộc nhóm này"
-        for code in codes:
-            result, detail = _apply(cur, hook, code, amount)
-            if result != "unmatched":
-                break
+        result, detail, code = "unmatched", "Mã không thuộc nhóm này", codes[0]
+        cur.execute("SELECT account_no FROM members WHERE id = ?", (hook["member_id"],))
+        member = cur.fetchone()
+        reported = (data.get("accountNumber"), data.get("subAccount"))
+        if not same_account(member["account_no"] if member else "", *reported):
+            # The same SePay login may link other accounts: money that reached another one
+            # does not pay anything here (16/12/2026).
+            tail = str(data.get("accountNumber") or data.get("subAccount") or "")[-4:]
+            result, detail = "wrong_account", f"Tiền về tài khoản …{tail}, không phải tài khoản đã kết nối"
+        else:
+            for code in codes:
+                result, detail = _apply(cur, hook, code, amount)
+                if result != "unmatched":
+                    break
         cur.execute("UPDATE bank_events SET result = ?, detail = ?, code = ? WHERE id = ?", (result, detail[:200], code, event_id))
         record_monetization_event(cur, "autopay", result, group_id=int(hook["group_id"]))
     return {"success": True}

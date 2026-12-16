@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import unittest
 
-from autopay import check_auth, cover_oldest, find_codes, new_code, note_with_code, parse_amount
+from autopay import check_auth, cover_oldest, find_codes, new_code, note_with_code, parse_amount, same_account
 
 
 class CodeTests(unittest.TestCase):
@@ -51,6 +51,15 @@ class CoverTests(unittest.TestCase):
         self.assertEqual(cover_oldest(items, 150000), ([1], 100000))
         self.assertEqual(cover_oldest(items, 200000), ([1, 2, 3], 200000))
         self.assertEqual(cover_oldest(items, 90000), ([], 0))
+
+
+class AccountTests(unittest.TestCase):
+    def test_money_must_reach_the_members_account(self):
+        self.assertTrue(same_account("0011 223 344", "0011223344"))
+        self.assertTrue(same_account("0011223344", "5550001111", "0011223344"))  # virtual account
+        self.assertFalse(same_account("0011223344", "9999888877"))
+        self.assertFalse(same_account("", "9999888877"))
+        self.assertTrue(same_account("0011223344", None, ""))  # SePay sent no account
 
 
 if __name__ == "__main__":

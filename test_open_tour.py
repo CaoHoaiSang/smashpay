@@ -5,6 +5,7 @@ import unittest
 
 from open_tour import (
     _meet_round,
+    alert_message,
     cap_state,
     check_groups,
     deal_groups,
@@ -16,6 +17,7 @@ from open_tour import (
     make_group_bracket,
     pay_cover,
     plan_schedule,
+    player_alerts,
     qualifier_seeds,
     slot_time,
     split_entries,
@@ -197,6 +199,60 @@ class ScheduleTest(unittest.TestCase):
     def test_slot_time(self):
         self.assertEqual(slot_time("07:30", 3, 20), "08:30")
         self.assertEqual(slot_time("", 3, 20), "")
+
+
+def _row(no, order, a, b, **extra):
+    return {
+        "no": no, "order": order, "event_id": 7, "event_name": "Đôi nam", "round_name": "Bán kết",
+        "a": a, "b": b, "a_name": f"Đội {a}", "b_name": f"Đội {b}", "score_a": None, "court": 1, "time": "08:00", **extra,
+    }
+
+
+class PlayerAlertTest(unittest.TestCase):
+    """Báo VĐV khi đóng trang (12/2026)."""
+
+    def test_call_alert_names_the_court_and_the_rival(self):
+        rows = [_row(1, 1, 10, 11, called_court=2), _row(2, 2, 12, 13)]
+        alerts = player_alerts(rows, [11], courts=2, minutes=20)
+        self.assertEqual([a["key"] for a in alerts], ["call:7:1:2"])
+        msg = alert_message(alerts[0], "Giải Mùa Đông", "/?giai=ABC")
+        self.assertIn("Sân 2", msg["title"])
+        self.assertIn("Đội 11 gặp Đội 10", msg["body"])
+        self.assertEqual(msg["url"], "/?giai=ABC")
+        # Moved to another court: a new alert.
+        rows[0]["called_court"] = 3
+        self.assertEqual(player_alerts(rows, [11], 2, 20)[0]["key"], "call:7:1:3")
+
+    def test_soon_when_fewer_waiting_than_courts(self):
+        rows = [_row(1, 1, 1, 2, called_court=1), _row(2, 2, 3, 4), _row(3, 3, 5, 6), _row(4, 4, 7, 8), _row(5, 5, 9, 10)]
+        # Two courts: match 4 has 2 matches waiting before it -> not yet; match 3 has 1 -> soon.
+        self.assertEqual(player_alerts(rows, [7], courts=2, minutes=20), [])
+        soon = player_alerts(rows, [5], courts=2, minutes=20)
+        self.assertEqual([a["key"] for a in soon], ["soon:7:3"])
+        self.assertEqual(soon[0]["ahead"], 1)
+        self.assertEqual(soon[0]["wait_minutes"], 20)
+        self.assertIn("Còn 1 trận trước bạn", alert_message(soon[0], "Giải", "/")["body"])
+        first = player_alerts(rows, [3], 2, 20)[0]
+        self.assertEqual(first["ahead"], 0)
+        self.assertIn("trận kế tiếp", alert_message(first, "Giải", "/")["body"])
+
+    def test_no_soon_while_playing_or_after_the_score_or_without_a_schedule(self):
+        rows = [_row(1, 1, 1, 2, called_court=1), _row(2, 2, 1, 3)]
+        # Entry 1 is on court now: only the call, no "soon" for its next match.
+        self.assertEqual([a["kind"] for a in player_alerts(rows, [1], 2, 20)], ["call"])
+        rows[0]["score_a"], rows[0]["score_b"] = 21, 15
+        self.assertEqual([a["key"] for a in player_alerts(rows, [1], 2, 20)], ["soon:7:2"])
+        no_plan = [_row(1, None, 1, 2), _row(2, None, 3, 4)]
+        self.assertEqual(player_alerts(no_plan, [3], 0, 20), [])
+
+    def test_one_phone_with_two_entries_in_one_match_gets_one_alert(self):
+        rows = [_row(1, 1, 1, 2, called_court=4)]
+        self.assertEqual(len(player_alerts(rows, [1, 2], 2, 20)), 1)
+
+    def test_unknown_rival_uses_the_hint(self):
+        rows = [_row(1, 1, 1, 2), {**_row(2, 2, 3, None), "b_name": "", "b_hint": "Thắng trận 1"}]
+        alert = player_alerts(rows, [3], 4, 20)[0]
+        self.assertEqual(alert["rival"], "Thắng trận 1")
 
 
 if __name__ == "__main__":

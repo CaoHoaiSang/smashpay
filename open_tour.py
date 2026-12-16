@@ -347,3 +347,94 @@ def slot_time(start: str, slot: int, minutes: int) -> str:
         return ""
     total = hours * 60 + mins + slot * max(1, int(minutes))
     return f"{(total // 60) % 24:02d}:{total % 60:02d}"
+
+
+# ---------- Báo VĐV khi đã đóng trang (Web Push, 12/2026) ----------
+# Two kinds, each sent once per match: "call" when a referee calls the match to a court, and
+# "soon" when fewer matches are waiting before it than there are courts (so it goes on within
+# about one match). "soon" needs a court schedule; "call" does not.
+
+
+def player_alerts(rows: Sequence[Dict[str, Any]], mine: Sequence[int], courts: int, minutes: int) -> List[Dict[str, Any]]:
+    """rows: every match of the tournament as the public page shows it (no, event_id,
+    event_name, round_name, a, b, a_name, b_name, a_hint, b_hint, score_a, called_court,
+    order, court, time). mine: the entry ids registered from one phone."""
+    own = {int(e) for e in mine}
+    open_rows = [r for r in rows if r.get("score_a") is None]
+    playing = {int(r[side]) for r in open_rows if r.get("called_court") for side in ("a", "b") if r.get(side) is not None}
+    waiting = sorted((r for r in open_rows if not r.get("called_court") and r.get("order") is not None), key=lambda r: r["order"])
+    out: Dict[str, Dict[str, Any]] = {}
+
+    def who(r: Dict[str, Any], side: str) -> str:
+        return str(r.get(f"{side}_name") or r.get(f"{side}_hint") or "")
+
+    def rival(r: Dict[str, Any], entry: int) -> str:
+        return who(r, "b") if r.get("a") == entry else who(r, "a")
+
+    for r in open_rows:
+        if not r.get("called_court"):
+            continue
+        for entry in own:
+            if entry in (r.get("a"), r.get("b")):
+                key = f"call:{r['event_id']}:{r['no']}:{r['called_court']}"
+                out[key] = {
+                    "key": key,
+                    "kind": "call",
+                    "court": int(r["called_court"]),
+                    "me": who(r, "a") if r.get("a") == entry else who(r, "b"),
+                    "rival": rival(r, entry),
+                    "event_name": r.get("event_name") or "",
+                    "round_name": r.get("round_name") or "",
+                }
+    for entry in own - playing:
+        nxt = next((r for r in waiting if entry in (r.get("a"), r.get("b"))), None)
+        if nxt is None:
+            continue
+        ahead = sum(1 for r in waiting if r["order"] < nxt["order"])
+        if ahead >= max(1, int(courts or 0)):
+            continue
+        key = f"soon:{nxt['event_id']}:{nxt['no']}"
+        out.setdefault(
+            key,
+            {
+                "key": key,
+                "kind": "soon",
+                "ahead": ahead,
+                "wait_minutes": ((ahead + max(1, int(courts or 1)) - 1) // max(1, int(courts or 1))) * int(minutes or 20) if ahead else 0,
+                "court": nxt.get("court"),
+                "time": nxt.get("time") or "",
+                "rival": rival(nxt, entry),
+                "event_name": nxt.get("event_name") or "",
+                "round_name": nxt.get("round_name") or "",
+            },
+        )
+    return list(out.values())
+
+
+def alert_message(alert: Dict[str, Any], title: str, url: str) -> Dict[str, Any]:
+    """The notification for one alert. No links but the tournament's own page."""
+    where = f"{alert['event_name']} · {alert['round_name']}".strip(" ·")
+    if alert["kind"] == "call":
+        body = f"{alert['me']} gặp {alert['rival']}" if alert.get("rival") else alert.get("me") or ""
+        return {
+            "title": f"🏸 Mời bạn vào Sân {alert['court']} ngay!",
+            "body": f"{body} · {where}".strip(" ·")[:180],
+            "tag": "ot-" + alert["key"].replace(":", "-"),
+            "url": url,
+        }
+    lead = (
+        "Bạn là trận kế tiếp — khởi động nhé!"
+        if not alert["ahead"]
+        else f"Còn {alert['ahead']} trận trước bạn (~{alert['wait_minutes']} phút)."
+    )
+    bits = [lead]
+    if alert.get("court"):
+        bits.append(f"Dự kiến Sân {alert['court']}")
+    if alert.get("rival"):
+        bits.append(f"gặp {alert['rival']}")
+    return {
+        "title": f"⏱ Sắp tới trận của bạn · {title}"[:80],
+        "body": (" · ".join(bits) + (f" · {where}" if where else ""))[:180],
+        "tag": "ot-" + alert["key"].replace(":", "-"),
+        "url": url,
+    }

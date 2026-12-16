@@ -269,6 +269,45 @@ def _ensure_pay_link_tables(cur) -> None:
         """
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_settlement_claims_session ON settlement_claims(session_id, status)")
+    # "Báo cáo trang này" on the public pay page (12/2026): one row per phone network per
+    # evening. Only a hash of the IP, never the IP itself; the site owner reads them.
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pay_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            ip_hash TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT 'other',
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        )
+        """
+    )
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_reports_once ON pay_reports(session_id, ip_hash)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_pay_reports_group ON pay_reports(group_id, created_at)")
+    # "Hẹn ngày chuyển" (12/2026): the person who owes picks a day on the pay page. One row per
+    # transfer of an evening; only the phone that set it can change it. Ignored once paid.
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pay_promises (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            from_member_id INTEGER NOT NULL,
+            to_member_id INTEGER NOT NULL,
+            due_on TEXT NOT NULL,
+            device_hash TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        )
+        """
+    )
+    cur.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_promises_one ON pay_promises(session_id, from_member_id, to_member_id)"
+    )
 
 
 def _ensure_member_bank_columns(cur) -> None:
@@ -442,9 +481,12 @@ def _ensure_match_tables(cur) -> None:
     # Which device saved a match and when (VN time), so that device can undo a
     # mistaken save for a few minutes without the owner. NULL for matches saved
     # before this column existed and for matches written by the mini tournament.
+    # friendly = 1: a "giao hữu" match, kept in the history but never moving anyone's Elo
+    # (12/2026, so a weaker player can play a stronger one without losing points).
     for stmt in (
         "ALTER TABLE matches ADD COLUMN saved_by TEXT DEFAULT NULL",
         "ALTER TABLE matches ADD COLUMN saved_at TEXT DEFAULT NULL",
+        "ALTER TABLE matches ADD COLUMN friendly INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             cur.execute(stmt)
@@ -553,6 +595,26 @@ def _ensure_open_tour_tables(cur) -> None:
         except sqlite3.OperationalError:
             pass
     cur.execute("CREATE INDEX IF NOT EXISTS idx_open_tours_ref ON open_tours(ref_token)")
+    # Web Push for players who closed the page (12/2026): one row per phone per tournament.
+    # Which entries are this phone's is worked out from open_tour_entries.device_key, so the
+    # key itself is never stored again. `sent` = the last alert keys sent (JSON list).
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS open_tour_push (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tour_id INTEGER NOT NULL,
+            device_hash TEXT NOT NULL,
+            endpoint TEXT NOT NULL,
+            p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL,
+            sent TEXT NOT NULL DEFAULT '[]',
+            fails INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (tour_id) REFERENCES open_tours(id) ON DELETE CASCADE
+        )
+        """
+    )
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_open_tour_push_one ON open_tour_push(tour_id, device_hash)")
 
 
 def _ensure_fund_tables(cur) -> None:

@@ -354,6 +354,13 @@ class PushSubscribeIn(BaseModel):
     topic: Literal["turn", "stock"] = "turn"
 
 
+class OpenTourPushIn(BaseModel):
+    """A player of an open tournament wants "Mời bạn vào sân" / "Sắp tới trận" pushed."""
+
+    endpoint: str = Field(..., min_length=10, max_length=1000)
+    keys: PushKeysIn
+
+
 class PushEndpointIn(BaseModel):
     endpoint: str = Field(default="", max_length=1000)
     topic: Literal["turn", "stock"] = "turn"
@@ -391,6 +398,8 @@ class MatchIn(BaseModel):
     # Points per game on the scoreboard (11 / 15 / 21; 0 = unknown). Not stored: it only
     # tells a game "tied at the last point" apart from a normal close finish (Đợt 5.7).
     points: int = Field(default=0, ge=0, le=40)
+    # Giao hữu: kept in the history, never moves anyone's Elo, wins or streaks.
+    friendly: bool = False
 
 
 class PairingIn(BaseModel):
@@ -514,6 +523,19 @@ class PayClaimIn(BaseModel):
     from_member_id: int
     to_member_id: int
     device_key: str = Field(..., min_length=16, max_length=64)
+
+
+class PayPromiseIn(BaseModel):
+    from_member_id: int
+    to_member_id: int
+    due_on: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    device_key: str = Field(..., min_length=16, max_length=64)
+
+
+class PayReportIn(BaseModel):
+    # wrong_account: the account is not the person's; unknown: "I am not in this group";
+    # scam: looks like a scam; other.
+    reason: Literal["wrong_account", "unknown", "scam", "other"] = "other"
 
 
 class FundDeviceIn(BaseModel):

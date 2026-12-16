@@ -406,3 +406,45 @@ def test_player_profile_is_group_only_and_named():
         # Another group's member is not visible.
         assert client.get(f"/api/matches/players/{other_ids['Xuân']}", headers=_auth(token)).status_code == 404
         assert client.get(f"/api/matches/players/{ids['An']}").status_code == 401
+
+
+def test_friendly_match_is_listed_but_never_moves_elo():
+    """Giao hữu (12/2026): kept in the history with 0 points, left out of ratings, wins,
+    the 30-day progress board and player profiles; still a match played that evening."""
+    with TestClient(app) as client:
+        token, group, ids = _new_group(client, "CLB Giao Hữu", ["An", "Bình"])
+        friendly = client.post(
+            "/api/matches",
+            headers=_auth(token),
+            json={"side_a": [ids["Bình"]], "side_b": [ids["An"]], "set_scores": [[21, 5]], "friendly": True},
+        )
+        assert friendly.status_code == 201, friendly.text
+        body = friendly.json()
+        assert body["match"]["friendly"] is True
+        assert [p["points"] for p in body["players"]] == [0, 0]
+        assert all(p["rating"] == 1000 for p in body["players"])
+
+        listed = client.get("/api/matches", headers=_auth(token)).json()
+        assert listed["ratings"] == [] and listed["progress"] == []
+        assert listed["total_matches"] == 1
+        assert listed["matches"][0]["friendly"] is True and listed["matches"][0]["points_a"] == 0
+
+        assert _save(client, token, [ids["An"]], [ids["Bình"]], [[21, 19]]).status_code == 201
+        listed = client.get("/api/matches", headers=_auth(token)).json()
+        table = {r["name"]: r for r in listed["ratings"]}
+        assert table["An"]["rating"] == 1012 and table["An"]["matches"] == 1 and table["An"]["wins"] == 1
+        assert table["Bình"]["rating"] == 988 and table["Bình"]["matches"] == 1
+        assert [m["friendly"] for m in listed["matches"]] == [False, True]
+
+        profile = client.get(f"/api/matches/players/{ids['Bình']}", headers=_auth(token)).json()
+        assert profile["matches"] == 1 and profile["wins"] == 0
+        assert len(profile["history"]) == 1 and len(profile["recent"]) == 1
+
+        # Still a match played that day: sharing shuttles by match count sees both.
+        from api.ledger import session_match_counts
+
+        with db_cursor() as cur:
+            counts = session_match_counts(
+                cur, group["id"], [{"id": 1, "shuttle_by_matches": 1, "played_at": str(today_vn()), "participant_ids": [ids["An"], ids["Bình"]]}]
+            )
+        assert counts[1][ids["An"]] == 2 and counts[1][ids["Bình"]] == 2

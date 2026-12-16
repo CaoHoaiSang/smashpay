@@ -30,7 +30,7 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Header, Query, Request
 from fastapi.responses import Response
 
 from api.deps import (
@@ -1067,7 +1067,12 @@ def _save_bracket(cur, tour, event, data) -> None:
 
 @router.put("/api/open-tours/{tour_id}/events/{event_id}/matches/{match_no}")
 def score_open_tour_match(
-    tour_id: int, event_id: int, match_no: int, payload: TournamentScoreIn, access: Dict[str, Any] = Depends(require_access)
+    tour_id: int,
+    event_id: int,
+    match_no: int,
+    payload: TournamentScoreIn,
+    background: BackgroundTasks,
+    access: Dict[str, Any] = Depends(require_access),
 ):
     if payload.score_a == payload.score_b:
         raise HTTPException(status_code=400, detail="Một trận không thể hòa — nhập tỷ số có đội thắng.")
@@ -1080,6 +1085,7 @@ def score_open_tour_match(
         match["rec"] = {"by": "", "via": "btc", "at": _now_vn(), "ts": int(time.time())}
         match.pop("call", None)
         _save_bracket(cur, tour, event, data)
+        background.add_task(_notify_players, int(tour["id"]))
         return _view(cur, tour, private=True)
 
 
@@ -1146,6 +1152,18 @@ def drop_referee_link(tour_id: int, access: Dict[str, Any] = Depends(require_acc
         _tour(cur, tour_id, access["group_id"])
         cur.execute("UPDATE open_tours SET ref_token = NULL WHERE id = ?", (tour_id,))
         return _view(cur, _tour(cur, tour_id, access["group_id"]), private=True)
+
+
+def _notify_players(tour_id: int) -> None:
+    """Push "Mời bạn vào sân" / "Sắp tới trận" to players who switched it on (12/2026)."""
+    from api.routes_open_tour_push import notify_tour
+
+    try:
+        notify_tour(tour_id)
+    except Exception:  # a push service or a stale row must never fail the referee's request
+        import logging
+
+        logging.getLogger("smashpay.open_tour_push").exception("open tour push failed")
 
 
 def _ref_tour(cur, ref: str):
@@ -1277,7 +1295,7 @@ def referee_view(ref: str, x_device_key: Optional[str] = Header(default=None)):
 
 
 @router.post("/api/ref/open-tours/{ref}/events/{event_id}/matches/{match_no}/call")
-def referee_call(ref: str, event_id: int, match_no: int, payload: OpenTourCallIn, request: Request):
+def referee_call(ref: str, event_id: int, match_no: int, payload: OpenTourCallIn, request: Request, background: BackgroundTasks):
     with db_cursor() as cur:
         tour = _ref_tour(cur, ref)
         name = _ref_write(request, tour, payload.referee)
@@ -1314,22 +1332,24 @@ def referee_call(ref: str, event_id: int, match_no: int, payload: OpenTourCallIn
                     raise HTTPException(status_code=409, detail=f"{mine[hit[0]]} đang đánh ở sân {call['court']} — chờ xong trận đó nhé.")
         match["call"] = {"court": payload.court, "by": name, "via": "ref", "at": _now_vn(), "ts": int(time.time())}
         _save_bracket(cur, tour, event, data)
+        background.add_task(_notify_players, int(tour["id"]))
         return _ref_view(cur, tour, payload.device_key)
 
 
 @router.post("/api/ref/open-tours/{ref}/events/{event_id}/matches/{match_no}/uncall")
-def referee_uncall(ref: str, event_id: int, match_no: int, payload: OpenTourUncallIn, request: Request):
+def referee_uncall(ref: str, event_id: int, match_no: int, payload: OpenTourUncallIn, request: Request, background: BackgroundTasks):
     with db_cursor() as cur:
         tour = _ref_tour(cur, ref)
         _ref_write(request, tour)
         event, data, match = _ref_match(cur, tour, event_id, match_no)
         match.pop("call", None)
         _save_bracket(cur, tour, event, data)
+        background.add_task(_notify_players, int(tour["id"]))
         return _ref_view(cur, tour, payload.device_key)
 
 
 @router.put("/api/ref/open-tours/{ref}/events/{event_id}/matches/{match_no}")
-def referee_score(ref: str, event_id: int, match_no: int, payload: OpenTourRefScoreIn, request: Request):
+def referee_score(ref: str, event_id: int, match_no: int, payload: OpenTourRefScoreIn, request: Request, background: BackgroundTasks):
     if payload.score_a == payload.score_b:
         raise HTTPException(status_code=400, detail="Một trận không thể hòa — nhập tỷ số có đội thắng.")
     with db_cursor() as cur:
@@ -1354,6 +1374,7 @@ def referee_score(ref: str, event_id: int, match_no: int, payload: OpenTourRefSc
         _save_bracket(cur, tour, event, data)
         if first:
             record_monetization_event(cur, "open_tour_ref", "score", group_id=int(tour["group_id"]))
+        background.add_task(_notify_players, int(tour["id"]))
         return _ref_view(cur, tour, payload.device_key)
 
 

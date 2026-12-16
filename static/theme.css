@@ -1,0 +1,1349 @@
+/* =====================================================================
+   SmashPay · Liquid Glass (17/12/2026, mẫu chủ web duyệt)
+   Sáng "Kính bạc hà" · Tối "Đêm cực quang". Nạp SAU styles.css và theme-dark.css
+   (theme-dark.css do tools/make_dark_css.py tạo: đổi các màu viết cứng sang tối).
+   Mọi số đo lấy từ mẫu đã duyệt: thẻ kính bo 28px, mờ 28px + bão hoà 180%, viên thuốc
+   46px, tiêu đề lớn 34px, thanh tab nổi cao 62px, nút + tròn 62px.
+   Đổi ở đây thì giữ đúng mẫu; khác mẫu phải hỏi chủ web trước.
+   ===================================================================== */
+
+/* ---------- 1. Bảng màu ---------- */
+:root,
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2f6f8;
+  --blob1: rgba(110, 232, 196, 0.95);
+  --blob2: rgba(150, 198, 255, 0.9);
+  --blob3: rgba(255, 178, 216, 0.85);
+  --blob4: rgba(255, 228, 140, 0.85);
+  --glass: rgba(255, 255, 255, 0.56);
+  --glass-strong: rgba(255, 255, 255, 0.72);
+  --glass-edge: rgba(255, 255, 255, 0.85);
+  --glass-line: rgba(255, 255, 255, 0.9);
+  --glass-spec: rgba(255, 255, 255, 0.1925); /* the mockup's ::after: .35 white at .55 opacity */
+  --hair: rgba(15, 40, 35, 0.08);
+  --glass-shadow: 0 14px 34px -16px rgba(18, 52, 45, 0.28);
+  --text: #0c1d19;
+  --text-2: #55665f;
+  --accent: #00a886;
+  --accent-text: #007a63;
+  --btn-a: #19d6ae;
+  --btn-b: #00b48f;
+  --btn-on: #ffffff;
+  --deep-a: #0b8f74;
+  --deep-b: #066a56;
+  --deep-on: #ffffff;
+  --sky-bg: rgba(170, 214, 255, 0.55);
+  --sky-text: #0b4f86;
+  --pink-bg: rgba(255, 196, 224, 0.58);
+  --pink-text: #8f1d58;
+  --mint-bg: rgba(150, 240, 210, 0.45);
+  --mint-text: #075c4b;
+  --warn-bg: rgba(255, 232, 160, 0.6);
+  --warn-text: #7a4b00;
+  --money-red: #d6335b;
+  --mirror-1: #047857;
+  --mirror-2: #10b981;
+  --mirror-3: #0284c7;
+  --tab-sel: rgba(255, 255, 255, 0.85);
+  --scrim: rgba(12, 29, 25, 0.28);
+
+  /* the old names styles.css uses */
+  --surface: var(--glass-strong);
+  --surface-soft: rgba(255, 255, 255, 0.5);
+  --surface-alt: rgba(255, 255, 255, 0.5);
+  --border: var(--hair);
+  --border-focus: var(--accent);
+  --text-muted: var(--text-2);
+  --text-light: #8a9a94;
+  --primary: var(--accent);
+  --primary-dark: var(--accent-text);
+  --primary-light: var(--btn-a);
+  --primary-soft: var(--mint-bg);
+  --primary-gradient: linear-gradient(180deg, var(--btn-a), var(--btn-b));
+  --radius-xl: 28px;
+  --shadow-md: var(--glass-shadow);
+  --shadow-lg: var(--glass-shadow);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #070b10;
+  --blob1: rgba(0, 214, 170, 0.42);
+  --blob2: rgba(108, 92, 255, 0.4);
+  --blob3: rgba(255, 78, 160, 0.26);
+  --blob4: rgba(0, 150, 255, 0.24);
+  --glass: rgba(34, 40, 52, 0.52);
+  --glass-strong: rgba(44, 51, 66, 0.66);
+  --glass-edge: rgba(255, 255, 255, 0.14);
+  --glass-line: rgba(255, 255, 255, 0.16);
+  --glass-spec: rgba(255, 255, 255, 0.077); /* .35 white at .22 opacity */
+  --hair: rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.8);
+  --text: #f1f7f5;
+  --text-2: #9aaba6;
+  --accent: #46f0c8;
+  --accent-text: #5cf2cf;
+  --btn-a: #4af2cb;
+  --btn-b: #14c9a2;
+  --btn-on: #032a21;
+  --deep-a: #b7a6ff;
+  --deep-b: #8f7bff;
+  --deep-on: #1a1240;
+  --sky-bg: rgba(90, 170, 255, 0.18);
+  --sky-text: #bfe1ff;
+  --pink-bg: rgba(255, 110, 180, 0.18);
+  --pink-text: #ffc8e3;
+  --mint-bg: rgba(70, 240, 200, 0.14);
+  --mint-text: #a9f7e3;
+  --warn-bg: rgba(255, 200, 80, 0.14);
+  --warn-text: #ffdd8a;
+  --money-red: #ff7d9c;
+  --mirror-1: #2fe0b8;
+  --mirror-2: #7af5da;
+  --mirror-3: #8cc8ff;
+  --tab-sel: rgba(255, 255, 255, 0.14);
+  --scrim: rgba(0, 0, 0, 0.5);
+
+  --surface-soft: rgba(255, 255, 255, 0.05);
+  --surface-alt: rgba(255, 255, 255, 0.05);
+  --text-light: #6f7f7a;
+  --danger: #ff7d9c;
+  --danger-soft: rgba(255, 110, 150, 0.14);
+  --warning: #ffc850;
+  --warning-soft: var(--warn-bg);
+  --court: #8ec5ff;
+  --court-soft: rgba(90, 170, 255, 0.14);
+  --court-border: rgba(90, 170, 255, 0.3);
+  --shuttle: #46f0c8;
+  --shuttle-soft: rgba(70, 240, 200, 0.12);
+  --shuttle-border: rgba(70, 240, 200, 0.3);
+  --parking: #ffc850;
+  --parking-soft: rgba(255, 200, 80, 0.12);
+  --parking-border: rgba(255, 200, 80, 0.3);
+  --snack: #ff8fb0;
+  --snack-soft: rgba(255, 110, 150, 0.12);
+  --snack-border: rgba(255, 110, 150, 0.3);
+  --drink: #c4b5fd;
+  --drink-soft: rgba(167, 139, 250, 0.14);
+  --drink-border: rgba(167, 139, 250, 0.3);
+  --other: #b8c4c0;
+  --other-soft: rgba(255, 255, 255, 0.06);
+  --other-border: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- 2. Nền: màu + 5 đốm màu mờ (như mẫu) ---------- */
+html {
+  background: var(--bg);
+}
+body {
+  background: transparent !important;
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: -80px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(320px 280px at 8% 6%, var(--blob1), transparent 70%),
+    radial-gradient(300px 300px at 100% 18%, var(--blob2), transparent 70%),
+    radial-gradient(320px 300px at 96% 72%, var(--blob3), transparent 70%),
+    radial-gradient(300px 260px at 0% 92%, var(--blob4), transparent 70%),
+    radial-gradient(260px 220px at 40% 48%, var(--blob1), transparent 72%);
+  filter: blur(6px);
+}
+@media (min-width: 769px) {
+  /* a wide screen gets the same blobs, drawn bigger so they still frame the page */
+  body::before {
+    background:
+      radial-gradient(640px 560px at 8% 6%, var(--blob1), transparent 70%),
+      radial-gradient(600px 600px at 100% 18%, var(--blob2), transparent 70%),
+      radial-gradient(640px 600px at 96% 72%, var(--blob3), transparent 70%),
+      radial-gradient(600px 520px at 0% 92%, var(--blob4), transparent 70%),
+      radial-gradient(520px 440px at 40% 48%, var(--blob1), transparent 72%);
+  }
+}
+
+/* ---------- 3. Đổi sáng ↔ tối: mờ dần nhẹ ---------- */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.45s;
+  animation-timing-function: ease;
+}
+html.theme-fading,
+html.theme-fading *,
+html.theme-fading *::before,
+html.theme-fading *::after {
+  transition: background-color 0.4s ease, color 0.4s ease, border-color 0.4s ease, fill 0.4s ease, stroke 0.4s ease, box-shadow 0.4s ease !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}
+
+/* ---------- 4. Kính ---------- */
+:where(.card):not(.scoreboard-card, .discover-card, .sb-win-card, .sb-voice-guide-card),
+.glass,
+.modal-card,
+.group-gate-card {
+  position: relative;
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-edge);
+  border-radius: 28px;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+  color: var(--text);
+}
+:where(.card):not(.scoreboard-card, .discover-card, .sb-win-card, .sb-voice-guide-card) {
+  padding: 16px;
+  margin-bottom: 14px;
+}
+
+/* ---------- 5. Chữ ---------- */
+.large-title {
+  margin: 14px 4px 14px;
+  font-size: 34px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+  color: var(--text);
+}
+.section-head h2,
+.section-head h3,
+.monetization-title-wrap h3,
+.session-title,
+.card > h2,
+.card > h3 {
+  width: auto;
+  padding-right: 0;
+  background: none;
+  color: var(--text);
+  font-weight: 800;
+  letter-spacing: -0.3px;
+}
+.section-head h2,
+.card > h2 {
+  font-size: 20px;
+}
+.section-head h2::after,
+.section-head h3::after,
+.monetization-title-wrap h3::after,
+.session-title::after {
+  content: none;
+}
+.modal-head h3,
+.empty-state h2 {
+  color: var(--text);
+}
+.muted,
+.small.muted,
+.text-muted {
+  color: var(--text-2);
+}
+.me-todo-kicker,
+.eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+.me-todo-big {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  margin: 2px 0 12px;
+  color: var(--text);
+}
+
+/* ---------- 6. Viên thuốc ---------- */
+.btn {
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.btn-sm {
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+.btn-xs {
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+.btn-secondary,
+.btn-ghost,
+.pay-pill,
+.top-icon-btn {
+  color: var(--text);
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+}
+.btn-secondary:hover,
+.btn-ghost:hover,
+.pay-pill:hover {
+  background: var(--glass-strong);
+  border-color: var(--glass-edge);
+  filter: brightness(1.03);
+}
+.btn-ghost {
+  color: var(--text-2);
+}
+.btn-primary,
+.btn-gradient,
+.pay-copyall-btn {
+  color: var(--btn-on);
+  border: 0;
+  background: linear-gradient(180deg, var(--btn-a), var(--btn-b));
+  box-shadow: 0 10px 22px -10px var(--btn-b), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(0, 0, 0, 0.08);
+}
+.btn-primary:hover,
+.btn-gradient:hover,
+.pay-copyall-btn:hover {
+  background: linear-gradient(180deg, var(--btn-a), var(--btn-b));
+  filter: brightness(1.04);
+  transform: none;
+}
+.btn-deep,
+.pay-paid {
+  color: var(--deep-on);
+  border: 0;
+  background: linear-gradient(180deg, var(--deep-a), var(--deep-b));
+  box-shadow: 0 10px 22px -10px var(--deep-b), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.btn-mint {
+  background: var(--mint-bg);
+  color: var(--mint-text);
+  border: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+}
+.btn-sky,
+.pay-pill-sky {
+  background: var(--sky-bg);
+  color: var(--sky-text);
+}
+.btn-pink,
+.pay-pill-pink {
+  background: var(--pink-bg);
+  color: var(--pink-text);
+}
+.btn-mint:hover,
+.btn-sky:hover,
+.btn-pink:hover,
+.pay-pill-sky:hover,
+.pay-pill-pink:hover {
+  filter: brightness(1.03);
+}
+.btn-sky:hover,
+.pay-pill-sky:hover {
+  background: var(--sky-bg);
+}
+.btn-pink:hover,
+.pay-pill-pink:hover {
+  background: var(--pink-bg);
+}
+.btn-mint:hover {
+  background: var(--mint-bg);
+}
+.btn:disabled,
+.btn[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+  filter: none;
+}
+
+/* ---------- 7. Ô nhập ---------- */
+input[type="text"],
+input[type="number"],
+input[type="date"],
+input[type="time"],
+input[type="tel"],
+input[type="search"],
+input[type="email"],
+input[type="url"],
+input[type="password"],
+textarea {
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-edge);
+  border-radius: 14px;
+  color: var(--text);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+}
+select,
+.form-select {
+  background-color: var(--glass-strong) !important;
+  border: 1px solid var(--glass-edge) !important;
+  border-radius: 14px !important;
+  color: var(--text) !important;
+  box-shadow: inset 0 1px 0 var(--glass-line) !important;
+}
+select:hover,
+select:focus {
+  background-color: var(--glass-strong) !important;
+  border-color: var(--accent) !important;
+}
+select option {
+  background: var(--bg) !important;
+  color: var(--text) !important;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--mint-bg), inset 0 1px 0 var(--glass-line);
+}
+::placeholder {
+  color: var(--text-2);
+  opacity: 0.8;
+}
+
+/* ---------- 8. Đầu trang: chữ SmashPay tráng gương + nút tròn ---------- */
+.topbar {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom: 0;
+  box-shadow: none;
+}
+.topbar::before {
+  /* iOS-style scroll edge: once the page scrolls, it blurs and fades out under the floating controls */
+  content: "";
+  position: absolute;
+  inset: 0 0 -18px 0;
+  z-index: -1;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+body.page-scrolled .topbar::before {
+  opacity: 1;
+}
+.topbar-inner {
+  padding: calc(env(safe-area-inset-top) + 8px) 16px 6px;
+  gap: 8px;
+}
+/* Đầu trang kiểu B (chủ web chọn 17/12/2026): logo + chữ SmashPay tráng gương đứng thẳng trên nền,
+   không viên kính; tên nhóm là viên nhỏ cạnh tiêu đề lớn (.group-chip, mục 8b). */
+.topbar .brand {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.topbar .brand-icon-wrap {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  box-shadow: 0 6px 14px -8px rgba(0, 0, 0, 0.4);
+}
+.topbar .brand-logo-img {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.topbar .brand-text {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.topbar .brand-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+/* the mirror text: the gradient + sweep of styles.css, coloured from the theme so it stays bright in dark mode */
+.topbar .brand h1 {
+  display: inline-block;
+  margin: 0;
+  font-size: 23px;
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  color: transparent;
+  background: linear-gradient(
+    115deg,
+    var(--mirror-1) 0%,
+    var(--mirror-2) 30%,
+    var(--mirror-3) 46%,
+    #ffffff 50%,
+    var(--mirror-3) 54%,
+    var(--mirror-2) 70%,
+    var(--mirror-1) 100%
+  );
+  background-size: 260% 100%;
+  background-position: 0% center;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 8px rgba(16, 185, 129, 0.18));
+  animation: brandGlassShimmer 5.5s infinite cubic-bezier(0.4, 0, 0.2, 1);
+}
+.topbar .brand-sub,
+.topbar .top-group {
+  display: none !important;
+}
+
+.top-icon-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+  color: var(--text);
+}
+.top-icon-btn svg {
+  width: 20px;
+  height: 20px;
+}
+.top-icon-btn:hover {
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass-strong);
+}
+
+/* ---------- 8b. Viên tên nhóm cạnh tiêu đề lớn (bấm để đổi nhóm) ---------- */
+.large-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 14px 4px 14px;
+}
+.large-title-row .large-title {
+  flex: 0 0 auto;
+  margin: 0;
+  white-space: nowrap;
+}
+.group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.group-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-chip svg {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  opacity: 0.55;
+}
+.group-chip:hover {
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass-strong);
+}
+.group-chip.hidden {
+  display: none;
+}
+
+/* desktop tabs: one glass pill */
+.nav-tabs-desktop {
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+  padding: 5px;
+}
+.nav-tabs-desktop .nav-tab {
+  border-radius: 999px;
+  color: var(--text-2);
+  font-weight: 700;
+}
+.nav-tabs-desktop .nav-tab.active {
+  background: var(--tab-sel);
+  color: var(--accent-text);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+}
+
+/* ---------- 9. Thanh tab nổi + nút + tròn (điện thoại) ---------- */
+@media (max-width: 768px), ((orientation: landscape) and (max-height: 550px)) {
+  .nav-tabs-mobile {
+    left: 10px !important;
+    right: 80px !important;
+    bottom: max(24px, env(safe-area-inset-bottom)) !important;
+    width: auto !important;
+    max-width: none !important;
+    height: 62px !important;
+    padding: 5px !important;
+    display: grid !important;
+    grid-template-columns: repeat(5, 1fr) !important;
+    border: 1px solid var(--glass-edge) !important;
+    border-radius: 999px !important;
+    background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass) !important;
+    -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+    backdrop-filter: blur(28px) saturate(180%) !important;
+    box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line) !important;
+  }
+  body:has(#fab-new-session.hidden) .nav-tabs-mobile,
+  body:not(:has(#fab-new-session)) .nav-tabs-mobile {
+    right: 10px !important;
+  }
+  .nav-tabs-mobile .nav-tab {
+    gap: 2px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    color: var(--text-2) !important;
+    font-weight: 700 !important;
+  }
+  .nav-tabs-mobile .nav-tab .nav-tab-icon {
+    width: 22px !important;
+    height: 22px !important;
+  }
+  .nav-tabs-mobile .nav-tab .nav-tab-text {
+    font-size: 9.5px !important;
+    font-weight: 700 !important;
+  }
+  .nav-tabs-mobile .nav-tab.active {
+    color: var(--accent-text) !important;
+    background: var(--tab-sel) !important;
+    box-shadow: inset 0 1px 0 var(--glass-line) !important;
+  }
+  .nav-tabs-mobile .nav-tab.active .nav-tab-icon {
+    stroke: currentColor !important;
+    transform: none !important;
+  }
+  .container {
+    padding-bottom: 130px !important;
+  }
+  .fab-new-session {
+    right: 10px;
+    bottom: max(24px, env(safe-area-inset-bottom));
+  }
+  .session-actbar {
+    right: 10px;
+    bottom: calc(max(24px, env(safe-area-inset-bottom)) + 72px);
+  }
+  .toast,
+  .undo-bar {
+    bottom: calc(max(24px, env(safe-area-inset-bottom)) + 74px) !important;
+  }
+}
+@media (orientation: landscape) and (max-height: 550px) {
+  .nav-tabs-mobile {
+    height: 50px !important;
+    bottom: max(10px, env(safe-area-inset-bottom)) !important;
+  }
+  .nav-tabs-mobile .nav-tab {
+    flex-direction: row !important;
+    gap: 6px !important;
+  }
+  .nav-tabs-mobile .nav-tab .nav-tab-text {
+    font-size: 11px !important;
+  }
+  .fab-new-session {
+    width: 50px;
+    height: 50px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .container {
+    padding-bottom: 80px !important;
+  }
+}
+.fab-new-session {
+  width: 62px;
+  height: 62px;
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  color: var(--btn-on);
+  background: linear-gradient(180deg, var(--btn-a), var(--btn-b));
+  box-shadow: 0 14px 26px -10px var(--btn-b), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.fab-new-session:hover {
+  background: linear-gradient(180deg, var(--btn-a), var(--btn-b));
+  filter: brightness(1.04);
+}
+.fab-new-session svg {
+  width: 30px;
+  height: 30px;
+  stroke-width: 2;
+}
+.fab-new-session span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- 10. Mục con (Trận đấu · Giải đấu, Khám phá, Nhóm), thanh ‹ Buổi chơi ---------- */
+.court-seg {
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+}
+.court-seg.subnav {
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+}
+.court-seg::before {
+  background: var(--tab-sel);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+}
+.court-seg button {
+  color: var(--text-2);
+}
+.court-seg button[aria-selected="true"] {
+  color: var(--accent-text);
+}
+.session-backbar,
+body.page-scrolled .session-backbar {
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+}
+.session-back {
+  color: var(--accent-text);
+}
+.session-back:hover {
+  background: var(--mint-bg);
+}
+.session-backbar-title {
+  color: var(--text-2);
+}
+.discover-tabs.subnav {
+  border-radius: 999px;
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+}
+.tab-sec-label {
+  color: var(--text-2);
+}
+
+/* ---------- 11. Danh sách: vạch mảnh, avatar tròn gradient, tiền đỏ hồng ---------- */
+.debts-total {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.debt-amount,
+.debts-row-amount {
+  color: var(--money-red);
+  font-weight: 800;
+}
+.row-list,
+.row-link {
+  color: var(--text);
+}
+.row-list {
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-edge);
+  border-radius: 28px;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+  overflow: hidden;
+}
+.row-link {
+  background: transparent;
+  border-color: var(--hair);
+}
+.row-link:hover {
+  background: var(--tab-sel);
+}
+
+/* ---------- 12. Popup: tấm kính ---------- */
+.modal-backdrop {
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.modal-card {
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass-strong);
+  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  backdrop-filter: blur(40px) saturate(180%);
+}
+html[data-theme="dark"] .modal-card {
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), rgba(30, 36, 48, 0.86);
+}
+.modal-head {
+  border-bottom-color: var(--hair);
+}
+.icon-close {
+  color: var(--text-2);
+}
+.modal-card :where(.card):not(.scoreboard-card, .discover-card, .sb-win-card, .sb-voice-guide-card) {
+  /* a card inside a sheet: one level of glass is enough */
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--glass);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+}
+
+/* ---------- 13. Trang trả tiền (theo mẫu) ---------- */
+.pay-card:not(.is-paid) {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 18px 16px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 28px;
+  background: linear-gradient(160deg, var(--glass-spec) 0%, transparent 34%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+  color: var(--text);
+}
+.modal-card .pay-card:not(.is-paid) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.pay-top {
+  margin-bottom: 14px;
+}
+.pay-qr-thumb {
+  width: 118px;
+  padding: 9px;
+  border: 0;
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.35);
+}
+.pay-qr-thumb .pay-qr {
+  border-radius: 8px;
+}
+.pay-qr-zoom {
+  right: -6px;
+  bottom: -6px;
+  border: 0;
+  background: #fff7c2;
+  color: #7a5200;
+  box-shadow: 0 4px 10px -4px rgba(0, 0, 0, 0.4);
+}
+.pay-info {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.pay-info small {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.pay-info small b,
+.pay-info small strong {
+  color: var(--text);
+}
+.pay-info .pay-amount {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  line-height: 1.15;
+  color: var(--accent-text);
+}
+.pay-holder {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.pay-accno b {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--text);
+}
+.pay-note {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.pay-auto {
+  color: var(--accent-text);
+}
+.pay-mini-copy {
+  margin: 0;
+  border: 1px solid var(--glass-edge);
+  background: var(--mint-bg);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+}
+.pay-copyall-btn {
+  min-height: 46px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.pay-copyall-btn.is-copied {
+  background: var(--mint-bg);
+  color: var(--mint-text);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+}
+.pay-btn-ico {
+  width: 28px;
+  height: 28px;
+  padding: 3px;
+  background: #fff;
+}
+.pay-hint {
+  display: block;
+  margin: 6px 8px 12px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.pay-pill {
+  min-height: 46px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.pay-pill .ico {
+  width: 22px;
+  height: 22px;
+}
+.pay-bankapp-row {
+  margin-bottom: 6px;
+}
+.pay-bankapp-open,
+.pay-bankapp-open:hover {
+  background: var(--glass-strong);
+  border-color: var(--glass-edge);
+  color: var(--text);
+}
+.pay-bankapp-change {
+  min-width: 74px;
+}
+.pay-bankapp-open .bankapp-logo {
+  background: #fff;
+}
+.pay-bankapp.is-picking {
+  border: 1px solid var(--glass-edge);
+  border-radius: 22px;
+  background: var(--glass);
+  margin-bottom: 12px;
+}
+.bankapp-head {
+  color: var(--text);
+}
+.bankapp-item {
+  color: var(--text);
+}
+.bankapp-item:hover,
+.bankapp-item.is-on {
+  border-color: var(--glass-edge);
+  background: var(--tab-sel);
+}
+.pay-twin {
+  margin-bottom: 12px;
+}
+.pay-paid {
+  width: 100%;
+  min-height: 52px;
+  font-size: 16px;
+}
+.pay-paid:hover {
+  background: linear-gradient(180deg, var(--deep-a), var(--deep-b));
+  filter: brightness(1.05);
+}
+.pay-paid:disabled {
+  background: var(--glass-strong);
+  color: var(--text-2);
+  box-shadow: none;
+}
+.pay-card.is-paid {
+  border-radius: 22px;
+  background: var(--mint-bg);
+  color: var(--mint-text);
+  border-color: var(--glass-edge);
+}
+
+/* QR codes are always black on white so a bank app can read them */
+.pay-qr,
+#qr-image,
+.qr-image,
+img[src*="vietqr.io/image"] {
+  background: #fff;
+}
+
+/* ---------- 14. Thẻ Giao diện (Nhóm → Cài đặt) ---------- */
+.theme-card h3 {
+  margin: 0 0 10px;
+  font-size: 17px;
+}
+.theme-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 8px;
+  border-radius: 999px;
+  background: var(--hair);
+}
+.theme-seg button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.theme-seg button[aria-checked="true"] {
+  background: var(--tab-sel);
+  color: var(--accent-text);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+}
+.theme-card .muted {
+  margin: 0;
+}
+
+/* ---------- 15. Máy không vẽ được kính, hoặc chủ máy tắt hiệu ứng trong suốt ---------- */
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  :root,
+  html[data-theme="light"] {
+    --glass: rgba(255, 255, 255, 0.9);
+    --glass-strong: rgba(255, 255, 255, 0.95);
+  }
+  html[data-theme="dark"] {
+    --glass: rgba(26, 31, 41, 0.94);
+    --glass-strong: rgba(36, 42, 55, 0.96);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  html[data-theme="light"] {
+    --glass: #ffffff;
+    --glass-strong: #ffffff;
+  }
+  html[data-theme="dark"] {
+    --glass: #1a1f29;
+    --glass-strong: #242a37;
+  }
+  body::before {
+    opacity: 0.5;
+  }
+}
+
+/* ---------- 16. Công nợ: hàng trong thẻ, vạch mảnh (như mẫu) ---------- */
+.debts-list {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.debt-row {
+  padding: 12px 2px;
+  border-top: 1px solid var(--hair);
+}
+.debt-row:first-child {
+  border-top: 0;
+}
+.debt-main {
+  gap: 12px;
+}
+.debt-row .avatar-sm {
+  width: 38px !important;
+  height: 38px !important;
+  font-size: 13px !important;
+  font-weight: 800;
+}
+.debt-who strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.debt-who small {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.debt-amount {
+  font-size: 16px;
+}
+.debt-actions {
+  margin-top: 10px;
+}
+.me-todo-actions {
+  display: flex;
+  gap: 8px;
+}
+.me-todo-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Thẻ có icon lớn + chữ + nút (Đăng ký buổi tới…): như hàng "inline" của mẫu */
+.signups-head {
+  gap: 12px;
+}
+.signups-head .ico-lg {
+  width: 46px;
+  height: 46px;
+}
+.signups-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.signups-head .muted.small {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+/* ---------- 17. Bản tin Khám phá (bìa pastel) trong chế độ tối: cùng màu, đậm lại ---------- */
+html[data-theme="dark"] .card.discover-card {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--dc-blob) 26%, transparent) 0%, color-mix(in srgb, var(--dc-a) 8%, transparent) 100%), var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border-color: color-mix(in srgb, var(--dc-blob) 34%, transparent);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-line);
+}
+html[data-theme="dark"] .discover-card .dc-blob {
+  opacity: 0.3;
+}
+html[data-theme="dark"] .discover-card h4 {
+  color: var(--text);
+}
+html[data-theme="dark"] .discover-card p,
+html[data-theme="dark"] .discover-card .dc-body p {
+  color: var(--text-2);
+}
+html[data-theme="dark"] .discover-card .dc-kicker,
+html[data-theme="dark"] .discover-card .dc-cta {
+  background: rgba(255, 255, 255, 0.1);
+  color: color-mix(in srgb, var(--dc-ink) 35%, #ffffff);
+}
+html[data-theme="dark"] .discover-card .dc-date {
+  color: color-mix(in srgb, var(--dc-ink) 30%, #ffffff);
+}
+
+/* ---------- 18. Trang trả tiền: tiêu đề nhỏ ở giữa + "Phần của Minh" chữ lớn (như mẫu) ---------- */
+.pay-sheet .modal-head {
+  position: relative;
+  justify-content: center;
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.pay-sheet .modal-head h3 {
+  margin: 4px 40px 2px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+  text-align: center;
+}
+.pay-sheet .modal-head .icon-close {
+  position: absolute;
+  right: -6px;
+  top: -6px;
+}
+.pay-title {
+  margin: 6px 4px 4px;
+}
+.pay-me-line {
+  margin: 0 4px 14px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.pay-me-line .btn-link-tip {
+  font-size: 13px;
+}
+.pay-ask {
+  margin: 0 4px 12px;
+  color: var(--text-2);
+}
+.pay-summary {
+  margin: 4px 8px 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+/* the account note under a QR: the mockup's yellow "note" */
+.qr-account-note {
+  border: 1px solid var(--glass-edge);
+  border-radius: 18px;
+  background: var(--mint-bg);
+  color: var(--mint-text);
+}
+.qr-account-note.is-fresh {
+  border-color: var(--glass-edge);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.pay-card .qr-account-note {
+  margin: 0 0 12px;
+}
+/* the pay page fills the screen like the mockup: cards straight on the coloured background */
+#modal-pay-public.modal-backdrop {
+  align-items: flex-start !important;
+  padding: 0 !important;
+  background: var(--bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overflow: hidden;
+}
+#modal-pay-public.modal-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: -80px;
+  pointer-events: none;
+  background:
+    radial-gradient(320px 280px at 8% 6%, var(--blob1), transparent 70%),
+    radial-gradient(300px 300px at 100% 18%, var(--blob2), transparent 70%),
+    radial-gradient(320px 300px at 96% 72%, var(--blob3), transparent 70%),
+    radial-gradient(300px 260px at 0% 92%, var(--blob4), transparent 70%),
+    radial-gradient(260px 220px at 40% 48%, var(--blob1), transparent 72%);
+  filter: blur(6px);
+}
+#modal-pay-public .modal-card.pay-sheet {
+  width: 100% !important;
+  max-width: 520px !important;
+  height: 100%;
+  max-height: 100dvh !important;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 30px) 16px calc(40px + env(safe-area-inset-bottom)) !important;
+  border: 0;
+  border-radius: 0 !important;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none !important;
+  animation: none !important;
+}
+#modal-pay-public .modal-card.pay-sheet::before {
+  content: none;
+}
+#modal-pay-public .pay-sheet .modal-head .icon-close {
+  right: 0;
+  top: -4px;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  font-size: 20px;
+  line-height: 1;
+}
+
+/* the "Đổi nhóm / Tạo nhóm" screen covers the page: no floating + over it */
+body.gate-open .fab-new-session,
+body.modal-open .fab-new-session {
+  display: none;
+}
+@media (max-width: 768px), ((orientation: landscape) and (max-height: 550px)) {
+  body.gate-open .nav-tabs-mobile {
+    right: 10px !important;
+  }
+}
+
+/* ---------- 19. Thanh cuộn kiểu iOS: viên mảnh, chỉ hiện khi đang cuộn (17/12/2026) ----------
+   app.js (bindScrollIndicators) adds .is-scrolling to whatever is scrolling (html for the page)
+   and takes it off 0,9 s after the last move. Hovering the thumb's lane on a computer still
+   shows it, wider, so a mouse can grab it. Strips that hide their bar (scrollbar-width: none)
+   keep it hidden. */
+:root,
+html[data-theme="light"] {
+  --scroll-thumb: rgba(12, 29, 25, 0.34);
+  --scroll-thumb-hover: rgba(12, 29, 25, 0.5);
+}
+html[data-theme="dark"] {
+  --scroll-thumb: rgba(241, 247, 245, 0.38);
+  --scroll-thumb-hover: rgba(241, 247, 245, 0.56);
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+html::-webkit-scrollbar-track,
+.card ::-webkit-scrollbar-track,
+.modal-card::-webkit-scrollbar-track,
+.modal-card ::-webkit-scrollbar-track {
+  background: transparent;
+  border: 0;
+}
+::-webkit-scrollbar-thumb,
+::-webkit-scrollbar-thumb:horizontal {
+  border: 3.5px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+}
+.is-scrolling::-webkit-scrollbar-thumb,
+.is-scrolling::-webkit-scrollbar-thumb:horizontal {
+  background: var(--scroll-thumb) padding-box;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:horizontal:hover,
+::-webkit-scrollbar-thumb:active {
+  border-width: 2px;
+  background: var(--scroll-thumb-hover) padding-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  .card,
+  .modal-card {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  html.is-scrolling,
+  .card.is-scrolling,
+  .modal-card.is-scrolling,
+  .is-scrolling {
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}

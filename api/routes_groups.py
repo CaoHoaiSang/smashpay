@@ -633,9 +633,30 @@ def rotate_invite(access: Dict[str, Any] = Depends(require_owner)):
     return _public_group(access)
 
 
+@router.post("/api/group/owner-code/rotate")
+def rotate_owner_code(access: Dict[str, Any] = Depends(require_owner)):
+    """Mã chủ nhóm bị lộ (12/2026): a new code, the old one stops working at once. Phones that
+    are already hosts stay hosts; a phone that got in with the leaked code is removed from the
+    device list, as before."""
+    with db_cursor() as cur:
+        cur.execute(
+            "UPDATE groups SET owner_code = ? WHERE id = ?",
+            (_fresh_code(cur, "owner_code", 10), access["group_id"]),
+        )
+        cur.execute("SELECT invite_code, owner_code, name FROM groups WHERE id = ?", (access["group_id"],))
+        row = cur.fetchone()
+        record_monetization_event(cur, "owner_code", "rotate", group_id=access["group_id"])
+    access = dict(access)
+    access["invite_code"] = row["invite_code"]
+    access["name"] = row["name"]
+    access["owner_code"] = row["owner_code"]
+    return _public_group(access)
+
+
 # A group's backup never carries what lets its holder act as someone else, not even about the
 # group itself: sign-in tokens, device keys, the SePay webhook key, push addresses.
-_BACKUP_EMPTY_TABLES = ("access_tokens", "push_subscriptions", "account_links", "name_claims")
+# pay_reports: what strangers told the site owner about this group stays with the owner.
+_BACKUP_EMPTY_TABLES = ("access_tokens", "push_subscriptions", "account_links", "name_claims", "pay_reports")
 _BACKUP_SECRET_COLUMNS = (
     "access_token",  # join_requests: the sign-in token handed to an approved phone
     "claim_code",
