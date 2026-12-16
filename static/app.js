@@ -5076,20 +5076,16 @@ function fundPayLines(f, amount, payerName, memberId = 0) {
   if (!(h.bank_id && h.account_no)) return [`Gửi tiền cho thủ quỹ ${h.name} nhé.`];
   const lines = [`🏦 ${h.bank_id} ${h.account_no}${h.account_name ? ` (${h.account_name})` : ""} — thủ quỹ ${h.name}`];
   if (amount > 0) {
-    const qr = buildVietQrUrl({
-      bankId: h.bank_id,
-      accountNo: h.account_no,
-      accountName: h.account_name || removeVietnameseTones(h.name).toUpperCase(),
-      amount,
-      addInfo: withPayCode(
-        memberId ? f.pay_codes?.[memberId] : "",
-        removeVietnameseTones(memberId ? `QUY${memberId} ${payerName}` : `Nop quy ${payerName || state.group?.name || ""}`)
-          .toUpperCase()
-          .slice(0, 25),
-        40
-      ),
-    }).replace("-compact2.svg?", "-compact2.png?");
-    lines.push(`📲 Mã QR ${vnd(amount)}: ${qr}`);
+    // Text instead of a QR picture link (16/12/2026): pasted into a bank app it fills the
+    // transfer, and no outside server draws or sees it.
+    const note = withPayCode(
+      memberId ? f.pay_codes?.[memberId] : "",
+      removeVietnameseTones(memberId ? `QUY${memberId} ${payerName}` : `Nop quy ${payerName || state.group?.name || ""}`)
+        .toUpperCase()
+        .slice(0, 25),
+      40
+    );
+    lines.push(`💸 Số tiền: ${vnd(amount)} · Nội dung: ${note}`);
   }
   return lines;
 }
@@ -5388,7 +5384,8 @@ function fundPublicPayDynHtml() {
   const acc = bank
     ? `<div class="fundpub-acc">
         <span><strong>${escapeHtml(h.bank_id)} · ${escapeHtml(h.account_no)}</strong>${h.account_name ? ` · ${escapeHtml(h.account_name)}` : ""}
-          <small>Thủ quỹ ${escapeHtml(h.name)} · nội dung: ${escapeHtml(me.transfer_note)}</small></span>
+          <small>Thủ quỹ ${escapeHtml(h.name)} · nội dung: ${escapeHtml(me.transfer_note)}</small>
+          <small class="pay-namecheck">${nameCheckHtml(h.account_name, h.name)}</small></span>
         <button type="button" class="btn btn-ghost btn-xs" data-fundpub-copy="acc">Copy STK</button>
       </div>`
     : `<p class="muted small">Chuyển cho thủ quỹ ${escapeHtml(h.name)} như mọi khi nhé (thủ quỹ chưa có số tài khoản trong app).</p>`;
@@ -6774,7 +6771,8 @@ function autopayGuideHtml(h) {
   return `<details class="autopay-guide" data-autopay-guide="${h.id}" ${open ? "open" : ""}>
       <summary>Cài trên SePay — 5 phút, làm 1 lần</summary>
       <ol class="autopay-steps">
-        <li>Vào <a href="${SEPAY_URL}" target="_blank" rel="noopener noreferrer">my.sepay.vn</a>, đăng ký gói <strong>Miễn phí</strong>, thêm tài khoản ngân hàng <strong>${escapeHtml(h.bank_id)} ••••${escapeHtml(h.account_tail)}</strong> của ${escapeHtml(h.name)}. Bước liên kết ngân hàng do chính chủ tài khoản làm trên SePay — SmashPay không hỏi mật khẩu ngân hàng.</li>
+        <li>Vào <a href="${SEPAY_URL}" target="_blank" rel="noopener noreferrer">my.sepay.vn</a>, đăng ký gói <strong>Miễn phí</strong>, thêm tài khoản ngân hàng <strong>${escapeHtml(h.bank_id)} ••••${escapeHtml(h.account_tail)}</strong> của ${escapeHtml(h.name)}. Bước liên kết ngân hàng do chính chủ tài khoản làm trên SePay — SmashPay không hỏi mật khẩu ngân hàng.
+          <span class="autopay-step-note">Chọn cách kết nối <strong>API Banking</strong> (đăng nhập ngay trên cửa sổ của ngân hàng). Không chọn <strong>SMS Banking</strong>: cách đó phải chuyển tin nhắn biến động số dư của bạn qua bên khác. Ngân hàng của bạn chỉ có SMS thì nên dùng một tài khoản khác cho tiền nhóm.</span></li>
         <li>Ở phần cấu hình <strong>mã thanh toán</strong> (Cấu hình công ty): tiền tố <code>SP</code>, hậu tố <strong>8 ký tự số</strong>.</li>
         <li>Vào <strong>WebHooks → Thêm webhooks</strong>: sự kiện <strong>Có tiền vào</strong>, chọn tài khoản ở bước 1, bật <strong>Bỏ qua nếu nội dung giao dịch không có Code thanh toán</strong>.
           ${autopayCopyRow("Gọi đến URL", h.webhook_url, "url")}
@@ -6844,7 +6842,17 @@ function renderAutopayCard() {
         }</p>
       </div>
     </div>`;
-  const privacy = `<p class="autopay-privacy">🔒 App chỉ lưu số tiền, giờ và mã <code>SP…</code> của giao dịch có mã — không lưu nội dung, số dư hay tài khoản người gửi. SePay thấy được giao dịch của tài khoản đã liên kết, nên dùng tài khoản riêng cho tiền cầu nếu được.</p>`;
+  // Rewritten 16/12/2026 after a look at how SePay connects banks: say plainly what SePay
+  // sees, which connection to pick, and how to take the access back.
+  const privacy = `<div class="autopay-privacy">
+      <p>🔒 App chỉ lưu số tiền, giờ và mã <code>SP…</code> của giao dịch có mã — không lưu nội dung, số dư hay tài khoản người gửi.</p>
+      <p><strong>SePay thấy mọi giao dịch</strong> của tài khoản đã liên kết (cả khoản không liên quan tới cầu lông). Vì vậy:</p>
+      <ul>
+        <li>Nên mở <strong>một tài khoản riêng</strong> chỉ để nhận tiền nhóm.</li>
+        <li>Kết nối bằng <strong>API Banking</strong> (đăng nhập trên cửa sổ của ngân hàng, SePay không biết mật khẩu), không dùng SMS Banking.</li>
+        <li>Muốn thôi: bấm <strong>Ngắt kết nối</strong> ở thẻ này, rồi gỡ tài khoản trên my.sepay.vn (một số ngân hàng phải nhắn SePay gỡ giúp).</li>
+      </ul>
+    </div>`;
   const lock =
     d && !d.can_use
       ? `<div class="fund-lock"><span>Tự đánh dấu khi tiền về dành cho nhóm PRO (có dùng thử).</span>${
@@ -7409,14 +7417,12 @@ function signupDepositNote(s, names, code = "") {
 function signupDepositQr(s, names, amount, format = "svg", code = "") {
   const to = s.deposit_to;
   if (!to || !to.account_no) return "";
-  const url = buildVietQrUrl({
+  return buildVietQrUrl({
     bankId: to.bank_id,
     accountNo: to.account_no,
-    accountName: to.account_name || removeVietnameseTones(to.name).toUpperCase(),
     amount,
     addInfo: signupDepositNote(s, names, code),
   });
-  return format === "png" ? url.replace("-compact2.svg?", "-compact2.png?") : url;
 }
 
 function signupDepositRemindText(s) {
@@ -10512,6 +10518,7 @@ function otPayBoxHtml(t, entries, id = "") {
         <small>${
           code ? "Giữ nguyên nội dung — tiền về là đăng ký tự chuyển sang “Đã đóng lệ phí”." : "Ban tổ chức thấy tiền về sẽ xác nhận cho bạn."
         } Tiền vào thẳng tài khoản ban tổ chức.</small>
+        <small class="pay-namecheck">${nameCheckHtml(r.account_name, r.name)}</small>
       </div>
       <img class="signup-deposit-qr" src="${escapeHtml(qr)}" alt="Mã VietQR đóng lệ phí ${escapeHtml(vnd(amount))}" loading="lazy" />
     </div>`;
@@ -11478,6 +11485,7 @@ function renderPublicSignup(highlightId = 0) {
           <small>${
             code ? "Giữ nguyên nội dung — tiền về là app tự đánh dấu “đã cọc”." : "Trưởng nhóm thấy tiền về sẽ đánh dấu “đã cọc”."
           } Đến buổi, cọc được trừ vào tiền sân — bùng kèo thì mất cọc.</small>
+          <small class="pay-namecheck">${nameCheckHtml(to.account_name, to.name)}</small>
         </div>
         <img class="signup-deposit-qr" src="${escapeHtml(signupDepositQr(s, names, amount, "svg", code))}" alt="Mã VietQR chuyển cọc ${escapeHtml(vnd(amount))}" loading="lazy" />
       </div>`;
@@ -11720,16 +11728,14 @@ function renderDebts() {
       : "");
 }
 
-function debtQrUrl(p, format = "svg") {
+function debtQrUrl(p) {
   if (!p.to_bank_id || !p.to_account_no) return "";
-  const url = buildVietQrUrl({
+  return buildVietQrUrl({
     bankId: p.to_bank_id,
     accountNo: p.to_account_no,
-    accountName: p.to_account_name || removeVietnameseTones(p.to_name).toUpperCase(),
     amount: p.total,
     addInfo: debtTransferNote(p),
   });
-  return format === "png" ? url.replace("-compact2.svg?", "-compact2.png?") : url;
 }
 
 function debtTransferNote(p) {
@@ -11746,7 +11752,7 @@ function remindDebt(p) {
   if (p.promise && !p.promise.late) lines.push(`📅 Bạn hẹn chuyển ${p.promise.today ? "hôm nay" : p.promise.day} — mình nhắc trước cho đỡ quên.`);
   if (p.to_bank_id && p.to_account_no) {
     lines.push(`STK: ${p.to_bank_id} ${p.to_account_no}${p.to_account_name ? ` (${p.to_account_name})` : ""}`);
-    lines.push(`Quét mã QR đúng số tiền: ${debtQrUrl(p, "png")}`);
+    lines.push(`Nội dung chuyển khoản: ${debtTransferNote(p)}`);
   }
   lines.push("Cảm ơn bạn nhé! 🏸");
   const text = lines.join("\n");
@@ -14390,22 +14396,12 @@ window.toggleSettlementPaid = async function (settlementId, isPaid) {
   }
 };
 
-const VIETQR_BANK_CODES = {
-  MOMO: "971025",
-  ZALOPAY: "971101",
-  VTLMONEY: "971005",
-};
-
-function buildVietQrUrl({ bankId, accountNo, accountName, amount, addInfo }) {
-  const code = VIETQR_BANK_CODES[String(bankId || "").toUpperCase()] || bankId;
-  const params = new URLSearchParams({
-    amount: String(Math.max(0, Math.round(Number(amount) || 0))),
-    addInfo: String(addInfo || ""),
-    accountName: String(accountName || ""),
-  });
-  return `https://img.vietqr.io/image/${encodeURIComponent(code)}-${encodeURIComponent(
-    accountNo
-  )}-compact2.svg?${params.toString()}`;
+// The transfer QR as an <img src> (a data: URL), drawn on the phone by static/vietqr.js
+// (16/12/2026). It used to be an image from img.vietqr.io, which then saw every account
+// number, holder, amount and note, and decided what people scanned. accountName is kept in
+// the arguments for the callers; a VietQR does not carry it (the bank app looks it up).
+function buildVietQrUrl({ bankId, accountNo, amount, addInfo }) {
+  return window.SmashQR.transferImage({ bankId, accountNo, amount, addInfo });
 }
 
 window.openQrModal = function (settlementId) {
@@ -14474,7 +14470,7 @@ function renderQrModal(s, addInfo, subtitle) {
   btnPaid.textContent = s.is_paid ? `✓ Đã chuyển (${formatPaidTime(s.paid_at)})` : "✓ Đánh dấu đã chuyển";
   btnPaid.disabled = Boolean(s.is_paid);
   renderQrAutopay(s);
-  renderQrAccountNote(s.to_bank_id && s.to_account_no ? s.to_member_id : 0);
+  renderQrAccountNote(s.to_bank_id && s.to_account_no ? s.to_member_id : 0, s.to_bank_id && s.to_account_no ? s : null);
   renderQrQuick(s, addInfo);
 
   openModal("modal-qr");
@@ -22083,19 +22079,15 @@ function passRenewText(p) {
 
 function passPayText(p) {
   const receiver = (state.members || []).find((m) => Number(m.id) === p.to_member_id);
-  const qr = receiver?.account_no
-    ? buildVietQrUrl({
-        bankId: receiver.bank_id,
-        accountNo: receiver.account_no,
-        accountName: receiver.account_name || removeVietnameseTones(receiver.name).toUpperCase(),
-        amount: p.price,
-        addInfo: removeVietnameseTones(`THE ${p.member_name}`).toUpperCase().slice(0, 25),
-      }).replace("-compact2.svg?", "-compact2.png?")
+  const bank = receiver?.account_no
+    ? `🏦 Chuyển ${vnd(p.price)} cho ${receiver.name}: ${receiver.bank_id} ${receiver.account_no}${
+        receiver.account_name ? ` (${receiver.account_name})` : ""
+      } · Nội dung: ${removeVietnameseTones(`THE ${p.member_name}`).toUpperCase().slice(0, 25)}`
     : "";
   return [
     `🎫 ${passLabel(p)} của ${p.member_name} ở nhóm ${state.group?.name || ""}: ${vnd(p.price)}.`,
     "Mỗi buổi bạn đi, app tự trừ 1 lượt — không phải chuyển tiền sân, cầu từng buổi nữa.",
-    qr ? `📲 Mã QR chuyển ${vnd(p.price)} cho ${receiver.name}: ${qr}` : `Chuyển cho ${p.to_name} nhé.`,
+    bank || `Chuyển cho ${p.to_name} nhé.`,
   ].join("\n");
 }
 
@@ -22296,7 +22288,7 @@ document.addEventListener("click", async (e) => {
   const send = t.closest("[data-pass-send]");
   if (send) {
     const p = (passState.list || []).find((x) => x.id === Number(send.dataset.passSend));
-    if (p) copyPlain(passPayText(p), send, `Đã copy tin kèm mã QR — dán vào Zalo gửi ${p.member_name}.`);
+    if (p) copyPlain(passPayText(p), send, `Đã copy tin kèm số tài khoản — dán vào Zalo gửi ${p.member_name}.`);
     return;
   }
   const renew = t.closest("[data-pass-renew]");
@@ -23144,7 +23136,9 @@ function deeplinkNote(note) {
 function bankDeeplinkUrl(p, appId) {
   const f = state.monetization?.features || {};
   if (!f.bank_deeplink || !f.deeplink_template || !appId) return "";
-  const bank = (VIETQR_BANK_CODES[String(p.bank_id || "").toUpperCase()] || p.bank_id || "").toString().toLowerCase();
+  // Wallets go by their NAPAS number (VietQR has no short code for them); banks by their code.
+  const code = String(p.bank_id || "").toUpperCase();
+  const bank = (["MOMO", "ZALOPAY", "VTLMONEY"].includes(code) ? window.SmashQR.bankBin(code) : code === "EXB" ? "eib" : code).toLowerCase();
   const enc = (v) => encodeURIComponent(v).replace(/%20/g, "+");
   let url = f.deeplink_template
     .replace("{app}", enc(appId))
@@ -23366,7 +23360,8 @@ function payCopyTap(p, btn) {
 
 function payAccountNoteHtml(p) {
   const note = accountNoteHtml(p.to_name, p.account_changed || "", Boolean(p.account_self));
-  return note.html ? `<p class="qr-account-note ${note.fresh ? "is-fresh" : ""}">${note.html}</p>` : "";
+  const html = [note.html, nameCheckHtml(p.account_name, p.to_name)].filter(Boolean).join("<br>");
+  return html ? `<p class="qr-account-note ${note.fresh ? "is-fresh" : ""}">${html}</p>` : "";
 }
 
 // Trust box (12/2026): since when the group uses the app and how many evenings it played,
@@ -23722,61 +23717,40 @@ async function prepareQrFiles(pays) {
 }
 
 // A PNG of the VietQR with a small "Chia tiền bằng SmashPay" corner, drawn on the phone
-// (img.vietqr.io allows cross-origin reads of its SVG).
+// straight from the transfer text (static/vietqr.js) — no image is fetched from anywhere.
 async function buildQrPicture(p, refLink) {
-  const url = buildVietQrUrl({
-    bankId: p.bank_id,
-    accountNo: p.account_no,
-    accountName: p.account_name || removeVietnameseTones(p.toName || "").toUpperCase(),
-    amount: p.amount,
-    addInfo: p.note,
-  });
-  const res = await fetch(url, { mode: "cors" });
-  if (!res.ok) throw new Error("Không tải được mã QR.");
-  const svg = await res.blob();
-  const objectUrl = URL.createObjectURL(svg);
-  try {
-    const img = await new Promise((resolve, reject) => {
-      const im = new Image();
-      im.onload = () => resolve(im);
-      im.onerror = () => reject(new Error("Không vẽ được mã QR."));
-      im.src = objectUrl;
-    });
-    const W = 900;
-    const ratio = (img.naturalHeight || img.height || 1) / (img.naturalWidth || img.width || 1);
-    const qrW = 760;
-    const qrH = Math.round(qrW * ratio);
-    const H = 150 + qrH + 170;
-    const canvas = document.createElement("canvas");
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "#065f46";
-    ctx.textAlign = "center";
-    ctx.font = `800 42px ${SHARE_FONT}`;
-    ctx.fillText(fitText(ctx, `Chuyển cho ${p.toName || ""} · ${vnd(p.amount)}`, W - 80), W / 2, 70);
-    ctx.fillStyle = "#57534e";
-    ctx.font = `600 28px ${SHARE_FONT}`;
-    ctx.fillText(fitText(ctx, `Nội dung: ${p.note || ""}`, W - 80), W / 2, 116);
-    ctx.drawImage(img, (W - qrW) / 2, 140, qrW, qrH);
-    // Small corner: where the picture came from.
-    const y = H - 110;
-    ctx.fillStyle = "#ecfdf5";
-    roundRect(ctx, 40, y, W - 80, 80, 40);
-    ctx.fill();
-    ctx.fillStyle = "#047857";
-    ctx.font = `700 28px ${SHARE_FONT}`;
-    // A picture's link cannot be tapped: the site name is enough.
-    ctx.fillText(fitText(ctx, `Chia tiền bằng SmashPay · ${String(refLink || "").replace(/^https?:\/\//, "").split(/[/?#]/)[0]}`, W - 140), W / 2, y + 50);
-    ctx.textAlign = "left";
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!blob) throw new Error("Trình duyệt không tạo được ảnh.");
-    return new File([blob], `ma-qr-${removeVietnameseTones(p.toName || "chuyen-khoan").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`, { type: "image/png" });
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
+  const text = window.SmashQR.payload({ bankId: p.bank_id, accountNo: p.account_no, amount: p.amount, addInfo: p.note });
+  if (!text) throw new Error("Chưa vẽ được mã QR cho ngân hàng này — chuyển theo số tài khoản nhé.");
+  const W = 900;
+  const qrW = 760;
+  const H = 150 + qrW + 170;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#065f46";
+  ctx.textAlign = "center";
+  ctx.font = `800 42px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, `Chuyển cho ${p.toName || ""} · ${vnd(p.amount)}`, W - 80), W / 2, 70);
+  ctx.fillStyle = "#57534e";
+  ctx.font = `600 28px ${SHARE_FONT}`;
+  ctx.fillText(fitText(ctx, `Nội dung: ${p.note || ""}`, W - 80), W / 2, 116);
+  window.SmashQR.drawOnCanvas(ctx, text, (W - qrW) / 2, 140, qrW);
+  // Small corner: where the picture came from.
+  const y = H - 110;
+  ctx.fillStyle = "#ecfdf5";
+  roundRect(ctx, 40, y, W - 80, 80, 40);
+  ctx.fill();
+  ctx.fillStyle = "#047857";
+  ctx.font = `700 28px ${SHARE_FONT}`;
+  // A picture's link cannot be tapped: the site name is enough.
+  ctx.fillText(fitText(ctx, `Chia tiền bằng SmashPay · ${String(refLink || "").replace(/^https?:\/\//, "").split(/[/?#]/)[0]}`, W - 140), W / 2, y + 50);
+  ctx.textAlign = "left";
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("Trình duyệt không tạo được ảnh.");
+  return new File([blob], `ma-qr-${removeVietnameseTones(p.toName || "chuyen-khoan").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`, { type: "image/png" });
 }
 
 async function shareOrDownloadFile(file, title) {
@@ -25765,14 +25739,26 @@ function memberAccountChangedDay(m) {
   return String(m.bank_changed_at).slice(0, 10);
 }
 
-function renderQrAccountNote(memberId) {
+function renderQrAccountNote(memberId, transfer = null) {
   const el = document.getElementById("qr-account-note");
   if (!el) return;
   const m = state.members.find((x) => Number(x.id) === Number(memberId)) || (state.hiddenMembers || []).find((x) => Number(x.id) === Number(memberId));
   const note = m && m.account_no ? accountNoteHtml(m.name, memberAccountChangedDay(m), Boolean(m.bank_self)) : { html: "" };
-  el.innerHTML = note.html;
-  el.classList.toggle("hidden", !note.html);
+  const check = transfer ? nameCheckHtml(transfer.to_account_name, transfer.to_name) : "";
+  const html = [note.html, check].filter(Boolean).join("<br>");
+  el.innerHTML = html;
+  el.classList.toggle("hidden", !html);
   el.classList.toggle("is-fresh", Boolean(note.fresh));
+}
+
+// Under every transfer QR (16/12/2026): the one check a QR cannot do for you. The bank app
+// shows the real holder of the account before you confirm; if it is not the person you owe,
+// stop. The app only knows the holder when someone typed it in.
+function nameCheckHtml(holder, personName) {
+  const known = String(holder || "").trim();
+  return known
+    ? `Trước khi bấm chuyển, app ngân hàng hiện tên người nhận — phải là <b>${escapeHtml(known)}</b>.`
+    : `Trước khi bấm chuyển, xem tên người nhận app ngân hàng hiện ra có đúng là ${escapeHtml(personName || "người nhận")} không.`;
 }
 
 function bindClaimEvents() {

@@ -2254,3 +2254,24 @@ html[data-theme="dark"] .sf-suggest .btn {
   color: var(--btn-on);
   background: linear-gradient(180deg, var(--btn-a), var(--btn-b));
 }
+
+/* The name check under a transfer QR (16/12/2026): the bank app shows the real holder before
+   you confirm; this line tells people to look. */
+.pay-namecheck {
+  display: block;
+  margin-top: 6px;
+  color: var(--mint-text);
+  font-weight: 600;
+}
+
+/* What SePay sees, in the Tự đánh dấu card (16/12/2026) */
+.autopay-privacy p {
+  margin: 0 0 6px;
+}
+.autopay-privacy ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.autopay-privacy li {
+  margin: 3px 0;
+}
