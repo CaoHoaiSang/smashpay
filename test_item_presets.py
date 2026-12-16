@@ -63,6 +63,34 @@ def test_host_keeps_the_price_list_everyone_reads_it():
         assert client.get("/api/item-presets", headers=_auth(other)).json()["items"] == []
 
 
+def test_saved_items_keep_their_kind():
+    """17/12/2026: a snack saved from "Bánh ngọt" is not offered among drinks; the same name may be
+    both; items saved before kinds existed ('') keep showing everywhere."""
+    with TestClient(app) as client:
+        owner = client.post("/api/groups", json={"name": "CLB Loại Món"}).json()["token"]
+        saved = client.put(
+            "/api/item-presets",
+            headers=_auth(owner),
+            json={"items": [
+                {"name": "Bánh flan", "amount": 12000, "kind": "snack"},
+                {"name": "Revive", "amount": 15000, "kind": "drink"},
+                {"name": "Trà sữa", "amount": 30000, "kind": "drink"},
+                {"name": "Trà sữa", "amount": 25000, "kind": "snack"},  # a different kind: both stay
+                {"name": "trà sữa", "amount": 32000, "kind": "drink"},  # same kind: the last wins
+                {"name": "Nước suối", "amount": 10000},
+            ]},
+        ).json()["items"]
+        assert [(p["name"], p["kind"], p["amount"]) for p in saved] == [
+            ("Bánh flan", "snack", 12000),
+            ("Revive", "drink", 15000),
+            ("trà sữa", "drink", 32000),
+            ("Trà sữa", "snack", 25000),
+            ("Nước suối", "", 10000),
+        ]
+        bad = client.put("/api/item-presets", headers=_auth(owner), json={"items": [{"name": "X", "amount": 1, "kind": "<b>"}]})
+        assert bad.status_code == 422
+
+
 def test_per_person_items_add_up_to_the_session_total():
     with TestClient(app) as client:
         owner = client.post("/api/groups", json={"name": "CLB Món Riêng"}).json()["token"]

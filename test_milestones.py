@@ -75,6 +75,15 @@ class StreakTests(unittest.TestCase):
         s = m.weekly_streak(plays + [date(2026, 12, 10)], date(2026, 12, 10))
         self.assertEqual((s["weeks"], s["this_week"]), (6, True))
 
+    def test_resting_when_last_week_was_off_too(self):
+        plays = self.weekly(date(2026, 11, 5), date(2026, 12, 3))  # Thursdays, 5 weeks
+        s = m.weekly_streak(plays, date(2026, 12, 9))  # Wednesday after: last week played
+        self.assertEqual((s["weeks"], s["resting"]), (5, False))
+        s = m.weekly_streak(plays, date(2026, 12, 16))  # a week with no evening in between
+        self.assertEqual((s["weeks"], s["resting"], s["tet_now"]), (5, True, False))
+        s = m.weekly_streak(plays + [date(2026, 12, 17)], date(2026, 12, 17))
+        self.assertEqual((s["weeks"], s["resting"]), (6, False))
+
     def test_tet_weeks_are_free_and_a_few_weeks_off_a_year(self):
         # Thursdays from October 2026 to March 2027, no evening in the two Tết weeks
         # (4 and 11 February 2027) and in two more weeks.

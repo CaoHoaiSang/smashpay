@@ -1229,6 +1229,11 @@ def _ensure_item_preset_table(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_item_presets_group ON item_presets(group_id, sort, id);
         """
     )
+    # 17/12/2026: each saved item belongs to the kind of expense it was saved from (drinks,
+    # snacks…), so "Bánh flan" does not show up among drinks. '' = saved before: shows everywhere.
+    cur.execute("PRAGMA table_info(item_presets)")
+    if "kind" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE item_presets ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_account_tables(cur) -> None:

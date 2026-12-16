@@ -23,6 +23,8 @@ class ItemPresetIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=60)
     amount: int = Field(..., ge=0, le=10_000_000)
     pricing_mode: Literal["per_person", "split_total"] = "per_person"
+    # the expense category it was saved from (drink, snack, other…); '' = any kind
+    kind: str = Field("", max_length=16, pattern=r"^[a-z_]*$")
 
 
 class ItemPresetsIn(BaseModel):
@@ -31,7 +33,7 @@ class ItemPresetsIn(BaseModel):
 
 def _list(cur, group_id: int) -> List[Dict[str, Any]]:
     cur.execute(
-        "SELECT id, name, amount, pricing_mode FROM item_presets WHERE group_id = ? ORDER BY sort, id",
+        "SELECT id, name, amount, pricing_mode, kind FROM item_presets WHERE group_id = ? ORDER BY sort, id",
         (group_id,),
     )
     return [dict(r) for r in cur.fetchall()]
@@ -45,18 +47,21 @@ def get_presets(access: Dict[str, Any] = Depends(require_access)):
 
 @router.put("/api/item-presets")
 def save_presets(payload: ItemPresetsIn, access: Dict[str, Any] = Depends(require_owner)):
-    """Replace the whole list (the host edits it in one place). Same name twice: the last wins."""
+    """Replace the whole list (the host edits it in one place). Same name twice in one kind:
+    the last wins (the same name may be a drink and a snack)."""
     group_id = access["group_id"]
     seen: Dict[str, ItemPresetIn] = {}
     for item in payload.items:
         name = " ".join(item.name.split())
         if name:
-            seen[name.casefold()] = ItemPresetIn(name=name, amount=item.amount, pricing_mode=item.pricing_mode)
+            seen[f"{item.kind}\n{name.casefold()}"] = ItemPresetIn(
+                name=name, amount=item.amount, pricing_mode=item.pricing_mode, kind=item.kind
+            )
     with db_cursor() as cur:
         cur.execute("DELETE FROM item_presets WHERE group_id = ?", (group_id,))
         for sort, item in enumerate(seen.values()):
             cur.execute(
-                "INSERT INTO item_presets (group_id, name, amount, pricing_mode, sort) VALUES (?, ?, ?, ?, ?)",
-                (group_id, item.name, item.amount, item.pricing_mode, sort),
+                "INSERT INTO item_presets (group_id, name, amount, pricing_mode, kind, sort) VALUES (?, ?, ?, ?, ?, ?)",
+                (group_id, item.name, item.amount, item.pricing_mode, item.kind, sort),
             )
         return {"items": _list(cur, group_id), "max": MAX_PRESETS}
