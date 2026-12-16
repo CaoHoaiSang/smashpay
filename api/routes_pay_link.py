@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 
+from api import name_claims
 from api.deps import _client_ip, _pay_link_limiter, require_access
 from api.ledger import _load_session_full
 from api.schemas import FundDeviceIn, PayClaimIn
@@ -127,9 +128,11 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
             name = r["name"] if r else ""
         share = next((m for m in full["summary"]["member_summaries"] if int(m["member_id"]) == me), {})
         pays = []
+        notes = name_claims.account_notes(cur, group_id, [s["to_member_id"] for s in settlements if int(s["from_member_id"]) == me])
         for s in settlements:
             if int(s["from_member_id"]) != me:
                 continue
+            about = notes.get(int(s["to_member_id"]), {})
             claim = next(
                 (c for c in claims if c["from_member_id"] == me and c["to_member_id"] == int(s["to_member_id"])),
                 None,
@@ -141,6 +144,9 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
                     "bank_id": s.get("to_bank_id") or "",
                     "account_no": s.get("to_account_no") or "",
                     "account_name": s.get("to_account_name") or "",
+                    # Whose word this number is, and whether it changed this week.
+                    "account_self": bool(about.get("self")),
+                    "account_changed": about.get("changed") or "",
                     "amount": int(s["amount"]),
                     "is_paid": bool(int(s["is_paid"])),
                     "paid_at": s.get("paid_at"),

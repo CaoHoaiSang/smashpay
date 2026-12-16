@@ -218,6 +218,7 @@ def init_db() -> None:
         _ensure_self_item_columns(cur)
         _ensure_member_bank_columns(cur)
         _ensure_one_pending_redemption(cur)
+        _ensure_name_claim_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -281,6 +282,42 @@ def _ensure_member_bank_columns(cur) -> None:
             cur.execute(stmt)
         except sqlite3.OperationalError:
             pass
+
+
+def _ensure_name_claim_tables(cur) -> None:
+    """"Tôi là Hoàng" (15/12/2026): a logged-in person takes a name in a group and a host
+    confirms it once. From then on only that person changes the account money for that name
+    is sent to. `prev_bank` is the name's account as it was when the host said yes, so
+    taking the claim away puts it back. One open claim per person per group, one confirmed
+    person per name. `account_identities.hint` is the login's e-mail with the middle hidden
+    (h•••g@gmail.com): the full address is never stored."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS name_claims (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+            status TEXT NOT NULL DEFAULT 'pending',
+            device_hash TEXT NOT NULL DEFAULT '',
+            device_joined_at TEXT,
+            created_at TEXT NOT NULL,
+            decided_at TEXT,
+            decided_by TEXT NOT NULL DEFAULT '',
+            bank_self INTEGER NOT NULL DEFAULT 0,
+            bank_set_at TEXT,
+            prev_bank TEXT NOT NULL DEFAULT ''
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_name_claims_one_open
+            ON name_claims(group_id, account_id) WHERE status IN ('pending', 'approved');
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_name_claims_one_owner
+            ON name_claims(group_id, member_id) WHERE status = 'approved';
+        CREATE INDEX IF NOT EXISTS idx_name_claims_group ON name_claims(group_id, status);
+        """
+    )
+    cur.execute("PRAGMA table_info(account_identities)")
+    if "hint" not in {row["name"] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE account_identities ADD COLUMN hint TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_one_pending_redemption(cur) -> None:

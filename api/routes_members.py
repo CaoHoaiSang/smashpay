@@ -1,28 +1,41 @@
 """Members of a group."""
 
-import unicodedata
-from typing import Any, Dict, List, Tuple
+import json
+from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.deps import ensure_host, require_access, require_owner
+from api import name_claims
+from api.deps import ensure_host, login_account_id, require_access, require_owner
 from api.ledger import _assert_members_in_group
 from api.money_log import actor_of, add_log, now_vn_text
+from api.name_claims import bank_key as _bank_key, bank_text as _bank_text
 from api.schemas import MemberIn
 from database import db_cursor
 
 router = APIRouter()
 
+# `claimed`: a logged-in person holds this name (a host said yes). `bank_self`: that person
+# put or confirmed the account themselves, so a QR can say whose word the number is.
+_MEMBER_SQL = """
+    SELECT m.*, mp.name AS default_payer_name,
+           CASE WHEN c.id IS NULL THEN 0 ELSE 1 END AS claimed,
+           COALESCE(c.bank_self, 0) AS bank_self
+    FROM members m
+    LEFT JOIN members mp ON mp.id = m.default_payer_id
+    LEFT JOIN name_claims c ON c.member_id = m.id AND c.group_id = m.group_id AND c.status = 'approved'
+"""
+
+
+def _member_row(cur, member_id: int) -> Dict[str, Any]:
+    cur.execute(_MEMBER_SQL + " WHERE m.id = ?", (member_id,))
+    return dict(cur.fetchone())
+
 
 @router.get("/api/members")
 def list_members(include_inactive: bool = False, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
-        query = """
-            SELECT m.*, mp.name AS default_payer_name
-            FROM members m
-            LEFT JOIN members mp ON mp.id = m.default_payer_id
-            WHERE m.group_id = ?
-        """
+        query = _MEMBER_SQL + " WHERE m.group_id = ?"
         params: List[Any] = [access["group_id"]]
         if not include_inactive:
             query += " AND m.is_active = 1"
@@ -31,46 +44,74 @@ def list_members(include_inactive: bool = False, access: Dict[str, Any] = Depend
         return [dict(r) for r in cur.fetchall()]
 
 
-def _bank_key(bank_id: Any, account_no: Any, account_name: Any) -> Tuple[str, str, str]:
-    """What a transfer is addressed to. Without an account number there is nothing to pay
-    into, so a bank or a holder name on its own does not count as an account."""
-    number = "".join(str(account_no or "").split())
-    if not number:
-        return ("", "", "")
-    # The app re-types the holder's name in capitals without accents on every save, so
-    # "Nguyễn Hoàng" and "NGUYEN HOANG" are the same holder, not a change.
-    holder = unicodedata.normalize("NFD", str(account_name or "").upper().replace("Đ", "D"))
-    holder = " ".join("".join(ch for ch in holder if not unicodedata.combining(ch)).split())
-    return (str(bank_id or "").strip().upper(), number, holder)
-
-
-def _bank_text(key: Tuple[str, str, str]) -> str:
-    number = key[1]
-    return f"{key[0] or '?'} ••••{number[-4:]}" if len(number) > 4 else f"{key[0] or '?'} ••••"
-
-
-def _bank_change(cur, access: Dict[str, Any], name: str, old: Tuple[str, str, str], new: Tuple[str, str, str]) -> bool:
+def _bank_change(
+    cur,
+    access: Dict[str, Any],
+    name: str,
+    old: Tuple[str, str, str],
+    new: Tuple[str, str, str],
+    request: Optional[Request] = None,
+    member_id: Optional[int] = None,
+) -> Optional[str]:
     """Every QR in the app (session transfers, the pay link, deposits, the fund, tournament
     fees) reads the member's account as it is now, so whoever can edit it can point other
-    people's money at themselves. Only a host may add or change it, and the change goes in
-    the group's money log (last 4 digits only). True when the account really changes."""
+    people's money at themselves.
+
+    A name nobody has claimed: only a host may add or change the account. A name a logged-in
+    person holds (a host confirmed it): only that person, not even a host, who can take the
+    claim away but not type a number over it. Every change goes in the group's money log
+    (last 4 digits only). Returns who made the change, or None when the account stays."""
+    group_id = int(access["group_id"])
+    claim = name_claims.approved_for_member(cur, group_id, member_id) if member_id else None
+    mine = bool(
+        claim
+        and request is not None
+        and request.headers.get("x-smashpay-app") == "1"
+        and login_account_id(request) == claim["account_id"]
+    )
     if old == new:
-        return False
-    ensure_host(access, "Chỉ chủ nhóm (host) được thêm hoặc đổi số tài khoản nhận tiền. Nhờ host sửa giúp nhé.")
+        if mine and new[1] and not claim["bank_self"]:
+            # "This number a host typed is mine": no change to the money, but now it is the
+            # person's own word.
+            cur.execute("UPDATE name_claims SET bank_self = 1 WHERE id = ?", (claim["id"],))
+            line = f"{name} xác nhận tài khoản nhận tiền là của mình: {_bank_text(new)}"
+            add_log(cur, group_id, None, "Tài khoản nhận tiền", now_vn_text()[:10], f"{name} (chính chủ)", [line])
+        return None
+    if claim and not mine:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Tài khoản nhận tiền của {name} do chính {name} giữ sau khi đăng nhập. "
+            "Host không sửa thay được, chỉ gỡ việc nhận tên: Nhóm → Thành viên → bấm tên → Gỡ.",
+        )
+    if mine:
+        actor = f"{name} (chính chủ)"
+        try:
+            before = json.loads(claim["prev_bank"] or "{}") or {}
+        except ValueError:
+            before = {}
+        # From this moment the name's account is no longer the one from before the host's yes.
+        leaving = old == _bank_key(before.get("bank_id"), before.get("account_no"), before.get("account_name"))
+        cur.execute(
+            "UPDATE name_claims SET bank_self = 1, bank_set_at = CASE WHEN ? OR bank_set_at IS NULL THEN ? ELSE bank_set_at END WHERE id = ?",
+            (1 if leaving else 0, now_vn_text(), claim["id"]),
+        )
+    else:
+        ensure_host(access, "Chỉ chủ nhóm (host) được thêm hoặc đổi số tài khoản nhận tiền. Nhờ host sửa giúp nhé.")
+        actor = actor_of(access)
     if not old[1]:
         line = f"Thêm tài khoản nhận tiền cho {name}: {_bank_text(new)}"
     elif not new[1]:
         line = f"Xóa tài khoản nhận tiền của {name} ({_bank_text(old)})"
     else:
         line = f"Đổi tài khoản nhận tiền của {name}: {_bank_text(old)} → {_bank_text(new)}"
-    add_log(cur, access["group_id"], None, "Tài khoản nhận tiền", now_vn_text()[:10], actor_of(access), [line])
-    return True
+    add_log(cur, group_id, None, "Tài khoản nhận tiền", now_vn_text()[:10], actor, [line])
+    return actor
 
 
-def _stamp_bank_change(cur, access: Dict[str, Any], member_id: int) -> None:
+def _stamp_bank_change(cur, member_id: int, actor: str) -> None:
     cur.execute(
         "UPDATE members SET bank_changed_at = ?, bank_changed_by = ? WHERE id = ?",
-        (now_vn_text(), actor_of(access), member_id),
+        (now_vn_text(), actor, member_id),
     )
 
 
@@ -100,15 +141,14 @@ def create_member(payload: MemberIn, access: Dict[str, Any] = Depends(require_ac
         )
         member_id = cur.lastrowid
         if bank_changed:
-            _stamp_bank_change(cur, access, member_id)
+            _stamp_bank_change(cur, member_id, bank_changed)
         if payload.gender:
             cur.execute("UPDATE members SET gender = ? WHERE id = ?", (payload.gender, member_id))
-        cur.execute("SELECT m.*, mp.name AS default_payer_name FROM members m LEFT JOIN members mp ON mp.id = m.default_payer_id WHERE m.id = ?", (member_id,))
-        return dict(cur.fetchone())
+        return _member_row(cur, member_id)
 
 
 @router.put("/api/members/{member_id}")
-def update_member(member_id: int, payload: MemberIn, access: Dict[str, Any] = Depends(require_access)):
+def update_member(member_id: int, payload: MemberIn, request: Request, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
         _assert_members_in_group(cur, [member_id], access["group_id"])
         default_payer = payload.default_payer_id
@@ -127,6 +167,8 @@ def update_member(member_id: int, payload: MemberIn, access: Dict[str, Any] = De
             payload.name.strip(),
             _bank_key(saved["bank_id"], saved["account_no"], saved["account_name"]),
             _bank_key(payload.bank_id, payload.account_no, payload.account_name),
+            request,
+            member_id,
         )
         cur.execute(
             """
@@ -146,11 +188,10 @@ def update_member(member_id: int, payload: MemberIn, access: Dict[str, Any] = De
             ),
         )
         if bank_changed:
-            _stamp_bank_change(cur, access, member_id)
+            _stamp_bank_change(cur, member_id, bank_changed)
         if payload.gender is not None:
             cur.execute("UPDATE members SET gender = ? WHERE id = ?", (payload.gender, member_id))
-        cur.execute("SELECT m.*, mp.name AS default_payer_name FROM members m LEFT JOIN members mp ON mp.id = m.default_payer_id WHERE m.id = ?", (member_id,))
-        return dict(cur.fetchone())
+        return _member_row(cur, member_id)
 
 
 @router.delete("/api/members/{member_id}")
@@ -166,8 +207,4 @@ def restore_member(member_id: int, access: Dict[str, Any] = Depends(require_owne
     with db_cursor() as cur:
         _assert_members_in_group(cur, [member_id], access["group_id"])
         cur.execute("UPDATE members SET is_active = 1 WHERE id = ? AND group_id = ?", (member_id, access["group_id"]))
-        cur.execute(
-            "SELECT m.*, mp.name AS default_payer_name FROM members m LEFT JOIN members mp ON mp.id = m.default_payer_id WHERE m.id = ?",
-            (member_id,),
-        )
-        return dict(cur.fetchone())
+        return _member_row(cur, member_id)

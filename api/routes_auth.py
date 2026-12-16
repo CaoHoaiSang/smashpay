@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 import login_providers
-from api import accounts
+from api import accounts, name_claims
 from api.deps import (
     LOGIN_COOKIE,
     LOGIN_COOKIE_PATH,
@@ -272,6 +272,12 @@ def auth_callback(provider: str, request: Request, code: str = "", state: str = 
             return _ask_merge(cur, request, {**base, "into": hint, "from": None}, next_path)
         else:
             account_id, flag = _new_account(cur, provider, subject, name), "ok"
+        mail_hint = str(profile.get("hint") or "")[:80]
+        if mail_hint:
+            cur.execute(
+                "UPDATE account_identities SET hint = ? WHERE provider = ? AND subject = ?",
+                (mail_hint, provider, subject),
+            )
         record_monetization_event(cur, "login", provider)
         response = RedirectResponse(_with_flag(next_path, flag), status_code=303)
         if account_id != current:
@@ -366,6 +372,7 @@ def delete_account(request: Request):
         raise HTTPException(status_code=401, detail="Chưa đăng nhập.")
     response = JSONResponse({"ok": True})
     with db_cursor() as cur:
+        name_claims.account_deleted(cur, account_id)
         cur.execute("UPDATE access_tokens SET account_id = NULL WHERE account_id = ?", (account_id,))
         cur.execute("DELETE FROM auth_merges WHERE into_account_id = ? OR from_account_id = ?", (account_id, account_id))
         cur.execute("DELETE FROM account_links WHERE account_id = ?", (account_id,))

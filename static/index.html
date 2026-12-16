@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.37" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.38" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -130,6 +130,7 @@
 
   <main class="container">
     <button id="pending-banner" class="pending-banner hidden" type="button"></button>
+    <button id="claims-banner" class="pending-banner claims-banner hidden" type="button"></button>
     <div id="host-login-bar" class="host-login-bar hidden" role="status">
       <img class="ico" src="/static/img/icons/key.svg" alt="" aria-hidden="true" />
       <span>Nhóm này cần host <strong>đăng nhập</strong> để sửa buổi, đánh dấu đã thu và cài đặt. Xem và trả tiền vẫn như cũ.</span>
@@ -567,6 +568,7 @@
       </div>
 
       <div id="group-pane-people" class="group-pane">
+        <div id="claims-card" class="card ck-sheet hidden" aria-live="polite"></div>
         <div id="members-content-box" class="card">
           <div class="section-head">
             <div>
@@ -1313,6 +1315,7 @@
           <label for="input-member-name">Tên thành viên</label>
           <input type="text" id="input-member-name" required placeholder="VD: Anh Tuấn" />
         </div>
+        <div id="member-claim-note" class="member-claim-note hidden"></div>
         <div class="form-group">
           <label>Ngân hàng (để tạo VietQR)</label>
           <input type="hidden" id="input-member-bank" value="" />
@@ -1386,6 +1389,16 @@
   </div>
 
   <!-- MODAL: VIETQR -->
+  <div id="modal-claim" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="claim-title">
+    <div class="modal-card claim-card">
+      <div class="modal-head">
+        <h3 id="claim-title">Tên của bạn trong nhóm</h3>
+        <button class="icon-close" data-close-modal="modal-claim" aria-label="Đóng">&times;</button>
+      </div>
+      <div id="claim-body" class="modal-body ck-sheet"></div>
+    </div>
+  </div>
+
   <div id="modal-qr" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card modal-qr-card">
       <div class="modal-head">
@@ -1396,15 +1409,10 @@
         <p id="qr-subtitle" class="qr-subtitle"></p>
         <div id="qr-image-wrap" class="qr-image-wrap"></div>
         <div id="qr-details" class="qr-details"></div>
+        <p id="qr-account-note" class="qr-account-note hidden"></p>
         <p id="qr-autopay" class="qr-autopay hidden" aria-live="polite"></p>
         <div id="qr-quick" class="qr-quick"></div>
         <div class="qr-actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-stk">
-            <span class="btn-copy-icon">
-              <svg class="icon-copy-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-            </span>
-            <span>Copy STK</span>
-          </button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-qr-mark-paid">✓ Đánh dấu đã chuyển</button>
         </div>
       </div>
@@ -2640,7 +2648,7 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/taste.js?v=5.37"></script>
-  <script src="/static/app.js?v=5.37"></script>
+  <script src="/static/taste.js?v=5.38"></script>
+  <script src="/static/app.js?v=5.38"></script>
 </body>
 </html>
