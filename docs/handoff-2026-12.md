@@ -699,7 +699,7 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 
 Chủ web xem 7 ảnh thiết kế rồi chọn: **Hợp với bạn = phương án B** (một danh sách có vạch mảnh, "Ẩn bớt gợi ý" thay cho × từng dòng); **Công nợ chưa trả = bản gọn** đã đề xuất; **Bản tin Khám phá giữ ảnh nền như cũ** (không đổi thành danh sách ảnh nhỏ, "để tránh tất cả như một gây chán") nhưng chữ và nút nằm ngay trên nền; **mọi nút vuông thành nút bo tròn**. Chi tiết ở `AGENTS.md` mục 5.17. Đã kiểm ở 375×812 và máy tính; 516 test qua.
 
-### 16/12/2026 — Nhận tên sau đăng nhập, chính chủ tự giữ số tài khoản: xong trên nhánh `feature/name-claim` (`v=5.38`, chưa gộp main, chưa deploy)
+### 16/12/2026 — Nhận tên sau đăng nhập, chính chủ tự giữ số tài khoản: xong (`v=5.38`, PR #18 — chủ dự án đồng ý: đã gộp main `dd6c876` và deploy 16/12/2026 11:29 qua Merge files)
 
 Chủ web hỏi: chỉ host được đổi số tài khoản thì đã đủ chưa, "vì cũng không biết chủ nhóm có phải là người gian lận không"; rồi hỏi tiếp nếu người đăng nhập chọn nhầm tên và host duyệt nhầm thì sao, và đề nghị hiện chọn tên + ô thông tin đầy đủ + xác nhận ngay sau khi đăng nhập. Chủ web duyệt 4 màn hình trên ảnh ("Duyệt, làm đi").
 
