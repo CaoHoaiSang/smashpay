@@ -5,6 +5,7 @@ What a session pays for N shuttles from a tube is worked out on the running coun
 when a tube is used up its sessions together paid exactly what the tube cost.
 """
 
+import math
 from typing import Any, Dict, Iterable, List, Optional
 
 DEFAULT_PER_TUBE = 12
@@ -59,15 +60,23 @@ def allocate(available: Iterable[Dict[str, Any]], count: int) -> List[Dict[str, 
     return lines
 
 
+NO_HISTORY_THRESHOLD = 6  # nothing used yet: "low" under half a tube
+
+
 def estimate(stock: int, recent_counts: Iterable[int]) -> Dict[str, Any]:
-    """How long the stock lasts, from the shuttles used in recent sessions (newest first)."""
+    """How long the stock lasts, from the shuttles used in recent sessions (newest first).
+
+    `need` is what one evening usually takes (the average of the last 8 evenings that used
+    the stock, rounded up). The stock is "low" when it no longer covers one such evening."""
     counts = [int(c) for c in recent_counts if int(c) > 0][:8]
     avg: Optional[float] = round(sum(counts) / len(counts), 1) if counts else None
+    need: Optional[int] = max(1, math.ceil(sum(counts) / len(counts))) if counts else None
     sessions_left = int(stock // avg) if avg else None
-    threshold = max(6, int(round(avg))) if avg else 6
+    threshold = need if need else NO_HISTORY_THRESHOLD
     return {
         "avg_per_session": avg,
+        "need": need,
         "sessions_left": sessions_left,
-        "low": stock <= threshold,
+        "low": stock < threshold,
         "low_threshold": threshold,
     }

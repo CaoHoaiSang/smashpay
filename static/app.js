@@ -442,7 +442,9 @@ async function api(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const writing = method !== "GET" && method !== "HEAD";
   if (writing) state.saving = true;
-  const phone = String(url).startsWith("/api/fund") ? { "X-Device-Key": signupDeviceKey() } : {};
+  // Fund routes show a phone only its own money; the shuttle count of an evening carries the
+  // key so the phone that recorded it is not pushed the "kho sắp hết" it already shows.
+  const phone = /^\/api\/(fund|sessions\/\d+\/shuttles)/.test(String(url)) ? { "X-Device-Key": signupDeviceKey() } : {};
   const headers = authHeaders({ "Content-Type": "application/json", ...phone, ...(options.headers || {}) });
   let res;
   try {
@@ -1493,6 +1495,7 @@ function openModal(id) {
 function closeModal(id) {
   const el = document.getElementById(id);
   if (!el) return;
+  if (id === "modal-advisor" && !el.classList.contains("hidden")) leaveAdvisor();
   el.classList.add("hidden");
   updateBodyScrollLock();
   if (typeof renderNoticeBanner === "function") renderNoticeBanner();
@@ -2250,7 +2253,8 @@ function moveDiscoverInk(pull = 0) {
 
 function renderDiscoverAdvisor() {
   const pane = document.getElementById("discover-pane-tuvan");
-  if (!pane || pane.dataset.ready) return;
+  if (!pane) return;
+  if (pane.dataset.ready) return renderTasteCard();
   pane.dataset.ready = "1";
   const card = (icon, tab, title, body, tint) => `
     <button type="button" class="advice-card advice-${tint}" data-open-advisor="discover" data-advisor-tab="${tab}">
@@ -2259,13 +2263,538 @@ function renderDiscoverAdvisor() {
       <span class="advice-go" aria-hidden="true">›</span>
     </button>`;
   pane.innerHTML = `
+    <div id="taste-card"></div>
     <p class="discover-note">Miễn phí, không cần vào nhóm. Trả lời vài câu là có gợi ý hợp tay, hợp túi tiền.</p>
     <div class="advice-list">
       ${card("racket", "racket", "Chọn vợt", "Theo trình độ, lối đánh, sức tay và ngân sách", "mint")}
       ${card("shoe", "gear", "Giày · Cước · Cầu", "Giày hợp bàn chân, cước và độ căng, loại cầu", "peach")}
       ${card("rulebook", "rules", "Luật cầu lông", "Giao cầu, sân và vạch, lỗi hay gặp, luật 3×15", "lilac")}
     </div>`;
+  renderTasteCard();
 }
+
+// ---------- Hồ sơ cầu lông của tôi (static/taste.js) ----------
+// What the phone learnt from the advisor stays on the phone. The rules that tell a real answer
+// from a slip are in taste.js; here is only what the person sees: one question when the phone
+// is sure ("Có phải bạn đánh kiểu này?"), and after a yes the "Hợp với bạn" card, where every
+// suggestion says why it is there and can be hidden, and the whole profile can be edited,
+// deleted or switched off. Events sent to the server carry the action only, never the answers.
+
+const TASTE_LABELS = {
+  style: { attack: "Tấn công", defense: "Phòng thủ", allround: "Toàn diện", control: "Điều cầu" },
+  level: { new: "Mới tập", casual: "Phong trào", intermediate: "Khá", advanced: "Thi đấu" },
+  format: { doubles: "Đánh đôi", singles: "Đánh đơn", both: "Cả đơn và đôi" },
+  strength: { weak: "Tay hơi yếu", normal: "", strong: "Tay khỏe" },
+  racket_budget: { u700: "Vợt dưới 700k", "700_1500": "Vợt 700k – 1,5 triệu", "1500_3000": "Vợt 1,5 – 3 triệu", "3000p": "Vợt trên 3 triệu" },
+  brand: { any: "", yonex: "Thích Yonex", lining: "Thích Li-Ning", victor: "Thích Victor", budget: "Thích hãng giá tốt" },
+  pain: { 1: "Hay đau cổ tay / khuỷu", 0: "" },
+  foot: { normal: "", wide: "Bàn chân bè / mu cao" },
+  shoe_priority: { cushion: "Giày êm", stability: "Giày chắc cổ chân", light: "Giày nhẹ", durable: "Giày đế bền" },
+  shoe_budget: { u1000: "Giày dưới 1 triệu", "1000_2000": "Giày 1 – 2 triệu", "2000p": "Giày trên 2 triệu" },
+  string_feel: { durable: "Cước bền", repulsion: "Cước nảy", control: "Cước kiểm soát" },
+  breaks: { 1: "Hay đứt cước", 0: "" },
+};
+// What the edit form asks: the three things that make a "lối đánh". The rest comes from the advisor.
+const TASTE_QUESTIONS = [
+  { attr: "style", label: "Lối đánh" },
+  { attr: "level", label: "Trình độ" },
+  { attr: "format", label: "Hay đánh" },
+];
+// Training topics (training.py FOCUS ids) worth a look for each style, best first.
+const TASTE_FOCUS = {
+  attack: ["smash", "footwork"],
+  defense: ["defense", "footwork"],
+  control: ["net", "clear"],
+  allround: ["footwork", "clear"],
+};
+const TASTE_FOCUS_WHY = {
+  attack: "lối tấn công cần cú đập dốc và lùi về kịp",
+  defense: "lối phòng thủ sống nhờ thế thủ thấp và đẩy cầu ngang",
+  control: "lối điều cầu thắng ở lưới và cú phông hết sân",
+  allround: "lối toàn diện cần đôi chân tới cầu sớm",
+};
+const tasteState = { editing: false, draft: {}, open: "", rec: null, recKey: "", recBusy: false, asked: false, pruning: false };
+
+function taste() {
+  return window.SmashTaste || null;
+}
+
+function tasteLabel(attr, value) {
+  return (TASTE_LABELS[attr] || {})[value] || "";
+}
+
+function tasteValueLabels(values) {
+  return (taste()?.ALL_ATTRS || [])
+    .map((attr) => (values && values[attr] !== undefined ? tasteLabel(attr, values[attr]) : ""))
+    .filter(Boolean);
+}
+
+function tasteChipsHtml(values) {
+  return tasteValueLabels(values)
+    .map((text) => `<span class="taste-chip">${escapeHtml(text)}</span>`)
+    .join("");
+}
+
+// ["2026-12-12", "2026-12-15"] → "12/12 và 15/12"
+function tasteDatesText(dates) {
+  const short = (dates || []).slice(-3).map((d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`);
+  if (short.length < 2) return short[0] || "";
+  return `${short.slice(0, -1).join(", ")} và ${short[short.length - 1]}`;
+}
+
+// Changes worth showing: "no preference" appearing where there was nothing is not news.
+function tasteVisibleChanges(q) {
+  return Object.keys(q?.changes || {})
+    .map((attr) => {
+      const { from, to } = q.changes[attr];
+      const was = tasteLabel(attr, from);
+      const now = tasteLabel(attr, to);
+      if (!was && !now) return null;
+      const text = was && now ? `${was} → ${now}` : now ? `Thêm: ${now}` : `Bỏ: ${was}`;
+      return { attr, to, text };
+    })
+    .filter(Boolean);
+}
+
+function tasteQuestion() {
+  const q = taste()?.ask() || null;
+  if (q && q.kind === "update" && !tasteVisibleChanges(q).length) return null;
+  return q;
+}
+
+const TASTE_FINE = `Chỉ lưu trên máy này. App dùng để đưa vợt, cước, bài tập hợp với bạn lên trước; gợi ý mua hàng luôn ghi "Link tiếp thị".`;
+
+function tasteAskHtml(q) {
+  if (!q) return "";
+  const when = tasteDatesText(q.dates);
+  const why = `Vì bạn chọn như vậy ở Tư vấn vào ${Math.max(2, (q.dates || []).length)} ngày khác nhau${when ? ` (${when})` : ""}.`;
+  const art = `<img class="taste-art" src="/static/img/icons/foryou.svg" alt="" aria-hidden="true" />`;
+  if (q.kind === "confirm") {
+    return `
+      <section class="taste-ask" aria-label="Hồ sơ cầu lông của tôi">
+        ${art}
+        <div class="taste-ask-main">
+          <strong>Có phải bạn đánh kiểu này?</strong>
+          <div class="taste-chips">${tasteChipsHtml(q.values)}</div>
+          <p class="taste-why">${why}</p>
+          <div class="taste-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-taste="yes">Đúng, nhớ giúp mình</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-taste="edit">Sửa</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-taste="no">Mình chỉ xem thử</button>
+          </div>
+          <p class="taste-fine">${TASTE_FINE}</p>
+        </div>
+      </section>`;
+  }
+  return `
+    <section class="taste-ask" aria-label="Hồ sơ cầu lông của tôi">
+      ${art}
+      <div class="taste-ask-main">
+        <strong>Dạo này bạn chọn khác hồ sơ đã lưu</strong>
+        <ul class="taste-changes">${tasteVisibleChanges(q)
+          .map((c) => `<li>${escapeHtml(c.text)}</li>`)
+          .join("")}</ul>
+        <p class="taste-why">${why}</p>
+        <div class="taste-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-taste="yes">Cập nhật hồ sơ</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-taste="no">Giữ nguyên</button>
+        </div>
+      </div>
+    </section>`;
+}
+
+function tasteEditHtml() {
+  const rows = TASTE_QUESTIONS.map(
+    (q) => `
+      <fieldset class="taste-q">
+        <legend>${q.label}</legend>
+        <div class="taste-opts">${Object.keys(TASTE_LABELS[q.attr])
+          .map((value) => {
+            const on = tasteState.draft[q.attr] === value;
+            return `<button type="button" class="taste-opt${on ? " is-on" : ""}" data-taste-pick="${q.attr}:${value}" aria-pressed="${on}">${escapeHtml(
+              TASTE_LABELS[q.attr][value]
+            )}</button>`;
+          })
+          .join("")}</div>
+      </fieldset>`
+  ).join("");
+  return `
+    <section class="taste-ask taste-edit" aria-label="Sửa hồ sơ cầu lông của tôi">
+      <div class="taste-ask-main">
+        <strong>Hồ sơ cầu lông của tôi</strong>
+        ${rows}
+        <div class="taste-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-taste="save">Lưu hồ sơ</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-taste="cancel">Thôi</button>
+        </div>
+        <p class="taste-fine">${TASTE_FINE} Sức tay, ngân sách, hãng: chọn trong Tư vấn → Chọn vợt rồi bấm "Cập nhật hồ sơ của tôi".</p>
+      </div>
+    </section>`;
+}
+
+function tasteRacketAnswers(values) {
+  return {
+    level: "casual",
+    style: "allround",
+    format: "doubles",
+    strength: "normal",
+    budget: "700_1500",
+    brand: "any",
+    pain: false,
+    ...(taste()?.answersFor("racket", values) || {}),
+  };
+}
+
+// The advisor's own answer for this profile. The request carries the choices and nothing else
+// (no name, group or device), and the server keeps nothing of it.
+async function loadTasteRec(values) {
+  const key = JSON.stringify(tasteRacketAnswers(values));
+  if (tasteState.recKey === key && (tasteState.rec || tasteState.recBusy)) return;
+  tasteState.recKey = key;
+  tasteState.rec = null;
+  tasteState.recBusy = true;
+  try {
+    const res = await fetch("/api/advisor/racket", { method: "POST", headers: { "Content-Type": "application/json" }, body: key });
+    const data = await res.json().catch(() => null);
+    if (tasteState.recKey === key) tasteState.rec = res.ok && data ? data : { failed: true };
+  } catch (_) {
+    if (tasteState.recKey === key) tasteState.rec = { failed: true };
+  } finally {
+    if (tasteState.recKey === key) {
+      tasteState.recBusy = false;
+      renderTasteCard();
+    }
+  }
+}
+
+function tasteFocusList() {
+  return trainingState.data && trainingState.data.enabled ? trainingState.data.focus || [] : [];
+}
+
+function tasteFocusIds(values) {
+  const ids = values.level === "new" ? ["serve", "clear", "footwork"] : [...(TASTE_FOCUS[values.style] || TASTE_FOCUS.allround)];
+  if (values.format === "doubles") ids.push("doubles");
+  if (values.format === "singles") ids.push("stamina");
+  return ids;
+}
+
+function tasteFocus(values) {
+  const list = tasteFocusList();
+  const id = tasteFocusIds(values).find((x) => list.some((f) => f.id === x));
+  return list.find((f) => f.id === id) || null;
+}
+
+// One suggestion from outside the profile, on purpose and labelled so: a profile that only
+// echoes itself never shows anything new. A different topic each week.
+function tasteExploreFocus(values) {
+  const mine = tasteFocusIds(values);
+  const others = tasteFocusList().filter((f) => !mine.includes(f.id));
+  return others.length ? others[Math.floor(Date.now() / (7 * 86400000)) % others.length] : null;
+}
+
+function tasteDrillsHtml(focus) {
+  return `<div class="taste-drills"><p class="taste-drills-lead">${escapeHtml(focus.why)}</p>${focus.drills
+    .map((dr) => `<article class="coach-drill"><h5>${escapeHtml(dr.title)}</h5><p>${escapeHtml(dr.how)}</p>${coachDrillLinksHtml(dr)}</article>`)
+    .join("")}</div>`;
+}
+
+function tasteRowHtml({ id, icon, kicker, more = "", title, sub = "", why, action, open = null, extra = "" }) {
+  if (taste()?.isHidden(`row:${id}`)) return "";
+  const art = icon.includes("/") ? `<img class="ico" src="${icon}" alt="" aria-hidden="true" />` : iconImg(icon);
+  // One list with hairlines (the owner picked this layout, 15/12/2026): the whole row is the
+  // button, three one-line texts (label · detail, title, reason), a chevron at the end. No "×"
+  // on the rows: "Ẩn bớt gợi ý" under the list turns every row into a "tap to hide" row.
+  // open: null = goes somewhere else; true / false = unfolds in place (full width).
+  const pruning = tasteState.pruning;
+  const side = [sub, more].filter(Boolean).join(" · ");
+  const attrs = pruning
+    ? ` data-taste="hide" data-taste-row="${id}" aria-label="Ẩn gợi ý: ${escapeHtml(kicker)}"`
+    : ` data-taste="${action}"${open === null ? "" : ` aria-expanded="${open}"`}`;
+  return `
+    <div class="taste-row${open === null ? "" : " is-fold"}${open && !pruning ? " is-open" : ""}${pruning ? " is-pruning" : ""}" data-taste-row-id="${id}">
+      <button type="button" class="taste-row-open"${attrs}>
+        <span class="taste-row-ico">${art}</span>
+        <span class="taste-row-main">
+          <small>${escapeHtml(kicker)}${side ? `<i> · ${escapeHtml(side)}</i>` : ""}</small>
+          <strong>${escapeHtml(title)}</strong>
+          <em>Vì ${escapeHtml(why)}</em>
+        </span>
+        <span class="taste-row-go" aria-hidden="true">${pruning ? "×" : "›"}</span>
+      </button>
+      ${pruning ? "" : extra}
+    </div>`;
+}
+
+function tasteRowsHtml(values) {
+  const rec = tasteState.rec;
+  const style = tasteLabel("style", values.style).toLowerCase();
+  const level = tasteLabel("level", values.level).toLowerCase();
+  const who = [style ? `bạn đánh ${style}` : "", level ? `trình ${level}` : ""].filter(Boolean).join(", ") || "hồ sơ bạn đã lưu";
+  const rows = [];
+  if (!rec) {
+    rows.push(`<p class="muted small taste-loading">Đang tìm gợi ý hợp với bạn…</p>`);
+  } else if (!rec.failed) {
+    const top = (rec.rackets || [])[0];
+    const p = rec.profile || {};
+    if (top) {
+      const price = Array.isArray(top.price_vnd) ? ` · ${vndShort(top.price_vnd[0])}–${vndShort(top.price_vnd[1])}` : "";
+      rows.push(
+        tasteRowHtml({
+          id: "racket",
+          icon: "racket",
+          kicker: "Vợt hợp nhất",
+          more: (rec.rackets || []).length > 1 ? `+${rec.rackets.length - 1} cây khác` : "",
+          title: `${top.brand} ${top.model}`,
+          sub: `${Math.round(top.score)}% hợp${price}${p.balance_text ? ` · ${p.balance_text}` : ""}`,
+          // The reason is one line; the budget the pick assumes is said under "Vì sao…".
+          why: who,
+          action: "racket",
+        })
+      );
+    }
+    const string = (rec.strings || [])[0];
+    if (string && Array.isArray(p.tension)) {
+      rows.push(
+        tasteRowHtml({
+          id: "strings",
+          icon: "/static/img/aff/string.svg",
+          kicker: "Cước nên đan",
+          title: `${string.brand} ${string.model}`,
+          sub: `Căng ${p.tension[0]}–${p.tension[1]} lbs`,
+          why: values.pain === "1" ? "bạn hay đau cổ tay / khuỷu nên căng thấp cho êm" : who,
+          action: "strings",
+        })
+      );
+    }
+  }
+  const focus = tasteFocus(values);
+  if (focus) {
+    const open = tasteState.open === "train";
+    rows.push(
+      tasteRowHtml({
+        id: "train",
+        icon: "coach",
+        kicker: "Nên tập",
+        more: `${focus.drills.length} bài tập`,
+        title: focus.name,
+        why: values.level === "new" ? "người mới nên chắc giao cầu, phông cầu và di chuyển trước" : TASTE_FOCUS_WHY[values.style] || TASTE_FOCUS_WHY.allround,
+        action: "train",
+        open,
+        extra: open ? tasteDrillsHtml(focus) : "",
+      })
+    );
+  }
+  const other = tasteExploreFocus(values);
+  if (other) {
+    const open = tasteState.open === "explore";
+    rows.push(
+      tasteRowHtml({
+        id: "explore",
+        icon: "recap",
+        kicker: "Thử cái mới",
+        more: `${other.drills.length} bài tập`,
+        title: other.name,
+        why: "đây là gợi ý ngoài hồ sơ, đổi mỗi tuần",
+        action: "explore",
+        open,
+        extra: open ? tasteDrillsHtml(other) : "",
+      })
+    );
+  }
+  if (values.foot === "wide" || values.shoe_priority) {
+    rows.push(
+      tasteRowHtml({
+        id: "shoes",
+        icon: "shoe",
+        kicker: "Giày",
+        title: [tasteLabel("shoe_priority", values.shoe_priority), tasteLabel("foot", values.foot)].filter(Boolean).join(" · "),
+        why: "bạn đã chọn như vậy khi xem giày",
+        action: "shoes",
+      })
+    );
+  }
+  return rows.join("");
+}
+
+function renderTasteCard() {
+  const box = document.getElementById("taste-card");
+  const t = taste();
+  if (!box || !t) return;
+  if (t.isOff()) {
+    box.innerHTML = `<p class="taste-off muted small">Ghi nhớ lựa chọn ở Tư vấn đang tắt trên máy này. <button type="button" class="link-btn" data-taste="on">Bật lại</button></p>`;
+    return;
+  }
+  const profile = t.profile();
+  const q = tasteQuestion();
+  if (tasteState.editing) {
+    box.innerHTML = tasteEditHtml();
+    return;
+  }
+  if (!profile) {
+    box.innerHTML = tasteAskHtml(q);
+    if (q) tasteAskSeen();
+    return;
+  }
+  const values = profile.values;
+  loadTasteRec(values);
+  if (!trainingState.data && !trainingState.error) loadTraining().then(() => renderTasteCard());
+  const rows = tasteRowsHtml(values);
+  // The "×" on a row is small and easy to hit by accident, so a hidden row always leaves a
+  // way back, not only when every row is gone.
+  const hiddenRows = ["racket", "strings", "train", "explore", "shoes"].filter((id) => t.isHidden(`row:${id}`)).length;
+  if (!rows) tasteState.pruning = false;
+  const saved = profile.at ? `${profile.at.slice(8, 10)}/${profile.at.slice(5, 7)}` : "";
+  // No budget in the profile: say which one the racket pick assumes instead of passing it off as theirs.
+  const assumed = !values.racket_budget && !t.isHidden("row:racket") ? " Chưa biết ngân sách nên vợt đang lấy tầm 700k – 1,5 triệu." : "";
+  box.innerHTML = `
+    <section class="taste-card" aria-label="Hợp với bạn">
+      <div class="taste-head">
+        <img class="taste-art" src="/static/img/icons/foryou.svg" alt="" aria-hidden="true" />
+        <h3>Hợp với bạn</h3>
+        <button type="button" class="btn btn-ghost btn-xs" data-taste="edit">Sửa</button>
+      </div>
+      <p class="taste-sum">${tasteValueLabels(values).map(escapeHtml).join(" · ")}</p>
+      ${q ? tasteAskHtml(q) : ""}
+      ${tasteState.pruning ? `<p class="taste-prune-hint">Bấm vào gợi ý bạn không quan tâm để ẩn nó 60 ngày.</p>` : ""}
+      <div class="taste-rows">${rows}</div>
+      ${
+        hiddenRows
+          ? `<p class="taste-hidden">${rows ? `Đã ẩn ${hiddenRows} gợi ý.` : "Bạn đã ẩn hết gợi ý."} <button type="button" class="link-btn" data-taste="showall">Hiện lại</button></p>`
+          : ""
+      }
+      <div class="taste-foot">
+        <details class="taste-about">
+          <summary>Vì sao tôi thấy các gợi ý này?</summary>
+          <p>Vì bạn đã lưu hồ sơ này${saved ? ` ngày ${saved}` : ""} (${
+            profile.via === "ask" ? "bạn bấm “Đúng, nhớ giúp mình”" : profile.via === "save" ? "bạn tự lưu trong Tư vấn" : "bạn tự sửa"
+          }).${assumed} Hồ sơ chỉ nằm trên máy này. Khi lấy gợi ý, app chỉ gửi các lựa chọn, không kèm tên, nhóm hay mã máy, và máy chủ không lưu lại.</p>
+          <div class="taste-actions">
+            <button type="button" class="btn btn-ghost btn-xs" data-taste="forget">Xoá hồ sơ</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-taste="off">Tắt ghi nhớ</button>
+          </div>
+        </details>
+        ${rows ? `<button type="button" class="taste-prune" data-taste="prune">${tasteState.pruning ? "Xong" : "Ẩn bớt gợi ý"}</button>` : ""}
+      </div>
+    </section>`;
+  if (q) tasteAskSeen();
+}
+
+// The slot at the top of the advisor popup: only the question (or the edit form it opened).
+function renderAdvisorTaste() {
+  const box = document.getElementById("advisor-taste");
+  const t = taste();
+  if (!box || !t) return;
+  if (t.isOff()) {
+    box.innerHTML = "";
+    return;
+  }
+  const q = tasteQuestion();
+  box.innerHTML = tasteState.editing ? tasteEditHtml() : tasteAskHtml(q);
+  if (q) tasteAskSeen();
+}
+
+function tasteAskSeen() {
+  if (tasteState.asked) return;
+  tasteState.asked = true;
+  trackMonetizationEvent("taste", "ask_show");
+}
+
+function refreshTaste() {
+  renderTasteCard();
+  renderAdvisorTaste();
+}
+
+// "Lưu làm hồ sơ của tôi" under the racket result: saying it outright beats any guess.
+function tasteKeepFromAdvisor(answers) {
+  const t = taste();
+  if (!t) return;
+  t.agree(t.valuesFrom("racket", answers), "save");
+  tasteState.editing = false;
+  trackMonetizationEvent("taste", "save");
+  showToast("Đã lưu làm hồ sơ của bạn, chỉ trên máy này. Gợi ý nằm ở Khám phá → Tư vấn.");
+  refreshTaste();
+}
+
+function tasteOpenAdvisor(tab, gearKind) {
+  const profile = taste()?.profile();
+  trackMonetizationEvent("taste", `open_${gearKind || tab}`);
+  openAdvisor("taste", tab, { profile: profile?.values || null, gearKind: gearKind || "" });
+}
+
+function onTasteClick(e) {
+  const t = taste();
+  if (!t) return;
+  const pick = e.target.closest("[data-taste-pick]");
+  if (pick) {
+    const [attr, value] = pick.dataset.tastePick.split(":");
+    tasteState.draft[attr] = tasteState.draft[attr] === value ? "" : value;
+    return refreshTaste();
+  }
+  const btn = e.target.closest("[data-taste]");
+  if (!btn) return;
+  const action = btn.dataset.taste;
+  const q = tasteQuestion();
+  if (action === "yes" && q) {
+    const values = q.kind === "confirm" ? q.values : Object.fromEntries(tasteVisibleChanges(q).map((c) => [c.attr, c.to]));
+    t.agree(values, "ask");
+    trackMonetizationEvent("taste", q.kind === "confirm" ? "yes" : "update_yes");
+    showToast(q.kind === "confirm" ? "Đã nhớ, chỉ trên máy này. Gợi ý hợp với bạn nằm ở Khám phá → Tư vấn." : "Đã cập nhật hồ sơ của bạn.");
+  } else if (action === "no") {
+    t.notNow();
+    trackMonetizationEvent("taste", q && q.kind === "update" ? "update_no" : "no");
+    showToast("Đã hiểu. App không hỏi lại trong 30 ngày.");
+  } else if (action === "edit") {
+    const from = t.profile()?.values || q?.values || {};
+    tasteState.draft = Object.fromEntries(TASTE_QUESTIONS.map((x) => [x.attr, from[x.attr] || ""]));
+    tasteState.editing = true;
+  } else if (action === "save") {
+    if (!tasteState.draft.style && !tasteState.draft.level) return showToast("Chọn ít nhất lối đánh hoặc trình độ nhé.");
+    // What the phone was already sure of (arm strength, budget…) rides along with a first yes.
+    const base = !t.profile() && q && q.kind === "confirm" ? q.values : {};
+    t.agree({ ...base, ...tasteState.draft }, "edit");
+    tasteState.editing = false;
+    trackMonetizationEvent("taste", "edit");
+    showToast("Đã lưu hồ sơ, chỉ trên máy này.");
+  } else if (action === "cancel") {
+    tasteState.editing = false;
+  } else if (action === "forget") {
+    if (!confirm("Xoá hồ sơ cầu lông trên máy này? Các gợi ý “Hợp với bạn” sẽ biến mất.")) return;
+    t.forget();
+    tasteState.rec = null;
+    tasteState.recKey = "";
+    trackMonetizationEvent("taste", "forget");
+    showToast("Đã xoá hồ sơ trên máy này.");
+  } else if (action === "off") {
+    if (!confirm("Tắt ghi nhớ? App xoá hồ sơ và không ghi lại lựa chọn ở Tư vấn trên máy này nữa.")) return;
+    t.setOff(true);
+    trackMonetizationEvent("taste", "off");
+  } else if (action === "on") {
+    t.setOff(false);
+    trackMonetizationEvent("taste", "on");
+  } else if (action === "hide") {
+    t.hide(`row:${btn.dataset.tasteRow}`);
+    trackMonetizationEvent("taste", "hide");
+    showToast("Đã ẩn gợi ý này trong 60 ngày. Bấm “Hiện lại” bên dưới nếu lỡ tay.");
+  } else if (action === "prune") {
+    tasteState.pruning = !tasteState.pruning;
+    tasteState.open = "";
+  } else if (action === "showall") {
+    t.showAll();
+  } else if (action === "train" || action === "explore") {
+    tasteState.open = tasteState.open === action ? "" : action;
+    if (tasteState.open) trackMonetizationEvent("taste", action === "train" ? "open_train" : "open_explore");
+  } else if (action === "racket") {
+    return tasteOpenAdvisor("racket", "");
+  } else if (action === "strings" || action === "shoes") {
+    return tasteOpenAdvisor("gear", action);
+  } else {
+    return;
+  }
+  refreshTaste();
+}
+
+window.renderAdvisorTaste = renderAdvisorTaste;
+window.tasteKeepFromAdvisor = tasteKeepFromAdvisor;
 
 function renderDiscover() {
   setDiscoverSub(navState.discoverSub);
@@ -2273,27 +2802,30 @@ function renderDiscover() {
   requestAnimationFrame(() => moveDiscoverInk());
 }
 
-// Feed card of Khám phá (15/12/2026): a pastel cover with a cute illustration, a chip for
-// where it comes from, the title, two lines of text and one round button.
+// Feed card of Khám phá: the pastel background with a cute illustration IS the card (the
+// owner kept the picture so the feed does not look like every other list, 15/12/2026); the
+// chip, title, text and the round button all sit on it, so there is no white half below.
 // tone: mint · sky · peach · lilac · sun · pink. icon: a name in static/img/icons.
 function discoverCard({ kicker, title, body, label, attrs, icon = "", tone = "mint", date = "", fresh = false }) {
   return `
-    <article class="card discover-card dc-${tone}">
-      <div class="dc-cover">
+    <article class="card discover-card dc-${tone}${icon ? "" : " dc-plain"}">
+      <span class="dc-blob" aria-hidden="true"></span>
+      <span class="dc-spark dc-spark-1" aria-hidden="true"></span>
+      <span class="dc-spark dc-spark-2" aria-hidden="true"></span>
+      ${icon ? `<img class="dc-art" src="/static/img/icons/${icon}.svg" alt="" aria-hidden="true" />` : ""}
+      <div class="dc-top">
         <div class="dc-meta">
           ${kicker ? `<span class="dc-kicker">${kicker}</span>` : ""}
           ${fresh ? `<span class="dc-new">Mới</span>` : ""}
         </div>
-        ${date ? `<span class="dc-date">${date}</span>` : ""}
-        <span class="dc-blob" aria-hidden="true"></span>
-        <span class="dc-spark dc-spark-1" aria-hidden="true"></span>
-        <span class="dc-spark dc-spark-2" aria-hidden="true"></span>
-        ${icon ? `<img class="dc-art" src="/static/img/icons/${icon}.svg" alt="" aria-hidden="true" />` : ""}
+        <h4>${title}</h4>
       </div>
       <div class="dc-body">
-        <h4>${title}</h4>
         ${body ? `<p>${body}</p>` : ""}
-        ${label ? `<button type="button" class="dc-cta" ${attrs}><span>${label}</span><i aria-hidden="true">›</i></button>` : ""}
+        <div class="dc-foot">
+          ${label ? `<button type="button" class="dc-cta" ${attrs}><span>${label}</span><i aria-hidden="true">›</i></button>` : "<span></span>"}
+          ${date ? `<span class="dc-date">${date}</span>` : ""}
+        </div>
       </div>
     </article>`;
 }
@@ -2951,6 +3483,7 @@ async function initApp() {
     try {
       await enterGroup();
       openTurnFromPush();
+      openStockFromPush();
       return;
     } catch (_) {}
   }
@@ -4888,11 +5421,16 @@ const shuttleState = {
   session: null, // GET /api/sessions/{id}/shuttles for state.current
   sessionSig: "",
   draft: null, // count typed in the session box, before saving
+  picks: null, // stock with several kinds: {brand key: count} chosen in the session box
   editing: false,
   busy: false,
   historyOpen: false,
+  pending: null, // a "kho cầu" notification was tapped: {mode: "view" | "buy", groupId}
 };
 const SHUTTLE_PAYER_KEY = "smashpay.shuttlePayer";
+const SHUTTLE_ALERT_SEEN_KEY = "smashpay.shuttleAlertSeen";
+// Server weekdays (shuttle_habits.play_weekdays): 0 = Thứ 2 … 6 = Chủ nhật.
+const SHUTTLE_WEEKDAYS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"];
 
 function shuttleData() {
   return state.group && shuttleState.groupId === state.group.id ? shuttleState.data : null;
@@ -4916,6 +5454,67 @@ async function loadShuttles() {
   } catch (_) {}
   renderShuttleCard();
   refreshSessionShuttles(true);
+  // The "Bật nhắc" row needs to know whether this phone already asked (once per group).
+  if (pushState.groupId !== groupId) loadPushState();
+  runPendingShuttleOpen();
+}
+
+// Same rule as shuttle_habits.brand_key: two purchases are one kind when the names match,
+// ignoring case and extra spaces.
+function shuttleBrandKey(brand) {
+  return String(brand || "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+}
+
+function shuttleBrandName(brand) {
+  return String(brand || "").trim() || "Cầu chưa ghi tên";
+}
+
+function shuttlePlayDaysText(days) {
+  return (days || []).map((d) => SHUTTLE_WEEKDAYS[d]).filter(Boolean).join(", ");
+}
+
+// "Thứ 5 17/12 (còn 2 ngày)" from the server's next_play / days_to_play.
+function shuttleNextPlayText(d) {
+  if (!d || !d.next_play) return "";
+  const [y, m, day] = String(d.next_play).split("-").map(Number);
+  if (!y || !m || !day) return "";
+  const weekday = SHUTTLE_WEEKDAYS[(new Date(y, m - 1, day).getDay() + 6) % 7];
+  const n = Number(d.days_to_play);
+  const when = n === 0 ? "hôm nay" : n === 1 ? "ngày mai" : `còn ${n} ngày`;
+  return `${weekday} ${day}/${m} (${when})`;
+}
+
+// How to buy in time: online only when there are days left for delivery.
+function shuttleBuyAdvice(d) {
+  const n = d && d.next_play ? Number(d.days_to_play) : null;
+  if (n == null) return "Mua thêm cho buổi tới nhé.";
+  if (n <= 0) return "Mua ở sân hoặc shop gần sân cho kịp.";
+  if (n === 1) return "Mua ở shop gần sân cho kịp, đặt online dễ trễ.";
+  return "Đặt online thì nên đặt hôm nay cho kịp giao.";
+}
+
+// The newest purchase of each kind of shuttle the group has bought (newest kind first).
+function shuttleLastByKind(d) {
+  const seen = new Map();
+  for (const b of d?.batches || []) {
+    const key = shuttleBrandKey(b.brand);
+    if (!seen.has(key)) seen.set(key, b);
+  }
+  return [...seen.values()];
+}
+
+// "Muốn đủ khoảng 4 buổi: mua 3 ống": the number worked out, so nobody has to. The cost is
+// only shown when the group buys one kind (with several, which one is theirs to choose).
+function shuttleBuyPlan(d) {
+  const need = Number(d?.need) || 0;
+  if (!need) return "";
+  const kinds = shuttleLastByKind(d);
+  const last = kinds[0];
+  const per = Number(last?.per_tube) || 12;
+  const tubes = Math.min(10, Math.max(1, Math.ceil((need * 4 - d.stock) / per)));
+  const sessions = Math.floor((d.stock + tubes * per) / (Number(d.avg_per_session) || need));
+  const cost = kinds.length === 1 && last.price_per_tube ? ` (~${vnd(tubes * last.price_per_tube)} theo giá lần trước)` : "";
+  return `Muốn đủ khoảng ${sessions} buổi: mua <strong>${tubes} ống</strong>${cost}.`;
 }
 
 function shuttleCostOfFirst(count, price, perTube) {
@@ -4995,11 +5594,13 @@ function renderShuttleCard() {
     return;
   }
   const shop = shuttleShopAffiliate();
+  const nextPlay = shuttleNextPlayText(d);
   const low = d.low
     ? `<div class="shuttle-low">
-        <strong>${d.stock ? `Kho chỉ còn ${d.stock} quả` : "Kho cầu đã hết"}</strong>
-        <span>Mua thêm cho buổi tới nhé.</span>
+        <strong>${d.stock ? `Kho còn ${d.stock} quả${d.need ? ` — chưa đủ 1 buổi (~${d.need} quả)` : ""}` : "Kho cầu đã hết"}</strong>
+        <span>${nextPlay ? `Buổi tới ${escapeHtml(nextPlay)}. ` : ""}${shuttleBuyAdvice(d)}</span>
         <span class="shuttle-low-actions">
+          <button type="button" class="btn btn-secondary btn-xs" data-shuttle-bought>Đã mua rồi</button>
           ${
             shop
               ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${escapeHtml(shop.cta_text || "Mua cầu")} ↗</a><small class="ad-label">Link tiếp thị</small>`
@@ -5054,6 +5655,13 @@ function renderShuttleCard() {
         d.sessions_left == null ? "" : d.sessions_left ? ` · đủ khoảng <strong>${d.sessions_left} buổi</strong>` : " · <strong>chưa đủ 1 buổi</strong>"
       }`
     : "Dùng thử 1 buổi để app ước tính còn đủ bao nhiêu buổi.";
+  // What the app learnt from the group's own evenings: the days it plays, the next one.
+  const playDays = shuttlePlayDaysText(d.play_days);
+  const habit = playDays
+    ? `Nhóm hay đánh <strong>${escapeHtml(playDays)}</strong>${nextPlay ? ` · buổi tới ${escapeHtml(nextPlay)}` : ""}`
+    : nextPlay
+    ? `Buổi tới ${escapeHtml(nextPlay)}`
+    : "";
   card.innerHTML = `
     ${head(outlook)}
     <div class="shuttle-stock${d.low ? " is-low" : ""}">
@@ -5061,9 +5669,176 @@ function renderShuttleCard() {
       <span class="shuttle-stock-unit">quả còn trong kho<br /><small>${shuttleTubesText(d.stock)}</small></span>
       <button type="button" class="btn btn-primary btn-sm" data-shuttle-add>+ Mua thêm</button>
     </div>
+    ${habit ? `<p class="shuttle-habit">${iconImg("calendar")} <span>${habit}</span></p>` : ""}
     ${low}
+    ${shuttleRemindHtml()}
     <ul class="shuttle-batches">${batches}</ul>
     ${recent}`;
+}
+
+// "Nhắc máy này khi kho cầu sắp hết": its own switch, apart from "Đến lượt bạn". Shown in
+// the Kho cầu card and in the low-stock pop-up. Hidden while push is off on the server.
+function shuttleRemindHtml() {
+  const support = pushSupport();
+  if (!state.group || !pushState.enabled || pushState.groupId !== state.group.id || support === "no") return "";
+  const bell = iconImg("bell", "ico");
+  let body;
+  if (support === "ios-install") {
+    body = `<p>${bell} <strong>Nhắc khi kho cầu sắp hết:</strong> trên iPhone bấm Chia sẻ → <em>Thêm vào MH chính</em>, rồi mở SmashPay từ biểu tượng đó để bật.</p>`;
+  } else if (pushState.stock) {
+    body = `<p>${bell} Máy này được nhắc khi kho không đủ 1 buổi: ngay sau buổi đánh, rồi 2 ngày và 1 ngày trước buổi tới.</p>
+      <div class="pairing-push-actions"><button type="button" class="pill-btn-action" data-shuttle-remind="off" ${pushState.busy ? "disabled" : ""}>Tắt nhắc</button></div>`;
+  } else if (Notification.permission === "denied") {
+    body = `<p>${bell} Trình duyệt đang chặn thông báo của SmashPay. Mở cài đặt trang (ổ khóa cạnh địa chỉ) → cho phép <em>Thông báo</em>, rồi tải lại trang.</p>`;
+  } else if (!getMe()) {
+    body = `<p>${bell} <strong>Nhắc máy này khi kho cầu sắp hết</strong> — chọn tên của bạn trước:</p>${pushMeSelect("")}`;
+  } else {
+    body = `<p>${bell} <strong>Nhắc máy này khi kho cầu sắp hết</strong> — trước buổi tới 1–2 ngày để kịp mua. Máy sẽ hỏi cho phép thông báo một lần.</p>
+      <div class="pairing-push-actions"><button type="button" class="pill-btn-action is-primary" data-shuttle-remind="on" ${pushState.busy ? "disabled" : ""}>Bật nhắc</button></div>`;
+  }
+  return `<div class="pairing-push shuttle-remind">${body}${pushState.stockNote ? `<p class="small muted">${escapeHtml(pushState.stockNote)}</p>` : ""}</div>`;
+}
+
+function shuttleAlertSeen() {
+  try {
+    const seen = JSON.parse(localStorage.getItem(SHUTTLE_ALERT_SEEN_KEY) || "{}");
+    return seen && typeof seen === "object" ? seen : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+// Right after an evening's shuttles are recorded: the stock no longer covers one usual
+// evening → the pop-up, once per evening on this phone.
+function maybeShowShuttleAlert(sessionId) {
+  const d = shuttleData();
+  if (!d || !d.alert || d.snoozed || !state.group) return;
+  const seen = shuttleAlertSeen();
+  const key = `${d.alert_key}:${sessionId}`;
+  if (seen[state.group.id] === key) return;
+  seen[state.group.id] = key;
+  try {
+    localStorage.setItem(SHUTTLE_ALERT_SEEN_KEY, JSON.stringify(seen));
+  } catch (_) {}
+  openShuttleLowModal("session");
+}
+
+function renderShuttleLowModal() {
+  const body = document.getElementById("shuttle-low-body");
+  const d = shuttleData();
+  if (!body || !d) return;
+  const title = document.getElementById("shuttle-low-title");
+  if (title) title.textContent = d.stock ? "Kho cầu sắp hết" : "Kho cầu đã hết";
+  const last = d.batches[0];
+  const shop = shuttleShopAffiliate();
+  const next = shuttleNextPlayText(d);
+  const plan = shuttleBuyPlan(d);
+  const playDays = shuttlePlayDaysText(d.play_days);
+  const facts = [
+    next
+      ? `${iconImg("calendar")} <span>Buổi tới: <strong>${escapeHtml(next)}</strong>${playDays ? ` — nhóm hay đánh ${escapeHtml(playDays)}` : ""}. ${shuttleBuyAdvice(d)}</span>`
+      : "",
+    plan ? `${iconImg("tube")} <span>${plan}</span>` : "",
+    last
+      ? `${iconImg("ticket")} <span>Lần trước: ${shuttleLastByKind(d)
+          .slice(0, 3)
+          .map((b) => `<strong>${escapeHtml(shuttleBrandName(b.brand))}</strong> ${vnd(b.price_per_tube)}/ống (${escapeHtml(shortDateVi(b.bought_on))})`)
+          .join(" · ")}</span>`
+      : "",
+  ].filter(Boolean);
+  body.innerHTML = `
+    <div class="shuttle-low-hero">
+      <img src="/static/img/icons/tube-low.svg" alt="" aria-hidden="true" />
+      <div>
+        <strong>${d.stock ? `Còn ${d.stock} quả` : "Hết cầu rồi"}</strong>
+        <span>${
+          d.need
+            ? `Nhóm thường dùng ~${d.need} quả mỗi buổi${d.stock ? " — chưa đủ 1 buổi." : "."}`
+            : "Kho còn chưa tới nửa ống."
+        }</span>
+      </div>
+    </div>
+    ${facts.length ? `<ul class="shuttle-low-facts">${facts.map((f) => `<li>${f}</li>`).join("")}</ul>` : ""}
+    <div class="shuttle-low-main">
+      <button type="button" class="btn btn-primary" data-shuttle-low="bought">Đã mua rồi — ghi vào kho</button>
+      <p class="muted small">Ghi số ống và giá lần này (giá đổi thì sửa luôn) để kho và tiền cầu các buổi sau đúng.</p>
+    </div>
+    <div class="shuttle-low-more">
+      ${
+        shop
+          ? `<span class="shuttle-low-shop"><a class="btn btn-secondary btn-sm" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">Mua cầu online ↗</a><small class="ad-label">Link tiếp thị</small></span>`
+          : ""
+      }
+      ${advisorEnabled() ? `<button type="button" class="btn btn-secondary btn-sm" data-shuttle-low="advice">Nên mua cầu nào?</button>` : ""}
+      <button type="button" class="btn btn-ghost btn-sm" data-shuttle-low="later">Nhắc lại ngày mai</button>
+    </div>
+    ${shuttleRemindHtml()}`;
+}
+
+function openShuttleLowModal(source) {
+  if (!shuttleData()) return;
+  renderShuttleLowModal();
+  openModal("modal-shuttle-low");
+  trackMonetizationEvent("shuttle_alert", `show_${source || "card"}`);
+}
+
+async function handleShuttleLowAction(action) {
+  if (action === "bought") {
+    closeModal("modal-shuttle-low");
+    trackMonetizationEvent("shuttle_alert", "bought");
+    return openShuttleBatchModal();
+  }
+  if (action === "advice") {
+    closeModal("modal-shuttle-low");
+    return openAdvisor("shuttle_stock", "gear", { gearKind: "shuttles" });
+  }
+  if (action === "later") {
+    closeModal("modal-shuttle-low");
+    try {
+      // The whole group's phones are left alone until tomorrow, not just this one.
+      const data = await api("/api/shuttles/alert/snooze", { method: "POST" });
+      if (state.group && data && Array.isArray(data.batches)) {
+        shuttleState.data = data;
+        shuttleState.groupId = state.group.id;
+      }
+    } catch (_) {}
+    showToast(pushState.stock ? "Ok, mai app nhắc lại nhé." : "Đã ẩn hôm nay. Bật nhắc trong Kho cầu để máy báo trước buổi tới.");
+  }
+}
+
+// The notification's "Đã mua rồi" opens /?kho=mua, a tap on it /?kho=1 (+ &g=<group id>).
+function openStockFromPush() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("kho")) return;
+  const mode = params.get("kho") === "mua" ? "buy" : "view";
+  const groupId = Number(params.get("g")) || 0;
+  params.delete("kho");
+  params.delete("g");
+  const q = params.toString();
+  history.replaceState(null, "", location.pathname + (q ? `?${q}` : "") + location.hash);
+  shuttleState.pending = { mode, groupId };
+  if (groupId && state.group && state.group.id !== groupId) {
+    // This phone holds several groups: open the one the notification is about.
+    if (getSavedGroups().some((g) => g.id === groupId)) return void switchToGroup(groupId).then(runPendingShuttleOpen);
+    shuttleState.pending = null;
+    return showToast("Thông báo này của một nhóm khác, máy này chưa vào nhóm đó.");
+  }
+  runPendingShuttleOpen();
+}
+
+// Runs when the stock of the right group is loaded (now, or when loadShuttles finishes).
+function runPendingShuttleOpen() {
+  const pending = shuttleState.pending;
+  const d = shuttleData();
+  if (!pending || !d || !state.group) return;
+  if (pending.groupId && state.group.id !== pending.groupId) return;
+  if (pending.mode === "buy" && !(state.members || []).length) return; // the form needs the member list
+  shuttleState.pending = null;
+  goToShuttleCard();
+  trackMonetizationEvent("shuttle_alert", pending.mode === "buy" ? "push_bought" : "push_open");
+  if (pending.mode === "buy") return openShuttleBatchModal();
+  if (d.low) return openShuttleLowModal("push");
+  showToast(`Kho cầu đã đủ: còn ${d.stock} quả.`);
 }
 
 function sessionShuttleSig() {
@@ -5088,6 +5863,7 @@ async function refreshSessionShuttles(force = false) {
   }
   if (shuttleState.session?.session_id !== c.session.id) {
     shuttleState.draft = null;
+    shuttleState.picks = null;
     shuttleState.editing = false;
   }
   shuttleState.sessionSig = sig;
@@ -5102,15 +5878,83 @@ async function refreshSessionShuttles(force = false) {
   renderQuickSplit(); // the "Chia tiền nhanh" card shows the shuttle count box once the stock is known
 }
 
+// Stock holding several kinds of shuttle (brands): they are never merged (each tube keeps
+// its own price), the box asks how many of each this evening used.
+function shuttleKinds(st) {
+  return st && Array.isArray(st.kinds) && st.kinds.length > 1 ? st.kinds : null;
+}
+
+function shuttleKindBatches(st, kind) {
+  const ids = new Set(kind.batch_ids || []);
+  return (st.batches || []).filter((b) => ids.has(b.id));
+}
+
+function shuttlePicksOf(lines) {
+  const picks = {};
+  for (const l of lines || []) {
+    const key = shuttleBrandKey(l.brand);
+    picks[key] = (picks[key] || 0) + Number(l.count || 0);
+  }
+  return picks;
+}
+
+// {brand key: count}: what was typed, else what the evening already took, else the usual
+// count taken oldest tube first (what the server does when no kind is chosen).
+function shuttleDraftPicks(st) {
+  if (shuttleState.picks) return shuttleState.picks;
+  if (st.applied) return shuttlePicksOf(st.applied.lines);
+  return shuttlePicksOf(shuttlePreview(st.batches, Math.min(st.suggested || 0, st.available)).lines);
+}
+
 function shuttleDraftCount(st) {
+  const kinds = shuttleKinds(st);
+  if (kinds) {
+    const picks = shuttleDraftPicks(st);
+    return kinds.reduce((sum, k) => sum + (picks[shuttleBrandKey(k.brand)] || 0), 0);
+  }
   if (shuttleState.draft != null) return shuttleState.draft;
   return st.applied ? st.applied.count : Math.min(st.suggested || 0, st.available);
 }
 
-function shuttlePreviewHtml(st, count) {
+function shuttleDraftPreview(st) {
+  const kinds = shuttleKinds(st);
+  if (!kinds) return shuttlePreview(st.batches, shuttleDraftCount(st));
+  const picks = shuttleDraftPicks(st);
+  const out = { lines: [], short: 0, amount: 0 };
+  for (const kind of kinds) {
+    const p = shuttlePreview(shuttleKindBatches(st, kind), picks[shuttleBrandKey(kind.brand)] || 0);
+    out.lines.push(...p.lines);
+    out.short += p.short;
+    out.amount += p.amount;
+  }
+  return out;
+}
+
+function shuttleDraftUnchanged(st) {
+  if (!st.applied) return false;
+  const kinds = shuttleKinds(st);
+  if (!kinds) return shuttleDraftCount(st) === st.applied.count;
+  const now = shuttleDraftPicks(st);
+  const was = shuttlePicksOf(st.applied.lines);
+  return kinds.every((k) => (now[shuttleBrandKey(k.brand)] || 0) === (was[shuttleBrandKey(k.brand)] || 0));
+}
+
+// "2 Hải Yến S70 + 4 Thành Công 77" when the evening took more than one kind (or could have).
+function shuttleAppliedKindsText(st) {
+  const byName = new Map();
+  for (const l of st.applied?.lines || []) {
+    const name = shuttleBrandName(l.brand);
+    byName.set(name, (byName.get(name) || 0) + Number(l.count || 0));
+  }
+  if (byName.size < 2 && !shuttleKinds(st)) return "";
+  return [...byName.entries()].map(([name, n]) => `${n} ${escapeHtml(name)}`).join(" + ");
+}
+
+function shuttlePreviewHtml(st, count, p = shuttlePreview(st.batches, count)) {
   if (!count) return `<span class="muted">Chọn số quả cầu trong kho đã dùng ở buổi này.</span>`;
-  const p = shuttlePreview(st.batches, count);
-  if (p.short) return `<span class="shuttle-warn">Kho chỉ còn ${st.available} quả.</span>`;
+  if (p.short) {
+    return `<span class="shuttle-warn">${shuttleKinds(st) ? "Có loại không đủ số quả đã chọn." : `Kho chỉ còn ${st.available} quả.`}</span>`;
+  }
   const people = st.participants || 0;
   return `<strong>${vnd(p.amount)}</strong>${
     people ? ` · chia đều ${people} người (~${vnd(Math.round(p.amount / people))}/người)` : ""
@@ -5137,12 +5981,13 @@ function renderSessionShuttles() {
   const st = shuttleState.session;
   if (!st || st.session_id !== c.session.id) return hide();
   if (st.applied && !shuttleState.editing) {
+    const kindsText = shuttleAppliedKindsText(st);
     box.innerHTML = `
       <div class="shuttle-applied">
         ${iconImg("tube", "ico-lg")}
         <div class="shuttle-applied-text">
           <strong>Đã lấy ${st.applied.count} quả trong kho · ${vnd(st.applied.amount)}</strong>
-          <small>${shuttlePayersText(st.applied.lines)} · kho còn ${st.available - st.applied.count} quả</small>
+          <small>${kindsText ? `${kindsText} · ` : ""}${shuttlePayersText(st.applied.lines)} · kho còn ${st.available - st.applied.count} quả</small>
         </div>
         <div class="shuttle-applied-actions">
           <button type="button" class="btn btn-secondary btn-xs" data-shuttle-edit>Sửa số quả</button>
@@ -5168,6 +6013,30 @@ function renderSessionShuttles() {
     return;
   }
   const count = shuttleDraftCount(st);
+  const kinds = shuttleKinds(st);
+  const picks = kinds ? shuttleDraftPicks(st) : null;
+  const stepper = kinds
+    ? `<div class="shuttle-kinds">${kinds
+        .map((k, i) => {
+          const name = escapeHtml(shuttleBrandName(k.brand));
+          return `
+          <div class="shuttle-kind">
+            <span class="shuttle-kind-name"><strong>${name}</strong><small>còn ${k.remaining} quả</small></span>
+            <span class="shuttle-stepper">
+              <button type="button" class="btn btn-secondary" data-shuttle-kind-step="-1" data-kind="${i}" aria-label="Bớt 1 quả ${name}">−</button>
+              <input type="number" class="shuttle-kind-input" data-kind="${i}" min="0" max="300" inputmode="numeric" value="${picks[shuttleBrandKey(k.brand)] || 0}" aria-label="Số quả ${name} đã dùng" />
+              <button type="button" class="btn btn-secondary" data-shuttle-kind-step="1" data-kind="${i}" aria-label="Thêm 1 quả ${name}">+</button>
+            </span>
+          </div>`;
+        })
+        .join("")}</div>
+      <p class="shuttle-kinds-note">Kho có ${kinds.length} loại cầu, mỗi loại một giá: chọn buổi này đã dùng loại nào. <strong id="shuttle-kinds-total">Tổng ${count} quả</strong></p>`
+    : `<div class="shuttle-stepper">
+        <button type="button" class="btn btn-secondary" data-shuttle-step="-1" aria-label="Bớt 1 quả">−</button>
+        <input type="number" id="input-shuttle-count" min="0" max="300" inputmode="numeric" value="${count}" aria-label="Số quả đã dùng" />
+        <button type="button" class="btn btn-secondary" data-shuttle-step="1" aria-label="Thêm 1 quả">+</button>
+        <span>quả</span>
+      </div>`;
   box.innerHTML = `
     <div class="shuttle-use">
       <div class="shuttle-use-head">
@@ -5177,13 +6046,8 @@ function renderSessionShuttles() {
           <small>Kho còn ${st.available} quả${st.suggested ? ` · mọi lần khoảng ${st.suggested} quả` : ""}</small>
         </div>
       </div>
-      <div class="shuttle-stepper">
-        <button type="button" class="btn btn-secondary" data-shuttle-step="-1" aria-label="Bớt 1 quả">−</button>
-        <input type="number" id="input-shuttle-count" min="0" max="300" inputmode="numeric" value="${count}" aria-label="Số quả đã dùng" />
-        <button type="button" class="btn btn-secondary" data-shuttle-step="1" aria-label="Thêm 1 quả">+</button>
-        <span>quả</span>
-      </div>
-      <p class="shuttle-preview" id="shuttle-preview">${shuttlePreviewHtml(st, count)}</p>
+      ${stepper}
+      <p class="shuttle-preview" id="shuttle-preview">${shuttlePreviewHtml(st, count, shuttleDraftPreview(st))}</p>
       <div class="shuttle-use-actions">
         <button type="button" class="btn btn-primary btn-sm" data-shuttle-apply>${st.applied ? "Cập nhật tiền cầu" : "Ghi tiền cầu vào buổi"}</button>
         ${st.applied ? `<button type="button" class="btn btn-ghost btn-sm" data-shuttle-cancel>Hủy</button>` : ""}
@@ -5198,8 +6062,29 @@ function syncShuttleApplyButton() {
   const btn = document.querySelector("#session-shuttle-box [data-shuttle-apply]");
   if (!st || !btn) return;
   const count = shuttleDraftCount(st);
-  const short = shuttlePreview(st.batches, count).short;
-  btn.disabled = shuttleState.busy || short > 0 || (!count && !st.applied) || (st.applied && count === st.applied.count);
+  const short = shuttleDraftPreview(st).short;
+  btn.disabled = shuttleState.busy || short > 0 || (!count && !st.applied) || shuttleDraftUnchanged(st);
+}
+
+// One kind's count in a stock with several kinds (index into shuttleKinds).
+function setShuttleKindDraft(index, value, clamp = false) {
+  const st = shuttleState.session;
+  const kinds = shuttleKinds(st);
+  const kind = kinds && kinds[index];
+  if (!kind) return;
+  let n = Math.max(0, Math.floor(Number(value) || 0));
+  if (clamp) n = Math.min(kind.remaining, n);
+  shuttleState.picks = { ...shuttleDraftPicks(st), [shuttleBrandKey(kind.brand)]: n };
+  if (clamp) {
+    const input = document.querySelector(`#session-shuttle-box .shuttle-kind-input[data-kind="${index}"]`);
+    if (input) input.value = String(n);
+  }
+  const count = shuttleDraftCount(st);
+  const total = document.getElementById("shuttle-kinds-total");
+  if (total) total.textContent = `Tổng ${count} quả`;
+  const preview = document.getElementById("shuttle-preview");
+  if (preview) preview.innerHTML = shuttlePreviewHtml(st, count, shuttleDraftPreview(st));
+  syncShuttleApplyButton();
 }
 
 function setShuttleDraft(value, rerenderInput = false) {
@@ -5221,20 +6106,30 @@ function setShuttleDraft(value, rerenderInput = false) {
 async function saveSessionShuttles(count) {
   const c = state.current;
   if (!c || shuttleState.busy) return;
+  // Several kinds in stock: say how many of each (count 0 = "Bỏ", nothing to choose).
+  const st = shuttleState.session;
+  const kinds = count ? shuttleKinds(st) : null;
+  const body = { count };
+  if (kinds) {
+    const picks = shuttleDraftPicks(st);
+    body.picks = kinds.map((k) => ({ brand: k.brand || "", count: picks[shuttleBrandKey(k.brand)] || 0 }));
+  }
   shuttleState.busy = true;
   syncShuttleApplyButton();
   try {
     const res = await api(`/api/sessions/${c.session.id}/shuttles`, {
       method: "PUT",
-      body: JSON.stringify(withSessionStamp({ count })),
+      body: JSON.stringify(withSessionStamp(body)),
     });
     state.current = res.session;
     shuttleState.session = res.shuttles;
     shuttleState.draft = null;
+    shuttleState.picks = null;
     shuttleState.editing = false;
     renderCurrentSession();
     showToast(count ? `Đã ghi ${count} quả cầu trong kho vào buổi.` : "Đã bỏ cầu trong kho khỏi buổi này.");
     await Promise.all([loadSessions(), loadShuttles()]);
+    if (count) maybeShowShuttleAlert(c.session.id);
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -5268,6 +6163,15 @@ function openShuttleBatchModal() {
   document.getElementById("input-shuttle-tubes").value = "1";
   document.getElementById("input-shuttle-per-tube").value = String(lastBatch?.per_tube || 12);
   document.getElementById("input-shuttle-price").value = lastBatch ? String(lastBatch.price_per_tube) : "";
+  shuttleState.pricePrefill = lastBatch ? String(lastBatch.price_per_tube) : "";
+  // The kinds this group has bought come first in the suggestions.
+  const brandList = document.getElementById("shuttle-brand-list");
+  if (brandList) {
+    if (!shuttleState.brandDefaults) shuttleState.brandDefaults = [...brandList.options].map((o) => o.value);
+    const names = [...shuttleLastByKind(shuttleData()).map((b) => b.brand), ...shuttleState.brandDefaults].filter(Boolean);
+    const unique = names.filter((n, i) => names.findIndex((x) => shuttleBrandKey(x) === shuttleBrandKey(n)) === i);
+    brandList.innerHTML = unique.map((n) => `<option value="${escapeHtml(n)}"></option>`).join("");
+  }
   document.getElementById("input-shuttle-date").value = localIsoDate();
   document.getElementById("input-shuttle-date").max = localIsoDate();
   document.getElementById("shuttle-batch-error").classList.add("hidden");
@@ -5283,6 +6187,34 @@ function updateShuttleBatchHint() {
   const price = Number(document.getElementById("input-shuttle-price").value) || 0;
   hint.textContent =
     tubes && per && price ? `${tubes * per} quả · tổng ${vnd(tubes * price)} · ~${vnd(Math.round(price / per))}/quả` : "";
+  // Price moved since the last purchase of this kind? Different kind from what is left?
+  const d = shuttleData();
+  const brand = document.getElementById("input-shuttle-brand").value.trim();
+  const key = shuttleBrandKey(brand);
+  const same = (d?.batches || []).find((b) => shuttleBrandKey(b.brand) === key); // newest first
+  const priceNote = document.getElementById("shuttle-price-note");
+  if (priceNote) {
+    const diff = same && price ? price - Number(same.price_per_tube) : 0;
+    priceNote.classList.toggle("is-changed", Boolean(diff));
+    priceNote.textContent = !same || !price
+      ? ""
+      : diff
+      ? `Lần trước ${vnd(same.price_per_tube)}/ống — lần này ${diff > 0 ? "đắt hơn" : "rẻ hơn"} ${vnd(Math.abs(diff))}. Ống mới tính giá mới, ống cũ còn lại vẫn tính giá cũ.`
+      : `Bằng giá lần trước (${shortDateVi(same.bought_on)}). Giá lần này khác thì sửa số ở trên.`;
+  }
+  const brandNote = document.getElementById("shuttle-brand-note");
+  if (brandNote) {
+    const left = (d?.kinds || []).filter((k) => k.remaining > 0);
+    const others = left.filter((k) => shuttleBrandKey(k.brand) !== key);
+    const mine = left.find((k) => shuttleBrandKey(k.brand) === key);
+    brandNote.textContent = !brand
+      ? ""
+      : others.length
+      ? `Kho còn ${others.map((k) => `${k.remaining} quả ${shuttleBrandName(k.brand)}`).join(", ")}. App giữ riêng từng loại vì giá khác nhau: mỗi buổi bạn chọn đã dùng loại nào (không chọn thì lấy ống cũ trước).`
+      : mine
+      ? `Cùng loại với ${mine.remaining} quả đang còn: cộng chung vào kho, mỗi ống vẫn tính đúng giá của nó.`
+      : "";
+  }
 }
 
 async function submitShuttleBatch(e) {
@@ -5297,6 +6229,9 @@ async function submitShuttleBatch(e) {
     payer_id: payerId,
     bought_on: document.getElementById("input-shuttle-date").value || "",
   };
+  // Same kind as one bought before, typed a little differently: keep one spelling.
+  const knownKind = shuttleLastByKind(shuttleData()).find((b) => shuttleBrandKey(b.brand) === shuttleBrandKey(body.brand));
+  if (knownKind) body.brand = knownKind.brand;
   if (body.tubes < 1) {
     err.textContent = "Nhập số ống (ít nhất 1).";
     err.classList.remove("hidden");
@@ -5319,7 +6254,9 @@ async function submitShuttleBatch(e) {
     closeModal("modal-shuttle-batch");
     renderShuttleCard();
     refreshSessionShuttles(true);
-    showToast(`Đã thêm ${body.tubes * body.per_tube} quả vào kho cầu.`);
+    showToast(
+      `Đã thêm ${body.tubes * body.per_tube} quả vào kho cầu.${data.sessions_left ? ` Kho đủ khoảng ${data.sessions_left} buổi.` : ""}`
+    );
   } catch (ex) {
     err.textContent = ex.message;
     err.classList.remove("hidden");
@@ -5346,8 +6283,10 @@ function goToShuttleCard() {
 
 function bindShuttleEvents() {
   document.getElementById("shuttle-card")?.addEventListener("click", (e) => {
-    if (e.target.closest("[data-shuttle-add]")) return openShuttleBatchModal();
-    if (e.target.closest("[data-shuttle-advice]")) return openAdvisor("shuttle_stock", "gear");
+    if (e.target.closest("[data-shuttle-add]") || e.target.closest("[data-shuttle-bought]")) return openShuttleBatchModal();
+    if (e.target.closest("[data-shuttle-advice]")) return openAdvisor("shuttle_stock", "gear", { gearKind: "shuttles" });
+    const remind = e.target.closest("[data-shuttle-remind]");
+    if (remind) return handleShuttleRemind(remind.dataset.shuttleRemind);
     const close = e.target.closest("[data-shuttle-close]");
     if (close) {
       const closing = close.dataset.closed === "1";
@@ -5378,15 +6317,26 @@ function bindShuttleEvents() {
     if (e.target.closest("[data-shuttle-goto]")) return goToShuttleCard();
     const step = e.target.closest("[data-shuttle-step]");
     if (step) return setShuttleDraft(shuttleDraftCount(shuttleState.session) + Number(step.dataset.shuttleStep), true);
+    const kindStep = e.target.closest("[data-shuttle-kind-step]");
+    if (kindStep) {
+      const st = shuttleState.session;
+      const index = Number(kindStep.dataset.kind);
+      const kind = (shuttleKinds(st) || [])[index];
+      if (!kind) return;
+      const now = shuttleDraftPicks(st)[shuttleBrandKey(kind.brand)] || 0;
+      return setShuttleKindDraft(index, now + Number(kindStep.dataset.shuttleKindStep), true);
+    }
     if (e.target.closest("[data-shuttle-apply]")) return saveSessionShuttles(shuttleDraftCount(shuttleState.session));
     if (e.target.closest("[data-shuttle-edit]")) {
       shuttleState.editing = true;
       shuttleState.draft = null;
+      shuttleState.picks = null;
       return renderSessionShuttles();
     }
     if (e.target.closest("[data-shuttle-cancel]")) {
       shuttleState.editing = false;
       shuttleState.draft = null;
+      shuttleState.picks = null;
       return renderSessionShuttles();
     }
     if (e.target.closest("[data-shuttle-clear]")) {
@@ -5396,17 +6346,44 @@ function bindShuttleEvents() {
   });
   box?.addEventListener("input", (e) => {
     if (e.target.id === "input-shuttle-count") setShuttleDraft(e.target.value);
+    else if (e.target.classList?.contains("shuttle-kind-input")) setShuttleKindDraft(Number(e.target.dataset.kind), e.target.value);
   });
   box?.addEventListener("keydown", (e) => {
-    if (e.target.id === "input-shuttle-count" && e.key === "Enter") {
+    if ((e.target.id === "input-shuttle-count" || e.target.classList?.contains("shuttle-kind-input")) && e.key === "Enter") {
       e.preventDefault();
       const btn = box.querySelector("[data-shuttle-apply]");
       if (btn && !btn.disabled) btn.click();
     }
   });
   document.getElementById("form-shuttle-batch")?.addEventListener("submit", submitShuttleBatch);
-  ["input-shuttle-tubes", "input-shuttle-per-tube", "input-shuttle-price"].forEach((id) =>
+  // Picking a kind the group bought before fills in its last price, unless a price was typed.
+  document.getElementById("input-shuttle-brand")?.addEventListener("input", (e) => {
+    const price = document.getElementById("input-shuttle-price");
+    const known = shuttleLastByKind(shuttleData()).find((b) => shuttleBrandKey(b.brand) === shuttleBrandKey(e.target.value));
+    if (known && price && (!price.value || price.value === shuttleState.pricePrefill)) {
+      price.value = String(known.price_per_tube);
+      shuttleState.pricePrefill = price.value;
+      document.getElementById("input-shuttle-per-tube").value = String(known.per_tube || 12);
+    }
+  });
+  ["input-shuttle-brand", "input-shuttle-tubes", "input-shuttle-per-tube", "input-shuttle-price"].forEach((id) =>
     document.getElementById(id)?.addEventListener("input", updateShuttleBatchHint)
+  );
+  // Low-stock pop-up: Đã mua / Nên mua cầu nào / Nhắc lại ngày mai, and the "Bật nhắc" row.
+  const lowModal = document.getElementById("modal-shuttle-low");
+  lowModal?.addEventListener("click", (e) => {
+    const act = e.target.closest("[data-shuttle-low]");
+    if (act) return handleShuttleLowAction(act.dataset.shuttleLow);
+    const remind = e.target.closest("[data-shuttle-remind]");
+    if (remind) return handleShuttleRemind(remind.dataset.shuttleRemind);
+  });
+  [document.getElementById("shuttle-card"), lowModal].forEach((el) =>
+    el?.addEventListener("change", (e) => {
+      if (e.target.matches?.("[data-shuttle-me]") && e.target.value) {
+        setMe(Number(e.target.value));
+        renderShuttleRemind();
+      }
+    })
   );
 }
 
@@ -6184,6 +7161,15 @@ function renderSignupsCard() {
   renderNavDot();
 }
 
+// Deposit fields or the PRO lock in the create form. Also run when the group's plan changes
+// while the form is open (trial started from the PRO popup), without touching what was typed.
+function syncSignupCreateDeposit() {
+  const locked = signupDepositLocked();
+  document.getElementById("signup-deposit-field")?.classList.toggle("hidden", locked);
+  document.getElementById("btn-signup-deposit-lock")?.classList.toggle("hidden", !locked);
+  return locked;
+}
+
 function openSignupCreate() {
   if (!state.group) return openGroupGate(true);
   const next = new Date();
@@ -6210,9 +7196,7 @@ function openSignupCreate() {
   document.getElementById("input-signup-note").value = "";
   document.getElementById("signup-vibe-new").innerHTML = signupVibeInputsHtml(last?.level || "", last?.tags || [], "select-signup");
   document.getElementById("input-signup-repeat").checked = Boolean(last?.repeat_weekly);
-  const locked = signupDepositLocked();
-  document.getElementById("signup-deposit-field").classList.toggle("hidden", locked);
-  document.getElementById("btn-signup-deposit-lock").classList.toggle("hidden", !locked);
+  const locked = syncSignupCreateDeposit();
   document.getElementById("input-signup-deposit").value = !locked && last?.deposit ? last.deposit : "";
   document.getElementById("select-signup-deposit-to").innerHTML = signupDepositReceiverOptions(last?.deposit_member_id);
   openModal("modal-signup-new");
@@ -7421,7 +8405,8 @@ function bindSignupEvents() {
     if (btn) removeSessionDeposit(Number(btn.dataset.prepaymentRemove));
   });
   document.getElementById("btn-signup-deposit-lock")?.addEventListener("click", () => {
-    closeModal("modal-signup-new");
+    // The create form stays open underneath (the PRO popup stacks above it): closing it here
+    // threw away everything typed so far.
     openDepositUpgrade();
   });
   document.getElementById("signups-list")?.addEventListener("click", (e) => {
@@ -10268,48 +11253,47 @@ function renderDebts() {
   }
   card.classList.remove("hidden");
   document.getElementById("debts-total").textContent = vnd(data.total_unpaid);
-  document.getElementById("debts-sub").textContent = `${data.people_owing} người còn phải chuyển · ${data.sessions} buổi chưa xong. Gửi lời nhắc kèm mã QR, hoặc đánh dấu đã trả cho nhiều buổi một lần.`;
+  document.getElementById("debts-sub").textContent = `${data.people_owing} người · ${data.sessions} buổi chưa xong`;
   const shown = debtsState.showAll ? pairs : pairs.slice(0, DEBTS_PREVIEW);
   const more = pairs.length - shown.length;
   list.innerHTML = shown
     .map((p, i) => {
       const open = debtsState.open.has(`${p.from_member_id}-${p.to_member_id}`);
-      const dates = p.items.map((it) => shortDateVi(it.played_at)).join(" · ");
       const offset =
         p.reverse_total > 0
           ? `<p class="debt-offset">${escapeHtml(p.to_name)} cũng còn nợ ${escapeHtml(p.from_name)} ${vnd(p.reverse_total)}${
               p.total > p.reverse_total ? ` — bù trừ thì ${escapeHtml(p.from_name)} chỉ cần chuyển ${vnd(p.total - p.reverse_total)}` : ""
             }.</p>`
           : "";
+      // Compact (owner's pick, 15/12/2026): one list with hairlines; a row is avatar, who owes
+      // whom, the amount, then three equal pill buttons. The dates show when the row is opened.
       return `
         <article class="debt-row">
           <button type="button" class="debt-main" data-debt-toggle="${i}" aria-expanded="${open}">
-            <span class="debt-people">
-              <span class="avatar-sm" style="${getAvatarStyle(p.from_name, p.from_member_id)}">${getInitials(p.from_name)}</span>
-              <strong>${escapeHtml(p.from_name)}</strong>
-              <span class="debt-arrow" aria-hidden="true">→</span>
-              <strong>${escapeHtml(p.to_name)}</strong>
+            <span class="avatar-sm" style="${getAvatarStyle(p.from_name, p.from_member_id)}">${getInitials(p.from_name)}</span>
+            <span class="debt-who">
+              <strong>${escapeHtml(p.from_name)} <i class="debt-arrow" aria-hidden="true">→</i> ${escapeHtml(p.to_name)}</strong>
+              <small>${p.items.length} buổi · ${open ? "bấm để thu gọn" : "bấm để xem từng buổi"}</small>
             </span>
             <span class="debt-amount">${vnd(p.total)}</span>
           </button>
-          <p class="debt-dates">${p.items.length} buổi: ${escapeHtml(dates)}</p>
           ${
             open
               ? `<ul class="debt-items">${p.items
                   .map(
                     (it) =>
-                      `<li><button type="button" class="btn-link-tip" onclick="openSession(${it.session_id})">${escapeHtml(it.session_title)}</button><span>${vnd(
-                        it.amount
-                      )}</span></li>`
+                      `<li><button type="button" class="btn-link-tip" onclick="openSession(${it.session_id})">${escapeHtml(it.session_title)} · ${escapeHtml(
+                        shortDateVi(it.played_at)
+                      )}</button><span>${vnd(it.amount)}</span></li>`
                   )
                   .join("")}</ul>`
               : ""
           }
           ${offset}
           <div class="debt-actions">
-            <button type="button" class="btn btn-secondary btn-xs" data-debt-remind="${i}">Nhắc qua Zalo</button>
-            <button type="button" class="btn btn-secondary btn-xs" data-debt-qr="${i}">Mã QR ${vnd(p.total)}</button>
-            <button type="button" class="btn btn-primary btn-xs" data-debt-paid="${i}">Đã trả hết</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-debt-remind="${i}">Nhắc Zalo</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-debt-qr="${i}">Mã QR</button>
+            <button type="button" class="btn btn-primary btn-xs" data-debt-paid="${i}">✓ Đã trả hết</button>
           </div>
         </article>`;
     })
@@ -11248,6 +12232,7 @@ async function submitQuickAuto() {
     renderCurrentSession();
     showToast(`Đã chốt tiền sân ${vnd(court.total)}${shuttles ? ` + ${shuttles} quả cầu` : ""}.`);
     await Promise.all([loadSessions(), shuttles ? loadShuttles() : null]);
+    if (shuttles) maybeShowShuttleAlert(c.session.id);
   } catch (err) {
     showToast(err.message);
     if (state.current) renderCurrentSession();
@@ -13259,7 +14244,6 @@ function bindEvents() {
 
   document.getElementById("btn-empty-new-session").addEventListener("click", () => openNewSessionModal());
   document.getElementById("btn-new-session-top").addEventListener("click", () => openNewSessionModal());
-  document.getElementById("btn-history-new-session").addEventListener("click", () => openNewSessionModal());
   const btnClone = document.getElementById("btn-clone-session");
   if (btnClone) {
     btnClone.addEventListener("click", () => {
@@ -15621,7 +16605,8 @@ function tellMyTurn() {
 // The browser asks for permission ONLY after "Bật báo" is tapped. The server sends the push
 // when the shared queue puts this phone's name (Bạn là ai) on a court; push stays hidden
 // until the site owner sets the VAPID key on the server.
-const pushState = { groupId: null, enabled: false, publicKey: "", subscribed: false, memberId: null, busy: false, note: "" };
+// `subscribed` = "Đến lượt bạn"; `stock` = "kho cầu sắp hết" (its own switch in the Kho cầu card).
+const pushState = { groupId: null, enabled: false, publicKey: "", subscribed: false, stock: false, memberId: null, busy: false, note: "", stockNote: "" };
 
 function pushHeaders() {
   return authHeaders({ "Content-Type": "application/json", "X-Device-Key": signupDeviceKey() });
@@ -15662,21 +16647,24 @@ async function loadPushState() {
       enabled: Boolean(body.enabled),
       publicKey: body.public_key || "",
       subscribed: Boolean(body.subscribed),
+      stock: Boolean(body.stock),
       memberId: body.member_id || null,
     });
     // Permission taken back in the browser settings: show it as off, not as a dead "on".
-    if (pushState.subscribed && pushSupport() === "ok" && Notification.permission !== "granted") pushState.subscribed = false;
+    if (pushSupport() === "ok" && Notification.permission !== "granted") Object.assign(pushState, { subscribed: false, stock: false });
   } catch (_) {}
   renderPushCard();
+  renderShuttleRemind();
 }
 
-function pushMeSelect() {
+// id "" → the Kho cầu card / low-stock pop-up copy (marked data-shuttle-me, may show twice).
+function pushMeSelect(id = "push-me-select") {
   const options = (state.members || [])
     .slice()
     .sort((a, b) => String(a.name).localeCompare(String(b.name), "vi"))
     .map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`)
     .join("");
-  return `<select id="push-me-select" aria-label="Bạn là ai trong nhóm"><option value="">Chọn tên của bạn…</option>${options}</select>`;
+  return `<select ${id ? `id="${id}"` : "data-shuttle-me"} aria-label="Bạn là ai trong nhóm"><option value="">Chọn tên của bạn…</option>${options}</select>`;
 }
 
 function renderPushCard() {
@@ -15707,35 +16695,42 @@ function renderPushCard() {
   box.innerHTML = html + (pushState.note ? `<p class="small muted">${escapeHtml(pushState.note)}</p>` : "");
 }
 
+// The one place that asks the browser for notification permission. Only two buttons reach
+// it: "Bật báo" (Đến lượt bạn → enablePush) and "Bật nhắc" in Kho cầu (→ enableStockPush).
+// `topic` = what this phone wants to be told; the server keeps what it had already asked for.
+async function pushSubscribe(topic) {
+  const me = getMe();
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") {
+    trackMonetizationEvent("push", "denied");
+    throw new Error("Chưa cho phép thông báo nên chưa bật được.");
+  }
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && !sameServerKey(sub, pushState.publicKey)) {
+    await sub.unsubscribe().catch(() => {});
+    sub = null;
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(pushState.publicKey) });
+  const json = sub.toJSON();
+  const res = await fetch("/api/push/subscribe", {
+    method: "POST",
+    headers: pushHeaders(),
+    body: JSON.stringify({ member_id: me, endpoint: json.endpoint, keys: json.keys, topic }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Chưa bật được báo.");
+  return body;
+}
+
 async function enablePush() {
   const me = getMe();
   if (!me || pushState.busy) return;
   pushState.busy = true;
   pushState.note = "";
   try {
-    const permission = await Notification.requestPermission();
-    if (permission !== "granted") {
-      pushState.note = "Chưa cho phép thông báo nên chưa bật được.";
-      trackMonetizationEvent("push", "denied");
-      return;
-    }
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (sub && !sameServerKey(sub, pushState.publicKey)) {
-      await sub.unsubscribe().catch(() => {});
-      sub = null;
-    }
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(pushState.publicKey) });
-    const json = sub.toJSON();
-    const res = await fetch("/api/push/subscribe", {
-      method: "POST",
-      headers: pushHeaders(),
-      body: JSON.stringify({ member_id: me, endpoint: json.endpoint, keys: json.keys }),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.detail || "Chưa bật được báo.");
-    pushState.subscribed = true;
-    pushState.memberId = me;
+    const body = await pushSubscribe("turn");
+    Object.assign(pushState, { subscribed: true, memberId: me, stock: Boolean(body.stock) });
     showToast("🔔 Đã bật báo khi tới lượt bạn.");
     trackMonetizationEvent("push", "on");
   } catch (err) {
@@ -15746,13 +16741,59 @@ async function enablePush() {
   }
 }
 
+// Kho cầu → "Bật nhắc": this phone is told when the stock no longer covers one evening.
+async function enableStockPush() {
+  if (!getMe() || pushState.busy) return;
+  pushState.busy = true;
+  pushState.stockNote = "";
+  renderShuttleRemind();
+  try {
+    const body = await pushSubscribe("stock");
+    Object.assign(pushState, { stock: true, subscribed: Boolean(body.subscribed), memberId: body.member_id || pushState.memberId });
+    showToast("🔔 Đã bật nhắc khi kho cầu sắp hết.");
+    trackMonetizationEvent("push", "stock_on");
+  } catch (err) {
+    pushState.stockNote = err.message || "Chưa bật được nhắc.";
+  } finally {
+    pushState.busy = false;
+    renderPushCard();
+    renderShuttleRemind();
+  }
+}
+
+async function disableStockPush() {
+  if (pushState.busy) return;
+  pushState.busy = true;
+  try {
+    await fetch("/api/push/subscribe", { method: "DELETE", headers: pushHeaders(), body: JSON.stringify({ endpoint: "", topic: "stock" }) });
+    Object.assign(pushState, { stock: false, stockNote: "" });
+    showToast("Đã tắt nhắc kho cầu trên máy này.");
+    trackMonetizationEvent("push", "stock_off");
+  } catch (_) {
+  } finally {
+    pushState.busy = false;
+    renderShuttleRemind();
+  }
+}
+
+function handleShuttleRemind(action) {
+  if (action === "on") return enableStockPush();
+  if (action === "off") return disableStockPush();
+}
+
+// The "Bật nhắc" row lives in the Kho cầu card and, while it is open, the low-stock pop-up.
+function renderShuttleRemind() {
+  renderShuttleCard();
+  if (!document.getElementById("modal-shuttle-low")?.classList.contains("hidden")) renderShuttleLowModal();
+}
+
 async function disablePush() {
   if (pushState.busy) return;
   pushState.busy = true;
   try {
     // The browser subscription stays (this phone may be told for another group); the server
     // simply stops sending for this group.
-    await fetch("/api/push/subscribe", { method: "DELETE", headers: pushHeaders(), body: JSON.stringify({ endpoint: "" }) });
+    await fetch("/api/push/subscribe", { method: "DELETE", headers: pushHeaders(), body: JSON.stringify({ endpoint: "", topic: "turn" }) });
     Object.assign(pushState, { subscribed: false, memberId: null, note: "" });
     showToast("Đã tắt báo trên máy này.");
     trackMonetizationEvent("push", "off");
@@ -17535,6 +18576,8 @@ async function startProTrial() {
     state.group.pro_until = data.pro_until || "";
     state.pro = { ...(state.pro || {}), groupId: state.group.id, today: data.today, is_pro: true, pro_until: data.pro_until, trial: { days, available: false, active: true } };
     applyProGroupUi();
+    syncSignupCreateDeposit();
+    if (!document.getElementById("modal-signup-manage")?.classList.contains("hidden") && currentSignup()) renderSignupManage();
     closeModal("modal-pro");
     showToast(`🎁 Đã bật PRO dùng thử tới hết ${formatDateVi(data.pro_until)} cho cả nhóm!`);
   } catch (err) {
@@ -17882,7 +18925,14 @@ function advisorEnabled() {
   return !cfg || !cfg.advisor || cfg.advisor.enabled !== false;
 }
 
-function openAdvisor(source = "", tab = "") {
+// Closing the advisor (or leaving the page) ends the visit the on-device profile is counting.
+function leaveAdvisor() {
+  window.SmashAdvisor?.leave?.();
+  tasteState.editing = false;
+  renderTasteCard();
+}
+
+function openAdvisor(source = "", tab = "", opts = null) {
   if (!advisorEnabled()) {
     showToast("Mục tư vấn đang tạm tắt.");
     return;
@@ -17892,7 +18942,7 @@ function openAdvisor(source = "", tab = "") {
   const body = document.getElementById("advisor-body");
   if (!window.SmashAdvisor && body) body.innerHTML = `<p class="muted small">Đang tải…</p>`;
   loadAdvisorScript()
-    .then((advisor) => advisor.open(tab))
+    .then((advisor) => advisor.open(tab, opts))
     .catch((err) => {
       // Say it inside the popup (not only a toast) and offer a retry right there.
       if (!body) return showToast(err.message);
@@ -21972,6 +23022,10 @@ function bindGrowthEvents() {
     trackMonetizationEvent("share_image", "download")
   );
   document.getElementById("input-member-accno")?.addEventListener("input", updateMemberBankOffer);
+  document.addEventListener("click", onTasteClick);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) window.SmashAdvisor?.leave?.();
+  });
   document.addEventListener("click", (e) => {
     const refBtn = e.target.closest("[data-copy-ref]");
     if (refBtn) {

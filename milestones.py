@@ -409,13 +409,21 @@ def record_crowd(sessions: Sequence[Dict[str, Any]], today: date) -> Optional[Di
     )
 
 
-def shuttle_low(stock: int, has_batches: bool, used_recently: bool, role: str, today: date) -> Optional[Dict[str, Any]]:
-    """The shuttle stock is under one tube while the group still uses it. Owner only; the
-    card it opens carries the labelled shop link, the notice itself never does."""
-    if role != "owner" or not has_batches or not used_recently or stock >= SHUTTLE_TUBE:
+def shuttle_low(
+    stock: int, has_batches: bool, used_recently: bool, role: str, today: date, need: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
+    """The shuttle stock no longer covers one evening (`need` = what the group usually uses;
+    one tube when unknown) while the group still uses it. Owner only; the card it opens
+    carries the labelled shop link, the notice itself never does."""
+    if role != "owner" or not has_batches or not used_recently or stock >= (need or SHUTTLE_TUBE):
         return None
     week = week_start(today)
-    title = "Kho cầu hết rồi 🏸" if stock <= 0 else f"Kho cầu còn {stock} quả — chưa tới 1 ống"
+    if stock <= 0:
+        title = "Kho cầu hết rồi 🏸"
+    elif need:
+        title = f"Kho cầu còn {stock} quả — chưa đủ 1 buổi (~{need} quả)"
+    else:
+        title = f"Kho cầu còn {stock} quả — chưa tới 1 ống"
     return _notice(
         f"kho-cau-thap-{week.isoformat()}",
         "moment",

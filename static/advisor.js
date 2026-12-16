@@ -2,7 +2,9 @@
  * Lazy-loaded by app.js (loadAdvisorScript) the first time someone opens the advisor.
  * Uses app.js globals: escapeHtml, vnd, showToast, trackMonetizationEvent, iconImg.
  * Tabs: racket picker and shoes/strings/shuttles (API-scored), rules explainer (static, searchable).
- * Exposes window.SmashAdvisor.open(tab). */
+ * Exposes window.SmashAdvisor.open(tab, opts), .leave() and .answers().
+ * Tells window.SmashTaste (static/taste.js, on this phone only) which answers were really
+ * chosen, so the app can one day ask "Có phải bạn đánh kiểu này?" instead of guessing. */
 (function () {
   "use strict";
 
@@ -142,7 +144,7 @@
               )} ${escapeHtml(t.label)}</button>`
           ).join("")}</div>`
         : "";
-    root.innerHTML = `${tabs}${TABS.map(
+    root.innerHTML = `${tabs}<div id="advisor-taste" class="advisor-taste"></div>${TABS.map(
       (t) => `<div class="advisor-panel hidden" id="advisor-panel-${t.id}" role="tabpanel"></div>`
     ).join("")}`;
     root.addEventListener("click", onClick);
@@ -165,10 +167,67 @@
       adv.rendered[tab.id] = true;
       tab.render(document.getElementById(`advisor-panel-${tab.id}`));
     }
+    beginTaste();
   }
 
-  function open(tab) {
+  // ---------- "Hồ sơ cầu lông của tôi" (static/taste.js) ----------
+
+  const TASTE_LOOK_MS = 21000; // just past taste.js LOOK_SECONDS
+
+  function taste() {
+    return window.SmashTaste || null;
+  }
+
+  function tasteTopic() {
+    if (adv.tab === "racket") return "racket";
+    return adv.tab === "gear" ? gear.kind : "";
+  }
+
+  function tasteAnswers(topic) {
+    return topic === "racket" ? adv.answers : gear.answers[topic] || {};
+  }
+
+  // The form now on screen starts a visit (and ends the one before).
+  function beginTaste() {
+    const topic = tasteTopic();
+    taste()?.begin(topic, tasteAnswers(topic));
+    showTasteSlot();
+  }
+
+  function touchTaste(topic, key) {
+    taste()?.touch(topic, key, tasteAnswers(topic));
+    showTasteSlot();
+  }
+
+  // The question may become due while the person reads the result: look again after a while.
+  function showTasteSlot() {
+    clearTimeout(adv.tasteTimer);
+    if (typeof window.renderAdvisorTaste !== "function") return;
+    window.renderAdvisorTaste();
+    adv.tasteTimer = setTimeout(() => {
+      if (!document.getElementById("modal-advisor")?.classList.contains("hidden")) window.renderAdvisorTaste();
+    }, TASTE_LOOK_MS);
+  }
+
+  function leave() {
+    clearTimeout(adv.tasteTimer);
+    taste()?.end();
+  }
+
+  // Fill the forms from a saved profile (only the questions the profile knows).
+  function applyProfile(values) {
+    const t = taste();
+    if (!t || !values) return;
+    Object.assign(adv.answers, t.answersFor("racket", values));
+    ["shoes", "strings"].forEach((kind) => Object.assign(gear.answers[kind], t.answersFor(kind, values)));
+    saveAnswers();
+    adv.rendered = {};
+  }
+
+  function open(tab, opts) {
     renderShell();
+    if (opts && opts.profile) applyProfile(opts.profile);
+    if (opts && opts.gearKind && GEAR_FORMS[opts.gearKind]) gear.kind = opts.gearKind;
     switchTab(tab || adv.tab);
   }
 
@@ -365,6 +424,13 @@
       <div class="advisor-actions">
         <button type="button" class="btn btn-secondary btn-sm" data-advisor-copy="1">Copy kết quả gửi bạn</button>
         <button type="button" class="btn btn-secondary btn-sm" data-advisor-share="1">Gửi link tư vấn</button>
+        ${
+          taste() && !taste().isOff()
+            ? `<button type="button" class="btn btn-secondary btn-sm advisor-keep" data-advisor-keep="1">${
+                taste().profile() ? "Cập nhật hồ sơ của tôi" : "Lưu làm hồ sơ của tôi"
+              }</button>`
+            : ""
+        }
       </div>
       <p class="advisor-disclaimer">Giá tham khảo, thay đổi theo shop và thời điểm. SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua link — giá bạn trả không đổi.</p>
     `;
@@ -1047,6 +1113,7 @@
       if (gear.kind !== kindBtn.dataset.gearKind) {
         gear.kind = kindBtn.dataset.gearKind;
         renderGearForm();
+        beginTaste();
       }
       return true;
     }
@@ -1061,6 +1128,7 @@
         el.setAttribute("aria-pressed", on ? "true" : "false");
       });
       saveAnswers();
+      touchTaste(gear.kind, chip.dataset.gearQ);
       requestGear();
       return true;
     }
@@ -1072,6 +1140,7 @@
     if (!key) return false;
     gear.answers[gear.kind][key] = Boolean(e.target.checked);
     saveAnswers();
+    touchTaste(gear.kind, key);
     requestGear();
     return true;
   }
@@ -1096,20 +1165,30 @@
         el.setAttribute("aria-pressed", on ? "true" : "false");
       });
       saveAnswers();
+      touchTaste("racket", q);
       requestRacket();
       return;
     }
     const buy = e.target.closest("[data-advisor-click]");
     if (buy) {
+      // Opening a shop link is the strongest sign the answers on screen are the real ones.
+      taste()?.engage();
       trackMonetizationEvent("advisor_click", buy.dataset.advisorClick);
       return;
     }
+    if (e.target.closest("[data-advisor-keep]")) {
+      if (typeof window.tasteKeepFromAdvisor === "function") window.tasteKeepFromAdvisor({ ...adv.answers });
+      if (adv.result) renderRacketResult(adv.result);
+      return;
+    }
     if (e.target.closest("[data-advisor-copy]")) {
+      taste()?.engage();
       trackMonetizationEvent("advisor_click", "copy");
       copyText(summaryText(), "Đã copy gợi ý — dán vào Zalo gửi bạn nhé.");
       return;
     }
     if (e.target.closest("[data-advisor-share]")) {
+      taste()?.engage();
       shareLink();
       return;
     }
@@ -1123,9 +1202,10 @@
     if (e.target && e.target.id === "advisor-pain") {
       adv.answers.pain = Boolean(e.target.checked);
       saveAnswers();
+      touchTaste("racket", "pain");
       requestRacket();
     }
   }
 
-  window.SmashAdvisor = { open };
+  window.SmashAdvisor = { open, leave, answers: () => ({ ...adv.answers }) };
 })();

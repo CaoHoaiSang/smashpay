@@ -663,6 +663,20 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 - Sau deploy: `app.js`, `tournament.py`, `open_tour.py` trên máy chủ khớp bản git; push vẫn bật.
 - **Gợi ý sau:** cho ban tổ chức tự bốc thăm tay thay app khi bằng hoàn toàn.
 
+**Tối 15/12 — nhánh `feature/shuttle-low-reminders` (`v=5.35`, PR mở, CHƯA gộp main, CHƯA deploy — chờ chủ dự án đồng ý):**
+- Chủ dự án yêu cầu: thông báo đẩy khi sắp hết cầu, biết nhóm thường đánh mấy quả một buổi, popup ngay khi buổi vừa ghi cầu mà kho thiếu, nhắc trước ngày đánh 1–2 ngày, nút "Đã mua" để cập nhật kho + giá, và cách xử lý khi kho còn loại cầu khác với loại vừa mua.
+- Đã làm (chi tiết ở AGENTS.md mục 1 dòng `api/shuttle_alerts.py` và mục 2.24): ngưỡng "sắp hết" = không đủ 1 buổi; app học thứ nhóm hay đánh; popup sau khi ghi cầu; push `first` → `d2` → `d1` cho máy đã bấm "Bật nhắc" (không gửi 21:00–08:00, 1 lần / ngày, tối đa 4 lần một đợt); nút "Đã mua rồi" trên thông báo và popup mở form mua điền sẵn, báo giá đổi; kho nhiều loại cầu thì **không gộp**, mỗi buổi chọn số quả từng loại.
+- Kiểm tra: 509 test pytest + 16 bộ unittest qua; `node -c` 4 tệp JS; trên máy dev khung 375×812: thẻ Kho cầu (thói quen, công tắc nhắc 3 trạng thái), chọn 14 + 10 quả hai loại → tiền đúng giá từng loại → popup hiện, "Nhắc lại ngày mai", `/?kho=1&g=`, `/?kho=mua&g=`, form mua báo "đắt hơn 20.000đ", gõ tên loại cũ tự điền giá cũ.
+- **Chưa thử được:** thông báo đẩy thật và nút trên thông báo trên điện thoại thật (trình duyệt trong app chặn thông báo; phần gửi có test với hàm gửi giả). iPhone không hiện nút trên thông báo — bấm thông báo mở popup.
+- **Khi deploy:** migration tự chạy (2 cột mới ở `push_subscriptions`, bảng `shuttle_alerts`); máy đã bật "Đến lượt bạn" giữ nguyên, không ai tự nhận nhắc kho cầu cho tới khi bấm "Bật nhắc". Nhóm có kho từ 12 quả trở xuống nhưng vẫn đủ 1 buổi sẽ hết bị báo "sắp hết" (luật mới).
+- **Thêm tối 15/12 trên cùng nhánh / cùng PR #16 (`v=5.36`):**
+  - Sửa: bấm × trên popup PRO (mở từ nút "🔒 Thu cọc giữ chỗ" trong Tạo lịch) làm đóng luôn popup Tạo lịch và mất phần đã điền → popup PRO giờ mở chồng lên, đóng lại là về đúng form (AGENTS.md mục 5.16).
+  - Bỏ nút "Tạo buổi mới" ở đầu thẻ Lịch sử (trùng nút nổi "+ Tạo buổi"; chủ dự án chọn giữ nút nổi).
+  - **Hồ sơ cầu lông của tôi** (AGENTS.md mục 2.32 + dòng `static/taste.js`): máy hiểu lối đánh từ các lần Tư vấn, chỉ hỏi khi chắc, chỉ lưu trên máy, thẻ "Hợp với bạn" ở Khám phá → Tư vấn.
+  - Chủ dự án góp ý thẻ gợi ý "tốn diện tích" (icon trái + hàng nút riêng) → thiết kế lại gọn: cả dòng là một nút, × ở góc, hồ sơ là một dòng chữ; 5 gợi ý vừa một màn hình điện thoại.
+  - Kiểm tra: 516 test pytest + 17 bộ unittest; `node test_taste.js` 16/16; máy dev khung 375×812: ngày 1 không hỏi, "ngày 2" đọc kết quả ~21 giây thì hiện câu hỏi, bấm đồng ý → thẻ gợi ý, sửa, đổi ý (cập nhật), ẩn gợi ý, xoá, tắt / bật.
+- **Nghiên cứu (không phải code):** (1) "hiểu người dùng" 8 vùng hành vi + 11 đề xuất — chủ dự án đã nhận tệp; ba việc đứng đầu chưa làm: hẹn ngày chuyển, trang "App biết gì về tôi", hạn mức thông báo chung. (2) App **Vụt - Cầu lông** (1 nhà phát triển cá nhân, 500+ lượt tải, tối 15/12 có 9 kèo mở cả nước, đều ở Hà Nội; không cọc, không chia tiền, không sổ tin cậy): bài học đáng mượn là trình độ riêng nam / nữ + "chỉ tuyển nam / nữ", giá "Chia đều, ước 55–65k", ô link Google Maps, mô tả từng mức trình độ, chip lọc nhanh cho Tìm kèo, push "host đã nhận" và nhắc trước giờ đánh — **chưa làm, chờ chủ dự án chọn**. (3) Gemini API bậc miễn phí: dùng được ở Việt Nam, nhưng Google dùng dữ liệu bậc miễn phí để cải thiện sản phẩm và người duyệt có thể đọc → không gửi tên, SĐT, STK, tên nhóm; khoá chỉ đặt ở Botkeep → Environment (đề xuất tên `SMASHPAY_GEMINI_API_KEY`), không dán vào chat / code.
+
 **Search Console (thư ngày 14/12):** bản GitHub Pages `caohoaisang.github.io/smashpay/` đã có lượt hiển thị trên Google từ 12/12. Bản `smashpay.bot-keep.xyz` bị "noindex" — đúng như dự kiến (header của Botkeep, xem mục 2.22 AGENTS.md).
 
 ## Từ chối và lý do
@@ -680,3 +694,8 @@ Kiểm tra: `GET /api/push/config` trả `enabled: true` và `public_key` khớp
 | 8.10 Tự xác nhận đã trả qua SePay "để tắt sẵn" | **Làm gần đúng.** Tắt hẳn làm hỏng nhóm đã kết nối. | Công tắc `features.autopay` mặc định tắt; nhóm đã kết nối vẫn chạy. | Đồng ý (14/12/2026) |
 | 9 Thưởng tích cầu cho nhóm top đầu | **Làm có điều kiện.** Tích cầu đổi được ống cầu thật (tiền của chủ web), nên dễ bị dựng buổi giả để lấy thưởng. | Thưởng 6 / 4 / 2 quả cho hạng 1–3 chỉ khi bảng có ≥ 5 nhóm, nhóm tham gia trước khi tháng kết thúc, từ 1/1/2027; chốt ngày 4 tháng sau; đổi ống vẫn do chủ web duyệt tay. | |
 | 10.4 Chụp hoá đơn / ảnh chuyển khoản để đọc số tiền | **Từ chối.** Hoá đơn quán chỉ ghi tên món và tổng, không ghi ai uống gì, nên đọc được ảnh vẫn không chia được món riêng. Phần đó đã có 10.3 (mỗi người tự thêm món), còn tổng tiền thì gõ "450k" (10.2) nhanh hơn chụp, chờ đọc rồi sửa số. Làm thêm cần khoá API trả phí hoặc Tesseract.js (~10 MB tải về máy, đọc kém hoá đơn giấy). | Dùng 10.2 + 10.3. Nếu sau này cần: chụp hoá đơn → danh sách món → mỗi người bấm nhận món của mình trên link trả tiền (Haiku 5.5 ~10đ / ảnh). | |
+
+### 15/12/2026 tối — chủ web duyệt thiết kế thẻ trên ảnh (`v=5.37`)
+
+Chủ web xem 7 ảnh thiết kế rồi chọn: **Hợp với bạn = phương án B** (một danh sách có vạch mảnh, "Ẩn bớt gợi ý" thay cho × từng dòng); **Công nợ chưa trả = bản gọn** đã đề xuất; **Bản tin Khám phá giữ ảnh nền như cũ** (không đổi thành danh sách ảnh nhỏ, "để tránh tất cả như một gây chán") nhưng chữ và nút nằm ngay trên nền; **mọi nút vuông thành nút bo tròn**. Chi tiết ở `AGENTS.md` mục 5.17. Đã kiểm ở 375×812 và máy tính; 516 test qua.
+

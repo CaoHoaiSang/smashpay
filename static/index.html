@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.34" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.37" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -200,10 +200,6 @@
               <h2>Lịch sử các buổi đánh</h2>
               <p class="muted small">Chọn một buổi để xem chi tiết, quét VietQR hoặc đánh dấu đã chuyển khoản.</p>
             </div>
-            <button class="btn btn-primary btn-sm btn-gradient" id="btn-history-new-session">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-              <span>Tạo buổi mới</span>
-            </button>
           </div>
           <div id="history-list" class="history-list"></div>
         </div>
@@ -1764,6 +1760,16 @@
     </div>
   </div>
 
+  <div id="modal-shuttle-low" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Kho cầu sắp hết">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3><img class="ico-title" src="/static/img/icons/tube-low.svg" alt="" aria-hidden="true" /> <span id="shuttle-low-title">Kho cầu sắp hết</span></h3>
+        <button class="icon-close" data-close-modal="modal-shuttle-low" aria-label="Đóng">&times;</button>
+      </div>
+      <div id="shuttle-low-body" class="modal-body"></div>
+    </div>
+  </div>
+
   <div id="modal-shuttle-batch" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Ghi lần mua cầu">
     <div class="modal-card">
       <div class="modal-head">
@@ -1774,6 +1780,7 @@
         <div class="form-group">
           <label for="input-shuttle-brand">Loại cầu</label>
           <input type="text" id="input-shuttle-brand" maxlength="60" list="shuttle-brand-list" placeholder="VD: Hải Yến S70, Thành Công, Yonex AS-30" />
+          <p class="muted small shuttle-brand-note" id="shuttle-brand-note"></p>
           <datalist id="shuttle-brand-list">
             <option value="Hải Yến S70"></option>
             <option value="Hải Yến S90"></option>
@@ -1800,6 +1807,7 @@
           <label for="input-shuttle-price">Giá mỗi ống (đ)</label>
           <input type="number" id="input-shuttle-price" min="0" step="1000" inputmode="numeric" placeholder="VD: 250000" required />
           <p class="muted small" id="shuttle-batch-hint"></p>
+          <p class="small shuttle-price-note" id="shuttle-price-note"></p>
         </div>
         <div class="form-row">
           <div class="form-group">
@@ -2632,6 +2640,7 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/app.js?v=5.34"></script>
+  <script src="/static/taste.js?v=5.37"></script>
+  <script src="/static/app.js?v=5.37"></script>
 </body>
 </html>

@@ -7,10 +7,12 @@ again replaces the earlier figure; deleting that expense or the session puts the
 shuttles back (shuttle_usage rows go with the expense).
 """
 
+import hashlib
 from collections import OrderedDict
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 
 from api.deps import require_access
 from api.ledger import _guard_fresh, _load_session_full, _session_participant_ids
@@ -18,6 +20,7 @@ from api.schemas import SessionShuttlesIn, ShuttleBatchIn, ShuttleCloseIn
 from api.money_log import actor_of, guard_session
 from database import db_cursor
 from monetization import record_monetization_event, today_vn
+from shuttle_habits import PLAY_WEEKS, brand_key, next_play, play_weekdays
 from shuttle_stock import allocate, estimate, quantity
 
 router = APIRouter()
@@ -79,23 +82,84 @@ def _recent_usage(cur, group_id: int, limit: int = RECENT_SESSIONS) -> List[Dict
     ]
 
 
-def _overview(cur, group_id: int) -> Dict[str, Any]:
-    batches = _batches(cur, group_id)
+def _play_outlook(cur, group_id: int, today: date) -> Dict[str, Any]:
+    """Which weekdays the group plays (its sessions of the last weeks) and its next evening:
+    an open sign-up sheet or a session made for a later day wins over the habit."""
+    cur.execute(
+        """
+        SELECT substr(played_at, 1, 10) AS day FROM sessions
+        WHERE group_id = ? AND COALESCE(is_template, 0) = 0 AND substr(played_at, 1, 10) >= ?
+        """,
+        (group_id, (today - timedelta(days=7 * PLAY_WEEKS)).isoformat()),
+    )
+    days = [r["day"] for r in cur.fetchall() if r["day"]]
+    iso = today.isoformat()
+    cur.execute(
+        "SELECT substr(starts_at, 1, 10) AS day FROM signups WHERE group_id = ? AND status = 'open' AND substr(starts_at, 1, 10) >= ?",
+        (group_id, iso),
+    )
+    planned = [d for d in days if d > iso] + [r["day"] for r in cur.fetchall() if r["day"]]
+    weekdays = play_weekdays([d for d in days if d <= iso], today)
+    day, source = next_play(today, weekdays, planned, played_today=iso in days)
+    return {
+        "play_days": sorted(weekdays),
+        "next_play": day.isoformat() if day else None,
+        "next_play_from": source,
+        "days_to_play": (day - today).days if day else None,
+    }
+
+
+def stock_info(cur, group_id: int, today: Optional[date] = None, batches: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Stock, what one evening usually takes, the next evening, and whether a reminder is
+    worth sending (`alert`: short for one evening while the group still uses its stock)."""
+    today = today or today_vn()
+    batches = _batches(cur, group_id) if batches is None else batches
     stock = sum(b["remaining"] for b in batches)
     recent = _recent_usage(cur, group_id)
-    cur.execute("SELECT COALESCE(SUM(amount), 0) AS spent, COALESCE(SUM(count), 0) AS used FROM shuttle_usage WHERE group_id = ?", (group_id,))
-    totals = cur.fetchone()
     if batches:
         outlook = estimate(stock, [r["count"] for r in recent])
     else:
-        outlook = {"avg_per_session": None, "sessions_left": None, "low": False, "low_threshold": 0}
+        outlook = {"avg_per_session": None, "need": None, "sessions_left": None, "low": False, "low_threshold": 0}
+    used_recently = bool(recent) and str(recent[0]["played_at"] or "")[:10] >= (today - timedelta(days=30)).isoformat()
+    kinds = _kinds([b for b in batches if b["remaining"] > 0])
     return {
         "stock": stock,
-        "batches": list(reversed(batches)),  # newest first for the card
         "recent": recent,
+        **outlook,
+        **_play_outlook(cur, group_id, today),
+        "alert": bool(batches) and outlook["low"] and used_recently,
+        # A new purchase ends the "low" spell: the pop-up of one spell shows once per phone.
+        "alert_key": f"{max((b['id'] for b in batches), default=0)}",
+        "kinds": [{"brand": k["brand"], "remaining": k["remaining"]} for k in kinds],
+    }
+
+
+def _kinds(available: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Open batches grouped by kind of shuttle (brand name), oldest kind first. Kinds are
+    never merged into one figure: each tube keeps its own price."""
+    kinds: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+    for b in available:
+        key = brand_key(b["brand"])
+        kind = kinds.setdefault(key, {"key": key, "brand": b["brand"] or "", "remaining": 0, "batches": []})
+        kind["remaining"] += int(b["remaining"])
+        kind["batches"].append(b)
+    return list(kinds.values())
+
+
+def _overview(cur, group_id: int) -> Dict[str, Any]:
+    from api.shuttle_alerts import alert_row  # late: that module imports this one
+
+    batches = _batches(cur, group_id)
+    info = stock_info(cur, group_id, batches=batches)
+    cur.execute("SELECT COALESCE(SUM(amount), 0) AS spent, COALESCE(SUM(count), 0) AS used FROM shuttle_usage WHERE group_id = ?", (group_id,))
+    totals = cur.fetchone()
+    snooze = alert_row(cur, group_id).get("snooze_until")
+    return {
+        "batches": list(reversed(batches)),  # newest first for the card
         "used_total": int(totals["used"] or 0),
         "spent_total": int(totals["spent"] or 0),
-        **outlook,
+        "snoozed": bool(snooze and snooze > today_vn().isoformat()),
+        **info,
     }
 
 
@@ -131,6 +195,11 @@ def _session_state(cur, session_id: int, group_id: int) -> Dict[str, Any]:
         "session_id": session_id,
         "has_stock": bool(batches),
         "available": sum(b["remaining"] for b in available),
+        # More than one kind in stock: the session box asks how many of each were used.
+        "kinds": [
+            {"brand": k["brand"], "remaining": k["remaining"], "batch_ids": [b["id"] for b in k["batches"]]}
+            for k in _kinds(available)
+        ],
         "batches": [
             {
                 "id": b["id"],
@@ -208,7 +277,22 @@ def add_batch(payload: ShuttleBatchIn, access: Dict[str, Any] = Depends(require_
             (group_id, bought_on, payload.brand.strip(), payload.tubes, payload.per_tube, payload.price_per_tube, payload.payer_id),
         )
         record_monetization_event(cur, "shuttle_batch", str(payload.tubes), group_id=group_id)
+        if not stock_info(cur, group_id)["alert"]:
+            # Bought: the "sắp hết" spell is over, its reminders stop and a later one starts afresh.
+            cur.execute("DELETE FROM shuttle_alerts WHERE group_id = ?", (group_id,))
         return _overview(cur, group_id)
+
+
+@router.post("/api/shuttles/alert/snooze")
+def snooze_alert(access: Dict[str, Any] = Depends(require_access)):
+    """ "Nhắc lại ngày mai" on the low-stock pop-up: no push for this group until tomorrow."""
+    from api.shuttle_alerts import snooze  # late: that module imports this one
+
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        until = snooze(cur, group_id, today_vn())
+        record_monetization_event(cur, "shuttle_alert", "snooze", group_id=group_id)
+        return {"snooze_until": until, **_overview(cur, group_id)}
 
 
 @router.post("/api/shuttles/batches/{batch_id}/close")
@@ -252,9 +336,43 @@ def get_session_shuttles(session_id: int, access: Dict[str, Any] = Depends(requi
         return _session_state(cur, session_id, access["group_id"])
 
 
+def _allocate_picks(batches: List[Dict[str, Any]], picks, total: int) -> List[Dict[str, Any]]:
+    """Take the shuttles kind by kind as the host chose (oldest tube of each kind first)."""
+    wanted: "OrderedDict[str, int]" = OrderedDict()
+    for pick in picks:
+        if pick.count > 0:
+            key = brand_key(pick.brand)
+            wanted[key] = wanted.get(key, 0) + int(pick.count)
+    if sum(wanted.values()) != int(total):
+        raise ValueError("Số quả từng loại cộng lại chưa khớp tổng số quả.")
+    kinds = {k["key"]: k for k in _kinds(batches)}
+    lines: List[Dict[str, Any]] = []
+    for key, count in wanted.items():
+        kind = kinds.get(key)
+        if kind is None:
+            raise ValueError("Kho không còn loại cầu này. Tải lại trang rồi chọn lại nhé.")
+        if count > kind["remaining"]:
+            raise ValueError(f"Loại {kind['brand'] or 'cầu chưa ghi tên'} chỉ còn {kind['remaining']} quả, không đủ {count} quả.")
+        lines += allocate(kind["batches"], count)
+    order = {b["id"]: i for i, b in enumerate(batches)}
+    return sorted(lines, key=lambda line: order[line["batch_id"]])
+
+
 @router.put("/api/sessions/{session_id}/shuttles")
-def use_session_shuttles(session_id: int, payload: SessionShuttlesIn, access: Dict[str, Any] = Depends(require_access)):
+def use_session_shuttles(
+    session_id: int,
+    payload: SessionShuttlesIn,
+    background: BackgroundTasks,
+    access: Dict[str, Any] = Depends(require_access),
+    x_device_key: Optional[str] = Header(default=None),
+):
+    from api.shuttle_alerts import process_group  # late: that module imports this one
+
     group_id = access["group_id"]
+    # After the answer is sent: tell the phones that asked when this evening left the stock
+    # short for the next one (not the phone that recorded it: it shows the pop-up itself).
+    writer = hashlib.sha256(x_device_key.strip().encode()).hexdigest()[:16] if x_device_key and len(x_device_key.strip()) >= 8 else ""
+    background.add_task(process_group, group_id, None, writer)
     with db_cursor() as cur:
         row = _session_row(cur, session_id, group_id)
         _guard_fresh(row["updated_at"], payload.base_updated_at)
@@ -266,7 +384,10 @@ def use_session_shuttles(session_id: int, payload: SessionShuttlesIn, access: Di
         if payload.count:
             batches = [b for b in _batches(cur, group_id, exclude_session=session_id) if b["remaining"] > 0]
             try:
-                lines = allocate(batches, payload.count)
+                if payload.picks is not None:
+                    lines = _allocate_picks(batches, payload.picks, payload.count)
+                else:
+                    lines = allocate(batches, payload.count)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             by_batch = {b["id"]: b for b in batches}

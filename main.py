@@ -1,5 +1,7 @@
 """SmashPay entrypoint: builds the FastAPI app. Keep `uvicorn main:app` working (Botkeep/Docker)."""
 
+import asyncio
+import contextlib
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -48,6 +50,8 @@ from api import (
     routes_tournaments,
     routes_voice,
 )
+import push_notify
+from api import shuttle_alerts
 from api.deps import refresh_login_cookie
 from api.ledger import _prune_all_orphaned_expense_participants
 from database import backup_db_daily, db_cursor, init_db
@@ -68,7 +72,15 @@ def startup() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     startup()
-    yield
+    # "Kho cầu sắp hết" reminders (api/shuttle_alerts.py): only when push is switched on.
+    reminders = asyncio.create_task(shuttle_alerts.reminder_loop()) if push_notify.enabled() else None
+    try:
+        yield
+    finally:
+        if reminders is not None:
+            reminders.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reminders
 
 
 app = FastAPI(title="SmashPay - Chia Tiền Cầu Lông", version="1.1.0", lifespan=lifespan)

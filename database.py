@@ -1060,6 +1060,30 @@ def _ensure_push_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_push_subscriptions_member ON push_subscriptions(group_id, member_id);
         """
     )
+    # 15/12/2026: what a phone asked to be told. `turn` = "Đến lượt bạn" (every row before
+    # this column existed asked for exactly that), `stock` = "kho cầu sắp hết" reminders.
+    cur.execute("PRAGMA table_info(push_subscriptions)")
+    cols = {r[1] for r in cur.fetchall()}
+    if "turn" not in cols:
+        cur.execute("ALTER TABLE push_subscriptions ADD COLUMN turn INTEGER NOT NULL DEFAULT 1")
+    if "stock" not in cols:
+        cur.execute("ALTER TABLE push_subscriptions ADD COLUMN stock INTEGER NOT NULL DEFAULT 0")
+    # One row per group while its shuttle stock is short for one evening (api/shuttle_alerts.py):
+    # which reminders went out, so none is sent twice. Deleted when the stock is fine again.
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS shuttle_alerts (
+            group_id INTEGER PRIMARY KEY,
+            low_since TEXT DEFAULT NULL,
+            first_sent_at TEXT DEFAULT NULL,
+            reminded_for TEXT DEFAULT NULL,
+            last_push_on TEXT DEFAULT NULL,
+            pushes INTEGER NOT NULL DEFAULT 0,
+            snooze_until TEXT DEFAULT NULL,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+        );
+        """
+    )
 
 
 def _ensure_league_tables(cur) -> None:

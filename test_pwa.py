@@ -62,20 +62,36 @@ def test_service_worker_at_the_root_stores_nothing():
             assert stored not in code  # money is always fetched fresh
 
 
-def test_notification_permission_is_asked_only_from_the_push_button():
-    """Đợt 8.5: never on page open. The one prompt lives in enablePush, which only the
-    "Bật báo" button (data-push="on") reaches."""
+def test_notification_permission_is_asked_only_from_the_push_buttons():
+    """Đợt 8.5: never on page open. The one prompt lives in pushSubscribe, which only two
+    buttons reach: "Bật báo" (data-push="on" → enablePush) and, since 15/12/2026, "Bật nhắc"
+    in Kho cầu (data-shuttle-remind="on" → enableStockPush)."""
     import re
 
     app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
     assert app_js.count("requestPermission") == 1
-    start = app_js.index("async function enablePush()")
+    start = app_js.index("async function pushSubscribe(")
     end = app_js.index("\nasync function ", start + 1)
     assert start < app_js.index("requestPermission") < end
-    callers = [m.start() for m in re.finditer(r"enablePush\(", app_js) if not app_js[max(0, m.start() - 15):m.start()].endswith("async function ")]
-    assert len(callers) == 1
+
+    def callers(name):
+        return [m.start() for m in re.finditer(name + r"\(", app_js) if not app_js[max(0, m.start() - 15):m.start()].endswith("async function ")]
+
+    assert len(callers("pushSubscribe")) == 2
+    assert 'await pushSubscribe("turn")' in app_js and 'await pushSubscribe("stock")' in app_js
+    assert len(callers("enablePush")) == 1
     assert 'if (action === "on") return enablePush();' in app_js
+    assert len(callers("enableStockPush")) == 1
+    assert 'if (action === "on") return enableStockPush();' in app_js
     assert "beforeinstallprompt" in app_js and "setAppBadge" in app_js
+
+
+def test_service_worker_opens_the_page_of_the_notification_button():
+    """15/12/2026: "Kho cầu sắp hết" carries buttons (Đã mua rồi / Xem kho); a tap on one
+    opens that button's page, a tap on the notification itself opens its own url."""
+    sw = (ROOT / "static" / "sw.js").read_text(encoding="utf-8")
+    assert "actions: buttons.map" in sw and ".slice(0, 2)" in sw
+    assert "data.links[event.action]" in sw
 
 
 def test_admin_page_installs_as_its_own_app():
