@@ -38,9 +38,11 @@ from api.deps import (
     _open_tour_entry_limiter,
     _open_tour_ref_limiter,
     _pro_request_limiter,
+    ensure_host,
     require_access,
     require_admin_write,
 )
+from api.money_log import actor_of, add_log
 from api.paycodes import entry_fee_codes
 from api.routes_tournaments import _match_view
 from api.schemas import (
@@ -543,6 +545,14 @@ def _check_events(payload: OpenTourIn) -> None:
         seen.add(key)
 
 
+FEE_HOST_ONLY = "Chỉ chủ nhóm (host) đặt hoặc đổi người nhận lệ phí của giải."
+
+
+def _paid_fees(cur, tour_id: int) -> int:
+    cur.execute("SELECT COUNT(*) AS n FROM open_tour_entries WHERE tour_id = ? AND paid_amount > 0", (tour_id,))
+    return int(cur.fetchone()["n"])
+
+
 def _check_receiver(cur, group_id: int, payload: OpenTourIn) -> Optional[int]:
     if not any(ev.fee > 0 for ev in payload.events):
         return payload.receiver_member_id if _receiver(cur, group_id, payload.receiver_member_id) else None
@@ -666,6 +676,9 @@ def create_open_tour(payload: OpenTourIn, access: Dict[str, Any] = Depends(requi
         if int(cur.fetchone()["n"]) >= MAX_ACTIVE:
             raise HTTPException(status_code=409, detail=f"Nhóm đang có {MAX_ACTIVE} giải chưa kết thúc — kết thúc hoặc xóa bớt giải cũ.")
         receiver = _check_receiver(cur, group_id, payload)
+        if receiver:
+            # Entry fees ask strangers to send money to a named account.
+            ensure_host(access, FEE_HOST_ONLY)
         selling = cap_state(0, int(pro_settings().get("tour_free_entries") or 0), int(pro_settings().get("tour_price") or 0), False)
         sponsors = _clean_sponsors(payload, _sponsor_limit(None, selling))
         cur.execute(
@@ -787,6 +800,14 @@ def edit_open_tour(tour_id: int, payload: OpenTourIn, access: Dict[str, Any] = D
     with db_cursor() as cur:
         tour = _tour(cur, tour_id, group_id)  # 404 for another group's tournament
         receiver = _check_receiver(cur, group_id, payload)
+        if receiver != tour["receiver_member_id"]:
+            ensure_host(access, FEE_HOST_ONLY)
+            paid = _paid_fees(cur, tour["id"])
+            if paid:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Đã có {paid} đăng ký đóng lệ phí cho người nhận hiện tại. Không đổi người nhận lệ phí khi đã thu tiền.",
+                )
         sponsors = _clean_sponsors(payload, _sponsor_limit(tour, _cap(cur, tour)))
         current ={int(ev["id"]): ev for ev in _events(cur, tour_id)}
         cur.execute("SELECT event_id, COUNT(*) AS n FROM open_tour_entries WHERE tour_id = ? GROUP BY event_id", (tour_id,))
@@ -868,6 +889,14 @@ def update_open_tour(tour_id: int, payload: OpenTourUpdate, access: Dict[str, An
 def delete_open_tour(tour_id: int, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
         tour = _tour(cur, tour_id, access["group_id"])
+        paid = _paid_fees(cur, tour["id"])
+        if paid and tour["status"] != "finished":
+            # Deleting would wipe who paid and make the public page 404 before the games.
+            ensure_host(access, "Chỉ chủ nhóm (host) xóa được giải đã thu lệ phí.")
+            raise HTTPException(
+                status_code=409,
+                detail=f"Giải có {paid} đăng ký đã đóng lệ phí. Kết thúc giải, hoặc hoàn lệ phí rồi bỏ đánh dấu “Đã đóng”, trước khi xóa.",
+            )
         cur.execute("DELETE FROM open_tours WHERE id = ?", (tour["id"],))
     return {"ok": True}
 
@@ -949,6 +978,16 @@ def mark_open_tour_paid(tour_id: int, entry_id: int, payload: SignupPaidIn, acce
             )
         else:
             cur.execute("UPDATE open_tour_entries SET paid_amount = 0, paid_at = NULL WHERE id = ?", (entry_id,))
+        who = " / ".join(n for n in (str(entry.get("player1") or "").strip(), str(entry.get("player2") or "").strip()) if n)
+        add_log(
+            cur,
+            access["group_id"],
+            None,
+            "Lệ phí giải",
+            _now_vn()[:10],
+            actor_of(access),
+            [("Đánh dấu đã đóng lệ phí: " if payload.paid else "Bỏ đánh dấu đã đóng lệ phí: ") + f"{who or '?'} · giải “{tour['title']}”"],
+        )
         _touch(cur, tour)
         return _view(cur, tour, private=True)
 

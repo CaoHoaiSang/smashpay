@@ -401,6 +401,22 @@ node -c static/advisor.js
 
 ---
 
+## 4.5. An toàn tiền (15/12/2026) — đừng nới lỏng
+
+Rà cả luồng tiền theo yêu cầu chủ web ("phải có cơ chế chống gian lận và lừa đảo nghiêm ngặt"). Test: `test_money_safety.py`.
+
+1. **Sao lưu chỉ chứa dữ liệu của nhóm đó, không bao giờ là nguyên tệp DB.** `GET /api/group/backup`: `_strip_to_group` (`api/routes_groups.py`) chép DB ra tệp tạm, giữ đúng các dòng `_mark_group_rows` tìm được cho nhóm, xoá sạch `access_tokens` / `push_subscriptions` / `account_links`, thay các cột bí mật (`_BACKUP_SECRET_COLUMNS`: `device_key`, `access_token`, `claim_code`, `api_key`, `hook_token`…) bằng `removed-<rowid>`, rồi `VACUUM`. Bảng không gắn với nhóm nào (`app_settings`, phiên quản trị, tài khoản đăng nhập) ra rỗng. **Bảng mới có cột bí mật: thêm tên cột vào `_BACKUP_SECRET_COLUMNS`.**
+2. **Số tài khoản nhận tiền chỉ host thêm / đổi.** Mọi mã QR đọc STK hiện tại của thành viên, nên ai sửa được STK là lái được tiền người khác về mình. `POST/PUT /api/members`: máy thành viên đổi `bank_id` / `account_no` / `account_name` → **403** (gửi lại STK cũ không đổi thì vẫn sửa được tên…). Mỗi lần đổi ghi `members.bank_changed_at` / `bank_changed_by` và một dòng nhật ký tiền cấp nhóm "Tài khoản nhận tiền" (chỉ 4 số cuối). Dùng `ensure_host(access, lời nhắn)` (`api/deps.py`) cho phần "chỉ host" nằm trong một route mà thành viên cũng gọi được.
+3. **Ai nhận tiền của người ngoài nhóm là do host chọn:** đặt / đổi cọc giữ chỗ và người nhận cọc (`routes_signups`), người nhận lệ phí giải (`routes_open_tours`), thủ quỹ (`PUT /api/fund/settings`) → máy thành viên **403**, có dòng nhật ký.
+4. **Tiền đã thu không được mất dấu:** phiếu đã có người cọc → không xoá phiếu, không đổi người nhận cọc, không tắt cọc (**409**; hoàn cọc + bỏ đánh dấu, hoặc tạo buổi từ danh sách trước). Giải đã có đăng ký đóng lệ phí → không đổi người nhận, không xoá giải khi chưa kết thúc (**409**). Đánh dấu / bỏ đánh dấu đã cọc, đã đóng lệ phí, xác nhận "Mình đã chuyển" của quỹ đều ghi nhật ký tiền (ai, lúc nào).
+5. **Đổi ống cầu:** index duy nhất `idx_shuttle_redemptions_one_pending` — 2 yêu cầu gửi cùng lúc chỉ 1 cái qua (409).
+
+Đường ghi mới đụng tới **ai nhận tiền** hoặc **ai đã trả**: host mới được đổi người nhận, ghi `add_log(...)`, và không cho xoá / đổi khi đã có tiền.
+
+**Chưa làm — cần chủ web quyết (xem báo cáo trong PR):** trang trả tiền công khai chưa có khung "nhóm này tạo khi nào, đã tổ chức mấy buổi" + nút báo cáo; link trả tiền chưa gắn tên với máy; điểm Tích cầu / Thi đua / quà giới thiệu còn tin vào ngày host tự gõ và "đã trả" do host tự đánh dấu (một người lập nhiều nhóm là cày được) — **giữ `features.shuttle_redeem_orders` và `features.open_discovery` tắt** tới khi luật thưởng dựa trên bằng chứng (nhiều máy khác nhau, tiền về qua SePay, ngày nhập sát ngày đánh); mã chủ nhóm chưa đổi được; giới hạn theo IP tin header `X-Forwarded-For` đầu tiên.
+
+---
+
 ## 5. Các quy tắc kỹ thuật đã xử lý (Không làm hỏng lại)
 
 1. **Thanh điều hướng mobile ở chế độ xoay ngang (Landscape):** Dùng `@media (max-width: 768px), ((orientation: landscape) and (max-height: 550px))` để giữ `.nav-tabs-mobile` (`z-index: 99999`) luôn hiện khi điện thoại xoay ngang; `.topbar` ở `z-index: 96000`; `.group-gate` ở `95000`; tất cả modal ở `100010`.

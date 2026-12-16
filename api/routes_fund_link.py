@@ -21,6 +21,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from api.deps import _client_ip, _fund_link_limiter, require_access
+from api.money_log import actor_of, add_log, fund_line
 from api.routes_fund import _full_overview, _overview, _require_edit, claim_name
 from api.schemas import FundClaimConfirmIn, FundDeviceIn, FundPaidIn, FundPickIn, FundShareIn
 from autopay import note_with_code
@@ -118,6 +119,17 @@ def confirm_claim(claim_id: int, payload: FundClaimConfirmIn, access: Dict[str, 
         )
         entry_id = cur.lastrowid
         cur.execute("UPDATE fund_claims SET status = 'done', amount = ?, entry_id = ? WHERE id = ?", (amount, entry_id, claim_id))
+        cur.execute("SELECT name FROM members WHERE id = ?", (claim["member_id"],))
+        who = cur.fetchone()
+        add_log(
+            cur,
+            group_id,
+            None,
+            "Quỹ nhóm",
+            today_vn().isoformat(),
+            actor_of(access),
+            [fund_line("Xác nhận", "deposit", who["name"] if who else "?", amount, "báo đã chuyển qua link sổ quỹ")],
+        )
         record_monetization_event(cur, "fund_entry", "deposit", group_id=group_id)
         record_monetization_event(cur, "fund_link", "confirm", group_id=group_id)
         return _overview(cur, access)

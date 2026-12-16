@@ -216,6 +216,8 @@ def init_db() -> None:
         _ensure_referrals(cur)
         _ensure_pay_link_tables(cur)
         _ensure_self_item_columns(cur)
+        _ensure_member_bank_columns(cur)
+        _ensure_one_pending_redemption(cur)
         _attach_legacy_rows(cur)
 
 
@@ -266,6 +268,31 @@ def _ensure_pay_link_tables(cur) -> None:
         """
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_settlement_claims_session ON settlement_claims(session_id, status)")
+
+
+def _ensure_member_bank_columns(cur) -> None:
+    """When the account money is sent to last changed, and from which device label. NULL for
+    accounts saved before 15/12/2026. Lets a QR page warn that the account is new."""
+    for stmt in (
+        "ALTER TABLE members ADD COLUMN bank_changed_at TEXT DEFAULT NULL",
+        "ALTER TABLE members ADD COLUMN bank_changed_by TEXT DEFAULT NULL",
+    ):
+        try:
+            cur.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+
+
+def _ensure_one_pending_redemption(cur) -> None:
+    """Two orders sent at the same moment both passed the "no order waiting" check and spent
+    the same points twice. The database now refuses the second one."""
+    try:
+        cur.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_shuttle_redemptions_one_pending "
+            "ON shuttle_redemptions(group_id) WHERE status = 'pending'"
+        )
+    except (sqlite3.OperationalError, sqlite3.IntegrityError):
+        pass  # no such table yet, or old doubles: the route's own check still applies
 
 
 def _ensure_self_item_columns(cur) -> None:
