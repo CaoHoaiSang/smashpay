@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import ipaddress
 import time
 from typing import Any, Dict, Optional
 
@@ -236,13 +237,40 @@ def require_pro_owner(access: Dict[str, Any] = Depends(require_owner)) -> Dict[s
     return access
 
 
+def _ip_or_none(value: str) -> Optional[ipaddress._BaseAddress]:
+    text = str(value or "").strip().strip('"')
+    if text.startswith("[") and "]" in text:  # [2001:db8::1]:443
+        text = text[1 : text.index("]")]
+    elif text.count(":") == 1:  # 203.0.113.5:51234
+        text = text.split(":", 1)[0]
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        return None
+
+
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first[:64]
-    return request.client.host if request.client else "unknown"
+    """The address the rate limits count, as the machine in front of the app saw it.
+
+    X-Forwarded-For is a list each proxy appends to; only its right end was written by our
+    own proxy (Botkeep's nginx), so that is the part to trust (16/12/2026). If the app is
+    reached directly from a public address, that address is the caller and the header is
+    ignored; behind a proxy (private or loopback peer), walk the list from the right past
+    private hops and take the first public address. Nothing public in the list (local runs,
+    tests): the right-most entry.
+    """
+    peer_text = request.client.host if request.client else ""
+    peer = _ip_or_none(peer_text)
+    if peer is not None and peer.is_global:
+        return str(peer)
+    hops = [part.strip() for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()]
+    for hop in reversed(hops):
+        ip = _ip_or_none(hop)
+        if ip is not None and ip.is_global:
+            return str(ip)
+    if hops:
+        return hops[-1][:64]
+    return peer_text or "unknown"
 
 
 # ---------- Phiên quản trị (Đợt 6.1) ----------

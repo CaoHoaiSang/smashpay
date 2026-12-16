@@ -22,8 +22,9 @@ class ThemeFilesTests(unittest.TestCase):
     def test_load_order_and_version(self):
         links = re.findall(r'<link rel="stylesheet" href="/static/([\w-]+\.css)\?v=([\d.]+)"', INDEX)
         names = [n for n, _ in links]
-        self.assertEqual(names[:3], ["styles.css", "theme-dark.css", "theme.css"])
-        self.assertEqual(len({v for _, v in links[:3]}), 1)
+        # fonts.css (the app's own copy of the fonts, 16/12/2026) comes first.
+        self.assertEqual(names[:4], ["fonts.css", "styles.css", "theme-dark.css", "theme.css"])
+        self.assertEqual(len({v for _, v in links[:4]}), 1)
         app_v = re.search(r'/static/app\.js\?v=([\d.]+)', INDEX).group(1)
         self.assertEqual(links[0][1], app_v)
 

@@ -1832,6 +1832,11 @@
         adminState.source === "saved"
           ? `🟢 Đang dùng cấu hình <strong>đã lưu trên máy chủ</strong>${adminState.updatedAt ? ` (cập nhật ${escapeHtml(adminState.updatedAt)})` : ""}. Đồng bộ code từ GitHub sẽ không ghi đè phần này.`
           : `⚪ Đang dùng cấu hình <strong>mặc định từ file monetization.json</strong>. Bấm Lưu để chuyển sang cấu hình riêng của bạn.`;
+      const seenIp = adminState.stats?.client_ip;
+      if (seenIp) {
+        // The per-IP limits (wrong codes, admin key tries…) count this address (16/12/2026).
+        statusEl.innerHTML += `<br><small class="muted">Máy chủ thấy máy này ở địa chỉ IP <strong>${escapeHtml(seenIp)}</strong> — phải là IP mạng bạn đang dùng (tra “what is my ip”), không phải 10.x, 172.x hay 192.168.x.</small>`;
+      }
     }
 
     const tip = cfg.tip || {};

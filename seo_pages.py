@@ -286,7 +286,7 @@ def landing_page(base_url: str, links: Dict[str, str], racket_count: int, path: 
     )
 
 
-LEGAL_UPDATED = "15/12/2026"
+LEGAL_UPDATED = "16/12/2026"
 
 
 def _contact_html(contact_email: str) -> str:
@@ -309,6 +309,7 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <li><strong>Nhận tên trong nhóm (không bắt buộc, sau khi đăng nhập):</strong> khi bạn chọn tên của mình trong một nhóm, chủ nhóm thấy tên hiển thị và email đã che của bạn để xác nhận đúng người. App ghi việc nhận, duyệt và gỡ tên vào nhật ký tiền của nhóm, vì từ đó chỉ bạn sửa được số tài khoản nhận tiền của tên này.</li>
 <li><strong>Thông báo:</strong> địa chỉ nhận thông báo do trình duyệt cấp, chỉ khi bạn bấm "Bật báo".</li>
 <li><strong>Tự đánh dấu khi tiền về (SePay, nếu chủ nhóm tự kết nối):</strong> số tiền, thời gian và mã thanh toán của giao dịch tiền vào. Không lưu nội dung chuyển khoản, số dư hay tài khoản người gửi.</li>
+<li><strong>Địa chỉ IP:</strong> giữ trong bộ nhớ máy chủ tối đa một giờ để chặn dò mã nhóm và gửi tin rác. Khi bạn báo cáo một trang trả tiền hay một tin tìm kèo, app lưu bản băm của IP (không đọc ngược ra IP được) để một người không báo cáo nhiều lần.</li>
 <li><strong>Số đếm sử dụng:</strong> ví dụ số lần mở một tính năng, gắn với nhóm chứ không gắn với người.</li>
 </ul>
 <p>SmashPay không giữ tiền, không hỏi mật khẩu ngân hàng, không lấy vị trí GPS.</p>
@@ -322,11 +323,11 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <h2>Dịch vụ bên ngoài SmashPay dùng</h2>
 <ul>
 <li><strong>Botkeep:</strong> máy chủ chạy SmashPay và lưu cơ sở dữ liệu.</li>
-<li><strong>VietQR (img.vietqr.io):</strong> dựng ảnh mã QR, nhận ngân hàng, số tài khoản, tên, số tiền và nội dung chuyển khoản khi máy bạn mở mã QR.</li>
+<li><strong>Mã VietQR</strong> do chính SmashPay vẽ trên máy bạn, không gửi số tài khoản đi đâu. Chỉ khi bạn bấm nút mở app ngân hàng, trang chuyển tiếp của VietQR (dl.vietqr.io, Công ty Casso) mới nhận ngân hàng, số tài khoản, số tiền và nội dung để mở đúng app. Logo các app ngân hàng tải từ cdn.vietqr.io.</li>
 <li><strong>Zalo, Facebook, Google:</strong> chỉ khi bạn chọn đăng nhập bằng họ.</li>
 <li><strong>Google:</strong> nhận đoạn ghi âm khi bạn dùng nhập điểm bằng giọng nói trên Bảng điểm.</li>
 <li><strong>Dịch vụ thông báo của trình duyệt</strong> (Google, Mozilla, Apple, Microsoft): khi bạn bật báo.</li>
-<li><strong>SePay:</strong> khi chủ nhóm tự kết nối tài khoản của mình.</li>
+<li><strong>SePay:</strong> khi chủ nhóm tự kết nối tài khoản của mình. SePay thấy mọi giao dịch của tài khoản đã kết nối, nên app khuyên dùng một tài khoản riêng cho tiền nhóm.</li>
 <li><strong>Link mua hàng</strong> (Shopee, TikTok Shop…) là link tiếp thị và luôn có nhãn. Shop biết bạn đến từ SmashPay; SmashPay không gửi tên hay dữ liệu nhóm.</li>
 </ul>
 <h2>Cookie và dữ liệu trên máy</h2>

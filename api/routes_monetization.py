@@ -85,9 +85,12 @@ def submit_ad_request(
 
 
 @router.get("/api/admin/stats")
-def get_admin_stats(_: str = Depends(require_admin)):
+def get_admin_stats(request: Request, _: str = Depends(require_admin)):
     with db_cursor() as cur:
-        return collect_admin_stats(cur)
+        stats = collect_admin_stats(cur)
+    # So the owner can check, after a deploy, that the per-IP limits see real addresses.
+    stats["client_ip"] = _client_ip(request)
+    return stats
 
 
 @router.get("/api/admin/monetization")
