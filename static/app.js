@@ -23838,7 +23838,8 @@ async function answerMerge(accept) {
     // A "no" may be a shared phone: its groups stay with the other account.
     if (accept) await linkThisDevice();
     renderLoginUi();
-    if (state.group) enterGroup().catch(() => {}); // host rights may have changed
+    // Host rights may have changed; then the same question as after any other login.
+    if (state.group) enterGroup().then(() => offerClaim(true)).catch(() => {});
     showToast(accept ? "Đã gộp làm một tài khoản ✓" : `Đã đăng nhập: ${loginState.account?.name || "tài khoản riêng"} ✓`);
     if (!state.group && restorableGroups().length) openGroupGate();
   } catch (err) {
@@ -24086,23 +24087,35 @@ async function loadClaims() {
     const data = await claimApi("/api/claims");
     if (!state.group || state.group.id !== groupId) return;
     const before = claimState.groupId === groupId ? claimState.lastStatus : "";
-    const beforeName = claimState.groupId === groupId ? claimState.data?.mine?.member_name || "" : "";
+    const beforeMine = claimState.groupId === groupId ? claimState.data?.mine || null : null;
+    const beforeName = beforeMine?.member_name || "";
     claimState.groupId = groupId;
     claimState.data = data;
     const now = data.mine?.status || "";
     claimState.lastStatus = now;
-    if (before === "pending" && now === "approved") {
-      showToast(`Host đã duyệt: bạn là ${data.mine.member_name}`);
-      setMe(data.mine.member_id);
-      loadMembers().catch(() => {});
-    } else if (before === "pending" && !now) {
-      showToast(`Host chưa xác nhận tên ${beforeName}. Bạn chọn lại ở Nhóm → Cài đặt nhé.`);
-    } else if (before === "approved" && !now) {
-      showToast(`Bạn không còn giữ tên ${beforeName} trong nhóm này.`);
-      loadMembers().catch(() => {});
+    if (now === "approved" && before !== "approved") {
+      // The confirmed name is the name on every phone this person logs in on.
+      if (before === "pending") showToast(`Host đã duyệt: bạn là ${data.mine.member_name}`);
+      if (getMe() !== Number(data.mine.member_id)) setMe(data.mine.member_id);
+      if (before === "pending") loadMembers().catch(() => {});
+    } else if (data.logged_in && !now && (before === "pending" || before === "approved")) {
+      // Still logged in and the name is gone: the host answered "not you". (A logout
+      // also empties "mine", but the person still holds the name.)
+      showToast(
+        before === "pending"
+          ? `Host chưa xác nhận tên ${beforeName}. Bạn chọn lại ở Nhóm → Cài đặt nhé.`
+          : `Bạn không còn giữ tên ${beforeName} trong nhóm này.`
+      );
+      forgetMeIf(beforeMine?.member_id);
+      if (before === "approved") loadMembers().catch(() => {});
     }
     renderClaimUi();
   } catch (_) {}
+}
+
+// "Not this name": the phone stops showing that name's money as "yours".
+function forgetMeIf(memberId) {
+  if (memberId && getMe() === Number(memberId)) setMe(0);
 }
 
 function claimLiveTick() {
@@ -24393,6 +24406,7 @@ async function claimRelease() {
     claimState.lastStatus = "";
     renderClaimUi();
     if (held) {
+      forgetMeIf(mine.member_id);
       await loadMembers().catch(() => {});
       claimState.step = "removed";
       claimState.result = { title: `Bạn không còn là ${mine.member_name}`, restored: data.restored, paid_during: data.paid_during };

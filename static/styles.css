@@ -18408,6 +18408,11 @@ button.ck-row {
   min-height: 40px;
   justify-content: center;
 }
+.ck-actions .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
+}
 .ck-foot {
   margin: 10px 0 0;
   font-size: 12px;
