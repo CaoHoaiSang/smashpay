@@ -517,6 +517,10 @@ function renderGroupBar() {
   bar.classList.remove("hidden");
   document.body.classList.toggle("is-owner", group.role === "owner");
   document.getElementById("group-bar-name").textContent = group.name;
+  // The group's number (16/12/2026): names can repeat, the number cannot. Safe to show: it opens
+  // nothing; the site owner finds the group by it (Quản trị → Nhóm → "#128").
+  const groupIdEl = document.getElementById("group-bar-id");
+  if (groupIdEl) groupIdEl.textContent = group.id ? `#${group.id}` : "#—";
   document.getElementById("group-bar-role").textContent = group.role === "owner" ? "Chủ nhóm" : "Thành viên";
   const inviteCode = document.getElementById("group-invite-code");
   if (inviteCode) inviteCode.textContent = group.invite_code || "";
@@ -1512,21 +1516,221 @@ function updateBodyScrollLock() {
   }
 }
 
+// ----- Back button & edge swipe (16/12/2026, owner: "vuốt từ cạnh trái để quay về như iPhone") -----
+// Opening a popup or one session adds a history entry, so Android's Back, iPhone Safari's edge
+// swipe and the custom edge swipe of the installed iPhone app close it instead of leaving the app.
+// Each entry carries spDepth = how many layers were open; popstate closes the layers above it.
+const backNav = { layers: [], pendingBack: 0, queued: false, hash: location.hash };
+// Pages opened from a link (pay, sign up, referee…) are the whole screen: Back leaves them alone.
+const NO_HISTORY_MODALS = new Set([
+  "modal-pay-public",
+  "modal-signup-public",
+  "modal-open-tour-public",
+  "modal-open-tour-ref",
+  "modal-checkin-public",
+  "modal-fund-public",
+]);
+{
+  // Other code rewrites the address with replaceState({}): keep this entry's depth.
+  const rawReplace = history.replaceState.bind(history);
+  history.replaceState = function (st, title, url) {
+    const depth = history.state && history.state.spDepth;
+    return rawReplace(depth ? { ...(st || {}), spDepth: depth } : st, title, url);
+  };
+}
+
+function modalUsesHistory(el) {
+  return Boolean(el) && !NO_HISTORY_MODALS.has(el.id) && !el.classList.contains("admin-page");
+}
+
+function layerIsOpen(layer) {
+  if (layer.kind === "modal") return !document.getElementById(layer.id)?.classList.contains("hidden");
+  if (layer.kind === "session") return navState.sessionView === "detail";
+  return false;
+}
+
+function pushLayer(layer) {
+  backNav.layers.push(layer);
+  const st = { ...(history.state || {}), spDepth: backNav.layers.length };
+  try {
+    if (backNav.pendingBack > 0) {
+      // Closing one layer and opening another in the same tap: reuse the entry.
+      backNav.pendingBack--;
+      history.replaceState(st, "", location.href);
+    } else {
+      history.pushState(st, "", location.href);
+    }
+  } catch (_) {}
+}
+
+// A layer closed by its own button: take its history entry away as well.
+function dropLayer(match) {
+  const L = backNav.layers;
+  let i = -1;
+  for (let k = L.length - 1; k >= 0; k--) {
+    if (match(L[k])) {
+      i = k;
+      break;
+    }
+  }
+  if (i < 0) return;
+  if (i < L.length - 1) {
+    L[i] = { kind: "done" }; // closed under another layer: its entry goes with the one above
+    return;
+  }
+  let n = 0;
+  while (L.length && (n === 0 || L[L.length - 1].kind === "done")) {
+    L.pop();
+    n++;
+  }
+  backNav.pendingBack += n;
+  if (backNav.queued) return;
+  backNav.queued = true;
+  queueMicrotask(() => {
+    backNav.queued = false;
+    const k = backNav.pendingBack;
+    backNav.pendingBack = 0;
+    if (k > 0) history.go(-k);
+  });
+}
+
+function closeLayerFromHistory(layer) {
+  if (layer.kind === "modal") closeModal(layer.id, true);
+  else if (layer.kind === "session") showSessionHome(true);
+}
+
+window.addEventListener("popstate", (e) => {
+  if (location.hash !== backNav.hash) {
+    backNav.hash = location.hash; // a #link: the hash routes handle it
+    return;
+  }
+  const depth = Number(e.state && e.state.spDepth) || 0;
+  while (backNav.layers.length > depth) {
+    const layer = backNav.layers.pop();
+    if (layer.kind !== "done" && layerIsOpen(layer)) closeLayerFromHistory(layer);
+  }
+});
+
 function openModal(id) {
   const el = document.getElementById(id);
   if (!el) return;
+  const wasHidden = el.classList.contains("hidden");
   el.classList.remove("hidden");
+  if (wasHidden) {
+    el.querySelector(".modal-card")?.style.removeProperty("transform");
+    if (modalUsesHistory(el)) pushLayer({ kind: "modal", id });
+  }
   updateBodyScrollLock();
   if (typeof renderNoticeBanner === "function") renderNoticeBanner();
 }
 
-function closeModal(id) {
+function closeModal(id, fromHistory = false) {
   const el = document.getElementById(id);
   if (!el) return;
-  if (id === "modal-advisor" && !el.classList.contains("hidden")) leaveAdvisor();
+  const wasOpen = !el.classList.contains("hidden");
+  if (id === "modal-advisor" && wasOpen) leaveAdvisor();
   el.classList.add("hidden");
+  if (wasOpen && fromHistory !== true) dropLayer((l) => l.kind === "modal" && l.id === id);
   updateBodyScrollLock();
   if (typeof renderNoticeBanner === "function") renderNoticeBanner();
+}
+
+// Installed iPhone app: no browser edge swipe, so draw one. Drag from the left edge → back.
+function bindEdgeSwipeBack() {
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone === true || Boolean(window.matchMedia?.("(display-mode: standalone)").matches);
+  if (!ios || !standalone) return;
+  const hint = document.createElement("div");
+  hint.className = "edge-back";
+  hint.setAttribute("aria-hidden", "true");
+  hint.textContent = "‹";
+  document.body.appendChild(hint);
+  let start = null;
+  document.addEventListener(
+    "touchstart",
+    (e) => {
+      const t = e.touches[0];
+      start = t.clientX <= 22 && backNav.layers.some((l) => l.kind !== "done") ? { x: t.clientX, y: t.clientY, dx: 0 } : null;
+    },
+    { passive: true }
+  );
+  document.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!start) return;
+      const t = e.touches[0];
+      start.dx = t.clientX - start.x;
+      if (Math.abs(t.clientY - start.y) > Math.max(40, start.dx)) {
+        start = null;
+        hint.style.transform = "";
+        hint.classList.remove("on", "ready");
+        return;
+      }
+      const pull = Math.max(0, Math.min(1, start.dx / 110));
+      hint.classList.add("on");
+      hint.classList.toggle("ready", pull >= 1);
+      hint.style.transform = `translate(${-48 + pull * 64}px, -50%)`;
+    },
+    { passive: true }
+  );
+  const end = () => {
+    if (start && start.dx >= 110) history.back();
+    start = null;
+    hint.classList.remove("on", "ready");
+    hint.style.transform = "";
+  };
+  document.addEventListener("touchend", end, { passive: true });
+  document.addEventListener("touchcancel", end, { passive: true });
+}
+
+// Phone sheets: drag the top of the sheet down to close it, like iOS.
+function bindSheetSwipeDown() {
+  let drag = null;
+  document.addEventListener(
+    "touchstart",
+    (e) => {
+      if (window.innerWidth > 640) return;
+      const card = e.target.closest(".modal-card");
+      const bd = card?.closest(".modal-backdrop");
+      if (!card || !bd || !modalUsesHistory(bd)) return;
+      const top = card.getBoundingClientRect().top;
+      const t = e.touches[0];
+      const inHead = e.target.closest(".modal-head") || t.clientY - top < 44;
+      if (!inHead || card.scrollTop > 0 || e.target.closest("input, textarea, select, button")) return;
+      drag = { card, id: bd.id, y: t.clientY, dy: 0, t: Date.now() };
+    },
+    { passive: true }
+  );
+  document.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!drag) return;
+      drag.dy = Math.max(0, e.touches[0].clientY - drag.y);
+      drag.card.style.transition = "none";
+      drag.card.style.transform = drag.dy ? `translateY(${drag.dy}px)` : "";
+    },
+    { passive: true }
+  );
+  const end = () => {
+    if (!drag) return;
+    const { card, id, dy, t } = drag;
+    drag = null;
+    const fast = dy > 40 && dy / Math.max(1, Date.now() - t) > 0.6;
+    card.style.transition = "transform 0.22s ease";
+    if (dy > 120 || fast) {
+      card.style.transform = "translateY(100%)";
+      setTimeout(() => {
+        closeModal(id);
+        card.style.transition = "";
+        card.style.transform = "";
+      }, 200);
+    } else {
+      card.style.transform = "";
+      setTimeout(() => (card.style.transition = ""), 230);
+    }
+  };
+  document.addEventListener("touchend", end, { passive: true });
+  document.addEventListener("touchcancel", end, { passive: true });
 }
 
 let currentActiveTab = "session";
@@ -1628,7 +1832,8 @@ function setSessionView(view) {
   renderSessionChrome();
 }
 
-function showSessionHome() {
+function showSessionHome(fromHistory = false) {
+  if (fromHistory !== true && navState.sessionView === "detail") dropLayer((l) => l.kind === "session");
   refreshKeoHost();
   tabScrollPositions["session:detail"] = 0;
   setSessionView("home");
@@ -3409,7 +3614,7 @@ function bindDiscoverEvents() {
 }
 
 function bindNavEvents() {
-  document.getElementById("btn-session-back")?.addEventListener("click", showSessionHome);
+  document.getElementById("btn-session-back")?.addEventListener("click", () => showSessionHome());
   document.getElementById("fab-new-session")?.addEventListener("click", () => openNewSessionModal());
   document.querySelectorAll("[data-court-sub]").forEach((b) => b.addEventListener("click", () => setCourtSub(b.dataset.courtSub)));
   bindSubnav();
@@ -3546,28 +3751,7 @@ function setThemePref(pref) {
   applyTheme(true);
 }
 
-// Thanh cuộn kiểu iOS (17/12/2026): the thumb only shows while something scrolls (theme.css §19).
-const scrollIndicatorTimers = new WeakMap();
-function bindScrollIndicators() {
-  document.addEventListener(
-    "scroll",
-    (e) => {
-      const t = e.target;
-      const el = !t || t === document || t === document.body ? document.documentElement : t;
-      if (!el.classList) return;
-      if (!el.classList.contains("is-scrolling")) el.classList.add("is-scrolling");
-      clearTimeout(scrollIndicatorTimers.get(el));
-      scrollIndicatorTimers.set(
-        el,
-        setTimeout(() => el.classList.remove("is-scrolling"), 900)
-      );
-    },
-    { capture: true, passive: true }
-  );
-}
-
 function bindTheme() {
-  bindScrollIndicators();
   applyTheme(false);
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-theme-pick]");
@@ -3655,6 +3839,7 @@ async function loadSessions() {
 
 async function openSession(sessionId) {
   state.current = await api(`/api/sessions/${sessionId}`);
+  if (navState.sessionView !== "detail" || !backNav.layers.some((l) => l.kind === "session")) pushLayer({ kind: "session" });
   const url = new URL(window.location.href);
   url.searchParams.set("session", sessionId);
   window.history.replaceState({}, "", url.pathname + url.search);
@@ -13201,7 +13386,7 @@ function showTemplateChoice(full) {
 }
 
 async function openNewSessionModal(sourceSessionId) {
-  document.getElementById("modal-session-title").textContent = "Tạo buổi đánh mới";
+  document.getElementById("modal-session-title").textContent = "Buổi đánh mới";
   document.getElementById("session-edit-id").value = "";
   const { today, title } = todaySessionTitle();
   document.getElementById("input-session-date").value = today;
@@ -13231,6 +13416,7 @@ async function openNewSessionModal(sourceSessionId) {
 
   renderSessionParticipantChips();
   renderSessionCouplePairs();
+  openSessionSheetExtras();
   openModal("modal-session");
 }
 
@@ -13259,7 +13445,7 @@ window.toggleSessionTemplate = async function (sessionId, makeTemplate) {
 function openEditSessionModal() {
   if (!state.current) return;
   const { session, participants } = state.current;
-  document.getElementById("modal-session-title").textContent = "Sửa thông tin buổi đánh";
+  document.getElementById("modal-session-title").textContent = "Sửa buổi đánh";
   document.getElementById("session-edit-id").value = session.id;
   document.getElementById("session-template-box").classList.add("hidden");
   document.getElementById("input-use-template").checked = false;
@@ -13285,26 +13471,84 @@ function openEditSessionModal() {
 
   renderSessionParticipantChips();
   renderSessionCouplePairs();
+  openSessionSheetExtras();
   openModal("modal-session");
 }
 
 function renderSessionParticipantChips() {
   const wrap = document.getElementById("session-participants-chips");
+  const addGuest = `<button type="button" class="sf-pp add" data-sf-add-guest>+ Khách</button>`;
   if (!state.members.length) {
-    wrap.innerHTML = `<span class="muted small">Chưa có thành viên nào. Hãy thêm nhanh tên thành viên ở ô bên dưới!</span>`;
+    wrap.innerHTML = `<span class="muted small">Nhóm chưa có ai. Bấm + Khách để thêm tên người đi hôm nay.</span>${addGuest}`;
+    syncSessionSheet();
     return;
   }
   const guests = sessionFormGuestIds();
-  wrap.innerHTML = state.members
-    .map((m) => {
-      const sel = state.sessionParticipantIds.has(m.id);
-      const guestTag = guests.has(m.id) ? `<small class="chip-guest-tag">khách</small>` : "";
-      return `<button type="button" class="chip ${sel ? "selected" : ""}" onclick="toggleSessionParticipant(${m.id})">${escapeHtml(
-        m.name
-      )}${guestTag}</button>`;
-    })
-    .join("");
+  wrap.innerHTML =
+    state.members
+      .map((m) => {
+        const sel = state.sessionParticipantIds.has(m.id);
+        const guestTag = guests.has(m.id) ? `<small class="chip-guest-tag">khách</small>` : "";
+        return `<button type="button" class="sf-pp${sel ? "" : " off"}" aria-pressed="${sel}" onclick="toggleSessionParticipant(${m.id})"><span class="avatar-sm" style="${getAvatarStyle(
+          m.name,
+          m.id
+        )}">${getInitials(m.name)}</span>${escapeHtml(m.name)}${guestTag}${sel ? `<span class="sf-ck" aria-hidden="true">✓</span>` : ""}</button>`;
+      })
+      .join("") + addGuest;
   renderGuestFeeHint();
+  syncSessionSheet();
+}
+
+// The sheet's labels (16/12/2026 mockup): the native pickers sit invisibly over these.
+const WEEKDAY_VI = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
+function sheetDateLabel(iso) {
+  const [y, m, d] = String(iso || "").split("-").map(Number);
+  if (!y || !m || !d) return "";
+  const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return `${WEEKDAY_VI[day]}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+}
+
+function setSheetLabel(id, text, empty) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text || empty;
+  el.classList.toggle("muted-val", !text);
+}
+
+function syncSessionSheet() {
+  const val = (id) => document.getElementById(id)?.value || "";
+  setSheetLabel("session-date-label", sheetDateLabel(val("input-session-date")), "Chọn ngày");
+  setSheetLabel("session-start-label", val("input-session-start"), "Bắt đầu");
+  setSheetLabel("session-end-label", val("input-session-end"), "Kết thúc");
+  const parking = readMoneyInput("input-session-parking", 0);
+  setSheetLabel("session-parking-label", parking ? vnd(parking) : "", "Không thu");
+  const fee = readMoneyInput("input-session-guest-fee", 0);
+  const feeF = readMoneyInput("input-session-guest-fee-female", 0);
+  const summary = document.getElementById("guest-fee-summary");
+  if (summary) {
+    summary.textContent = fee || feeF ? (feeF && feeF !== fee ? `Nam ${vndShort(fee)} · Nữ ${vndShort(feeF)}` : vnd(fee || feeF)) : "Chia đều";
+  }
+  const picked = state.members.filter((m) => state.sessionParticipantIds.has(m.id)).length;
+  const count = document.getElementById("session-pick-count");
+  if (count) count.textContent = String(picked);
+  const all = state.members.length > 0 && picked === state.members.length;
+  const allBtn = document.getElementById("btn-session-select-all");
+  if (allBtn) allBtn.textContent = all ? "Bỏ chọn hết" : "Chọn hết";
+  const submit = document.getElementById("btn-session-submit");
+  if (submit) {
+    const editing = Boolean(document.getElementById("session-edit-id")?.value);
+    submit.textContent = editing ? "Lưu thay đổi" : picked ? `Tạo buổi · ${picked} người` : "Tạo buổi";
+  }
+}
+
+function openSessionSheetExtras() {
+  const more = document.getElementById("session-more");
+  if (!more) return;
+  more.open = Boolean(document.getElementById("input-session-notes")?.value) || state.sessionCouplePairs.size > 0;
+  const fee = readMoneyInput("input-session-guest-fee", 0) || readMoneyInput("input-session-guest-fee-female", 0);
+  document.getElementById("guest-fee-fields")?.classList.toggle("hidden", !fee);
+  document.getElementById("btn-guest-fee-toggle")?.setAttribute("aria-expanded", String(Boolean(fee)));
+  document.getElementById("quick-guest-row")?.classList.add("hidden");
 }
 
 // Who counts as a drop-in in the session form: people already in the session keep the
@@ -13367,7 +13611,7 @@ function renderSessionCouplePairs() {
   if (!wrap) return;
   const pairs = Array.from(state.sessionCouplePairs.entries());
   if (!pairs.length) {
-    wrap.innerHTML = `<span class="muted small">Chưa ghép ai. Bấm <strong>+ Thêm ghép cặp</strong> nếu có người trả chung tiền (bạn bè, cặp đôi, đi chung xe).</span>`;
+    wrap.innerHTML = `<span class="muted small">Chưa ghép ai.</span>`;
     return;
   }
   wrap.innerHTML = pairs
@@ -13532,6 +13776,89 @@ function itemCalcDisplay(item, validSet = sessionParticipantIdSet()) {
   return { cnt, sub, text };
 }
 
+// ----- Expense sheet (16/12/2026, owner approved mockups) -----
+const EXPENSE_ICONS = { court: "racket", shuttle: "tube", parking: "ticket", drink: "coffee", snack: "gift", other: "moneylog" };
+
+function expenseIcon(category) {
+  return `/static/img/icons/${EXPENSE_ICONS[category] || "moneylog"}.svg`;
+}
+
+function setExpenseHead(category, text) {
+  document.getElementById("modal-expense-title").textContent = text;
+  const ico = document.getElementById("expense-head-icon");
+  if (ico) ico.src = expenseIcon(category);
+}
+
+// The big amount: digits only, shown with dots as they are typed ("240.000").
+function moneyDigits(raw) {
+  const n = Number(String(raw || "").replace(/\D/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function formatMoneyField(input) {
+  const n = moneyDigits(input.value);
+  input.value = n ? n.toLocaleString("vi-VN").replace(/,/g, ".") : "";
+  input.style.setProperty("--len", String(Math.max(1, input.value.length || 1)));
+}
+
+function syncPayerRow() {
+  const sel = document.getElementById("input-expense-payer");
+  const p = (state.current?.participants || []).find((x) => x.id === Number(sel?.value));
+  document.getElementById("expense-payer-name").textContent = p ? p.name : "—";
+  document.getElementById("expense-payer-ava").innerHTML = p
+    ? `<span class="avatar-sm" style="${getAvatarStyle(p.name, p.id)}">${getInitials(p.name)}</span>`
+    : "";
+}
+
+function expenseSheetTotal() {
+  const split = document.getElementById("expense-split-type").value;
+  if (split === "equal_split") return moneyDigits(document.getElementById("input-expense-total").value);
+  if (split === "parking") return readMoneyInput("input-parking-unit", 5000) * filterToSessionParticipants(state.expenseDraft.parkingIds).length;
+  if (split === "itemized") {
+    const pids = sessionParticipantIdSet();
+    return state.expenseDraft.items.reduce((sum, it) => sum + itemCalcDisplay(it, pids).sub, 0);
+  }
+  return 0;
+}
+
+function syncExpenseFooter() {
+  const btn = document.getElementById("btn-expense-submit");
+  if (!btn) return;
+  const editing = Boolean(document.getElementById("expense-edit-id").value);
+  const total = expenseSheetTotal();
+  let label = total ? `${editing ? "Lưu" : "Thêm"} ${vnd(total)}` : editing ? "Lưu thay đổi" : "Thêm khoản chi";
+  if (total && document.getElementById("expense-split-type").value === "itemized") {
+    const pids = sessionParticipantIdSet();
+    const n = state.expenseDraft.items.filter((it) => itemCalcDisplay(it, pids).sub > 0).length;
+    if (n) label += ` · ${n} món`;
+  }
+  btn.textContent = label;
+}
+
+function syncEqualSheet() {
+  const total = moneyDigits(document.getElementById("input-expense-total").value);
+  const n = filterToSessionParticipants(state.expenseDraft.equalIds).length;
+  const preview = document.getElementById("expense-equal-preview");
+  preview.textContent = total && n ? `${vnd(Math.round(total / n))} mỗi người · ${n} người` : n ? `Gõ số tiền · chia đều ${n} người` : "Gõ số tiền";
+  renderCourtSuggestion();
+  syncExpenseFooter();
+}
+
+// "Giá sân của nhóm: 2 sân × 2 giờ = 240.000đ [Dùng]" from the group's saved court prices.
+function renderCourtSuggestion() {
+  const box = document.getElementById("expense-court-suggest");
+  if (!box) return;
+  const isCourt = document.getElementById("expense-category").value === "court";
+  const court = isCourt ? quickCourt() : null;
+  const total = moneyDigits(document.getElementById("input-expense-total").value);
+  if (!court || !court.total || court.total === total) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.innerHTML = `<span>Giá sân của nhóm: ${quickSplitState.courts} sân × ${quickHoursText(court.hours)} giờ = ${vnd(court.total)}</span><button type="button" class="btn btn-secondary btn-xs" data-court-use="${court.total}">Dùng</button>`;
+  box.classList.remove("hidden");
+}
+
 function populatePayerSelect(selectedId = null) {
   const sel = document.getElementById("input-expense-payer");
   const participants = state.current ? state.current.participants : [];
@@ -13541,6 +13868,7 @@ function populatePayerSelect(selectedId = null) {
         `<option value="${p.id}" ${Number(selectedId) === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`
     )
     .join("");
+  syncPayerRow();
 }
 
 function openQuickExpense(category) {
@@ -13549,7 +13877,7 @@ function openQuickExpense(category) {
   const participants = state.current.participants;
   const allIds = participants.map((p) => p.id);
 
-  document.getElementById("modal-expense-title").innerHTML = `${meta.iconSvg} <span>Thêm ${escapeHtml(meta.label)}</span>`;
+  setExpenseHead(category, meta.label);
   document.getElementById("expense-edit-id").value = "";
   document.getElementById("expense-category").value = category;
   document.getElementById("expense-split-type").value = meta.defaultSplit;
@@ -13560,8 +13888,12 @@ function openQuickExpense(category) {
 
   if (meta.defaultSplit === "equal_split") {
     document.getElementById("input-expense-total").value = "";
+    formatMoneyField(document.getElementById("input-expense-total"));
     state.expenseDraft.equalIds = new Set(allIds);
     renderEqualChips();
+    if (category === "court" && state.group && courtRatesState.groupId !== state.group.id) {
+      loadCourtRates().then(() => renderCourtSuggestion());
+    }
   } else if (meta.defaultSplit === "parking") {
     document.querySelector('input[name="parking_mode"][value="separate_payer"]').checked = true;
     document.getElementById("input-parking-unit").value = moneyOrFallback(state.current.session.parking_fee, 5000);
@@ -13589,7 +13921,7 @@ window.openEditExpense = function (expenseId) {
   if (!exp) return;
 
   const meta = CAT_META[exp.category] || CAT_META.other;
-  document.getElementById("modal-expense-title").innerHTML = `${meta.iconSvg} <span>Sửa ${escapeHtml(exp.title)}</span>`;
+  setExpenseHead(exp.category, `Sửa ${exp.title}`);
   document.getElementById("expense-edit-id").value = exp.id;
   document.getElementById("expense-category").value = exp.category;
   document.getElementById("expense-split-type").value = exp.split_type;
@@ -13601,6 +13933,7 @@ window.openEditExpense = function (expenseId) {
 
   if (exp.split_type === "equal_split") {
     document.getElementById("input-expense-total").value = exp.total_amount;
+    formatMoneyField(document.getElementById("input-expense-total"));
     state.expenseDraft.equalIds = new Set(filterToSessionParticipants(exp.participant_ids, sessionPids));
     renderEqualChips();
   } else if (exp.split_type === "parking") {
@@ -13635,7 +13968,14 @@ function configureExpenseModalBlocks(splitType) {
   document.getElementById("block-equal-split").classList.toggle("hidden", splitType !== "equal_split");
   document.getElementById("block-parking").classList.toggle("hidden", splitType !== "parking");
   document.getElementById("block-itemized").classList.toggle("hidden", splitType !== "itemized");
-  document.getElementById("group-expense-payer").classList.remove("hidden");
+  const payer = document.getElementById("group-expense-payer");
+  payer.classList.remove("hidden");
+  // One payer row, placed where each mockup has it.
+  const slot = document.querySelector(`[data-payer-slot="${splitType}"]`);
+  if (slot && payer.parentElement !== slot) slot.appendChild(payer);
+  payer.classList.toggle("sf-group", splitType !== "parking");
+  document.getElementById("expense-payer-label").textContent = splitType === "parking" ? "Ai trả hộ" : "Ai trả tiền";
+  document.getElementById("input-expense-payer").setAttribute("aria-label", splitType === "parking" ? "Ai trả hộ" : "Ai trả tiền");
 }
 
 function updateParkingModeVisibility() {
@@ -13653,23 +13993,42 @@ function updateParkingPreview() {
   const mode = document.querySelector('input[name="parking_mode"]:checked')?.value;
   const total = unit * count;
   const el = document.getElementById("parking-preview");
-  el.textContent =
-    mode === "included_in_court"
-      ? `Tổng tách từ hóa đơn sân: ${vnd(unit)} × ${count} người = ${vnd(total)}`
-      : `Tổng người trả hộ đã ứng: ${vnd(unit)} × ${count} người = ${vnd(total)}`;
+  el.innerHTML = `<span>${count} xe × ${vnd(unit)}</span><b>${vnd(total)}</b>`;
+  const unitLabel = document.getElementById("parking-unit-label");
+  if (unitLabel) unitLabel.textContent = vnd(unit);
+  const payer = document.getElementById("expense-payer-name")?.textContent || "Người trả hộ";
+  const explain = document.getElementById("parking-explain");
+  if (explain) {
+    explain.textContent =
+      mode === "included_in_court"
+        ? "Tiền xe đã nằm trong hoá đơn tiền sân: app tách phần xe ra, chỉ người gửi xe trả phần này."
+        : `${payer} trả cả tiền xe; ai gửi xe sẽ chuyển lại cho ${payer}.`;
+  }
+  syncExpenseFooter();
+}
+
+// Avatar pill for the people pickers of the sheets (✓ when picked, not colour alone).
+function sheetPersonPill(p, sel, onclick) {
+  return `<button type="button" class="sf-pp${sel ? "" : " off"}" aria-pressed="${sel}" onclick="${onclick}"><span class="avatar-sm" style="${getAvatarStyle(
+    p.name,
+    p.id
+  )}">${getInitials(p.name)}</span>${escapeHtml(p.name)}${sel ? `<span class="sf-ck" aria-hidden="true">✓</span>` : ""}</button>`;
+}
+
+function syncAllNone(allId, noneId, picked, total) {
+  const all = total > 0 && picked >= total;
+  document.getElementById(allId)?.classList.toggle("hidden", all);
+  document.getElementById(noneId)?.classList.toggle("hidden", !all);
 }
 
 function renderEqualChips() {
   const wrap = document.getElementById("equal-participants-chips");
   const participants = state.current?.participants || [];
-  wrap.innerHTML = participants
-    .map((p) => {
-      const sel = state.expenseDraft.equalIds.has(p.id);
-      return `<button type="button" class="chip ${sel ? "selected" : ""}" onclick="toggleEqualChip(${p.id})">${escapeHtml(
-        p.name
-      )}</button>`;
-    })
-    .join("");
+  wrap.innerHTML = participants.map((p) => sheetPersonPill(p, state.expenseDraft.equalIds.has(p.id), `toggleEqualChip(${p.id})`)).join("");
+  const picked = filterToSessionParticipants(state.expenseDraft.equalIds).length;
+  document.getElementById("expense-equal-count").textContent = String(picked);
+  syncAllNone("btn-equal-all", "btn-equal-none", picked, participants.length);
+  syncEqualSheet();
 }
 
 window.toggleEqualChip = function (id) {
@@ -13681,14 +14040,10 @@ window.toggleEqualChip = function (id) {
 function renderParkingChips() {
   const wrap = document.getElementById("parking-participants-chips");
   const participants = state.current?.participants || [];
-  wrap.innerHTML = participants
-    .map((p) => {
-      const sel = state.expenseDraft.parkingIds.has(p.id);
-      return `<button type="button" class="chip ${sel ? "selected" : ""}" onclick="toggleParkingChip(${p.id})">${escapeHtml(
-        p.name
-      )}</button>`;
-    })
-    .join("");
+  wrap.innerHTML = participants.map((p) => sheetPersonPill(p, state.expenseDraft.parkingIds.has(p.id), `toggleParkingChip(${p.id})`)).join("");
+  const picked = filterToSessionParticipants(state.expenseDraft.parkingIds).length;
+  document.getElementById("parking-count").textContent = String(picked);
+  syncAllNone("btn-parking-all", "btn-parking-none", picked, participants.length);
   updateParkingPreview();
 }
 
@@ -13728,9 +14083,9 @@ function renderItemPresets() {
     ? `<span class="item-presets-label">Món hay dùng:</span>${items
         .map(
           (p) => `<span class="item-preset">
-            <button type="button" class="chip" data-item-preset="${Number(p.id)}">+ ${escapeHtml(p.name)} · ${vndShort(p.amount)}${
-            p.pricing_mode === "split_total" ? " (chia)" : ""
-          }</button>${owner ? `<button type="button" class="item-preset-x" data-item-preset-del="${Number(p.id)}" aria-label="Bỏ ${escapeHtml(p.name)} khỏi món hay dùng">&times;</button>` : ""}
+            <button type="button" class="chip" data-item-preset="${Number(p.id)}">+ ${escapeHtml(p.name)} <b>${vndShort(p.amount)}${
+            p.pricing_mode === "split_total" ? " chia" : ""
+          }</b></button>${owner ? `<button type="button" class="item-preset-x" data-item-preset-del="${Number(p.id)}" aria-label="Bỏ ${escapeHtml(p.name)} khỏi món hay dùng">&times;</button>` : ""}
           </span>`
         )
         .join("")}`
@@ -13802,35 +14157,39 @@ function renderItemizedRows() {
       const { sub, text: calcText } = itemCalcDisplay(item, sessionPids);
       grandTotal += sub;
 
-      const chipsHtml = participants
+      const minis = participants
         .map((p) => {
           const sel = item.participant_ids.has(p.id);
-          return `<button type="button" class="chip ${sel ? "selected" : ""}" onclick="toggleItemChip(${idx}, ${p.id})">${escapeHtml(
+          return `<button type="button" class="avatar-sm${sel ? "" : " off"}" style="${getAvatarStyle(p.name, p.id)}" aria-pressed="${sel}" aria-label="${escapeHtml(
             p.name
-          )}</button>`;
+          )}" title="${escapeHtml(p.name)}" onclick="toggleItemChip(${idx}, ${p.id})">${getInitials(p.name)}</button>`;
         })
         .join("");
-
+      const icon = expenseIcon(document.getElementById("expense-category").value || "drink");
+      const perPerson = item.pricing_mode !== "split_total";
       return `
-        <div class="item-row-card">
-          <div class="item-row-top">
-            <input type="text" value="${escapeHtml(item.item_name)}" placeholder="Tên món (VD: Bánh mì, Bạc xỉu)" oninput="updateItemField(${idx}, 'item_name', this.value)" />
-            <input type="number" min="0" step="1000" value="${item.amount}" placeholder="Giá (VNĐ)" oninput="updateItemField(${idx}, 'amount', this.value)" />
-            ${
+        <div class="sf-item" data-item-idx="${idx}">
+          <div class="sf-item-top">
+            <img class="sf-item-ico" src="${icon}" alt="" aria-hidden="true" />
+            <span class="sf-item-nm">
+              <input type="text" class="sf-item-name" value="${escapeHtml(item.item_name)}" placeholder="Tên món" aria-label="Tên món" oninput="updateItemField(${idx}, 'item_name', this.value)" />
+              <span class="sf-item-sub">
+                <input type="text" inputmode="numeric" autocomplete="off" class="sf-item-price" value="${
+                  Number(item.amount) ? Number(item.amount).toLocaleString("vi-VN").replace(/,/g, ".") : ""
+                }" style="--len:${Math.max(3, String(Number(item.amount) ? Number(item.amount).toLocaleString("vi-VN") : "").length)}" placeholder="Giá" aria-label="Giá" oninput="formatMoneyField(this); updateItemField(${idx}, 'amount', this.value ? String(moneyDigits(this.value)) : '')" />
+                <button type="button" class="sf-item-mode" onclick="setItemMode(${idx}, '${perPerson ? "split_total" : "per_person"}')" aria-label="Đổi cách tính: ${perPerson ? "đang tính mỗi người" : "đang chia tổng"}">${
+                  perPerson ? "đ mỗi người" : "đ · chia tổng"
+                } <span aria-hidden="true">⇄</span></button>
+              </span>
+            </span>
+            <span class="sf-item-tot">${vnd(sub)}</span>
+          </div>
+          <div class="sf-minis">${minis}<em class="sf-item-who">${itemWhoText(item, sessionPids)}</em>
+            <span class="sf-item-tools">${
               state.group?.role === "owner"
-                ? `<button type="button" class="btn btn-ghost btn-sm item-save-preset" onclick="saveItemAsPreset(${idx})" title="Lưu giá món này để lần sau chỉ cần chạm" aria-label="Lưu vào món hay dùng">☆</button>`
+                ? `<button type="button" class="sf-mini-btn" onclick="saveItemAsPreset(${idx})" title="Lưu giá món này để lần sau chỉ cần chạm" aria-label="Lưu vào món hay dùng">☆</button>`
                 : ""
-            }
-            <button type="button" class="btn btn-danger btn-sm" onclick="removeItemRow(${idx})" title="Xóa dòng">&times;</button>
-          </div>
-          <div class="mode-toggle">
-            <button type="button" class="mode-btn ${item.pricing_mode === "per_person" ? "active" : ""}" onclick="setItemMode(${idx}, 'per_person')">Đơn giá / người</button>
-            <button type="button" class="mode-btn ${item.pricing_mode === "split_total" ? "active" : ""}" onclick="setItemMode(${idx}, 'split_total')">Chia đều tổng</button>
-          </div>
-          <div class="chip-container">${chipsHtml}</div>
-          <div class="item-row-foot">
-            <span>${calcText}</span>
-            <strong>${vnd(sub)}</strong>
+            }<button type="button" class="sf-mini-btn" onclick="removeItemRow(${idx})" title="Xoá món" aria-label="Xoá món">&times;</button></span>
           </div>
         </div>
       `;
@@ -13838,6 +14197,13 @@ function renderItemizedRows() {
     .join("");
 
   document.getElementById("itemized-grand-total").textContent = vnd(grandTotal);
+  syncExpenseFooter();
+}
+
+function itemWhoText(item, pids = sessionParticipantIdSet()) {
+  const { cnt } = itemCalcDisplay(item, pids);
+  if (!cnt) return "Chạm người dùng món";
+  return item.pricing_mode === "split_total" && Number(item.amount) > 0 ? `${vnd(Math.round(Number(item.amount) / cnt))} mỗi người` : `${cnt} người`;
 }
 
 window.updateItemField = function (idx, field, val) {
@@ -13846,17 +14212,18 @@ window.updateItemField = function (idx, field, val) {
     // Recompute totals smoothly without losing input focus
     const sessionPids = sessionParticipantIdSet();
     let grandTotal = 0;
-    const cards = document.querySelectorAll(".item-row-card");
+    const cards = document.querySelectorAll("#itemized-rows .sf-item");
     state.expenseDraft.items.forEach((item, i) => {
-      const { sub, text } = itemCalcDisplay(item, sessionPids);
+      const { sub } = itemCalcDisplay(item, sessionPids);
       grandTotal += sub;
-      const foot = cards[i]?.querySelector(".item-row-foot");
-      if (foot) {
-        foot.children[0].textContent = text;
-        foot.children[1].textContent = vnd(sub);
+      const card = cards[i];
+      if (card) {
+        card.querySelector(".sf-item-tot").textContent = vnd(sub);
+        card.querySelector(".sf-item-who").textContent = itemWhoText(item, sessionPids);
       }
     });
     document.getElementById("itemized-grand-total").textContent = vnd(grandTotal);
+    syncExpenseFooter();
   }
 };
 
@@ -13912,7 +14279,7 @@ async function submitExpenseForm(e) {
   const sessionPids = sessionParticipantIdSet();
 
   if (splitType === "equal_split") {
-    payload.total_amount = Number(document.getElementById("input-expense-total").value) || 0;
+    payload.total_amount = moneyDigits(document.getElementById("input-expense-total").value);
     payload.participant_ids = filterToSessionParticipants(state.expenseDraft.equalIds, sessionPids);
     if (payload.participant_ids.length === 0) {
       showToast("Hãy chọn ít nhất 1 người chia khoản này.");
@@ -14055,12 +14422,19 @@ window.openQrModal = function (settlementId) {
 
 // Shared by one session's transfer and by a person's total across sessions (s.debtIds).
 function renderQrModal(s, addInfo, subtitle) {
-  document.getElementById("qr-subtitle").textContent = subtitle;
+  const hasQr = Boolean(s.to_bank_id && s.to_account_no);
+  const sub = document.getElementById("qr-subtitle");
+  sub.textContent = subtitle;
+  // With a QR the card itself says who pays whom (same card as the pay page, 16/12/2026).
+  sub.classList.toggle("hidden", hasQr);
 
   const wrap = document.getElementById("qr-image-wrap");
+  const details = document.getElementById("qr-details");
   // No account: text + bank offer do not fit the square QR box (it overflowed over the × button).
-  wrap.classList.toggle("no-qr", !(s.to_bank_id && s.to_account_no));
-  if (s.to_bank_id && s.to_account_no) {
+  wrap.classList.toggle("no-qr", !hasQr);
+  wrap.classList.toggle("as-pay", hasQr);
+  details.classList.toggle("hidden", hasQr);
+  if (hasQr) {
     const qrUrl = buildVietQrUrl({
       bankId: s.to_bank_id,
       accountNo: s.to_account_no,
@@ -14068,22 +14442,33 @@ function renderQrModal(s, addInfo, subtitle) {
       amount: s.amount,
       addInfo,
     });
-    wrap.innerHTML = `<img src="${qrUrl}" alt="Mã VietQR chuyển khoản" />`;
+    const holder = s.to_account_name || removeVietnameseTones(s.to_name).toUpperCase();
+    // Approved design: small QR on the left (tap = big QR), the transfer on the right.
+    wrap.innerHTML = `<div class="pay-top">
+      <button type="button" class="pay-qr-thumb" data-pay-zoom aria-label="Phóng to mã QR"><img class="pay-qr" src="${qrUrl}" alt="Mã VietQR ${vnd(s.amount)}" /><span class="pay-qr-zoom" aria-hidden="true">⤢</span></button>
+      <div class="pay-info">
+        <small>${escapeHtml(subtitle)}</small>
+        <strong class="pay-amount">${vnd(s.amount)}</strong>
+        <span class="pay-holder">${escapeHtml(holder)} · ${escapeHtml(s.to_bank_id)}</span>
+        <span class="pay-accno"><b>${escapeHtml(s.to_account_no)}</b>${payMiniCopyHtml("acc", "qr", "Chép số tài khoản")}</span>
+        <span class="pay-note">ND: ${escapeHtml(addInfo)}${payMiniCopyHtml("note", "qr", "Chép nội dung")}</span>
+      </div>
+    </div>`;
+    details.innerHTML = "";
   } else {
     wrap.innerHTML = `<p class="muted small qr-no-account">Thành viên <strong>${escapeHtml(
       s.to_name
     )}</strong> chưa cập nhật ngân hàng & số tài khoản. Vào tab <strong>Nhóm</strong> để bổ sung và tự động hiện mã VietQR.</p>${bankOfferHtml(
       "qr"
     )}`;
+    details.innerHTML = `
+      <div><span>Ngân hàng:</span><strong>Chưa có</strong></div>
+      <div><span>Số tài khoản:</span><strong>Chưa có</strong></div>
+      <div><span>Người nhận:</span><strong>${escapeHtml(s.to_account_name || s.to_name)}</strong></div>
+      <div><span>Số tiền:</span><strong style="color:var(--primary-dark);">${vnd(s.amount)}</strong></div>
+      <div><span>Nội dung:</span><strong>${escapeHtml(addInfo)}</strong></div>
+    `;
   }
-
-  document.getElementById("qr-details").innerHTML = `
-    <div><span>Ngân hàng:</span><strong>${escapeHtml(s.to_bank_id || "Chưa có")}</strong></div>
-    <div><span>Số tài khoản:</span><strong>${escapeHtml(s.to_account_no || "Chưa có")}${s.to_account_no ? payMiniCopyHtml("acc", "qr", "Chép số tài khoản") : ""}</strong></div>
-    <div><span>Chủ tài khoản:</span><strong>${escapeHtml(s.to_account_name || s.to_name)}</strong></div>
-    <div><span>Số tiền:</span><strong style="color:var(--primary-dark);">${vnd(s.amount)}</strong></div>
-    <div><span>Nội dung:</span><strong>${escapeHtml(addInfo)}${payMiniCopyHtml("note", "qr", "Chép nội dung")}</strong></div>
-  `;
 
   const btnPaid = document.getElementById("btn-qr-mark-paid");
   btnPaid.textContent = s.is_paid ? `✓ Đã chuyển (${formatPaidTime(s.paid_at)})` : "✓ Đánh dấu đã chuyển";
@@ -14455,6 +14840,8 @@ function bindEvents() {
   });
   bindNavEvents();
   bindHostPnlEvents();
+  bindEdgeSwipeBack();
+  bindSheetSwipeDown();
 
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
     btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
@@ -14550,9 +14937,59 @@ function bindEvents() {
   });
 
   document.getElementById("btn-session-select-all").addEventListener("click", () => {
-    state.members.forEach((m) => state.sessionParticipantIds.add(m.id));
+    const all = state.members.length > 0 && state.members.every((m) => state.sessionParticipantIds.has(m.id));
+    if (all) {
+      state.sessionParticipantIds.clear();
+      state.sessionCouplePairs.clear();
+    } else {
+      state.members.forEach((m) => state.sessionParticipantIds.add(m.id));
+    }
     renderSessionParticipantChips();
     renderSessionCouplePairs();
+  });
+
+  // Sheet rows (16/12/2026): a tap anywhere on a row opens its picker / box.
+  const sessionForm = document.getElementById("form-session");
+  sessionForm.addEventListener("click", (e) => {
+    if (e.target.closest("[data-sf-add-guest]")) {
+      const row = document.getElementById("quick-guest-row");
+      row.classList.remove("hidden");
+      document.getElementById("input-quick-guest").focus();
+      return;
+    }
+    if (e.target.closest("#btn-guest-fee-toggle")) {
+      const box = document.getElementById("guest-fee-fields");
+      const open = box.classList.toggle("hidden") === false;
+      document.getElementById("btn-guest-fee-toggle").setAttribute("aria-expanded", String(open));
+      if (open) document.getElementById("input-session-guest-fee").focus();
+      return;
+    }
+    const row = e.target.closest("[data-sf-pick]");
+    if (!row) return;
+    const input = e.target.tagName === "INPUT" ? e.target : document.getElementById(row.getAttribute("data-sf-pick"));
+    if (!input) return;
+    if (input.type === "number") {
+      input.focus();
+      input.select?.();
+      return;
+    }
+    try {
+      input.showPicker();
+    } catch (err) {
+      input.focus();
+    }
+  });
+  ["input-session-date", "input-session-start", "input-session-end", "input-session-parking", "input-session-guest-fee", "input-session-guest-fee-female"].forEach((id) =>
+    document.getElementById(id)?.addEventListener("input", () => {
+      syncSessionSheet();
+      if (id.startsWith("input-session-guest-fee")) renderGuestFeeHint();
+    })
+  );
+  document.getElementById("input-quick-guest").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      document.getElementById("btn-add-quick-guest").click();
+    }
   });
 
   document.getElementById("btn-add-quick-guest").addEventListener("click", async () => {
@@ -14597,6 +15034,31 @@ function bindEvents() {
     r.addEventListener("change", updateParkingModeVisibility);
   });
   document.getElementById("input-parking-unit").addEventListener("input", updateParkingPreview);
+  document.getElementById("input-expense-total").addEventListener("input", (e) => {
+    formatMoneyField(e.target);
+    syncEqualSheet();
+  });
+  document.getElementById("input-expense-payer").addEventListener("change", () => {
+    syncPayerRow();
+    updateParkingPreview();
+  });
+  document.getElementById("form-expense").addEventListener("click", (e) => {
+    const use = e.target.closest("[data-court-use]");
+    if (use) {
+      const input = document.getElementById("input-expense-total");
+      input.value = use.getAttribute("data-court-use");
+      formatMoneyField(input);
+      syncEqualSheet();
+      return;
+    }
+    const row = e.target.closest("[data-sf-pick]");
+    if (!row) return;
+    const input = document.getElementById(row.getAttribute("data-sf-pick"));
+    if (input) {
+      input.focus();
+      input.select?.();
+    }
+  });
 
   document.getElementById("btn-add-item-row").addEventListener("click", () => {
     state.expenseDraft.items.push({
@@ -22656,16 +23118,44 @@ function payInviteHtml(d) {
   </div>`;
 }
 
+// The note an autofill bank app accepts (16/12/2026): MB opened an empty form with our 33-char
+// "Cau long 1 buoi Minh chuyen Hoang" and fills short notes (VietQR's sample is 22). So: ASCII,
+// at most 25 characters, cut at a word; an SP… autopay code is kept whole so tiền về still matches.
+const DEEPLINK_NOTE_MAX = 25;
+function deeplinkNote(note) {
+  const plain = removeVietnameseTones(String(note || ""))
+    .replace(/[^A-Za-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (plain.length <= DEEPLINK_NOTE_MAX) return plain;
+  const code = plain.match(/\bSP\d{8}\b/);
+  if (code) {
+    const rest = plain.replace(code[0], "").trim();
+    const room = DEEPLINK_NOTE_MAX - code[0].length - 1;
+    return room > 3 ? `${code[0]} ${deeplinkNote(rest).slice(0, room).trim()}`.trim() : code[0];
+  }
+  const cut = plain.slice(0, DEEPLINK_NOTE_MAX + 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > 10 ? cut.slice(0, space) : cut.slice(0, DEEPLINK_NOTE_MAX)).trim();
+}
+
+// Built like VietQR's own sample link (vietqr.io/deeplink): bank code in lower case after "@",
+// spaces in the note as "+", and a return page. The page then hands the transfer to the app.
 function bankDeeplinkUrl(p, appId) {
   const f = state.monetization?.features || {};
   if (!f.bank_deeplink || !f.deeplink_template || !appId) return "";
-  const bank = (VIETQR_BANK_CODES[String(p.bank_id || "").toUpperCase()] || p.bank_id || "").toString();
-  return f.deeplink_template
-    .replace("{app}", encodeURIComponent(appId))
-    .replace("{account}", encodeURIComponent(p.account_no || ""))
-    .replace("{bank}", encodeURIComponent(bank))
-    .replace("{amount}", encodeURIComponent(String(Math.round(Number(p.amount) || 0))))
-    .replace("{note}", encodeURIComponent(p.note || ""));
+  const bank = (VIETQR_BANK_CODES[String(p.bank_id || "").toUpperCase()] || p.bank_id || "").toString().toLowerCase();
+  const enc = (v) => encodeURIComponent(v).replace(/%20/g, "+");
+  let url = f.deeplink_template
+    .replace("{app}", enc(appId))
+    .replace("{account}", enc(p.account_no || ""))
+    .replace("{bank}", enc(bank))
+    .replace("{amount}", enc(String(Math.round(Number(p.amount) || 0))))
+    .replace("{note}", enc(deeplinkNote(p.note)));
+  if (/^https:\/\/dl\.vietqr\.io\//.test(url) && !/[?&]url=/.test(url)) {
+    url += `&url=${encodeURIComponent(location.origin + "/")}`;
+  }
+  return url;
 }
 
 // ----- Under a QR (16/12/2026, the owner chose the design): one "copy everything" button, a
@@ -22751,7 +23241,7 @@ function bankAppHtml(p, key) {
       <p class="pay-hint">${
         app.autofill
           ? "Mở ra là có sẵn STK, số tiền, nội dung — xem lại rồi chuyển."
-          : `${escapeHtml(app.short || app.name)} chưa tự điền: bấm mở là app chép sẵn thông tin cho bạn dán.`
+          : `${escapeHtml(app.short || app.name)} chưa tự điền: thông tin đã chép sẵn để dán. Nhanh nhất: Lưu mã QR, trong app chọn Quét QR → Ảnh.`
       }</p>
     </div>`;
   }
@@ -22821,7 +23311,7 @@ function handleBankAppTap(e, p, redraw) {
 function payCopyButtonsHtml(p, key) {
   return `<div class="pay-copyall">
     <button type="button" class="btn pay-copyall-btn" data-pay-copy="all" data-key="${escapeHtml(key)}"><span class="pay-btn-ico">${iconImg("copy", "")}</span> Chép thông tin chuyển khoản</button>
-    <p class="pay-hint">Chép cả ngân hàng, STK, tên, số tiền, nội dung. Vào app chọn chuyển tiền nhanh / dán — nhiều app (Cake, TPBank, MB…) tự điền.</p>
+    <p class="pay-hint">Chép cả ngân hàng, STK, tên, số tiền, nội dung để dán vào app ngân hàng.</p>
   </div>`;
 }
 
@@ -23624,8 +24114,14 @@ function bindQrQuickEvents() {
       await saveOrSendQr(qrModalFile, save.dataset.how);
     }
   });
-  // Small copy buttons next to the account and the note in the details above the buttons.
-  document.getElementById("qr-details")?.addEventListener("click", (e) => {
+  // The card above the buttons: tap the small QR to see it big, small copy buttons next to
+  // the account and the note.
+  document.getElementById("qr-image-wrap")?.addEventListener("click", (e) => {
+    const zoom = e.target.closest("[data-pay-zoom]");
+    if (zoom) {
+      zoom.closest(".pay-top")?.classList.toggle("is-zoomed");
+      return;
+    }
     const copy = e.target.closest("[data-pay-copy]");
     if (copy && state.qrQuick) payCopyTap(state.qrQuick, copy);
   });

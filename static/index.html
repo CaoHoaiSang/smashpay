@@ -28,9 +28,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-  <link rel="stylesheet" href="/static/styles.css?v=5.39" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.39" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.39" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.40" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.40" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.40" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -629,7 +629,7 @@
                   <span id="group-bar-role" class="badge group-role-badge">Chủ nhóm</span>
                   <span id="group-bar-pro" class="badge group-pro-badge hidden" title="Nhóm đang dùng gói PRO">⭐ PRO</span>
                 </div>
-                <p class="group-sub-text">Mã mời thành viên, phân quyền thiết bị &amp; sao lưu</p>
+                <p class="group-sub-text">Mã nhóm <b id="group-bar-id">#—</b> · đọc số này khi nhờ SmashPay hỗ trợ</p>
               </div>
             </div>
             <div class="group-header-actions">
@@ -1028,9 +1028,11 @@
 
   <!-- MODAL: CREATE / EDIT SESSION -->
   <div id="modal-session" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
+    <!-- Sheet form (16/12/2026, owner approved mockup "Buổi đánh mới"): grouped rows, people as
+         avatar pills, extras folded, one button at the bottom. Every id below is used by app.js. -->
+    <div class="modal-card sheet-form">
       <div class="modal-head">
-        <h3 id="modal-session-title">Tạo buổi đánh mới</h3>
+        <h3 id="modal-session-title">Buổi đánh mới</h3>
         <button class="icon-close" data-close-modal="modal-session" aria-label="Đóng">&times;</button>
       </div>
       <form id="form-session" class="modal-body">
@@ -1044,74 +1046,88 @@
           </label>
           <p class="muted small" id="template-box-help"></p>
         </div>
-        <div class="form-group">
-          <label for="input-session-title">Tên buổi đánh</label>
-          <input type="text" id="input-session-title" required placeholder="VD: Cầu lông tối thứ 6 - Sân Quận 10" />
+
+        <div class="sf-h">Buổi đánh</div>
+        <div class="sf-group">
+          <label class="sf-row sf-stack" for="input-session-title">
+            <small>Tên buổi</small>
+            <input type="text" id="input-session-title" required placeholder="VD: Cầu lông tối thứ 6" />
+          </label>
         </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="input-session-date">Ngày đánh</label>
-            <input type="date" id="input-session-date" required />
+        <div class="sf-group">
+          <div class="sf-row sf-pickrow sf-cover" data-sf-pick="input-session-date">
+            <span class="sf-ic sf-sky"><img src="/static/img/icons/calendar.svg" alt="" aria-hidden="true" /></span>
+            <span class="sf-lbl">Ngày</span>
+            <span class="sf-pick"><span class="sf-val acc" id="session-date-label">Chọn ngày</span><input type="date" id="input-session-date" required aria-label="Ngày đánh" /></span>
+            <span class="sf-chev" aria-hidden="true">›</span>
           </div>
-          <div class="form-group">
-            <label for="input-session-parking">Phí gửi xe mặc định (đ)</label>
-            <input type="number" id="input-session-parking" min="0" step="1000" value="5000" />
+          <div class="sf-row sf-pickrow" data-sf-pick="input-session-start">
+            <span class="sf-ic sf-lilac"><img src="/static/img/icons/clock.svg" alt="" aria-hidden="true" /></span>
+            <span class="sf-lbl">Giờ chơi</span>
+            <span class="sf-times">
+              <span class="sf-pick"><span class="sf-val acc" id="session-start-label">Bắt đầu</span><input type="time" id="input-session-start" aria-label="Giờ bắt đầu" /></span>
+              <span class="sf-dash" aria-hidden="true">–</span>
+              <span class="sf-pick"><span class="sf-val acc" id="session-end-label">Kết thúc</span><input type="time" id="input-session-end" aria-label="Giờ kết thúc" /></span>
+            </span>
+            <span class="sf-chev" aria-hidden="true">›</span>
+          </div>
+          <div class="sf-row sf-pickrow sf-cover" data-sf-pick="input-session-parking">
+            <span class="sf-ic sf-warn"><img src="/static/img/icons/bank.svg" alt="" aria-hidden="true" /></span>
+            <span class="sf-lbl">Gửi xe mỗi người</span>
+            <span class="sf-pick sf-edit"><span class="sf-val" id="session-parking-label">5.000đ</span><input type="number" id="input-session-parking" min="0" step="1000" value="5000" inputmode="numeric" aria-label="Gửi xe mỗi người (đ)" /></span>
+            <span class="sf-chev" aria-hidden="true">›</span>
           </div>
         </div>
-        <div class="form-row session-times">
-          <div class="form-group">
-            <label for="input-session-start">Giờ bắt đầu (tùy chọn)</label>
-            <input type="time" id="input-session-start" />
-          </div>
-          <div class="form-group">
-            <label for="input-session-end">Giờ kết thúc (tùy chọn)</label>
-            <input type="time" id="input-session-end" />
-          </div>
-        </div>
-        <div class="form-group guest-fee-group">
-          <span class="field-label">Giá khách vãng lai (đ/người · tiền sân + cầu)</span>
-          <div class="form-row guest-fee-pair">
-            <div class="form-group">
-              <label for="input-session-guest-fee">Nam</label>
-              <input type="number" id="input-session-guest-fee" min="0" step="5000" inputmode="numeric" placeholder="Trống = chia đều" />
-            </div>
-            <div class="form-group">
-              <label for="input-session-guest-fee-female">Nữ</label>
-              <input type="number" id="input-session-guest-fee-female" min="0" step="5000" inputmode="numeric" placeholder="Trống = như nam" />
-            </div>
-          </div>
-          <small class="muted" id="guest-fee-hint">Khách trả đúng số này, thành viên cố định chia phần còn lại. Nước, bánh, gửi xe vẫn tính riêng.</small>
-        </div>
-        <div class="form-group">
-          <label for="input-session-notes">Ghi chú (tùy chọn)</label>
-          <input type="text" id="input-session-notes" placeholder="VD: Sân số 3 & 4, uống cà phê góc đường" />
-        </div>
-        <div class="form-group">
-          <div class="label-row">
-            <label>Thành viên tham gia hôm nay</label>
-            <button type="button" class="pill-btn-action" id="btn-session-select-all">✓ Chọn tất cả</button>
-          </div>
+
+        <div class="sf-h"><span>Ai đi · <span id="session-pick-count">0</span> người</span><button type="button" class="sf-link" id="btn-session-select-all">Chọn hết</button></div>
+        <div class="sf-group sf-people">
           <div id="session-participants-chips" class="chip-container"></div>
-          <div class="inline-add-guest">
-            <input type="text" id="input-quick-guest" placeholder="Thêm nhanh khách vãng lai..." />
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-quick-guest">+ Thêm</button>
+          <div id="quick-guest-row" class="inline-add-guest hidden">
+            <input type="text" id="input-quick-guest" placeholder="Tên khách vãng lai" />
+            <button type="button" class="btn btn-primary btn-sm" id="btn-add-quick-guest">Thêm</button>
           </div>
         </div>
-        <!-- Shared / Linked Payment Section in Session Modal -->
-        <div class="form-group couple-section">
-          <div class="label-row">
-            <label>🔗 Thanh toán chung / Trả kèm (đi chung, cặp đôi, nhóm)</label>
-            <button type="button" class="btn-add-couple" id="btn-add-session-couple">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              <span>Thêm ghép cặp</span>
-            </button>
+
+        <div class="sf-h">Khách vãng lai</div>
+        <div class="sf-group">
+          <button type="button" class="sf-row sf-tap" id="btn-guest-fee-toggle" aria-expanded="false" aria-controls="guest-fee-fields">
+            <span class="sf-ic sf-pink"><img src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" /></span>
+            <span class="sf-lbl">Giá khách<small>Tiền sân + cầu · trống thì chia đều</small></span>
+            <span class="sf-val" id="guest-fee-summary">Chia đều</span>
+            <span class="sf-chev" aria-hidden="true">›</span>
+          </button>
+          <div id="guest-fee-fields" class="sf-sub hidden">
+            <div class="sf-pair">
+              <label for="input-session-guest-fee"><small>Nam (đ)</small>
+                <input type="number" id="input-session-guest-fee" min="0" step="5000" inputmode="numeric" placeholder="Chia đều" />
+              </label>
+              <label for="input-session-guest-fee-female"><small>Nữ (đ)</small>
+                <input type="number" id="input-session-guest-fee-female" min="0" step="5000" inputmode="numeric" placeholder="Như nam" />
+              </label>
+            </div>
+            <small class="muted" id="guest-fee-hint">Khách trả đúng số này, thành viên cố định chia phần còn lại. Nước, bánh, gửi xe vẫn tính riêng.</small>
           </div>
-          <p class="muted small">Tất cả thành viên vẫn có tên trong danh sách tham gia & chia tiền chi tiết, nhưng toàn bộ tiền phải trả sẽ tự động gộp sang 1 người khi thanh toán / VietQR.</p>
-          <div id="session-couple-pairs-list" class="couple-pairs-list"></div>
         </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-close-modal="modal-session">Hủy</button>
-          <button type="submit" class="btn btn-primary">Lưu buổi đánh</button>
+
+        <details class="sf-more" id="session-more">
+          <summary>Thêm ghi chú, trả chung…</summary>
+          <div class="sf-group">
+            <label class="sf-row sf-stack" for="input-session-notes">
+              <small>Ghi chú</small>
+              <input type="text" id="input-session-notes" placeholder="VD: Sân số 3 &amp; 4, uống cà phê góc đường" />
+            </label>
+          </div>
+          <div class="sf-h"><span>Trả chung</span>
+            <button type="button" class="sf-link" id="btn-add-session-couple">+ Ghép người trả chung</button>
+          </div>
+          <div class="sf-group sf-pad couple-section">
+            <p class="muted small">Ai đi chung, cặp đôi: vẫn có tên trong buổi, nhưng tiền của họ gộp sang một người khi chuyển khoản.</p>
+            <div id="session-couple-pairs-list" class="couple-pairs-list"></div>
+          </div>
+        </details>
+
+        <div class="modal-footer sf-foot">
+          <button type="submit" class="btn btn-primary sf-submit" id="btn-session-submit">Tạo buổi</button>
         </div>
       </form>
     </div>
@@ -1119,8 +1135,11 @@
 
   <!-- MODAL: CREATE / EDIT EXPENSE -->
   <div id="modal-expense" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card modal-lg">
+    <!-- Sheet form (16/12/2026, owner approved 3 mockups: equal split, by item, parking). The
+         payer row moves into the slot of the open block (configureExpenseModalBlocks). -->
+    <div class="modal-card sheet-form">
       <div class="modal-head">
+        <img class="sf-head-ico" id="expense-head-icon" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" />
         <h3 id="modal-expense-title">Thêm khoản chi</h3>
         <button class="icon-close" data-close-modal="modal-expense" aria-label="Đóng">&times;</button>
       </div>
@@ -1129,90 +1148,75 @@
         <input type="hidden" id="expense-category" />
         <input type="hidden" id="expense-split-type" />
 
-        <div class="form-row">
-          <div class="form-group">
-            <label for="input-expense-title">Tên khoản chi</label>
-            <input type="text" id="input-expense-title" required />
-          </div>
-          <div class="form-group" id="group-expense-payer">
-            <label for="input-expense-payer">Người ứng trả</label>
-            <select id="input-expense-payer"></select>
+        <div class="sf-group" id="group-expense-payer">
+          <div class="sf-row sf-pickrow sf-cover">
+            <span class="sf-ic" id="expense-payer-ava"></span>
+            <span class="sf-lbl" id="expense-payer-label">Ai trả tiền</span>
+            <span class="sf-pick"><span class="sf-val acc" id="expense-payer-name">—</span><select id="input-expense-payer" aria-label="Ai trả tiền"></select></span>
+            <span class="sf-chev" aria-hidden="true">›</span>
           </div>
         </div>
 
         <!-- EQUAL SPLIT BLOCK (Court / Shuttle / Other) -->
         <div id="block-equal-split" class="hidden">
-          <div class="form-group">
-            <label for="input-expense-total">Tổng số tiền hóa đơn (VNĐ)</label>
-            <input type="number" id="input-expense-total" min="0" step="1000" placeholder="VD: 240000" />
+          <label class="sf-amount" for="input-expense-total">
+            <span class="sf-amount-line"><input type="text" id="input-expense-total" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Số tiền" /><span class="sf-amount-unit">đ</span></span>
+            <small id="expense-equal-preview">Gõ số tiền</small>
+          </label>
+          <div id="expense-court-suggest" class="sf-suggest hidden"></div>
+          <div class="sf-slot" data-payer-slot="equal_split"></div>
+          <div class="sf-h"><span>Chia đều cho · <span id="expense-equal-count">0</span> người</span>
+            <span><button type="button" class="sf-link" id="btn-equal-all">Chọn hết</button><button type="button" class="sf-link hidden" id="btn-equal-none">Bỏ chọn hết</button></span>
           </div>
-          <div class="form-group">
-            <div class="label-row">
-              <label>Chia đều cho những người sau (bỏ tích người không tham gia)</label>
-              <div class="pill-group">
-                <button type="button" class="pill-btn" id="btn-equal-all">Tất cả</button>
-                <button type="button" class="pill-btn" id="btn-equal-none">Bỏ chọn</button>
-              </div>
-            </div>
+          <div class="sf-group sf-people">
             <div id="equal-participants-chips" class="chip-container"></div>
           </div>
         </div>
 
-        <!-- PARKING BLOCK (5k flexible 2 modes) -->
+        <!-- PARKING BLOCK -->
         <div id="block-parking" class="hidden">
-          <div class="form-group">
-            <label>Cách thanh toán tiền gửi xe</label>
-            <div class="radio-cards">
-              <label class="radio-card">
-                <input type="radio" name="parking_mode" value="separate_payer" checked />
-                <span>
-                  <strong>1 người trả hộ riêng</strong>
-                  <small>Cộng tổng tiền xe cho người trả hộ phía trên.</small>
-                </span>
-              </label>
-              <label class="radio-card">
-                <input type="radio" name="parking_mode" value="included_in_court" />
-                <span>
-                  <strong>Gộp chung trong hóa đơn Tiền sân</strong>
-                  <small>Trừ dần tiền xe khỏi các hóa đơn Tiền sân theo thứ tự tạo, rồi mới chia phần sân còn lại.</small>
-                </span>
-              </label>
+          <div class="sf-seg" role="radiogroup" aria-label="Cách trả tiền gửi xe">
+            <label><input type="radio" name="parking_mode" value="separate_payer" checked /><span>Một người trả hộ</span></label>
+            <label><input type="radio" name="parking_mode" value="included_in_court" /><span>Gộp vào tiền sân</span></label>
+          </div>
+          <p class="sf-explain" id="parking-explain"></p>
+          <div class="sf-group">
+            <div class="sf-slot" data-payer-slot="parking"></div>
+            <div class="sf-row sf-pickrow sf-line sf-cover" data-sf-pick="input-parking-unit">
+              <span class="sf-ic sf-warn"><img src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" /></span>
+              <span class="sf-lbl">Mỗi xe</span>
+              <span class="sf-pick sf-edit"><span class="sf-val" id="parking-unit-label">5.000đ</span><input type="number" id="input-parking-unit" min="0" step="1000" value="5000" inputmode="numeric" aria-label="Mỗi xe (đ)" /></span>
+              <span class="sf-chev" aria-hidden="true">›</span>
             </div>
           </div>
-          <div class="form-group">
-            <label for="input-parking-unit">Phí gửi mỗi xe (VNĐ)</label>
-            <input type="number" id="input-parking-unit" min="0" step="1000" value="5000" />
+          <div class="sf-h"><span>Ai gửi xe · <span id="parking-count">0</span> người</span>
+            <span><button type="button" class="sf-link" id="btn-parking-all">Chọn hết</button><button type="button" class="sf-link hidden" id="btn-parking-none">Bỏ chọn hết</button></span>
           </div>
-          <div class="form-group">
-            <div class="label-row">
-              <label>Tích chọn những người CÓ gửi xe</label>
-              <div class="pill-group">
-                <button type="button" class="pill-btn" id="btn-parking-all">Tất cả</button>
-                <button type="button" class="pill-btn" id="btn-parking-none">Bỏ chọn</button>
-              </div>
-            </div>
+          <div class="sf-group sf-people">
             <div id="parking-participants-chips" class="chip-container"></div>
-            <p id="parking-preview" class="helper-pill"></p>
           </div>
+          <p id="parking-preview" class="sf-sumline"></p>
         </div>
 
         <!-- ITEMIZED BLOCK (Snacks & Coffee/Drinks) -->
         <div id="block-itemized" class="hidden">
-          <div class="itemized-tip">
-            Mặc định nhập theo <strong>Đơn giá / người</strong> (tích bao nhiêu người sẽ nhân lên bấy nhiêu). Gạt sang <strong>Chia tổng</strong> nếu mua chung 1 đĩa/hộp.
-          </div>
-          <div id="item-presets" class="item-presets"></div>
+          <div class="sf-slot" data-payer-slot="itemized"></div>
+          <div id="item-presets" class="item-presets sf-presets"></div>
           <div id="itemized-rows" class="itemized-rows"></div>
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-add-item-row">+ Thêm dòng món</button>
-          <div class="itemized-total-bar">
-            <span>Tổng tiền người ứng trả đã chi:</span>
-            <strong id="itemized-grand-total">0đ</strong>
-          </div>
+          <button type="button" class="sf-addrow" id="btn-add-item-row">+ Thêm món</button>
+          <span id="itemized-grand-total" class="hidden">0đ</span>
         </div>
 
-        <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-close-modal="modal-expense">Hủy</button>
-          <button type="submit" class="btn btn-primary">Lưu khoản chi</button>
+        <div class="sf-group sf-title-group">
+          <label class="sf-row" for="input-expense-title">
+            <span class="sf-lbl">Tên khoản chi</span>
+            <input type="text" id="input-expense-title" class="sf-inline-input" required />
+            <span class="sf-chev" aria-hidden="true">›</span>
+          </label>
+        </div>
+
+        <div class="modal-footer sf-foot">
+          <button type="submit" class="btn btn-primary sf-submit" id="btn-expense-submit">Thêm khoản chi</button>
         </div>
       </form>
     </div>
@@ -1940,7 +1944,7 @@
           <div class="form-row guest-fee-pair">
             <div class="form-group">
               <label for="input-signup-fee">Nam</label>
-              <input type="number" id="input-signup-fee" min="0" step="1000" inputmode="numeric" placeholder="Trống = chia đều" />
+              <input type="number" id="input-signup-fee" min="0" step="1000" inputmode="numeric" placeholder="Chia đều" />
             </div>
             <div class="form-group">
               <label for="input-signup-fee-female">Nữ</label>
@@ -2677,7 +2681,7 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/taste.js?v=5.39"></script>
-  <script src="/static/app.js?v=5.39"></script>
+  <script src="/static/taste.js?v=5.40"></script>
+  <script src="/static/app.js?v=5.40"></script>
 </body>
 </html>
