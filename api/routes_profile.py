@@ -58,7 +58,8 @@ class ProfileIn(BaseModel):
     level: str = Field("", max_length=4)
     plays: List[str] = Field(default_factory=list, max_length=3)
     area: str = Field("", max_length=120)
-    free_time: Dict[str, List[str]] = Field(default_factory=dict)
+    free_time: Dict[str, List[str]] = Field(default_factory=dict)  # {"slots": ["T6:sang", ...]}
+    gender: Optional[str] = Field(None, max_length=2)  # None = keep (a phone on the older app)
     intro: str = Field("", max_length=300)
     share_stats: bool = True
     cover: str = Field("", max_length=20)
@@ -130,11 +131,12 @@ def put_profile(body: ProfileIn, request: Request):
     _limited(_profile_write_limiter, request)
     level = body.level if body.level in profiles.LEVELS else ""
     with db_cursor() as cur:
-        profiles.ensure_profile(cur, account_id)
+        before = profiles.ensure_profile(cur, account_id)
+        gender = profiles.clean_gender(before.get("gender") if body.gender is None else body.gender)
         cur.execute(
             """
             UPDATE account_profiles SET avatar = ?, level = ?, plays = ?, area = ?, free_time = ?, intro = ?,
-                   share_stats = ?, cover = ?, updated_at = ? WHERE account_id = ?
+                   share_stats = ?, cover = ?, gender = ?, updated_at = ? WHERE account_id = ?
             """,
             (
                 profiles.clean_avatar(body.avatar),
@@ -145,6 +147,7 @@ def put_profile(body: ProfileIn, request: Request):
                 profiles.one_line(body.intro, INTRO_MAX),
                 1 if body.share_stats else 0,
                 profiles.clean_cover(body.cover),
+                gender,
                 now_vn_text(),
                 account_id,
             ),

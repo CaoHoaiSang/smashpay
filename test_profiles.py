@@ -145,7 +145,8 @@ def test_what_is_saved_is_cleaned_and_the_photo_has_no_metadata():
         p = saved.json()["profile"]
         assert p["avatar"] == "" and p["level"] == "" and p["plays"] == ["d", "x"]
         assert p["area"].startswith("Cầu Giấy, Hà Nội") and len(p["area"]) == 40
-        assert p["free_time"] == {"days": ["T3", "CN"], "parts": ["toi"]}
+        # the first version's days + parts read as those parts on those days
+        assert p["free_time"] == {"slots": ["T3:toi", "CN:toi"], "days": ["T3", "CN"], "parts": ["toi"]}
         assert p["intro"] == "Đánh vui, đúng giờ" and p["share_stats"] is False
         assert saved.json()["name"] == "Trần Minh Hoàng" and saved.json()["hint"] == "h•••g@gmail.com"
         assert client.put("/api/profile", headers=APP, json={"avatar": "cau.3", "level": "TB+"}).json()["profile"]["avatar"] == "cau.3"
@@ -170,6 +171,33 @@ def test_what_is_saved_is_cleaned_and_the_photo_has_no_metadata():
         gone = client.delete("/api/profile/photo", headers=APP)
         assert gone.status_code == 200 and gone.json()["profile"]["photo_v"] == ""
         assert client.get("/api/profile/photo").status_code == 404
+
+
+def test_free_time_per_day_and_gender():
+    """Owner, 17/12/2026 (mockup E4): "thứ 6 rảnh buổi sáng, thứ 7 rảnh buổi chiều" — free time is
+    day × part cells; an optional gender makes "Đôi" read Đôi nam / Đôi nữ."""
+    with TestClient(app) as client:
+        _login(client, "code-hoang")
+        saved = client.put(
+            "/api/profile",
+            headers=APP,
+            json={"plays": ["s", "d"], "gender": "m", "free_time": {"slots": ["T7:chieu", "T6:sang", "T9:toi", "T6:khuya", "T3:toi"]}},
+        )
+        assert saved.status_code == 200, saved.text
+        p = saved.json()["profile"]
+        assert p["free_time"] == {"slots": ["T3:toi", "T6:sang", "T7:chieu"], "days": ["T3", "T6", "T7"], "parts": ["sang", "chieu", "toi"]}
+        assert p["gender"] == "m" and p["plays"] == ["d", "s"]
+        # a phone still on the older app sends no gender: it is kept, not wiped
+        again = client.put("/api/profile", headers=APP, json={"plays": ["d"], "free_time": {"days": ["T5"], "parts": []}}).json()["profile"]
+        assert again["gender"] == "m"
+        assert again["free_time"]["slots"] == ["T5:sang", "T5:chieu", "T5:toi"]  # a day alone = the whole day
+        # "Không nói" clears it; anything else is dropped
+        assert client.put("/api/profile", headers=APP, json={"gender": ""}).json()["profile"]["gender"] == ""
+        assert client.put("/api/profile", headers=APP, json={"gender": "x"}).json()["profile"]["gender"] == ""
+        assert client.put("/api/profile", headers=APP, json={"free_time": {"slots": []}}).json()["profile"]["free_time"]["slots"] == []
+        # a part alone = that part every day (what the first version showed for it)
+        parts_only = client.put("/api/profile", headers=APP, json={"free_time": {"parts": ["toi"]}}).json()["profile"]["free_time"]
+        assert parts_only["slots"] == [f"{d}:toi" for d in ("T2", "T3", "T4", "T5", "T6", "T7", "CN")]
 
 
 def test_avatars_in_a_group_follow_who_holds_the_name():
@@ -270,7 +298,7 @@ def test_tim_keo_host_sees_the_profile_only_when_sent(monkeypatch):
         owner, sid, keo_token = listed_sheet(host, "Kèo Hồ Sơ")
         stranger = TestClient(app)
         _login(stranger, "code-lan")
-        stranger.put("/api/profile", headers=APP, json={"avatar": "tho.3", "level": "TB+", "plays": ["d"], "area": "Cầu Giấy", "intro": "Đánh vui"})
+        stranger.put("/api/profile", headers=APP, json={"avatar": "tho.3", "level": "TB+", "plays": ["d"], "gender": "f", "area": "Cầu Giấy", "intro": "Đánh vui", "free_time": {"slots": ["T6:sang"]}})
         stranger.post("/api/profile/photo", headers=APP, json={"photo": _jpeg()})
 
         # not ticked → nothing goes along
@@ -291,10 +319,11 @@ def test_tim_keo_host_sees_the_profile_only_when_sent(monkeypatch):
         pending = host.get("/api/keo/host", headers=_auth(owner)).json()["sheets"][str(sid)]["pending"]
         card = pending[0]["profile"]
         assert card["avatar"] == "tho.3" and card["level"] == "TB+" and card["plays"] == ["d"] and card["photo_v"]
+        assert card["gender"] == "f"  # so the host reads "Đôi nữ"
         assert card["facts"] is not None and "intro" not in card
         rid = pending[0]["id"]
         full = host.get(f"/api/keo/host/requests/{rid}/profile", headers=_auth(owner)).json()["profile"]
-        assert full["intro"] == "Đánh vui"
+        assert full["intro"] == "Đánh vui" and full["free_time"]["slots"] == ["T6:sang"]
         assert "l•••h" not in str(full) and "pg-lan" not in str(full)
         assert host.get(f"/api/keo/host/requests/{rid}/photo", headers=_auth(owner)).status_code == 200
         # a member phone of the group, or another group's host, cannot look

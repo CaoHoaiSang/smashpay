@@ -30,7 +30,8 @@ AVATAR_KINDS = ("meo", "gau", "tho", "cun", "cao", "canhcut", "ga", "heo", "ech"
 AVATAR_BGS = 7
 AVATARS_DIR = DATA_DIR / "avatars"
 LEVELS = ("Y", "TBY", "TB", "TB+", "TBK", "K")
-PLAYS = ("d", "s", "x")  # đôi, đơn, đôi nam nữ
+PLAYS = ("d", "s", "x")  # đôi, đơn, đôi nam nữ — with GENDERS the app writes Đôi nam / Đơn nữ...
+GENDERS = ("m", "f")  # optional (owner, 17/12/2026 mockup E4): '' = "Không nói"
 DAYS = ("T2", "T3", "T4", "T5", "T6", "T7", "CN")
 PARTS = ("sang", "chieu", "toi")
 RECENT_DAYS = 180  # on-time rate looks at the last six months only
@@ -58,14 +59,46 @@ def clean_plays(values: Iterable[Any]) -> str:
     return ",".join(seen)
 
 
+def clean_gender(value: Any) -> str:
+    value = str(value or "").strip()
+    return value if value in GENDERS else ""
+
+
+def free_slots(data: Any) -> List[str]:
+    """Free time as day × part cells ("T6:sang"), in a fixed order (owner, 17/12/2026 mockup E4:
+    "thứ 6 rảnh sáng, thứ 7 rảnh chiều"). The first version kept days and parts apart
+    ({"days": [...], "parts": [...]}); that reads as every chosen part on every chosen day, days
+    alone as the whole day, parts alone as that part on every day — what it showed before."""
+    data = data if isinstance(data, dict) else {}
+    if "slots" in data:
+        wanted = {str(x) for x in data.get("slots") or []}
+    else:
+        days = [d for d in DAYS if d in {str(x) for x in data.get("days") or []}]
+        parts = [p for p in PARTS if p in {str(x) for x in data.get("parts") or []}]
+        if not days and not parts:
+            return []
+        wanted = {f"{d}:{p}" for d in (days or DAYS) for p in (parts or PARTS)}
+    return [f"{d}:{p}" for d in DAYS for p in PARTS if f"{d}:{p}" in wanted]
+
+
 def clean_free_time(value: Any) -> str:
-    """{"days": [...], "parts": [...]} kept in a fixed order, unknown values dropped."""
-    data = value if isinstance(value, dict) else {}
-    days = [d for d in DAYS if d in {str(x) for x in data.get("days") or []}]
-    parts = [p for p in PARTS if p in {str(x) for x in data.get("parts") or []}]
-    if not days and not parts:
-        return ""
-    return json.dumps({"days": days, "parts": parts}, separators=(",", ":"))
+    """{"slots": ["T3:toi", ...]} (or the old {"days", "parts"}) → stored JSON, '' when empty."""
+    slots = free_slots(value)
+    return json.dumps({"slots": slots}, separators=(",", ":")) if slots else ""
+
+
+def free_time_fields(raw: Any) -> Dict[str, List[str]]:
+    """What the app gets: the cells, plus days / parts for a phone still on the older app."""
+    try:
+        data = json.loads(raw or "{}") or {}
+    except (TypeError, ValueError):
+        data = {}
+    slots = free_slots(data)
+    return {
+        "slots": slots,
+        "days": [d for d in DAYS if any(s.startswith(d + ":") for s in slots)],
+        "parts": [p for p in PARTS if any(s.endswith(":" + p) for s in slots)],
+    }
 
 
 def one_line(text: Any, limit: int) -> str:
@@ -107,10 +140,6 @@ def photo_version(profile: Optional[Dict[str, Any]], key: str = "photo") -> str:
 
 def public_fields(profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     p = profile or {}
-    try:
-        free = json.loads(p.get("free_time") or "{}") or {}
-    except ValueError:
-        free = {}
     return {
         "avatar": clean_avatar(p.get("avatar")),
         "photo_v": photo_version(p),
@@ -118,8 +147,9 @@ def public_fields(profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "cover_v": photo_version(p, "cover_photo"),
         "level": p.get("level") if p.get("level") in LEVELS else "",
         "plays": [v for v in str(p.get("plays") or "").split(",") if v in PLAYS],
+        "gender": clean_gender(p.get("gender")),
         "area": p.get("area") or "",
-        "free_time": {"days": free.get("days") or [], "parts": free.get("parts") or []},
+        "free_time": free_time_fields(p.get("free_time")),
         "intro": p.get("intro") or "",
         "share_stats": bool(p.get("share_stats", 1)) if profile else True,
     }
@@ -253,7 +283,7 @@ def keo_card(cur, account_id: Optional[int], group_id: int, full: bool = False) 
     if cur.fetchone():
         fields["photo_v"] = ""
         fields["cover_v"] = ""
-    card = {k: fields[k] for k in ("avatar", "photo_v", "cover", "cover_v", "level", "plays", "area")}
+    card = {k: fields[k] for k in ("avatar", "photo_v", "cover", "cover_v", "level", "plays", "gender", "area")}
     if full:
         card.update({"free_time": fields["free_time"], "intro": fields["intro"]})
     card["facts"] = facts(cur, account_id) if fields["share_stats"] else None

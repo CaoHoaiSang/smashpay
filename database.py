@@ -1549,7 +1549,8 @@ def _ensure_profile_tables(cur) -> None:
     # person's own 16:9 photo, a file next to the avatar photo.
     cur.execute("PRAGMA table_info(account_profiles)")
     cols = {row[1] for row in cur.fetchall()}
-    for name in ("cover", "cover_photo", "cover_at"):
+    # gender (17/12/2026, mockup E4): optional 'm' / 'f', so "Đôi" reads Đôi nam / Đôi nữ
+    for name in ("cover", "cover_photo", "cover_at", "gender"):
         if name not in cols:
             cur.execute(f"ALTER TABLE account_profiles ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
 
