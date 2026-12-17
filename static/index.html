@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.46" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.46" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.46" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.46" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.47" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.47" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.47" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.47" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -249,11 +249,6 @@
                   <span class="btn-text-full">Sửa buổi</span>
                   <span class="btn-text-short">Sửa</span>
                 </button>
-                <button class="btn btn-primary btn-sm btn-gradient" id="btn-new-session-top" type="button" title="Tạo buổi mới">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                  <span class="btn-text-full">Buổi mới</span>
-                  <span class="btn-text-short">Mới</span>
-                </button>
               </div>
             </div>
 
@@ -296,97 +291,9 @@
 
           <!-- Quick Add Expenses: Modern Grid with Crisp SVGs -->
           <div class="card" id="expenses-card">
-            <div class="section-head">
-              <div>
-                <h3>Nhập nhanh chi phí</h3>
-                <p class="muted small">Bấm chọn loại chi để nhập tiền và chia tự động.</p>
-              </div>
-            </div>
-            <div id="quick-split" class="quick-split hidden" aria-live="polite"></div>
-            <div class="quick-add-grid">
-              <button class="quick-tile tile-court" data-quick-cat="court">
-                <div class="tile-icon-wrap">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="12" x2="12" y1="5" y2="19"/><line x1="2" x2="22" y1="12" y2="12"/><circle cx="12" cy="12" r="2.5"/></svg>
-                </div>
-                <div class="tile-info">
-                  <strong>Tiền sân</strong>
-                  <span>Theo giờ sân</span>
-                </div>
-                <div class="tile-add-icon">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                </div>
-              </button>
-              <button class="quick-tile tile-shuttle" data-quick-cat="shuttle">
-                <div class="tile-icon-wrap">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="tile-svg">
-                    <path d="M9.5 19.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V17h-5v2.5z" fill="currentColor" fill-opacity="0.25"/>
-                    <path d="M7 14c1.5.8 3.5 1 5 1s3.5-.2 5-1"/>
-                    <path d="M5.5 10c2 1 4.5 1.5 6.5 1.5s4.5-.5 6.5-1.5"/>
-                    <path d="M4 4l3.5 13"/>
-                    <path d="M8 3.5l2 13.5"/>
-                    <path d="M12 3v14"/>
-                    <path d="M16 3.5l-2 13.5"/>
-                    <path d="M20 4l-3.5 13"/>
-                    <path d="M4 4c2.5-1 5.5-1.5 8-1.5s5.5.5 8 1.5"/>
-                  </svg>
-                </div>
-                <div class="tile-info">
-                  <strong>Tiền cầu</strong>
-                  <span>Cầu đánh trận</span>
-                </div>
-                <div class="tile-add-icon">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                </div>
-              </button>
-              <button class="quick-tile tile-parking" data-quick-cat="parking">
-                <div class="tile-icon-wrap">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><rect width="18" height="18" x="3" y="3" rx="4"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg>
-                </div>
-                <div class="tile-info">
-                  <strong>Gửi xe</strong>
-                  <span>5k/xe linh hoạt</span>
-                </div>
-                <div class="tile-add-icon">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                </div>
-              </button>
-              <button class="quick-tile tile-snack" data-quick-cat="snack">
-                <div class="tile-icon-wrap">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="tile-svg"><circle cx="9" cy="7" r="2"/><path d="M7.2 7.9 3 11v9c0 .6.4 1 1 1h16c.6 0 1-.4 1-1v-9c0-2-3-6-7-8l-3.6 2.6"/><path d="M16 13H3"/><path d="M16 17H3"/></svg>
-                </div>
-                <div class="tile-info">
-                  <strong>Bánh ngọt</strong>
-                  <span>Bánh / đồ ăn</span>
-                </div>
-                <div class="tile-add-icon">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                </div>
-              </button>
-              <button class="quick-tile tile-drink" data-quick-cat="drink">
-                <div class="tile-icon-wrap">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" x2="6" y1="2" y2="4"/><line x1="10" x2="10" y1="2" y2="4"/><line x1="14" x2="14" y1="2" y2="4"/></svg>
-                </div>
-                <div class="tile-info">
-                  <strong>Nước uống</strong>
-                  <span>Trà đào / Cà phê</span>
-                </div>
-                <div class="tile-add-icon">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                </div>
-              </button>
-              <button class="quick-tile tile-other" data-quick-cat="other">
-                <div class="tile-icon-wrap">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tile-svg"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1Z"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/></svg>
-                </div>
-                <div class="tile-info">
-                  <strong>Khoản khác</strong>
-                  <span>Cước / quấn cán</span>
-                </div>
-                <div class="tile-add-icon">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                </div>
-              </button>
-            </div>
+            <!-- 18/12/2026 (owner approved mockup G2): one card "Chi phí buổi này" filled from the
+                 group's price book replaces Chia tiền nhanh, the 6 quick-add tiles and the stock box. -->
+            <div id="cost-card" class="cost-card hidden" aria-live="polite"></div>
             <div id="expenses-list" class="expenses-list"></div>
             <div id="session-shuttle-box" class="session-shuttle-box hidden" aria-live="polite"></div>
             <div id="session-shuttle-split" class="session-shuttle-split hidden"></div>
@@ -1090,13 +997,11 @@
             </span>
             <span class="sf-chev" aria-hidden="true">›</span>
           </div>
-          <div class="sf-row sf-pickrow sf-cover" data-sf-pick="input-session-parking">
-            <span class="sf-ic sf-warn"><img src="/static/img/icons/bank.svg" alt="" aria-hidden="true" /></span>
-            <span class="sf-lbl">Gửi xe mỗi người</span>
-            <span class="sf-pick sf-edit"><span class="sf-val" id="session-parking-label">5.000đ</span><input type="number" id="input-session-parking" min="0" step="1000" value="5000" inputmode="numeric" aria-label="Gửi xe mỗi người (đ)" /></span>
-            <span class="sf-chev" aria-hidden="true">›</span>
-          </div>
         </div>
+        <!-- 18/12/2026 (mockup G5): this evening's prices, filled from Bảng giá của nhóm; a price
+             changed here is for this evening only. Gửi xe moved here from the group above. -->
+        <input type="hidden" id="input-session-parking" value="5000" />
+        <div id="session-prices" class="session-prices"></div>
 
         <div class="sf-h"><span>Ai đi · <span id="session-pick-count">0</span> người</span><button type="button" class="sf-link" id="btn-session-select-all">Chọn hết</button></div>
         <div class="sf-group sf-people">
@@ -2133,14 +2038,14 @@
         <button class="icon-close" data-close-modal="modal-shuttle-batch" aria-label="Đóng">×</button>
       </div>
       <form id="form-shuttle-batch" class="modal-body">
-        <div class="sf-h">Lần mua này</div>
+        <div class="sf-h">Lần mua</div>
         <div class="sf-group">
-          <div class="sf-row sf-field sf-field-long">
+          <div class="sf-row sf-field">
             <span class="sf-ic sf-mint">
               <img src="/static/img/icons/tube.svg" alt="" aria-hidden="true">
             </span>
             <label class="sf-lbl" for="input-shuttle-brand">Loại cầu</label>
-            <input type="text" id="input-shuttle-brand" maxlength="60" list="shuttle-brand-list" placeholder="VD: Hải Yến S70, Thành Công, Yonex AS-30">
+            <input type="text" id="input-shuttle-brand" maxlength="60" list="shuttle-brand-list" placeholder="VD: Hải Yến S70">
           </div>
           <datalist id="shuttle-brand-list">
             <option value="Hải Yến S70"></option>
@@ -2156,58 +2061,146 @@
           <div class="sf-note">
             <p class="muted small shuttle-brand-note" id="shuttle-brand-note"></p>
           </div>
-          <div class="sf-row sf-field">
+          <div class="sf-row">
             <span class="sf-ic sf-mint">
               <img src="/static/img/icons/tube.svg" alt="" aria-hidden="true">
             </span>
             <label class="sf-lbl" for="input-shuttle-tubes">Số ống</label>
-            <input type="number" id="input-shuttle-tubes" min="1" max="100" value="1" inputmode="numeric" required>
+            <!-- 18/12/2026 (mockup G3): − n + like the other counts; the number can still be typed -->
+            <span class="cc-step">
+              <button type="button" data-batch-step="input-shuttle-tubes" data-d="-1" aria-label="Bớt 1 ống">−</button>
+              <input type="number" id="input-shuttle-tubes" class="cc-step-input" min="1" max="100" value="1" inputmode="numeric" required>
+              <button type="button" data-batch-step="input-shuttle-tubes" data-d="1" aria-label="Thêm 1 ống">+</button>
+            </span>
           </div>
           <div class="sf-row sf-field">
-            <span class="sf-ic sf-mint">
-              <img src="/static/img/icons/racket.svg" alt="" aria-hidden="true">
+            <span class="sf-ic sf-sky">
+              <img src="/static/img/icons/pairs.svg" alt="" aria-hidden="true">
             </span>
             <label class="sf-lbl" for="input-shuttle-per-tube">Quả mỗi ống</label>
             <input type="number" id="input-shuttle-per-tube" min="1" max="50" value="12" inputmode="numeric" required>
           </div>
           <div class="sf-row sf-field">
-            <span class="sf-ic sf-mint">
-              <img src="/static/img/icons/bank.svg" alt="" aria-hidden="true">
+            <span class="sf-ic sf-pink">
+              <img src="/static/img/icons/piggy.svg" alt="" aria-hidden="true">
             </span>
             <label class="sf-lbl" for="input-shuttle-price">Giá mỗi ống (đ)</label>
-            <input type="number" id="input-shuttle-price" min="0" step="1000" inputmode="numeric" placeholder="VD: 250000" required>
+            <input type="text" id="input-shuttle-price" inputmode="numeric" autocomplete="off" placeholder="VD: 250.000" required>
+          </div>
+          <div class="sf-row sf-pickrow sf-cover" data-sf-pick="input-shuttle-payer" data-sf-empty="Chọn người">
+            <span class="sf-ic sf-warn"><img src="/static/img/icons/bank.svg" alt="" aria-hidden="true"></span>
+            <span class="sf-lbl">Ai bỏ tiền</span>
+            <span class="sf-pick"><span class="sf-val">Chọn người</span><select id="input-shuttle-payer" class="form-select" aria-label="Ai bỏ tiền mua"></select></span>
+            <span class="sf-chev" aria-hidden="true">›</span>
+          </div>
+          <div class="sf-row sf-pickrow sf-cover" data-sf-pick="input-shuttle-date" data-sf-kind="date">
+            <span class="sf-ic sf-sky"><img src="/static/img/icons/calendar.svg" alt="" aria-hidden="true"></span>
+            <span class="sf-lbl">Ngày mua</span>
+            <span class="sf-pick"><span class="sf-val">Hôm nay</span><input type="date" id="input-shuttle-date" aria-label="Ngày mua"></span>
+            <span class="sf-chev" aria-hidden="true">›</span>
           </div>
         </div>
         <div class="sf-note">
           <p class="muted small" id="shuttle-batch-hint"></p>
           <p class="small shuttle-price-note" id="shuttle-price-note"></p>
         </div>
-        <div class="sf-h">Người ứng tiền</div>
-        <div class="sf-group">
-          <div class="sf-row sf-pickrow sf-cover" data-sf-pick="input-shuttle-payer" data-sf-empty="Chọn người">
-            <span class="sf-ic sf-mint"><img src="/static/img/icons/pairs.svg" alt="" aria-hidden="true"></span>
-            <span class="sf-lbl">Ai bỏ tiền mua</span>
-            <span class="sf-pick"><span class="sf-val">Chọn người</span><select id="input-shuttle-payer" class="form-select" aria-label="Ai bỏ tiền mua"></select></span>
+        <!-- 18/12/2026 (mockup G3): a tube recorded after a few shuttles were already used -->
+        <div class="sf-h"><span>Đã dùng mấy quả trước khi ghi?</span><span class="pb-new">MỚI</span></div>
+        <div class="sf-group" id="shuttle-used-group">
+          <div class="sf-row">
+            <span class="sf-ic sf-warn"><img src="/static/img/icons/tube-low.svg" alt="" aria-hidden="true"></span>
+            <label class="sf-lbl" for="input-shuttle-used">Số quả đã dùng</label>
+            <span class="cc-step">
+              <button type="button" data-batch-step="input-shuttle-used" data-d="-1" aria-label="Bớt 1 quả">−</button>
+              <input type="number" id="input-shuttle-used" class="cc-step-input" min="0" max="5000" value="0" inputmode="numeric">
+              <button type="button" data-batch-step="input-shuttle-used" data-d="1" aria-label="Thêm 1 quả">+</button>
+            </span>
+          </div>
+          <div class="pb-seg-wrap hidden" id="shuttle-used-mode">
+            <div class="sf-seg" role="radiogroup" aria-label="Số quả đã dùng tính thế nào">
+              <label><input type="radio" name="shuttle-used-mode" value="session" checked><span>Tính vào một buổi</span></label>
+              <label><input type="radio" name="shuttle-used-mode" value="none"><span>Không tính tiền</span></label>
+            </div>
+          </div>
+          <div class="sf-row sf-pickrow sf-cover hidden" id="shuttle-used-session-row">
+            <span class="sf-ic sf-sky"><img src="/static/img/icons/calendar.svg" alt="" aria-hidden="true"></span>
+            <span class="sf-lbl">Buổi đã dùng<small id="shuttle-used-session-label">Chọn buổi</small></span>
+            <span class="sf-pick"><span class="sf-val"></span><select id="input-shuttle-used-session" aria-label="Buổi đã dùng"></select></span>
             <span class="sf-chev" aria-hidden="true">›</span>
           </div>
         </div>
-        <details class="sf-more">
-          <summary>Ngày mua</summary>
-          <div class="sf-group">
-            <div class="sf-row sf-field">
-              <span class="sf-ic sf-mint">
-                <img src="/static/img/icons/calendar.svg" alt="" aria-hidden="true">
-              </span>
-              <label class="sf-lbl" for="input-shuttle-date">Ngày mua</label>
-              <input type="date" id="input-shuttle-date">
-            </div>
-          </div>
-        </details>
-        <p class="sf-note">Mỗi buổi dùng bao nhiêu quả, app tính tiền cầu đúng số đó và trả lại cho người bỏ tiền mua qua các lượt chuyển khoản.</p>
+        <p class="sf-note" id="shuttle-used-note">Mỗi buổi dùng bao nhiêu quả, app tính tiền cầu đúng số đó và trả lại cho người bỏ tiền mua qua các lượt chuyển khoản.</p>
         <div id="shuttle-batch-error" class="warning-banner hidden"></div>
         <div class="modal-footer sf-foot">
-          <button type="submit" class="btn btn-primary sf-submit" id="btn-shuttle-batch-save">Lưu vào kho</button>
+          <button type="submit" class="btn btn-primary sf-submit" id="btn-shuttle-batch-save">Ghi vào kho</button>
           <button type="button" class="sf-link sf-cancel" data-close-modal="modal-shuttle-batch">Hủy</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 18/12/2026 Bảng giá của nhóm (owner approved mockups G1, G4): the host sets the usual
+       prices once; everyone in the group can read them. Body drawn by renderPriceBook. -->
+  <div id="modal-price-book" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Bảng giá của nhóm">
+    <div class="modal-card sheet-form price-book-sheet">
+      <div class="modal-head">
+        <img class="sf-head-ico" src="/static/img/icons/pricebook.svg" alt="" aria-hidden="true" />
+        <h3>Bảng giá của nhóm</h3>
+        <button class="icon-close" data-close-modal="modal-price-book" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="price-book-body"></div>
+        <div class="modal-footer sf-foot" id="price-book-foot">
+          <button type="button" class="btn btn-primary sf-submit" id="btn-price-book-save">Lưu bảng giá</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- One price (mockup G5 "Giá sân cho buổi này"): for an evening, the Tạo buổi form or the book. -->
+  <div id="modal-price-edit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="price-edit-title">
+    <div class="modal-card sheet-form price-edit-sheet">
+      <div class="modal-head">
+        <img class="sf-head-ico" id="price-edit-ico" src="/static/img/icons/clock.svg" alt="" aria-hidden="true" />
+        <h3 id="price-edit-title">Giá sân cho buổi này</h3>
+        <button class="icon-close" data-close-modal="modal-price-edit" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-price-edit" class="modal-body">
+        <div id="price-edit-body"></div>
+        <div class="modal-footer sf-foot">
+          <button type="submit" class="btn btn-primary sf-submit" id="btn-price-edit">Xong</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- "+ Thêm món" in Bảng giá của nhóm -->
+  <div id="modal-price-item" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Thêm món hay dùng">
+    <div class="modal-card sheet-form">
+      <div class="modal-head">
+        <img class="sf-head-ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" />
+        <h3>Thêm món hay dùng</h3>
+        <button class="icon-close" data-close-modal="modal-price-item" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-price-item" class="modal-body">
+        <div class="sf-group">
+          <label class="sf-row sf-stack" for="input-pi-name">
+            <small>Tên món</small>
+            <input type="text" id="input-pi-name" maxlength="60" autocomplete="off" placeholder="VD: Revive, Nước suối, Bánh mì" />
+          </label>
+          <label class="sf-row sf-stack" for="input-pi-price">
+            <small>Giá</small>
+            <input type="text" id="input-pi-price" inputmode="numeric" autocomplete="off" placeholder="VD: 15.000" />
+          </label>
+        </div>
+        <div class="sf-seg pe-seg3" role="radiogroup" aria-label="Loại món">
+          <label><input type="radio" name="pi-kind" value="drink" checked /><span>Nước</span></label>
+          <label><input type="radio" name="pi-kind" value="snack" /><span>Bánh</span></label>
+          <label><input type="radio" name="pi-kind" value="other" /><span>Khác</span></label>
+        </div>
+        <p class="sf-note">Trong buổi, chạm món là thêm một phần; nước, bánh chia đều cho cả buổi (ai không dùng thì sửa sau).</p>
+        <div class="modal-footer sf-foot">
+          <button type="submit" class="btn btn-primary sf-submit">Thêm món</button>
         </div>
       </form>
     </div>
@@ -2285,12 +2278,16 @@
             <span class="sf-pick"><span class="sf-val acc">Chọn ngày</span><input type="date" id="input-signup-date" required aria-label="Ngày" /></span>
             <span class="sf-chev" aria-hidden="true">›</span>
           </label>
-          <label class="sf-row sf-pickrow sf-cover" for="input-signup-time" data-sf-pick="input-signup-time" data-sf-kind="time" data-sf-empty="Chọn giờ">
+          <div class="sf-row sf-pickrow" data-sf-pick="input-signup-time" data-sf-kind="time" data-sf-empty="Bắt đầu">
             <span class="sf-ic sf-lilac"><img src="/static/img/icons/clock.svg" alt="" aria-hidden="true" /></span>
-            <span class="sf-lbl">Giờ</span>
-            <span class="sf-pick"><span class="sf-val acc">Chọn giờ</span><input type="time" id="input-signup-time" aria-label="Giờ" /></span>
+            <span class="sf-lbl">Giờ chơi</span>
+            <span class="sf-times">
+              <span class="sf-pick" data-sf-pick="input-signup-time" data-sf-kind="time" data-sf-empty="Bắt đầu"><span class="sf-val acc">Bắt đầu</span><input type="time" id="input-signup-time" aria-label="Giờ bắt đầu" /></span>
+              <span class="sf-dash" aria-hidden="true">–</span>
+              <span class="sf-pick" data-sf-pick="input-signup-end" data-sf-kind="time" data-sf-empty="Kết thúc"><span class="sf-val acc">Kết thúc</span><input type="time" id="input-signup-end" aria-label="Giờ kết thúc" /></span>
+            </span>
             <span class="sf-chev" aria-hidden="true">›</span>
-          </label>
+          </div>
           <label class="sf-row sf-stack" for="input-signup-venue">
             <small>Sân / địa chỉ</small>
             <input type="text" id="input-signup-venue" maxlength="120" placeholder="VD: Sân Phú Thọ, sân số 3-4" />
@@ -3284,8 +3281,8 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.46"></script>
-  <script src="/static/taste.js?v=5.46"></script>
-  <script src="/static/app.js?v=5.46"></script>
+  <script src="/static/vietqr.js?v=5.47"></script>
+  <script src="/static/taste.js?v=5.47"></script>
+  <script src="/static/app.js?v=5.47"></script>
 </body>
 </html>

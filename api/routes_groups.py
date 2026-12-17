@@ -683,6 +683,7 @@ _BACKUP_SECRET_COLUMNS = (
     "endpoint",
     "p256dh",
     "auth",
+    "checkin_secret",  # makes the 30-second check-in codes
 )
 
 

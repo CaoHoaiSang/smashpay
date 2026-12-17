@@ -251,6 +251,62 @@ def test_calendar_file_for_the_evening():
     assert "DTSTART;VALUE=DATE:20261220" in all_day and "DTEND;VALUE=DATE:20261221" in all_day and "VALARM" not in all_day
 
 
+
+def test_sheet_end_time_goes_to_link_next_week_session_and_calendar():
+    from api.routes_signups import calendar_ics
+
+    with TestClient(app) as client:
+        token, _ids = _group(client, name="CLB Giờ Kết Thúc")
+        # An end time needs a start time, a real clock and a different hour.
+        for body, status in (
+            ({"time": "", "end_time": "21:00"}, 400),
+            ({"end_time": "19:00"}, 400),
+            ({"end_time": "25:00"}, 400),
+            ({"end_time": "9pm"}, 422),
+        ):
+            res = client.post(
+                "/api/signups",
+                headers=_auth(token),
+                json={"title": "Cầu", "date": "2026-12-18", "time": "19:00", **body},
+            )
+            assert res.status_code == status, (body, res.text)
+
+        sheet = _sheet(client, token, end_time="21:30")
+        assert sheet["end_time"] == "21:30"
+        public = client.get(f"/api/public/signups/{sheet['token']}").json()
+        assert public["starts_at"] == "2026-12-18 19:00" and public["end_time"] == "21:30"
+
+        # The phone calendar ends at the end time (21:30 in Vietnam = 14:30 UTC).
+        body = client.get(f"/api/public/signups/{sheet['token']}/calendar.ics").content.decode("utf-8")
+        assert "DTSTART:20261218T120000Z" in body and "DTEND:20261218T143000Z" in body
+
+        # Next week's copy keeps it, and so does the sheet it was copied from.
+        nxt = client.post(f"/api/signups/{sheet['id']}/next", headers=_auth(token)).json()
+        assert nxt["starts_at"] == "2026-12-25 19:00" and nxt["end_time"] == "21:30"
+        listed = {s["id"]: s for s in client.get("/api/signups", headers=_auth(token)).json()}
+        assert listed[sheet["id"]]["end_time"] == "21:30"
+
+        # The evening made from the list has both times.
+        client.post(f"/api/signups/{sheet['id']}/entries", headers=_auth(token), json={"name": "Hoàng"})
+        made = client.post(f"/api/signups/{sheet['id']}/session", headers=_auth(token))
+        assert made.status_code == 200, made.text
+        session = made.json()["session"]["session"]
+        assert session["start_time"] == "19:00" and session["end_time"] == "21:30"
+
+        # A sheet made without an end time (as before 17/12/2026) still works: 2 hours, no end.
+        plain = _sheet(client, token, date="2026-12-19")
+        assert plain["end_time"] == ""
+        client.post(f"/api/signups/{plain['id']}/entries", headers=_auth(token), json={"name": "Lan"})
+        made = client.post(f"/api/signups/{plain['id']}/session", headers=_auth(token)).json()
+        assert made["session"]["session"]["end_time"] == ""
+
+    late = calendar_ics(
+        {"token": "ABC", "starts_at": "2026-12-18 22:00", "end_time": "00:30", "title": "Cầu khuya", "venue": "", "group_name": "", "note": ""},
+        "https://x/?dk=ABC",
+    )
+    assert "DTSTART:20261218T150000Z" in late and "DTEND:20261218T173000Z" in late  # past midnight
+
+
 # ---------- Cọc giữ chỗ (deposit per place, PRO) ----------
 
 SELLING_PRO = {"enabled": True, "price_month": 29000, "price_year": 249000, "deposit_pro_only": True}

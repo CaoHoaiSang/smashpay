@@ -1,5 +1,6 @@
 """Session/expense helpers shared by the routers: loading, scoring, copying, pruning."""
 
+import json
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
@@ -7,6 +8,7 @@ from fastapi import HTTPException
 from api.paycodes import attach_settlement_codes
 from api.schemas import ExpenseIn
 from api.money_log import LOCK_DAYS, frozen_matches, frozen_states, is_locked, log_money, stored_state
+import price_book
 import promises
 from calculator import calculate_session_summary, session_is_settled
 from monetization import today_vn
@@ -17,6 +19,14 @@ def _session_checkins(cur, session_id: int) -> Dict[str, str]:
     """Đợt 8.6: {member id: "HH:MM"} of people who checked in by QR."""
     cur.execute("SELECT member_id, checked_at FROM session_checkins WHERE session_id = ?", (session_id,))
     return {str(r["member_id"]): str(r["checked_at"])[11:16] for r in cur.fetchall()}
+
+
+def _price_plan(text: Any) -> Dict[str, Any]:
+    """sessions.price_plan (JSON) as a dict: the evening's own prices, {} = the group's."""
+    try:
+        return price_book.clean_plan(json.loads(text or "{}"))
+    except (TypeError, ValueError):
+        return {}
 
 
 def _guard_fresh(updated_at: Optional[str], base_updated_at: Optional[str]) -> None:
@@ -131,6 +141,8 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
     if not sess_row:
         raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
     session = dict(sess_row)
+    session.pop("checkin_secret", None)  # makes the check-in codes; never leaves the server
+    session["price_plan"] = _price_plan(session.get("price_plan"))
     locked = is_locked(session)
     stored = stored_state(cur, session_id)
     frozen = stored if locked and stored is not None else None
@@ -448,6 +460,9 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
         (group_id,),
     )
     sessions = [dict(row) for row in cur.fetchall()]
+    for session in sessions:
+        session.pop("checkin_secret", None)
+        session["price_plan"] = _price_plan(session.get("price_plan"))
     if not sessions:
         return []
     ids = [session["id"] for session in sessions]

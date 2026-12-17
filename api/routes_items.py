@@ -45,23 +45,27 @@ def get_presets(access: Dict[str, Any] = Depends(require_access)):
         return {"items": _list(cur, access["group_id"]), "max": MAX_PRESETS}
 
 
-@router.put("/api/item-presets")
-def save_presets(payload: ItemPresetsIn, access: Dict[str, Any] = Depends(require_owner)):
+def replace_presets(cur, group_id: int, items: List[ItemPresetIn]) -> None:
     """Replace the whole list (the host edits it in one place). Same name twice in one kind:
     the last wins (the same name may be a drink and a snack)."""
-    group_id = access["group_id"]
     seen: Dict[str, ItemPresetIn] = {}
-    for item in payload.items:
+    for item in items:
         name = " ".join(item.name.split())
         if name:
             seen[f"{item.kind}\n{name.casefold()}"] = ItemPresetIn(
                 name=name, amount=item.amount, pricing_mode=item.pricing_mode, kind=item.kind
             )
+    cur.execute("DELETE FROM item_presets WHERE group_id = ?", (group_id,))
+    for sort, item in enumerate(seen.values()):
+        cur.execute(
+            "INSERT INTO item_presets (group_id, name, amount, pricing_mode, kind, sort) VALUES (?, ?, ?, ?, ?, ?)",
+            (group_id, item.name, item.amount, item.pricing_mode, item.kind, sort),
+        )
+
+
+@router.put("/api/item-presets")
+def save_presets(payload: ItemPresetsIn, access: Dict[str, Any] = Depends(require_owner)):
+    group_id = access["group_id"]
     with db_cursor() as cur:
-        cur.execute("DELETE FROM item_presets WHERE group_id = ?", (group_id,))
-        for sort, item in enumerate(seen.values()):
-            cur.execute(
-                "INSERT INTO item_presets (group_id, name, amount, pricing_mode, kind, sort) VALUES (?, ?, ?, ?, ?, ?)",
-                (group_id, item.name, item.amount, item.pricing_mode, item.kind, sort),
-            )
+        replace_presets(cur, group_id, payload.items)
         return {"items": _list(cur, group_id), "max": MAX_PRESETS}
