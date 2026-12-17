@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.44" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.44" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.44" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.44" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.45" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.45" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.45" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.45" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -1311,6 +1311,156 @@
       </div>
     </div>
     <div class="install-pointer hidden" id="install-pointer" aria-hidden="true"></div>
+  </div>
+
+  <!-- MODAL: ẢNH ĐẠI DIỆN (a2) — characters for anyone; your own photo after login -->
+  <div id="modal-avatar" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="avp-title">
+    <div class="modal-card sheet-form avp-sheet">
+      <div class="avp-head">
+        <button type="button" class="avp-txt" data-avp="cancel">Huỷ</button>
+        <h3 id="avp-title">Ảnh đại diện</h3>
+        <button type="button" class="avp-txt avp-save" data-avp="save">Lưu</button>
+      </div>
+      <div class="avp-previews" id="avp-previews"></div>
+      <div class="avp-seg" id="avp-seg" role="tablist">
+        <button type="button" data-avp-tab="char" role="tab">Nhân vật</button>
+        <button type="button" data-avp-tab="photo" role="tab">Ảnh của bạn</button>
+      </div>
+      <div id="avp-body"></div>
+      <input type="file" id="avp-file" accept="image/*" hidden />
+    </div>
+  </div>
+
+  <!-- MODAL: CĂN ẢNH VÀO KHUNG (a3) — the phone cuts a 256×256 JPEG itself -->
+  <div id="modal-avatar-crop" class="modal-backdrop crop-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="crop-title">
+    <div class="crop-screen">
+      <div class="crop-top">
+        <button type="button" class="crop-txt" data-crop="cancel">Huỷ</button>
+        <h3 id="crop-title">Căn ảnh vào khung</h3>
+        <button type="button" class="crop-done" data-crop="done">Xong</button>
+      </div>
+      <p class="crop-hint">Kéo để dời · chụm hai ngón để phóng to</p>
+      <div class="crop-stage" id="crop-stage">
+        <img class="crop-img" id="crop-img" alt="" draggable="false" />
+        <div class="crop-ring" id="crop-ring"></div>
+      </div>
+      <div class="crop-zoom">
+        <span aria-hidden="true">−</span>
+        <input type="range" id="crop-range" min="0" max="100" value="0" aria-label="Phóng to ảnh" />
+        <span aria-hidden="true">+</span>
+        <button type="button" class="crop-rot" data-crop="rotate" aria-label="Xoay ảnh">⟳</button>
+      </div>
+      <div class="crop-preview">
+        <div class="crop-prev-title">Trông sẽ như thế này</div>
+        <div class="crop-prev-row" id="crop-prev">
+          <span class="avp-ring crop-ring-dark"><span class="crop-mini" data-crop-size="58"><img class="crop-img" alt="" /></span></span>
+          <span class="crop-mini" data-crop-size="40"><img class="crop-img" alt="" /></span>
+          <span class="crop-pill"><span class="crop-mini" data-crop-size="28"><img class="crop-img" alt="" /></span><b>Bạn</b></span>
+        </div>
+      </div>
+      <p class="crop-note">Ảnh được thu nhỏ còn 256×256 ngay trên máy bạn,<br />bỏ thông tin vị trí chụp trước khi gửi lên.</p>
+    </div>
+  </div>
+
+  <!-- MODAL: SỬA HỒ SƠ (b3) -->
+  <div id="modal-profile-edit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pe-title">
+    <div class="modal-card sheet-form avp-sheet pe-sheet">
+      <div class="avp-head">
+        <button type="button" class="avp-txt" data-pe="cancel">Huỷ</button>
+        <h3 id="pe-title">Sửa hồ sơ</h3>
+        <button type="button" class="avp-txt avp-save" data-pe="save">Lưu</button>
+      </div>
+      <button type="button" class="pe-who" data-pe="avatar">
+        <span id="pe-face"></span>
+        <span><b id="pe-name"></b><span class="pe-link">Đổi ảnh đại diện</span></span>
+      </button>
+      <div class="pe-label">Trình độ</div>
+      <div class="pe-level" id="pe-level" role="group" aria-label="Trình độ"></div>
+      <p class="pe-help" id="pe-level-text"></p>
+      <div class="pe-label">Hay đánh</div>
+      <div class="pe-chips" id="pe-plays"></div>
+      <label class="pe-label" for="pe-area">Khu vực</label>
+      <input type="text" class="pe-field" id="pe-area" maxlength="40" placeholder="VD: Cầu Giấy, Hà Nội" autocomplete="off" />
+      <div class="pe-label">Giờ hay rảnh</div>
+      <div class="pe-days" id="pe-days"></div>
+      <div class="pe-chips pe-parts" id="pe-parts"></div>
+      <label class="pe-label" for="pe-intro">Giới thiệu</label>
+      <div class="pe-field pe-area-wrap">
+        <textarea id="pe-intro" maxlength="80" rows="2" placeholder="VD: Đánh vui, đúng giờ, có sẵn cầu."></textarea>
+        <small id="pe-intro-count">0/80</small>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: HOST XEM HỒ SƠ NGƯỜI XIN VÀO KÈO (a5) -->
+  <div id="modal-keo-profile" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="kp-title">
+    <div class="modal-card sheet-form kp-sheet">
+      <div id="keo-profile-body"></div>
+    </div>
+  </div>
+
+  <!-- TRANG HỒ SƠ CỦA TÔI (d1/d2, kiểu TikTok) — full page under the tab bar -->
+  <div id="modal-profile" class="modal-backdrop pf-page hidden" role="dialog" aria-modal="true" aria-labelledby="pf-name">
+    <div class="pf-scroll" id="pf-scroll"><div class="pf-col" id="pf-body"></div></div>
+  </div>
+
+  <!-- MODAL: MỘT TIN TRÊN HỒ SƠ (ghim / bỏ ghim / xoá) -->
+  <div id="modal-pf-story" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pfs-title">
+    <div class="modal-card sheet-form avp-sheet pfs-sheet" id="pfs-body"></div>
+  </div>
+
+  <!-- MODAL: CHỌN ẢNH BÌA (d3) -->
+  <div id="modal-cover" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cv-title">
+    <div class="modal-card sheet-form avp-sheet cv-sheet">
+      <div class="avp-head">
+        <button type="button" class="avp-txt" data-cv="cancel">Huỷ</button>
+        <h3 id="cv-title">Ảnh bìa</h3>
+        <button type="button" class="avp-txt avp-save" data-cv="save">Lưu</button>
+      </div>
+      <div class="cv-preview" id="cv-preview"></div>
+      <div class="avp-seg" id="cv-seg" role="tablist">
+        <button type="button" data-cv-tab="preset" role="tab">Mẫu có sẵn</button>
+        <button type="button" data-cv-tab="photo" role="tab">Ảnh của bạn</button>
+      </div>
+      <div id="cv-body"></div>
+      <input type="file" id="cv-file" accept="image/*" hidden />
+    </div>
+  </div>
+
+  <!-- MODAL: CĂN ẢNH BÌA (d4) — the phone cuts a 1280×720 JPEG itself -->
+  <div id="modal-cover-crop" class="modal-backdrop crop-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cvc-title">
+    <div class="crop-screen">
+      <div class="crop-top">
+        <button type="button" class="crop-txt" data-crop="cancel">Huỷ</button>
+        <h3 id="cvc-title">Căn ảnh bìa</h3>
+        <button type="button" class="crop-done" data-crop="done">Xong</button>
+      </div>
+      <p class="crop-hint">Kéo để dời · chụm hai ngón để phóng to</p>
+      <div class="crop-stage cvc-stage" id="cover-stage">
+        <img class="crop-img" id="cover-img" alt="" draggable="false" />
+        <div class="cvc-frame" id="cover-frame">
+          <div class="cvc-fade"></div>
+          <span class="cvc-zone cvc-zone-name">Tên · con số</span>
+          <span class="cvc-zone cvc-zone-av">Avatar</span>
+        </div>
+        <p class="cvc-under" id="cover-under">Phần dưới sẽ mờ dần — chỗ nét đứt là tên và avatar che lên</p>
+      </div>
+      <div class="crop-zoom">
+        <span aria-hidden="true">−</span>
+        <input type="range" id="cover-range" min="0" max="100" value="0" aria-label="Phóng to ảnh bìa" />
+        <span aria-hidden="true">+</span>
+      </div>
+      <div class="crop-preview">
+        <div class="crop-prev-title">Trông sẽ như thế này</div>
+        <div class="cvc-prev" id="cover-prev">
+          <img class="crop-img" alt="" />
+          <div class="cvc-prev-fade"></div>
+          <div class="cvc-prev-name"><b id="cover-prev-name">Bạn</b><small id="cover-prev-stats"></small></div>
+          <span class="cvc-prev-av" id="cover-prev-av"></span>
+        </div>
+      </div>
+      <p class="crop-note">Ảnh bìa thu nhỏ còn 1280×720 trên máy bạn, bỏ vị trí chụp.</p>
+    </div>
   </div>
 
   <!-- MODAL: TIN CỦA NHÓM (xem) — full screen like Messenger: tap right = next, left = back, swipe down = close -->
@@ -2675,6 +2825,12 @@
             <input type="tel" id="input-keo-contact" maxlength="60" inputmode="tel" />
           </label>
         </div>
+        <label class="keo-attach hidden" id="keo-attach" for="input-keo-with-profile">
+          <span id="keo-attach-face"></span>
+          <span class="keo-attach-text"><b>Gửi kèm hồ sơ của tôi</b><small>Ảnh, trình độ, số buổi đã đánh — host dễ nhận hơn</small></span>
+          <input type="checkbox" class="sf-switch" id="input-keo-with-profile" checked />
+        </label>
+        <p class="muted small keo-attach-login hidden" id="keo-attach-login">Có hồ sơ thì host dễ nhận hơn · <button type="button" class="link-btn" data-open-login="keo">Đăng nhập</button></p>
         <p id="keo-request-promise" class="muted small sf-fold-note"></p>
         <p id="keo-request-error" class="error-text hidden"></p>
         <div class="modal-footer sf-foot">
@@ -3123,8 +3279,8 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.44"></script>
-  <script src="/static/taste.js?v=5.44"></script>
-  <script src="/static/app.js?v=5.44"></script>
+  <script src="/static/vietqr.js?v=5.45"></script>
+  <script src="/static/taste.js?v=5.45"></script>
+  <script src="/static/app.js?v=5.45"></script>
 </body>
 </html>

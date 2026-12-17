@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api import name_claims
+from api import name_claims, profiles
 from api.deps import ensure_host, login_account_id, require_access, require_owner
 from api.ledger import _assert_members_in_group
 from api.money_log import actor_of, add_log, now_vn_text
@@ -29,7 +29,8 @@ _MEMBER_SQL = """
 
 def _member_row(cur, member_id: int) -> Dict[str, Any]:
     cur.execute(_MEMBER_SQL + " WHERE m.id = ?", (member_id,))
-    return dict(cur.fetchone())
+    row = dict(cur.fetchone())
+    return profiles.dress_members(cur, int(row["group_id"]), [row])[0]
 
 
 @router.get("/api/members")
@@ -41,7 +42,7 @@ def list_members(include_inactive: bool = False, access: Dict[str, Any] = Depend
             query += " AND m.is_active = 1"
         query += " ORDER BY m.is_regular DESC, m.name COLLATE NOCASE ASC"
         cur.execute(query, params)
-        return [dict(r) for r in cur.fetchall()]
+        return profiles.dress_members(cur, int(access["group_id"]), [dict(r) for r in cur.fetchall()])
 
 
 def _bank_change(

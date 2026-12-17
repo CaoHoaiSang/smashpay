@@ -19,6 +19,7 @@ from api import (
     routes_fund_link,
     routes_groups,
     routes_handoff,
+    routes_profile,
     routes_stories,
     routes_admin_session,
     routes_auth,
@@ -148,6 +149,7 @@ for module in (
     routes_open_tour_push,
     routes_admin_groups,
     routes_handoff,
+    routes_profile,
     routes_stories,
 ):
     app.include_router(module.router)

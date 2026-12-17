@@ -75,7 +75,73 @@ function getAvatarStyle(name, id = null) {
     idx = (hash >>> 0) % AVATAR_PALETTES.length;
   }
   const p = AVATAR_PALETTES[idx];
-  return `background: ${p.bg}; color: ${p.color}; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);`;
+  // Ảnh đại diện (17/12/2026): a picked character, or the photo of a name a logged-in person
+  // holds. The photo arrives later through CSS variables (loadAvatarPhoto), so nothing redraws.
+  const face = id ? avatarFaces.get(Number(id)) : null;
+  const ch = face ? parseAvatar(face.avatar) : null;
+  const shine = "box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);";
+  if (face && face.photo_v) {
+    const n = Number(id);
+    const under = ch ? `url('${avatarCharUrl(ch.kind)}')` : "none";
+    const base = ch ? AVATAR_BGS[ch.bg] : p.bg;
+    return `background: var(--avp-${n}, ${under}) center / cover no-repeat, ${base}; color: var(--avt-${n}, ${ch ? "transparent" : p.color}); ${shine}`;
+  }
+  if (ch) return `background: url('${avatarCharUrl(ch.kind)}') center / cover no-repeat, ${AVATAR_BGS[ch.bg]}; color: transparent; ${shine}`;
+  return `background: ${p.bg}; color: ${p.color}; ${shine}`;
+}
+
+const AVATAR_KINDS = ["meo", "gau", "tho", "cun", "cao", "canhcut", "ga", "heo", "ech", "cau", "vot", "khunglong"];
+const AVATAR_LABELS = {
+  meo: "Mèo", gau: "Gấu", tho: "Thỏ", cun: "Cún", cao: "Cáo", canhcut: "Cánh cụt",
+  ga: "Gà con", heo: "Heo", ech: "Ếch", cau: "Quả cầu", vot: "Cây vợt", khunglong: "Khủng long",
+};
+const AVATAR_BGS = ["#c9f5e6", "#cfe6ff", "#e5dcff", "#ffd9e6", "#fff0b8", "#ffe1c7", "#e4f7c6"];
+const avatarFaces = new Map(); // member id → { avatar, photo_v, locked }
+const avatarPhotoLoaded = new Map(); // member id → photo version asked for
+
+function parseAvatar(code) {
+  const m = /^([a-z]+)\.([0-9])$/.exec(String(code || ""));
+  if (!m || !AVATAR_KINDS.includes(m[1]) || Number(m[2]) >= AVATAR_BGS.length) return null;
+  return { kind: m[1], bg: Number(m[2]) };
+}
+
+function avatarCharUrl(kind) {
+  return `/static/img/avatars/${kind}.svg`;
+}
+
+function setAvatarFaces(rows) {
+  (rows || []).forEach((m) => {
+    const id = Number(m.id);
+    if (!id) return;
+    if (m.avatar || m.photo_v) avatarFaces.set(id, { avatar: m.avatar || "", photo_v: m.photo_v || "", locked: Boolean(m.avatar_locked) });
+    else avatarFaces.delete(id);
+    if (m.photo_v) loadAvatarPhoto(id, m.photo_v);
+  });
+}
+
+function clearAvatarFaces() {
+  const root = document.documentElement.style;
+  avatarPhotoLoaded.forEach((_, id) => {
+    root.removeProperty(`--avp-${id}`);
+    root.removeProperty(`--avt-${id}`);
+  });
+  avatarFaces.clear();
+  avatarPhotoLoaded.clear();
+}
+
+function loadAvatarPhoto(id, version) {
+  // With the group's token, never a public address; a 256px JPEG, fetched once per version.
+  if (avatarPhotoLoaded.get(id) === version) return;
+  avatarPhotoLoaded.set(id, version);
+  fetch(`/api/members/${id}/photo?v=${encodeURIComponent(version)}`, { headers: authHeaders({}) })
+    .then((res) => (res.ok ? res.blob() : null))
+    .then((blob) => {
+      if (!blob || avatarPhotoLoaded.get(id) !== version) return;
+      const root = document.documentElement.style;
+      root.setProperty(`--avp-${id}`, `url("${URL.createObjectURL(blob)}")`);
+      root.setProperty(`--avt-${id}`, "transparent");
+    })
+    .catch(() => avatarPhotoLoaded.delete(id));
 }
 
 const CAT_META = {
@@ -655,6 +721,7 @@ function dropGroupAccess() {
   state.members = [];
   state.hiddenMembers = [];
   state.sessions = [];
+  clearAvatarFaces();
   renderGroupBar();
   renderGroupSwitcherBadge();
   renderTabPlaceholders();
@@ -1807,6 +1874,8 @@ function scrollKeyFor(tab) {
 
 function switchTab(tabName, opts = {}) {
   if (!tabName) return;
+  // the profile page sits under the tab bar: a tab tap leaves it
+  if (!document.getElementById("modal-profile")?.classList.contains("hidden")) closeModal("modal-profile");
   if (TAB_ALIASES[tabName]) {
     if (tabName === "history") opts = { ...opts, focus: "history" };
     tabName = TAB_ALIASES[tabName];
@@ -3947,6 +4016,7 @@ async function initApp() {
   bindGroupEvents();
   bindMonetizationEvents();
   bindLoginEvents();
+  bindAvatarEvents();
   bindClaimEvents();
   initScoreboard();
   renderTabPlaceholders();
@@ -3996,6 +4066,7 @@ async function initApp() {
 
 async function loadMembers() {
   const all = await api("/api/members?include_inactive=true");
+  setAvatarFaces(all);
   state.members = all.filter((m) => Number(m.is_active) === 1);
   state.hiddenMembers = all.filter((m) => Number(m.is_active) !== 1);
   renderMembers();
@@ -13482,7 +13553,7 @@ function memberCardHtml(m, hidden) {
   return `
     <div class="member-card ${hidden ? "is-hidden-member" : ""} ${m.claimed ? "has-claim" : ""}">
       <div class="member-card-main">
-        <div class="avatar-circle avatar-member" style="${getAvatarStyle(m.name, m.id)}">${initials}</div>
+        <div class="avatar-circle avatar-member" style="${getAvatarStyle(m.name, m.id)}" ${hidden ? "" : `data-member-face="${m.id}" role="button" tabindex="0" aria-label="Ảnh đại diện của ${escapeHtml(m.name)}"`}>${initials}</div>
         <div class="member-card-text">
           <div class="member-title-row">
             <div class="member-name-wrap">
@@ -22280,6 +22351,7 @@ function openKeoAsk(token) {
   fillLevelSelect("select-keo-level", profile.level || "", "Không ghi");
   document.getElementById("input-keo-note").value = "";
   document.getElementById("input-keo-contact").value = "";
+  syncKeoAttach();
   document.getElementById("keo-request-promise").textContent = `Trưởng nhóm duyệt xong bạn mới có chỗ (người quen của nhóm được nhận ngay). Đã nhận là hứa với nhóm — bận thì bấm “Nhường chỗ” trước ${it.notice_hours || 6} tiếng nhé.`;
   document.getElementById("keo-request-error").classList.add("hidden");
   openModal("modal-keo-request");
@@ -22304,6 +22376,7 @@ async function submitKeoAsk(e) {
     level: document.getElementById("select-keo-level").value,
     note: document.getElementById("input-keo-note").value.trim(),
     contact: document.getElementById("input-keo-contact").value.trim(),
+    with_profile: Boolean(document.getElementById("input-keo-with-profile")?.checked && !document.getElementById("keo-attach")?.classList.contains("hidden")),
   };
   const btn = document.getElementById("btn-keo-request");
   btn.disabled = true;
@@ -22375,10 +22448,6 @@ function keoManageHtml(s) {
   if (!keoOn() || !s.is_owner || s.session_id) return "";
   const k = keoSheet(s.id) || { listed: false, pending: [], decided: [] };
   const rec = keoState.host?.record;
-  const who = (r) =>
-    `<b>${escapeHtml(r.name)}</b>${
-      r.gender || r.level ? ` <span class="signup-level-pill">${escapeHtml([r.gender === "f" ? "Nữ" : r.gender === "m" ? "Nam" : "", r.level].filter(Boolean).join(" · "))}</span>` : ""
-    }`;
   return `
     <div class="keo-host-box sf-group">
       <label class="sf-row sf-switch-row">
@@ -22388,19 +22457,8 @@ function keoManageHtml(s) {
       </label>
       ${
         k.pending.length
-          ? `<ul class="keo-requests">${k.pending
-              .map(
-                (r) => `<li>
-                  <span>${who(r)}${r.note ? `<br /><small>“${escapeHtml(r.note)}”</small>` : ""}${r.contact ? `<br /><small class="muted">${escapeHtml(r.contact)}</small>` : ""}</span>
-                  <span class="keo-request-actions">
-                    ${r.zalo_url ? `<a class="btn btn-ghost btn-xs" href="${escapeHtml(r.zalo_url)}" target="_blank" rel="noopener">Zalo</a>` : ""}
-                    <button type="button" class="btn btn-primary btn-xs" data-keo-approve="${r.id}">Nhận</button>
-                    <button type="button" class="btn btn-ghost btn-xs" data-keo-decline="${r.id}">Không nhận</button>
-                    <button type="button" class="btn btn-ghost btn-xs" data-keo-decline="${r.id}" data-block="1" title="Không nhận và chặn máy này xin vào nhóm">Chặn</button>
-                  </span>
-                </li>`
-              )
-              .join("")}</ul>`
+          ? `<ul class="keo-requests keo-reqs">${k.pending.map(keoRequestRowHtml).join("")}</ul>
+             <p class="muted small keo-req-hint">Chạm vào một người để xem đủ hồ sơ trước khi nhận. Người không cho xem số liệu chỉ hiện phần họ tự ghi.</p>`
           : k.listed
           ? `<p class="muted small">Chưa có ai xin vào. Người được nhận sẽ vào danh sách như người ghi tên qua link.</p>`
           : ""
@@ -26728,6 +26786,7 @@ async function loadLoginState() {
     loginState.hostLogin = Boolean(p.host_login);
     const me = await loginApi("/api/account", { method: "GET" });
     loginState.account = me.account || null;
+    resetProfileCache();
     loginState.groups = Array.isArray(me.groups) ? me.groups : [];
   } catch (_) {}
   loginState.loaded = true;
@@ -26860,6 +26919,7 @@ async function answerMerge(accept) {
   try {
     const body = await loginApi("/api/auth/merge", { method: "POST", body: JSON.stringify({ accept }) });
     loginState.account = body.account || null;
+    resetProfileCache();
     loginState.groups = Array.isArray(body.groups) ? body.groups : [];
     closeModal("modal-login-merge");
     // A "no" may be a shared phone: its groups stay with the other account.
@@ -26880,6 +26940,7 @@ async function logoutLogin() {
     await loginApi("/api/auth/logout", { method: "POST" });
   } catch (_) {}
   loginState.account = null;
+  resetProfileCache();
   loginState.groups = [];
   renderLoginUi();
   loadClaims();
@@ -26895,6 +26956,7 @@ async function deleteLoginAccount() {
   try {
     await loginApi("/api/account", { method: "DELETE" });
     loginState.account = null;
+    resetProfileCache();
     loginState.groups = [];
     renderLoginUi();
     loadClaims();
@@ -26982,6 +27044,7 @@ function renderAccountCard() {
       <h3>Tài khoản: ${escapeHtml(acc.name || "bạn")}</h3>
       <p class="muted small">Đăng nhập bằng ${(acc.methods || []).map((m) => `<span class="account-method">${escapeHtml(m.label)}</span>`).join(" ")}</p>
     </div></div>
+    ${profileRowHtml()}
     ${claimAccountRowHtml()}
     ${groups.length ? `<p class="small" style="margin:8px 0 4px;">Nhóm của bạn chưa mở trên máy này:</p><div class="account-groups">${loginGroupsHtml(groups)}</div>` : ""}
     <div class="account-actions">
@@ -27722,3 +27785,1376 @@ function bindClaimEvents() {
 }
 
 document.addEventListener("DOMContentLoaded", initApp);
+
+// ===== Ảnh đại diện + Hồ sơ của tôi (17/12/2026, owner approved mockups a0–a5, b3) =====
+// A character anyone in the group may pick for a name nobody holds; a logged-in person's own
+// profile (photo they cut into the circle themselves, what they say about their game, and the
+// facts the app recorded) shows on the names they hold and, when they tick it, to the host of
+// a Tìm kèo they ask to join. Photos never travel by a public address.
+
+const profileState = { data: null, photoUrl: "", photoV: "", coverUrl: "", coverV: "", loading: false };
+
+function resetProfileCache() {
+  if (profileState.photoUrl) URL.revokeObjectURL(profileState.photoUrl);
+  if (profileState.coverUrl) URL.revokeObjectURL(profileState.coverUrl);
+  Object.assign(profileState, { data: null, photoUrl: "", photoV: "", coverUrl: "", coverV: "" });
+  if (typeof pfState !== "undefined") resetPfStories();
+}
+const PROFILE_LEVEL_TEXT = {
+  Y: "Mới chơi, đang tập đánh qua lại.",
+  TBY: "Đánh qua lại được, còn hay hỏng cầu.",
+  TB: "Đánh đều, biết đánh đôi cơ bản.",
+  "TB+": "Đánh đều tay, có kỹ thuật cơ bản, đỡ được cầu nhanh.",
+  TBK: "Đập, bỏ nhỏ, phòng thủ khá; đánh phong trào tốt.",
+  K: "Kỹ thuật tốt, hay đánh giải phong trào.",
+};
+const PROFILE_LEVELS = ["Y", "TBY", "TB", "TB+", "TBK", "K"];
+const PROFILE_PLAYS = { d: "Đôi", s: "Đơn", x: "Đôi nam nữ" };
+const PROFILE_DAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+const PROFILE_PARTS = { sang: "Sáng", chieu: "Chiều", toi: "Tối" };
+
+async function loadProfile(force = false) {
+  if (!loginState.account) {
+    profileState.data = null;
+    return null;
+  }
+  if (profileState.data && !force) return profileState.data;
+  try {
+    const data = await loginApi("/api/profile");
+    profileState.data = data && data.logged_in ? data : null;
+  } catch (_) {
+    profileState.data = null;
+  }
+  await Promise.all([loadOwnPhoto(), loadOwnCover()]);
+  return profileState.data;
+}
+
+async function loadOwnPhoto() {
+  const v = profileState.data?.profile?.photo_v || "";
+  if (v === profileState.photoV) return;
+  if (profileState.photoUrl) URL.revokeObjectURL(profileState.photoUrl);
+  profileState.photoUrl = "";
+  profileState.photoV = v;
+  if (!v) return;
+  try {
+    const res = await fetch(`/api/profile/photo?v=${encodeURIComponent(v)}`, { credentials: "same-origin" });
+    if (res.ok) profileState.photoUrl = URL.createObjectURL(await res.blob());
+  } catch (_) {}
+}
+
+function profileName() {
+  const mine = myClaim();
+  if (mine && mine.status === "approved" && mine.member_name) return mine.member_name;
+  return loginState.account?.name || profileState.data?.name || "Bạn";
+}
+
+function playsText(plays) {
+  return (plays || []).map((p) => PROFILE_PLAYS[p]).filter(Boolean).join(" · ");
+}
+
+function freeTimeText(free) {
+  const days = (free?.days || []).join(", ");
+  const parts = (free?.parts || []).map((p) => PROFILE_PARTS[p]).filter(Boolean).join(", ");
+  return [parts, days].filter(Boolean).join(" · ");
+}
+
+// A face outside the member list (picker previews, a Tìm kèo request): character or photo URL.
+function faceStyle(face, name) {
+  if (face?.photoUrl) return `background: url('${face.photoUrl}') center / cover no-repeat, var(--chip); color: transparent;`;
+  if (face?.photoVar) {
+    const ch = parseAvatar(face.avatar);
+    const under = ch ? `url('${avatarCharUrl(ch.kind)}')` : "none";
+    return `background: var(${face.photoVar}, ${under}) center / cover no-repeat, ${ch ? AVATAR_BGS[ch.bg] : "var(--chip)"}; color: ${ch ? "transparent" : "var(--text-2)"};`;
+  }
+  const ch = parseAvatar(face?.avatar);
+  if (ch) return `background: url('${avatarCharUrl(ch.kind)}') center / cover no-repeat, ${AVATAR_BGS[ch.bg]}; color: transparent;`;
+  return getAvatarStyle(name, null);
+}
+
+function faceHtml(face, name, size, cls = "") {
+  return `<span class="face ${cls}" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.36)}px;${faceStyle(face, name)}" aria-hidden="true">${escapeHtml(
+    getInitials(name || "?")
+  )}</span>`;
+}
+
+// ---------- a2: chọn ảnh đại diện ----------
+const avatarPick = { target: null, name: "", tab: "char", code: "", use: "char", hadPhoto: false, hadPhotoUrl: "", blob: null, blobUrl: "", allowPhoto: false, lockText: "", saving: false };
+
+function memberById(id) {
+  return [...(state.members || []), ...(state.hiddenMembers || [])].find((m) => Number(m.id) === Number(id)) || null;
+}
+
+async function openAvatarPicker(target) {
+  const pick = avatarPick;
+  if (pick.blobUrl) URL.revokeObjectURL(pick.blobUrl);
+  Object.assign(pick, { target, tab: "char", blob: null, blobUrl: "", saving: false, hadPhoto: false, hadPhotoUrl: "", lockText: "", allowPhoto: false });
+  if (target.type === "member") {
+    const m = memberById(target.id);
+    if (!m) return;
+    const face = avatarFaces.get(Number(m.id));
+    pick.name = m.name;
+    if (face?.locked && !claimIsMine(m.id)) {
+      showToast(`Tên ${m.name} đã có người giữ — chỉ người đó đổi ảnh đại diện.`);
+      return;
+    }
+    if (claimIsMine(m.id)) {
+      target = pick.target = { type: "profile", memberId: m.id };
+    } else {
+      pick.code = face?.avatar || "";
+      pick.use = "char";
+      pick.lockText = loginState.account
+        ? "Nhận tên này trong nhóm (host duyệt một lần) rồi mới dùng ảnh thật được — để chỉ bạn đổi được ảnh của mình."
+        : "Ảnh thật cần đăng nhập và nhận tên của bạn trong nhóm — để chỉ bạn đổi được ảnh của mình.";
+    }
+  }
+  if (target.type === "profile") {
+    const data = await loadProfile(true);
+    if (!data) {
+      openLogin("account");
+      return;
+    }
+    pick.name = profileName();
+    pick.code = data.profile.avatar || "";
+    pick.allowPhoto = true;
+    pick.hadPhoto = Boolean(data.profile.photo_v);
+    pick.hadPhotoUrl = profileState.photoUrl;
+    pick.use = pick.hadPhoto ? "photo" : "char";
+    pick.tab = pick.hadPhoto ? "photo" : "char";
+  }
+  if (!parseAvatar(pick.code) && pick.use === "char") pick.code = "";
+  renderAvatarPicker();
+  openModal("modal-avatar");
+  trackMonetizationEvent("profile_view", "avatar_open");
+}
+
+function avatarPickFace() {
+  const p = avatarPick;
+  if (p.use === "photo") {
+    const url = p.blobUrl || p.hadPhotoUrl;
+    if (url) return { photoUrl: url };
+  }
+  return { avatar: p.code };
+}
+
+function renderAvatarPicker() {
+  const p = avatarPick;
+  const face = avatarPickFace();
+  document.getElementById("avp-previews").innerHTML = `
+    <div class="avp-prev"><span class="avp-ring">${faceHtml(face, p.name, 84)}</span><small>Hồ sơ</small></div>
+    <div class="avp-prev">${faceHtml(face, p.name, 44)}<small>Tin</small></div>
+    <div class="avp-prev">${faceHtml(face, p.name, 30)}<small>Danh sách</small></div>`;
+  document.querySelectorAll("#avp-seg [data-avp-tab]").forEach((b) => b.classList.toggle("on", b.dataset.avpTab === p.tab));
+  const body = document.getElementById("avp-body");
+  if (p.tab === "char") {
+    const cur = parseAvatar(p.code);
+    const bg = cur ? cur.bg : 0;
+    body.innerHTML = `<div class="avp-grid">${AVATAR_KINDS.map((k, i) => {
+      const on = p.use === "char" && cur && cur.kind === k;
+      const disc = on ? bg : i % AVATAR_BGS.length;
+      return `<button type="button" class="avp-cell${on ? " on" : ""}" data-avp-kind="${k}" aria-pressed="${on ? "true" : "false"}">
+        <span class="avp-pick">${faceHtml({ avatar: `${k}.${disc}` }, AVATAR_LABELS[k], 58)}</span>${escapeHtml(AVATAR_LABELS[k])}</button>`;
+    }).join("")}</div>
+    <div class="avp-dots" role="radiogroup" aria-label="Màu nền">${AVATAR_BGS.map(
+      (c, i) => `<button type="button" class="avp-dot${cur && cur.bg === i ? " on" : ""}" style="background:${c}" data-avp-bg="${i}" aria-label="Màu ${i + 1}"></button>`
+    ).join("")}</div>
+    ${p.use === "char" && p.hadPhoto ? `<p class="avp-note">Lưu sẽ thay ảnh của bạn bằng nhân vật này.</p>` : ""}`;
+    return;
+  }
+  if (!p.allowPhoto) {
+    body.innerHTML = `<div class="avp-lock">${iconImg("key", "ico-lg")}<p>${escapeHtml(p.lockText)}</p>
+      ${loginState.account ? "" : `<button type="button" class="btn btn-primary btn-sm" data-open-login="account">Đăng nhập</button>`}</div>`;
+    return;
+  }
+  const url = p.blobUrl || p.hadPhotoUrl;
+  body.innerHTML = `<div class="avp-photo">
+      ${url ? faceHtml({ photoUrl: url }, p.name, 132, p.use === "photo" ? "is-on" : "") : `<span class="avp-photo-empty">${iconImg("picture", "ico-lg")}</span>`}
+      <div class="avp-photo-btns">
+        <button type="button" class="btn btn-primary" data-avp="file">Chọn ảnh có sẵn</button>
+        <button type="button" class="btn btn-secondary" data-avp="camera">Chụp ảnh</button>
+        ${url && p.use === "photo" ? `<button type="button" class="btn btn-ghost btn-sm" data-avp="nophoto">Bỏ ảnh, dùng nhân vật</button>` : ""}
+      </div>
+      <p class="avp-note">Bạn tự căn ảnh vào khung tròn. Ảnh thu nhỏ còn 256×256 trên máy bạn, không kèm vị trí chụp. Chỉ người trong nhóm của bạn thấy.</p>
+    </div>`;
+}
+
+async function saveAvatarPicker() {
+  const p = avatarPick;
+  if (p.saving) return;
+  const code = parseAvatar(p.code) ? p.code : "";
+  p.saving = true;
+  const btn = document.querySelector('[data-avp="save"]');
+  if (btn) btn.disabled = true;
+  try {
+    if (p.target.type === "member") {
+      await api(`/api/members/${p.target.id}/avatar`, { method: "PUT", body: JSON.stringify({ avatar: code }) });
+    } else {
+      if (p.use === "photo" && p.blob) {
+        await loginApi("/api/profile/photo", { method: "POST", body: JSON.stringify({ photo: await blobToDataUrl(p.blob) }) });
+      } else if (p.use === "char" && p.hadPhoto) {
+        await loginApi("/api/profile/photo", { method: "DELETE" });
+      }
+      if (p.use === "char" || !p.hadPhoto) {
+        if (p.target.memberId && state.group) {
+          await api(`/api/members/${p.target.memberId}/avatar`, { method: "PUT", body: JSON.stringify({ avatar: code }) });
+        } else {
+          await loginApi("/api/profile", { method: "PUT", body: JSON.stringify(profileBody({ avatar: code })) });
+        }
+      }
+      await loadProfile(true);
+    }
+    closeModal("modal-avatar");
+    showToast("Đã lưu ảnh đại diện");
+    trackMonetizationEvent("profile_view", p.use === "photo" && p.blob ? "avatar_photo" : "avatar_char");
+    if (state.group) loadMembers().catch(() => {});
+    renderProfileViews();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    p.saving = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+function profileBody(over = {}) {
+  const pr = profileState.data?.profile || {};
+  return {
+    avatar: pr.avatar || "",
+    level: pr.level || "",
+    plays: pr.plays || [],
+    area: pr.area || "",
+    free_time: pr.free_time || { days: [], parts: [] },
+    intro: pr.intro || "",
+    share_stats: pr.share_stats !== false,
+    cover: pr.cover || "",
+    ...over,
+  };
+}
+
+// ---------- a3 / d4: căn ảnh vào khung (tròn cho ảnh đại diện, 16:9 cho ảnh bìa) ----------
+const cropState = { mode: "avatar", img: null, url: "", w: 0, h: 0, rot: 0, s: 1, sMin: 1, tx: 0, ty: 0, D: 280, fw: 280, fh: 280, pointers: new Map(), pinch: null };
+const CROP_EL = {
+  avatar: { modal: "modal-avatar-crop", stage: "crop-stage", img: "crop-img", frame: "crop-ring", range: "crop-range" },
+  cover: { modal: "modal-cover-crop", stage: "cover-stage", img: "cover-img", frame: "cover-frame", range: "cover-range" },
+};
+
+function openCrop(file, mode) {
+  if (!file || !/^image\//.test(file.type || "image/")) {
+    showToast("Chọn một tấm ảnh nhé.");
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    if (cropState.url) URL.revokeObjectURL(cropState.url);
+    Object.assign(cropState, { mode, img, url, w: img.naturalWidth, h: img.naturalHeight, rot: 0, tx: 0, ty: 0 });
+    const el = CROP_EL[mode];
+    document.querySelectorAll(`#${el.modal} .crop-img`).forEach((x) => (x.src = url));
+    if (mode === "avatar") {
+      const pill = document.querySelector("#crop-prev .crop-pill b");
+      if (pill) pill.textContent = avatarPick.name || "Bạn";
+    } else {
+      fillCoverCropPreview();
+    }
+    openModal(el.modal);
+    requestAnimationFrame(() => {
+      layoutCrop();
+      cropState.s = cropState.sMin;
+      renderCrop();
+    });
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    showToast("Không mở được ảnh này. Thử ảnh khác nhé.");
+  };
+  img.src = url;
+}
+
+function openAvatarCrop(file) {
+  openCrop(file, "avatar");
+}
+
+function cropDims() {
+  const turned = cropState.rot % 180 !== 0;
+  return turned ? [cropState.h, cropState.w] : [cropState.w, cropState.h];
+}
+
+function layoutCrop() {
+  const el = CROP_EL[cropState.mode];
+  const stage = document.getElementById(el.stage);
+  if (!stage || !cropState.img) return;
+  const frame = document.getElementById(el.frame);
+  if (cropState.mode === "cover") {
+    let fw = Math.min(stage.clientWidth - 32, 560);
+    if ((fw * 9) / 16 > stage.clientHeight - 56) fw = ((stage.clientHeight - 56) * 16) / 9;
+    fw = Math.max(200, fw);
+    Object.assign(cropState, { fw, fh: (fw * 9) / 16 });
+  } else {
+    const D = Math.max(160, Math.min(stage.clientWidth - 48, stage.clientHeight - 24, 320));
+    Object.assign(cropState, { D, fw: D, fh: D });
+  }
+  frame.style.width = `${cropState.fw}px`;
+  frame.style.height = `${cropState.fh}px`;
+  const under = cropState.mode === "cover" && document.getElementById("cover-under");
+  if (under) under.style.top = `${stage.clientHeight / 2 + cropState.fh / 2 + 10}px`;
+  const [rw, rh] = cropDims();
+  cropState.sMin = Math.max(cropState.fw / rw, cropState.fh / rh);
+}
+
+function clampCrop() {
+  const c = cropState;
+  c.s = Math.min(Math.max(c.s, c.sMin), c.sMin * 4);
+  const [rw, rh] = cropDims();
+  const mx = Math.max(0, (rw * c.s - c.fw) / 2);
+  const my = Math.max(0, (rh * c.s - c.fh) / 2);
+  c.tx = Math.min(mx, Math.max(-mx, c.tx));
+  c.ty = Math.min(my, Math.max(-my, c.ty));
+}
+
+function cropTransform(k) {
+  const c = cropState;
+  return `translate(-50%, -50%) translate(${c.tx * k}px, ${c.ty * k}px) rotate(${c.rot}deg) scale(${c.s * k})`;
+}
+
+function renderCrop() {
+  clampCrop();
+  const c = cropState;
+  const el = CROP_EL[c.mode];
+  const main = document.getElementById(el.img);
+  main.style.width = `${c.w}px`;
+  main.style.height = `${c.h}px`;
+  main.style.transform = cropTransform(1);
+  const place = (img, k) => {
+    img.style.width = `${c.w}px`;
+    img.style.height = `${c.h}px`;
+    img.style.transform = cropTransform(k);
+  };
+  if (c.mode === "cover") {
+    const box = document.getElementById("cover-prev");
+    if (box) place(box.querySelector("img"), box.clientWidth / c.fw);
+  } else {
+    document.querySelectorAll("#crop-prev [data-crop-size]").forEach((box) => place(box.querySelector("img"), Number(box.dataset.cropSize) / c.D));
+  }
+  const range = document.getElementById(el.range);
+  if (range && document.activeElement !== range) range.value = String(Math.round(((c.s / c.sMin - 1) / 3) * 100));
+}
+
+function bindCropStage() {
+  Object.values(CROP_EL).forEach((el) => {
+    const stage = document.getElementById(el.stage);
+    if (!stage || stage.dataset.bound) return;
+    stage.dataset.bound = "1";
+    stage.addEventListener("pointerdown", (e) => {
+      stage.setPointerCapture?.(e.pointerId);
+      cropState.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (cropState.pointers.size === 2) {
+        const [a, b] = [...cropState.pointers.values()];
+        cropState.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: cropState.s };
+      }
+    });
+    stage.addEventListener("pointermove", (e) => {
+      const prev = cropState.pointers.get(e.pointerId);
+      if (!prev) return;
+      const now = { x: e.clientX, y: e.clientY };
+      cropState.pointers.set(e.pointerId, now);
+      if (cropState.pointers.size >= 2 && cropState.pinch) {
+        const [a, b] = [...cropState.pointers.values()];
+        cropState.s = cropState.pinch.s * (Math.hypot(a.x - b.x, a.y - b.y) / cropState.pinch.d);
+      } else {
+        cropState.tx += now.x - prev.x;
+        cropState.ty += now.y - prev.y;
+      }
+      renderCrop();
+    });
+    const end = (e) => {
+      cropState.pointers.delete(e.pointerId);
+      if (cropState.pointers.size < 2) cropState.pinch = null;
+    };
+    stage.addEventListener("pointerup", end);
+    stage.addEventListener("pointercancel", end);
+    stage.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        cropState.s *= e.deltaY < 0 ? 1.08 : 1 / 1.08;
+        renderCrop();
+      },
+      { passive: false }
+    );
+    document.getElementById(el.range)?.addEventListener("input", (e) => {
+      cropState.s = cropState.sMin * (1 + (3 * Number(e.target.value || 0)) / 100);
+      renderCrop();
+    });
+  });
+}
+
+function cropToBlob() {
+  const c = cropState;
+  const ow = c.mode === "cover" ? 1280 : 256;
+  const oh = c.mode === "cover" ? 720 : 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = ow;
+  canvas.height = oh;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, ow, oh);
+  const k = ow / c.fw;
+  ctx.translate(ow / 2 + c.tx * k, oh / 2 + c.ty * k);
+  ctx.rotate((c.rot * Math.PI) / 180);
+  ctx.scale(c.s * k, c.s * k);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(c.img, -c.w / 2, -c.h / 2);
+  const encode = (q) => new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", q));
+  if (c.mode !== "cover") return encode(0.86);
+  // the server takes up to ~400 KB; a busy photo at .82 can pass that
+  return encode(0.82).then((blob) => (blob && blob.size > 380000 ? encode(0.68) : blob));
+}
+
+async function finishCrop() {
+  const blob = await cropToBlob();
+  if (!blob) {
+    showToast("Không cắt được ảnh này.");
+    return;
+  }
+  if (cropState.mode === "cover") {
+    if (coverPick.blobUrl) URL.revokeObjectURL(coverPick.blobUrl);
+    Object.assign(coverPick, { blob, blobUrl: URL.createObjectURL(blob), use: "photo", tab: "photo" });
+    closeModal("modal-cover-crop");
+    renderCoverPicker();
+    return;
+  }
+  if (avatarPick.blobUrl) URL.revokeObjectURL(avatarPick.blobUrl);
+  avatarPick.blob = blob;
+  avatarPick.blobUrl = URL.createObjectURL(blob);
+  avatarPick.use = "photo";
+  avatarPick.tab = "photo";
+  closeModal("modal-avatar-crop");
+  renderAvatarPicker();
+}
+
+// ---------- b3: sửa hồ sơ ----------
+const profileEdit = { level: "", plays: [], days: [], parts: [] };
+
+async function openProfileEdit() {
+  const data = await loadProfile(true);
+  if (!data) {
+    openLogin("account");
+    return;
+  }
+  const pr = data.profile;
+  Object.assign(profileEdit, { level: pr.level || "", plays: [...(pr.plays || [])], days: [...(pr.free_time?.days || [])], parts: [...(pr.free_time?.parts || [])] });
+  document.getElementById("pe-area").value = pr.area || "";
+  document.getElementById("pe-intro").value = pr.intro || "";
+  renderProfileEdit();
+  openModal("modal-profile-edit");
+}
+
+function renderProfileEdit() {
+  const e = profileEdit;
+  const face = profileState.photoUrl ? { photoUrl: profileState.photoUrl } : { avatar: profileState.data?.profile?.avatar };
+  document.getElementById("pe-face").innerHTML = faceHtml(face, profileName(), 58);
+  document.getElementById("pe-name").textContent = profileName();
+  document.getElementById("pe-level").innerHTML = PROFILE_LEVELS.map(
+    (l) => `<button type="button" class="${e.level === l ? "on" : ""}" data-pe-level="${l}" aria-pressed="${e.level === l}">${l}</button>`
+  ).join("");
+  document.getElementById("pe-level-text").textContent = e.level ? `${e.level}: ${PROFILE_LEVEL_TEXT[e.level]}` : "Chọn trình độ bạn thấy đúng nhất. Host vẫn tự xem trước khi nhận.";
+  const chip = (on, attr, label) => `<button type="button" class="pe-chip${on ? " on" : ""}" ${attr} aria-pressed="${on}">${label}</button>`;
+  document.getElementById("pe-plays").innerHTML = Object.entries(PROFILE_PLAYS).map(([k, label]) => chip(e.plays.includes(k), `data-pe-play="${k}"`, label)).join("");
+  document.getElementById("pe-days").innerHTML = PROFILE_DAYS.map((d) => chip(e.days.includes(d), `data-pe-day="${d}"`, d)).join("");
+  document.getElementById("pe-parts").innerHTML = Object.entries(PROFILE_PARTS).map(([k, label]) => chip(e.parts.includes(k), `data-pe-part="${k}"`, label)).join("");
+  const intro = document.getElementById("pe-intro");
+  document.getElementById("pe-intro-count").textContent = `${intro.value.length}/80`;
+}
+
+async function saveProfileEdit() {
+  const btn = document.querySelector('[data-pe="save"]');
+  if (btn) btn.disabled = true;
+  try {
+    profileState.data = await loginApi("/api/profile", {
+      method: "PUT",
+      body: JSON.stringify(
+        profileBody({
+          level: profileEdit.level,
+          plays: profileEdit.plays,
+          area: document.getElementById("pe-area").value.trim(),
+          free_time: { days: profileEdit.days, parts: profileEdit.parts },
+          intro: document.getElementById("pe-intro").value.trim(),
+        })
+      ),
+    });
+    closeModal("modal-profile-edit");
+    showToast("Đã lưu hồ sơ");
+    renderProfileViews();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function toggleIn(list, value) {
+  const i = list.indexOf(value);
+  if (i >= 0) list.splice(i, 1);
+  else list.push(value);
+}
+
+// ---------- a4 / a5: host xem hồ sơ người xin vào kèo ----------
+const keoPhotoLoaded = new Map();
+
+function loadKeoPhoto(id, version) {
+  if (!version || keoPhotoLoaded.get(id) === version) return;
+  keoPhotoLoaded.set(id, version);
+  fetch(`/api/keo/host/requests/${id}/photo?v=${encodeURIComponent(version)}`, { headers: authHeaders({}) })
+    .then((res) => (res.ok ? res.blob() : null))
+    .then((blob) => {
+      if (!blob) return;
+      document.documentElement.style.setProperty(`--avk-${id}`, `url("${URL.createObjectURL(blob)}")`);
+    })
+    .catch(() => keoPhotoLoaded.delete(id));
+}
+
+function keoFace(r) {
+  const pr = r.profile;
+  if (!pr) return { avatar: "" };
+  if (pr.photo_v) {
+    loadKeoPhoto(r.id, pr.photo_v);
+    return { avatar: pr.avatar, photoVar: `--avk-${r.id}` };
+  }
+  return { avatar: pr.avatar };
+}
+
+function keoFactsLine(facts) {
+  if (!facts) return { text: "Không chia sẻ số liệu", ok: false };
+  if (!facts.sessions) return { text: "Mới dùng app · chưa có số liệu", ok: false };
+  const asked = facts.recent + facts.late + facts.no_show;
+  return { text: `✓ ${facts.sessions} buổi${asked ? ` · đúng hẹn ${facts.recent}/${asked}` : " đã đánh"}`, ok: true };
+}
+
+function keoRequestRowHtml(r) {
+  const pr = r.profile;
+  const level = (pr && pr.level) || r.level;
+  const bits = [level, pr ? playsText(pr.plays).split(" · ")[0] : r.gender === "f" ? "Nữ" : r.gender === "m" ? "Nam" : "", pr?.area].filter(Boolean);
+  const line = pr ? keoFactsLine(pr.facts) : null;
+  return `<li class="keo-req">
+      <button type="button" class="keo-req-open" data-keo-open="${r.id}" aria-label="Xem hồ sơ ${escapeHtml(r.name)}">${faceHtml(keoFace(r), r.name, 46)}</button>
+      <div class="keo-req-text">
+        <button type="button" class="keo-req-name" data-keo-open="${r.id}"><b>${escapeHtml(r.name)}</b></button>
+        ${bits.length ? `<small>${escapeHtml(bits.join(" · "))}</small>` : ""}
+        ${line ? `<small class="${line.ok ? "keo-ok" : "keo-new"}">${escapeHtml(line.text)}</small>` : r.note ? `<small>“${escapeHtml(r.note)}”</small>` : `<small class="keo-new">Không gửi kèm hồ sơ</small>`}
+        <span class="keo-req-btns">
+          <button type="button" class="btn btn-primary btn-xs" data-keo-approve="${r.id}">Nhận</button>
+          <button type="button" class="btn btn-secondary btn-xs" data-keo-decline="${r.id}">Không nhận</button>
+        </span>
+      </div>
+      <button type="button" class="keo-req-chev" data-keo-open="${r.id}" aria-hidden="true" tabindex="-1">›</button>
+    </li>`;
+}
+
+function keoRequestById(id) {
+  const sheets = keoState.host?.sheets || {};
+  for (const sid of Object.keys(sheets)) {
+    const r = [...(sheets[sid].pending || []), ...(sheets[sid].decided || [])].find((x) => Number(x.id) === Number(id));
+    if (r) return { r, sid: Number(sid) };
+  }
+  return null;
+}
+
+// Nhóm → Cài đặt → Tài khoản: one row for "Hồ sơ của tôi" → the profile page (d1).
+function profileRowHtml() {
+  if (!loginState.account) return "";
+  if (!profileState.data) {
+    if (!profileState.loading) {
+      profileState.loading = true;
+      loadProfile()
+        .then(() => renderAccountCard())
+        .finally(() => (profileState.loading = false));
+    }
+    return "";
+  }
+  const pr = profileState.data.profile;
+  const face = profileState.photoUrl ? { photoUrl: profileState.photoUrl } : { avatar: pr.avatar };
+  const bits = [pr.level, playsText(pr.plays), pr.area].filter(Boolean).join(" · ");
+  return `<button type="button" class="ck-mini pf-row" data-open-profile>${faceHtml(face, profileName(), 40)}<div><strong>Hồ sơ của tôi</strong>
+      <small>${escapeHtml(bits || "Thêm ảnh, trình độ — host Tìm kèo dễ nhận hơn")}</small></div><span class="pf-chev" aria-hidden="true">›</span></button>`;
+}
+
+function renderProfileViews() {
+  renderProfilePage();
+  renderAccountCard();
+}
+
+// ---------- d1 / d2: trang hồ sơ kiểu TikTok (owner approved set D, 17/12/2026) ----------
+const COVER_KINDS = ["keo", "dem", "hoanghon", "la", "keongot", "san"];
+const COVER_LABELS = { keo: "Quả cầu bay", dem: "Sân đêm", hoanghon: "Hoàng hôn", la: "Lá non", keongot: "Kẹo ngọt", san: "Sân cầu" };
+const PF_ICON = {
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+  pen: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  img: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M5 17l4.5-4.5 3 3 2.5-2.5 4 4"/></svg>',
+  zalo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>',
+  chart: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#19b98e" stroke-width="2.6" stroke-linecap="round"><path d="M5 19V13M12 19V8M19 19V4"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#5aa9ff" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 5v14M12 5v14M18 5v14"/></svg>',
+  racket:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="15" cy="8" rx="5.2" ry="6.4" transform="rotate(40 15 8)"/><path d="M12.2 4.6l5.6 6.6M10.6 7.4l5 5.8M13.6 3.6l-3.4 4M17.6 6.6l-3.6 4.2" stroke-width="1.1"/><path d="M11.2 12.2l-1.6 2.2 1.4 1.2"/><path d="M9.8 14.2L4.2 20.6" stroke-width="3.2"/></svg>',
+  play: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M10 9.2v5.6l4.6-2.8z" fill="currentColor"/></svg>',
+  views: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+};
+PF_ICON.racketLilac = PF_ICON.racket.replace("<svg", '<svg width="16" height="16" style="color:#c78bff"');
+
+const pfState = { tab: "tin", stories: null, maxPins: 3, loading: null, photos: new Map() };
+
+function resetPfStories() {
+  pfState.photos.forEach((url) => URL.revokeObjectURL(url));
+  pfState.photos.clear();
+  Object.assign(pfState, { stories: null, loading: null });
+}
+
+async function loadOwnCover() {
+  const v = profileState.data?.profile?.cover_v || "";
+  if (v === profileState.coverV) return;
+  if (profileState.coverUrl) URL.revokeObjectURL(profileState.coverUrl);
+  profileState.coverUrl = "";
+  profileState.coverV = v;
+  if (!v) return;
+  try {
+    const res = await fetch(`/api/profile/cover?v=${encodeURIComponent(v)}`, { credentials: "same-origin" });
+    if (res.ok) profileState.coverUrl = URL.createObjectURL(await res.blob());
+  } catch (_) {}
+}
+
+function coverPresetUrl(kind) {
+  return `/static/img/covers/${COVER_KINDS.includes(kind) ? kind : "keo"}.svg`;
+}
+
+function coverImgHtml(url) {
+  return `<img class="pf-cover-img" src="${escapeHtml(url)}" alt="" draggable="false" />`;
+}
+
+function ownCoverUrl() {
+  return profileState.coverUrl || coverPresetUrl(profileState.data?.profile?.cover);
+}
+
+function ontimeOf(facts) {
+  if (!facts) return null;
+  const asked = (facts.recent || 0) + (facts.late || 0) + (facts.no_show || 0);
+  return asked ? { done: facts.recent || 0, asked } : null;
+}
+
+// "Tối T3, T5" — the parts of the day, then the days (the profile keeps them apart)
+function freeChipText(free) {
+  const parts = (free?.parts || []).map((p) => PROFILE_PARTS[p]).filter(Boolean).join(", ");
+  const days = (free?.days || []).join(", ");
+  return [parts, days].filter(Boolean).join(" ");
+}
+
+function pfStatsHtml(items) {
+  return `<div class="pf-stats">${items.map(([n, l]) => `<div><b>${escapeHtml(String(n))}</b><small>${escapeHtml(l)}</small></div>`).join("")}</div>`;
+}
+
+function ownStats(facts) {
+  const on = ontimeOf(facts);
+  return [
+    [facts?.sessions || 0, "Buổi đã đánh"],
+    [facts?.groups || 0, "Nhóm"],
+    [on ? `${Math.round((on.done * 100) / on.asked)}%` : "—", "Đúng hẹn"],
+  ];
+}
+
+// The top every profile shares (d1 and d5): cover fading into the page, name + numbers on the
+// left, a big avatar on the right.
+function pfTopHtml({ cover, name, verified, sub, statsHtml, face, avatarAttr, plus, titleId }) {
+  return `
+    <div class="pf-cover">${coverImgHtml(cover)}</div>
+    <div class="pf-head">
+      <div class="pf-who">
+        <h2 class="pf-name" id="${titleId}"><span>${escapeHtml(name)}</span>${verified ? '<span class="pf-vf" aria-label="Đã đăng nhập">✓</span>' : ""}</h2>
+        ${sub ? `<div class="pf-sub">${sub}</div>` : ""}
+        ${statsHtml}
+      </div>
+      <${avatarAttr ? "button type=\"button\"" : "span"} class="pf-av" ${avatarAttr || ""}>${faceHtml(face, name, 104)}${plus ? '<span class="pf-plus" aria-hidden="true">+</span>' : ""}</${avatarAttr ? "button" : "span"}>
+    </div>`;
+}
+
+async function openProfilePage() {
+  const data = await loadProfile(true);
+  if (!data) {
+    openLogin("account");
+    return;
+  }
+  pfState.tab = pfState.tab || "tin";
+  resetPfStories();
+  openModal("modal-profile");
+  document.getElementById("pf-scroll").scrollTop = 0;
+  renderProfilePage();
+  trackMonetizationEvent("profile_view", "page_open");
+}
+
+function renderProfilePage() {
+  const page = document.getElementById("modal-profile");
+  const el = document.getElementById("pf-body");
+  if (!page || !el || page.classList.contains("hidden")) return;
+  const data = profileState.data;
+  if (!data) {
+    closeModal("modal-profile");
+    return;
+  }
+  const pr = data.profile;
+  const name = profileName();
+  const face = profileState.photoUrl ? { photoUrl: profileState.photoUrl } : { avatar: pr.avatar };
+  const lead = [pr.level, PROFILE_PLAYS[(pr.plays || [])[0]]].filter(Boolean).join(" · ");
+  const free = freeChipText(pr.free_time);
+  el.innerHTML = `
+    <button type="button" class="pf-glass pf-back" data-pf="back" aria-label="Quay lại">${PF_ICON.back}</button>
+    <button type="button" class="pf-glass pf-more" data-pf="more" aria-label="Thêm">${PF_ICON.more}</button>
+    ${pfTopHtml({
+      cover: ownCoverUrl(),
+      name,
+      verified: Number(data.held) > 0,
+      sub: pr.area ? escapeHtml(pr.area) : `<button type="button" class="pf-add" data-pf="edit">+ Thêm khu vực</button>`,
+      statsHtml: pfStatsHtml(ownStats(data.facts)),
+      face,
+      avatarAttr: 'data-pf="avatar" aria-label="Đổi ảnh đại diện"',
+      plus: true,
+      titleId: "pf-name",
+    })}
+    <div class="pf-btns">
+      <button type="button" class="pf-pri" data-pf="edit">${PF_ICON.pen} Sửa hồ sơ</button>
+      <button type="button" class="pf-sec" data-pf="host">${PF_ICON.eye} Host thấy gì</button>
+      <button type="button" class="pf-rnd" data-pf="cover" aria-label="Đổi ảnh bìa">${PF_ICON.img}</button>
+    </div>
+    <p class="pf-bio">${pr.intro ? escapeHtml(pr.intro) : `<button type="button" class="pf-add" data-pf="edit">Viết một câu về lối chơi của bạn</button>`}</p>
+    ${
+      lead || free
+        ? `<div class="pf-chips">${lead ? `<span>${PF_ICON.chart} ${escapeHtml(lead)}</span>` : ""}${free ? `<span>${PF_ICON.clock} ${escapeHtml(free)}</span>` : ""}</div>`
+        : ""
+    }
+    <div class="pf-tabs" role="tablist">
+      <button type="button" role="tab" data-pf-tab="tin" aria-label="Tin" aria-selected="${pfState.tab === "tin"}">${PF_ICON.grid}</button>
+      <button type="button" role="tab" data-pf-tab="loi" aria-label="Lối chơi" aria-selected="${pfState.tab === "loi"}">${PF_ICON.racket}</button>
+    </div>
+    <div class="pf-pane">${pfState.tab === "tin" ? pfTinHtml() : pfPlayHtml()}</div>`;
+}
+
+function pfTinHtml() {
+  const head = `<div class="pf-subrow">${PF_ICON.play} Tin của bạn <small>· người trong nhóm đó mới thấy</small></div>`;
+  const data = profileState.data;
+  if (!Number(data?.held)) {
+    return `${head}<div class="pf-empty">${iconImg("picture", "ico-lg")}<p>Nhận tên của bạn trong nhóm (host duyệt một lần) — Tin bạn đăng sẽ hiện ở đây.</p></div>`;
+  }
+  if (pfState.stories === null) {
+    loadOwnStories();
+    return `${head}<div class="pf-grid pf-grid-wait">${'<span class="pf-tile"></span>'.repeat(3)}</div>`;
+  }
+  if (!pfState.stories.length) {
+    return `${head}<div class="pf-empty">${iconImg("picture", "ico-lg")}<p>Chưa có Tin nào. Đăng Tin ở tab Thành tích — Tin ở lại 24 giờ, ghim thì giữ trên hồ sơ.</p></div>`;
+  }
+  return `${head}<div class="pf-grid">${pfState.stories
+    .map((st) => {
+      const url = pfState.photos.get(`${st.id}:${st.v}`);
+      return `<button type="button" class="pf-tile" data-pf-story="${st.id}" aria-label="Tin ${escapeHtml(st.caption || st.group_name)}">
+        ${url ? `<img src="${escapeHtml(url)}" alt="" draggable="false" />` : ""}
+        ${st.pinned ? "<em>Đã ghim</em>" : ""}<i>${PF_ICON.views}${st.views}</i></button>`;
+    })
+    .join("")}</div>`;
+}
+
+function loadOwnStories() {
+  if (pfState.loading) return pfState.loading;
+  pfState.loading = loginApi("/api/profile/stories")
+    .then((res) => {
+      pfState.stories = res.stories || [];
+      pfState.maxPins = res.max_pins || 3;
+      renderProfilePage();
+      pfState.stories.forEach((st) => loadOwnStoryPhoto(st));
+    })
+    .catch(() => {
+      pfState.stories = [];
+      renderProfilePage();
+    })
+    .finally(() => (pfState.loading = null));
+  return pfState.loading;
+}
+
+function loadOwnStoryPhoto(st) {
+  const key = `${st.id}:${st.v}`;
+  if (pfState.photos.has(key)) return;
+  pfState.photos.set(key, "");
+  fetch(`/api/profile/stories/${st.id}/photo?v=${encodeURIComponent(st.v)}`, { credentials: "same-origin" })
+    .then((res) => (res.ok ? res.blob() : null))
+    .then((blob) => {
+      if (!blob) return;
+      pfState.photos.set(key, URL.createObjectURL(blob));
+      if (pfState.tab === "tin") renderProfilePage();
+    })
+    .catch(() => pfState.photos.delete(key));
+}
+
+function pfPlayHtml() {
+  const data = profileState.data;
+  const pr = data.profile;
+  const f = data.facts || {};
+  const at = PROFILE_LEVELS.indexOf(pr.level);
+  const note = !pr.level
+    ? `Chưa chọn trình độ · <button type="button" class="pf-add" data-pf="edit">Chọn</button>`
+    : f.crowd_level
+      ? `Bạn tự chọn · các nhóm khác chấm <b>${escapeHtml(f.crowd_level)}</b> (${f.crowd_votes} lượt)`
+      : "Bạn tự chọn";
+  return `
+    <div class="pf-card">
+      <div class="pf-card-head"><b>Trình độ</b>${pr.level ? `<span class="pf-lvl">${escapeHtml(pr.level)}</span>` : ""}</div>
+      <div class="pf-meter">${PROFILE_LEVELS.map((_, i) => `<i${at >= 0 && i <= at ? ' class="f"' : ""}></i>`).join("")}</div>
+      <div class="pf-mlab">${PROFILE_LEVELS.map((l) => `<span${l === pr.level ? ' class="on"' : ""}>${l}</span>`).join("")}</div>
+      <div class="pf-note">${note}</div>
+    </div>
+    <div class="pf-card pf-card-row">
+      <span class="pf-ico"><img src="/static/img/icons/racket.svg" width="22" height="22" alt="" /></span>
+      <div><b>${escapeHtml(playsText(pr.plays) || "Chưa chọn")}</b><small>Hay đánh</small></div>
+    </div>`;
+}
+
+// One Tin on the profile: look, pin / unpin, delete (not in the mockups — a plain sheet).
+function openPfStory(id) {
+  const st = (pfState.stories || []).find((x) => Number(x.id) === Number(id));
+  if (!st) return;
+  const url = pfState.photos.get(`${st.id}:${st.v}`);
+  const pins = pfState.stories.filter((x) => x.pinned).length;
+  const when = st.alive ? `còn ${st.hours_left} giờ trong nhóm` : "đã hết 24 giờ trong nhóm";
+  document.getElementById("pfs-body").innerHTML = `
+    <div class="avp-head"><span></span><h3 id="pfs-title">Tin của bạn</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>
+    <div class="pfs-photo">${url ? `<img src="${escapeHtml(url)}" alt="" />` : ""}</div>
+    ${st.caption ? `<p class="pfs-cap">${escapeHtml(st.caption)}</p>` : ""}
+    <p class="pfs-meta">${escapeHtml(st.group_name)} · ${PF_ICON.views.replace('stroke="#fff"', 'stroke="currentColor"')} ${st.views} lượt xem · ${escapeHtml(when)}</p>
+    <div class="pfs-btns">
+      ${
+        st.pinned
+          ? `<button type="button" class="btn btn-secondary" data-pf-pin="${st.id}" data-on="0">Bỏ ghim</button>`
+          : st.alive
+            ? `<button type="button" class="btn btn-primary" data-pf-pin="${st.id}" data-on="1"${pins >= pfState.maxPins ? " disabled" : ""}>Ghim lên hồ sơ</button>`
+            : ""
+      }
+      <button type="button" class="btn btn-ghost pfs-del" data-pf-del="${st.id}">Xoá Tin</button>
+    </div>
+    <p class="pfs-note">${
+      st.pinned
+        ? "Tin đã ghim ở lại trên hồ sơ sau 24 giờ — chỉ bạn thấy ở đây; nhóm vẫn chỉ thấy Tin trong 24 giờ."
+        : pins >= pfState.maxPins && st.alive
+          ? `Ghim tối đa ${pfState.maxPins} Tin. Bỏ ghim một Tin khác trước nhé.`
+          : "Ghim để giữ Tin này trên hồ sơ sau 24 giờ."
+    }</p>`;
+  openModal("modal-pf-story");
+}
+
+async function pinPfStory(id, on) {
+  try {
+    await loginApi(`/api/profile/stories/${id}/pin`, { method: "POST", body: JSON.stringify({ pinned: on }) });
+    closeModal("modal-pf-story");
+    showToast(on ? "Đã ghim lên hồ sơ" : "Đã bỏ ghim");
+    resetPfStories();
+    renderProfilePage();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function deletePfStory(id) {
+  if (!confirm("Xoá Tin này? Nhóm cũng không xem được nữa.")) return;
+  try {
+    await loginApi(`/api/profile/stories/${id}`, { method: "DELETE" });
+    closeModal("modal-pf-story");
+    showToast("Đã xoá Tin");
+    resetPfStories();
+    renderProfilePage();
+    if (typeof loadStories === "function" && state.group) loadStories(true);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// "⋯" (not in the mockups): who sees what + the one switch hosts depend on.
+function openPfMore() {
+  const pr = profileState.data?.profile || {};
+  document.getElementById("pfs-body").innerHTML = `
+    <div class="avp-head"><span></span><h3 id="pfs-title">Hồ sơ của tôi</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>
+    <label class="pfm-row"><span><b>Cho host xem số buổi, đúng hẹn</b><small>Chỉ khi bạn tick «Gửi kèm hồ sơ của tôi» lúc xin vào kèo</small></span>
+      <input type="checkbox" class="sf-switch" data-pf-share ${pr.share_stats !== false ? "checked" : ""} /></label>
+    <div class="pfm-who">
+      <p><b>Người trong nhóm của bạn</b> thấy tên, ảnh đại diện và Tin bạn đăng trong nhóm đó.</p>
+      <p><b>Host một Tìm kèo</b> chỉ thấy hồ sơ khi bạn gửi kèm lúc xin vào.</p>
+      <p>Ảnh bìa và Tin đã ghim chỉ hiện trên hồ sơ này. Xoá tài khoản đăng nhập là xoá hết.</p>
+    </div>`;
+  openModal("modal-pf-story");
+}
+
+async function setShareStats(on) {
+  try {
+    profileState.data = await loginApi("/api/profile", { method: "PUT", body: JSON.stringify(profileBody({ share_stats: on })) });
+    showToast(on ? "Host sẽ thấy số buổi, đúng hẹn" : "Đã ẩn số liệu với host");
+    renderProfileViews();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// ---------- d3: chọn ảnh bìa ----------
+const coverPick = { tab: "preset", kind: "keo", use: "preset", hadPhoto: false, blob: null, blobUrl: "", saving: false };
+
+function openCoverPicker() {
+  const pr = profileState.data?.profile;
+  if (!pr) return;
+  if (coverPick.blobUrl) URL.revokeObjectURL(coverPick.blobUrl);
+  const hadPhoto = Boolean(pr.cover_v && profileState.coverUrl);
+  Object.assign(coverPick, {
+    kind: COVER_KINDS.includes(pr.cover) ? pr.cover : "keo",
+    hadPhoto,
+    use: hadPhoto ? "photo" : "preset",
+    tab: hadPhoto ? "photo" : "preset",
+    blob: null,
+    blobUrl: "",
+    saving: false,
+  });
+  renderCoverPicker();
+  openModal("modal-cover");
+  trackMonetizationEvent("profile_view", "cover_open");
+}
+
+function coverPickUrl() {
+  const p = coverPick;
+  if (p.use === "photo") return p.blobUrl || profileState.coverUrl || coverPresetUrl(p.kind);
+  return coverPresetUrl(p.kind);
+}
+
+function ownStatsLine() {
+  const f = profileState.data?.facts || {};
+  const on = ontimeOf(f);
+  return [`${f.sessions || 0} buổi`, `${f.groups || 0} nhóm`, on ? `${Math.round((on.done * 100) / on.asked)}%` : ""].filter(Boolean).join(" · ");
+}
+
+function ownFace() {
+  const pr = profileState.data?.profile || {};
+  return profileState.photoUrl ? { photoUrl: profileState.photoUrl } : { avatar: pr.avatar };
+}
+
+function renderCoverPicker() {
+  const p = coverPick;
+  const name = profileName();
+  document.getElementById("cv-preview").innerHTML = `
+    <img src="${escapeHtml(coverPickUrl())}" alt="" draggable="false" />
+    <div class="cv-preview-fade"></div>
+    <div class="cv-preview-name"><b>${escapeHtml(name)}</b><small>${escapeHtml(ownStatsLine())}</small></div>
+    <span class="cv-preview-av">${faceHtml(ownFace(), name, 54)}</span>`;
+  document.querySelectorAll("#cv-seg [data-cv-tab]").forEach((b) => b.classList.toggle("on", b.dataset.cvTab === p.tab));
+  const body = document.getElementById("cv-body");
+  if (p.tab === "preset") {
+    body.innerHTML = `<div class="cv-grid">${COVER_KINDS.map((k) => {
+      const on = p.use === "preset" && p.kind === k;
+      return `<button type="button" class="cv-cell${on ? " on" : ""}" data-cv-kind="${k}" aria-pressed="${on}"><span class="cv-im"><img src="${coverPresetUrl(k)}" alt="" /></span>${escapeHtml(COVER_LABELS[k])}</button>`;
+    }).join("")}</div>
+    ${p.hadPhoto && p.use === "preset" ? `<p class="avp-note">Lưu sẽ thay ảnh bìa của bạn bằng mẫu này.</p>` : ""}`;
+    return;
+  }
+  const url = p.blobUrl || (p.hadPhoto ? profileState.coverUrl : "");
+  body.innerHTML = `<div class="cv-photo">
+      ${url ? `<span class="cv-im cv-im-big${p.use === "photo" ? " on" : ""}"><img src="${escapeHtml(url)}" alt="" /></span>` : `<span class="avp-photo-empty cv-empty">${iconImg("picture", "ico-lg")}</span>`}
+      <div class="avp-photo-btns">
+        <button type="button" class="btn btn-primary" data-cv="file">Chọn ảnh có sẵn</button>
+        <button type="button" class="btn btn-secondary" data-cv="camera">Chụp ảnh</button>
+        ${url && p.use === "photo" ? `<button type="button" class="btn btn-ghost btn-sm" data-cv="nophoto">Bỏ ảnh, dùng mẫu</button>` : ""}
+      </div>
+      <p class="avp-note">Bạn tự căn ảnh vào khung 16:9. Ảnh thu nhỏ còn 1280×720 trên máy bạn, không kèm vị trí chụp. Chỉ bạn và host Tìm kèo bạn gửi kèm hồ sơ mới thấy.</p>
+    </div>`;
+}
+
+async function saveCoverPicker() {
+  const p = coverPick;
+  if (p.saving) return;
+  p.saving = true;
+  const btn = document.querySelector('[data-cv="save"]');
+  if (btn) btn.disabled = true;
+  try {
+    if (p.use === "photo" && p.blob) {
+      await loginApi("/api/profile/cover", { method: "POST", body: JSON.stringify({ photo: await blobToDataUrl(p.blob) }) });
+    } else if (p.use === "preset") {
+      if (p.hadPhoto) await loginApi("/api/profile/cover", { method: "DELETE" });
+      await loginApi("/api/profile", { method: "PUT", body: JSON.stringify(profileBody({ cover: p.kind })) });
+    }
+    await loadProfile(true);
+    closeModal("modal-cover");
+    showToast("Đã lưu ảnh bìa");
+    trackMonetizationEvent("profile_view", p.use === "photo" && p.blob ? "cover_photo" : "cover_preset");
+    renderProfileViews();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    p.saving = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+function fillCoverCropPreview() {
+  const name = profileName();
+  document.getElementById("cover-prev-name").textContent = name;
+  document.getElementById("cover-prev-stats").textContent = ownStatsLine();
+  document.getElementById("cover-prev-av").innerHTML = faceHtml(ownFace(), name, 48);
+}
+
+// ---------- d5: host xem hồ sơ người xin vào kèo (also "Host thấy gì" on your own page) ----------
+function keoAgo(text) {
+  const t = Date.parse(String(text || "").replace(" ", "T") + "+07:00");
+  if (!t) return "";
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 1) return "vừa xong";
+  if (m < 60) return `${m} phút trước`;
+  if (m < 24 * 60) return `${Math.floor(m / 60)} giờ trước`;
+  const d = new Date(t + 7 * 3600000);
+  return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function hostSheetHtml({ preview, r, pr, name, face, coverUrl, sub }) {
+  const facts = pr?.facts;
+  let stats = "";
+  if (pr) {
+    const on = ontimeOf(facts);
+    stats = !facts
+      ? `<p class="pf-stats-none">Không chia sẻ số liệu</p>`
+      : !facts.sessions
+        ? `<p class="pf-stats-none">Mới dùng app · chưa có số liệu</p>`
+        : pfStatsHtml([
+            [facts.sessions, "Buổi đã đánh"],
+            [facts.groups, "Nhóm"],
+            [on ? `${on.done}/${on.asked}` : "—", "Đúng hẹn"],
+          ]);
+  }
+  const level = (pr && pr.level) || r?.level || "";
+  const chips = [];
+  if (level) chips.push(`<span>${PF_ICON.chart} Tự chọn ${escapeHtml(level)}</span>`);
+  if (facts?.crowd_level) chips.push(`<span class="pf-chip-sky">Nhóm khác chấm ${escapeHtml(facts.crowd_level)}</span>`);
+  if (pr && playsText(pr.plays)) chips.push(`<span>${PF_ICON.racketLilac} ${escapeHtml(playsText(pr.plays))}</span>`);
+  if (pr && freeChipText(pr.free_time)) chips.push(`<span>${PF_ICON.clock} ${escapeHtml(freeChipText(pr.free_time))}</span>`);
+  if (!pr && r?.gender) chips.push(`<span>${r.gender === "f" ? "Nữ" : "Nam"}</span>`);
+  if (!pr && r?.contact && !r.zalo_url) chips.push(`<span>${escapeHtml(r.contact)}</span>`);
+  const quote = pr ? pr.intro : r?.note;
+  let btns;
+  if (preview) {
+    btns = `<div class="pf-btns pf-btns-off" aria-hidden="true"><span class="pf-pri">Nhận vào kèo</span><span class="pf-sec">Không nhận</span><span class="pf-rnd">${PF_ICON.zalo}</span></div>`;
+  } else if (r.status === "pending") {
+    btns = `<div class="pf-btns">
+      <button type="button" class="pf-pri" data-keo-approve="${r.id}">Nhận vào kèo</button>
+      <button type="button" class="pf-sec" data-keo-decline="${r.id}">Không nhận</button>
+      ${r.zalo_url ? `<a class="pf-rnd" href="${escapeHtml(r.zalo_url)}" target="_blank" rel="noopener" aria-label="Nhắn Zalo">${PF_ICON.zalo}</a>` : ""}
+    </div>`;
+  } else {
+    btns = `<div class="pf-btns"><span class="pf-done">${r.status === "approved" ? "✓ Đã nhận vào kèo" : "Đã không nhận"}</span>
+      ${r.zalo_url ? `<a class="pf-rnd" href="${escapeHtml(r.zalo_url)}" target="_blank" rel="noopener" aria-label="Nhắn Zalo">${PF_ICON.zalo}</a>` : ""}</div>`;
+  }
+  const foot =
+    !preview && (r.status === "pending" || (pr && (pr.photo_v || pr.cover_v)))
+      ? `<div class="pf-foot">${r.status === "pending" ? `<button type="button" data-keo-decline="${r.id}" data-block="1">Chặn máy này</button>` : "<span></span>"}${
+          pr && (pr.photo_v || pr.cover_v) ? `<button type="button" data-keo-report-photo="${r.id}">Báo ảnh không phù hợp</button>` : ""
+        }</div>`
+      : "";
+  return `
+    ${preview ? `<p class="pf-preview-note">Host Tìm kèo thấy hồ sơ của bạn như thế này — chỉ khi bạn tick «Gửi kèm hồ sơ của tôi».</p>` : ""}
+    <button type="button" class="pf-glass pf-x" data-pf="close-sheet" aria-label="Đóng">×</button>
+    ${pfTopHtml({ cover: coverUrl, name, verified: Boolean(pr), sub, statsHtml: stats, face, titleId: "kp-title" })}
+    ${btns}
+    ${quote ? `<p class="pf-bio">“${escapeHtml(quote)}”</p>` : !pr ? `<p class="pf-bio pf-muted">Người này không gửi kèm hồ sơ — chỉ có phần họ ghi khi xin vào.</p>` : ""}
+    ${chips.length ? `<div class="pf-chips pf-chips-wrap">${chips.join("")}</div>` : ""}
+    ${foot}`;
+}
+
+async function keoCoverUrl(id, pr) {
+  if (pr?.cover_v) {
+    try {
+      const res = await fetch(`/api/keo/host/requests/${id}/cover?v=${encodeURIComponent(pr.cover_v)}`, { headers: authHeaders({}) });
+      if (res.ok) return URL.createObjectURL(await res.blob());
+    } catch (_) {}
+  }
+  return coverPresetUrl(pr?.cover);
+}
+
+let keoSheetCover = "";
+
+async function openKeoProfile(id) {
+  const found = keoRequestById(id);
+  if (!found) return;
+  const { r } = found;
+  let pr = r.profile;
+  if (pr) {
+    try {
+      pr = (await api(`/api/keo/host/requests/${id}/profile`)).profile;
+    } catch (_) {}
+  }
+  if (keoSheetCover.startsWith("blob:")) URL.revokeObjectURL(keoSheetCover);
+  keoSheetCover = await keoCoverUrl(id, pr);
+  const sub = [pr?.area, keoAgo(r.created_at)].filter(Boolean).map(escapeHtml).join(" · ");
+  const body = document.getElementById("keo-profile-body");
+  body.innerHTML = hostSheetHtml({ r, pr, name: r.name, face: pr ? keoFace({ id, profile: pr }) : { avatar: "" }, coverUrl: keoSheetCover, sub });
+  body.closest(".modal-card")?.classList.remove("kp-preview");
+  openModal("modal-keo-profile");
+}
+
+function openHostPreview() {
+  const data = profileState.data;
+  if (!data) return;
+  const pr = { ...data.profile, facts: data.profile.share_stats !== false ? data.facts : null };
+  const body = document.getElementById("keo-profile-body");
+  body.innerHTML = hostSheetHtml({
+    preview: true,
+    pr,
+    name: profileName(),
+    face: ownFace(),
+    coverUrl: ownCoverUrl(),
+    sub: [pr.area, "vừa xong"].filter(Boolean).map(escapeHtml).join(" · "),
+  });
+  body.closest(".modal-card")?.classList.add("kp-preview");
+  openModal("modal-keo-profile");
+  trackMonetizationEvent("profile_view", "host_preview");
+}
+
+async function reportKeoPhoto(id) {
+  if (!confirm("Báo ảnh này không phù hợp? Ảnh sẽ ẩn với nhóm bạn ngay.")) return;
+  try {
+    await api(`/api/keo/host/requests/${id}/report-photo`, { method: "POST" });
+    document.documentElement.style.removeProperty(`--avk-${id}`);
+    keoPhotoLoaded.delete(id);
+    showToast("Đã ẩn ảnh. Cảm ơn bạn đã báo.");
+    closeModal("modal-keo-profile");
+    loadKeoHost();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// Tìm kèo: "Gửi kèm hồ sơ của tôi" on the ask form.
+async function syncKeoAttach() {
+  const box = document.getElementById("keo-attach");
+  const offer = document.getElementById("keo-attach-login");
+  if (!box || !offer) return;
+  box.classList.add("hidden");
+  offer.classList.toggle("hidden", Boolean(loginState.account) || !loginAvailable());
+  if (!loginState.account) return;
+  const data = await loadProfile();
+  if (!data || !data.has_profile) {
+    offer.classList.remove("hidden");
+    offer.innerHTML = `Có hồ sơ thì host dễ nhận hơn · <button type="button" class="link-btn" data-open-profile-edit>Tạo hồ sơ</button>`;
+    return;
+  }
+  box.classList.remove("hidden");
+  const level = document.getElementById("select-keo-level");
+  if (level && !level.value && data.profile.level) level.value = data.profile.level;
+  document.getElementById("keo-attach-face").innerHTML = faceHtml(
+    profileState.photoUrl ? { photoUrl: profileState.photoUrl } : { avatar: data.profile.avatar },
+    profileName(),
+    32
+  );
+}
+
+function bindAvatarEvents() {
+  document.addEventListener("click", (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    const tab = t.closest("[data-avp-tab]");
+    if (tab) {
+      avatarPick.tab = tab.dataset.avpTab;
+      renderAvatarPicker();
+      return;
+    }
+    const kind = t.closest("[data-avp-kind]");
+    if (kind) {
+      const cur = parseAvatar(avatarPick.code);
+      const i = AVATAR_KINDS.indexOf(kind.dataset.avpKind);
+      avatarPick.code = `${kind.dataset.avpKind}.${cur ? cur.bg : i % AVATAR_BGS.length}`;
+      avatarPick.use = "char";
+      renderAvatarPicker();
+      return;
+    }
+    const bg = t.closest("[data-avp-bg]");
+    if (bg) {
+      const cur = parseAvatar(avatarPick.code) || { kind: AVATAR_KINDS[0] };
+      avatarPick.code = `${cur.kind}.${bg.dataset.avpBg}`;
+      avatarPick.use = "char";
+      renderAvatarPicker();
+      return;
+    }
+    const act = t.closest("[data-avp]");
+    if (act) {
+      const what = act.dataset.avp;
+      if (what === "cancel") closeModal("modal-avatar");
+      else if (what === "save") saveAvatarPicker();
+      else if (what === "nophoto") {
+        avatarPick.use = "char";
+        avatarPick.tab = "char";
+        if (!parseAvatar(avatarPick.code)) avatarPick.code = "cau.0";
+        renderAvatarPicker();
+      } else if (what === "file" || what === "camera") {
+        const input = document.getElementById("avp-file");
+        if (what === "camera") input.setAttribute("capture", "user");
+        else input.removeAttribute("capture");
+        input.value = "";
+        input.click();
+      }
+      return;
+    }
+    const crop = t.closest("[data-crop]");
+    if (crop) {
+      const what = crop.dataset.crop;
+      if (what === "cancel") closeModal(CROP_EL[cropState.mode].modal);
+      else if (what === "done") finishCrop();
+      else if (what === "rotate") {
+        cropState.rot = (cropState.rot + 90) % 360;
+        layoutCrop();
+        renderCrop();
+      }
+      return;
+    }
+    const pe = t.closest("[data-pe]");
+    if (pe) {
+      if (pe.dataset.pe === "cancel") closeModal("modal-profile-edit");
+      else if (pe.dataset.pe === "save") saveProfileEdit();
+      else if (pe.dataset.pe === "avatar") openAvatarPicker({ type: "profile", memberId: claimIsMine(getMe()) ? getMe() : 0 });
+      return;
+    }
+    const lv = t.closest("[data-pe-level]");
+    if (lv) {
+      profileEdit.level = profileEdit.level === lv.dataset.peLevel ? "" : lv.dataset.peLevel;
+      renderProfileEdit();
+      return;
+    }
+    const chip = t.closest("[data-pe-play], [data-pe-day], [data-pe-part]");
+    if (chip) {
+      if (chip.dataset.pePlay) toggleIn(profileEdit.plays, chip.dataset.pePlay);
+      if (chip.dataset.peDay) toggleIn(profileEdit.days, chip.dataset.peDay);
+      if (chip.dataset.pePart) toggleIn(profileEdit.parts, chip.dataset.pePart);
+      renderProfileEdit();
+      return;
+    }
+    if (t.closest("[data-open-profile-edit]")) {
+      closeModal("modal-keo-request");
+      openProfileEdit();
+      return;
+    }
+    if (t.closest("[data-open-profile]")) {
+      openProfilePage();
+      return;
+    }
+    const pf = t.closest("[data-pf]");
+    if (pf) {
+      const what = pf.dataset.pf;
+      if (what === "back") closeModal("modal-profile");
+      else if (what === "more") openPfMore();
+      else if (what === "edit") openProfileEdit();
+      else if (what === "host") openHostPreview();
+      else if (what === "cover") openCoverPicker();
+      else if (what === "avatar") openAvatarPicker({ type: "profile", memberId: claimIsMine(getMe()) ? getMe() : 0 });
+      else if (what === "story-close") closeModal("modal-pf-story");
+      else if (what === "close-sheet") closeModal("modal-keo-profile");
+      return;
+    }
+    const pfTab = t.closest("[data-pf-tab]");
+    if (pfTab) {
+      pfState.tab = pfTab.dataset.pfTab;
+      renderProfilePage();
+      return;
+    }
+    const pfStory = t.closest("[data-pf-story]");
+    if (pfStory) {
+      openPfStory(Number(pfStory.dataset.pfStory));
+      return;
+    }
+    const pin = t.closest("[data-pf-pin]");
+    if (pin) {
+      pinPfStory(Number(pin.dataset.pfPin), pin.dataset.on === "1");
+      return;
+    }
+    const del = t.closest("[data-pf-del]");
+    if (del) {
+      deletePfStory(Number(del.dataset.pfDel));
+      return;
+    }
+    const cvTab = t.closest("[data-cv-tab]");
+    if (cvTab) {
+      coverPick.tab = cvTab.dataset.cvTab;
+      renderCoverPicker();
+      return;
+    }
+    const cvKind = t.closest("[data-cv-kind]");
+    if (cvKind) {
+      coverPick.kind = cvKind.dataset.cvKind;
+      coverPick.use = "preset";
+      renderCoverPicker();
+      return;
+    }
+    const cv = t.closest("[data-cv]");
+    if (cv) {
+      const what = cv.dataset.cv;
+      if (what === "cancel") closeModal("modal-cover");
+      else if (what === "save") saveCoverPicker();
+      else if (what === "nophoto") {
+        coverPick.use = "preset";
+        coverPick.tab = "preset";
+        renderCoverPicker();
+      } else if (what === "file" || what === "camera") {
+        const input = document.getElementById("cv-file");
+        if (what === "camera") input.setAttribute("capture", "environment");
+        else input.removeAttribute("capture");
+        input.value = "";
+        input.click();
+      }
+      return;
+    }
+    const memberFace = t.closest("[data-member-face]");
+    if (memberFace) {
+      const id = Number(memberFace.dataset.memberFace);
+      const isHost = state.group?.role === "owner";
+      if (claimIsMine(id) || getMe() === id || (isHost && !avatarFaces.get(id)?.locked)) openAvatarPicker({ type: "member", id });
+      else if (avatarFaces.get(id)?.locked) showToast("Tên này đã có người giữ — chỉ người đó đổi ảnh đại diện.");
+      return;
+    }
+    const keoOpen = t.closest("[data-keo-open]");
+    if (keoOpen) {
+      openKeoProfile(Number(keoOpen.dataset.keoOpen));
+      return;
+    }
+    const rep = t.closest("[data-keo-report-photo]");
+    if (rep) {
+      reportKeoPhoto(Number(rep.dataset.keoReportPhoto));
+      return;
+    }
+    if (t.closest("#modal-keo-profile [data-keo-approve], #modal-keo-profile [data-keo-decline]")) {
+      // the shared handler sends the answer; this sheet just gets out of the way
+      setTimeout(() => closeModal("modal-keo-profile"), 0);
+    }
+  });
+  document.getElementById("avp-file")?.addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) openAvatarCrop(file);
+  });
+  document.getElementById("cv-file")?.addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) openCrop(file, "cover");
+  });
+  document.addEventListener("change", (e) => {
+    const sw = e.target instanceof Element ? e.target.closest("[data-pf-share]") : null;
+    if (sw) setShareStats(sw.checked);
+  });
+  document.getElementById("pe-intro")?.addEventListener("input", (e) => {
+    document.getElementById("pe-intro-count").textContent = `${e.target.value.length}/80`;
+  });
+  bindCropStage();
+  window.addEventListener("resize", () => {
+    if (!document.getElementById(CROP_EL[cropState.mode].modal)?.classList.contains("hidden")) {
+      layoutCrop();
+      renderCrop();
+    }
+  });
+}

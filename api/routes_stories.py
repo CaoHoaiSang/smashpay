@@ -118,6 +118,14 @@ def ensure_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_story_replies_story ON story_replies(story_id);
         """
     )
+    # "Ghim lên hồ sơ" (17/12/2026, owner approved mockup d1): the poster keeps a story on their
+    # own profile past the 24 hours. The group stops seeing it at expires_at all the same.
+    cur.execute("PRAGMA table_info(group_stories)")
+    cols = {row[1] for row in cur.fetchall()}
+    if "pinned_at" not in cols:
+        cur.execute("ALTER TABLE group_stories ADD COLUMN pinned_at TEXT DEFAULT NULL")
+    if "pinned_account" not in cols:
+        cur.execute("ALTER TABLE group_stories ADD COLUMN pinned_account INTEGER DEFAULT NULL")
     _tables_ready[0] = True
 
 
@@ -190,14 +198,24 @@ def _remove_file(group_id: int, name: str) -> None:
 
 
 def sweep(cur) -> None:
-    """Expired stories go, with their photo files."""
+    """Expired stories go, with their photo files — unless the person who holds the name pinned
+    the story to their profile (and still holds that name)."""
     now = _stamp(now_vn())
-    cur.execute("SELECT id, group_id, photo FROM group_stories WHERE expires_at <= ?", (now,))
+    cur.execute(
+        """
+        SELECT s.id, s.group_id, s.photo FROM group_stories s
+        WHERE s.expires_at <= ?
+          AND (s.pinned_at IS NULL OR NOT EXISTS (
+                SELECT 1 FROM name_claims c WHERE c.member_id = s.member_id AND c.group_id = s.group_id
+                AND c.account_id = s.pinned_account AND c.status = 'approved'))
+        """,
+        (now,),
+    )
     gone = cur.fetchall()
     for row in gone:
         _remove_file(row["group_id"], row["photo"])
     if gone:
-        cur.execute("DELETE FROM group_stories WHERE expires_at <= ?", (now,))
+        cur.execute(f"DELETE FROM group_stories WHERE id IN ({','.join('?' * len(gone))})", [r["id"] for r in gone])
     # Files whose row is gone another way (a deleted group, a deleted member): once an hour.
     if time.monotonic() - _last_orphan_sweep[0] < 3600 or not STORIES_DIR.exists():
         return
@@ -256,9 +274,9 @@ def list_stories(access: Dict[str, Any] = Depends(require_access)):
         cur.execute(
             """
             SELECT s.*, m.name AS member_name FROM group_stories s JOIN members m ON m.id = s.member_id
-            WHERE s.group_id = ? ORDER BY s.created_at, s.id
+            WHERE s.group_id = ? AND s.expires_at > ? ORDER BY s.created_at, s.id
             """,
-            (gid,),
+            (gid, _stamp(now_vn())),
         )
         stories = [dict(r) for r in cur.fetchall()]
         ids = [s["id"] for s in stories]

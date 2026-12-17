@@ -657,6 +657,7 @@ def rotate_owner_code(access: Dict[str, Any] = Depends(require_owner)):
 # group itself: sign-in tokens, device keys, the SePay webhook key, push addresses.
 # pay_reports: what strangers told the site owner about this group stays with the owner.
 # Tin của nhóm are gone after 24 hours and a reply is for the poster only: never in a backup.
+# A profile (Hồ sơ của tôi) belongs to a login, not to a group: never in a group's backup.
 _BACKUP_EMPTY_TABLES = (
     "access_tokens",
     "push_subscriptions",
@@ -668,6 +669,8 @@ _BACKUP_EMPTY_TABLES = (
     "story_reactions",
     "story_replies",
     "app_handoffs",
+    "account_profiles",
+    "profile_photo_reports",
 )
 _BACKUP_SECRET_COLUMNS = (
     "access_token",  # join_requests: the sign-in token handed to an approved phone

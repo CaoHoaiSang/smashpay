@@ -8,7 +8,7 @@ in the group is theirs (`account_links`), so a new phone can open the same group
 from typing import Any, Dict, List, Optional
 
 import login_providers
-from api import name_claims
+from api import name_claims, profiles
 
 
 def link_token(cur, account_id: int, token_row: Dict[str, Any], member_id: Optional[int] = None) -> None:
@@ -101,6 +101,7 @@ def absorb(cur, keep: int, gone: int) -> None:
         )
     cur.execute("DELETE FROM account_links WHERE account_id = ?", (gone,))
     name_claims.account_merged(cur, keep, gone)
+    profiles.account_merged(cur, keep, gone)
     cur.execute("UPDATE auth_merges SET into_account_id = ? WHERE into_account_id = ?", (keep, gone))
     cur.execute("DELETE FROM accounts WHERE id = ?", (gone,))
 

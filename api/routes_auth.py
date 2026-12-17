@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 import login_providers
-from api import accounts, name_claims
+from api import accounts, name_claims, profiles
 from api.deps import (
     LOGIN_COOKIE,
     LOGIN_COOKIE_PATH,
@@ -373,6 +373,7 @@ def delete_account(request: Request):
     response = JSONResponse({"ok": True})
     with db_cursor() as cur:
         name_claims.account_deleted(cur, account_id)
+        profiles.account_deleted(cur, account_id)
         cur.execute("UPDATE access_tokens SET account_id = NULL WHERE account_id = ?", (account_id,))
         cur.execute("DELETE FROM auth_merges WHERE into_account_id = ? OR from_account_id = ?", (account_id, account_id))
         cur.execute("DELETE FROM account_links WHERE account_id = ?", (account_id,))
