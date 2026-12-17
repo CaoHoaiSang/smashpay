@@ -75,6 +75,10 @@ def reset_limiters() -> None:
         _login_start_limiter,
     ):
         limiter.clear()
+    from api import routes_handoff, routes_stories  # their own limiters (imported late: they import this module)
+
+    routes_handoff.reset_limiters()
+    routes_stories.reset_limiters()
 
 
 # ---------- Đăng nhập nhanh (Đợt 7) ----------

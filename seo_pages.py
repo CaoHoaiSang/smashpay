@@ -307,12 +307,13 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <li><strong>Mã máy:</strong> một chuỗi ngẫu nhiên lưu trên điện thoại của bạn để nhận ra máy đã ghi tên, đã điểm danh, đã báo chuyển tiền. Nhiều nơi chỉ lưu bản băm của mã này.</li>
 <li><strong>Đăng nhập (không bắt buộc):</strong> mã định danh tài khoản Zalo, Facebook hoặc Google và tên hiển thị. Với Google, SmashPay nhận địa chỉ email lúc bạn đăng nhập nhưng chỉ lưu dạng đã che (ví dụ h•••g@gmail.com), không lưu email đầy đủ. SmashPay không lấy số điện thoại, danh bạ hay bạn bè của bạn.</li>
 <li><strong>Nhận tên trong nhóm (không bắt buộc, sau khi đăng nhập):</strong> khi bạn chọn tên của mình trong một nhóm, chủ nhóm thấy tên hiển thị và email đã che của bạn để xác nhận đúng người. App ghi việc nhận, duyệt và gỡ tên vào nhật ký tiền của nhóm, vì từ đó chỉ bạn sửa được số tài khoản nhận tiền của tên này.</li>
+<li><strong>Tin của nhóm (không bắt buộc):</strong> ảnh và một dòng chữ bạn tự đăng ở mục Thành tích. App vẽ lại ảnh trên máy trước khi gửi nên ảnh không mang theo vị trí chụp hay thông tin máy ảnh. Chỉ máy đã vào nhóm xem được; app ghi ai đã xem, ai thả biểu tượng; lời trả lời chỉ người đăng đọc được. Ảnh và mọi thứ đi kèm tự xoá sau 24 giờ.</li>
 <li><strong>Thông báo:</strong> địa chỉ nhận thông báo do trình duyệt cấp, chỉ khi bạn bấm "Bật báo".</li>
 <li><strong>Tự đánh dấu khi tiền về (SePay, nếu chủ nhóm tự kết nối):</strong> số tiền, thời gian và mã thanh toán của giao dịch tiền vào. Không lưu nội dung chuyển khoản, số dư hay tài khoản người gửi.</li>
 <li><strong>Địa chỉ IP:</strong> giữ trong bộ nhớ máy chủ tối đa một giờ để chặn dò mã nhóm và gửi tin rác. Khi bạn báo cáo một trang trả tiền hay một tin tìm kèo, app lưu bản băm của IP (không đọc ngược ra IP được) để một người không báo cáo nhiều lần.</li>
 <li><strong>Số đếm sử dụng:</strong> ví dụ số lần mở một tính năng, gắn với nhóm chứ không gắn với người.</li>
 </ul>
-<p>SmashPay không giữ tiền, không hỏi mật khẩu ngân hàng, không lấy vị trí GPS.</p>
+<p>SmashPay không giữ tiền, không hỏi mật khẩu ngân hàng, không lấy vị trí GPS. Camera chỉ mở khi bạn bấm dấu + để đăng tin, và tắt ngay khi chụp xong.</p>
 <h2>Dùng để làm gì</h2>
 <p>Chỉ để chạy các tính năng bạn thấy trong app: tính tiền, hiện số phải trả, tạo mã VietQR, nhắc trả, xếp lịch, xếp hạng. SmashPay <strong>không bán</strong> và <strong>không chuyển</strong> dữ liệu của bạn cho sân, shop hay nhà quảng cáo.</p>
 <h2>Ai xem được</h2>
@@ -336,6 +337,7 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <ul>
 <li>Dữ liệu nhóm còn tới khi chủ nhóm xoá. Chủ nhóm xoá hẳn nhóm ở <strong>Nhóm → Cài đặt → Vùng cẩn thận</strong>.</li>
 <li>Xoá tài khoản đăng nhập ở thẻ <strong>Tài khoản → Xóa tài khoản</strong>; nhóm và tiền bạc của nhóm không bị xoá theo.</li>
+<li>Ảnh Tin của nhóm tự xoá sau 24 giờ, hoặc ngay khi người đăng hay chủ nhóm gỡ; bản sao lưu nhóm không chứa tin.</li>
 <li>Bản sao lưu hằng ngày được giữ 14 ngày rồi tự xoá.</li>
 <li>Muốn sửa hoặc xoá tên, số tài khoản của mình trong một nhóm: nhờ chủ nhóm sửa trong app.</li>
 </ul>
