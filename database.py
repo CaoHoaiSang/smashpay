@@ -744,6 +744,11 @@ def _ensure_shuttle_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_shuttle_usage_session ON shuttle_usage(session_id);
         """
     )
+    # 18/12/2026: shuttles already gone from a tube before it was recorded and not charged
+    # to any session (practice, lent, broken) — they just leave the stock.
+    cur.execute("PRAGMA table_info(shuttle_batches)")
+    if "spent_before" not in {r[1] for r in cur.fetchall()}:
+        cur.execute("ALTER TABLE shuttle_batches ADD COLUMN spent_before INTEGER NOT NULL DEFAULT 0")
 
 
 def _ensure_autopay_tables(cur) -> None:
@@ -1027,6 +1032,17 @@ def _ensure_checkin_tables(cur) -> None:
         CREATE UNIQUE INDEX IF NOT EXISTS idx_checkins_device ON session_checkins(session_id, device_hash);
         """
     )
+    # 17/12/2026: the QR changes every 30 s (key per session, never sent out), and a check-in
+    # that looks like one person marking another is flagged for the host ('' / 'name:<id>' /
+    # 'device'); `joined` = the check-in is what put the person in the session.
+    if "checkin_secret" not in cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN checkin_secret TEXT DEFAULT NULL")
+    cur.execute("PRAGMA table_info(session_checkins)")
+    check_cols = {row[1] for row in cur.fetchall()}
+    if "flag" not in check_cols:
+        cur.execute("ALTER TABLE session_checkins ADD COLUMN flag TEXT NOT NULL DEFAULT ''")
+    if "joined" not in check_cols:
+        cur.execute("ALTER TABLE session_checkins ADD COLUMN joined INTEGER NOT NULL DEFAULT 0")
 
 
 def _ensure_money_log_tables(cur) -> None:
@@ -1092,8 +1108,22 @@ def _ensure_level_vote_table(cur) -> None:
         cur.execute("ALTER TABLE groups ADD COLUMN court_rates TEXT NOT NULL DEFAULT ''")
     # A sheet priced with the calculator keeps its inputs, so next week's copy is priced again.
     cur.execute("PRAGMA table_info(signups)")
-    if "price_plan" not in {r[1] for r in cur.fetchall()}:
+    signup_cols = {r[1] for r in cur.fetchall()}
+    if "price_plan" not in signup_cols:
         cur.execute("ALTER TABLE signups ADD COLUMN price_plan TEXT NOT NULL DEFAULT ''")
+    # 17/12/2026: the sheet keeps its end time too ("HH:MM" or ''), so the evening made
+    # from it already has both times (court price, check-in window, calendar end).
+    if "end_time" not in signup_cols:
+        cur.execute("ALTER TABLE signups ADD COLUMN end_time TEXT NOT NULL DEFAULT ''")
+    # 18/12/2026 Bảng giá của nhóm: the group's usual prices (JSON, price_book.clean_book:
+    # courts, where shuttles come from, shuttle price, parking per person and who pays it),
+    # and a session's own prices that differ from the group's (JSON, price_book.clean_plan).
+    if "price_book" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN price_book TEXT NOT NULL DEFAULT ''")
+    cur.execute("PRAGMA table_info(sessions)")
+    session_cols = {r[1] for r in cur.fetchall()}
+    if "price_plan" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN price_plan TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_pairing_rule_table(cur) -> None:

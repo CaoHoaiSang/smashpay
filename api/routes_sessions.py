@@ -1,7 +1,10 @@
 """Play sessions, their expenses and settlements."""
 
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+
+import price_book
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -62,6 +65,12 @@ def _guest_ids(cur, member_ids) -> set:
     return {row["id"] for row in cur.fetchall()}
 
 
+def _plan_text(raw: Dict[str, Any]) -> str:
+    """This evening's own prices as stored (price_book.clean_plan); '' = the group's prices."""
+    plan = price_book.clean_plan(raw)
+    return json.dumps(plan) if plan else ""
+
+
 @router.post("/api/sessions", status_code=201)
 def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
@@ -70,8 +79,8 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
         cur.execute(
             """
             INSERT INTO sessions (title, played_at, parking_fee, guest_fee, guest_fee_female, notes, group_id,
-                                  guest_exact, start_time, end_time)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                                  guest_exact, start_time, end_time, price_plan)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
             """,
             (
                 payload.title.strip(),
@@ -83,6 +92,7 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
                 access["group_id"],
                 _clock(payload.start_time) or "",
                 _clock(payload.end_time) or "",
+                _plan_text(payload.price_plan),
             ),
         )
         session_id = cur.lastrowid

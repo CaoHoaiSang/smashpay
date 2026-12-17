@@ -1,6 +1,6 @@
 """Request bodies validated by Pydantic."""
 
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -34,6 +34,9 @@ class SessionCreate(BaseModel):
     participant_ids: List[int] = Field(default_factory=list)
     participant_payers: Dict[int, Optional[int]] = Field(default_factory=dict)
     template_session_id: Optional[int] = None
+    # 18/12/2026: this evening's own prices where they differ from Bảng giá của nhóm
+    # (price_book.clean_plan keeps only known keys and valid values).
+    price_plan: Dict[str, Any] = Field(default_factory=dict)
 
 
 class TemplateFlag(BaseModel):
@@ -420,6 +423,7 @@ class SignupIn(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     time: str = Field(default="", pattern=r"^(\d{2}:\d{2})?$")
+    end_time: str = Field(default="", pattern=r"^(\d{2}:\d{2})?$")  # needs `time`; past midnight is fine
     venue: str = Field(default="", max_length=120)
     slots: int = Field(default=0, ge=0, le=200)
     guest_fee: int = Field(default=0, ge=0, le=10_000_000)
@@ -555,6 +559,11 @@ class ShuttleBatchIn(BaseModel):
     per_tube: int = Field(default=12, ge=1, le=50)
     price_per_tube: int = Field(..., ge=0, le=5_000_000)
     payer_id: int
+    # 18/12/2026: shuttles already taken from these tubes before they were recorded.
+    # With used_session_id they are charged to that evening (paid back to payer_id);
+    # without, they leave the stock uncharged (practice, lent, broken).
+    used_before: int = Field(default=0, ge=0, le=5000)
+    used_session_id: Optional[int] = None
 
 
 class ShuttleCloseIn(BaseModel):

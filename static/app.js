@@ -1750,15 +1750,38 @@ function openModal(id) {
   if (wasHidden) {
     el.querySelector(".modal-card")?.style.removeProperty("transform");
     if (modalUsesHistory(el)) pushLayer({ kind: "modal", id });
+    stackModalOnTop(el);
   }
   updateBodyScrollLock();
   if (typeof renderNoticeBanner === "function") renderNoticeBanner();
+}
+
+// A sheet opened from inside another sheet (18/12/2026: a price from Bảng giá nhóm or from
+// Tạo buổi) must sit above it whatever their order in the page. Only ordinary sheets
+// (z-index 100000–100019) are lifted; toasts, the share image and stories keep theirs.
+function stackModalOnTop(el) {
+  const own = Number(getComputedStyle(el).zIndex) || 0;
+  if (own < 100000 || own >= 100020) return;
+  let top = 0;
+  document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((m) => {
+    if (m === el) return;
+    const z = Number(getComputedStyle(m).zIndex) || 0;
+    if (z >= 100000 && z < 100020) top = Math.max(top, z);
+  });
+  if (top >= own) {
+    el.style.setProperty("z-index", String(Math.min(100019, top + 1)), "important"); // .modal-backdrop sets it !important
+    el.dataset.stackZ = "1";
+  }
 }
 
 function closeModal(id, fromHistory = false) {
   const el = document.getElementById(id);
   if (!el) return;
   const wasOpen = !el.classList.contains("hidden");
+  if (el.dataset.stackZ) {
+    el.style.removeProperty("z-index");
+    delete el.dataset.stackZ;
+  }
   if (id === "modal-advisor" && wasOpen) leaveAdvisor();
   if (el.classList.contains("as-ring") || id === "modal-story" || id === "modal-story-new") leaveRingSheet(el);
   el.classList.add("hidden");
@@ -4103,8 +4126,10 @@ async function loadSessions() {
   if (currentActiveTab === "session") loadDebts();
 }
 
-async function openSession(sessionId) {
-  state.current = await api(`/api/sessions/${sessionId}`);
+// `loaded`: the session the server just returned (create / create from a sign-up list), so a
+// new session opens at once without fetching it again.
+async function openSession(sessionId, loaded = null) {
+  state.current = loaded || (await api(`/api/sessions/${sessionId}`));
   if (navState.sessionView !== "detail" || !backNav.layers.some((l) => l.kind === "session")) pushLayer({ kind: "session" });
   const url = new URL(window.location.href);
   url.searchParams.set("session", sessionId);
@@ -6270,11 +6295,21 @@ function renderShuttleCard() {
       <span class="shuttle-stock-unit">quả còn trong kho<br /><small>${shuttleTubesText(d.stock)}</small></span>
       <button type="button" class="btn btn-primary btn-sm" data-shuttle-add>+ Mua thêm</button>
     </div>
+    ${shuttleKindsLine(d)}
     ${habit ? `<p class="shuttle-habit">${iconImg("calendar")} <span>${habit}</span></p>` : ""}
     ${low}
     ${shuttleRemindHtml()}
     <ul class="shuttle-batches">${batches}</ul>
     ${recent}`;
+}
+
+// Two kinds or more in stock: one line per kind under the big number (each keeps its price).
+function shuttleKindsLine(d) {
+  const kinds = (d.kinds || []).filter((k) => k.remaining > 0);
+  if (kinds.length < 2) return "";
+  return `<ul class="shuttle-kinds">${kinds
+    .map((k) => `<li><strong>${escapeHtml(k.brand || "Cầu")}</strong><span>${k.remaining} quả</span></li>`)
+    .join("")}</ul>`;
 }
 
 // "Nhắc máy này khi kho cầu sắp hết": its own switch, apart from "Đến lượt bạn". Shown in
@@ -6476,7 +6511,6 @@ async function refreshSessionShuttles(force = false) {
     shuttleState.session = null;
   }
   renderSessionShuttles();
-  renderQuickSplit(); // the "Chia tiền nhanh" card shows the shuttle count box once the stock is known
 }
 
 // Stock holding several kinds of shuttle (brands): they are never merged (each tube keeps
@@ -6562,100 +6596,15 @@ function shuttlePreviewHtml(st, count, p = shuttlePreview(st.batches, count)) {
   }<br /><small>${shuttlePayersText(p.lines)}</small>`;
 }
 
+// 18/12/2026: the stock shuttles of an evening are a row of "Chi phí buổi này" (renderCostCard);
+// the old separate box stays empty.
 function renderSessionShuttles() {
   const box = document.getElementById("session-shuttle-box");
-  if (!box) return;
-  const c = state.current;
-  const d = shuttleData();
-  const hide = () => {
+  if (box) {
     box.classList.add("hidden");
     box.innerHTML = "";
-  };
-  if (!c || !state.group) return hide();
-  if (!d || !d.batches.length) {
-    const hasShuttle = (c.expenses || []).some((e) => e.category === "shuttle");
-    if (!d || hasShuttle || !(c.participants || []).length) return hide();
-    box.innerHTML = `<button type="button" class="fund-hint shuttle-hint" data-shuttle-goto>${iconImg("tube")} <span>Nhóm mua cầu theo ống? Ghi vào Kho cầu để mỗi buổi chỉ cần chọn số quả</span> <span aria-hidden="true">→</span></button>`;
-    box.classList.remove("hidden");
-    return;
   }
-  const st = shuttleState.session;
-  if (!st || st.session_id !== c.session.id) return hide();
-  if (st.applied && !shuttleState.editing) {
-    const kindsText = shuttleAppliedKindsText(st);
-    box.innerHTML = `
-      <div class="shuttle-applied">
-        ${iconImg("tube", "ico-lg")}
-        <div class="shuttle-applied-text">
-          <strong>Đã lấy ${st.applied.count} quả trong kho · ${vnd(st.applied.amount)}</strong>
-          <small>${kindsText ? `${kindsText} · ` : ""}${shuttlePayersText(st.applied.lines)} · kho còn ${st.available - st.applied.count} quả</small>
-        </div>
-        <div class="shuttle-applied-actions">
-          <button type="button" class="btn btn-secondary btn-xs" data-shuttle-edit>Sửa số quả</button>
-          <button type="button" class="btn btn-ghost btn-xs" data-shuttle-clear>Bỏ</button>
-        </div>
-      </div>`;
-    box.classList.remove("hidden");
-    return;
-  }
-  if (!st.available && !st.applied) {
-    box.innerHTML = `
-      <div class="shuttle-applied is-empty">
-        ${iconImg("tube", "ico-lg")}
-        <div class="shuttle-applied-text">
-          <strong>Kho cầu đã hết</strong>
-          <small>Ghi lần mua mới để tính tiền cầu theo số quả.</small>
-        </div>
-        <div class="shuttle-applied-actions">
-          <button type="button" class="btn btn-secondary btn-xs" data-shuttle-goto>Mở Kho cầu</button>
-        </div>
-      </div>`;
-    box.classList.remove("hidden");
-    return;
-  }
-  const count = shuttleDraftCount(st);
-  const kinds = shuttleKinds(st);
-  const picks = kinds ? shuttleDraftPicks(st) : null;
-  const stepper = kinds
-    ? `<div class="shuttle-kinds">${kinds
-        .map((k, i) => {
-          const name = escapeHtml(shuttleBrandName(k.brand));
-          return `
-          <div class="shuttle-kind">
-            <span class="shuttle-kind-name"><strong>${name}</strong><small>còn ${k.remaining} quả</small></span>
-            <span class="shuttle-stepper">
-              <button type="button" class="btn btn-secondary" data-shuttle-kind-step="-1" data-kind="${i}" aria-label="Bớt 1 quả ${name}">−</button>
-              <input type="number" class="shuttle-kind-input" data-kind="${i}" min="0" max="300" inputmode="numeric" value="${picks[shuttleBrandKey(k.brand)] || 0}" aria-label="Số quả ${name} đã dùng" />
-              <button type="button" class="btn btn-secondary" data-shuttle-kind-step="1" data-kind="${i}" aria-label="Thêm 1 quả ${name}">+</button>
-            </span>
-          </div>`;
-        })
-        .join("")}</div>
-      <p class="shuttle-kinds-note">Kho có ${kinds.length} loại cầu, mỗi loại một giá: chọn buổi này đã dùng loại nào. <strong id="shuttle-kinds-total">Tổng ${count} quả</strong></p>`
-    : `<div class="shuttle-stepper">
-        <button type="button" class="btn btn-secondary" data-shuttle-step="-1" aria-label="Bớt 1 quả">−</button>
-        <input type="number" id="input-shuttle-count" min="0" max="300" inputmode="numeric" value="${count}" aria-label="Số quả đã dùng" />
-        <button type="button" class="btn btn-secondary" data-shuttle-step="1" aria-label="Thêm 1 quả">+</button>
-        <span>quả</span>
-      </div>`;
-  box.innerHTML = `
-    <div class="shuttle-use">
-      <div class="shuttle-use-head">
-        ${iconImg("tube", "ico-lg")}
-        <div>
-          <strong>Buổi này dùng bao nhiêu quả cầu trong kho?</strong>
-          <small>Kho còn ${st.available} quả${st.suggested ? ` · mọi lần khoảng ${st.suggested} quả` : ""}</small>
-        </div>
-      </div>
-      ${stepper}
-      <p class="shuttle-preview" id="shuttle-preview">${shuttlePreviewHtml(st, count, shuttleDraftPreview(st))}</p>
-      <div class="shuttle-use-actions">
-        <button type="button" class="btn btn-primary btn-sm" data-shuttle-apply>${st.applied ? "Cập nhật tiền cầu" : "Ghi tiền cầu vào buổi"}</button>
-        ${st.applied ? `<button type="button" class="btn btn-ghost btn-sm" data-shuttle-cancel>Hủy</button>` : ""}
-      </div>
-    </div>`;
-  syncShuttleApplyButton();
-  box.classList.remove("hidden");
+  renderCostCard();
 }
 
 function syncShuttleApplyButton() {
@@ -6763,8 +6712,10 @@ function openShuttleBatchModal() {
   document.getElementById("input-shuttle-brand").value = lastBatch?.brand || "";
   document.getElementById("input-shuttle-tubes").value = "1";
   document.getElementById("input-shuttle-per-tube").value = String(lastBatch?.per_tube || 12);
-  document.getElementById("input-shuttle-price").value = lastBatch ? String(lastBatch.price_per_tube) : "";
-  shuttleState.pricePrefill = lastBatch ? String(lastBatch.price_per_tube) : "";
+  const priceInput = document.getElementById("input-shuttle-price");
+  priceInput.value = lastBatch ? String(lastBatch.price_per_tube) : "";
+  formatMoneyField(priceInput); // "250.000" (18/12/2026, mockup G3)
+  shuttleState.pricePrefill = priceInput.value;
   // The kinds this group has bought come first in the suggestions.
   const brandList = document.getElementById("shuttle-brand-list");
   if (brandList) {
@@ -6776,8 +6727,65 @@ function openShuttleBatchModal() {
   document.getElementById("input-shuttle-date").value = localIsoDate();
   document.getElementById("input-shuttle-date").max = localIsoDate();
   document.getElementById("shuttle-batch-error").classList.add("hidden");
+  // 18/12/2026 (mockup G3): shuttles already used before recording — 0 by default.
+  document.getElementById("input-shuttle-used").value = "0";
+  const sessionMode = document.querySelector('input[name="shuttle-used-mode"][value="session"]');
+  if (sessionMode) sessionMode.checked = true;
+  fillShuttleUsedSessions();
   updateShuttleBatchHint();
   openModal("modal-shuttle-batch");
+}
+
+// Evenings the used shuttles can go to: the last 7 days (older ones are locked for money).
+function shuttleUsedSessions() {
+  const from = localIsoDate(new Date(Date.now() - 7 * 86400000));
+  return (state.sessions || []).filter((s) => Number(s.is_template) !== 1 && String(s.played_at || "").slice(0, 10) >= from).slice(0, 12);
+}
+
+function fillShuttleUsedSessions() {
+  const sel = document.getElementById("input-shuttle-used-session");
+  if (!sel) return;
+  const list = shuttleUsedSessions();
+  const pick = list.find((s) => s.id === state.current?.session?.id) || list[0];
+  sel.innerHTML = list
+    .map((s) => {
+      // "Thứ 6, 18/12", plus the title when the host named the evening ("Giao lưu CLB B")
+      const day = sheetDateLabel(String(s.played_at).slice(0, 10));
+      const named = s.title && !/^cầu lông\b/i.test(s.title) ? ` · ${s.title}` : "";
+      return `<option value="${s.id}"${pick && s.id === pick.id ? " selected" : ""}>${escapeHtml(day + named)}</option>`;
+    })
+    .join("");
+}
+
+function shuttleUsedState() {
+  const used = Math.max(0, Math.floor(Number(document.getElementById("input-shuttle-used")?.value) || 0));
+  const toSession = document.querySelector('input[name="shuttle-used-mode"]:checked')?.value !== "none";
+  const sel = document.getElementById("input-shuttle-used-session");
+  const sessionId = toSession && sel && sel.value ? Number(sel.value) : 0;
+  return { used, toSession: toSession && Boolean(sessionId), sessionId, hasSessions: Boolean(sel && sel.options.length) };
+}
+
+function updateShuttleUsedRows() {
+  const u = shuttleUsedState();
+  document.getElementById("shuttle-used-mode")?.classList.toggle("hidden", !u.used);
+  document.getElementById("shuttle-used-session-row")?.classList.toggle("hidden", !u.used || !u.toSession);
+  const sel = document.getElementById("input-shuttle-used-session");
+  const label = document.getElementById("shuttle-used-session-label");
+  if (label) label.textContent = sel?.selectedOptions[0]?.textContent || "Chưa có buổi nào trong 7 ngày";
+  const note = document.getElementById("shuttle-used-note");
+  const tubes = Number(document.getElementById("input-shuttle-tubes").value) || 0;
+  const per = Number(document.getElementById("input-shuttle-per-tube").value) || 0;
+  const price = moneyDigits(document.getElementById("input-shuttle-price").value);
+  const payer = document.getElementById("input-shuttle-payer")?.selectedOptions[0]?.textContent || "người bỏ tiền";
+  if (note) {
+    note.innerHTML = !u.used
+      ? "Mỗi buổi dùng bao nhiêu quả, app tính tiền cầu đúng số đó và trả lại cho người bỏ tiền mua qua các lượt chuyển khoản."
+      : u.toSession
+      ? `Buổi ${escapeHtml(sel.selectedOptions[0]?.textContent || "")} thêm khoản cầu <b>${u.used} quả${price && per ? ` · ${vnd(shuttleCostOfFirst(u.used, price, per))}` : ""}</b>, chia cho người trong buổi đó và trả lại cho ${escapeHtml(payer)}. Chọn “Không tính tiền” nếu đã dùng để tập riêng, cho mượn hay bị hỏng.`
+      : `${u.used} quả chỉ được trừ khỏi kho, không ai phải trả. Dùng khi cầu đã đánh tập riêng, cho mượn hay bị hỏng.`;
+  }
+  const btn = document.getElementById("btn-shuttle-batch-save");
+  if (btn) btn.textContent = tubes && per ? `Ghi vào kho · còn ${Math.max(0, tubes * per - u.used)} quả` : "Ghi vào kho";
 }
 
 function updateShuttleBatchHint() {
@@ -6785,9 +6793,10 @@ function updateShuttleBatchHint() {
   if (!hint) return;
   const tubes = Number(document.getElementById("input-shuttle-tubes").value) || 0;
   const per = Number(document.getElementById("input-shuttle-per-tube").value) || 0;
-  const price = Number(document.getElementById("input-shuttle-price").value) || 0;
+  const price = moneyDigits(document.getElementById("input-shuttle-price").value);
   hint.textContent =
     tubes && per && price ? `${tubes * per} quả · tổng ${vnd(tubes * price)} · ~${vnd(Math.round(price / per))}/quả` : "";
+  updateShuttleUsedRows();
   // Price moved since the last purchase of this kind? Different kind from what is left?
   const d = shuttleData();
   const brand = document.getElementById("input-shuttle-brand").value.trim();
@@ -6826,10 +6835,15 @@ async function submitShuttleBatch(e) {
     brand: document.getElementById("input-shuttle-brand").value.trim(),
     tubes: Number(document.getElementById("input-shuttle-tubes").value) || 0,
     per_tube: Number(document.getElementById("input-shuttle-per-tube").value) || 12,
-    price_per_tube: Number(document.getElementById("input-shuttle-price").value) || 0,
+    price_per_tube: moneyDigits(document.getElementById("input-shuttle-price").value),
     payer_id: payerId,
     bought_on: document.getElementById("input-shuttle-date").value || "",
   };
+  const usedState = shuttleUsedState();
+  if (usedState.used) {
+    body.used_before = usedState.used;
+    if (usedState.toSession) body.used_session_id = usedState.sessionId;
+  }
   // Same kind as one bought before, typed a little differently: keep one spelling.
   const knownKind = shuttleLastByKind(shuttleData()).find((b) => shuttleBrandKey(b.brand) === shuttleBrandKey(body.brand));
   if (knownKind) body.brand = knownKind.brand;
@@ -6843,6 +6857,11 @@ async function submitShuttleBatch(e) {
     err.classList.remove("hidden");
     return;
   }
+  if (usedState.used > body.tubes * body.per_tube) {
+    err.textContent = "Số quả đã dùng nhiều hơn số quả vừa ghi.";
+    err.classList.remove("hidden");
+    return;
+  }
   const btn = document.getElementById("btn-shuttle-batch-save");
   btn.disabled = true;
   try {
@@ -6850,13 +6869,21 @@ async function submitShuttleBatch(e) {
     try {
       localStorage.setItem(SHUTTLE_PAYER_KEY, JSON.stringify({ groupId: state.group.id, payerId }));
     } catch (_) {}
+    const charged = data.session;
+    delete data.session;
     shuttleState.data = data;
     shuttleState.groupId = state.group.id;
     closeModal("modal-shuttle-batch");
+    if (charged && state.current?.session.id === charged.session.id) {
+      state.current = charged;
+      renderCurrentSession();
+    }
+    if (charged) loadSessions();
     renderShuttleCard();
     refreshSessionShuttles(true);
+    const left = body.tubes * body.per_tube - (body.used_before || 0);
     showToast(
-      `Đã thêm ${body.tubes * body.per_tube} quả vào kho cầu.${data.sessions_left ? ` Kho đủ khoảng ${data.sessions_left} buổi.` : ""}`
+      `Đã thêm ${left} quả vào kho cầu.${body.used_session_id ? ` ${body.used_before} quả đã dùng tính vào buổi đã chọn.` : ""}${data.sessions_left ? ` Kho đủ khoảng ${data.sessions_left} buổi.` : ""}`
     );
   } catch (ex) {
     err.textContent = ex.message;
@@ -6957,16 +6984,32 @@ function bindShuttleEvents() {
     }
   });
   document.getElementById("form-shuttle-batch")?.addEventListener("submit", submitShuttleBatch);
+  // − / + of Số ống and Số quả đã dùng; the mode and the evening of the used shuttles.
+  document.getElementById("form-shuttle-batch")?.addEventListener("click", (e) => {
+    const step = e.target.closest("[data-batch-step]");
+    if (!step) return;
+    const input = document.getElementById(step.dataset.batchStep);
+    const min = Number(input.min) || 0;
+    const max = Number(input.max) || 100;
+    input.value = String(Math.min(max, Math.max(min, (Number(input.value) || 0) + Number(step.dataset.d))));
+    updateShuttleBatchHint();
+  });
+  ["input-shuttle-used", "input-shuttle-used-session", "input-shuttle-payer"].forEach((id) =>
+    document.getElementById(id)?.addEventListener(id === "input-shuttle-used" ? "input" : "change", updateShuttleUsedRows)
+  );
+  document.querySelectorAll('input[name="shuttle-used-mode"]').forEach((r) => r.addEventListener("change", updateShuttleUsedRows));
   // Picking a kind the group bought before fills in its last price, unless a price was typed.
   document.getElementById("input-shuttle-brand")?.addEventListener("input", (e) => {
     const price = document.getElementById("input-shuttle-price");
     const known = shuttleLastByKind(shuttleData()).find((b) => shuttleBrandKey(b.brand) === shuttleBrandKey(e.target.value));
     if (known && price && (!price.value || price.value === shuttleState.pricePrefill)) {
       price.value = String(known.price_per_tube);
+      formatMoneyField(price);
       shuttleState.pricePrefill = price.value;
       document.getElementById("input-shuttle-per-tube").value = String(known.per_tube || 12);
     }
   });
+  document.getElementById("input-shuttle-price")?.addEventListener("input", (e) => formatMoneyField(e.target));
   ["input-shuttle-brand", "input-shuttle-tubes", "input-shuttle-per-tube", "input-shuttle-price"].forEach((id) =>
     document.getElementById(id)?.addEventListener("input", updateShuttleBatchHint)
   );
@@ -7508,12 +7551,26 @@ function setSignupMine(token, ids) {
 
 const WEEKDAYS_VI = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
 
-function signupWhen(startsAt) {
+function signupWhen(startsAt, endTime = "") {
   const [day, time] = String(startsAt || "").split(" ");
   const [y, m, d] = (day || "").split("-").map(Number);
   if (!y || !m || !d) return String(startsAt || "");
   const weekday = WEEKDAYS_VI[new Date(y, m - 1, d).getDay()];
-  return `${weekday}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}${time ? ` · ${time}` : ""}`;
+  const clock = time ? `${time}${endTime ? `–${endTime}` : ""}` : "";
+  return `${weekday}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}${clock ? ` · ${clock}` : ""}`;
+}
+
+// A sheet's day and hours: "Thứ 6, 18/12 · 19:00–21:00" (sheets before 17/12/2026 have no end).
+function signupWhenOf(s) {
+  return signupWhen(s?.starts_at, s?.end_time || "");
+}
+
+// "19:00" + 120 → "21:00" (wraps past midnight); '' when the clock is not valid.
+function clockPlus(clock, minutes) {
+  const m = clockMinutes(clock);
+  if (m == null) return "";
+  const t = (((m + minutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
 }
 
 // src marks where the link was shared from (tuyen = recruit post, conslot = "còn 2 chỗ"),
@@ -7557,7 +7614,7 @@ function signupFreshPromotions(s) {
 function signupPromotionText(s, people) {
   const names = people.map((e) => e.name).join(", ");
   return [
-    `📣 ${names} ơi — đã có chỗ cho ${s.title} (${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}) rồi nhé! Hẹn gặp ở sân 🏸`,
+    `📣 ${names} ơi — đã có chỗ cho ${s.title} (${signupWhenOf(s)}${s.venue ? ` · ${s.venue}` : ""}) rồi nhé! Hẹn gặp ở sân 🏸`,
     `👉 ${signupLink(s.token)}`,
   ].join("\n");
 }
@@ -7575,8 +7632,9 @@ function notifySignupPromotions(s) {
   renderSignupManage();
 }
 
-function signupCalendarDates(startsAt) {
-  // Google Calendar wants UTC; Vietnam is UTC+7 all year. No time → an all-day event.
+function signupCalendarDates(startsAt, endTime = "") {
+  // Google Calendar wants UTC; Vietnam is UTC+7 all year. No time → an all-day event;
+  // no end time → 2 hours.
   const [day, time] = String(startsAt || "").split(" ");
   const [y, m, d] = (day || "").split("-").map(Number);
   if (!y || !m || !d) return "";
@@ -7587,7 +7645,8 @@ function signupCalendarDates(startsAt) {
     return `${y}${pad(m)}${pad(d)}/${next.getUTCFullYear()}${pad(next.getUTCMonth() + 1)}${pad(next.getUTCDate())}`;
   }
   const start = new Date(Date.UTC(y, m - 1, d, Number(match[1]) - 7, Number(match[2])));
-  const end = new Date(start.getTime() + 2 * 3600 * 1000);
+  const hours = endTime ? quickHours(`${pad(match[1])}:${match[2]}`, endTime) : 0;
+  const end = new Date(start.getTime() + (hours || 2) * 3600 * 1000);
   const fmt = (t) => `${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}T${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}00Z`;
   return `${fmt(start)}/${fmt(end)}`;
 }
@@ -7596,7 +7655,7 @@ function signupGoogleCalendarUrl(s) {
   const params = new URLSearchParams({
     action: "TEMPLATE",
     text: `🏸 ${s.title}`,
-    dates: signupCalendarDates(s.starts_at),
+    dates: signupCalendarDates(s.starts_at, s.end_time || ""),
     details: [s.group_name, s.note, `Danh sách: ${signupLink(s.token)}`].filter(Boolean).join("\n"),
     location: s.venue || "",
   });
@@ -7708,7 +7767,7 @@ function signupDepositRemindText(s) {
   const unpaid = (s.going || []).filter((e) => !e.paid && !signupIsDepositReceiver(s, e));
   const to = s.deposit_to || {};
   const lines = [
-    `🎟️ Cọc giữ chỗ ${s.title} (${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}): ${vnd(s.deposit)}/người`,
+    `🎟️ Cọc giữ chỗ ${s.title} (${signupWhenOf(s)}${s.venue ? ` · ${s.venue}` : ""}): ${vnd(s.deposit)}/người`,
     `⏳ Chưa cọc: ${unpaid.map((e) => e.name).join(", ")}`,
     `🏦 ${to.bank_id || ""} ${to.account_no || ""}${to.account_name ? ` (${to.account_name})` : ""} — nội dung "COC ${String(s.token || "").slice(0, 6)} <tên>"`,
     "Đến buổi, tiền cọc trừ vào tiền sân. Bùng kèo thì mất cọc nhé!",
@@ -7765,7 +7824,7 @@ function signupRowHtml(s) {
   const fresh = signupFreshPromotions(s).length;
   return `
     <div class="ios-row next-row${open ? "" : " is-closed"}">
-      <button type="button" class="next-main" data-signup-manage="${s.id}" aria-label="${escapeHtml(`${s.title}, ${signupWhen(s.starts_at)}, ${count}`)}">
+      <button type="button" class="next-main" data-signup-manage="${s.id}" aria-label="${escapeHtml(`${s.title}, ${signupWhenOf(s)}, ${count}`)}">
         ${signupDateTile(s.starts_at)}
         <span class="next-text">
           <b>${escapeHtml(s.title)}${s.repeat_weekly ? ` <span class="signup-weekly-pill">Hằng tuần</span>` : ""}</b>
@@ -7832,7 +7891,10 @@ function openSignupCreate() {
   const iso = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
   const last = signupState.list[signupState.list.length - 1];
   document.getElementById("input-signup-date").value = iso;
-  document.getElementById("input-signup-time").value = (last?.starts_at || "").split(" ")[1] || "19:00";
+  const startClock = (last?.starts_at || "").split(" ")[1] || "19:00";
+  document.getElementById("input-signup-time").value = startClock;
+  // The end time too (17/12/2026): last sheet's, else 2 hours after the start.
+  document.getElementById("input-signup-end").value = last?.end_time || clockPlus(startClock, 120);
   beState.plan = null;
   signupState.autoTitle = signupAutoTitle(iso);
   document.getElementById("input-signup-title").value = signupState.autoTitle;
@@ -7912,7 +7974,7 @@ function recruitText(s) {
   const place = [s.venue, Number(s.courts) > 0 ? `${s.courts} sân` : ""].filter(Boolean).join(" · ");
   const lines = [
     lastCall ? `🔥 CÒN ${left} CHỖ · ${s.title}` : `🏸 TUYỂN VÃNG LAI · ${s.title}`,
-    `🗓️ ${signupWhen(s.starts_at)}`,
+    `🗓️ ${signupWhenOf(s)}`,
     ...(place ? [`📍 ${place}`] : []),
     ...(recruitLevelText(s) ? [`🎯 Trình: ${recruitLevelText(s)}`] : []),
     ...(price ? [`💰 ${price}${s.includes ? ` (gồm ${s.includes})` : ""}`] : s.includes ? [`💰 Gồm ${s.includes}`] : []),
@@ -7939,7 +8001,7 @@ async function drawRecruitImage(canvas, s) {
   );
   const place = [s.venue, Number(s.courts) > 0 ? `${s.courts} sân` : ""].filter(Boolean).join(" · ");
   const rows = [
-    [cal, signupWhen(s.starts_at), false],
+    [cal, signupWhenOf(s), false],
     [court, place, false],
     [chart, recruitLevelText(s) ? `Trình ${recruitLevelText(s)}` : "", false],
     [piggy, signupPriceText(s), true],
@@ -8312,7 +8374,8 @@ function openBreakEven(target = "") {
   const fromForm = target === "signup";
   const set = (id, v) => (document.getElementById(id).value = v || v === 0 ? v : "");
   set("be-courts", (fromForm && Number(document.getElementById("input-signup-courts").value)) || saved.courts || 2);
-  set("be-hours", saved.hours || 2);
+  const formHours = fromForm ? quickHours(document.getElementById("input-signup-time").value, document.getElementById("input-signup-end").value) : 0;
+  set("be-hours", formHours || saved.hours || 2);
   set("be-hour-price", saved.hourPrice || "");
   set("be-tubes", saved.tubes || 1);
   set("be-tube-price", saved.tubePrice || lastTubePrice() || "");
@@ -8542,6 +8605,7 @@ async function submitSignupCreate(e) {
         title: document.getElementById("input-signup-title").value.trim() || `Cầu lông ${signupWhen(date)}`,
         date,
         time: document.getElementById("input-signup-time").value || "",
+        end_time: (document.getElementById("input-signup-time").value && document.getElementById("input-signup-end").value) || "",
         venue: document.getElementById("input-signup-venue").value.trim(),
         slots: readMoneyInput("input-signup-slots", 0),
         guest_fee: readMoneyInput("input-signup-fee", 0),
@@ -8699,7 +8763,7 @@ function signupPromiseHtml(s, mine) {
 }
 
 function signupGaveUpText(s, g) {
-  const when = signupWhen(s.starts_at);
+  const when = signupWhenOf(s);
   const link = signupLink(s.token);
   if (g.moved_up.length) {
     const names = g.moved_up.join(", ");
@@ -8744,7 +8808,7 @@ function signupShareText(s) {
   const vibe = signupVibeParts(s);
   const lines = [
     `🏸 ${s.title}`,
-    `🕖 ${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}`,
+    `🕖 ${signupWhenOf(s)}${s.venue ? ` · ${s.venue}` : ""}`,
     signupSocialProof(s) ||
       (s.slots ? `👥 ${s.slots} chỗ — ai đánh ghi tên giữ chỗ nhé, hết chỗ vào danh sách chờ` : "👥 Ai đánh ghi tên nhé"),
     ...(vibe.length ? [`🌱 ${vibe.join(" · ")}`] : []),
@@ -8785,7 +8849,7 @@ function signupRemindText(s) {
   const dl = signupGiveUpDeadline(s);
   const going = s.going.length;
   return [
-    `⏰ Nhắc buổi ${s.title} — ${signupWhen(s.starts_at)}${s.venue ? ` · ${s.venue}` : ""}`,
+    `⏰ Nhắc buổi ${s.title} — ${signupWhenOf(s)}${s.venue ? ` · ${s.venue}` : ""}`,
     `Ai đã ghi tên bấm link báo giúp nhóm nhé: "Mình vẫn đi ✅" hoặc "Mình xin hủy" 👇`,
     `${signupLink(s.token, "nhac")}&xn=1`,
     dl && !dl.passed ? `⏳ Hạn báo bận: trước ${dl.text} — để bạn đang chờ kịp vào thay.` : "",
@@ -8832,7 +8896,6 @@ function signupRuleRowHtml(s) {
   const options = CANCEL_HOUR_CHOICES.map(
     (h) => `<option value="${h}" ${Number(s.cancel_hours || 6) === h ? "selected" : ""}>${h} giờ</option>`
   ).join("");
-  const canRemind = s.status === "open" && s.going.length && dl && !dl.started;
   return `<div class="sf-group signup-rule-row">
       <div class="sf-row sf-pickrow sf-cover">
         <span class="sf-ic sf-warn">${iconImg("clock")}</span>
@@ -8840,17 +8903,59 @@ function signupRuleRowHtml(s) {
         <span class="sf-pick"><span class="sf-val">${Number(s.cancel_hours || 6)} giờ</span><select data-signup-cancel-hours aria-label="Hạn báo bận">${options}</select></span>
         <span class="sf-chev" aria-hidden="true">›</span>
       </div>
-      ${
-        s.going.length
-          ? `<div class="sf-row"><span class="sf-ic sf-mint">${iconImg("shield")}</span><span class="sf-lbl">Đã xác nhận<small>${s.confirmed_count || 0}/${s.going.length}</small></span></div>`
-          : ""
-      }
-      ${
-        canRemind
-          ? `<button type="button" class="sf-row sf-tap" data-signup-remind><span class="sf-ic sf-sky">${iconImg("bell")}</span><span class="sf-lbl">Nhắc xác nhận</span><span class="sf-chev" aria-hidden="true">›</span></button>`
-          : ""
-      }
     </div>`;
+}
+
+// Bộ F (17/12/2026): rows that do something at once end in a pill (Copy lời nhắc, Mở ngay,
+// Tạo, Thêm); › is kept for rows that open another screen; a switch for on / off.
+function signupConfirmRowHtml(s) {
+  if (s.session_id || !s.going.length) return "";
+  const dl = signupGiveUpDeadline(s);
+  const canRemind = s.status === "open" && dl && !dl.started;
+  const done = `${s.confirmed_count || 0}/${s.going.length}`;
+  return `<div class="sf-row">
+      <span class="sf-ic sf-sky">${iconImg("bell")}</span>
+      <span class="sf-lbl">${canRemind ? `Nhắc xác nhận<small>Đã xác nhận ${done}</small>` : `Đã xác nhận<small>${done} người bấm “Mình vẫn đi”</small>`}</span>
+      ${canRemind ? `<button type="button" class="sf-act" data-signup-remind>Copy lời nhắc</button>` : ""}
+    </div>`;
+}
+
+// "YYYY-MM-DD[ HH:MM]" moved by `days`, same shape back ("" when the date is unreadable).
+function signupShiftStart(startsAt, days) {
+  const [day, time] = String(startsAt || "").split(" ");
+  const [y, m, d] = (day || "").split("-").map(Number);
+  if (!y || !m || !d) return "";
+  const t = new Date(y, m - 1, d + days);
+  const out = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+  return time ? `${out} ${time}` : out;
+}
+
+// A weekly sheet opens next week's sheet by itself the day after the evening (_roll_weekly).
+function signupRepeatNote(s) {
+  const plain = "Qua buổi tự mở lịch tuần sau, link cũ vẫn dùng được";
+  if (!s.repeat_weekly) return plain;
+  if (s.next) return "Link cũ tự chuyển sang lịch tuần sau";
+  const day = signupShiftStart(s.starts_at, 1).split(" ")[0];
+  return day ? `Lịch tuần sau tự mở sáng ${signupWhen(day)} · link cũ vẫn dùng được` : plain;
+}
+
+function signupNextRowHtml(s) {
+  if (s.next) {
+    return `<button type="button" class="sf-row sf-tap" data-signup-open="${s.next.id}"><span class="sf-ic sf-sky">${iconImg("calendar")}</span><span class="sf-lbl">Lịch tuần sau<small>${escapeHtml(
+      signupWhen(s.next.starts_at)
+    )}</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`;
+  }
+  if (s.repeat_weekly) {
+    // Not a second sheet: the button only opens the same next sheet earlier.
+    const day = signupShiftStart(s.starts_at, 1).split(" ")[0];
+    return `<div class="sf-row"><span class="sf-ic sf-sky">${iconImg("calendar")}</span><span class="sf-lbl">Mở luôn lịch tuần sau<small>${
+      day ? `Không cần chờ tới sáng ${escapeHtml(signupWhen(day))}` : "Không cần chờ qua buổi này"
+    }</small></span><button type="button" class="sf-act" data-signup-next>Mở ngay</button></div>`;
+  }
+  const next = signupShiftStart(s.starts_at, 7);
+  return `<div class="sf-row"><span class="sf-ic sf-sky">${iconImg("calendar")}</span><span class="sf-lbl">Tạo lịch tuần sau<small>${
+    next ? escapeHtml(signupWhen(next)) : "Cùng thứ, giờ và sân"
+  }</small></span><button type="button" class="sf-act" data-signup-next>Tạo</button></div>`;
 }
 
 function openSignupManage(id) {
@@ -8956,11 +9061,18 @@ function renderSignupManage() {
     : "";
   const sessionBtn = s.session_id
     ? `<button type="button" class="btn btn-secondary sf-submit" onclick="openSession(${s.session_id}); closeModal('modal-signup-manage')">Mở buổi đã tạo</button>`
-    : `<button type="button" class="btn btn-secondary sf-submit" data-signup-session ${s.going.length ? "" : "disabled"}>Tạo buổi chơi từ danh sách</button>`;
+    : s.going.length
+    ? `<button type="button" class="btn btn-secondary sf-submit" data-signup-session>Tạo buổi chơi với ${s.going.length} người</button>`
+    : `<button type="button" class="btn btn-secondary sf-submit" disabled>Tạo buổi chơi từ danh sách</button>
+       <p class="sf-foot-cap">Có người ghi tên thì bấm để tạo buổi, app mở luôn buổi đó.</p>`;
+  const vibe = signupVibeParts(s);
+  const recruitBits = [signupPriceText(s), recruitLevelText(s) ? `trình ${recruitLevelText(s)}` : "", s.shuttle ? `cầu ${s.shuttle}` : ""]
+    .filter(Boolean)
+    .join(" · ");
   body.innerHTML = `
     <div class="sf-group sf-pad signup-head">
       <strong>${escapeHtml(s.title)}</strong>
-      <span>${escapeHtml(signupWhen(s.starts_at))}${s.venue ? ` · ${escapeHtml(s.venue)}` : ""}</span>
+      <span>${escapeHtml(signupWhenOf(s))}${s.venue ? ` · ${escapeHtml(s.venue)}` : ""}</span>
       <span class="signup-seats-pill">${escapeHtml(signupSeatsText(s))}</span>
     </div>
     ${
@@ -8974,52 +9086,47 @@ function renderSignupManage() {
         s.status === "open" && !s.session_id
           ? `<button type="button" class="sf-row sf-tap" data-signup-recruit>
               <span class="sf-ic ${recruitIsLastCall(s) ? "sf-pink" : "sf-sky"}">${iconImg("megaphone")}</span>
-              <span class="sf-lbl">${recruitIsLastCall(s) ? `Báo còn ${signupSeatsLeft(s)} chỗ` : "Tạo bài tuyển"}</span>
+              <span class="sf-lbl">${recruitIsLastCall(s) ? `Báo còn ${signupSeatsLeft(s)} chỗ` : "Tạo bài tuyển"}<small>Ảnh + lời mời để đăng Facebook, Zalo</small></span>
               <span class="sf-chev" aria-hidden="true">›</span>
             </button>`
           : ""
       }
-      <button type="button" class="sf-row sf-tap" data-signup-toggle>
+      <label class="sf-row sf-switch-row">
         <span class="sf-ic sf-warn">${iconImg("clock")}</span>
-        <span class="sf-lbl">${s.status === "open" ? "Đóng đăng ký" : "Mở lại đăng ký"}</span>
-        <span class="sf-chev" aria-hidden="true">›</span>
-      </button>
+        <span class="sf-lbl">Nhận đăng ký<small>${s.status === "open" ? "Đang mở · tắt khi đã đủ người" : "Đã đóng · link vẫn xem được danh sách"}</small></span>
+        <input type="checkbox" class="sf-switch" data-signup-status ${s.status === "open" ? "checked" : ""} />
+      </label>
+      ${signupConfirmRowHtml(s)}
     </div>
     ${signupRuleRowHtml(s)}
     ${keoManageHtml(s)}
     <div class="sf-group signup-weekly">
       <label class="sf-row sf-switch-row">
         <span class="sf-ic sf-mint">${iconImg("replay")}</span>
-        <span class="sf-lbl">Lặp lại hằng tuần<small>Qua buổi tự mở lịch tuần sau, link cũ vẫn dùng được</small></span>
+        <span class="sf-lbl">Lặp lại hằng tuần<small>${escapeHtml(signupRepeatNote(s))}</small></span>
         <input type="checkbox" class="sf-switch" data-signup-repeat ${s.repeat_weekly ? "checked" : ""} />
       </label>
-      ${
-        s.next
-          ? `<button type="button" class="sf-row sf-tap" data-signup-open="${s.next.id}"><span class="sf-ic sf-sky">${iconImg("calendar")}</span><span class="sf-lbl">Lịch tuần sau<small>${escapeHtml(signupWhen(s.next.starts_at))}</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`
-          : `<button type="button" class="sf-row sf-tap" data-signup-next><span class="sf-ic sf-sky">${iconImg("calendar")}</span><span class="sf-lbl">Tạo lịch tuần sau</span><span class="sf-chev" aria-hidden="true">›</span></button>`
-      }
+      ${signupNextRowHtml(s)}
     </div>
     ${
       s.session_id
         ? ""
-        : `<details class="sf-more signup-vibe" ${signupState.vibeOpen || !signupVibeParts(s).length ? "open" : ""}>
-            <summary>Không khí nhóm${
-              signupVibeParts(s).length ? ` · ${escapeHtml(signupVibeParts(s).join(" · "))}` : ""
-            }</summary>
-            <p class="muted small sf-fold-note">${signupVibeParts(s).length ? "Giúp người mới dám đến." : "Chưa ghi — giúp người mới dám đến."}</p>
-            <div class="sf-group sf-pad signup-vibe-inputs" data-signup-vibe-box>${signupVibeInputsHtml(s.level, s.tags, "signup-manage")}</div>
-          </details>`
-    }
-    ${
-      s.session_id
-        ? ""
-        : `<details class="sf-more signup-recruit-edit" ${signupState.recruitOpen ? "open" : ""}>
-            <summary>Giá và thông tin tuyển</summary>
-            <p class="muted small sf-fold-note">${escapeHtml(
-              [signupPriceText(s), recruitLevelText(s) ? `trình ${recruitLevelText(s)}` : "", s.shuttle ? `cầu ${s.shuttle}` : ""].filter(Boolean).join(" · ") ||
-                "Chưa ghi — hiện trên ảnh tuyển"
-            )}</p>
-            <form data-signup-recruit-form class="sf-group">
+        : `<div class="sf-group sf-folds">
+          <details class="sf-fold" data-fold="vibe" ${signupState.vibeOpen ? "open" : ""}>
+            <summary class="sf-row sf-tap">
+              <span class="sf-ic sf-lilac">${iconImg("pairs")}</span>
+              <span class="sf-lbl">Không khí nhóm<small>${vibe.length ? escapeHtml(vibe.join(" · ")) : "Chưa ghi — giúp người mới dám đến"}</small></span>
+              <span class="sf-chev" aria-hidden="true">›</span>
+            </summary>
+            <div class="sf-fold-body signup-vibe-inputs" data-signup-vibe-box>${signupVibeInputsHtml(s.level, s.tags, "signup-manage")}</div>
+          </details>
+          <details class="sf-fold" data-fold="recruit" ${signupState.recruitOpen ? "open" : ""}>
+            <summary class="sf-row sf-tap">
+              <span class="sf-ic sf-pink">${iconImg("ticket")}</span>
+              <span class="sf-lbl">Giá và thông tin tuyển<small>${escapeHtml(recruitBits || "Chưa ghi — hiện trên ảnh tuyển")}</small></span>
+              <span class="sf-chev" aria-hidden="true">›</span>
+            </summary>
+            <form data-signup-recruit-form class="sf-fold-form">
               <div class="sf-pad sf-pair">
                 <label><small>Giá nam</small><input type="number" name="guest_fee" min="0" step="1000" inputmode="numeric" value="${s.guest_fee || ""}" placeholder="Chia đều" /></label>
                 <label><small>Giá nữ</small><input type="number" name="fee_female" min="0" step="1000" inputmode="numeric" value="${s.fee_female || ""}" placeholder="Như nam" /></label>
@@ -9031,7 +9138,8 @@ function renderSignupManage() {
               <label class="sf-row sf-stack"><small>Loại cầu</small><input type="text" name="shuttle" maxlength="60" value="${escapeHtml(s.shuttle || "")}" list="signup-shuttle-names" /></label>
               <div class="sf-pad"><button type="submit" class="btn btn-primary sf-submit">Lưu</button></div>
             </form>
-          </details>`
+          </details>
+        </div>`
     }
     ${depositBox ? `<div class="signup-deposit">${depositBox}</div>` : ""}
     ${promoBox}
@@ -9043,11 +9151,14 @@ function renderSignupManage() {
         ? `<div class="sf-h">Danh sách chờ · ${s.waitlist.length}</div><ol class="signup-people">${s.waitlist.map((e, i) => person(e, i, true)).join("")}</ol>`
         : ""
     }
-    <form class="signup-add" data-signup-add>
-      <input type="text" maxlength="40" placeholder="Thêm tên người báo qua Zalo..." aria-label="Tên người chơi" />
-      <button type="submit" class="btn btn-secondary btn-sm">Thêm</button>
-    </form>
-    <p class="muted small sf-fold-note">Tạo buổi chơi: người đã đăng ký (không gồm danh sách chờ) thành người tham gia; tên trùng thành viên thì dùng thành viên đó, tên mới thêm vào nhóm dạng khách vãng lai.</p>
+    <div class="sf-h">Thêm tên hộ</div>
+    <div class="sf-group signup-add-box">
+      <p class="sf-in-note">Ai nhắn “mình đi” trong nhóm Zalo hay gọi điện mà chưa bấm link? Gõ tên để giữ chỗ cho họ.</p>
+      <form class="signup-add" data-signup-add>
+        <input type="text" maxlength="40" placeholder="Tên người đó" aria-label="Tên người được thêm hộ" />
+        <button type="submit" class="sf-act">Thêm</button>
+      </form>
+    </div>
     <button type="button" class="sf-link sf-danger" data-signup-delete>Xóa lịch này</button>
     <div class="modal-footer sf-foot">
       <button type="button" class="btn btn-primary sf-submit" data-signup-share>Gửi link vào Zalo</button>
@@ -9185,13 +9296,6 @@ function bindSignupEvents() {
         .catch(() => window.prompt("Copy lời nhắc:", text));
       return;
     }
-    if (e.target.closest("[data-signup-toggle]")) {
-      const status = s.status === "open" ? "closed" : "open";
-      return signupAction(
-        () => api(`/api/signups/${s.id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
-        status === "open" ? "Đã mở lại đăng ký." : "Đã đóng đăng ký — link vẫn xem được danh sách."
-      );
-    }
     if (e.target.closest("[data-signup-delete]")) {
       if (!confirm("Xóa lịch đăng ký này? Link đã gửi sẽ không mở được nữa.")) return;
       signupState.manageId = null;
@@ -9199,16 +9303,19 @@ function bindSignupEvents() {
       return signupAction(() => api(`/api/signups/${s.id}`, { method: "DELETE" }), "Đã xóa lịch đăng ký.");
     }
     if (e.target.closest("[data-signup-session]")) {
-      if (!confirm(`Tạo buổi chơi với ${s.going.length} người đã đăng ký?`)) return;
+      const ask =
+        `Tạo buổi chơi với ${s.going.length} người đã đăng ký?\n` +
+        "Tên chưa có trong nhóm được thêm dạng khách vãng lai. Danh sách chờ không vào buổi.";
+      if (!confirm(ask)) return;
       return signupAction(async () => {
         const res = await api(`/api/signups/${s.id}/session`, { method: "POST" });
         closeModal("modal-signup-manage");
         signupState.manageId = null;
         await loadMembers();
         await loadSessions();
-        state.current = res.session;
-        renderCurrentSession();
-        switchTab("session");
+        // Open the new session itself: before, the app stayed on the Buổi chơi home and only a
+        // small toast said it worked, so the button looked dead.
+        await openSession(res.session.session.id, res.session);
         const nextNote =
           (res.deposits?.count ? ` ${res.deposits.count} khoản cọc (${vnd(res.deposits.total)}) đã trừ vào tiền phải chuyển.` : "") +
           (res.next ? ` Lịch tuần sau (${signupWhen(res.next.starts_at)}) đã mở sẵn, link cũ vẫn dùng được.` : "");
@@ -9265,6 +9372,15 @@ function bindSignupEvents() {
         `Đã đổi hạn báo bận: trước ${hoursSel.value} giờ — trang đăng ký hiện ngay.`
       );
     }
+    const statusBox = e.target.closest("[data-signup-status]");
+    if (statusBox && currentSignup()) {
+      const sheet = currentSignup();
+      const status = statusBox.checked ? "open" : "closed";
+      return signupAction(
+        () => api(`/api/signups/${sheet.id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
+        status === "open" ? "Đã mở lại đăng ký." : "Đã đóng đăng ký — link vẫn xem được danh sách."
+      );
+    }
     const box = e.target.closest("[data-signup-repeat]");
     const s = currentSignup();
     if (!box || !s) return;
@@ -9273,6 +9389,17 @@ function bindSignupEvents() {
       box.checked ? "Đã bật lặp hằng tuần — link này dùng được mọi tuần." : "Đã tắt lặp hằng tuần."
     );
   });
+  // Remember which fold is open, so a save (which redraws the sheet) does not close it.
+  manage?.addEventListener(
+    "toggle",
+    (e) => {
+      const fold = e.target;
+      if (!fold.matches?.(".sf-fold")) return;
+      if (fold.dataset.fold === "vibe") signupState.vibeOpen = fold.open;
+      if (fold.dataset.fold === "recruit") signupState.recruitOpen = fold.open;
+    },
+    true
+  );
   manage?.addEventListener("submit", (e) => {
     const depositForm = e.target.closest("[data-signup-deposit-form]");
     if (depositForm) {
@@ -11852,7 +11979,7 @@ function renderPublicSignup(highlightId = 0) {
       ${iconImg("calendar", "ico-lg")}
       <div>
         <strong>${escapeHtml(s.title)}</strong>
-        <span>${escapeHtml(signupWhen(s.starts_at))}</span>
+        <span>${escapeHtml(signupWhenOf(s))}</span>
         ${s.venue ? `<span>${escapeHtml(s.venue)}</span>` : ""}
         <small>${escapeHtml(s.group_name)}</small>
       </div>
@@ -12234,7 +12361,7 @@ document.addEventListener("change", (e) => {
 
 // ----- Đợt 8.6 Điểm danh bằng QR tại sân -----
 const checkinState = { data: null, timer: null, sessionId: null };
-const checkinPublic = { token: "", data: null };
+const checkinPublic = { token: "", data: null, k: "", ticket: "" };
 
 function checkinWindowText(w) {
   if (!w) return "";
@@ -12551,26 +12678,62 @@ async function openCheckinModal(rotate = false) {
     body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
     return;
   }
-  clearInterval(checkinState.timer);
-  checkinState.timer = setInterval(refreshCheckin, 5000);
+  scheduleCheckinRefresh();
+}
+
+// The code on screen changes every 30 s (17/12/2026): ask again every 5 s for new names, and
+// right after the code turns, so the QR shown is always one the server still takes.
+function scheduleCheckinRefresh() {
+  clearTimeout(checkinState.timer);
+  const turn = Number(checkinState.data?.refresh_in || 0);
+  const wait = turn ? Math.min(5000, turn * 1000 + 250) : 5000;
+  checkinState.timer = setTimeout(refreshCheckin, wait);
 }
 
 async function refreshCheckin() {
   const modal = document.getElementById("modal-checkin");
-  if (!modal || modal.classList.contains("hidden") || document.hidden) {
-    if (modal?.classList.contains("hidden")) clearInterval(checkinState.timer);
-    return;
-  }
+  if (!modal || modal.classList.contains("hidden")) return clearTimeout(checkinState.timer);
+  if (document.hidden) return scheduleCheckinRefresh();
   try {
-    const before = checkinState.data?.checkins?.length || 0;
+    const before = checkinState.data?.checkins || [];
+    const flaggedBefore = new Set(before.filter((c) => c.flag).map((c) => c.member_id));
     const fresh = await api(`/api/sessions/${checkinState.sessionId}/checkin?origin=${encodeURIComponent(location.origin)}`);
     checkinState.data = fresh;
     renderCheckin();
-    if ((fresh.checkins || []).length !== before && state.current?.session.id === checkinState.sessionId) {
-      state.current = await api(`/api/sessions/${checkinState.sessionId}`);
-      renderCurrentSession();
-    }
+    const added = (fresh.checkins || []).filter((c) => c.flag && !flaggedBefore.has(c.member_id));
+    if (added.length && before.length) showToast(`Có thể điểm danh hộ: ${added.map((c) => c.name).join(", ")} — xem danh sách`);
+    if ((fresh.checkins || []).length !== before.length) await reloadCheckinSession();
   } catch (_) {}
+  scheduleCheckinRefresh();
+}
+
+async function reloadCheckinSession() {
+  if (state.current?.session.id !== checkinState.sessionId) return;
+  state.current = await api(`/api/sessions/${checkinState.sessionId}`);
+  renderCurrentSession();
+}
+
+async function undoCheckin(memberId, button) {
+  const row = (checkinState.data?.checkins || []).find((c) => c.member_id === memberId);
+  if (!row) return;
+  const ask = row.joined
+    ? `Bỏ điểm danh của ${row.name}? ${row.name} sẽ ra khỏi buổi và khỏi các khoản đang chia đều.`
+    : `Bỏ điểm danh của ${row.name}? ${row.name} vẫn ở trong buổi như trước khi quét.`;
+  if (!confirm(ask)) return;
+  if (button) button.disabled = true;
+  try {
+    const res = await api(
+      `/api/sessions/${checkinState.sessionId}/checkin/${memberId}?origin=${encodeURIComponent(location.origin)}`,
+      { method: "DELETE" }
+    );
+    checkinState.data = res;
+    renderCheckin();
+    showToast(`Đã bỏ điểm danh của ${row.name}`);
+    await reloadCheckinSession();
+  } catch (err) {
+    if (button) button.disabled = false;
+    showToast(err.message);
+  }
 }
 
 function renderCheckin() {
@@ -12581,15 +12744,26 @@ function renderCheckin() {
   const stateText = w.state === "open" ? "" : w.state === "early" ? " · chưa tới giờ" : " · đã hết giờ";
   const list = (d.checkins || [])
     .map(
-      (c) => `<li class="ios-row">
-        <span class="ios-ico is-mint">${iconImg("qrcheck")}</span>
-        <span class="ios-text"><b>${escapeHtml(c.name)}</b><small>${c.new_name ? "Tên mới · " : ""}${escapeHtml(c.at)}</small></span>
+      (c) => `<li class="ios-row ${c.flag ? "is-flag" : ""}">
+        <span class="ios-ico ${c.flag ? "is-amber" : "is-mint"}">${iconImg(c.flag ? "shield" : "qrcheck")}</span>
+        <span class="ios-text"><b>${escapeHtml(c.name)}</b><small>${c.new_name ? "Tên mới · " : ""}${escapeHtml(c.at)}</small>${
+          c.flag ? `<small class="checkin-flag">${escapeHtml(c.flag.text)}</small>` : ""
+        }</span>
+        <button type="button" class="sf-act ${c.flag ? "is-warn" : "is-quiet"}" data-checkin-undo="${c.member_id}">Bỏ</button>
       </li>`
     )
     .join("");
+  const tick = Number(d.refresh_in || 0);
+  const period = Number(d.code_seconds || 30);
   body.innerHTML = `
     <p class="checkin-lead sf-fold-note">Mọi người mở camera điện thoại quét mã, chọn tên mình. Quét lại không tính 2 lần.</p>
     <div class="checkin-qr">${d.svg || ""}</div>
+    ${
+      tick
+        ? `<div class="checkin-tick" aria-hidden="true"><i style="animation-duration:${tick}s;--start:${Math.min(1, tick / period)}"></i></div>
+           <p class="checkin-rotate muted small">Mã tự đổi mỗi ${period} giây — ảnh chụp mã gửi vào nhóm sẽ không dùng được.</p>`
+        : ""
+    }
     <p class="checkin-window ${w.state === "open" ? "" : "is-off"}">${escapeHtml(checkinWindowText(w))}${stateText}</p>
     ${
       w.timed
@@ -12602,20 +12776,19 @@ function renderCheckin() {
         ? `<ol class="ios-list checkin-list">${list}</ol>`
         : `<p class="muted small sf-fold-note">Chưa ai quét. Người quét mã được thêm vào buổi và vào các khoản đang chia đều cho cả buổi.</p>`
     }
-    <p class="muted small sf-fold-note">Ai không có điện thoại hoặc quét nhầm: sửa tay ở Sửa buổi như mọi khi.</p>
+    <p class="muted small sf-fold-note">Ai không có điện thoại: thêm tay ở Sửa buổi. Ai chọn nhầm tên: bấm Bỏ cạnh tên đó rồi quét lại.</p>
     <div class="modal-footer sf-foot">
-      <button type="button" class="btn btn-primary sf-submit" data-checkin-copy>Copy link</button>
       <button type="button" class="btn btn-secondary sf-submit" data-checkin-rotate>Đổi mã</button>
     </div>`;
 }
 
 function handleCheckinClick(e) {
   if (e.target.closest?.("[data-checkin-rotate]")) {
-    if (confirm("Đổi mã điểm danh? Mã đang dán / chụp sẽ không dùng được nữa.")) openCheckinModal(true);
+    if (confirm("Đổi mã điểm danh? Máy nào vừa quét mà chưa chọn tên sẽ phải quét lại.")) openCheckinModal(true);
     return;
   }
-  const copyBtn = e.target.closest?.("[data-checkin-copy]");
-  if (copyBtn && checkinState.data?.url) return copyPlain(checkinState.data.url, copyBtn, "Đã copy link điểm danh");
+  const undoBtn = e.target.closest?.("[data-checkin-undo]");
+  if (undoBtn) return undoCheckin(Number(undoBtn.dataset.checkinUndo), undoBtn);
   const pick = e.target.closest?.("[data-checkin-me]");
   if (pick) return sendCheckin({ member_id: Number(pick.dataset.checkinMe) });
   if (e.target.closest?.("[data-checkin-typed]")) {
@@ -12634,21 +12807,54 @@ document.addEventListener("click", handleCheckinClick);
 async function checkinPublicApi(path, options = {}) {
   const res = await fetch(path, {
     ...options,
-    headers: { "Content-Type": "application/json", "X-Device-Key": signupDeviceKey(), ...(options.headers || {}) },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Device-Key": signupDeviceKey(),
+      ...(checkinPublic.ticket ? { "X-Checkin-Ticket": checkinPublic.ticket } : {}),
+      ...(options.headers || {}),
+    },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(errorDetail(data, "Có lỗi xảy ra, thử lại nhé."));
   return data;
 }
 
+// The QR link carries the 30-second code (`k`); the page that opened with a good one gets a pass
+// for this phone (~10 minutes), kept for this tab so a reload does not need another scan.
+function checkinTicketKey() {
+  return `smashpay.checkinTicket.${checkinPublic.token}`;
+}
+
+function keepCheckinTicket(data) {
+  if (!data?.ticket) return;
+  checkinPublic.ticket = data.ticket;
+  try {
+    sessionStorage.setItem(checkinTicketKey(), data.ticket);
+  } catch (_) {}
+}
+
 async function openPublicCheckin(token) {
   checkinPublic.token = String(token || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
   if (!checkinPublic.token) return;
+  const params = new URLSearchParams(window.location.search);
+  checkinPublic.k = String(params.get("k") || "").replace(/[^0-9a-f]/gi, "").slice(0, 16);
+  if (params.has("k")) {
+    // The code dies in a minute anyway: keep it out of the address bar so a shared link is not mistaken for a working one.
+    params.delete("k");
+    history.replaceState(history.state, "", `${location.pathname}?${params.toString()}${location.hash}`);
+  }
+  try {
+    checkinPublic.ticket = sessionStorage.getItem(checkinTicketKey()) || "";
+  } catch (_) {
+    checkinPublic.ticket = "";
+  }
   openModal("modal-checkin-public");
   const body = document.getElementById("checkin-public-body");
   body.innerHTML = `<p class="muted small">Đang mở…</p>`;
   try {
-    checkinPublic.data = await checkinPublicApi(`/api/public/checkin/${checkinPublic.token}`);
+    const code = checkinPublic.k ? `?k=${encodeURIComponent(checkinPublic.k)}` : "";
+    checkinPublic.data = await checkinPublicApi(`/api/public/checkin/${checkinPublic.token}${code}`);
+    keepCheckinTicket(checkinPublic.data);
   } catch (err) {
     body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
     return;
@@ -12660,13 +12866,18 @@ async function sendCheckin(choice) {
   try {
     checkinPublic.data = await checkinPublicApi(`/api/public/checkin/${checkinPublic.token}`, {
       method: "POST",
-      body: JSON.stringify(choice),
+      body: JSON.stringify({ ...choice, k: checkinPublic.k || null, ticket: checkinPublic.ticket || null }),
     });
     renderPublicCheckin();
     try {
       navigator.vibrate?.(80);
     } catch (_) {}
   } catch (err) {
+    if (/quét lại/.test(err.message) && checkinPublic.data) {
+      // The pass ran out: back to "scan the code on the host's phone".
+      checkinPublic.data = { ...checkinPublic.data, scan: true, names: [] };
+      renderPublicCheckin();
+    }
     showToast(err.message);
   }
 }
@@ -12693,6 +12904,12 @@ function renderPublicCheckin() {
     body.innerHTML = `${head}<p class="warning-banner">Mã điểm danh ${w.state === "early" ? "chưa tới giờ" : "đã hết giờ"} — dùng được từ ${escapeHtml(w.from)} tới ${escapeHtml(w.to)}.</p>${foot}`;
     return;
   }
+  if (d.scan) {
+    body.innerHTML = `${head}
+      <div class="checkin-done checkin-scan">${iconImg("qrcheck", "ico-lg")}<p><strong>Quét mã trên máy host để điểm danh</strong></p>
+        <span class="muted">Mã ở sân tự đổi mỗi 30 giây, nên ảnh chụp hay link gửi lại không dùng được. Mở camera điện thoại và quét mã ở sân nhé.</span></div>${foot}`;
+    return;
+  }
   const chip = (n) =>
     `<button type="button" class="chip checkin-name ${n.here ? "is-here" : ""}" data-checkin-me="${n.member_id}" ${n.here ? "disabled" : ""}>${escapeHtml(n.name)}${n.here ? " ✓" : ""}</button>`;
   const inSession = (d.names || []).filter((n) => n.in_session);
@@ -12708,12 +12925,21 @@ function renderPublicCheckin() {
     <p class="muted small">${d.count} người đã điểm danh · ${escapeHtml(checkinWindowText(w))}.</p>${foot}`;
 }
 
-// ----- Đợt 10: Chia tiền nhanh — host gõ một con số, app điền phần còn lại -----
-// Empty session: "Nhập một tổng" (450k → chia đều) or, when the group saved court prices, "Tự điền":
-// court cost from the price bands × courts × hours, + shuttles from the Kho cầu (only the count is typed).
-// Splitting item by item (the quick-add grid) stays, folded under "Tách từng khoản".
-const QUICK_SPLIT_KEY = "smashpay.quickSplit"; // { [group id]: { courts, payer, start, end } }
-const quickSplitState = { sessionId: null, courts: 1, start: "", end: "", payer: 0, total: "", shuttles: "", splitOpen: false, busy: false, ratesTried: null };
+// ----- 18/12/2026: Bảng giá của nhóm + Chi phí buổi này (owner approved mockups G1–G5) -----
+// The host sets the group's usual prices once (court rates, how many courts, where the shuttles
+// come from, parking, saved items: GET/PUT /api/group/price-book). An evening fills its costs from
+// them in one card, "Chi phí buổi này", and may change a price for that evening only
+// (sessions.price_plan, price_book.py — "giá buổi này"). The card replaces "Chia tiền nhanh",
+// the six quick-add tiles and the separate stock-shuttle box. Nothing is written until "Ghi N
+// khoản vào buổi": then each row becomes an ordinary expense (or the stock PUT for shuttles).
+const QUICK_SPLIT_KEY = "smashpay.quickSplit"; // { [group id]: { courts, payer, start, end, buyPayer } }
+const PRICE_SEEN_KEY = "smashpay.priceBookSeen";
+const PRICE_DEFAULT_BOOK = { courts: 1, shuttle_mode: "stock", shuttle_price: 0, shuttle_count: 0, parking: 5000, parking_mode: "self" };
+const SHUTTLE_MODE_LABEL = { stock: "Kho cầu", buy: "Mua lẻ ở sân", included: "Sân gồm cầu" };
+const PARKING_MODE_LABEL = { court: "Gộp tiền sân", payer: "Một người trả", self: "Tự trả ở cổng" };
+const PARKING_MODE_SHORT = { court: "gộp tiền sân", payer: "một người trả hộ", self: "tự trả ở cổng" };
+const priceBookState = { groupId: null, data: null, loading: null, loadingFor: null, tried: null, draft: null, saving: false };
+const costState = { sessionId: null, courts: 1, start: "", end: "", courtPayer: 0, buyCount: 0, buyPayer: 0, extraBuy: false, extraCount: 0, parkingOn: false, drinks: {}, stockEdit: false, busy: false };
 
 // "450k", "1tr2", "1,5tr", "450.000", "450" (→ 450.000đ: a session never costs 450đ) → đồng; 0 when unreadable.
 function parseMoneyText(raw) {
@@ -12762,318 +12988,1216 @@ function quickHoursText(h) {
   return String(Math.round(h * 10) / 10).replace(".", ",");
 }
 
-function quickSplitPayerId(people) {
-  const ids = people.map((p) => Number(p.id));
-  const picked = [quickSplitState.payer, quickSplitPrefs().payer, getMe()].map(Number).find((id) => id && ids.includes(id));
-  return picked || ids[0] || 0;
+// ----- The group's price book -----
+
+function priceBookData() {
+  return priceBookState.groupId && priceBookState.groupId === state.group?.id ? priceBookState.data : null;
 }
 
+function setPriceBookData(d) {
+  priceBookState.groupId = state.group.id;
+  priceBookState.data = d;
+  // The break-even calculator and the saved-item chips of the expense sheet read the same numbers.
+  courtRatesState.rates = d.rates && d.rates.normal ? d.rates : null;
+  courtRatesState.groupId = state.group.id;
+  itemPresetState.groupId = state.group.id;
+  itemPresetState.items = d.items || [];
+}
+
+async function loadPriceBook(force = false) {
+  if (!state.group) return null;
+  const gid = state.group.id;
+  if (!force && priceBookData()) return priceBookState.data;
+  if (priceBookState.loading && priceBookState.loadingFor === gid) return priceBookState.loading;
+  priceBookState.loadingFor = gid;
+  priceBookState.loading = api("/api/group/price-book")
+    .then((d) => {
+      if (state.group?.id !== gid) return null;
+      const first = !priceBookData();
+      setPriceBookData(d);
+      if (first) {
+        // The card drew with a guess before the book arrived: refill courts / parking from it.
+        costState.sessionId = null;
+        if (state.current) renderCostCard();
+      }
+      return d;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (priceBookState.loadingFor === gid) priceBookState.loading = null;
+    });
+  return priceBookState.loading;
+}
+
+// Before the host saved a book: a guess (stock when the group has tubes, parking not split).
+function groupBook() {
+  const d = priceBookData();
+  if (d) return d.book;
+  return { ...PRICE_DEFAULT_BOOK, shuttle_mode: shuttleData()?.batches?.length ? "stock" : "buy" };
+}
+
+function groupRates() {
+  const d = priceBookData();
+  if (d) return d.rates || {};
+  return (courtRatesState.groupId === state.group?.id && courtRatesState.rates) || {};
+}
+
+function planOf(session) {
+  const p = session?.price_plan;
+  return p && typeof p === "object" && !Array.isArray(p) ? p : {};
+}
+
+// What one evening uses: its own price where it has one, else the group's (price_book.session_prices).
+function eveningPrices(session, plan = planOf(session), parking = session?.parking_fee) {
+  const book = groupBook();
+  const pick = (k) => (plan[k] !== undefined && plan[k] !== null ? plan[k] : book[k]);
+  return {
+    courts: Number(pick("courts")) || 1,
+    court_price: Number(plan.court_price) || 0,
+    court_total: Number(plan.court_total) || 0,
+    shuttle_mode: pick("shuttle_mode") || "buy",
+    shuttle_price: Number(pick("shuttle_price")) || 0,
+    shuttle_count: Number(pick("shuttle_count")) || 0,
+    parking: Math.max(0, Number(parking ?? book.parking) || 0),
+    parking_mode: pick("parking_mode") || "self",
+  };
+}
+
+function peakWindowText(r) {
+  const win = r.peak_from && r.peak_to ? `${r.peak_from}–${r.peak_to}` : "";
+  return [win, r.weekend_peak ? "cả ngày cuối tuần" : ""].filter(Boolean).join(" · ");
+}
+
+// The group's price per court-hour for this evening: one number when the whole evening is in one
+// band; price 0 when it mixes normal and golden hours.
+function groupRateFor(day, start, hours) {
+  const r = groupRates();
+  if (!r.normal) return { price: 0, band: "none", text: "" };
+  if (!r.peak || r.peak === r.normal) return { price: r.normal, band: "normal", text: vnd(r.normal) };
+  const cost = courtCost(r, day, start, hours || 1, 1);
+  if (!cost.peakHours) return { price: r.normal, band: "normal", text: `${vnd(r.normal)} (giờ thường)` };
+  if (!cost.normalHours) return { price: r.peak, band: "peak", text: `${vnd(r.peak)} (giờ vàng ${peakWindowText(r)})` };
+  return { price: 0, band: "mixed", text: `${vndShort(r.normal)} giờ thường · ${vndShort(r.peak)} giờ vàng` };
+}
+
+// Court money for an evening: a typed total, its own price per court-hour, or the group's bands.
+function eveningCourt(day, start, end, courts, prices) {
+  const hours = quickHours(start, end);
+  if (prices.court_total) return { total: prices.court_total, hours, kind: "total" };
+  if (prices.court_price) return { total: Math.round(courts * hours * prices.court_price), hours, kind: "own", price: prices.court_price };
+  const r = groupRates();
+  if (!r.normal) return { total: 0, hours, kind: "none" };
+  const cost = courtCost(r, day, start, hours, courts);
+  const rate = groupRateFor(day, start, hours);
+  return { ...cost, hours, kind: "group", price: rate.price, rate };
+}
+
+// The expense sheet's "Giá sân của nhóm: …" suggestion uses the card's numbers.
 function quickCourt() {
   const c = state.current;
-  const rates = courtRatesState.groupId === state.group?.id ? courtRatesState.rates : null;
-  if (!c || !rates?.normal) return null;
-  const start = c.session.start_time || quickSplitState.start;
-  const end = c.session.end_time || quickSplitState.end;
-  const hours = quickHours(start, end);
-  const day = String(c.session.played_at || "").slice(0, 10);
-  const cost = hours ? courtCost(rates, day, start, hours, quickSplitState.courts) : { total: 0, peakHours: 0 };
-  return { rates, start, end, hours, ...cost };
+  if (!c) return null;
+  costSync(c);
+  const court = eveningCourt(String(c.session.played_at || "").slice(0, 10), costState.start, costState.end, costState.courts, eveningPrices(c.session));
+  return court.total && court.hours ? { ...court, courts: costState.courts } : null;
 }
 
-function quickShuttleInfo() {
-  const st = shuttleState.session;
-  const c = state.current;
-  if (!st || !c || st.session_id !== c.session.id || st.applied || !st.available) return null;
-  return st;
-}
+// ----- Chi phí buổi này -----
 
-function quickSplitText() {
-  const c = state.current;
-  const people = c.participants.length;
-  const total = parseMoneyText(quickSplitState.total);
-  const court = quickCourt();
-  const shuttles = Math.max(0, Math.floor(Number(quickSplitState.shuttles) || 0));
-  const st = quickShuttleInfo();
-  return {
-    totalPreview: total
-      ? `= ${vnd(total)} · mỗi người khoảng ${vnd(Math.round(total / people))} (đồng lẻ tính vào người ứng tiền)`
-      : `Gõ 450k, 1tr2 hay 450.000 — chia đều cho ${people} người.`,
-    courtAmount: court && court.total ? vnd(court.total) : "—",
-    courtNote: !court
-      ? ""
-      : !court.hours
-      ? "Chọn giờ chơi để tính tiền sân."
-      : `${quickSplitState.courts} sân × ${quickHoursText(court.hours)} giờ${court.peakHours ? ` · ${quickHoursText(court.peakHours)} giờ vàng` : ""} · giá đã lưu của nhóm`,
-    shuttleNote: st
-      ? shuttles > st.available
-        ? `Kho chỉ còn ${st.available} quả.`
-        : `Kho còn ${st.available} quả${st.suggested ? ` · mọi lần khoảng ${st.suggested} quả` : ""}`
-      : "",
-    autoLabel: court && court.total ? `Chốt tiền: sân ${vndShort(court.total)}${shuttles ? ` + ${shuttles} quả cầu` : ""}` : "Chốt tiền",
-    autoReady: Boolean(court && court.total) && !(st && shuttles > st.available),
-    total,
-  };
-}
-
-function renderQuickSplit() {
-  const box = document.getElementById("quick-split");
-  const card = document.getElementById("expenses-card");
-  if (!box || !card) return;
-  const c = state.current;
-  const hide = () => {
-    box.classList.add("hidden");
-    box.innerHTML = "";
-    box.dataset.mode = "";
-    card.classList.remove("split-collapsed", "qs-shuttles");
-  };
-  if (!c || !state.group || c.session.locked || !(c.participants || []).length) return hide();
-  if (quickSplitState.sessionId !== c.session.id) {
-    const prefs = quickSplitPrefs();
-    Object.assign(quickSplitState, {
-      sessionId: c.session.id,
-      courts: Math.min(20, Math.max(1, Number(prefs.courts) || 1)),
-      start: prefs.start || "",
-      end: prefs.end || "",
-      payer: 0,
-      total: "",
-      shuttles: "",
-      splitOpen: false,
-    });
-  }
-  if (courtRatesState.groupId !== state.group.id && quickSplitState.ratesTried !== state.group.id) {
-    quickSplitState.ratesTried = state.group.id; // once per group, so a failed load does not loop
-    loadCourtRates().then(() => state.current === c && renderQuickSplit());
-  }
-  const expenses = c.expenses || [];
-  const empty = !expenses.length;
-  const court = quickCourt();
-  const hasCourt = expenses.some((e) => e.category === "court");
-  const mode = empty ? "empty" : !hasCourt && court ? "court" : "none";
-  if (mode === "none") return hide();
-  // Typing inside the card: only refresh the numbers, never steal the focus.
-  if (box.dataset.mode === `${mode}:${c.session.id}` && box.contains(document.activeElement)) return updateQuickSplitNumbers();
-  box.dataset.mode = `${mode}:${c.session.id}`;
-
-  const people = c.participants;
-  const payer = quickSplitPayerId(people);
-  const st = empty && court ? quickShuttleInfo() : null; // the count box lives in "Tự điền" only
-  const t = quickSplitText();
-  const payerSelect = `
-    <label class="qs-payer">Ai ứng tiền?
-      <select id="qs-payer">${people
-        .map((p) => `<option value="${p.id}"${Number(p.id) === payer ? " selected" : ""}>${escapeHtml(p.name)}</option>`)
-        .join("")}</select>
-    </label>`;
-  const timeInputs = c.session.start_time && c.session.end_time
-    ? `<span class="qs-times">${escapeHtml(c.session.start_time)}–${escapeHtml(c.session.end_time)}</span>`
-    : `<span class="qs-times"><input type="time" id="qs-start" value="${escapeHtml(court?.start || "")}" aria-label="Giờ bắt đầu" />–<input type="time" id="qs-end" value="${escapeHtml(court?.end || "")}" aria-label="Giờ kết thúc" /></span>`;
-  const autoBlock = court
-    ? `
-    <div class="qs-block qs-auto">
-      <div class="qs-court">
-        <span class="qs-label">Tiền sân</span>
-        <div class="qs-stepper">
-          <button type="button" class="btn btn-secondary btn-xs" data-qs-courts="-1" aria-label="Bớt 1 sân">−</button>
-          <strong id="qs-courts">${quickSplitState.courts}</strong> sân
-          <button type="button" class="btn btn-secondary btn-xs" data-qs-courts="1" aria-label="Thêm 1 sân">+</button>
-        </div>
-        ${timeInputs}
-        <strong class="qs-amount" id="qs-court-amount">${t.courtAmount}</strong>
-        <small class="qs-note" id="qs-court-note">${escapeHtml(t.courtNote)}</small>
-      </div>
-      ${
-        st
-          ? `<label class="qs-shuttles">Số quả cầu trong kho đã dùng
-              <input type="number" id="qs-shuttles" min="0" max="300" inputmode="numeric" placeholder="${st.suggested || ""}" value="${escapeHtml(quickSplitState.shuttles)}" />
-              <small class="qs-note" id="qs-shuttle-note">${escapeHtml(t.shuttleNote)}</small>
-            </label>`
-          : ""
-      }
-      ${empty ? "" : payerSelect}
-      <button type="button" class="btn btn-primary" data-qs="auto" id="qs-auto-btn" ${t.autoReady ? "" : "disabled"}>${escapeHtml(empty ? t.autoLabel : `Thêm tiền sân ${t.courtAmount}`)}</button>
-    </div>`
-    : "";
-  box.innerHTML = empty
-    ? `
-    <div class="qs-head">
-      ${iconImg("piggy", "ico-lg")}
-      <div><strong>Chia tiền nhanh</strong><small>${people.length} người trong buổi · sửa lại từng khoản lúc nào cũng được</small></div>
-    </div>
-    ${payerSelect}
-    ${autoBlock}
-    ${court ? `<div class="qs-or"><span>hoặc</span></div>` : ""}
-    <div class="qs-block qs-total">
-      <label for="qs-total">Nhập một tổng</label>
-      <div class="qs-total-row">
-        <input type="text" id="qs-total" inputmode="decimal" autocomplete="off" placeholder="VD 450k" value="${escapeHtml(quickSplitState.total)}" />
-        <button type="button" class="btn ${court ? "btn-secondary" : "btn-primary"}" data-qs="total" id="qs-total-btn" ${t.total ? "" : "disabled"}>Chia đều</button>
-      </div>
-      <small class="qs-note" id="qs-total-preview">${escapeHtml(t.totalPreview)}</small>
-    </div>
-    ${
-      !court && state.group.role === "owner"
-        ? `<button type="button" class="qs-link" data-qs="rates">Lưu giá sân của nhóm một lần → lần sau app tự điền tiền sân</button>`
-        : ""
-    }
-    <button type="button" class="qs-items-toggle" data-qs="items" aria-expanded="${quickSplitState.splitOpen}">${quickSplitState.splitOpen ? "Ẩn bảng tách khoản ▴" : "Tách từng khoản (sân, cầu, nước…) ▾"}</button>`
-    : autoBlock;
-  box.classList.remove("hidden");
-  card.classList.toggle("split-collapsed", empty && !quickSplitState.splitOpen);
-  card.classList.toggle("qs-shuttles", Boolean(st));
-}
-
-function updateQuickSplitNumbers() {
-  const t = quickSplitText();
-  const set = (id, text) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = text;
-  };
-  set("qs-total-preview", t.totalPreview);
-  set("qs-court-amount", t.courtAmount);
-  set("qs-court-note", t.courtNote);
-  set("qs-shuttle-note", t.shuttleNote);
-  set("qs-courts", String(quickSplitState.courts));
-  const totalBtn = document.getElementById("qs-total-btn");
-  if (totalBtn) totalBtn.disabled = !t.total || quickSplitState.busy;
-  const autoBtn = document.getElementById("qs-auto-btn");
-  if (autoBtn) {
-    autoBtn.disabled = !t.autoReady || quickSplitState.busy;
-    if ((state.current?.expenses || []).length) autoBtn.textContent = `Thêm tiền sân ${t.courtAmount}`;
-    else autoBtn.textContent = t.autoLabel;
-  }
-}
-
-function quickExpensePayload(title, total, payerId) {
-  return withSessionStamp({
-    category: "court",
-    title,
-    split_type: "equal_split",
-    payer_id: payerId,
-    total_amount: total,
-    parking_mode: null,
-    unit_fee: 5000,
-    participant_ids: state.current.participants.map((p) => Number(p.id)),
-    items: [],
+function costSync(c) {
+  if (costState.sessionId === c.session.id) return;
+  const plan = planOf(c.session);
+  const p = eveningPrices(c.session);
+  const prefs = quickSplitPrefs();
+  const saved = Boolean(priceBookData()?.saved);
+  Object.assign(costState, {
+    sessionId: c.session.id,
+    courts: plan.courts || (saved ? p.courts : Math.min(20, Math.max(1, Number(prefs.courts) || p.courts))),
+    start: c.session.start_time || prefs.start || "",
+    end: c.session.end_time || prefs.end || "",
+    courtPayer: 0,
+    buyCount: p.shuttle_count || 0,
+    buyPayer: 0,
+    extraBuy: false,
+    extraCount: p.shuttle_count || 0,
+    parkingOn: saved && p.parking_mode !== "self" && p.parking > 0,
+    drinks: {},
+    stockEdit: false,
+    busy: false,
   });
 }
 
-async function submitQuickTotal() {
-  const c = state.current;
-  const total = parseMoneyText(quickSplitState.total);
-  if (!c || !total || quickSplitState.busy) return;
-  if (total > 50000000) return showToast("Số tiền lớn quá — kiểm tra lại nhé.");
-  const payer = quickSplitPayerId(c.participants);
-  quickSplitState.busy = true;
-  updateQuickSplitNumbers();
-  try {
-    state.current = await api(`/api/sessions/${c.session.id}/expenses`, {
-      method: "POST",
-      body: JSON.stringify(quickExpensePayload("Tổng tiền buổi", total, payer)),
-    });
-    saveQuickSplitPrefs({ payer });
-    trackMonetizationEvent("quick_split", "total");
-    quickSplitState.total = "";
-    renderCurrentSession();
-    await loadSessions();
-    showToast(`Đã chia đều ${vnd(total)} cho ${c.participants.length} người.`);
-  } catch (err) {
-    showToast(err.message);
-  } finally {
-    quickSplitState.busy = false;
-    updateQuickSplitNumbers();
-  }
+function costPayer(kind, people) {
+  const ids = people.map((p) => Number(p.id));
+  const prefs = quickSplitPrefs();
+  const own = kind === "buy" ? costState.buyPayer : costState.courtPayer;
+  const remembered = kind === "buy" ? prefs.buyPayer : prefs.payer;
+  return [own, remembered, getMe()].map(Number).find((id) => id && ids.includes(id)) || ids[0] || 0;
 }
 
-async function submitQuickAuto() {
+// Price of one shuttle of a tube (the server keeps the tube price; the last shuttle takes the rest).
+function shuttleUnitPrice(b) {
+  return b && Number(b.per_tube) > 0 ? Math.round(Number(b.price_per_tube || 0) / Number(b.per_tube)) : 0;
+}
+
+function costKinds(st) {
+  if (st.kinds && st.kinds.length) return st.kinds;
+  return [{ brand: st.batches?.[0]?.brand || "", remaining: st.available, batch_ids: (st.batches || []).map((b) => b.id) }];
+}
+
+function costDrinkPresets() {
+  const items = itemPresetState.groupId === state.group?.id ? itemPresetState.items : [];
+  return items.filter((p) => !p.kind || p.kind === "drink" || p.kind === "snack");
+}
+
+function costDrinks() {
+  const lines = [];
+  for (const p of costDrinkPresets()) {
+    const n = Number(costState.drinks[p.id]) || 0;
+    if (n > 0) lines.push({ preset: p, n, amount: n * Number(p.amount || 0) });
+  }
+  return { lines, amount: lines.reduce((s, l) => s + l.amount, 0) };
+}
+
+function costModel(c) {
+  const ex = c.expenses || [];
+  const people = c.participants || [];
+  const p = eveningPrices(c.session);
+  const day = String(c.session.played_at || "").slice(0, 10);
+  const hasCourt = ex.some((e) => e.category === "court");
+  const hasParking = ex.some((e) => e.category === "parking");
+  const hasBuy = ex.some((e) => e.category === "shuttle" && !/^Cầu trong kho/.test(e.title || ""));
+  const court = eveningCourt(day, costState.start, costState.end, costState.courts, p);
+  const st = shuttleState.session && shuttleState.session.session_id === c.session.id ? shuttleState.session : null;
+  const d = shuttleData();
+  const stockMode = p.shuttle_mode === "stock";
+  let stock = null;
+  if (stockMode) {
+    if (d && !d.batches.length) stock = { kind: "empty" };
+    else if (!st) stock = { kind: "loading" };
+    else if (st.applied && !costState.stockEdit) stock = { kind: "applied", st };
+    else if (!st.available && !st.applied) stock = { kind: "out" };
+    else {
+      const count = shuttleDraftCount(st);
+      const prev = shuttleDraftPreview(st);
+      const changed = !shuttleDraftUnchanged(st) && (count > 0 || Boolean(st.applied));
+      stock = { kind: "pick", st, count, amount: prev.amount, short: prev.short, pending: changed && !prev.short };
+    }
+  }
+  const buyOn = !hasBuy && (p.shuttle_mode === "buy" || (stockMode && costState.extraBuy));
+  const buyCount = p.shuttle_mode === "buy" ? costState.buyCount : costState.extraCount;
+  const buy = buyOn ? { count: buyCount, price: p.shuttle_price, amount: buyCount * p.shuttle_price, extra: stockMode } : null;
+  const parking = hasParking
+    ? null
+    : { on: costState.parkingOn, unit: p.parking, mode: p.parking_mode, amount: costState.parkingOn ? p.parking * people.length : 0 };
+  const drinks = costDrinks();
+  const pend = [];
+  if (!hasCourt && court.total > 0) pend.push("court");
+  if (stock && stock.kind === "pick" && stock.pending) pend.push("stock");
+  if (buy && buy.amount > 0) pend.push("buy");
+  if (parking && parking.on && parking.amount > 0) pend.push("parking");
+  if (drinks.amount > 0) pend.push("drinks");
+  const total =
+    (pend.includes("court") ? court.total : 0) +
+    (pend.includes("stock") ? stock.amount : 0) +
+    (pend.includes("buy") ? buy.amount : 0) +
+    (pend.includes("parking") ? parking.amount : 0) +
+    drinks.amount;
+  return { ex, people, p, day, hasCourt, court, stock, buy, parking, drinks, pend, total, stockMode };
+}
+
+function costStepHtml(name, n, label, attrs = "") {
+  return `<span class="cc-step">
+    <button type="button" data-cc-step="${name}" data-d="-1" ${attrs} aria-label="Bớt 1 ${label}">−</button>
+    <b>${n}</b>
+    <button type="button" data-cc-step="${name}" data-d="1" ${attrs} aria-label="Thêm 1 ${label}">+</button>
+  </span>`;
+}
+
+function costWhoHtml(kind, people, payerId, suffix = "") {
+  const payer = people.find((p) => Number(p.id) === payerId);
+  return `<span class="cc-who">${escapeHtml(payer ? payer.name : "Chọn người")}${suffix}<span class="cc-chev" aria-hidden="true">›</span>
+    <select data-cc-payer="${kind}" aria-label="Ai ứng tiền">${people
+      .map((p) => `<option value="${p.id}"${Number(p.id) === payerId ? " selected" : ""}>${escapeHtml(p.name)}</option>`)
+      .join("")}</select></span>`;
+}
+
+function costCourtRow(c, m) {
+  const court = m.court;
+  const people = m.people;
+  const hours = court.hours;
+  const hasTimes = c.session.start_time && c.session.end_time;
+  const plan = planOf(c.session);
+  let calc;
+  if (court.kind === "total") calc = `Tổng tiền sân <button type="button" class="cc-price" data-cc-price="court">${vnd(court.total)}</button>`;
+  else if (!hours) calc = `<span class="cc-muted">Chọn giờ chơi để tính tiền sân</span>`;
+  else if (court.kind === "own") calc = `sân × ${quickHoursText(hours)} giờ × <button type="button" class="cc-price" data-cc-price="court">${vnd(court.price)}</button>`;
+  else if (court.kind === "group")
+    calc = `sân × ${quickHoursText(hours)} giờ · <button type="button" class="cc-price" data-cc-price="court">${
+      court.price ? `${vndShort(court.price)}/giờ` : `${vndShort(groupRates().normal)} · vàng ${vndShort(groupRates().peak)}`
+    }</button>`;
+  else calc = `<button type="button" class="cc-price" data-cc-price="court">Đặt giá sân</button>`;
+  const rate = groupRateFor(m.day, costState.start, hours);
+  const back = plan.court_price || plan.court_total
+    ? `<div class="cc-line"><span class="cc-own">giá buổi này</span>${
+        groupRates().normal ? `<button type="button" class="cc-link" data-cc-act="court-reset">Về giá nhóm ${rate.price ? vndShort(rate.price) : ""}</button>` : ""
+      }</div>`
+    : "";
+  const times = hasTimes
+    ? ""
+    : `<div class="cc-line cc-sub cc-times"><span>Giờ chơi</span><span class="sf-times">
+        <span class="sf-pick"><span class="sf-val acc">${escapeHtml(costState.start || "Bắt đầu")}</span><input type="time" data-cc-time="start" value="${escapeHtml(costState.start)}" aria-label="Giờ bắt đầu" /></span>
+        <span class="sf-dash" aria-hidden="true">–</span>
+        <span class="sf-pick"><span class="sf-val acc">${escapeHtml(costState.end || "Kết thúc")}</span><input type="time" data-cc-time="end" value="${escapeHtml(costState.end)}" aria-label="Giờ kết thúc" /></span>
+      </span></div>`;
+  return `<div class="cc-row">
+    <span class="cc-ic sf-mint">${iconImg("racket", "")}</span>
+    <div class="cc-main">
+      <div class="cc-top"><b>Tiền sân</b><strong class="cc-amt">${court.total ? vnd(court.total) : "—"}</strong></div>
+      <div class="cc-line">${court.kind === "total" ? "" : costStepHtml("courts", costState.courts, "sân")}<span class="cc-calc">${calc}</span></div>
+      ${times}${back}
+      <div class="cc-line cc-sub"><span>Ai ứng tiền sân</span>${costWhoHtml("court", people, costPayer("court", people))}</div>
+    </div>
+  </div>`;
+}
+
+function costStockRows(c, m) {
+  const s = m.stock;
+  const head = (amount) => `<div class="cc-top"><b>Cầu trong kho</b><strong class="cc-amt">${amount}</strong></div>`;
+  const extraLink = !m.buy && !m.ex.some((e) => e.category === "shuttle" && !/^Cầu trong kho/.test(e.title || ""))
+    ? `<button type="button" class="cc-link cc-more" data-cc-act="extra-buy">+ Mua thêm ở sân</button>`
+    : "";
+  let body;
+  if (s.kind === "empty") body = `${head("—")}<div class="cc-line cc-sub"><span>Kho chưa có cầu</span><button type="button" class="cc-link" data-cc-act="batch">Ghi lần mua ›</button></div>`;
+  else if (s.kind === "loading") body = `${head("…")}<div class="cc-line cc-sub"><span>Đang tải kho cầu…</span></div>`;
+  else if (s.kind === "out") body = `${head("—")}<div class="cc-line cc-sub"><span>Kho cầu đã hết</span><button type="button" class="cc-link" data-cc-act="batch">Ghi lần mua ›</button></div>`;
+  else if (s.kind === "applied") {
+    const kindsText = shuttleAppliedKindsText(s.st);
+    body = `${head(vnd(s.st.applied.amount))}<div class="cc-line cc-sub"><span>Đã ghi ${s.st.applied.count} quả${kindsText ? ` · ${kindsText}` : ""}</span><button type="button" class="cc-link" data-cc-act="stock-edit">Sửa số quả</button></div>`;
+  } else {
+    const st = s.st;
+    const kinds = costKinds(st);
+    const many = kinds.length > 1;
+    const picks = many ? shuttleDraftPicks(st) : null;
+    const rows = kinds
+      .map((k, i) => {
+        const n = many ? picks[shuttleBrandKey(k.brand)] || 0 : s.count;
+        const unit = shuttleUnitPrice(shuttleKindBatches(st, k).find((b) => b.remaining > 0) || st.batches?.find((b) => b.remaining > 0));
+        return `<div class="cc-kind"><span class="cc-kind-name"><b>${escapeHtml(shuttleBrandName(k.brand))}</b><small>còn ${k.remaining}${unit ? ` · ${vnd(unit)}/quả` : ""}</small></span>${costStepHtml(
+          "kind",
+          n,
+          "quả",
+          `data-kind="${i}"`
+        )}</div>`;
+      })
+      .join("");
+    const warn = s.short ? `<div class="cc-line cc-warn">${many ? "Có loại không đủ số quả đã chọn." : `Kho chỉ còn ${st.available} quả.`}</div>` : "";
+    body = `${head(s.count ? vnd(s.amount) : "0đ")}${rows}${warn}<div class="cc-line cc-sub"><span>${
+      st.suggested ? `Mọi lần ~${st.suggested} quả · ` : ""
+    }trả lại cho người mua ống</span>${st.applied ? `<button type="button" class="cc-link" data-cc-act="stock-cancel">Hủy sửa</button>` : ""}</div>`;
+  }
+  return `<div class="cc-row">
+    <span class="cc-ic sf-mint">${iconImg("tube", "")}</span>
+    <div class="cc-main">${body}${m.buy ? "" : extraLink}</div>
+  </div>`;
+}
+
+function costBuyRow(c, m) {
+  const b = m.buy;
+  const people = m.people;
+  const price = b.price
+    ? `quả × <button type="button" class="cc-price" data-cc-price="shuttle">${vnd(b.price)}</button>`
+    : `<button type="button" class="cc-price" data-cc-price="shuttle">Đặt giá 1 quả</button>`;
+  const usual = m.p.shuttle_count ? `Mọi lần ~${m.p.shuttle_count} quả` : "Mỗi quả một giá";
+  return `<div class="cc-row">
+    <span class="cc-ic sf-mint">${iconImg("tube", "")}</span>
+    <div class="cc-main">
+      <div class="cc-top"><b>Cầu mua ở sân</b><strong class="cc-amt">${b.amount ? vnd(b.amount) : "—"}</strong></div>
+      <div class="cc-line">${costStepHtml("buy", b.count, "quả")}<span class="cc-calc">${price}</span></div>
+      <div class="cc-line cc-sub"><span>${usual}${b.extra ? ` · <button type="button" class="cc-link" data-cc-act="extra-off">Bỏ</button>` : ""}</span>${costWhoHtml(
+        "buy",
+        people,
+        costPayer("buy", people),
+        " ứng"
+      )}</div>
+    </div>
+  </div>`;
+}
+
+function costParkingRow(c, m) {
+  const pk = m.parking;
+  const inCourt = pk.mode === "court" && !m.hasCourt;
+  const how = pk.mode === "court" && m.hasCourt ? "người ứng tiền sân trả hộ" : PARKING_MODE_SHORT[pk.mode] || "";
+  return `<div class="cc-row${pk.on ? "" : " is-off"}">
+    <span class="cc-ic sf-warn">${iconImg("ticket", "")}</span>
+    <div class="cc-main">
+      <div class="cc-top"><b>Gửi xe</b><input type="checkbox" class="sf-switch" data-cc-parking ${pk.on ? "checked" : ""} aria-label="Tính tiền gửi xe" /></div>
+      <div class="cc-line cc-split"><span class="cc-calc"><button type="button" class="cc-price" data-cc-price="parking">${vnd(pk.unit)}</button> × ${m.people.length} người · ${escapeHtml(
+        pk.on ? (inCourt ? "gộp vào tiền sân" : how) : "chưa tính"
+      )}</span><strong class="cc-amt">${pk.on ? vnd(pk.amount) : ""}</strong></div>
+    </div>
+  </div>`;
+}
+
+function costDrinksRow(c, m) {
+  const chips = costDrinkPresets()
+    .map((p) => {
+      const n = Number(costState.drinks[p.id]) || 0;
+      return n
+        ? `<span class="cc-chip on"><button type="button" data-cc-drink="${p.id}">${escapeHtml(p.name)} × ${n}</button><button type="button" class="cc-chip-x" data-cc-drink-clear="${p.id}" aria-label="Bỏ ${escapeHtml(p.name)}">×</button></span>`
+        : `<button type="button" class="cc-chip" data-cc-drink="${p.id}">+ ${escapeHtml(p.name)} ${vndShort(p.amount)}</button>`;
+    })
+    .join("");
+  const note = m.drinks.amount
+    ? `<div class="cc-line cc-sub"><span>Chia đều cho ${m.people.length} người · ai không uống thì sửa khoản sau khi ghi</span></div>`
+    : !costDrinkPresets().length && state.group?.role === "owner"
+    ? `<div class="cc-line cc-sub"><span>Lưu món hay dùng ở Bảng giá nhóm để chạm là thêm</span></div>`
+    : "";
+  return `<div class="cc-row">
+    <span class="cc-ic sf-sky">${iconImg("coffee", "")}</span>
+    <div class="cc-main">
+      <div class="cc-top"><b>Nước &amp; bánh</b><strong class="cc-amt">${m.drinks.amount ? vnd(m.drinks.amount) : ""}</strong></div>
+      <div class="cc-chips">${chips}<button type="button" class="cc-chip" data-cc-act="drink-other">+ Món khác</button></div>
+      ${note}
+    </div>
+  </div>`;
+}
+
+function costCardHtml(c, m) {
+  const plan = planOf(c.session);
+  const times = costState.start && costState.end ? `${costState.start}–${costState.end}` : "";
+  const how = Object.keys(plan).length ? "điền sẵn theo giá buổi này" : priceBookData()?.saved ? "điền sẵn theo bảng giá nhóm" : "";
+  const sub = [`${m.people.length} người`, times, how].filter(Boolean).join(" · ");
+  const head = `<div class="cc-head">${iconImg("piggy", "cc-head-ico")}<div><h3>Chi phí buổi này</h3><small>${escapeHtml(sub)}</small></div></div>`;
+  if (c.session.locked) return head;
+  if (!m.people.length) return `${head}<p class="cc-empty">Chọn người đi buổi này trước (bấm Sửa), rồi app điền sẵn tiền sân, cầu, gửi xe.</p>`;
+  const rows = [];
+  if (!m.hasCourt) rows.push(costCourtRow(c, m));
+  if (m.stock) rows.push(costStockRows(c, m));
+  if (m.buy) rows.push(costBuyRow(c, m));
+  if (m.parking) rows.push(costParkingRow(c, m));
+  rows.push(costDrinksRow(c, m));
+  const n = m.pend.length;
+  const per = m.people.length ? Math.round(m.total / m.people.length / 100) * 100 : 0;
+  const first = !m.ex.length;
+  const foot =
+    n || first
+      ? `<div class="cc-foot">
+      ${n ? `<div class="cc-total"><span>Tổng · ~${vnd(per)}/người</span><strong>${vnd(m.total)}</strong></div>` : ""}
+      <button type="button" class="btn btn-primary cc-save" data-cc-act="save" ${n && !costState.busy ? "" : "disabled"}>${
+          costState.busy ? "Đang ghi…" : n ? `Ghi ${n} khoản vào buổi` : "Chọn khoản để ghi"
+        }</button>
+      ${first ? `<button type="button" class="cc-link cc-total-link" data-cc-act="total">Chỉ có tổng tiền? Chia đều một tổng</button>` : ""}
+    </div>`
+      : "";
+  return `${head}<div class="cc-rows">${rows.join("")}<button type="button" class="cc-other" data-cc-act="other">+ Khoản khác</button></div>${foot}`;
+}
+
+function renderCostCard() {
+  const card = document.getElementById("cost-card");
+  if (!card) return;
   const c = state.current;
-  const court = quickCourt();
-  if (!c || !court || !court.total || quickSplitState.busy) return;
-  const empty = !(c.expenses || []).length;
-  const st = empty ? quickShuttleInfo() : null; // court is set here, same rule as the card
-  const shuttles = st ? Math.max(0, Math.floor(Number(quickSplitState.shuttles) || 0)) : 0;
-  if (st && shuttles > st.available) return showToast(`Kho chỉ còn ${st.available} quả.`);
-  const payer = quickSplitPayerId(c.participants);
-  quickSplitState.busy = true;
-  updateQuickSplitNumbers();
+  if (!c || !state.group) {
+    card.classList.add("hidden");
+    card.innerHTML = "";
+    return;
+  }
+  if (!priceBookData() && priceBookState.tried !== state.group.id) {
+    priceBookState.tried = state.group.id; // once per group, so a failed load does not loop
+    loadPriceBook(); // redraws this card when it arrives
+  }
+  if (!itemPresetState.groupId || itemPresetState.groupId !== state.group.id) loadItemPresets().then(() => state.current === c && renderCostCard());
+  costSync(c);
+  const active = document.activeElement;
+  if (card.contains(active) && active.matches("input[type=time]")) return; // typing a time: redraw on change
+  card.innerHTML = costCardHtml(c, costModel(c));
+  card.classList.remove("hidden");
+}
+
+function costStockStep(index, delta) {
+  const st = shuttleState.session;
+  if (!st) return;
+  const kinds = costKinds(st);
+  if (kinds.length > 1) {
+    const k = kinds[index];
+    if (!k) return;
+    const picks = shuttleDraftPicks(st);
+    const key = shuttleBrandKey(k.brand);
+    shuttleState.picks = { ...picks, [key]: Math.min(k.remaining, Math.max(0, (picks[key] || 0) + delta)) };
+  } else {
+    shuttleState.draft = Math.min(st.available, Math.max(0, shuttleDraftCount(st) + delta));
+  }
+  renderCostCard();
+}
+
+function costCourtTitle(m) {
+  const t = costState.start && costState.end ? ` ${costState.start}–${costState.end}` : "";
+  return m.court.kind === "total" ? `Tiền sân${t}` : `Tiền sân · ${costState.courts} sân${t}`;
+}
+
+async function costSave() {
+  const c = state.current;
+  if (!c || costState.busy) return;
+  const m = costModel(c);
+  if (!m.pend.length || !m.people.length) return;
+  const sid = c.session.id;
+  const ids = () => state.current.participants.map((p) => Number(p.id));
+  const post = async (body) => {
+    state.current = await api(`/api/sessions/${sid}/expenses`, { method: "POST", body: JSON.stringify(withSessionStamp(body)) });
+  };
+  const courtPayer = costPayer("court", m.people);
+  const buyPayer = costPayer("buy", m.people);
+  const parkInCourt = m.pend.includes("parking") && m.parking.mode === "court" && m.pend.includes("court");
+  costState.busy = true;
+  renderCostCard();
+  let done = 0;
   try {
-    // Times typed here are saved on the session too (QR check-in and the sign-up sheet use them).
-    if (!c.session.start_time || !c.session.end_time) {
-      state.current = await api(`/api/sessions/${c.session.id}`, {
+    // Times typed in the card are saved on the session too (check-in and the court price use them).
+    if (m.pend.includes("court") && (!c.session.start_time || !c.session.end_time) && costState.start && costState.end) {
+      state.current = await api(`/api/sessions/${sid}`, {
         method: "PUT",
-        body: JSON.stringify(withSessionStamp({ start_time: court.start, end_time: court.end })),
+        body: JSON.stringify(withSessionStamp({ start_time: costState.start, end_time: costState.end })),
       });
     }
-    state.current = await api(`/api/sessions/${c.session.id}/expenses`, {
-      method: "POST",
-      body: JSON.stringify(quickExpensePayload(`Tiền sân · ${quickSplitState.courts} sân ${court.start}–${court.end}`, court.total, payer)),
-    });
-    if (shuttles) {
-      const res = await api(`/api/sessions/${c.session.id}/shuttles`, {
-        method: "PUT",
-        body: JSON.stringify(withSessionStamp({ count: shuttles })),
+    if (m.pend.includes("court")) {
+      // "Gộp tiền sân": the court bill includes everyone's parking (calculator peels it off).
+      await post({ category: "court", title: costCourtTitle(m), split_type: "equal_split", payer_id: courtPayer, total_amount: m.court.total + (parkInCourt ? m.parking.amount : 0), parking_mode: null, unit_fee: 0, participant_ids: ids(), items: [] });
+      done++;
+    }
+    if (m.pend.includes("parking")) {
+      await post({ category: "parking", title: "Gửi xe", split_type: "parking", payer_id: parkInCourt ? null : courtPayer, total_amount: 0, parking_mode: parkInCourt ? "included_in_court" : "separate_payer", unit_fee: m.parking.unit, participant_ids: ids(), items: [] });
+      done++;
+    }
+    if (m.pend.includes("buy")) {
+      await post({ category: "shuttle", title: `Cầu mua ở sân · ${m.buy.count} quả`, split_type: "equal_split", payer_id: buyPayer, total_amount: m.buy.amount, parking_mode: null, unit_fee: 0, participant_ids: ids(), items: [] });
+      done++;
+    }
+    if (m.pend.includes("drinks")) {
+      const kinds = new Set(m.drinks.lines.map((l) => l.preset.kind || "drink"));
+      await post({
+        category: kinds.size === 1 && kinds.has("snack") ? "snack" : "drink",
+        title: kinds.size > 1 ? "Nước & bánh" : kinds.has("snack") ? "Bánh" : "Nước",
+        split_type: "itemized",
+        payer_id: courtPayer,
+        total_amount: 0,
+        parking_mode: null,
+        unit_fee: 0,
+        participant_ids: [],
+        items: m.drinks.lines.map((l) => ({ item_name: `${l.preset.name} × ${l.n}`, amount: l.amount, pricing_mode: "split_total", participant_ids: ids() })),
       });
+      done++;
+    }
+    if (m.pend.includes("stock")) {
+      const st = m.stock.st;
+      const kinds = shuttleKinds(st);
+      const body = { count: m.stock.count };
+      if (kinds && m.stock.count) {
+        const picks = shuttleDraftPicks(st);
+        body.picks = kinds.map((k) => ({ brand: k.brand || "", count: picks[shuttleBrandKey(k.brand)] || 0 }));
+      }
+      const res = await api(`/api/sessions/${sid}/shuttles`, { method: "PUT", body: JSON.stringify(withSessionStamp(body)) });
       state.current = res.session;
       shuttleState.session = res.shuttles;
       shuttleState.draft = null;
+      shuttleState.picks = null;
+      done++;
     }
-    saveQuickSplitPrefs({ payer, courts: quickSplitState.courts, start: court.start, end: court.end });
-    trackMonetizationEvent("quick_split", shuttles ? "auto_shuttle" : "auto");
-    renderCurrentSession();
-    showToast(`Đã chốt tiền sân ${vnd(court.total)}${shuttles ? ` + ${shuttles} quả cầu` : ""}.`);
-    await Promise.all([loadSessions(), shuttles ? loadShuttles() : null]);
-    if (shuttles) maybeShowShuttleAlert(c.session.id);
+    saveQuickSplitPrefs({ payer: courtPayer, buyPayer, courts: costState.courts, start: costState.start, end: costState.end });
+    Object.assign(costState, { drinks: {}, extraBuy: false, stockEdit: false });
+    trackMonetizationEvent("cost_card", m.pend.join("_"));
+    showToast(`Đã ghi ${done} khoản vào buổi.`);
   } catch (err) {
-    showToast(err.message);
-    if (state.current) renderCurrentSession();
+    showToast(done ? `Đã ghi ${done} khoản. ${err.message}` : err.message);
   } finally {
-    quickSplitState.busy = false;
-    updateQuickSplitNumbers();
+    costState.busy = false;
+    renderCurrentSession();
+    await Promise.all([loadSessions(), m.pend.includes("stock") ? loadShuttles() : null]);
+    if (m.pend.includes("stock") && done) maybeShowShuttleAlert(sid);
   }
 }
 
-function bindQuickSplit() {
-  const box = document.getElementById("quick-split");
-  if (!box) return;
-  box.addEventListener("input", (e) => {
-    const id = e.target.id;
-    if (id === "qs-total") quickSplitState.total = e.target.value;
-    else if (id === "qs-shuttles") quickSplitState.shuttles = e.target.value;
-    else if (id === "qs-start") quickSplitState.start = e.target.value;
-    else if (id === "qs-end") quickSplitState.end = e.target.value;
-    else if (id === "qs-payer") quickSplitState.payer = Number(e.target.value) || 0;
-    updateQuickSplitNumbers();
-  });
-  box.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter") return;
-    if (e.target.id === "qs-total") {
-      e.preventDefault();
-      submitQuickTotal();
-    } else if (e.target.id === "qs-shuttles") {
-      e.preventDefault();
-      submitQuickAuto();
-    }
-  });
-  box.addEventListener("click", (e) => {
-    const step = e.target.closest("[data-qs-courts]");
+// "Chỉ có tổng tiền?": the equal-split sheet, as a court bill named "Tổng tiền buổi".
+function openTotalSplit() {
+  openQuickExpense("court");
+  document.getElementById("input-expense-title").value = "Tổng tiền buổi";
+  syncExpenseTitle();
+  renderCourtSuggestion();
+}
+
+async function savePlanPatch(patch) {
+  const c = state.current;
+  if (!c) return;
+  const plan = { ...planOf(c.session), ...patch };
+  Object.keys(plan).forEach((k) => (plan[k] === null || plan[k] === undefined) && delete plan[k]);
+  const body = { plan };
+  if (patch.__parking !== undefined) {
+    body.parking_fee = patch.__parking;
+    delete plan.__parking;
+  }
+  try {
+    state.current = await api(`/api/sessions/${c.session.id}/price-plan`, { method: "PUT", body: JSON.stringify(withSessionStamp(body)) });
+    renderCurrentSession();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function bindCostCard() {
+  const card = document.getElementById("cost-card");
+  if (!card) return;
+  card.addEventListener("click", (e) => {
+    const step = e.target.closest("[data-cc-step]");
     if (step) {
-      quickSplitState.courts = Math.min(20, Math.max(1, quickSplitState.courts + Number(step.dataset.qsCourts)));
-      return updateQuickSplitNumbers();
+      const d = Number(step.dataset.d) || 0;
+      const what = step.dataset.ccStep;
+      if (what === "courts") costState.courts = Math.min(20, Math.max(1, costState.courts + d));
+      else if (what === "kind") return costStockStep(Number(step.dataset.kind) || 0, d);
+      else if (what === "buy") {
+        const key = eveningPrices(state.current.session).shuttle_mode === "buy" ? "buyCount" : "extraCount";
+        costState[key] = Math.min(300, Math.max(0, costState[key] + d));
+      }
+      return renderCostCard();
     }
-    const act = e.target.closest("[data-qs]")?.dataset.qs;
-    if (act === "total") return submitQuickTotal();
-    if (act === "auto") return submitQuickAuto();
-    if (act === "rates") return openBreakEven();
-    if (act === "items") {
-      quickSplitState.splitOpen = !quickSplitState.splitOpen;
-      renderQuickSplit();
+    const price = e.target.closest("[data-cc-price]");
+    if (price) return openPriceSheet("session", price.dataset.ccPrice);
+    const drink = e.target.closest("[data-cc-drink]");
+    if (drink) {
+      const id = drink.dataset.ccDrink;
+      costState.drinks[id] = (Number(costState.drinks[id]) || 0) + 1;
+      return renderCostCard();
     }
+    const clear = e.target.closest("[data-cc-drink-clear]");
+    if (clear) {
+      delete costState.drinks[clear.dataset.ccDrinkClear];
+      return renderCostCard();
+    }
+    const act = e.target.closest("[data-cc-act]")?.dataset.ccAct;
+    if (!act) return;
+    if (act === "save") return costSave();
+    if (act === "total") return openTotalSplit();
+    if (act === "other") return openAddExpenseSheet();
+    if (act === "drink-other") return openQuickExpense("drink");
+    if (act === "batch") return openShuttleBatchModal();
+    if (act === "court-reset") return savePlanPatch({ court_price: null, court_total: null });
+    if (act === "extra-buy") costState.extraBuy = true;
+    else if (act === "extra-off") costState.extraBuy = false;
+    else if (act === "stock-edit") Object.assign(costState, { stockEdit: true }), (shuttleState.draft = null), (shuttleState.picks = null);
+    else if (act === "stock-cancel") Object.assign(costState, { stockEdit: false }), (shuttleState.draft = null), (shuttleState.picks = null);
+    renderCostCard();
+  });
+  card.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.matches("[data-cc-payer]")) {
+      if (t.dataset.ccPayer === "buy") costState.buyPayer = Number(t.value) || 0;
+      else costState.courtPayer = Number(t.value) || 0;
+    } else if (t.matches("[data-cc-time]")) {
+      costState[t.dataset.ccTime] = t.value || "";
+      t.blur();
+    } else if (t.matches("[data-cc-parking]")) costState.parkingOn = t.checked;
+    else return;
+    renderCostCard();
+  });
+}
+
+// ----- Tấm sửa một giá (G5): giá sân / giá cầu / gửi xe, cho một buổi, cho form Tạo buổi
+// hoặc cho Bảng giá nhóm. Whoever opens it says what to do with the number (apply). -----
+const peState = { opts: null, value: 0, total: false, from: "", to: "", mode: "", count: 0, saveGroup: false };
+
+function openPriceSheet(ctx, what) {
+  const opts = priceSheetOptions(ctx, what);
+  if (!opts) return;
+  Object.assign(peState, {
+    opts,
+    value: opts.value || 0,
+    total: Boolean(opts.total),
+    from: opts.from || "",
+    to: opts.to || "",
+    mode: opts.mode || "",
+    count: opts.count || 0,
+    saveGroup: false,
+  });
+  document.getElementById("price-edit-title").textContent = opts.title;
+  document.getElementById("price-edit-ico").src = `/static/img/icons/${opts.icon}.svg`;
+  renderPriceSheet();
+  openModal("modal-price-edit");
+  if (!opts.mode || opts.mode !== "included") setTimeout(() => document.getElementById("pe-value")?.focus(), 60);
+}
+
+// The evening the sheet is about: the open session, or the Tạo buổi form.
+function priceSheetEvening(ctx) {
+  if (ctx === "session") {
+    const c = state.current;
+    if (!c) return null;
+    costSync(c);
+    return { plan: planOf(c.session), day: String(c.session.played_at || "").slice(0, 10), start: costState.start, end: costState.end, courts: costState.courts, parking: c.session.parking_fee, dayText: sheetDateLabel(String(c.session.played_at || "").slice(0, 10)) };
+  }
+  const val = (id) => document.getElementById(id)?.value || "";
+  return { plan: sessionFormPlan, day: val("input-session-date"), start: val("input-session-start"), end: val("input-session-end"), courts: sessionFormCourts(), parking: readMoneyInput("input-session-parking", 0), dayText: sheetDateLabel(val("input-session-date")) };
+}
+
+function priceSheetOptions(ctx, what) {
+  const owner = state.group?.role === "owner";
+  if (ctx === "book") {
+    const draft = priceBookState.draft;
+    if (!draft) return null;
+    if (what === "normal") return { ctx, what, title: "Giá 1 giờ / sân", icon: "clock", unit: "/ giờ / sân", value: draft.rates.normal || 0, chips: [100000, 120000, 150000], button: "Xong" };
+    if (what === "peak")
+      return { ctx, what, title: "Giờ vàng", icon: "flame", unit: "/ giờ / sân", value: draft.rates.peak || 0, from: draft.rates.peak_from || "17:00", to: draft.rates.peak_to || "21:00", times: true, chips: [120000, 150000, 180000], button: "Xong", clear: Boolean(draft.rates.peak) };
+    if (what === "shuttle") return { ctx, what, title: "Giá 1 quả cầu", icon: "tube", unit: "/ quả", value: draft.book.shuttle_price || 0, chips: [20000, 25000, 30000], button: "Xong" };
+    if (what === "parking") return { ctx, what, title: "Gửi xe mỗi người", icon: "ticket", unit: "/ người", value: draft.book.parking || 0, chips: [3000, 5000, 10000], button: "Xong" };
+    return null;
+  }
+  const ev = priceSheetEvening(ctx);
+  if (!ev) return null;
+  const p = ctx === "session" ? eveningPrices(state.current.session) : eveningPrices(null, ev.plan, ev.parking);
+  const hours = quickHours(ev.start, ev.end);
+  if (what === "court") {
+    const rate = groupRateFor(ev.day, ev.start, hours);
+    const r = groupRates();
+    const now = p.court_total ? 0 : p.court_price || rate.price || r.normal || 0;
+    const chips = [...new Set([r.normal, r.peak, p.court_price, now].filter(Boolean))].sort((a, b) => a - b);
+    return {
+      ctx, what, title: "Giá sân cho buổi này", icon: "clock", unit: "/ giờ / sân",
+      value: p.court_total || now, total: Boolean(p.court_total), allowTotal: true, hours, courts: ev.courts,
+      groupPrice: rate.price, groupText: rate.text, chips, band: rate.band, dayText: ev.dayText,
+      canSaveGroup: owner && rate.band !== "mixed",
+    };
+  }
+  if (what === "shuttle")
+    return { ctx, what, title: "Cầu cho buổi này", icon: "tube", unit: "/ quả", value: p.shuttle_price, mode: p.shuttle_mode, count: p.shuttle_count, modes: true, chips: [...new Set([groupBook().shuttle_price, 20000, 25000, 30000].filter(Boolean))].sort((a, b) => a - b), groupPrice: groupBook().shuttle_price, dayText: ev.dayText };
+  if (what === "parking")
+    return { ctx, what, title: "Gửi xe cho buổi này", icon: "ticket", unit: "/ người", value: p.parking, mode: p.parking_mode, parkingModes: true, chips: [...new Set([groupBook().parking, 3000, 5000, 10000].filter(Boolean))].sort((a, b) => a - b), groupPrice: groupBook().parking, dayText: ev.dayText };
+  return null;
+}
+
+function priceSheetCourtSum() {
+  const o = peState.opts;
+  if (o.what !== "court") return 0;
+  return peState.total ? peState.value : Math.round((o.courts || 1) * (o.hours || 0) * peState.value);
+}
+
+function renderPriceSheet() {
+  const o = peState.opts;
+  const body = document.getElementById("price-edit-body");
+  if (!o || !body) return;
+  const chips = (o.chips || [])
+    .map((v) => `<button type="button" class="pe-chip${!peState.total && v === peState.value ? " on" : ""}" data-pe-chip="${v}">${vndShort(v)}${o.groupPrice && v === o.groupPrice ? " (giá nhóm)" : ""}</button>`)
+    .join("");
+  const totalChip = o.allowTotal ? `<button type="button" class="pe-chip${peState.total ? " on" : ""}" data-pe-total>Gõ tổng tiền sân</button>` : "";
+  const unit = peState.total ? "tổng tiền sân" : o.unit;
+  const hint =
+    o.what === "court" && !peState.total && o.groupText
+      ? `Giá nhóm lúc này: ${escapeHtml(o.groupText)}`
+      : o.what === "court" && peState.total
+      ? `${o.courts || 1} sân${o.hours ? ` × ${quickHoursText(o.hours)} giờ` : ""} — gõ đúng số tiền trên hoá đơn sân`
+      : o.groupPrice && o.ctx !== "book"
+      ? `Giá nhóm: ${vnd(o.groupPrice)}`
+      : "";
+  const modeSeg = o.modes
+    ? `<div class="sf-h">Cầu buổi này lấy ở đâu?</div><div class="sf-seg pe-seg3" role="radiogroup">${["stock", "buy", "included"]
+        .map((k) => `<label><input type="radio" name="pe-mode" value="${k}"${peState.mode === k ? " checked" : ""} /><span>${SHUTTLE_MODE_LABEL[k]}</span></label>`)
+        .join("")}</div>`
+    : o.parkingModes
+    ? `<div class="sf-seg pe-seg3" role="radiogroup">${["court", "payer", "self"]
+        .map((k) => `<label><input type="radio" name="pe-mode" value="${k}"${peState.mode === k ? " checked" : ""} /><span>${PARKING_MODE_LABEL[k]}</span></label>`)
+        .join("")}</div>`
+    : "";
+  const showAmount = !(o.modes && peState.mode !== "buy");
+  const amount = showAmount
+    ? `<div class="sf-group pe-amount-box"><label class="sf-amount" for="pe-value">
+        <span class="sf-amount-line"><input type="text" id="pe-value" inputmode="numeric" autocomplete="off" placeholder="0" value="${peState.value ? peState.value.toLocaleString("vi-VN").replace(/,/g, ".") : ""}" aria-label="${escapeHtml(o.title)}" /><span class="sf-amount-unit">đ</span><span class="pe-unit">${escapeHtml(unit)}</span></span>
+        ${hint ? `<small>${hint}</small>` : ""}
+      </label></div>
+      ${chips || totalChip ? `<div class="sf-group pe-chips">${chips}${totalChip}</div>` : ""}`
+    : "";
+  const times = o.times
+    ? `<div class="sf-group"><div class="sf-row sf-pickrow"><span class="sf-ic sf-warn">${iconImg("flame", "")}</span><span class="sf-lbl">Khung giờ</span><span class="sf-times">
+        <span class="sf-pick"><span class="sf-val acc" data-pe-time-label="from">${escapeHtml(peState.from || "Từ")}</span><input type="time" id="pe-from" value="${escapeHtml(peState.from)}" aria-label="Giờ vàng từ" /></span>
+        <span class="sf-dash" aria-hidden="true">–</span>
+        <span class="sf-pick"><span class="sf-val acc" data-pe-time-label="to">${escapeHtml(peState.to || "Đến")}</span><input type="time" id="pe-to" value="${escapeHtml(peState.to)}" aria-label="Giờ vàng đến" /></span>
+      </span><span class="sf-chev" aria-hidden="true">›</span></div></div>`
+    : "";
+  const count = o.modes && peState.mode === "buy"
+    ? `<div class="sf-group"><div class="sf-row"><span class="sf-ic sf-sky">${iconImg("pairs", "")}</span><span class="sf-lbl">Mỗi buổi thường dùng</span>${`<span class="cc-step"><button type="button" data-pe-count="-1" aria-label="Bớt 1 quả">−</button><b>${peState.count}</b><button type="button" data-pe-count="1" aria-label="Thêm 1 quả">+</button></span>`}</div></div>`
+    : "";
+  const saveGroup =
+    o.canSaveGroup && !peState.total
+      ? `<div class="sf-group"><label class="sf-row pe-save"><span class="sf-ic sf-lilac">${iconImg("pricebook", "")}</span><span class="sf-lbl">Lưu làm giá nhóm<small>Các buổi sau cũng dùng ${vnd(peState.value)}</small></span><input type="checkbox" class="sf-switch" id="pe-save-group"${peState.saveGroup ? " checked" : ""} /></label></div>`
+      : "";
+  const note =
+    o.ctx === "book"
+      ? ""
+      : o.what === "court"
+      ? peState.saveGroup
+        ? `<p class="sf-note">Giá ${o.band === "peak" ? "giờ vàng" : "1 giờ / sân"} của nhóm thành ${vnd(peState.value)} — buổi này và các buổi sau.</p>`
+        : `<p class="sf-note">Không bật thì chỉ buổi ${escapeHtml(o.dayText || "này")} dùng giá này. Dòng tiền sân trong buổi có nhãn “giá buổi này” và nút “Về giá nhóm”.</p>`
+      : `<p class="sf-note">Chỉ đổi cho buổi ${escapeHtml(o.dayText || "này")}. Muốn đổi cho các buổi sau thì sửa ở Bảng giá nhóm.</p>`;
+  const clear = o.clear ? `<button type="button" class="sf-link pe-clear" data-pe-clear>Bỏ giờ vàng</button>` : "";
+  body.innerHTML = `${modeSeg}${amount}${times}${count}${saveGroup}${note}${clear}`;
+  const valueInput = document.getElementById("pe-value");
+  if (valueInput) formatMoneyField(valueInput); // sizes the big number to its digits
+  syncPriceSheetButton();
+}
+
+function syncPriceSheetButton() {
+  const o = peState.opts;
+  const btn = document.getElementById("btn-price-edit");
+  if (!o || !btn) return;
+  if (o.ctx === "book") {
+    btn.textContent = "Xong";
+    return;
+  }
+  const sum = priceSheetCourtSum();
+  btn.textContent = o.what === "court" && sum ? `Dùng cho buổi này · sân ${vnd(sum)}` : "Dùng cho buổi này";
+  const save = document.querySelector("#price-edit-body .pe-save small");
+  if (save) save.textContent = `Các buổi sau cũng dùng ${vnd(peState.value)}`;
+}
+
+async function applyPriceSheet(e) {
+  e.preventDefault();
+  const o = peState.opts;
+  if (!o) return;
+  const v = Math.max(0, Number(peState.value) || 0);
+  if (o.ctx === "book") {
+    const d = priceBookState.draft;
+    if (o.what === "normal") d.rates.normal = v;
+    else if (o.what === "peak") {
+      d.rates.peak = v;
+      d.rates.peak_from = peState.from;
+      d.rates.peak_to = peState.to;
+    } else if (o.what === "shuttle") d.book.shuttle_price = v;
+    else if (o.what === "parking") d.book.parking = v;
+    d.dirty = true;
+    closeModal("modal-price-edit");
+    renderPriceBook();
+    return;
+  }
+  // An evening: the session (saved now) or the Tạo buổi form (saved with the form).
+  const patch = {};
+  if (o.what === "court") {
+    if (peState.total) Object.assign(patch, { court_total: v || null, court_price: null });
+    else if (peState.saveGroup) Object.assign(patch, { court_price: null, court_total: null });
+    else Object.assign(patch, { court_price: v && v !== o.groupPrice ? v : null, court_total: null });
+  } else if (o.what === "shuttle") {
+    const book = groupBook();
+    patch.shuttle_mode = peState.mode !== book.shuttle_mode ? peState.mode : null;
+    if (peState.mode === "buy") {
+      patch.shuttle_price = v !== book.shuttle_price ? v : null;
+      patch.shuttle_count = peState.count !== book.shuttle_count ? peState.count : null;
+    }
+  } else if (o.what === "parking") {
+    const book = groupBook();
+    patch.parking_mode = peState.mode !== book.parking_mode ? peState.mode : null;
+    patch.__parking = v;
+  }
+  if (o.what === "court" && peState.saveGroup) {
+    const ok = await saveCourtAsGroupPrice(v, o.band);
+    if (!ok) return;
+  }
+  closeModal("modal-price-edit");
+  if (o.ctx === "session") {
+    if (o.what === "shuttle" && peState.mode === "buy") costState.buyCount = peState.count;
+    if (o.what === "parking" && peState.mode === "self") costState.parkingOn = false;
+    else if (o.what === "parking" && v) costState.parkingOn = true;
+    await savePlanPatch(patch);
+  } else {
+    Object.entries(patch).forEach(([k, val]) => {
+      if (k === "__parking") document.getElementById("input-session-parking").value = String(val);
+      else if (val === null) delete sessionFormPlan[k];
+      else sessionFormPlan[k] = val;
+    });
+    renderSessionPrices();
+  }
+}
+
+// "Lưu làm giá nhóm": the band the whole evening falls in gets the new price (no rates yet → normal).
+async function saveCourtAsGroupPrice(price, band) {
+  await loadPriceBook();
+  const d = priceBookData();
+  if (!d) return false;
+  const rates = { ...(d.rates || {}) };
+  if (band === "peak") rates.peak = price;
+  else rates.normal = price;
+  try {
+    setPriceBookData(await api("/api/group/price-book", { method: "PUT", body: JSON.stringify({ rates: { normal: 0, peak: 0, peak_from: "", peak_to: "", weekend_peak: false, ...rates }, book: d.book }) }));
+    trackMonetizationEvent("price_book", "save_from_session");
+    showToast("Đã lưu làm giá nhóm.");
+    return true;
+  } catch (err) {
+    showToast(err.message);
+    return false;
+  }
+}
+
+function bindPriceSheet() {
+  const body = document.getElementById("price-edit-body");
+  if (!body) return;
+  document.getElementById("form-price-edit")?.addEventListener("submit", applyPriceSheet);
+  body.addEventListener("input", (e) => {
+    const t = e.target;
+    if (t.id === "pe-value") {
+      formatMoneyField(t);
+      peState.value = moneyDigits(t.value);
+      body.querySelectorAll("[data-pe-chip]").forEach((b) => b.classList.toggle("on", !peState.total && Number(b.dataset.peChip) === peState.value));
+      syncPriceSheetButton();
+    } else if (t.id === "pe-from" || t.id === "pe-to") {
+      const key = t.id === "pe-from" ? "from" : "to";
+      peState[key] = t.value;
+      const label = body.querySelector(`[data-pe-time-label="${key}"]`);
+      if (label) label.textContent = t.value || (key === "from" ? "Từ" : "Đến");
+    }
+  });
+  body.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.name === "pe-mode") {
+      peState.mode = t.value;
+      renderPriceSheet();
+    } else if (t.id === "pe-save-group") {
+      peState.saveGroup = t.checked;
+      renderPriceSheet();
+    }
+  });
+  body.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-pe-chip]");
+    if (chip) {
+      peState.value = Number(chip.dataset.peChip) || 0;
+      peState.total = false;
+      return renderPriceSheet();
+    }
+    if (e.target.closest("[data-pe-total]")) {
+      const o = peState.opts;
+      // per court-hour → the whole bill for this evening, and back
+      peState.value = peState.total ? (o.total ? o.groupPrice || 0 : o.value || 0) : Math.round((o.courts || 1) * (o.hours || 0) * peState.value) || 0;
+      peState.total = !peState.total;
+      renderPriceSheet();
+      document.getElementById("pe-value")?.focus();
+      return;
+    }
+    const cnt = e.target.closest("[data-pe-count]");
+    if (cnt) {
+      peState.count = Math.min(300, Math.max(0, peState.count + Number(cnt.dataset.peCount)));
+      return renderPriceSheet();
+    }
+    if (e.target.closest("[data-pe-clear]")) {
+      const d = priceBookState.draft;
+      if (d) Object.assign(d.rates, { peak: 0, peak_from: "", peak_to: "", weekend_peak: false }), (d.dirty = true);
+      closeModal("modal-price-edit");
+      renderPriceBook();
+    }
+  });
+}
+
+// ----- Bảng giá của nhóm (G1) -----
+
+function priceBookSummary() {
+  const d = priceBookData();
+  if (!d || !d.saved) return "Chưa đặt · đặt một lần, mỗi buổi app tự điền";
+  const r = d.rates || {};
+  const b = d.book;
+  const parts = [];
+  if (r.normal) parts.push(`Sân ${vndShort(r.normal)}/giờ`);
+  if (r.peak) parts.push(`giờ vàng ${vndShort(r.peak)}`);
+  if (b.shuttle_mode === "buy" && b.shuttle_price) parts.push(`cầu ${vndShort(b.shuttle_price)}/quả`);
+  if (b.parking_mode !== "self" && b.parking) parts.push(`gửi xe ${vndShort(b.parking)}`);
+  if ((d.items || []).length) parts.push(`${d.items.length} món`);
+  return parts.join(" · ") || "Đã lưu";
+}
+
+function priceBookSeen() {
+  try {
+    return localStorage.getItem(PRICE_SEEN_KEY) === "1";
+  } catch (_) {
+    return true;
+  }
+}
+
+async function openPriceBook() {
+  if (!state.group) return openGroupGate(true);
+  try {
+    localStorage.setItem(PRICE_SEEN_KEY, "1");
+  } catch (_) {}
+  const d = (await loadPriceBook()) || priceBookData();
+  if (!d) return showToast("Chưa tải được bảng giá. Thử lại nhé.");
+  // A draft the host left unsaved (e.g. to look at the Kho cầu) comes back as it was.
+  if (!priceBookState.draft || !priceBookState.draft.dirty || priceBookState.draft.groupId !== state.group.id) {
+    priceBookState.draft = {
+      groupId: state.group.id,
+      rates: { normal: 0, peak: 0, peak_from: "", peak_to: "", weekend_peak: false, ...(d.rates || {}) },
+      book: { ...d.book },
+      items: (d.items || []).map((x) => ({ name: x.name, amount: x.amount, pricing_mode: x.pricing_mode, kind: x.kind || "" })),
+      dirty: false,
+    };
+  }
+  renderPriceBook();
+  openModal("modal-price-book");
+  trackMonetizationEvent("price_book", "open");
+  renderMoneyTiles();
+}
+
+function pbRow({ icon, tone, label, sub, value, edit, owner }) {
+  const tap = owner && edit;
+  const tag = tap ? "button" : "div";
+  return `<${tag} ${tap ? `type="button" data-pb-edit="${edit}"` : ""} class="sf-row${tap ? " sf-tap" : ""}">
+    <span class="sf-ic ${tone}">${iconImg(icon, "")}</span>
+    <span class="sf-lbl">${label}${sub ? `<small>${sub}</small>` : ""}</span>
+    <span class="sf-val">${value}</span>${tap ? `<span class="sf-chev" aria-hidden="true">›</span>` : ""}
+  </${tag}>`;
+}
+
+function renderPriceBook() {
+  const body = document.getElementById("price-book-body");
+  const d = priceBookState.draft;
+  if (!body || !d) return;
+  const owner = state.group?.role === "owner";
+  const r = d.rates;
+  const b = d.book;
+  const stockKinds = (shuttleData()?.kinds || []).filter((k) => k.remaining > 0);
+  const stockSub = stockKinds.length ? stockKinds.map((k) => `${escapeHtml(shuttleBrandName(k.brand))} ${k.remaining} quả`).join(" · ") : "Chưa có cầu trong kho";
+  const step = (name, n) =>
+    owner
+      ? `<span class="cc-step"><button type="button" data-pb-step="${name}" data-d="-1" aria-label="Bớt 1">−</button><b>${n}</b><button type="button" data-pb-step="${name}" data-d="1" aria-label="Thêm 1">+</button></span>`
+      : `<span class="sf-val">${n}</span>`;
+  const seg = (name, value, labels) =>
+    `<div class="sf-seg pe-seg3${owner ? "" : " is-readonly"}" role="radiogroup">${Object.entries(labels)
+      .map(([k, label]) => `<label><input type="radio" name="${name}" value="${k}"${value === k ? " checked" : ""}${owner ? "" : " disabled"} /><span>${label}</span></label>`)
+      .join("")}</div>`;
+  const shuttleBlock =
+    b.shuttle_mode === "stock"
+      ? `<button type="button" class="sf-row sf-tap" data-pb-stock>
+          <span class="sf-ic sf-mint">${iconImg("tube", "")}</span>
+          <span class="sf-lbl">Kho cầu<small>${stockSub}</small></span><span class="sf-chev" aria-hidden="true">›</span>
+        </button>`
+      : b.shuttle_mode === "buy"
+      ? `${pbRow({ icon: "tube", tone: "sf-mint", label: "Giá 1 quả", value: b.shuttle_price ? vnd(b.shuttle_price) : "Chưa đặt", edit: "shuttle", owner })}
+        <div class="sf-row"><span class="sf-ic sf-sky">${iconImg("pairs", "")}</span><span class="sf-lbl">Mỗi buổi thường dùng</span>${step("shuttle_count", b.shuttle_count)}</div>`
+      : "";
+  const shuttleNote =
+    b.shuttle_mode === "stock"
+      ? `<p class="sf-note">Mỗi buổi chỉ chọn số quả đã dùng — app tính theo giá từng ống.</p>`
+      : `<p class="sf-note pb-modes"><b>Mua lẻ ở sân:</b> mỗi buổi điền sẵn ${b.shuttle_count || "vài"} quả × ${b.shuttle_price ? vnd(b.shuttle_price) : "giá 1 quả"}, ai ứng tiền thì chọn tên.<br /><b>Kho cầu:</b> mua theo ống, mỗi buổi chỉ chọn số quả đã dùng.<br /><b>Sân gồm cầu:</b> không có dòng tiền cầu riêng.</p>`;
+  const items = d.items
+    .map(
+      (it, i) => `<div class="sf-row pb-item"><span class="sf-ic ${it.kind === "snack" ? "sf-pink" : "sf-sky"}">${iconImg(EXPENSE_ICONS[it.kind] || "coffee", "")}</span><span class="sf-lbl">${escapeHtml(it.name)}</span><span class="sf-val">${vnd(it.amount)}</span>${
+        owner ? `<button type="button" class="pb-x" data-pb-item-del="${i}" aria-label="Bỏ ${escapeHtml(it.name)}">×</button>` : ""
+      }</div>`
+    )
+    .join("");
+  body.innerHTML = `
+    <p class="pb-intro">Đặt một lần — mỗi buổi app điền sẵn. Lúc tạo buổi hay trong buổi vẫn sửa được cho riêng buổi đó.${owner ? "" : " Chỉ host sửa bảng giá này, cả nhóm xem được."}</p>
+    <div class="sf-h">Tiền sân</div>
+    <div class="sf-group">
+      ${pbRow({ icon: "clock", tone: "sf-lilac", label: "Giá 1 giờ / sân", value: r.normal ? vnd(r.normal) : "Chưa đặt", edit: "normal", owner })}
+      ${pbRow({ icon: "flame", tone: "sf-warn", label: "Giờ vàng", sub: r.peak && r.peak_from && r.peak_to ? `${r.peak_from} – ${r.peak_to}` : "", value: r.peak ? vnd(r.peak) : "Chưa đặt", edit: "peak", owner })}
+      <label class="sf-row"><span class="sf-ic sf-sky">${iconImg("calendar", "")}</span><span class="sf-lbl">Cuối tuần cả ngày giờ vàng</span><input type="checkbox" class="sf-switch" data-pb-weekend${r.weekend_peak ? " checked" : ""}${owner && r.peak ? "" : " disabled"} /></label>
+      <div class="sf-row"><span class="sf-ic sf-mint">${iconImg("racket", "")}</span><span class="sf-lbl">Số sân thường đặt</span>${step("courts", b.courts)}</div>
+    </div>
+    <div class="sf-h"><span>Cầu nhóm lấy ở đâu?</span><span class="pb-new">MỚI</span></div>
+    <div class="sf-group pb-shuttle">
+      <div class="pb-seg-wrap">${seg("pb-shuttle-mode", b.shuttle_mode, SHUTTLE_MODE_LABEL)}</div>
+      ${shuttleBlock}
+    </div>
+    ${shuttleNote}
+    <div class="sf-h">Gửi xe</div>
+    <div class="sf-group">
+      ${pbRow({ icon: "ticket", tone: "sf-warn", label: "Mỗi người", value: vnd(b.parking), edit: "parking", owner })}
+      <div class="pb-seg-wrap">${seg("pb-parking-mode", b.parking_mode, PARKING_MODE_LABEL)}</div>
+    </div>
+    <div class="sf-h">Món hay dùng</div>
+    <div class="sf-group pb-items">
+      ${items || `<p class="pb-empty">Chưa có món nào. Thêm nước, bánh nhóm hay mua để trong buổi chạm là ghi.</p>`}
+      ${owner && d.items.length < (priceBookData()?.max_items || 20) ? `<div class="pb-add-wrap"><button type="button" class="pb-add" data-pb-item-add>+ Thêm món</button></div>` : ""}
+    </div>`;
+  const foot = document.getElementById("price-book-foot");
+  if (foot) foot.classList.toggle("hidden", !owner);
+  const save = document.getElementById("btn-price-book-save");
+  if (save) {
+    save.disabled = priceBookState.saving;
+    save.textContent = priceBookState.saving ? "Đang lưu…" : "Lưu bảng giá";
+  }
+}
+
+async function savePriceBook() {
+  const d = priceBookState.draft;
+  if (!d || priceBookState.saving) return;
+  if (d.rates.peak && !d.rates.weekend_peak && !(d.rates.peak_from && d.rates.peak_to)) return showToast("Giờ vàng cần khung giờ (VD 17:00–21:00).");
+  priceBookState.saving = true;
+  renderPriceBook();
+  try {
+    const res = await api("/api/group/price-book", {
+      method: "PUT",
+      body: JSON.stringify({ rates: d.rates, book: d.book, items: d.items }),
+    });
+    setPriceBookData(res);
+    priceBookState.draft = null;
+    closeModal("modal-price-book");
+    costState.sessionId = null; // the open session refills from the new prices
+    renderMoneyTiles();
+    if (state.current) renderCostCard();
+    if (!document.getElementById("modal-session")?.classList.contains("hidden")) renderSessionPrices();
+    trackMonetizationEvent("price_book", "save");
+    showToast("Đã lưu bảng giá. Các buổi mới tự điền theo giá này.");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    priceBookState.saving = false;
+    renderPriceBook();
+  }
+}
+
+function bindPriceBook() {
+  const body = document.getElementById("price-book-body");
+  if (!body) return;
+  document.getElementById("btn-price-book-save")?.addEventListener("click", savePriceBook);
+  body.addEventListener("click", (e) => {
+    const d = priceBookState.draft;
+    if (!d) return;
+    const edit = e.target.closest("[data-pb-edit]");
+    if (edit) return openPriceSheet("book", edit.dataset.pbEdit);
+    const step = e.target.closest("[data-pb-step]");
+    if (step) {
+      const key = step.dataset.pbStep;
+      const max = key === "courts" ? 20 : 300;
+      const min = key === "courts" ? 1 : 0;
+      d.book[key] = Math.min(max, Math.max(min, (Number(d.book[key]) || 0) + Number(step.dataset.d)));
+      d.dirty = true;
+      return renderPriceBook();
+    }
+    if (e.target.closest("[data-pb-stock]")) {
+      // The draft stays (dirty) and comes back when the price book opens again.
+      closeModal("modal-price-book");
+      return openModal("modal-stock");
+    }
+    const del = e.target.closest("[data-pb-item-del]");
+    if (del) {
+      d.items.splice(Number(del.dataset.pbItemDel), 1);
+      d.dirty = true;
+      return renderPriceBook();
+    }
+    if (e.target.closest("[data-pb-item-add]")) return openPriceItemSheet();
+  });
+  body.addEventListener("change", (e) => {
+    const d = priceBookState.draft;
+    const t = e.target;
+    if (!d) return;
+    if (t.name === "pb-shuttle-mode") d.book.shuttle_mode = t.value;
+    else if (t.name === "pb-parking-mode") d.book.parking_mode = t.value;
+    else if (t.matches("[data-pb-weekend]")) d.rates.weekend_peak = t.checked;
+    else return;
+    d.dirty = true;
+    renderPriceBook();
+  });
+}
+
+// "+ Thêm món": a name, a price, drink / snack / other.
+function openPriceItemSheet() {
+  document.getElementById("input-pi-name").value = "";
+  const price = document.getElementById("input-pi-price");
+  price.value = "";
+  formatMoneyField(price);
+  const drink = document.querySelector('input[name="pi-kind"][value="drink"]');
+  if (drink) drink.checked = true;
+  openModal("modal-price-item");
+  setTimeout(() => document.getElementById("input-pi-name")?.focus(), 60);
+}
+
+function bindPriceItemSheet() {
+  const form = document.getElementById("form-price-item");
+  if (!form) return;
+  document.getElementById("input-pi-price")?.addEventListener("input", (e) => formatMoneyField(e.target));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const d = priceBookState.draft;
+    const name = document.getElementById("input-pi-name").value.trim().replace(/\s+/g, " ");
+    const amount = moneyDigits(document.getElementById("input-pi-price").value);
+    const kind = document.querySelector('input[name="pi-kind"]:checked')?.value || "drink";
+    if (!d || !name) return showToast("Gõ tên món.");
+    if (!amount) return showToast("Gõ giá món.");
+    const at = d.items.findIndex((x) => x.kind === kind && x.name.toLowerCase() === name.toLowerCase());
+    const item = { name, amount, pricing_mode: "per_person", kind };
+    if (at >= 0) d.items[at] = item;
+    else d.items.push(item);
+    d.dirty = true;
+    closeModal("modal-price-item");
+    renderPriceBook();
+  });
+}
+
+// ----- "Giá buổi này" in the Tạo buổi / Sửa buổi form (G5) -----
+let sessionFormPlan = {};
+
+function sessionFormCourts() {
+  return Number(sessionFormPlan.courts) || groupBook().courts || 1;
+}
+
+function resetSessionFormPlan(plan) {
+  sessionFormPlan = plan && typeof plan === "object" ? { ...plan } : {};
+  if (state.group && !priceBookData()) loadPriceBook().then(() => renderSessionPrices());
+  renderSessionPrices();
+}
+
+function renderSessionPrices() {
+  const box = document.getElementById("session-prices");
+  if (!box) return;
+  const val = (id) => document.getElementById(id)?.value || "";
+  const day = val("input-session-date");
+  const start = val("input-session-start");
+  const end = val("input-session-end");
+  const parking = readMoneyInput("input-session-parking", 0);
+  const p = eveningPrices(null, sessionFormPlan, parking);
+  const courts = sessionFormCourts();
+  const hours = quickHours(start, end);
+  const r = groupRates();
+  const court = eveningCourt(day, start, end, courts, p);
+  const rate = groupRateFor(day, start, hours);
+  const courtValue = court.kind === "total" ? vnd(court.total) : court.kind === "own" ? vnd(court.price) : rate.price ? vnd(rate.price) : r.normal ? `${vndShort(r.normal)} · ${vndShort(r.peak)}` : "Chưa đặt";
+  const courtSub = court.kind === "total" ? "Tổng tiền sân buổi này" : court.kind === "own" ? "giá buổi này" : r.peak ? `Giờ vàng ${peakWindowText(r)}` : "";
+  const d = shuttleData();
+  const shuttleSub =
+    p.shuttle_mode === "stock"
+      ? `Kho cầu${d ? ` · còn ${d.stock} quả` : ""}`
+      : p.shuttle_mode === "buy"
+      ? `Mua lẻ ở sân${p.shuttle_count ? ` · ~${p.shuttle_count} quả` : ""}`
+      : "Sân gồm cầu";
+  const shuttleValue = p.shuttle_mode === "buy" ? (p.shuttle_price ? `${vnd(p.shuttle_price)}/quả` : "Đặt giá") : p.shuttle_mode === "stock" ? "theo ống" : "—";
+  const oldest = (d?.batches || []).find((b) => b.remaining > 0 && !b.closed);
+  const shuttleGuess = p.shuttle_mode === "buy" ? p.shuttle_count * p.shuttle_price : p.shuttle_mode === "stock" && d?.need ? Math.round((d.need * shuttleUnitPrice(oldest)) / 1000) * 1000 : 0;
+  const guess = [court.total ? `sân ${vnd(court.total)}` : "", shuttleGuess ? `cầu ~${vnd(shuttleGuess)}` : ""].filter(Boolean).join(" · ");
+  const row = (what, icon, tone, label, sub, value) => `<button type="button" class="sf-row sf-tap" data-sp-edit="${what}">
+      <span class="sf-ic ${tone}">${iconImg(icon, "")}</span>
+      <span class="sf-lbl">${label}${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>
+      <span class="sf-val">${escapeHtml(value)}</span><span class="sf-chev" aria-hidden="true">›</span>
+    </button>`;
+  box.innerHTML = `
+    <div class="sf-h"><span>Giá buổi này</span><button type="button" class="sf-link" data-sp-book>Bảng giá nhóm ›</button></div>
+    <div class="sf-group">
+      <div class="sf-row"><span class="sf-ic sf-mint">${iconImg("racket", "")}</span><span class="sf-lbl">Số sân</span><span class="cc-step"><button type="button" data-sp-courts="-1" aria-label="Bớt 1 sân">−</button><b>${courts}</b><button type="button" data-sp-courts="1" aria-label="Thêm 1 sân">+</button></span></div>
+      ${row("court", "clock", "sf-lilac", "Giá 1 giờ / sân", courtSub, courtValue)}
+      ${row("shuttle", "tube", "sf-mint", "Cầu", shuttleSub, shuttleValue)}
+      ${row("parking", "ticket", "sf-warn", "Gửi xe mỗi người", p.parking_mode !== "self" ? PARKING_MODE_LABEL[p.parking_mode] : "Tự trả ở cổng", vnd(parking))}
+    </div>
+    <p class="sf-note">${guess ? `Dự kiến: ${guess}. ` : ""}Sửa ở đây chỉ đổi cho buổi này; muốn đổi cho các buổi sau thì sửa ở Bảng giá nhóm.</p>`;
+}
+
+function bindSessionPrices() {
+  const box = document.getElementById("session-prices");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const step = e.target.closest("[data-sp-courts]");
+    if (step) {
+      const n = Math.min(20, Math.max(1, sessionFormCourts() + Number(step.dataset.spCourts)));
+      if (n === groupBook().courts) delete sessionFormPlan.courts;
+      else sessionFormPlan.courts = n;
+      return renderSessionPrices();
+    }
+    const edit = e.target.closest("[data-sp-edit]");
+    if (edit) return openPriceSheet("form", edit.dataset.spEdit);
+    if (e.target.closest("[data-sp-book]")) return openPriceBook();
   });
 }
 
 function renderCurrentSession() {
   renderCurrentSessionInner();
   renderShuttleSplit();
-  renderQuickSplit();
+  renderCostCard();
   if (!state.current) setSessionView("home");
   renderSessionHome();
   renderSessionChrome();
@@ -13182,12 +14306,7 @@ function renderCurrentSessionInner() {
 function renderExpensesList(expenses, participants) {
   const container = document.getElementById("expenses-list");
   if (!expenses.length) {
-    container.innerHTML = `
-      <div class="empty-hint-card">
-        <div class="empty-hint-icon">${ICONS.shuttle}</div>
-        <p>Chưa có khoản chi nào trong buổi này.</p>
-        <small class="muted">Bấm các nút bên trên để nhập nhanh Tiền sân, Tiền cầu, Gửi xe 5k, Bánh hoặc Nước.</small>
-      </div>`;
+    container.innerHTML = ""; // "Chi phí buổi này" above already says what to fill in (18/12/2026)
     return;
   }
 
@@ -13738,7 +14857,8 @@ function todaySessionTitle() {
 }
 
 function applyBlankSessionDefaults() {
-  document.getElementById("input-session-parking").value = 5000;
+  document.getElementById("input-session-parking").value = Number(groupBook().parking ?? 5000);
+  resetSessionFormPlan({});
   document.getElementById("input-session-guest-fee").value = "";
   document.getElementById("input-session-guest-fee-female").value = "";
   document.getElementById("input-session-notes").value = "";
@@ -13766,6 +14886,7 @@ function applyTemplateSource(full) {
     }
   });
   document.getElementById("input-session-parking").value = moneyOrFallback(full.session.parking_fee, 5000);
+  resetSessionFormPlan(planOf(full.session));
   document.getElementById("input-session-guest-fee").value = Number(full.session.guest_fee) > 0 ? full.session.guest_fee : "";
   document.getElementById("input-session-guest-fee-female").value =
     Number(full.session.guest_fee_female) > 0 ? full.session.guest_fee_female : "";
@@ -13793,13 +14914,17 @@ function showTemplateChoice(full) {
 }
 
 async function openNewSessionModal(sourceSessionId) {
+  await loadPriceBook(); // "Giá buổi này" and the parking default come from the group's book
   document.getElementById("modal-session-title").textContent = "Buổi đánh mới";
   document.getElementById("session-edit-id").value = "";
   const { today, title } = todaySessionTitle();
   document.getElementById("input-session-date").value = today;
   document.getElementById("input-session-title").value = title;
-  document.getElementById("input-session-start").value = "";
-  document.getElementById("input-session-end").value = "";
+  // 18/12/2026: the usual play times come prefilled (the court price needs them; mockup G5).
+  const lastTimed = (state.sessions || []).find((s) => s.start_time && s.end_time && Number(s.is_template) !== 1);
+  const prefs = quickSplitPrefs();
+  document.getElementById("input-session-start").value = lastTimed?.start_time || prefs.start || "";
+  document.getElementById("input-session-end").value = lastTimed?.end_time || prefs.end || "";
 
   let source = null;
   try {
@@ -13863,6 +14988,7 @@ function openEditSessionModal() {
   document.getElementById("input-session-end").value = session.end_time || "";
   renderSessionOccasionHint();
   document.getElementById("input-session-parking").value = session.parking_fee;
+  resetSessionFormPlan(planOf(session));
   document.getElementById("input-session-guest-fee").value = Number(session.guest_fee) > 0 ? session.guest_fee : "";
   document.getElementById("input-session-guest-fee-female").value =
     Number(session.guest_fee_female) > 0 ? session.guest_fee_female : "";
@@ -14009,6 +15135,7 @@ function syncSessionSheet() {
     const editing = Boolean(document.getElementById("session-edit-id")?.value);
     submit.textContent = editing ? "Lưu thay đổi" : picked ? `Tạo buổi · ${picked} người` : "Tạo buổi";
   }
+  renderSessionPrices();
 }
 
 function openSessionSheetExtras() {
@@ -14177,6 +15304,8 @@ async function submitSessionForm(e) {
     participant_payers: Object.fromEntries(state.sessionCouplePairs),
   };
   const sessionPayload = editId ? withSessionStamp(payload) : payload;
+  const plan = { ...sessionFormPlan };
+  if (!editId) payload.price_plan = plan;
   if (!editId) {
     const useTemplate = document.getElementById("input-use-template").checked;
     const templateId = Number(document.getElementById("session-template-id").value);
@@ -14187,14 +15316,27 @@ async function submitSessionForm(e) {
     return;
   }
   try {
-    const res = editId
+    let res = editId
       ? await api(`/api/sessions/${editId}`, { method: "PUT", body: JSON.stringify(sessionPayload) })
       : await api("/api/sessions", { method: "POST", body: JSON.stringify(payload) });
-    state.current = res;
+    // Sửa buổi: "Giá buổi này" changed in the form → the evening's own prices.
+    if (editId && JSON.stringify(planOf(res.session)) !== JSON.stringify(plan)) {
+      res = await api(`/api/sessions/${editId}/price-plan`, {
+        method: "PUT",
+        body: JSON.stringify({ plan, base_updated_at: res.session.updated_at }),
+      });
+    }
+    costState.sessionId = null; // the card refills from the new prices
     closeModal("modal-session");
     await loadSessions();
-    renderCurrentSession();
-    switchTab("session");
+    if (editId) {
+      state.current = res;
+      renderCurrentSession();
+      switchTab("session");
+    } else {
+      // A new session opens straight away (it used to stay on the home screen).
+      await openSession(res.session.id, res);
+    }
     const copied = !editId && payload.template_session_id;
     showToast(editId ? "Đã cập nhật buổi đánh." : copied ? "Đã tạo buổi mới từ mẫu. Sửa số tiền nào đổi, hoặc thêm khoản mới." : "Đã tạo buổi đánh mới.");
   } catch (err) {
@@ -14359,7 +15501,7 @@ function renderCourtSuggestion() {
     box.classList.add("hidden");
     return;
   }
-  box.innerHTML = `<span>Giá sân của nhóm: ${quickSplitState.courts} sân × ${quickHoursText(court.hours)} giờ = ${vnd(court.total)}</span><button type="button" class="btn btn-secondary btn-xs" data-court-use="${court.total}">Dùng</button>`;
+  box.innerHTML = `<span>Giá sân của nhóm: ${court.courts} sân × ${quickHoursText(court.hours)} giờ = ${vnd(court.total)}</span><button type="button" class="btn btn-secondary btn-xs" data-court-use="${court.total}">Dùng</button>`;
   box.classList.remove("hidden");
 }
 
@@ -15450,7 +16592,6 @@ function bindEvents() {
   });
 
   document.getElementById("btn-empty-new-session").addEventListener("click", () => openNewSessionModal());
-  document.getElementById("btn-new-session-top").addEventListener("click", () => openNewSessionModal());
   const btnClone = document.getElementById("btn-clone-session");
   if (btnClone) {
     btnClone.addEventListener("click", () => {
@@ -15510,9 +16651,6 @@ function bindEvents() {
     });
   }
 
-  document.querySelectorAll("[data-quick-cat]").forEach((btn) => {
-    btn.addEventListener("click", () => openQuickExpense(btn.dataset.quickCat));
-  });
 
   document.getElementById("input-session-guest-fee").addEventListener("input", renderGuestFeeHint);
   document.getElementById("input-session-guest-fee-female").addEventListener("input", renderGuestFeeHint);
@@ -21998,7 +23136,7 @@ function guestInviteText(g, sheet) {
   const first = String(g.name || "").trim().split(/\s+/).pop();
   const group = state.group?.name || "nhóm";
   if (!sheet) return `Chào ${first}! Lâu rồi chưa gặp bạn ở sân 🏸 Buổi tới nhóm ${group} rủ bạn đánh cùng nhé!`;
-  const parts = [signupWhen(sheet.starts_at), sheet.venue].filter(Boolean).join(" · ");
+  const parts = [signupWhenOf(sheet), sheet.venue].filter(Boolean).join(" · ");
   const fee = g.gender === "f" && sheet.fee_female ? sheet.fee_female : sheet.guest_fee;
   return [
     `Chào ${first}! Nhóm ${group} có buổi ${sheet.title}${parts ? ` (${parts})` : ""}${sheet.free ? `, còn ${sheet.free} chỗ` : ""}.`,
@@ -25154,7 +26292,11 @@ function bindGrowthEvents() {
   bindShuttleEvents();
   bindOwnerCodeModal();
   bindDeleteGroup();
-  bindQuickSplit();
+  bindCostCard();
+  bindPriceSheet();
+  bindPriceBook();
+  bindPriceItemSheet();
+  bindSessionPrices();
   bindAutopayEvents();
   bindMatchUndoEvents();
   bindTournamentEvents();
@@ -25734,15 +26876,19 @@ function renderMoneyTiles() {
     const left = d.sessions_left == null ? (d.need ? Math.floor(d.stock / d.need) : null) : Number(d.sessions_left);
     const filled = Math.min(6, Math.max(0, left == null ? Math.ceil(d.stock / 12) : left));
     const cells = Array.from({ length: 6 }, (_, k) => `<i class="${k < filled ? "on" : ""}"></i>`).join("");
-    const brand = (d.batches.find((b) => !b.closed && b.remaining) || d.batches[0])?.brand || "";
+    // 17/12/2026: the sub names what the battery counts (evenings, or tubes before the first
+    // evening is recorded) and every kind in stock, not only the newest tube's brand.
+    const kinds = (d.kinds || []).filter((k) => k.remaining > 0);
+    const brand = kinds.length > 1 ? `${kinds.length} loại cầu` : kinds[0]?.brand || d.batches[0]?.brand || "";
+    const reach = left == null ? (d.stock ? `≈ ${Math.max(1, Math.ceil(d.stock / 12))} ống` : "") : left < 1 ? "chưa đủ 1 buổi" : `đủ ~${left} buổi`;
     tiles.push({
       sheet: "modal-stock",
       icon: "tube",
       label: "Kho cầu",
-      art: `<span class="mt-batt${d.low ? " is-low" : ""}" aria-hidden="true">${cells}</span>`,
+      art: `<span class="mt-batt${d.low ? " is-low" : ""}" aria-hidden="true" title="${left == null ? "Mỗi vạch 1 ống" : "Mỗi vạch 1 buổi"}">${cells}</span>`,
       value: `${d.stock} quả`,
       tone: d.low ? "neg" : "",
-      sub: `${left == null ? "" : left < 1 ? "chưa đủ 1 buổi" : `đủ ~${left} buổi`}${brand ? `${left == null ? "" : " · "}${escapeHtml(brand)}` : ""}`,
+      sub: [reach, escapeHtml(brand)].filter(Boolean).join(" · "),
     });
   }
   // Dư / bù của host (chỉ máy chủ nhóm)
@@ -25777,22 +26923,34 @@ function renderMoneyTiles() {
   }
   if (tiles.length % 2) tiles[tiles.length - 1].wide = true;
   box.innerHTML = tiles.map(moneyTileHtml).join("");
-  // Thẻ 10 buổi: a plain row under the tiles (its card shows only for the host with guests)
+  // Plain rows under the tiles: Bảng giá của nhóm (everyone reads it, 18/12/2026 mockup G1),
+  // then Thẻ 10 buổi (its card shows only for the host with guests).
+  if (!priceBookData() && priceBookState.tried !== state.group.id) {
+    priceBookState.tried = state.group.id;
+    loadPriceBook().then(() => renderMoneyTiles());
+  }
+  const list = [
+    `<button type="button" class="ios-row" data-price-book-open>
+      <span class="ios-ico is-lilac">${iconImg("pricebook")}</span>
+      <span class="ios-text"><b>Bảng giá của nhóm${priceBookSeen() ? "" : ` <span class="pb-new">MỚI</span>`}</b><small>${escapeHtml(priceBookSummary())}</small></span>
+      <span class="ios-chev" aria-hidden="true">›</span></button>`,
+  ];
   const pCard = document.getElementById("passes-card");
-  const showPasses = pCard && !pCard.classList.contains("hidden");
-  rows.classList.toggle("hidden", !showPasses);
-  if (showPasses) {
-    const list = passState.groupId === state.group.id ? passState.list || [] : [];
-    const active = list.filter((x) => x.active).length;
-    rows.innerHTML = `<button type="button" class="ios-row" data-money-open="modal-passes">
+  if (pCard && !pCard.classList.contains("hidden")) {
+    const passes = passState.groupId === state.group.id ? passState.list || [] : [];
+    const active = passes.filter((x) => x.active).length;
+    list.push(`<button type="button" class="ios-row" data-money-open="modal-passes">
       <span class="ios-ico is-sky">${iconImg("ticket")}</span>
       <span class="ios-text"><b>Thẻ 10 buổi</b><small>${active ? `${active} thẻ đang dùng` : "Khách quen trả trước, mỗi buổi tự trừ 1 lượt"}</small></span>
-      <span class="ios-chev" aria-hidden="true">›</span></button>`;
+      <span class="ios-chev" aria-hidden="true">›</span></button>`);
   }
+  rows.classList.remove("hidden");
+  rows.innerHTML = list.join("");
 }
 
 function bindMoneyTiles() {
   document.getElementById("group-pane-money")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-price-book-open]")) return openPriceBook();
     const t = e.target.closest("[data-money-open]");
     if (!t) return;
     const id = t.dataset.moneyOpen;

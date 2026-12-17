@@ -9,9 +9,18 @@ already covered everyone. The host still edits the list by hand as before.
 Rules: the code works only inside the session's time window (`checkin_window`); one phone
 marks one name per session and one name is marked once, so scanning twice never counts
 twice. Device keys are stored hashed only.
+
+17/12/2026 (chủ web duyệt): the code on the host's screen changes every `CODE_SECONDS`, so a
+photo of it sent to the group chat stops working within a minute — the QR link carries
+`k` = HMAC(sessions.checkin_secret, slot), the current and the previous slot count. A phone
+that opened the page with a good `k` gets a ticket bound to its device (`PASS_SLOTS`, about
+10 minutes) to pick its name in peace. A check-in from a phone that has used another name in
+the group, or for a name that usually comes from another phone, is flagged for the host
+(`session_checkins.flag`), who can undo it in one tap.
 """
 
 import hashlib
+import hmac
 import re
 import secrets
 import string
@@ -24,7 +33,10 @@ from pydantic import BaseModel, Field
 import qr
 from api.deps import _checkin_limiter, _client_ip, require_access, require_owner
 from api.routes_autopay import _public_url
-from api.ledger import _load_session_full
+from api.ledger import _load_session_full, _prune_all_orphaned_expense_participants
+from api.money_log import actor_of, guard_session
+from api.name_claims import device_hash as _hash_key
+from api.routes_claims import _device_use
 from api.routes_signups import name_key
 from database import db_cursor
 from monetization import VN_TZ, record_monetization_event
@@ -39,6 +51,10 @@ DEFAULT_LENGTH = timedelta(hours=3)  # start time but no end time
 MAX_NEW_NAMES = 20  # names typed in at the court (new guests) per session
 CLOCK_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.\-]{1,80}(:\d{2,5})?$")
+CODE_SECONDS = 30  # the QR on the host's screen changes this often
+CODE_LEN = 8
+PASS_SLOTS = 20  # a phone that scanned a good code has ~10 minutes to pick its name
+SLOT_EPOCH = datetime(2026, 1, 1)
 
 
 class CheckinOpenIn(BaseModel):
@@ -49,6 +65,8 @@ class CheckinOpenIn(BaseModel):
 class CheckinIn(BaseModel):
     member_id: Optional[int] = None
     name: Optional[str] = Field(default=None, max_length=40)
+    k: Optional[str] = Field(default=None, max_length=16)
+    ticket: Optional[str] = Field(default=None, max_length=40)
 
 
 def clean_clock(value: Optional[str]) -> Optional[str]:
@@ -93,19 +111,91 @@ def _device_hash(key: str) -> str:
     return hashlib.sha256(str(key or "").encode()).hexdigest()[:16]
 
 
-def _checkins(cur, session_id: int):
+def _flag_text(kind: str, other: Optional[str]) -> str:
+    if kind == "name":
+        return f"Máy này thường điểm danh tên {other or 'khác'} — có thể điểm danh hộ"
+    return "Tên này thường dùng máy khác — có thể điểm danh hộ"
+
+
+def _checkins(cur, session_id: int, owner: bool = False):
+    """Who checked in. The "điểm danh hộ" hint only for the host: it ties a phone to a name,
+    which other phones of the group never learn."""
     cur.execute(
         """
-        SELECT c.member_id, m.name, c.checked_at, c.new_name
+        SELECT c.member_id, m.name, c.checked_at, c.new_name, c.flag, c.joined
         FROM session_checkins c JOIN members m ON m.id = c.member_id
         WHERE c.session_id = ? ORDER BY c.checked_at, c.member_id
         """,
         (session_id,),
     )
-    return [
-        {"member_id": int(r["member_id"]), "name": r["name"], "at": str(r["checked_at"])[11:16], "new_name": bool(r["new_name"])}
-        for r in cur.fetchall()
-    ]
+    rows = cur.fetchall()
+    out = []
+    for r in rows:
+        item = {"member_id": int(r["member_id"]), "name": r["name"], "at": str(r["checked_at"])[11:16], "new_name": bool(r["new_name"])}
+        flag = str(r["flag"] or "")
+        if owner and flag:
+            kind, _, other_id = flag.partition(":")
+            other = None
+            if kind == "name" and other_id.isdigit():
+                cur.execute("SELECT name FROM members WHERE id = ?", (int(other_id),))
+                found = cur.fetchone()
+                other = found["name"] if found else None
+            item["flag"] = {"kind": kind, "text": _flag_text(kind, other)}
+        if owner:
+            item["joined"] = bool(r["joined"])
+        out.append(item)
+    return out
+
+
+def _slot(moment: Optional[datetime] = None) -> int:
+    return int(((moment or _now()) - SLOT_EPOCH).total_seconds() // CODE_SECONDS)
+
+
+def _sign(secret: str, text: str, size: int) -> str:
+    return hmac.new(secret.encode(), text.encode(), hashlib.sha256).hexdigest()[:size]
+
+
+def _secret(session) -> str:
+    # A backup copy carries "removed-<n>" here, which must never count as a key.
+    value = str(session["checkin_secret"] or "")
+    return value if len(value) >= 32 else ""
+
+
+def code_for(secret: str, slot: int) -> str:
+    return _sign(secret, f"code:{slot}", CODE_LEN)
+
+
+def _code_ok(session, code: Optional[str]) -> bool:
+    secret = _secret(session)
+    code = str(code or "").strip().lower()
+    if not secret or len(code) != CODE_LEN:
+        return False
+    now = _slot()
+    return any(hmac.compare_digest(code, code_for(secret, slot)) for slot in (now, now - 1))
+
+
+def _new_ticket(session, device: str) -> str:
+    slot = _slot()
+    return f"{slot}.{_sign(_secret(session), f'ticket:{device}:{slot}', 16)}"
+
+
+def _ticket_ok(session, device: str, ticket: Optional[str]) -> bool:
+    secret = _secret(session)
+    slot_text, _, sig = str(ticket or "").partition(".")
+    if not secret or not device or not slot_text.isdigit() or len(sig) != 16:
+        return False
+    slot = int(slot_text)
+    if not 0 <= _slot() - slot <= PASS_SLOTS:
+        return False
+    return hmac.compare_digest(sig, _sign(secret, f"ticket:{device}:{slot}", 16))
+
+
+def _ensure_secret(cur, session):
+    """Sessions whose QR was opened before the code changed every 30 s get their key now."""
+    if session["checkin_token"] and not _secret(session):
+        cur.execute("UPDATE sessions SET checkin_secret = ? WHERE id = ?", (secrets.token_hex(32), session["id"]))
+        return _session(cur, int(session["id"]), int(session["group_id"]))
+    return session
 
 
 def _session(cur, session_id: int, group_id: int):
@@ -122,15 +212,19 @@ def _host_view(cur, session, owner: bool, origin: Optional[str] = None) -> Dict[
     view = {
         "session_id": int(session["id"]),
         "window": _window_state(session),
-        "checkins": _checkins(cur, int(session["id"])),
+        "checkins": _checkins(cur, int(session["id"]), owner),
         "participants": participants,
     }
     token = session["checkin_token"]
     if owner and token:
+        session = _ensure_secret(cur, session)
         base = origin.rstrip("/") if origin and ORIGIN_RE.match(origin.rstrip("/")) else _public_url()
+        since = (_now() - SLOT_EPOCH).total_seconds() % CODE_SECONDS
         view["token"] = token
-        view["url"] = f"{base}/?diemdanh={token}"
+        view["url"] = f"{base}/?diemdanh={token}&k={code_for(_secret(session), _slot())}"
         view["svg"] = qr.svg(view["url"])
+        view["code_seconds"] = CODE_SECONDS
+        view["refresh_in"] = max(1, int(CODE_SECONDS - since + 0.999))
     return view
 
 
@@ -149,7 +243,10 @@ def open_checkin(session_id: int, payload: CheckinOpenIn, access: Dict[str, Any]
     with db_cursor() as cur:
         session = _session(cur, session_id, access["group_id"])
         if payload.rotate or not session["checkin_token"]:
-            cur.execute("UPDATE sessions SET checkin_token = ? WHERE id = ?", (_new_token(cur), session_id))
+            cur.execute(
+                "UPDATE sessions SET checkin_token = ?, checkin_secret = ? WHERE id = ?",
+                (_new_token(cur), secrets.token_hex(32), session_id),
+            )
             if not session["checkin_token"]:
                 record_monetization_event(cur, "checkin", "open", group_id=access["group_id"])
             session = _session(cur, session_id, access["group_id"])
@@ -179,7 +276,7 @@ def _public_session(cur, token: str):
     return row
 
 
-def _public_view(cur, session, device_key: str) -> Dict[str, Any]:
+def _public_view(cur, session, device_key: str, code: Optional[str] = None, ticket: Optional[str] = None) -> Dict[str, Any]:
     window = _window_state(session)
     checkins = _checkins(cur, int(session["id"]))
     here = {c["member_id"] for c in checkins}
@@ -206,6 +303,15 @@ def _public_view(cur, session, device_key: str) -> Dict[str, Any]:
         if mine:
             view["mine"] = {"member_id": int(mine["member_id"]), "name": mine["name"], "at": str(mine["checked_at"])[11:16]}
     if window["state"] == "open" and not view["mine"]:
+        device = _device_hash(device_key) if device_key else ""
+        if device and _ticket_ok(session, device, ticket):
+            view["ticket"] = ticket
+        elif _code_ok(session, code):
+            view["ticket"] = _new_ticket(session, device) if device else None
+        else:
+            # An old link or a photo of the QR: the names stay hidden until the code is scanned.
+            view["scan"] = True
+            return view
         # Names to tap: people in this session plus the group's active members (no money, no contacts).
         cur.execute(
             """
@@ -225,18 +331,59 @@ def _public_view(cur, session, device_key: str) -> Dict[str, Any]:
 
 
 @router.get("/api/public/checkin/{token}")
-def public_checkin(token: str, x_device_key: str = Header(default="")):
+def public_checkin(
+    token: str,
+    k: Optional[str] = None,
+    x_device_key: str = Header(default=""),
+    x_checkin_ticket: str = Header(default=""),
+):
     with db_cursor() as cur:
-        return _public_view(cur, _public_session(cur, token), x_device_key)
+        return _public_view(cur, _public_session(cur, token), x_device_key, k, x_checkin_ticket)
 
 
-def _join_session(cur, session, member_id: int) -> None:
-    """Put a checked-in person into the session and into "chia đều" expenses that covered everyone."""
+def _member_devices(cur, group_id: int, member_id: int) -> set:
+    """Phones that have acted under this name in the group (hashed keys)."""
+    found = set()
+    queries = (
+        (
+            "SELECT c.device_hash AS h FROM session_checkins c JOIN sessions s ON s.id = c.session_id WHERE s.group_id = ? AND c.member_id = ?",
+            False,
+        ),
+        ("SELECT device_hash AS h FROM settlement_claims WHERE group_id = ? AND from_member_id = ?", False),
+        ("SELECT device_hash AS h FROM push_subscriptions WHERE group_id = ? AND member_id = ?", False),
+        ("SELECT device_hash AS h FROM name_claims WHERE group_id = ? AND member_id = ? AND status = 'approved'", False),
+        ("SELECT device_key AS h FROM fund_viewers WHERE group_id = ? AND member_id = ?", True),
+    )
+    for sql, raw in queries:
+        cur.execute(sql, (group_id, member_id))
+        for row in cur.fetchall():
+            if row["h"]:
+                found.add(_hash_key(row["h"]) if raw else str(row["h"]))
+    return found
+
+
+def _suspect(cur, group_id: int, member_id: int, device: str, new_name: bool) -> str:
+    """'' when nothing looks off; 'name:<id>' when this phone has acted as someone else in the
+    group (and never as this name); 'device' when this name usually comes from another phone."""
+    use = _device_use(cur, group_id, device)
+    if member_id in use:
+        return ""
+    others = sorted(use.items(), key=lambda item: (-item[1]["checkins"], item[1]["since"] or "9999"))
+    if others:
+        return f"name:{others[0][0]}"
+    if not new_name and _member_devices(cur, group_id, member_id):
+        return "device"
+    return ""
+
+
+def _join_session(cur, session, member_id: int) -> bool:
+    """Put a checked-in person into the session and into "chia đều" expenses that covered everyone.
+    True when the check-in is what put them in (so undoing it takes them out again)."""
     session_id = int(session["id"])
     cur.execute("SELECT member_id FROM session_participants WHERE session_id = ?", (session_id,))
     before = {int(r["member_id"]) for r in cur.fetchall()}
     if member_id in before:
-        return
+        return False
     cur.execute("SELECT is_regular FROM members WHERE id = ?", (member_id,))
     regular = cur.fetchone()
     cur.execute(
@@ -244,7 +391,7 @@ def _join_session(cur, session, member_id: int) -> None:
         (session_id, member_id, 0 if regular and int(regular["is_regular"]) == 1 else 1),
     )
     if not before:
-        return
+        return True
     cur.execute("SELECT id FROM expenses WHERE session_id = ? AND split_type = 'equal_split'", (session_id,))
     for expense in cur.fetchall():
         cur.execute("SELECT member_id FROM expense_participants WHERE expense_id = ?", (expense["id"],))
@@ -254,6 +401,7 @@ def _join_session(cur, session, member_id: int) -> None:
                 "INSERT OR IGNORE INTO expense_participants (expense_id, member_id) VALUES (?, ?)",
                 (expense["id"], member_id),
             )
+    return True
 
 
 @router.post("/api/public/checkin/{token}")
@@ -280,6 +428,8 @@ def check_in(token: str, payload: CheckinIn, request: Request, x_device_key: str
             return {**_public_view(cur, session, x_device_key), "already": True}
         if not _checkin_limiter.hit(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Thử lại sau ít phút nhé.")
+        if not (_ticket_ok(session, device, payload.ticket) or _code_ok(session, payload.k)):
+            raise HTTPException(status_code=403, detail="Mã điểm danh đã đổi — quét lại mã trên máy host nhé.")
         group_id = int(session["group_id"])
         new_name = False
         if payload.member_id:
@@ -303,11 +453,16 @@ def check_in(token: str, payload: CheckinIn, request: Request, x_device_key: str
         cur.execute("SELECT 1 FROM session_checkins WHERE session_id = ? AND member_id = ?", (session["id"], member["id"]))
         if cur.fetchone():
             raise HTTPException(status_code=409, detail=f"{member['name']} đã điểm danh rồi (máy khác). Không phải bạn thì báo host nhé.")
+        flag = _suspect(cur, group_id, int(member["id"]), device, new_name)
         cur.execute(
-            "INSERT INTO session_checkins (session_id, member_id, device_hash, checked_at, new_name) VALUES (?, ?, ?, ?, ?)",
-            (session["id"], member["id"], device, _now().strftime("%Y-%m-%d %H:%M:%S"), 1 if new_name else 0),
+            """
+            INSERT INTO session_checkins (session_id, member_id, device_hash, checked_at, new_name, flag)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (session["id"], member["id"], device, _now().strftime("%Y-%m-%d %H:%M:%S"), 1 if new_name else 0, flag),
         )
-        _join_session(cur, session, int(member["id"]))
+        if _join_session(cur, session, int(member["id"])):
+            cur.execute("UPDATE session_checkins SET joined = 1 WHERE session_id = ? AND member_id = ?", (session["id"], member["id"]))
         _load_session_full(cur, int(session["id"]), group_id, actor=f"{member['name']} (điểm danh QR)")
         cur.execute(
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
@@ -315,3 +470,49 @@ def check_in(token: str, payload: CheckinIn, request: Request, x_device_key: str
         )
         record_monetization_event(cur, "checkin", "new_name" if new_name else "scan", group_id=group_id)
         return {**_public_view(cur, session, x_device_key), "already": False}
+
+
+@router.delete("/api/sessions/{session_id}/checkin/{member_id}")
+def undo_checkin(session_id: int, member_id: int, origin: Optional[str] = None, access: Dict[str, Any] = Depends(require_owner)):
+    """Host: take back a check-in (someone marked a friend who did not come). If the check-in is
+    what put the person in the session, they leave the session too; that phone can scan again."""
+    with db_cursor() as cur:
+        session = _session(cur, session_id, access["group_id"])
+        guard_session(cur, session_id)
+        cur.execute(
+            "SELECT c.joined, m.name FROM session_checkins c JOIN members m ON m.id = c.member_id WHERE c.session_id = ? AND c.member_id = ?",
+            (session_id, member_id),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Người này chưa điểm danh buổi này.")
+        joined = bool(row["joined"])
+        if joined:
+            cur.execute("SELECT 1 FROM expenses WHERE session_id = ? AND payer_id = ?", (session_id, member_id))
+            busy = cur.fetchone()
+            cur.execute(
+                "SELECT 1 FROM settlements WHERE session_id = ? AND is_paid = 1 AND (from_member_id = ? OR to_member_id = ?)",
+                (session_id, member_id, member_id),
+            )
+            if busy or cur.fetchone():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{row['name']} đã ứng tiền hoặc đã trả trong buổi này — bỏ người ở Sửa buổi nhé.",
+                )
+        cur.execute("DELETE FROM session_checkins WHERE session_id = ? AND member_id = ?", (session_id, member_id))
+        if joined:
+            cur.execute("DELETE FROM session_participants WHERE session_id = ? AND member_id = ?", (session_id, member_id))
+            cur.execute(
+                "UPDATE session_participants SET payer_member_id = NULL WHERE session_id = ? AND payer_member_id = ?",
+                (session_id, member_id),
+            )
+            _prune_all_orphaned_expense_participants(cur, session_id=session_id)
+        cur.execute(
+            "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
+            (session_id,),
+        )
+        _load_session_full(cur, session_id, int(access["group_id"]), actor=actor_of(access))
+        record_monetization_event(cur, "checkin", "undo", group_id=access["group_id"])
+        view = _host_view(cur, _session(cur, session_id, access["group_id"]), True, origin)
+        view["removed"] = {"name": row["name"], "left_session": joined}
+        return view

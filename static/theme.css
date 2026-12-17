@@ -5476,3 +5476,665 @@ html[data-theme="dark"] .pfm-seg button[aria-checked="true"] { background: rgba(
 .member-me-line .btn { flex: none; height: 32px; padding: 0 13px; }
 body.has-login #theme-card,
 body.has-login #install-card { display: none !important; }
+
+/* ---------- Bộ F (17/12/2026, chủ web duyệt mẫu F1–F4) ----------
+   One drawn chevron instead of text glyphs (›, ⌄, ▾, ▶) that every phone draws in its own font.
+   Meaning: › = opens another screen; pointing down = opens here and turns up when open; a pill
+   on the right (.sf-act) = does it now; a switch = on / off. */
+:root {
+  --chev-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 5.5l6.5 6.5L9 18.5' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.sf-chev,
+.ios-chev,
+.pf-chev,
+.rank-chevron,
+.keo-req-chev {
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  font-size: 0 !important;
+  line-height: 0;
+  background-color: currentColor !important;
+  -webkit-mask: var(--chev-mask) center / contain no-repeat;
+  mask: var(--chev-mask) center / contain no-repeat;
+  transition: transform 0.2s ease;
+}
+.advice-go {
+  font-size: 0 !important;
+}
+.advice-go::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  -webkit-mask: var(--chev-mask) center / contain no-repeat;
+  mask: var(--chev-mask) center / contain no-repeat;
+}
+/* Rows that open in place point down, and up once open. */
+[aria-expanded] > .sf-chev,
+.sf-fold > summary .sf-chev {
+  transform: rotate(90deg);
+}
+[aria-expanded="true"] > .sf-chev,
+.sf-fold[open] > summary .sf-chev,
+[data-pfm="who"].open .pfm-chev {
+  transform: rotate(-90deg);
+}
+.qs-items-toggle:has(.sf-chev) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.qs-items-toggle .sf-chev {
+  width: 13px;
+  height: 13px;
+}
+.sf-more > summary::after,
+.sf-more[open] > summary::after {
+  content: "";
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  font-size: 0;
+  background: currentColor;
+  -webkit-mask: var(--chev-mask) center / contain no-repeat;
+  mask: var(--chev-mask) center / contain no-repeat;
+  transform: rotate(90deg);
+  transition: transform 0.2s ease;
+}
+.sf-more[open] > summary::after {
+  transform: rotate(-90deg);
+}
+/* Every other fold that still showed the browser's own triangle: the same chevron, where the
+   triangle was (pointing right, down when open). */
+details:not(.sf-more):not(.sf-fold):not(.rules-topic):not(.rules-faq):not(.admin-train-focus) > summary {
+  list-style: none;
+}
+details:not(.sf-more):not(.sf-fold):not(.rules-topic):not(.rules-faq):not(.admin-train-focus) > summary::-webkit-details-marker {
+  display: none;
+}
+details:not(.sf-more):not(.sf-fold):not(.rules-topic):not(.rules-faq):not(.admin-train-focus) > summary::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  background: currentColor;
+  -webkit-mask: var(--chev-mask) center / contain no-repeat;
+  mask: var(--chev-mask) center / contain no-repeat;
+  transition: transform 0.2s ease;
+}
+details[open]:not(.sf-more):not(.sf-fold):not(.rules-topic):not(.rules-faq):not(.admin-train-focus) > summary::before {
+  transform: rotate(90deg);
+}
+
+/* Pill at the end of a row: does the thing at once. */
+.sf-act {
+  flex: none;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mint-bg);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sf-act:active {
+  transform: scale(0.97);
+}
+.sf-act:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Folds as rows of one group (Không khí nhóm, Giá và thông tin tuyển). */
+.sf-folds {
+  margin-top: 10px;
+}
+.sf-fold > summary {
+  list-style: none;
+}
+.sf-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.sf-fold + .sf-fold > summary::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 56px;
+  height: 1px;
+  background: var(--hair);
+}
+.sf-fold-body {
+  padding: 2px 14px 14px;
+}
+.sf-fold-form {
+  padding-bottom: 2px;
+}
+.sf-fold-form .sf-pad:first-child {
+  padding-top: 2px;
+}
+#modal-signup-manage .sf-fold-body.signup-vibe-inputs {
+  margin: 0;
+  border: 0;
+  background: none;
+}
+
+/* "Thêm tên hộ" and the line under a button that is still off. */
+.sf-in-note {
+  margin: 0;
+  padding: 12px 14px 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+#modal-signup-manage .signup-add-box .signup-add {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px 12px;
+}
+#modal-signup-manage .signup-add-box .signup-add input {
+  flex: 1;
+  min-width: 0;
+}
+#modal-signup-manage .signup-add-box .sf-act {
+  min-height: 42px;
+}
+.sheet-form .sf-foot-cap {
+  margin: 6px 4px 0;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+/* Điểm danh QR: the code turns every 30 s (a thin bar runs down to the next one); a check-in
+   that looks like one person marking another is amber, with "Bỏ" at the end of every row. */
+.checkin-tick {
+  width: min(280px, 78vw);
+  height: 4px;
+  margin: 2px auto 6px;
+  border-radius: 999px;
+  background: var(--chip);
+  overflow: hidden;
+}
+.checkin-tick i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-text);
+  transform-origin: left center;
+  animation: checkin-tick linear forwards;
+}
+@keyframes checkin-tick {
+  from { transform: scaleX(var(--start, 1)); }
+  to { transform: scaleX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .checkin-tick { display: none; }
+}
+.checkin-rotate {
+  margin: 0 0 4px;
+  text-align: center;
+}
+#modal-checkin .checkin-list li {
+  align-items: center;
+}
+#modal-checkin .checkin-list .ios-text {
+  flex: 1;
+  min-width: 0;
+}
+.checkin-flag {
+  display: block;
+  margin-top: 2px;
+  color: var(--warn-text) !important;
+  font-weight: 600;
+}
+.sf-act.is-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.sf-act.is-quiet {
+  background: var(--chip);
+  color: var(--text-2);
+}
+.checkin-scan span {
+  display: block;
+  max-width: 30em;
+  margin: 0 auto;
+}
+
+/* Kho cầu: one line per kind when the stock holds two kinds or more (17/12/2026). */
+.shuttle-kinds {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  border-radius: 14px;
+  background: var(--group);
+  overflow: hidden;
+}
+.shuttle-kinds li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  font-size: 14.5px;
+}
+.shuttle-kinds li + li {
+  border-top: 1px solid var(--hair);
+}
+.shuttle-kinds span {
+  color: var(--text-2);
+  font-weight: 650;
+}
+
+/* ---------- 33. Bảng giá của nhóm + Chi phí buổi này (18/12/2026, owner approved mockups G1–G5) ---------- */
+.pb-new {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffe58a;
+  color: #7a4b00;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  vertical-align: 2px;
+  text-transform: uppercase;
+}
+html[data-theme="dark"] .pb-new { background: rgba(255, 210, 90, 0.22); color: #ffdd8a; }
+.sf-h .pb-new { margin-left: auto; vertical-align: 0; }
+.ios-ico.is-lilac { background: var(--lilac-bg); }
+
+/* − n + used by the card, the price book, the Tạo buổi form and Ghi lần mua cầu */
+.cc-step {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+.cc-step button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.cc-step button:active { transform: scale(0.92); }
+.cc-step b,
+.cc-step .cc-step-input {
+  min-width: 22px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 750;
+  color: var(--text);
+}
+.cc-step .cc-step-input {
+  width: 3.2em;
+  min-height: 0;
+  padding: 0;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  -moz-appearance: textfield;
+}
+.cc-step .cc-step-input::-webkit-outer-spin-button,
+.cc-step .cc-step-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* Chi phí buổi này */
+.cost-card.hidden { display: none; }
+.cost-card .cc-step { gap: 8px; }
+.cost-card .cc-step button { width: 28px; height: 28px; font-size: 16px; }
+.cost-card .cc-step b { min-width: 18px; }
+.cc-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.cc-head-ico { width: 46px; height: 46px; flex: none; }
+.cc-head h3 {
+  margin: 2px 0 2px;
+  font-size: 21px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.cc-head h3::after { display: none !important; }
+.cc-head small { display: block; font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.cc-empty { margin: 4px 0 6px; font-size: 14px; color: var(--text-2); }
+.cc-rows {
+  overflow: hidden;
+  padding: 4px 14px 14px;
+  border-radius: 22px;
+  background: var(--group);
+}
+.cc-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 0;
+}
+.cc-row + .cc-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 42px;
+  height: 1px;
+  background: var(--hair);
+}
+.cc-ic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-top: 1px;
+  border-radius: 9px;
+}
+.cc-ic img { width: 18px; height: 18px; }
+.cc-main { flex: 1; min-width: 0; }
+.cc-top,
+.cc-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cc-top b { font-size: 16.5px; font-weight: 700; color: var(--text); }
+.cc-amt { font-size: 17px; font-weight: 750; white-space: nowrap; color: var(--text); }
+.cc-line { margin-top: 9px; flex-wrap: wrap; }
+.cc-calc { margin-left: auto; font-size: 14px; color: var(--text-2); text-align: right; }
+.cc-split { flex-wrap: nowrap; align-items: flex-end; }
+.cc-split .cc-calc { flex: 1; min-width: 0; margin-left: 0; text-align: left; line-height: 1.45; }
+.cc-muted { color: var(--text-3); }
+.cc-price {
+  padding: 0 0 1px;
+  border: 0;
+  border-bottom: 1.5px dashed currentColor;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  font-weight: 750;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.cc-sub { font-size: 13.5px; color: var(--text-2); }
+.cc-sub > span:first-child { min-width: 0; }
+.cc-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.cc-more { display: inline-block; margin-top: 10px; }
+.cc-own {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 12.5px;
+  font-weight: 750;
+}
+.cc-who {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 14px;
+  font-weight: 750;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+.cc-who select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+.cc-chev { font-size: 17px; line-height: 1; }
+.cc-times .sf-val { font-size: 14.5px; font-weight: 700; }
+.cc-warn { font-size: 13px; font-weight: 650; color: var(--money-red, #d23a5a); }
+.cc-kind {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+.cc-kind-name b { display: block; font-size: 15px; font-weight: 650; color: var(--text); }
+.cc-kind-name small { font-size: 12.5px; color: var(--text-2); }
+.cc-row.is-off .cc-calc { color: var(--text-3); }
+.cc-row.is-off .cc-price { color: var(--text-3); }
+.cost-card .sf-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 28px;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  cursor: pointer;
+}
+.cost-card .sf-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.15s ease;
+}
+.cost-card .sf-switch:checked { background: var(--accent); }
+.cost-card .sf-switch:checked::after { transform: translateX(18px); }
+.cc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.cc-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+  cursor: pointer;
+}
+.cc-chip.on { padding: 0 4px 0 14px; background: var(--mint-bg); color: var(--mint-text); }
+.cc-chip.on > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.cc-chip-x {
+  display: grid;
+  place-items: center;
+  width: 26px !important;
+  height: 26px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.6) !important;
+  font-size: 15px !important;
+  line-height: 1;
+}
+html[data-theme="dark"] .cc-chip-x { background: rgba(255, 255, 255, 0.12) !important; }
+.cc-other {
+  display: block;
+  width: 100%;
+  height: 46px;
+  margin-top: 6px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--group);
+  font: inherit;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.cc-foot { margin-top: 14px; }
+.cc-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 4px 12px;
+}
+.cc-total span { font-size: 14.5px; color: var(--text-2); }
+.cc-total strong { font-size: 25px; font-weight: 800; letter-spacing: -0.01em; color: var(--text); }
+.cc-save { width: 100%; height: 50px; font-size: 16px; font-weight: 750; }
+.cc-total-link { display: block; margin: 12px auto 0; font-size: 14.5px; }
+#expenses-card .cost-card + .expenses-list:not(:empty) { margin-top: 14px; }
+
+/* Bảng giá của nhóm + tấm sửa giá */
+.pb-intro {
+  margin: 2px 6px 4px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.sf-seg.pe-seg3 { grid-template-columns: repeat(3, 1fr); }
+.sf-seg.pe-seg3 span { font-size: 13px; }
+.sf-seg.is-readonly label { cursor: default; }
+.pb-seg-wrap { padding: 2px 12px 10px; }
+.pb-seg-wrap .sf-seg { margin-top: 8px; }
+.pb-shuttle .pb-seg-wrap + .sf-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 56px;
+  height: 1px;
+  background: var(--hair);
+}
+.sheet-form .sf-note {
+  margin: 8px 6px 12px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.sheet-form .sf-note.pb-modes { font-size: 13px; line-height: 1.55; }
+.pb-modes b { color: var(--text); }
+.pb-item .sf-val { color: var(--text); }
+.pb-x {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.pb-empty { margin: 0; padding: 12px 14px 4px; font-size: 13.5px; color: var(--text-2); }
+.pb-add-wrap { padding: 8px 14px 14px; }
+.pb-add {
+  display: block;
+  width: 100%;
+  height: 44px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--group);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.price-book-sheet .modal-body > .sf-foot.hidden { display: none; }
+.pe-amount-box .sf-amount { padding: 16px 10px 14px; }
+.pe-amount-box .sf-amount input,
+.pe-amount-box .sf-amount-unit { font-size: 36px !important; }
+.pe-unit {
+  margin-left: 8px;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.pe-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+}
+.pe-chip {
+  height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+.pe-chip.on { background: var(--mint-bg); color: var(--mint-text); }
+.pe-times { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-text); }
+.pe-times input {
+  width: 6.2em;
+  min-height: 0;
+  padding: 2px 0;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent-text);
+  text-align: center;
+}
+.pe-save { cursor: pointer; }
+.pe-clear { display: block; margin: 12px auto 0; color: var(--money-red, #d23a5a); }
+.session-prices:empty { display: none; }

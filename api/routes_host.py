@@ -86,11 +86,17 @@ def get_court_rates(access: Dict[str, Any] = Depends(require_access)):
         return {"rates": _rates(cur, access["group_id"])}
 
 
-@router.put("/api/group/court-rates")
-def put_court_rates(payload: CourtRatesIn, access: Dict[str, Any] = Depends(require_owner)):
+def check_rates(payload: CourtRatesIn) -> Dict[str, Any]:
+    """The cleaned rates, or 400 when a peak price has no window."""
     rates = clean_rates(payload.model_dump())
     if payload.peak and payload.peak != payload.normal and not rates.get("peak"):
         raise HTTPException(status_code=400, detail="Giờ vàng cần khung giờ (VD 17:00–21:00) hoặc chọn “cả ngày cuối tuần”.")
+    return rates
+
+
+@router.put("/api/group/court-rates")
+def put_court_rates(payload: CourtRatesIn, access: Dict[str, Any] = Depends(require_owner)):
+    rates = check_rates(payload)
     with db_cursor() as cur:
         cur.execute("UPDATE groups SET court_rates = ? WHERE id = ?", (json.dumps(rates) if rates else "", access["group_id"]))
         return {"rates": rates}

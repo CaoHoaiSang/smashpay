@@ -364,6 +364,7 @@ def _public_view(cur, signup) -> Dict[str, Any]:
         "token": signup["token"],
         "title": signup["title"],
         "starts_at": signup["starts_at"],
+        "end_time": _end_of(signup),
         "venue": signup["venue"],
         "slots": int(signup["slots"] or 0),
         "guest_fee": int(signup["guest_fee"] or 0),
@@ -502,6 +503,25 @@ def _signup_for_group(cur, signup_id: int, group_id: int):
     return row
 
 
+def _end_of(signup) -> str:
+    """The sheet's end time ("HH:MM") or '' (sheets made before 17/12/2026 have none)."""
+    return str((signup["end_time"] if "end_time" in signup.keys() else "") or "")
+
+
+def _clean_end(start: str, end: str) -> str:
+    """'' or "HH:MM": an end time needs a start time and cannot equal it (past midnight is fine)."""
+    end = (end or "").strip()
+    if not end:
+        return ""
+    if not TIME_RE.match(end):
+        raise HTTPException(status_code=400, detail="Giờ kết thúc không hợp lệ.")
+    if not TIME_RE.match((start or "").strip()):
+        raise HTTPException(status_code=400, detail="Chọn giờ bắt đầu trước khi chọn giờ kết thúc.")
+    if end == start.strip():
+        raise HTTPException(status_code=400, detail="Giờ kết thúc phải khác giờ bắt đầu.")
+    return end
+
+
 def _sheet_date(signup) -> Optional[date]:
     try:
         return date.fromisoformat(str(signup["starts_at"])[:10])
@@ -575,6 +595,7 @@ def _create_next(cur, signup):
     )
     next_id = int(cur.lastrowid)
     cur.execute("UPDATE signups SET next_id = ? WHERE id = ?", (next_id, signup["id"]))
+    cur.execute("UPDATE signups SET end_time = ? WHERE id = ?", (_end_of(signup), next_id))
     _reprice(cur, signup, next_id, new_day, time_part.strip())
     cur.execute("SELECT * FROM signups WHERE id = ?", (next_id,))
     return cur.fetchone()
@@ -770,6 +791,7 @@ def list_signups(access: Dict[str, Any] = Depends(require_access)):
 @router.post("/api/signups", status_code=201)
 def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_access)):
     starts_at = f"{payload.date} {payload.time}".strip()
+    end_time = _clean_end(payload.time, payload.end_time)
     with db_cursor() as cur:
         if _open_count(cur, access["group_id"]) >= MAX_OPEN:
             raise HTTPException(status_code=409, detail="Nhóm đang mở 10 lịch đăng ký. Đóng bớt lịch cũ trước nhé.")
@@ -810,6 +832,8 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
             ),
         )
         signup_id = int(cur.lastrowid)
+        if end_time:
+            cur.execute("UPDATE signups SET end_time = ? WHERE id = ?", (end_time, signup_id))
         plan = clean_plan(payload.price_plan)
         if plan:
             cur.execute("UPDATE signups SET price_plan = ? WHERE id = ?", (json.dumps(plan), signup_id))
@@ -1087,6 +1111,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             title=signup["title"],
             played_at=signup["starts_at"][:10],
             start_time=signup["starts_at"][11:16] if TIME_RE.match(signup["starts_at"][11:16]) else "",
+            end_time=_end_of(signup) if TIME_RE.match(signup["starts_at"][11:16]) else "",
             guest_fee=int(signup["guest_fee"] or 0),
             guest_fee_female=int(signup.get("fee_female") or 0),
             notes=signup["venue"],
@@ -1294,7 +1319,8 @@ def _ics_fold(line: str) -> List[str]:
 
 
 def calendar_ics(view: Dict[str, Any], link: str, now: Optional[datetime] = None) -> str:
-    """One VEVENT for the evening (2 hours, reminder 2 hours before); no time = all day."""
+    """One VEVENT for the evening (to the end time, else 2 hours; reminder 2 hours before);
+    no time = all day."""
     starts_at = str(view.get("starts_at") or "")
     day = date.fromisoformat(starts_at[:10])
     clock = TIME_RE.match(starts_at[11:16])
@@ -1312,7 +1338,13 @@ def calendar_ics(view: Dict[str, Any], link: str, now: Optional[datetime] = None
     if clock:
         # Vietnam has no daylight saving: local = UTC+7 all year.
         start = datetime(day.year, day.month, day.day, int(clock.group(1)), int(clock.group(2))) - timedelta(hours=7)
-        end = start + timedelta(hours=EVENT_HOURS)
+        end_clock = TIME_RE.match(str(view.get("end_time") or ""))
+        if end_clock:
+            end = datetime(day.year, day.month, day.day, int(end_clock.group(1)), int(end_clock.group(2))) - timedelta(hours=7)
+            if end <= start:
+                end += timedelta(days=1)  # 22:00–00:30
+        else:
+            end = start + timedelta(hours=EVENT_HOURS)
         lines += [f"DTSTART:{start.strftime('%Y%m%dT%H%M%SZ')}", f"DTEND:{end.strftime('%Y%m%dT%H%M%SZ')}"]
     else:
         lines += [f"DTSTART;VALUE=DATE:{day.strftime('%Y%m%d')}", f"DTEND;VALUE=DATE:{(day + timedelta(days=1)).strftime('%Y%m%d')}"]

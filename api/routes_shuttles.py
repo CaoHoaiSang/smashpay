@@ -21,7 +21,7 @@ from api.money_log import actor_of, guard_session
 from database import db_cursor
 from monetization import record_monetization_event, today_vn
 from shuttle_habits import PLAY_WEEKS, brand_key, next_play, play_weekdays
-from shuttle_stock import allocate, estimate, quantity
+from shuttle_stock import allocate, estimate, quantity, usage_amount
 
 router = APIRouter()
 
@@ -34,7 +34,7 @@ def _batches(cur, group_id: int, exclude_session: Optional[int] = None) -> List[
     cur.execute(
         """
         SELECT b.id, b.bought_on, b.brand, b.tubes, b.per_tube, b.price_per_tube, b.payer_id,
-               b.closed_at, m.name AS payer_name
+               b.closed_at, b.spent_before, m.name AS payer_name
         FROM shuttle_batches b
         LEFT JOIN members m ON m.id = b.payer_id
         WHERE b.group_id = ?
@@ -50,7 +50,11 @@ def _batches(cur, group_id: int, exclude_session: Optional[int] = None) -> List[
     used = {int(r["batch_id"]): int(r["used"] or 0) for r in cur.fetchall()}
     for row in rows:
         row["quantity"] = quantity(row)
-        row["used"] = used.get(row["id"], 0)
+        # spent_before left the stock uncharged, so it counts as used. Pricing of later
+        # sessions still starts at zero (no used_before key for allocate to pick up).
+        spent = int(row["spent_before"] or 0)
+        row["spent_before"] = spent
+        row["used"] = used.get(row["id"], 0) + spent
         row["closed"] = bool(row["closed_at"])
         row["remaining"] = 0 if row["closed"] else max(0, row["quantity"] - row["used"])
         row["unit_price"] = round(row["price_per_tube"] / row["per_tube"]) if row["per_tube"] else 0
@@ -247,6 +251,65 @@ def _clear_session_usage(cur, session_id: int) -> int:
     return returned
 
 
+def _write_usage(
+    cur,
+    group_id: int,
+    session_id: int,
+    participants: List[int],
+    lines: List[Dict[str, Any]],
+    by_batch: Dict[int, Dict[str, Any]],
+) -> None:
+    """One shuttle expense per payer, then one shuttle_usage row per line.
+
+    A tube nobody paid for (a gift from Tích cầu) costs 0đ: it still gets its own 0đ line so the
+    session shows where the shuttles came from, and deleting that line puts them back.
+    """
+    if any(line["payer_id"] is None and line["amount"] for line in lines):
+        raise HTTPException(
+            status_code=400,
+            detail="Một lần mua cầu không còn người trả tiền (thành viên đã bị xóa). Bấm \"Đã hết\" ở lần đó rồi thử lại.",
+        )
+    per_payer: "OrderedDict[Optional[int], List[Dict[str, Any]]]" = OrderedDict()
+    for line in lines:
+        key = int(line["payer_id"]) if line["payer_id"] is not None else None
+        per_payer.setdefault(key, []).append(line)
+    for payer_key, payer_lines in per_payer.items():
+        count = sum(l["count"] for l in payer_lines)
+        brands = {by_batch[l["batch_id"]]["brand"] for l in payer_lines if by_batch[l["batch_id"]]["brand"]}
+        title = f"Cầu trong kho · {count} quả" + (f" ({brands.pop()})" if len(brands) == 1 else "")
+        payer_id = payer_key if payer_key is not None else participants[0]
+        cur.execute(
+            """
+            INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount, parking_mode, unit_fee)
+            VALUES (?, 'shuttle', ?, 'equal_split', ?, ?, NULL, 0)
+            """,
+            (session_id, title, payer_id, sum(l["amount"] for l in payer_lines)),
+        )
+        expense_id = int(cur.lastrowid)
+        for mid in participants:
+            cur.execute("INSERT OR IGNORE INTO expense_participants (expense_id, member_id) VALUES (?, ?)", (expense_id, mid))
+        for line in payer_lines:
+            cur.execute(
+                "INSERT INTO shuttle_usage (group_id, session_id, batch_id, count, amount, expense_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (group_id, session_id, line["batch_id"], line["count"], line["amount"], expense_id),
+            )
+
+
+def _session_usage_lines(cur, session_id: int) -> List[Dict[str, Any]]:
+    """Stored stock lines of a session, with the batch payer and brand (amounts stay as stored)."""
+    cur.execute(
+        """
+        SELECT su.batch_id, su.count, su.amount, b.payer_id, b.brand
+        FROM shuttle_usage su
+        JOIN shuttle_batches b ON b.id = su.batch_id
+        WHERE su.session_id = ?
+        ORDER BY su.id ASC
+        """,
+        (session_id,),
+    )
+    return [dict(r) for r in cur.fetchall()]
+
+
 # ---------- Group card ----------
 
 
@@ -269,18 +332,61 @@ def add_batch(payload: ShuttleBatchIn, access: Dict[str, Any] = Depends(require_
         bought_on = payload.bought_on or today_vn().isoformat()
         if bought_on > today_vn().isoformat():
             raise HTTPException(status_code=400, detail="Ngày mua không thể ở tương lai.")
+        used_before = int(payload.used_before or 0)
+        if used_before > payload.tubes * payload.per_tube:
+            raise HTTPException(status_code=400, detail="Số quả đã dùng nhiều hơn số quả vừa ghi.")
+        # A session id only matters when some shuttles were already used and should be charged.
+        session_id = int(payload.used_session_id) if used_before > 0 and payload.used_session_id else None
+        participants: List[int] = []
+        if session_id:
+            _session_row(cur, session_id, group_id)
+            guard_session(cur, session_id)
+            participants = sorted(_session_participant_ids(cur, session_id))
+            if not participants:
+                raise HTTPException(status_code=400, detail="Buổi chưa có người tham gia để chia tiền cầu.")
+        brand = payload.brand.strip()
+        # Charged shuttles become usage rows (spent_before stays 0). Uncharged ones just leave the stock.
+        spent_before = 0 if session_id else used_before
         cur.execute(
             """
-            INSERT INTO shuttle_batches (group_id, bought_on, brand, tubes, per_tube, price_per_tube, payer_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO shuttle_batches (group_id, bought_on, brand, tubes, per_tube, price_per_tube, payer_id, spent_before)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (group_id, bought_on, payload.brand.strip(), payload.tubes, payload.per_tube, payload.price_per_tube, payload.payer_id),
+            (group_id, bought_on, brand, payload.tubes, payload.per_tube, payload.price_per_tube, payload.payer_id, spent_before),
         )
+        batch_id = int(cur.lastrowid)
+        if session_id:
+            old = _session_usage_lines(cur, session_id)
+            _clear_session_usage(cur, session_id)
+            lines = [
+                {
+                    "batch_id": int(r["batch_id"]),
+                    "count": int(r["count"]),
+                    "amount": int(r["amount"]),
+                    "payer_id": r["payer_id"],
+                }
+                for r in old
+            ]
+            lines.append(
+                {
+                    "batch_id": batch_id,
+                    "count": used_before,
+                    "amount": usage_amount(0, used_before, payload.price_per_tube, payload.per_tube),
+                    "payer_id": payload.payer_id,
+                }
+            )
+            by_batch = {int(r["batch_id"]): {"brand": r["brand"] or ""} for r in old}
+            by_batch[batch_id] = {"brand": brand}
+            _write_usage(cur, group_id, session_id, participants, lines, by_batch)
+            _touch_session(cur, session_id)
         record_monetization_event(cur, "shuttle_batch", str(payload.tubes), group_id=group_id)
         if not stock_info(cur, group_id)["alert"]:
             # Bought: the "sắp hết" spell is over, its reminders stop and a later one starts afresh.
             cur.execute("DELETE FROM shuttle_alerts WHERE group_id = ?", (group_id,))
-        return _overview(cur, group_id)
+        overview = _overview(cur, group_id)
+        if session_id:
+            overview["session"] = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
+        return overview
 
 
 @router.post("/api/shuttles/alert/snooze")
@@ -391,34 +497,7 @@ def use_session_shuttles(
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             by_batch = {b["id"]: b for b in batches}
-            # A tube nobody paid for (a gift from Tích cầu) costs 0đ: it still gets its own 0đ line so the
-            # session shows where the shuttles came from, and deleting that line puts them back.
-            if any(line["payer_id"] is None and line["amount"] for line in lines):
-                raise HTTPException(status_code=400, detail="Một lần mua cầu không còn người trả tiền (thành viên đã bị xóa). Bấm \"Đã hết\" ở lần đó rồi thử lại.")
-            per_payer: "OrderedDict[Optional[int], List[Dict[str, Any]]]" = OrderedDict()
-            for line in lines:
-                key = int(line["payer_id"]) if line["payer_id"] is not None else None
-                per_payer.setdefault(key, []).append(line)
-            for payer_key, payer_lines in per_payer.items():
-                count = sum(l["count"] for l in payer_lines)
-                brands = {by_batch[l["batch_id"]]["brand"] for l in payer_lines if by_batch[l["batch_id"]]["brand"]}
-                title = f"Cầu trong kho · {count} quả" + (f" ({brands.pop()})" if len(brands) == 1 else "")
-                payer_id = payer_key if payer_key is not None else participants[0]
-                cur.execute(
-                    """
-                    INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount, parking_mode, unit_fee)
-                    VALUES (?, 'shuttle', ?, 'equal_split', ?, ?, NULL, 0)
-                    """,
-                    (session_id, title, payer_id, sum(l["amount"] for l in payer_lines)),
-                )
-                expense_id = int(cur.lastrowid)
-                for mid in participants:
-                    cur.execute("INSERT OR IGNORE INTO expense_participants (expense_id, member_id) VALUES (?, ?)", (expense_id, mid))
-                for line in payer_lines:
-                    cur.execute(
-                        "INSERT INTO shuttle_usage (group_id, session_id, batch_id, count, amount, expense_id) VALUES (?, ?, ?, ?, ?, ?)",
-                        (group_id, session_id, line["batch_id"], line["count"], line["amount"], expense_id),
-                    )
+            _write_usage(cur, group_id, session_id, participants, lines, by_batch)
             record_monetization_event(cur, "shuttle_use", str(payload.count), group_id=group_id)
         _touch_session(cur, session_id)
         return {"session": _load_session_full(cur, session_id, group_id, actor=actor_of(access)), "shuttles": _session_state(cur, session_id, group_id)}
