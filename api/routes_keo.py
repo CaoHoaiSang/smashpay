@@ -17,7 +17,8 @@ from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from api.deps import _client_ip, require_admin, require_admin_write, require_owner
+from api import profiles
+from api.deps import _client_ip, login_account_id, require_admin, require_admin_write, require_owner
 from api.routes_guests import zalo_url
 from api.routes_signups import (
     _trust_book,
@@ -74,6 +75,7 @@ class KeoRequestIn(BaseModel):
     level: LevelCode = ""
     note: str = Field(default="", max_length=120)
     contact: str = Field(default="", max_length=60)
+    with_profile: bool = False  # attach the login's "Hồ sơ của tôi" for the host
 
 
 class KeoDeviceIn(BaseModel):
@@ -242,10 +244,16 @@ def ask_to_join(keo_token: str, payload: KeoRequestIn, request: Request):
         if int(cur.fetchone()["n"]) >= MAX_PENDING_PER_SHEET:
             raise HTTPException(status_code=409, detail="Kèo này đang có nhiều người xin vào. Thử kèo khác nhé.")
         name = " ".join(payload.name.split())[:40]
+        # The profile goes along only when the person ticked it, from their own login.
+        account_id = None
+        if payload.with_profile and request.headers.get("x-smashpay-app") == "1":
+            account_id = login_account_id(request)
+            if account_id and profiles.profile_row(cur, account_id) is None:
+                account_id = None
         cur.execute(
             """
-            INSERT INTO keo_requests (signup_id, group_id, name, name_key, gender, level, note, contact, device_key, device_hash)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO keo_requests (signup_id, group_id, name, name_key, gender, level, note, contact, device_key, device_hash, account_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 row["id"],
@@ -258,6 +266,7 @@ def ask_to_join(keo_token: str, payload: KeoRequestIn, request: Request):
                 payload.contact.strip(),
                 payload.device_key,
                 device,
+                account_id,
             ),
         )
         new_id = cur.lastrowid
@@ -374,8 +383,11 @@ def report_listing(keo_token: str, payload: KeoReportIn, request: Request):
 # ---------- Host: list a sheet, approve / decline ----------
 
 
-def _request_host_view(r) -> Dict[str, Any]:
+def _request_host_view(r, cur=None) -> Dict[str, Any]:
+    keys = r.keys() if hasattr(r, "keys") else []
+    account_id = r["account_id"] if "account_id" in keys else None
     return {
+        "profile": profiles.keo_card(cur, account_id, int(r["group_id"])) if (cur is not None and account_id) else None,
         "id": int(r["id"]),
         "name": r["name"],
         "gender": r["gender"] or "",
@@ -401,7 +413,7 @@ def _host_view(cur, group_id: int) -> Dict[str, Any]:
         cur.execute(f"SELECT * FROM keo_requests WHERE signup_id IN ({marks}) ORDER BY id ASC", list(sheets))
         for r in cur.fetchall():
             bucket = "pending" if r["status"] == "pending" else "decided"
-            sheets[int(r["signup_id"])][bucket].append(_request_host_view(r))
+            sheets[int(r["signup_id"])][bucket].append(_request_host_view(r, cur))
         for s in sheets.values():
             s["decided"] = s["decided"][-10:]
     record = _records(cur, [group_id])[group_id]
@@ -461,6 +473,91 @@ def _host_request(cur, request_id: int, group_id: int):
     if req["status"] != "pending":
         raise HTTPException(status_code=409, detail="Yêu cầu này đã được trả lời rồi.")
     return req
+
+
+def _request_with_profile(cur, request_id: int, group_id: int):
+    """A request of this group whose sender attached their profile (any status: the host may
+    look back at someone already let in)."""
+    cur.execute("SELECT * FROM keo_requests WHERE id = ? AND group_id = ?", (request_id, group_id))
+    req = cur.fetchone()
+    if not req or not req["account_id"]:
+        raise HTTPException(status_code=404, detail="Người này không gửi kèm hồ sơ.")
+    return req
+
+
+@router.get("/api/keo/host/requests/{request_id}/profile")
+def request_profile(request_id: int, access: Dict[str, Any] = Depends(require_owner)):
+    _gate()
+    gid = int(access["group_id"])
+    with db_cursor() as cur:
+        req = _request_with_profile(cur, request_id, gid)
+        card = profiles.keo_card(cur, int(req["account_id"]), gid, full=True)
+        if not card:
+            raise HTTPException(status_code=404, detail="Người này không gửi kèm hồ sơ.")
+        record_monetization_event(cur, "keo", "profile_open", gid)
+        return {"request": _request_host_view(req), "profile": card}
+
+
+@router.get("/api/keo/host/requests/{request_id}/photo")
+def request_photo(request_id: int, access: Dict[str, Any] = Depends(require_owner)):
+    _gate()
+    gid = int(access["group_id"])
+    with db_cursor() as cur:
+        req = _request_with_profile(cur, request_id, gid)
+        profile = profiles.profile_row(cur, int(req["account_id"])) or {}
+        cur.execute("SELECT 1 FROM profile_photo_reports WHERE account_id = ? AND group_id = ?", (req["account_id"], gid))
+        reported = cur.fetchone() is not None
+    path = profiles.photo_path(int(req["account_id"]), profile.get("photo") or "x") if profile.get("photo") else None
+    if reported or not path or not path.exists():
+        raise HTTPException(status_code=404, detail="Không có ảnh.")
+    from fastapi.responses import Response
+
+    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/api/keo/host/requests/{request_id}/cover")
+def request_cover(request_id: int, access: Dict[str, Any] = Depends(require_owner)):
+    _gate()
+    gid = int(access["group_id"])
+    with db_cursor() as cur:
+        req = _request_with_profile(cur, request_id, gid)
+        profile = profiles.profile_row(cur, int(req["account_id"])) or {}
+        cur.execute("SELECT 1 FROM profile_photo_reports WHERE account_id = ? AND group_id = ?", (req["account_id"], gid))
+        reported = cur.fetchone() is not None
+    path = profiles.photo_path(int(req["account_id"]), profile["cover_photo"]) if profile.get("cover_photo") else None
+    if reported or not path or not path.exists():
+        raise HTTPException(status_code=404, detail="Không có ảnh bìa.")
+    from fastapi.responses import Response
+
+    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/api/keo/host/requests/{request_id}/report-photo")
+def report_request_photo(request_id: int, access: Dict[str, Any] = Depends(require_owner)):
+    """"Báo ảnh không phù hợp": the photo and the cover photo are gone for this group at once;
+    hosts of PHOTO_REPORTS_TO_REMOVE different groups → both are removed from the profile."""
+    _gate()
+    gid = int(access["group_id"])
+    with db_cursor() as cur:
+        req = _request_with_profile(cur, request_id, gid)
+        account_id = int(req["account_id"])
+        profile = profiles.profile_row(cur, account_id) or {}
+        cur.execute(
+            "INSERT OR IGNORE INTO profile_photo_reports (account_id, group_id, photo, created_at) VALUES (?, ?, ?, ?)",
+            (account_id, gid, profile.get("photo") or "", datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        cur.execute("SELECT COUNT(*) AS n FROM profile_photo_reports WHERE account_id = ?", (account_id,))
+        removed = int(cur.fetchone()["n"]) >= profiles.PHOTO_REPORTS_TO_REMOVE and bool(profile.get("photo") or profile.get("cover_photo"))
+        if removed:
+            cur.execute(
+                "UPDATE account_profiles SET photo = '', photo_at = '', cover_photo = '', cover_at = '' WHERE account_id = ?",
+                (account_id,),
+            )
+        record_monetization_event(cur, "keo", "photo_report", gid)
+    if removed:
+        profiles.remove_photo(account_id, profile.get("photo") or "")
+        profiles.remove_photo(account_id, profile.get("cover_photo") or "")
+    return {"ok": True, "removed": removed}
 
 
 @router.post("/api/keo/host/requests/{request_id}/approve")

@@ -57,8 +57,9 @@ def split_js(text: str, parts: int) -> list[str]:
 def forward_calls(pieces: list[str]) -> list[tuple[int, str, int]]:
     """Top-level code in part i that calls a function declared in a later part.
 
-    Returns (part, name, declaring part). Function bodies and `window.x = function`
-    assignments only run later (after every part has loaded), so they are skipped.
+    Returns (part, name, declaring part). Function bodies, `window.x = function`
+    assignments and `x.addEventListener(type, callback)` (the callback runs on the event,
+    after every part has loaded) only run later, so they are skipped.
     """
     declared: dict[str, int] = {}
     for idx, piece in enumerate(pieces):
@@ -81,7 +82,10 @@ def forward_calls(pieces: list[str]) -> list[tuple[int, str, int]]:
                 stmt.append(lines[j])
                 j += 1
             body = "\n".join(stmt)
-            if not re.match(r"window\.[\w$]+\s*=\s*(async\s+)?function\b", ln):
+            later = re.match(r"window\.[\w$]+\s*=\s*(async\s+)?function\b", ln) or re.match(
+                r"[\w$.]+\.addEventListener\(\s*\"[\w-]+\"\s*,\s*(async\s+)?(\([^)]*\)|[\w$]+)\s*=>", ln
+            )
+            if not later:
                 for name in re.findall(r"\b([A-Za-z_$][\w$]*)\s*\(", body):
                     if declared.get(name, -1) > idx:
                         found.append((idx + 1, name, declared[name] + 1))

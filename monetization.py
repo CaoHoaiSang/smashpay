@@ -62,6 +62,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "money_tile",  # Nhóm → Quỹ · Cầu tile opened (17/12/2026): fund / stock / host-pnl / passes / autopay
         "shuttle_alert",  # 15/12/2026 low-stock pop-up: show_session / show_push / bought / push_open …
         "name_claim_view",  # 16/12/2026 the "tên của bạn" sheet: open_login / open / later (request, approve… are server-only "name_claim")
+        "profile_view",  # 17/12/2026 ảnh đại diện: avatar_open / avatar_char / avatar_photo (profile saves are server-only "profile")
         "recap_share",
         "signup_notify",
         "signup_calendar",

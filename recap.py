@@ -200,11 +200,13 @@ def match_recap(matches: Iterable[Dict[str, Any]], deltas: Dict[Any, Dict[str, A
                 rec = pairs.setdefault(tuple(sorted(side)), {"played": 0, "wins": 0})
                 rec["played"] += 1
                 rec["wins"] += int(won)
+        games_played = []
         for score in match.get("set_scores") or []:
             try:
-                a, b = int(score[0]), int(score[1])
+                games_played.append([int(score[0]), int(score[1])])
             except (TypeError, ValueError, IndexError):
                 continue
+        for game_no, (a, b) in enumerate(games_played, start=1):
             if abs(a - b) > 2 or a == b:
                 continue
             # The longest close game wins; later matches break ties (fresher in memory).
@@ -216,6 +218,9 @@ def match_recap(matches: Iterable[Dict[str, Any]], deltas: Dict[Any, Dict[str, A
                     "side_b": side_b,
                     "score": [a, b],
                     "points": a + b,
+                    # every game of that match, and which one it was (the story draws them as bars)
+                    "sets": games_played,
+                    "game": game_no,
                 }
 
     rows = list(players.values())

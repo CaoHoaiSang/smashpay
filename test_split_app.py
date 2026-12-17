@@ -37,6 +37,12 @@ class SplitAppTests(unittest.TestCase):
         early = "setup();\n\nwindow.later = function () {\n  helper();\n};\n"
         late = "function setup() {}\n\nfunction helper() {}\n"
         self.assertEqual(forward_calls([early, late]), [(1, "setup", 2)])
+        # a listener's callback runs on the event, not at load; its registration call is fine
+        listen = 'document.addEventListener("click", async (e) => {\n  helper();\n});\nwindow.addEventListener("x", () => setup());\n'
+        self.assertEqual(forward_calls([listen, late]), [])
+        # but a call made while registering still counts
+        eager = 'document.addEventListener("click", setup());\n'
+        self.assertEqual(forward_calls([eager, late]), [(1, "setup", 2)])
 
     def test_index_loads_every_part_with_the_same_version(self):
         html = '<body>\n  <script src="/static/app.js?v=5.23"></script>\n</body>'

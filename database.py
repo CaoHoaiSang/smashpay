@@ -206,6 +206,7 @@ def init_db() -> None:
         _ensure_push_tables(cur)
         _ensure_session_passes(cur)
         _ensure_keo_tables(cur)
+        _ensure_profile_tables(cur)
         _ensure_referral_gifts(cur)
         _ensure_fund_tables(cur)
         _ensure_tournament_tables(cur)
@@ -1495,6 +1496,62 @@ def _ensure_scale_indexes(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_join_requests_group ON join_requests(group_id, status);
         """
     )
+
+
+def _ensure_profile_tables(cur) -> None:
+    """Avatars and "Hồ sơ của tôi" (17/12/2026, owner approved mockups a0–a5).
+
+    members.avatar is a character code ("meo.2": character + background) anyone in the group
+    can pick for a name nobody holds; a name a logged-in person holds shows that person's
+    profile avatar instead, and only they change it. members.photo_hidden: the host took a
+    profile photo off this name in this group. A profile belongs to a login (account), never to
+    a group: its photo is a file under DATA_DIR/avatars/, served only to phones of a group
+    where that person holds a name and to the host of a Tìm kèo the person asked to join with
+    the profile attached (keo_requests.account_id).
+    """
+    cur.execute("PRAGMA table_info(members)")
+    cols = {row[1] for row in cur.fetchall()}
+    if "avatar" not in cols:
+        cur.execute("ALTER TABLE members ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
+    if "photo_hidden" not in cols:
+        cur.execute("ALTER TABLE members ADD COLUMN photo_hidden INTEGER NOT NULL DEFAULT 0")
+    cur.execute("PRAGMA table_info(keo_requests)")
+    if "account_id" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE keo_requests ADD COLUMN account_id INTEGER DEFAULT NULL")
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS account_profiles (
+            account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+            avatar TEXT NOT NULL DEFAULT '',
+            photo TEXT NOT NULL DEFAULT '',
+            photo_at TEXT NOT NULL DEFAULT '',
+            level TEXT NOT NULL DEFAULT '',
+            plays TEXT NOT NULL DEFAULT '',
+            area TEXT NOT NULL DEFAULT '',
+            free_time TEXT NOT NULL DEFAULT '',
+            intro TEXT NOT NULL DEFAULT '',
+            share_stats INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL DEFAULT '',
+            cover TEXT NOT NULL DEFAULT '',
+            cover_photo TEXT NOT NULL DEFAULT '',
+            cover_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS profile_photo_reports (
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            photo TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (account_id, group_id)
+        );
+        """
+    )
+    # Ảnh bìa (17/12/2026, owner approved mockups d1–d5): a ready-made cover ("dem") or the
+    # person's own 16:9 photo, a file next to the avatar photo.
+    cur.execute("PRAGMA table_info(account_profiles)")
+    cols = {row[1] for row in cur.fetchall()}
+    for name in ("cover", "cover_photo", "cover_at"):
+        if name not in cols:
+            cur.execute(f"ALTER TABLE account_profiles ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_access_extras(cur) -> None:

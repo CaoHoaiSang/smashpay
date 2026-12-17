@@ -117,6 +117,8 @@ class MatchTests(unittest.TestCase):
         self.assertEqual((r["best_pair"]["played"], r["best_pair"]["wins"]), (3, 3))
         self.assertEqual(r["best_streak"]["best_streak"], 3)
         self.assertEqual(r["thriller"]["score"], [29, 27])
+        # every game of that match comes along, with which one was the close game
+        self.assertEqual(r["thriller"]["sets"][r["thriller"]["game"] - 1], [29, 27])
         expected_change = sum(self.deltas[i]["a"] for i in (2, 3, 4))
         self.assertEqual(r["most_wins"]["change"], expected_change)
         self.assertGreater(r["climber"]["change"], 0)
