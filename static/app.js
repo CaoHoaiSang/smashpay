@@ -1620,6 +1620,25 @@ function updateBodyScrollLock() {
   }
 }
 
+// iPhone: typing in a popup pans the page under the locked body, and when the keyboard goes away
+// the page can stay panned, so a bar fixed to the bottom (the tab bar over "Hồ sơ của tôi") sits
+// higher until the next scroll (owner, 17/12/2026). While a popup is open the page itself never
+// scrolls, so once nothing is being typed put it back at 0. Cheap: only a check and, when needed,
+// one scrollTo.
+function resetLockedPageScroll() {
+  if (!document.body.classList.contains("modal-open")) return;
+  const el = document.activeElement;
+  if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+  const vv = window.visualViewport;
+  if (window.scrollY || (vv && vv.offsetTop)) window.scrollTo(0, 0);
+}
+document.addEventListener("focusout", () => setTimeout(resetLockedPageScroll, 120));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", () => {
+    if (window.visualViewport.height >= window.innerHeight - 2) resetLockedPageScroll();
+  });
+}
+
 // ----- Back button & edge swipe (16/12/2026, owner: "vuốt từ cạnh trái để quay về như iPhone") -----
 // Opening a popup or one session adds a history entry, so Android's Back, iPhone Safari's edge
 // swipe and the custom edge swipe of the installed iPhone app close it instead of leaving the app.
@@ -2354,6 +2373,7 @@ function renderTopBar() {
   });
   document.getElementById("btn-top-bell")?.classList.toggle("hidden", !has);
   document.getElementById("btn-top-invite")?.classList.toggle("hidden", !has);
+  if (typeof renderTopMe === "function") renderTopMe();
   renderBellBadge();
   renderGroupSummary();
 }
@@ -2532,6 +2552,7 @@ function bindTopBarEvents() {
   bindStatsRings();
   bindMoneyTiles();
   document.getElementById("btn-top-invite")?.addEventListener("click", openShareSheet);
+  document.getElementById("btn-top-me")?.addEventListener("click", openTopMe);
   document.getElementById("group-summary")?.addEventListener("click", (e) => {
     const act = e.target.closest("[data-group-act]")?.dataset.groupAct;
     if (act === "invite") openShareSheet();
@@ -13541,25 +13562,36 @@ function renderHistory() {
 }
 
 function memberCardHtml(m, hidden) {
+  // E3 (owner approved 17/12/2026): the name you hold in this group is the first row, marked "Bạn" —
+  // no separate card repeating it. Only you change its account number; ⋯ → "Không phải tôi".
+  const me = !hidden && claimIsMine(m.id);
   const bankStr = m.bank_id && m.account_no
-    ? `${m.bank_id} · ${m.account_no}${m.account_name ? ` (${m.account_name})` : ""}`
-    : "Chưa có STK";
+    ? me
+      ? `${m.bank_id} •••• ${String(m.account_no).slice(-4)} · chỉ bạn đổi được`
+      : `${m.bank_id} · ${m.account_no}${m.account_name ? ` (${m.account_name})` : ""}`
+    : me
+      ? "Chưa có STK · chỉ bạn thêm được"
+      : "Chưa có STK";
   const initials = getInitials(m.name);
-  const claimLine = hidden ? "" : memberClaimLineHtml(m); // host only: who holds this name
+  const claimLine = hidden || me ? "" : memberClaimLineHtml(m); // host only: who holds this name
   const actions = hidden
     ? `<button class="btn btn-primary btn-sm owner-only" onclick="restoreMember(${m.id})">Hiện lại</button>`
-    : `<button class="btn btn-secondary btn-sm btn-icon-action" onclick="openEditMember(${m.id})">${ICONS.edit} <span>Sửa</span></button>
+    : me
+      ? `<button type="button" class="btn btn-secondary btn-sm" data-claim-bank>${m.account_no ? "Sửa STK" : "Thêm STK"}</button>
+         <button type="button" class="btn btn-secondary btn-sm member-me-more" data-member-me-more aria-label="Thêm">⋯</button>`
+      : `<button class="btn btn-secondary btn-sm btn-icon-action" onclick="openEditMember(${m.id})">${ICONS.edit} <span>Sửa</span></button>
        <button class="btn btn-danger btn-sm btn-icon-action owner-only" onclick="deleteMember(${m.id})">${ICONS.trash} <span>Ẩn</span></button>`;
   return `
-    <div class="member-card ${hidden ? "is-hidden-member" : ""} ${m.claimed ? "has-claim" : ""}">
+    <div class="member-card ${hidden ? "is-hidden-member" : ""} ${m.claimed ? "has-claim" : ""} ${me ? "is-me" : ""}">
       <div class="member-card-main">
-        <div class="avatar-circle avatar-member" style="${getAvatarStyle(m.name, m.id)}" ${hidden ? "" : `data-member-face="${m.id}" role="button" tabindex="0" aria-label="Ảnh đại diện của ${escapeHtml(m.name)}"`}>${initials}</div>
+        ${me && topMe.alive ? `<span class="me-ring">` : ""}<div class="avatar-circle avatar-member" style="${getAvatarStyle(m.name, m.id)}" ${hidden ? "" : `data-member-face="${m.id}" role="button" tabindex="0" aria-label="Ảnh đại diện của ${escapeHtml(m.name)}"`}>${initials}</div>${me && topMe.alive ? "</span>" : ""}
         <div class="member-card-text">
           <div class="member-title-row">
             <div class="member-name-wrap">
               <strong class="member-name">${escapeHtml(m.name)}</strong>
-              ${hidden ? `<span class="badge badge-neutral">Đã ẩn</span>` : m.is_regular ? `<span class="badge badge-settled">Cố định</span>` : `<span class="badge badge-neutral">Vãng lai</span>`}
-              ${m.claimed && !claimLine ? `<span class="badge badge-claimed" title="Một người đã đăng nhập giữ tên này, host đã xác nhận">${iconImg("key")} Chính chủ</span>` : ""}
+              ${me ? `<span class="badge badge-me">Bạn</span>` : ""}
+              ${hidden ? `<span class="badge badge-neutral">Đã ẩn</span>` : me ? "" : m.is_regular ? `<span class="badge badge-settled">Cố định</span>` : `<span class="badge badge-neutral">Vãng lai</span>`}
+              ${m.claimed && !claimLine && !me ? `<span class="badge badge-claimed" title="Một người đã đăng nhập giữ tên này, host đã xác nhận">${iconImg("key")} Chính chủ</span>` : ""}
             </div>
             ${m.default_payer_name ? `<span class="badge badge-linked" title="Trả kèm cùng ${escapeHtml(m.default_payer_name)}">${ICONS.linked} Kèm ${escapeHtml(m.default_payer_name)}</span>` : ""}
           </div>
@@ -13588,8 +13620,9 @@ function renderMembers() {
       </div>`;
     return;
   }
+  const mineFirst = [...state.members].sort((a, b) => Number(claimIsMine(b.id)) - Number(claimIsMine(a.id)));
   const activeHtml = state.members.length
-    ? state.members.map((m) => memberCardHtml(m, false)).join("")
+    ? memberMeLineHtml() + mineFirst.map((m) => memberCardHtml(m, false)).join("")
     : `<p class="muted small">Không còn thành viên đang hiện.</p>`;
   const hiddenHtml = hidden.length
     ? `<div class="hidden-members-block owner-only">
@@ -13599,6 +13632,30 @@ function renderMembers() {
        </div>`
     : "";
   container.innerHTML = activeHtml + hiddenHtml;
+}
+
+// Above the list, one thin line while your name here is not settled (logged in only): pick it,
+// or the request waiting for the host. Nothing when logged out or when the name is yours.
+function memberMeLineHtml() {
+  const data = claimData();
+  if (!state.group || !loginState.account || !data || !data.logged_in) return "";
+  const mine = data.mine;
+  if (mine && mine.status === "approved") return "";
+  if (mine && mine.status === "pending") {
+    return `<div class="member-me-line">${iconImg("key")}<span>Đang chờ host duyệt: <b>${escapeHtml(mine.member_name)}</b></span>
+      <button type="button" class="btn btn-secondary btn-xs" data-claim-release>Huỷ</button></div>`;
+  }
+  return `<div class="member-me-line">${iconImg("key")}<span>Bạn là ai trong nhóm?</span>
+    <button type="button" class="btn btn-primary btn-xs" data-claim-open>Chọn tên</button></div>`;
+}
+
+function openMemberMeMenu() {
+  const mine = myClaim();
+  if (!mine || mine.status !== "approved") return;
+  openActionSheet(mine.member_name, [
+    { label: "Sửa tên, số tài khoản", sub: "Chỉ bạn đổi được số tài khoản của tên này", run: () => openEditMember(Number(mine.member_id)) },
+    { label: "Không phải tôi", sub: `Bỏ tên ${mine.member_name} khỏi tài khoản của bạn`, run: () => claimRelease() },
+  ]);
 }
 
 function populateBankSelect() {
@@ -26419,6 +26476,8 @@ async function composePost() {
     await api("/api/stories", { method: "POST", body: JSON.stringify({ member_id: me, caption: ui.caption.value || "", photo }) });
     closeModal("modal-story-new");
     showToast("Đã đăng tin cho nhóm\nTự xoá sau 24 giờ.");
+    topMe.alive = true;
+    renderTopMe();
     await loadStories(true);
   } catch (err) {
     showToast(err.message || "Chưa đăng được.");
@@ -26743,6 +26802,7 @@ const LOGIN_REASONS = {
   host: "Nhóm này cần host đăng nhập để sửa buổi, đánh dấu đã thu và cài đặt. Đăng nhập 1 lần, đổi máy vẫn là host.",
   create: "Tạo nhóm mới cần đăng nhập để nhóm không mất khi đổi máy.",
   stats: "Đổi điện thoại vẫn giữ thành tích, điểm và tích cầu của bạn.",
+  me: "Đăng nhập để có hồ sơ của bạn (ảnh, trình độ, giờ rảnh) và giữ tên, thành tích khi đổi máy. Trả tiền, ghi tên đi đánh không cần đăng nhập.",
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
 };
 const loginState = { loaded: false, providers: [], hostLogin: false, account: null, groups: [], reason: "", linkTimer: null };
@@ -26942,6 +27002,9 @@ async function logoutLogin() {
   loginState.account = null;
   resetProfileCache();
   loginState.groups = [];
+  Object.assign(topMe, { storiesFor: 0, alive: false });
+  closeModal("modal-pf-story");
+  closeModal("modal-profile");
   renderLoginUi();
   loadClaims();
   showToast("Đã đăng xuất");
@@ -26958,6 +27021,9 @@ async function deleteLoginAccount() {
     loginState.account = null;
     resetProfileCache();
     loginState.groups = [];
+    Object.assign(topMe, { storiesFor: 0, alive: false });
+    closeModal("modal-pf-story");
+    closeModal("modal-profile");
     renderLoginUi();
     loadClaims();
     showToast("Đã xóa tài khoản đăng nhập");
@@ -27021,7 +27087,9 @@ function renderGateLogin() {
 function renderAccountCard() {
   const el = document.getElementById("account-card");
   if (!el) return;
-  const show = loginAvailable() && Boolean(state.group);
+  // Logged in, the account lives behind your face in the top bar (E1, E2); this card only
+  // explains why to log in.
+  const show = loginAvailable() && Boolean(state.group) && !loginState.account;
   el.classList.toggle("hidden", !show);
   if (!show) return;
   const acc = loginState.account;
@@ -27073,6 +27141,7 @@ function renderLoginOffer() {
 
 function renderLoginUi() {
   document.getElementById("host-login-bar")?.classList.toggle("hidden", !(state.group && state.group.host_needs_login));
+  renderTopMe();
   renderAccountCard();
   renderLoginOffer();
   renderGateLogin();
@@ -27766,6 +27835,7 @@ function bindClaimEvents() {
     }
     if (e.target.closest("[data-claim-yes]")) return void claimSayYes();
     if (e.target.closest("[data-claim-open]")) return void openClaimSheet(false);
+    if (e.target.closest("[data-member-me-more]")) return void openMemberMeMenu();
     if (e.target.closest("[data-claim-release]")) return void claimRelease();
     if (e.target.closest("[data-claim-bank]")) {
       const mine = myClaim();
@@ -27848,8 +27918,30 @@ function profileName() {
   return loginState.account?.name || profileState.data?.name || "Bạn";
 }
 
-function playsText(plays) {
-  return (plays || []).map((p) => PROFILE_PLAYS[p]).filter(Boolean).join(" · ");
+// Kinds of play (mockup E4, owner 17/12/2026): with "Bạn là" Nam / Nữ the names become the five
+// events of badminton — Đơn nam · Đôi nam · Đôi nam nữ, or Đơn nữ · Đôi nữ · Đôi nam nữ.
+const PLAY_ORDER = ["s", "d", "x"];
+const PROFILE_GENDERS = [["m", "Nam"], ["f", "Nữ"], ["", "Không nói"]];
+
+function playLabel(code, gender) {
+  const base = PROFILE_PLAYS[code];
+  if (!base || code === "x") return base || "";
+  return gender === "m" ? `${base} nam` : gender === "f" ? `${base} nữ` : base;
+}
+
+function playsList(plays, gender) {
+  const on = new Set(plays || []);
+  return PLAY_ORDER.filter((p) => on.has(p)).map((p) => playLabel(p, gender));
+}
+
+function playsText(plays, gender) {
+  return playsList(plays, gender).join(" · ");
+}
+
+// every kind the person ticked, for a chip or a short line: "Đơn nam, Đôi nam" (owner, 17/12/2026:
+// picking Đôi and Đơn showed only "Đôi")
+function playsShort(plays, gender) {
+  return playsList(plays, gender).join(", ");
 }
 
 function freeTimeText(free) {
@@ -28031,7 +28123,8 @@ function profileBody(over = {}) {
     level: pr.level || "",
     plays: pr.plays || [],
     area: pr.area || "",
-    free_time: pr.free_time || { days: [], parts: [] },
+    free_time: { slots: freeSlots(pr.free_time) },
+    gender: pr.gender || "",
     intro: pr.intro || "",
     share_stats: pr.share_stats !== false,
     cover: pr.cover || "",
@@ -28241,7 +28334,12 @@ async function finishCrop() {
 }
 
 // ---------- b3: sửa hồ sơ ----------
-const profileEdit = { level: "", plays: [], days: [], parts: [] };
+const profileEdit = { level: "", plays: [], gender: "", slots: [] };
+// quick picks under the grid (mockup E4): tap again when all are on to take them off
+const FREE_QUICK = {
+  weekday: { label: "Tối ngày thường", slots: ["T2", "T3", "T4", "T5", "T6"].map((d) => `${d}:toi`) },
+  weekend: { label: "Cả cuối tuần", slots: ["T7", "CN"].flatMap((d) => ["sang", "chieu", "toi"].map((p) => `${d}:${p}`)) },
+};
 
 async function openProfileEdit() {
   const data = await loadProfile(true);
@@ -28250,7 +28348,7 @@ async function openProfileEdit() {
     return;
   }
   const pr = data.profile;
-  Object.assign(profileEdit, { level: pr.level || "", plays: [...(pr.plays || [])], days: [...(pr.free_time?.days || [])], parts: [...(pr.free_time?.parts || [])] });
+  Object.assign(profileEdit, { level: pr.level || "", plays: [...(pr.plays || [])], gender: pr.gender || "", slots: freeSlots(pr.free_time) });
   document.getElementById("pe-area").value = pr.area || "";
   document.getElementById("pe-intro").value = pr.intro || "";
   renderProfileEdit();
@@ -28267,9 +28365,31 @@ function renderProfileEdit() {
   ).join("");
   document.getElementById("pe-level-text").textContent = e.level ? `${e.level}: ${PROFILE_LEVEL_TEXT[e.level]}` : "Chọn trình độ bạn thấy đúng nhất. Host vẫn tự xem trước khi nhận.";
   const chip = (on, attr, label) => `<button type="button" class="pe-chip${on ? " on" : ""}" ${attr} aria-pressed="${on}">${label}</button>`;
-  document.getElementById("pe-plays").innerHTML = Object.entries(PROFILE_PLAYS).map(([k, label]) => chip(e.plays.includes(k), `data-pe-play="${k}"`, label)).join("");
-  document.getElementById("pe-days").innerHTML = PROFILE_DAYS.map((d) => chip(e.days.includes(d), `data-pe-day="${d}"`, d)).join("");
-  document.getElementById("pe-parts").innerHTML = Object.entries(PROFILE_PARTS).map(([k, label]) => chip(e.parts.includes(k), `data-pe-part="${k}"`, label)).join("");
+  document.getElementById("pe-gender").innerHTML = PROFILE_GENDERS.map(
+    ([k, label]) => `<button type="button" class="${e.gender === k ? "on" : ""}" data-pe-gender="${k}" aria-pressed="${e.gender === k}">${label}</button>`
+  ).join("");
+  document.getElementById("pe-plays").innerHTML = PLAY_ORDER.map((k) => chip(e.plays.includes(k), `data-pe-play="${k}"`, playLabel(k, e.gender))).join("");
+  const on = new Set(e.slots);
+  document.getElementById("pe-free").innerHTML =
+    `<span></span>${PROFILE_DAYS.map((d) => `<span class="pe-fh">${d}</span>`).join("")}` +
+    Object.entries(PROFILE_PARTS)
+      .map(
+        ([p, label]) =>
+          `<span class="pe-fr">${label}</span>` +
+          PROFILE_DAYS.map((d) => {
+            const k = `${d}:${p}`;
+            return `<button type="button" class="pe-fc${on.has(k) ? " on" : ""}" data-pe-slot="${k}" aria-pressed="${on.has(k)}" aria-label="${label} ${d}">✓</button>`;
+          }).join("")
+      )
+      .join("");
+  document.getElementById("pe-quick").innerHTML = Object.entries(FREE_QUICK)
+    .map(([k, q]) => `<button type="button" class="pe-qk" data-pe-quick="${k}">${q.label}</button>`)
+    .join("") + `<button type="button" class="pe-qk" data-pe-quick="none">Bỏ chọn hết</button>`;
+  const lead = [e.level, playsShort(e.plays, e.gender)].filter(Boolean).join(" · ");
+  const free = freeChipText({ slots: e.slots });
+  document.getElementById("pe-preview").innerHTML = lead || free
+    ? `<div class="pe-prev-t">Trên hồ sơ của bạn sẽ là</div><div class="pf-chips pf-chips-wrap">${lead ? `<span>${PF_ICON.chart} ${escapeHtml(lead)}</span>` : ""}${free ? `<span>${PF_ICON.clock} ${escapeHtml(free)}</span>` : ""}</div>`
+    : `<div class="pe-prev-t">Chọn trình độ, lối chơi, giờ rảnh — hồ sơ sẽ hiện ở đây</div>`;
   const intro = document.getElementById("pe-intro");
   document.getElementById("pe-intro-count").textContent = `${intro.value.length}/80`;
 }
@@ -28285,7 +28405,8 @@ async function saveProfileEdit() {
           level: profileEdit.level,
           plays: profileEdit.plays,
           area: document.getElementById("pe-area").value.trim(),
-          free_time: { days: profileEdit.days, parts: profileEdit.parts },
+          free_time: { slots: profileEdit.slots },
+          gender: profileEdit.gender,
           intro: document.getElementById("pe-intro").value.trim(),
         })
       ),
@@ -28341,7 +28462,7 @@ function keoFactsLine(facts) {
 function keoRequestRowHtml(r) {
   const pr = r.profile;
   const level = (pr && pr.level) || r.level;
-  const bits = [level, pr ? playsText(pr.plays).split(" · ")[0] : r.gender === "f" ? "Nữ" : r.gender === "m" ? "Nam" : "", pr?.area].filter(Boolean);
+  const bits = [level, pr ? playsShort(pr.plays, pr.gender) : r.gender === "f" ? "Nữ" : r.gender === "m" ? "Nam" : "", pr?.area].filter(Boolean);
   const line = pr ? keoFactsLine(pr.facts) : null;
   return `<li class="keo-req">
       <button type="button" class="keo-req-open" data-keo-open="${r.id}" aria-label="Xem hồ sơ ${escapeHtml(r.name)}">${faceHtml(keoFace(r), r.name, 46)}</button>
@@ -28381,7 +28502,7 @@ function profileRowHtml() {
   }
   const pr = profileState.data.profile;
   const face = profileState.photoUrl ? { photoUrl: profileState.photoUrl } : { avatar: pr.avatar };
-  const bits = [pr.level, playsText(pr.plays), pr.area].filter(Boolean).join(" · ");
+  const bits = [pr.level, playsText(pr.plays, pr.gender), pr.area].filter(Boolean).join(" · ");
   return `<button type="button" class="ck-mini pf-row" data-open-profile>${faceHtml(face, profileName(), 40)}<div><strong>Hồ sơ của tôi</strong>
       <small>${escapeHtml(bits || "Thêm ảnh, trình độ — host Tìm kèo dễ nhận hơn")}</small></div><span class="pf-chev" aria-hidden="true">›</span></button>`;
 }
@@ -28389,6 +28510,63 @@ function profileRowHtml() {
 function renderProfileViews() {
   renderProfilePage();
   renderAccountCard();
+  renderTopMe();
+}
+
+// ---------- E1: your face in the top bar, every tab (owner approved 17/12/2026) ----------
+// Logged in: your photo or character, a colour ring while one of your Tin is still up in a group.
+// Not logged in: a grey person — tapping asks to log in and says paying / signing up never needs it.
+const topMe = { storiesFor: 0, alive: false };
+const TOP_ME_GUEST =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c0-4 3.4-6 7.5-6s7.5 2 7.5 6"/></svg>';
+
+function renderTopMe() {
+  const btn = document.getElementById("btn-top-me");
+  if (!btn) return;
+  const acc = loginState.account;
+  const show = loginAvailable() && (Boolean(state.group) || Boolean(acc));
+  btn.classList.toggle("hidden", !show);
+  document.body.classList.toggle("has-top-me", show);
+  // Logged in: Giao diện and Cài app live in the profile's "Cài đặt của bạn" (E2), not in Nhóm.
+  document.body.classList.toggle("has-login", show && Boolean(acc));
+  if (!show) return;
+  const face = document.getElementById("top-me-face");
+  btn.classList.toggle("is-guest", !acc);
+  if (!acc) {
+    btn.classList.remove("has-ring");
+    face.innerHTML = TOP_ME_GUEST;
+    btn.setAttribute("aria-label", "Đăng nhập để có hồ sơ của bạn");
+    return;
+  }
+  btn.setAttribute("aria-label", "Hồ sơ của tôi");
+  if (!profileState.data && !profileState.loading) {
+    profileState.loading = true;
+    loadProfile()
+      .then(() => renderTopMe())
+      .finally(() => (profileState.loading = false));
+  }
+  const pr = profileState.data?.profile;
+  face.innerHTML = faceHtml(profileState.photoUrl ? { photoUrl: profileState.photoUrl } : { avatar: pr?.avatar }, profileName(), 36);
+  btn.classList.toggle("has-ring", topMe.alive);
+  if (profileState.data && Number(profileState.data.held) > 0 && topMe.storiesFor !== acc.id) {
+    topMe.storiesFor = acc.id;
+    loginApi("/api/profile/stories")
+      .then((res) => {
+        const was = topMe.alive;
+        topMe.alive = (res.stories || []).some((s) => s.alive);
+        btn.classList.toggle("has-ring", topMe.alive);
+        if (was !== topMe.alive && state.members.length) renderMembers(); // the ring on your row too
+      })
+      .catch(() => {});
+  }
+}
+
+function openTopMe() {
+  if (!loginState.account) {
+    openLogin("me");
+    return;
+  }
+  openProfilePage();
 }
 
 // ---------- d1 / d2: trang hồ sơ kiểu TikTok (owner approved set D, 17/12/2026) ----------
@@ -28450,11 +28628,42 @@ function ontimeOf(facts) {
   return asked ? { done: facts.recent || 0, asked } : null;
 }
 
-// "Tối T3, T5" — the parts of the day, then the days (the profile keeps them apart)
+// Free time is day × part cells "T6:sang" (mockup E4). A profile saved by the first version had
+// days and parts apart: those parts on those days (the server converts it too).
+function freeSlots(free) {
+  if (Array.isArray(free?.slots)) return free.slots.filter((x) => typeof x === "string");
+  const days = free?.days || [];
+  const parts = free?.parts || [];
+  if (!days.length && !parts.length) return [];
+  const out = [];
+  for (const d of days.length ? days : PROFILE_DAYS) for (const p of parts.length ? parts : Object.keys(PROFILE_PARTS)) out.push(`${d}:${p}`);
+  return out;
+}
+
+function freeDaysText(days) {
+  const set = days.join(",");
+  if (days.length === 7) return "mọi ngày";
+  if (set === "T2,T3,T4,T5,T6") return "ngày thường";
+  if (set === "T7,CN") return "cuối tuần";
+  return days.join(", ");
+}
+
+// "Tối T3, T5 · Sáng T6 · Chiều T7": one group per part of the day, whole days as "Cả ngày",
+// groups in the order of their first day.
 function freeChipText(free) {
-  const parts = (free?.parts || []).map((p) => PROFILE_PARTS[p]).filter(Boolean).join(", ");
-  const days = (free?.days || []).join(", ");
-  return [parts, days].filter(Boolean).join(" ");
+  const on = new Set(freeSlots(free));
+  if (!on.size) return "";
+  const parts = Object.keys(PROFILE_PARTS);
+  const whole = PROFILE_DAYS.filter((d) => parts.every((p) => on.has(`${d}:${p}`)));
+  if (whole.length === 7) return "Rảnh cả tuần";
+  const groups = [];
+  if (whole.length) groups.push({ label: "Cả ngày", days: whole, order: -1 });
+  parts.forEach((p, i) => {
+    const days = PROFILE_DAYS.filter((d) => !whole.includes(d) && on.has(`${d}:${p}`));
+    if (days.length) groups.push({ label: PROFILE_PARTS[p], days, order: i });
+  });
+  groups.sort((a, b) => PROFILE_DAYS.indexOf(a.days[0]) - PROFILE_DAYS.indexOf(b.days[0]) || a.order - b.order);
+  return groups.map((g) => `${g.label} ${freeDaysText(g.days)}`).join(" · ");
 }
 
 function pfStatsHtml(items) {
@@ -28511,7 +28720,7 @@ function renderProfilePage() {
   const pr = data.profile;
   const name = profileName();
   const face = profileState.photoUrl ? { photoUrl: profileState.photoUrl } : { avatar: pr.avatar };
-  const lead = [pr.level, PROFILE_PLAYS[(pr.plays || [])[0]]].filter(Boolean).join(" · ");
+  const lead = [pr.level, playsShort(pr.plays, pr.gender)].filter(Boolean).join(" · ");
   const free = freeChipText(pr.free_time);
   el.innerHTML = `
     <button type="button" class="pf-glass pf-back" data-pf="back" aria-label="Quay lại">${PF_ICON.back}</button>
@@ -28535,7 +28744,7 @@ function renderProfilePage() {
     <p class="pf-bio">${pr.intro ? escapeHtml(pr.intro) : `<button type="button" class="pf-add" data-pf="edit">Viết một câu về lối chơi của bạn</button>`}</p>
     ${
       lead || free
-        ? `<div class="pf-chips">${lead ? `<span>${PF_ICON.chart} ${escapeHtml(lead)}</span>` : ""}${free ? `<span>${PF_ICON.clock} ${escapeHtml(free)}</span>` : ""}</div>`
+        ? `<div class="pf-chips pf-chips-wrap">${lead ? `<span>${PF_ICON.chart} ${escapeHtml(lead)}</span>` : ""}${free ? `<span>${PF_ICON.clock} ${escapeHtml(free)}</span>` : ""}</div>`
         : ""
     }
     <div class="pf-tabs" role="tablist">
@@ -28618,7 +28827,7 @@ function pfPlayHtml() {
     </div>
     <div class="pf-card pf-card-row">
       <span class="pf-ico"><img src="/static/img/icons/racket.svg" width="22" height="22" alt="" /></span>
-      <div><b>${escapeHtml(playsText(pr.plays) || "Chưa chọn")}</b><small>Hay đánh</small></div>
+      <div><b>${escapeHtml(playsText(pr.plays, pr.gender) || "Chưa chọn")}</b><small>Hay đánh</small></div>
     </div>`;
 }
 
@@ -28681,18 +28890,106 @@ async function deletePfStory(id) {
 }
 
 // "⋯" (not in the mockups): who sees what + the one switch hosts depend on.
+// E2 (owner approved 17/12/2026): ⋯ on the profile = everything that is yours — the login, your
+// name in the group, who sees the profile, this phone's look and install. Nhóm → Cài đặt keeps only
+// the group's own things.
+const GOOGLE_MARK =
+  '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.3-.2-1.9H12v3.6h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.2z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1a10 10 0 0 0 0 9.2z"/><path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.3 3-4.1 5.6-4.1z"/></svg>';
+
+function pfmClaimLine() {
+  const mine = myClaim();
+  const group = state.group?.name || "Nhóm này";
+  if (!mine) return `${group}: chưa chọn tên`;
+  if (mine.status === "pending") return `${group}: ${mine.member_name} · đang chờ host duyệt`;
+  return `${group}: ${mine.member_name} ✓`;
+}
+
 function openPfMore() {
   const pr = profileState.data?.profile || {};
+  const acc = loginState.account || {};
+  const methods = acc.methods || [];
+  const first = methods[0];
+  const mark = first?.provider === "google" ? GOOGLE_MARK : `<span class="pfm-letter">${escapeHtml((first?.label || "?").charAt(0))}</span>`;
+  const hint = profileState.data?.hint || "";
+  const have = new Set(methods.map((m) => m.provider));
+  const more = loginState.providers.some((p) => !have.has(p.id));
+  const restore = restorableGroups();
+  const platform = installPlatform();
+  const canInstall = ["prompt", "ios-safari", "inapp"].includes(platform) && !installedElsewhere();
+  const pref = themePref();
+  const seg = [["auto", "Tự động"], ["light", "Sáng"], ["dark", "Tối"]]
+    .map(([k, label]) => `<button type="button" role="radio" data-theme-pick="${k}" aria-checked="${pref === k}">${label}</button>`)
+    .join("");
   document.getElementById("pfs-body").innerHTML = `
-    <div class="avp-head"><span></span><h3 id="pfs-title">Hồ sơ của tôi</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>
-    <label class="pfm-row"><span><b>Cho host xem số buổi, đúng hẹn</b><small>Chỉ khi bạn tick «Gửi kèm hồ sơ của tôi» lúc xin vào kèo</small></span>
-      <input type="checkbox" class="sf-switch" data-pf-share ${pr.share_stats !== false ? "checked" : ""} /></label>
-    <div class="pfm-who">
-      <p><b>Người trong nhóm của bạn</b> thấy tên, ảnh đại diện và Tin bạn đăng trong nhóm đó.</p>
-      <p><b>Host một Tìm kèo</b> chỉ thấy hồ sơ khi bạn gửi kèm lúc xin vào.</p>
-      <p>Ảnh bìa và Tin đã ghim chỉ hiện trên hồ sơ này. Xoá tài khoản đăng nhập là xoá hết.</p>
+    <div class="avp-head"><span></span><h3 id="pfs-title">Cài đặt của bạn</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>
+    <div class="sf-h">Tài khoản</div>
+    <div class="sf-group">
+      <div class="sf-row"><span class="sf-ic pfm-mark">${mark}</span><span class="sf-lbl"><b>${escapeHtml(acc.name || profileState.data?.name || "Bạn")}</b>
+        <small>Đăng nhập bằng ${escapeHtml(methods.map((m) => m.label).join(", ") || "—")}${hint ? ` · ${escapeHtml(hint)}` : ""}</small></span></div>
+      ${
+        state.group
+          ? `<button type="button" class="sf-row sf-tap" data-pfm="names"><span class="sf-ic sf-sky"><img src="/static/img/icons/key.svg" alt="" /></span>
+              <span class="sf-lbl"><b>Tên của bạn trong các nhóm</b><small>${escapeHtml(pfmClaimLine())}</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+          : ""
+      }
+      ${more ? `<button type="button" class="sf-row sf-tap" data-pfm="add-login"><span class="sf-lbl"><b>+ Thêm cách đăng nhập</b></span></button>` : ""}
+      ${restore
+        .map(
+          (g) => `<div class="sf-row"><span class="sf-lbl"><b>${escapeHtml(g.name)}</b><small>Chưa mở trên máy này · ${g.role === "owner" ? "host" : "thành viên"}${
+            g.member_name ? ` · ${escapeHtml(g.member_name)}` : ""
+          }</small></span><button type="button" class="btn btn-secondary btn-xs" data-login-enter="${Number(g.group_id)}">Mở lại</button></div>`
+        )
+        .join("")}
+    </div>
+    <div class="sf-h">Hồ sơ</div>
+    <div class="sf-group">
+      <label class="sf-row sf-tap"><span class="sf-lbl"><b>Cho host xem số buổi, đúng hẹn</b><small>Chỉ khi bạn gửi kèm hồ sơ lúc xin vào kèo</small></span>
+        <input type="checkbox" class="sf-switch" data-pf-share ${pr.share_stats !== false ? "checked" : ""} /></label>
+      <button type="button" class="sf-row sf-tap" data-pfm="who" aria-expanded="false"><span class="sf-lbl"><b>Ai thấy gì?</b></span><span class="sf-chev pfm-chev" aria-hidden="true">›</span></button>
+      <div class="pfm-who hidden" id="pfm-who">
+        <p><b>Người trong nhóm của bạn</b> thấy tên, ảnh đại diện và Tin bạn đăng trong nhóm đó.</p>
+        <p><b>Host một Tìm kèo</b> chỉ thấy hồ sơ khi bạn gửi kèm lúc xin vào.</p>
+        <p>Ảnh bìa và Tin đã ghim chỉ hiện trên hồ sơ này. Xoá tài khoản đăng nhập là xoá hết.</p>
+      </div>
+    </div>
+    <div class="sf-h">Máy này</div>
+    <div class="sf-group">
+      <div class="sf-row"><span class="sf-lbl"><b>Giao diện</b></span><span class="pfm-seg" role="radiogroup" aria-label="Giao diện">${seg}</span></div>
+      ${
+        canInstall
+          ? `<button type="button" class="sf-row sf-tap" data-pfm="install" data-how="${platform === "prompt" ? "prompt" : "sheet"}"><span class="sf-ic sf-mint"><img src="/static/img/icons/phone.svg" alt="" /></span>
+              <span class="sf-lbl"><b>Cài SmashPay lên màn hình</b></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+          : ""
+      }
+    </div>
+    <div class="pfm-acts">
+      <button type="button" class="btn btn-secondary" data-pfm="logout">Đăng xuất</button>
+      <button type="button" class="btn btn-secondary pfm-del" data-pfm="delete">Xoá tài khoản</button>
     </div>`;
   openModal("modal-pf-story");
+}
+
+function onPfmClick(el) {
+  const what = el.dataset.pfm;
+  if (what === "who") {
+    const box = document.getElementById("pfm-who");
+    const open = box.classList.toggle("hidden") === false;
+    el.setAttribute("aria-expanded", String(open));
+    el.classList.toggle("open", open);
+    return;
+  }
+  if (what === "logout") return void logoutLogin();
+  if (what === "delete") return void deleteLoginAccount();
+  closeModal("modal-pf-story");
+  if (what === "add-login") openLogin("add");
+  else if (what === "install") {
+    if (el.dataset.how === "prompt") runInstallPrompt("profile");
+    else openInstallSheet("profile");
+  } else if (what === "names") {
+    closeModal("modal-profile");
+    if (myClaim()) goToGroupCard("members-list");
+    else openClaimSheet(false);
+  }
 }
 
 async function setShareStats(on) {
@@ -28838,7 +29135,7 @@ function hostSheetHtml({ preview, r, pr, name, face, coverUrl, sub }) {
   const chips = [];
   if (level) chips.push(`<span>${PF_ICON.chart} Tự chọn ${escapeHtml(level)}</span>`);
   if (facts?.crowd_level) chips.push(`<span class="pf-chip-sky">Nhóm khác chấm ${escapeHtml(facts.crowd_level)}</span>`);
-  if (pr && playsText(pr.plays)) chips.push(`<span>${PF_ICON.racketLilac} ${escapeHtml(playsText(pr.plays))}</span>`);
+  if (pr && playsText(pr.plays, pr.gender)) chips.push(`<span>${PF_ICON.racketLilac} ${escapeHtml(playsText(pr.plays, pr.gender))}</span>`);
   if (pr && freeChipText(pr.free_time)) chips.push(`<span>${PF_ICON.clock} ${escapeHtml(freeChipText(pr.free_time))}</span>`);
   if (!pr && r?.gender) chips.push(`<span>${r.gender === "f" ? "Nữ" : "Nam"}</span>`);
   if (!pr && r?.contact && !r.zalo_url) chips.push(`<span>${escapeHtml(r.contact)}</span>`);
@@ -29030,11 +29327,18 @@ function bindAvatarEvents() {
       renderProfileEdit();
       return;
     }
-    const chip = t.closest("[data-pe-play], [data-pe-day], [data-pe-part]");
+    const chip = t.closest("[data-pe-play], [data-pe-slot], [data-pe-gender], [data-pe-quick]");
     if (chip) {
-      if (chip.dataset.pePlay) toggleIn(profileEdit.plays, chip.dataset.pePlay);
-      if (chip.dataset.peDay) toggleIn(profileEdit.days, chip.dataset.peDay);
-      if (chip.dataset.pePart) toggleIn(profileEdit.parts, chip.dataset.pePart);
+      const d = chip.dataset;
+      if (d.pePlay) toggleIn(profileEdit.plays, d.pePlay);
+      if (d.peSlot) toggleIn(profileEdit.slots, d.peSlot);
+      if (d.peGender !== undefined) profileEdit.gender = d.peGender;
+      if (d.peQuick === "none") profileEdit.slots = [];
+      else if (d.peQuick) {
+        const want = FREE_QUICK[d.peQuick].slots;
+        const all = want.every((k) => profileEdit.slots.includes(k));
+        profileEdit.slots = all ? profileEdit.slots.filter((k) => !want.includes(k)) : [...new Set([...profileEdit.slots, ...want])];
+      }
       renderProfileEdit();
       return;
     }
@@ -29058,6 +29362,11 @@ function bindAvatarEvents() {
       else if (what === "avatar") openAvatarPicker({ type: "profile", memberId: claimIsMine(getMe()) ? getMe() : 0 });
       else if (what === "story-close") closeModal("modal-pf-story");
       else if (what === "close-sheet") closeModal("modal-keo-profile");
+      return;
+    }
+    const pfm = t.closest("[data-pfm]");
+    if (pfm) {
+      onPfmClick(pfm);
       return;
     }
     const pfTab = t.closest("[data-pf-tab]");
