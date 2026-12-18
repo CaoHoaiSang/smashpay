@@ -6846,6 +6846,7 @@ body:not(.is-leader) .leader-only { display: none !important; }
 
 /* Nhóm dùng những gì: what the group switched off is not shown */
 body.feat-off-ranking #ranking-card,
+body.feat-off-ranking #court-tools,
 body.feat-off-tournaments #tab-scoreboard .court-seg,
 body.feat-off-tournaments #btn-open-tour-intro,
 body.feat-off-tournaments #open-tours-card,

@@ -40,6 +40,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from court_rates import clean_plan, clean_rates, court_cost, plan_price
+from price_book import MAX_COURTS
 
 from api.deps import _client_ip, _signup_entry_limiter, ensure_leader, require_access, require_owner
 from api.ledger import _load_session_full
@@ -1116,6 +1117,8 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             guest_fee_female=int(signup.get("fee_female") or 0),
             notes=signup["venue"],
             participant_ids=participant_ids,
+            # The courts typed on the sheet are tonight's courts (the cost row prefills them).
+            price_plan={"courts": min(MAX_COURTS, int(signup.get("courts") or 0))} if int(signup.get("courts") or 0) > 0 else {},
         ),
         access,
     )

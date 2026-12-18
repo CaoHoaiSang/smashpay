@@ -184,6 +184,7 @@ function saveGroupRecord(group, token, role) {
     name: group.name || "Nhóm cầu lông",
     token: token,
     role: role || (group.role || "member"),
+    leader: Boolean(group.is_leader),
     lastUsed: Date.now(),
   });
   if (list.length > 30) list = list.slice(0, 30);
@@ -288,7 +289,7 @@ function renderSavedGroupsModalList() {
               ${isActive ? `<span class="saved-group-badge-active">Đang dùng</span>` : ""}
             </div>
             <div class="saved-group-meta">
-              <span>${iconImg(isOwner ? "key" : "pairs")} ${isOwner ? "Chủ nhóm" : "Thành viên"}</span>
+              <span>${iconImg(isOwner ? "key" : "pairs")} ${g.leader ? "Trưởng nhóm" : isOwner && g.leader === false ? "Phó nhóm" : isOwner ? "Chủ nhóm" : "Thành viên"}</span>
             </div>
           </div>
           <button type="button" class="btn-icon-trash" title="Xóa nhóm khỏi danh sách máy này" onclick="event.stopPropagation(); removeSavedGroup(${g.id});">
@@ -1088,7 +1089,8 @@ function renderDeviceLists(requests, devices) {
             <div class="muted small">${d.is_leader ? "Trưởng nhóm" : d.role === "owner" ? "Phó nhóm" : "Thành viên"}${d.is_current ? " · Máy này" : ""}</div>
           </div>
           ${
-            d.is_current
+            // A Phó nhóm removes member phones only; owner phones are the Trưởng nhóm's call.
+            d.is_current || (d.role === "owner" && !state.group?.is_leader)
               ? ""
               : `<div class="action-row">
                   <button type="button" class="btn btn-danger btn-xs" data-revoke-device="${escapeHtml(d.device_key)}">Gỡ</button>
@@ -1170,7 +1172,7 @@ async function enterWithOwnerCode(code) {
   }
   stripJoinParam();
   await acceptGroupLogin(data);
-  showToast("Đã vào với quyền chủ nhóm.");
+  showToast("Đã vào với quyền Trưởng nhóm.");
 }
 
 async function enterWithJoinCode(code) {
@@ -1247,6 +1249,8 @@ function openShareSheet() {
   if (!state.group) return;
   const memberRadio = document.querySelector('input[name="invite-role"][value="member"]');
   if (memberRadio) memberRadio.checked = true;
+  // "Trưởng nhóm" sends the owner code: only a phone that has it (the Trưởng nhóm) sees it.
+  document.querySelector("#share-sheet .share-role")?.classList.toggle("hidden", !(state.group.is_leader && state.group.owner_code));
   refreshSharePreview();
   const sheet = document.getElementById("share-sheet");
   const more = document.getElementById("share-more");
@@ -1379,7 +1383,7 @@ function bindGroupEvents() {
         }
         stripJoinParam();
         await acceptGroupLogin(data);
-        showToast("Đã vào lại với quyền chủ nhóm.");
+        showToast("Đã vào với quyền Trưởng nhóm.");
       } catch (err) {
         showGroupError(err.message || "Không vào được nhóm.");
       }
@@ -1778,10 +1782,21 @@ function stackModalOnTop(el) {
   }
 }
 
+// A sheet opened from inside another sheet: what the sheet below does once it closes
+// (18/12/2026: Tiền cầu buổi này stays open under a cost or a tube purchase, then refreshes).
+const modalCloseHooks = new Map();
+
+function whenModalCloses(id, fn) {
+  modalCloseHooks.set(id, fn);
+}
+
 function closeModal(id, fromHistory = false) {
   const el = document.getElementById(id);
   if (!el) return;
   const wasOpen = !el.classList.contains("hidden");
+  const hook = wasOpen ? modalCloseHooks.get(id) : null;
+  modalCloseHooks.delete(id);
+  if (hook) setTimeout(hook, 0);
   if (el.dataset.stackZ) {
     el.style.removeProperty("z-index");
     delete el.dataset.stackZ;
@@ -5226,8 +5241,16 @@ function openFundSettings() {
   if (!state.group) return openGroupGate(true);
   const f = fundData();
   if (f && !f.can_edit) return openProModal("fund");
-  document.getElementById("input-fund-holder").innerHTML =
-    `<option value="">— Chưa chọn —</option>` + fundMemberOptions(f?.holder?.member_id || 0);
+  const holderSel = document.getElementById("input-fund-holder");
+  holderSel.innerHTML = `<option value="">— Chưa chọn —</option>` + fundMemberOptions(f?.holder?.member_id || 0);
+  // Money for the fund goes to the holder's account: only the Trưởng nhóm picks them.
+  const leader = Boolean(state.group.is_leader);
+  holderSel.disabled = !leader;
+  const holderNote = holderSel.closest(".sf-group")?.querySelector(".sf-pad small");
+  if (holderNote) {
+    holderNote.dataset.text = holderNote.dataset.text || holderNote.textContent;
+    holderNote.textContent = leader ? holderNote.dataset.text : "Chỉ Trưởng nhóm chọn hoặc đổi thủ quỹ — tiền nộp quỹ chuyển vào tài khoản thủ quỹ.";
+  }
   document.getElementById("input-fund-monthly").value = f?.monthly_amount || "";
   trackMonetizationEvent("fund_open", "settings");
   openModal("modal-fund-settings");
@@ -6442,6 +6465,7 @@ async function refreshSessionShuttles(force = false) {
     shuttleState.session = null;
   }
   renderSessionShuttles();
+  sdK3Refresh(); // a tube just bought from Tiền cầu buổi này shows there
 }
 
 // Stock holding several kinds of shuttle (brands): they are never merged (each tube keeps
@@ -7078,7 +7102,7 @@ function renderAutopayCard() {
     return;
   }
   const d = autopayData();
-  const isOwner = state.group.role === "owner";
+  const isOwner = Boolean(state.group.is_leader); // Trưởng nhóm only (require_leader on the server)
   const hooks = d?.hooks || [];
   if (d && !d.enabled && !hooks.length) {
     // Đợt 8.10: off until the site owner switches it on; connected groups keep it.
@@ -7819,9 +7843,11 @@ function renderSignupsCard() {
 // while the form is open (trial started from the PRO popup), without touching what was typed.
 function syncSignupCreateDeposit() {
   const locked = signupDepositLocked();
-  document.getElementById("signup-deposit-field")?.classList.toggle("hidden", locked);
-  document.getElementById("btn-signup-deposit-lock")?.classList.toggle("hidden", !locked);
-  return locked;
+  // The deposit and who receives it: Trưởng nhóm only (ensure_leader on the server).
+  const notLeader = !state.group?.is_leader;
+  document.getElementById("signup-deposit-field")?.classList.toggle("hidden", locked || notLeader);
+  document.getElementById("btn-signup-deposit-lock")?.classList.toggle("hidden", !locked || notLeader);
+  return locked || notLeader;
 }
 
 function openSignupCreate() {
@@ -8517,7 +8543,7 @@ function signupDateChanged() {
 }
 
 function signupDepositPayload() {
-  if (signupDepositLocked()) return {};
+  if (signupDepositLocked() || !state.group?.is_leader) return {};
   const deposit = readMoneyInput("input-signup-deposit", 0);
   const to = Number(document.getElementById("select-signup-deposit-to").value) || null;
   const strikes = document.getElementById("input-signup-deposit-strikes").checked ? 2 : 0;
@@ -8981,10 +9007,10 @@ function renderSignupManage() {
         }</small></span>
         <span class="signup-deposit-actions">
           ${unpaid && !s.session_id ? `<button type="button" class="btn btn-secondary btn-xs" data-signup-deposit-remind>Nhắc cọc (${unpaid})</button>` : ""}
-          ${s.session_id ? "" : `<button type="button" class="btn btn-ghost btn-xs" data-signup-deposit-edit>Sửa</button>`}
+          ${s.session_id || !state.group?.is_leader ? "" : `<button type="button" class="btn btn-ghost btn-xs" data-signup-deposit-edit>Sửa</button>`}
         </span>
       </div>`;
-  } else if (!s.session_id) {
+  } else if (!s.session_id && state.group?.is_leader) {
     depositBox = signupDepositLocked()
       ? `<button type="button" class="signup-deposit-lock" data-signup-deposit-lock><span>${iconImg("shield", "ico")} Thu cọc giữ chỗ chống bùng kèo</span><span class="signup-pro-chip">PRO</span></button>`
       : `<button type="button" class="btn btn-ghost btn-xs signup-deposit-add" data-signup-deposit-edit>+ Thu cọc giữ chỗ (chống bùng kèo)</button>`;
@@ -9573,9 +9599,14 @@ function openOpenTourForm(t = null) {
   document.getElementById("select-ot-points").value = String(t?.points || 21);
   document.getElementById("input-ot-third").checked = Boolean(t?.third_place);
   const receivers = signupDepositReceivers();
-  document.getElementById("select-ot-receiver").innerHTML = receivers.length
+  const otReceiver = document.getElementById("select-ot-receiver");
+  otReceiver.innerHTML = receivers.length
     ? signupDepositReceiverOptions(t?.receiver_member_id)
     : `<option value="">Chưa ai có STK — thêm ở tab Thành viên</option>`;
+  // Who receives the fees: Trưởng nhóm only (18/12/2026).
+  otReceiver.disabled = !state.group?.is_leader;
+  const otReceiverLabel = otReceiver.closest("label")?.querySelector("small");
+  if (otReceiverLabel) otReceiverLabel.textContent = state.group?.is_leader ? "Người nhận lệ phí" : "Người nhận lệ phí · Trưởng nhóm chọn";
   renderOtEventRows(t ? t.events : [{ name: "Đôi nam", kind: "doubles", fee: 200000, max_entries: 32 }]);
   document.getElementById("input-ot-courts").value = t?.courts ? String(t.courts) : "";
   document.getElementById("input-ot-minutes").value = String(t?.match_minutes || 20);
@@ -9657,6 +9688,10 @@ async function submitOpenTourForm(e) {
   if (body.events.some((ev) => !ev.name)) return showToast("Đặt tên cho mỗi nội dung.");
   if (body.events.some((ev) => ev.fee > 0) && !body.receiver_member_id) {
     return showToast("Có lệ phí thì cần người nhận có số tài khoản (thêm STK ở tab Thành viên).");
+  }
+  const sameReceiver = openTourState.editId && Number(openTourState.current?.receiver_member_id || 0) === Number(body.receiver_member_id || 0);
+  if (!state.group?.is_leader && body.receiver_member_id && !sameReceiver) {
+    return showToast("Giải có lệ phí cần Trưởng nhóm chọn người nhận lệ phí.\nĐể lệ phí 0đ, hoặc nhờ Trưởng nhóm tạo giải.");
   }
   const badLink = body.sponsors.find((sp) => sp.url && !/^https?:\/\//i.test(sp.url));
   if (badLink) return showToast(`Link của ${badLink.name} phải bắt đầu bằng https://`);
@@ -10502,10 +10537,8 @@ function onOpenTourBodyClick(e) {
   if (e.target.closest("[data-ot-image]") && ev?.bracket) return openOpenTourImage(t, ev);
   if (e.target.closest("[data-ot-share]")) return shareOpenTour(t);
   if (e.target.closest("[data-ot-copy-link]")) return otCopy(openTourLink(t.token), "Đã copy link đăng ký giải.", "Copy link:");
-  if (e.target.closest("[data-ot-edit]")) {
-    closeModal("modal-open-tour");
-    return openOpenTourForm(t);
-  }
+  // The form opens on top: Huỷ comes back here, Lưu refreshes this sheet.
+  if (e.target.closest("[data-ot-edit]")) return openOpenTourForm(t);
   const acc = e.target.closest("[data-ot-copy-acc]");
   if (acc) return otCopy(acc.dataset.otCopyAcc, "Đã copy số tài khoản.", "Copy số tài khoản:");
   if (e.target.closest("[data-ot-unlock-show]")) {
@@ -11858,6 +11891,7 @@ function renderPublicSignup(highlightId = 0) {
         e.with ? ` <small class="signup-with">· đi cùng ${escapeHtml(e.with)}</small>` : ""
       }${e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""}</span>
       ${paidOf(e) ? `<span class="signup-paid-pill">✓ đã cọc</span>` : ""}
+      ${mine.has(e.id) && s.status === "open" && paidOf(e) ? `<small class="muted signup-paid-lock">Bận thì nhắn trưởng nhóm để nhường chỗ và nhận lại cọc</small>` : ""}
       ${
         mine.has(e.id) && s.status === "open" && !paidOf(e)
           ? `<button type="button" class="btn btn-ghost btn-xs signup-giveup-btn" data-signup-cancel="${e.id}">${waiting ? "Rời hàng chờ" : "Nhường chỗ"}</button>`
@@ -12836,7 +12870,8 @@ function renderPublicCheckin() {
   if (d.mine) {
     body.innerHTML = `${head}
       <div class="checkin-done">${iconImg("qrcheck", "ico-lg")}<p><strong>Đã ghi vào buổi: ${escapeHtml(d.mine.name)}</strong></p>
-        <span class="muted">lúc ${escapeHtml(d.mine.at)} · ${d.count} người đã có mặt. Chơi vui nhé! 🏸</span></div>
+        <span class="muted">lúc ${escapeHtml(d.mine.at)} · ${d.count} người đã có mặt. Chơi vui nhé! 🏸</span>
+        <small class="muted">Mỗi máy điểm danh 1 người — bạn khác dùng máy của mình quét mã.</small></div>
       <p class="muted small checkin-after">${
         state.group ? "Mở SmashPay để xem buổi và phần tiền của bạn." : "Sau buổi, host gửi link trả tiền vào nhóm Zalo — mở link là thấy phần của bạn, không cần cài gì."
       }</p>`;
@@ -13080,7 +13115,9 @@ function costPayer(kind, people) {
   const prefs = quickSplitPrefs();
   const own = kind === "buy" ? costState.buyPayer : costState.courtPayer;
   const remembered = kind === "buy" ? prefs.buyPayer : prefs.payer;
-  return [own, remembered, getMe()].map(Number).find((id) => id && ids.includes(id)) || ids[0] || 0;
+  // Nobody chosen yet: a regular member, not a guest who came tonight (18/12/2026).
+  const regular = people.find((p) => !Number(p.is_guest));
+  return [own, remembered, getMe()].map(Number).find((id) => id && ids.includes(id)) || Number(regular?.id) || ids[0] || 0;
 }
 
 // Price of one shuttle of a tube (the server keeps the tube price; the last shuttle takes the rest).
@@ -14041,8 +14078,10 @@ function bindPriceBook() {
       return renderPriceBook();
     }
     if (e.target.closest("[data-pb-stock]")) {
-      // The draft stays (dirty) and comes back when the price book opens again.
-      closeModal("modal-price-book");
+      // Kho cầu opens on top: closing it comes back to the price book, draft and all.
+      whenModalCloses("modal-stock", () => {
+        if (!document.getElementById("modal-price-book")?.classList.contains("hidden")) renderPriceBook();
+      });
       return openModal("modal-stock");
     }
     const del = e.target.closest("[data-pb-item-del]");
@@ -20849,7 +20888,9 @@ function renderProCard() {
   } else {
     statusHtml = `<p class="group-pro-status">${escapeHtml(cfgPro.description || "")}</p>`;
   }
-  const actionBtn = canTrial
+  const actionBtn = !state.group.is_leader
+    ? `<p class="muted small">Trưởng nhóm bật dùng thử hoặc nâng cấp ở thẻ này.</p>`
+    : canTrial
     ? `<button type="button" class="btn btn-primary btn-gradient btn-sm" data-pro-trial>Dùng thử ${trial.days} ngày miễn phí</button>`
     : cfgPro && entry
     ? `<button type="button" class="btn ${isPro && !onTrial ? "btn-secondary" : "btn-primary btn-gradient"} btn-sm" data-open-pro="card">${
@@ -20858,7 +20899,7 @@ function renderProCard() {
           : `Nâng cấp · ${vnd(entry.price)}/${entry.id === "year" ? "năm" : "tháng"}${entry.full_price ? ` (giảm ${cfgPro.promo?.percent || ""}%)` : ""}`
       }</button>`
     : "";
-  const trialNote = canTrial && cfgPro && entry
+  const trialNote = canTrial && cfgPro && entry && state.group.is_leader
     ? `<p class="muted small group-pro-trial-note">Không cần chuyển khoản, bật ngay cho cả nhóm. Muốn mua luôn? <button type="button" class="btn-link-tip" data-open-pro="card">Xem giá ${vnd(
         entry.price
       )}/${entry.id === "year" ? "năm" : "tháng"}</button></p>`
@@ -20929,6 +20970,7 @@ function renderProCard() {
 async function startProTrial() {
   const days = Number(state.pro?.trial?.days) || 0;
   if (!days || !state.group) return;
+  if (!state.group.is_leader) return showToast("Trưởng nhóm bật dùng thử PRO cho nhóm.");
   if (!confirm(`Bật dùng thử PRO ${days} ngày cho cả nhóm? Mỗi nhóm chỉ dùng thử được 1 lần, hết hạn tự về miễn phí.`)) return;
   try {
     const data = await api("/api/group/pro-trial", { method: "POST" });
@@ -20976,6 +21018,7 @@ function renderProPlans() {
 function openProModal(source = "") {
   const pro = state.monetization?.pro;
   if (!pro || !state.group || state.group.role !== "owner") return;
+  if (!state.group.is_leader) return showToast("Trưởng nhóm bật dùng thử hoặc nâng cấp PRO cho nhóm.");
   const plans = Array.isArray(pro.plans) ? pro.plans : [];
   if (!plans.some((p) => p.id === state.proPlanId)) {
     state.proPlanId = (plans.find((p) => p.id === "month") || plans[0] || {}).id || "";
@@ -25602,7 +25645,8 @@ function renderPublicPay() {
   // Liquid Glass (17/12/2026, mẫu chủ web duyệt): small centred sheet title, then a large title.
   const sheetTitle = document.querySelector("#modal-pay-public .modal-head h3");
   if (sheetTitle) sheetTitle.textContent = `Trả tiền buổi chơi · ${s.title} · ${payShortDate(s.played_at)}`;
-  const summary = `<p class="pay-summary">${escapeHtml(d.group_name)} · ${d.people} người${d.per_person ? ` · ~${vnd(d.per_person)}/người` : ""} · ${d.done}/${d.people} bạn đã xong</p>`;
+  const doneText = d.payers != null ? `${d.paid}/${d.payers} bạn đã trả` : `${d.done}/${d.people} bạn đã xong`;
+  const summary = `<p class="pay-summary">${escapeHtml(d.group_name)} · ${d.people} người${d.per_person ? ` · ~${vnd(d.per_person)}/người` : ""} · ${doneText}</p>`;
   const head = payTrustHtml(d);
   if (!d.me) {
     body.innerHTML = `<h1 class="large-title pay-title">Bạn là ai?</h1>
@@ -26110,14 +26154,20 @@ function zaloGreetingLine() {
 function shortZaloText(includeGreeting) {
   const { session, summary, settlements, participants } = state.current;
   const people = (participants || []).length;
+  // 18/12/2026: "đã trả" counts only people who have something to send (the person who
+  // fronted the money has paid nothing yet), and the share is "~" and only when everyone's
+  // share is about the same (guest prices, drinks for some → each one reads it on the link).
   const owing = new Set(settlements.filter((s) => !s.is_paid).map((s) => Number(s.from_member_id)));
-  const done = (participants || []).filter((p) => !owing.has(Number(p.id))).length;
-  const per = people ? Math.round(summary.total_spent / people / 1000) * 1000 : 0;
+  const payers = new Set(settlements.map((s) => Number(s.from_member_id)));
+  const done = [...payers].filter((id) => !owing.has(id)).length;
+  const shares = (summary.member_summaries || []).map((m) => Number(m.consumed) || 0).filter((v) => v > 0);
+  const even = shares.length === people && shares.length > 0 && Math.max(...shares) - Math.min(...shares) <= 1000;
+  const per = people && even ? Math.round(summary.total_spent / people / 1000) * 1000 : 0;
   const lines = [`🏸 ${session.title} · ${payShortDate(session.played_at)}`];
-  lines.push(`👥 ${people} người${per ? ` · 💸 ${vnd(per)}/người` : ""}`);
+  lines.push(`👥 ${people} người · 💸 ${per ? `~${vnd(per)}/người` : `tổng ${vnd(summary.total_spent || 0)}`}`);
   if (!settlements.length) lines.push("✅ Không ai phải chuyển khoản buổi này.");
-  else if (done >= people) lines.push("✅ Cả nhóm đã trả đủ, cảm ơn mọi người! 🎉");
-  else lines.push(`✅ ${done}/${people} bạn đã trả, còn ${people - done} bạn nhé!`);
+  else if (done >= payers.size) lines.push("✅ Cả nhóm đã trả đủ, cảm ơn mọi người! 🎉");
+  else lines.push(`✅ ${done}/${payers.size} bạn đã trả, còn ${payers.size - done} bạn nhé!`);
   const greeting = includeGreeting ? zaloGreetingLine() : "";
   if (greeting) lines.push(greeting);
   const link = payLinks[session.id] || "";
@@ -27567,6 +27617,10 @@ async function composePost() {
 
 function openStoryComposer() {
   if (!state.group) return;
+  const meId = getMe();
+  const meRow = (state.members || []).find((m) => Number(m.id) === Number(meId));
+  if (meRow && meRow.claimed && !claimIsMine(meId))
+    return showToast(`Tên ${meRow.name} đã có người đăng nhập giữ.\nĐăng nhập đúng tài khoản đó để đăng tin.`);
   const ui = composeEls();
   if (!ui.el) return;
   ui.caption.value = "";
@@ -30777,7 +30831,13 @@ async function sdStartFromSignup(signupId) {
   try {
     const res = await api(`/api/signups/${signupId}/session`, { method: "POST" });
     await Promise.all([loadMembers(), loadSessions(), loadSignups()]);
-    if (res.new_members?.length) showToast(`Đã mở buổi tối nay.\nThêm ${res.new_members.length} khách mới: ${res.new_members.join(", ")}`);
+    // What the sign-up sheet's own button says too: guests added, deposits taken off, next week.
+    const notes = [
+      res.new_members?.length ? `Thêm ${res.new_members.length} khách mới: ${res.new_members.join(", ")}.` : "",
+      res.deposits?.count ? `${res.deposits.count} khoản cọc (${vnd(res.deposits.total)}) đã trừ vào tiền phải chuyển.` : "",
+      res.next ? `Lịch tuần sau (${signupWhen(res.next.starts_at)}) đã mở sẵn.` : "",
+    ].filter(Boolean);
+    if (notes.length) showToast(`Đã mở buổi tối nay.\n${notes.join(" ")}`);
     return res.session;
   } catch (err) {
     showToast(err.message);
@@ -31362,6 +31422,10 @@ function openShuttlePick() {
     sdState.k3.stockOn = groupFeatureOn("stock");
     sdState.k3.buyOn = !sdState.k3.stockOn && groupFeatureOn("buy");
   }
+  // Which choices the sheet offers is fixed when it opens: turning one off must not hide it
+  // (18/12/2026 — "Mua ở sân" vanished once unticked in a group that does not buy at the court).
+  sdState.k3.showStock = groupFeatureOn("stock") || sdState.k3.stockOn;
+  sdState.k3.showBuy = groupFeatureOn("buy") || sdState.k3.buyOn;
   renderShuttlePick();
   openModal("modal-shuttle-pick");
 }
@@ -31387,9 +31451,7 @@ function renderShuttlePick() {
   const people = c.participants || [];
   document.getElementById("shuttle-pick-title").textContent = "Tiền cầu buổi này";
   // Only the ways the group uses (Nhóm dùng những gì), unless this evening already uses the other.
-  const canStock = groupFeatureOn("stock") || k.stockOn;
-  const canBuy = groupFeatureOn("buy") || k.buyOn;
-  const both = canStock && canBuy;
+  const both = k.showStock && k.showBuy;
   const opt = (key, on, art, title, sub) => `<button type="button" class="sd-opt${on ? " is-on" : ""}" data-k3-opt="${key}" aria-pressed="${on ? "true" : "false"}">
       ${art}<span><b>${title}</b><small>${sub}</small></span>${on ? `<i class="sd-opt-ck" aria-hidden="true">✓</i>` : ""}</button>`;
   const html = [];
@@ -31451,6 +31513,12 @@ function renderShuttlePick() {
       </div>`);
     }
   }
+  // A group that uses one source only: the other one is still one tap away for tonight.
+  const stockLeft = (shuttleData()?.batches || []).some((b) => Number(b.remaining) > 0);
+  const other = both ? "" : k.showStock ? "buy" : k.showBuy && stockLeft ? "stock" : "";
+  if (other)
+    html.push(`<div class="ios-list"><button type="button" class="ios-row sd-pick-row" data-k3-other="${other}">
+      <span class="ios-ico sd-plus" aria-hidden="true">+</span><span class="ios-text"><b>${other === "buy" ? "Hôm nay mua thêm cầu ở sân" : "Hôm nay lấy cầu trong kho"}</b><small>Chỉ buổi này · nhóm vẫn ${other === "buy" ? "dùng cầu trong kho" : "mua cầu ở sân"}</small></span></button></div>`);
   if (!k.stockOn && !k.buyOn) html.push(`<p class="sd-pick-note">Không tính tiền cầu buổi này (sân đã gồm cầu).</p>`);
   const total = stock.amount + buyAmount + othersAmount;
   const n = people.length || 1;
@@ -31473,6 +31541,13 @@ function bindShuttlePick() {
     const k = sdState.k3;
     const st = shuttleState.session;
     if (!k) return;
+    const other = e.target.closest("[data-k3-other]");
+    if (other) {
+      if (other.dataset.k3Other === "buy") Object.assign(k, { showBuy: true, buyOn: true });
+      else Object.assign(k, { showStock: true, stockOn: true, picks: st && !sdStockCount(k.picks) ? { ...sdStockPicks(st) } : k.picks });
+      if (k.buyOn && !k.buyCount && !k.others.length) k.buyCount = Number(eveningPrices(state.current.session).shuttle_count) || 2;
+      return renderShuttlePick();
+    }
     const opt = e.target.closest("[data-k3-opt]");
     if (opt) {
       if (opt.dataset.k3Opt === "stock") k.stockOn = !k.stockOn;
@@ -31493,13 +31568,14 @@ function bindShuttlePick() {
       k.buyCount = Math.max(0, Math.min(300, k.buyCount + Number(buy.dataset.k3Buy)));
       return renderShuttlePick();
     }
+    // The cost / the tube purchase opens on top: closing it comes back here, refreshed.
     const exp = e.target.closest("[data-k3-exp]");
     if (exp) {
-      closeModal("modal-shuttle-pick");
+      whenModalCloses("modal-expense", sdK3Refresh);
       return window.openEditExpense(Number(exp.dataset.k3Exp));
     }
     if (e.target.closest("[data-k3-batch]")) {
-      closeModal("modal-shuttle-pick");
+      whenModalCloses("modal-shuttle-batch", sdK3Refresh);
       return openShuttleBatchModal();
     }
   });
@@ -31519,6 +31595,27 @@ function bindShuttlePick() {
     if (e.target.id === "k3-buy-price") formatMoneyField(e.target);
   });
   document.getElementById("btn-shuttle-pick-save")?.addEventListener("click", () => saveShuttlePick().catch((err) => showToast(err.message)));
+}
+
+// Back on the sheet after a cost or a tube purchase opened from it: what was written there
+// shows, what was picked here stays.
+function sdK3Refresh() {
+  const k = sdState.k3;
+  const c = state.current;
+  const el = document.getElementById("modal-shuttle-pick");
+  if (!k || !c || !el || el.classList.contains("hidden")) return;
+  const st = shuttleState.session && shuttleState.session.session_id === c.session.id ? shuttleState.session : null;
+  const buyEx = (c.expenses || []).filter((e) => e.category === "shuttle" && !sdIsStockExpense(e));
+  const own = buyEx.length === 1 ? sdBuyParse(buyEx[0]) : null;
+  k.buyExp = own ? buyEx[0] : null;
+  k.others = own ? [] : buyEx;
+  if (own) {
+    k.buyCount = own.count;
+    k.buyPrice = own.price;
+    if (buyEx[0].payer_id) k.buyPayer = Number(buyEx[0].payer_id);
+  }
+  if (st && k.stockOn && !sdStockCount(k.picks)) k.picks = { ...sdStockPicks(st) };
+  renderShuttlePick();
 }
 
 async function saveShuttlePick() {
@@ -31556,8 +31653,17 @@ async function saveShuttlePick() {
   const st = shuttleState.session;
   if (st && st.session_id === sid) {
     const picks = k.stockOn ? { ...k.picks } : {};
-    if (!sdStockSame(picks, sdStockApplied(st)) && (sdStockCount(picks) > 0 || st.applied)) sdSetStockPicks(picks, true);
-    else if (!k.stockOn) shuttleState.batchPicks = null;
+    if (!sdStockSame(picks, sdStockApplied(st)) && (sdStockCount(picks) > 0 || st.applied)) {
+      // Written now and awaited (18/12/2026): the court purchase below must not race it.
+      shuttleState.batchPicks = picks;
+      shuttleState.batchPicksFor = st.session_id;
+      clearTimeout(sdState.stockTimer);
+      try {
+        await sdSaveStock();
+      } catch (err) {
+        showToast(err.message);
+      }
+    } else if (!k.stockOn) shuttleState.batchPicks = null;
   }
   // After "Chốt" nothing waits for it: a new "Mua ở sân" goes in now.
   if (state.current && sdClosed(state.current.session, state.current) && costModel(state.current).pend.includes("buy")) await costSave();
@@ -32145,7 +32251,8 @@ function openSdPeople() {
   const c = state.current;
   if (!c) return;
   if (c.session.locked) return showToast("Buổi này đã khoá — host mở khoá rồi mới sửa được.");
-  sdState.people = { ids: new Set((c.participants || []).map((p) => Number(p.id))), more: false };
+  const ids = (c.participants || []).map((p) => Number(p.id));
+  sdState.people = { ids: new Set(ids), start: new Set(ids), more: false };
   renderSdPeopleSheet();
   openModal("modal-sd-people");
 }
@@ -32224,19 +32331,25 @@ async function saveSdPeople() {
   const ps = sdState.people;
   if (!c || !ps) return;
   if (!ps.ids.size) return showToast("Chọn ít nhất 1 người đi buổi này.");
-  const before = (c.participants || []).map((p) => Number(p.id)).sort((a, b) => a - b).join(",");
-  const after = [...ps.ids].sort((a, b) => a - b).join(",");
-  closeModal("modal-sd-people");
-  if (before === after) return;
+  // Only what was ticked / unticked here: someone who checked in by QR while the sheet was
+  // open stays in (18/12/2026 — saving used to drop them and delete their check-in).
+  const now = (c.participants || []).map((p) => Number(p.id));
+  const start = ps.start || new Set(now);
+  const ids = new Set(now.filter((id) => !start.has(id) || ps.ids.has(id)));
+  ps.ids.forEach((id) => ids.add(id));
+  const before = [...now].sort((a, b) => a - b).join(",");
+  const after = [...ids].sort((a, b) => a - b).join(",");
+  if (before === after) return closeModal("modal-sd-people");
   try {
     // New people join the "chia đều" costs that covered everyone (like a QR check-in).
     state.current = await api(`/api/sessions/${c.session.id}`, {
       method: "PUT",
-      body: JSON.stringify(withSessionStamp({ participant_ids: [...ps.ids], join_full_splits: true })),
+      body: JSON.stringify(withSessionStamp({ participant_ids: [...ids], join_full_splits: true })),
     });
+    closeModal("modal-sd-people"); // only now: a refused save keeps what was ticked
     renderCurrentSession();
     loadSessions();
-    showToast(`Đã lưu · ${ps.ids.size} người`);
+    showToast(`Đã lưu · ${ids.size} người`);
   } catch (err) {
     showToast(err.message);
   }
