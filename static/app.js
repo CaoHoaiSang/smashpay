@@ -32982,7 +32982,7 @@ async function saveFundDiff() {
     state.current = await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify(body) });
     closeModal("modal-fund-diff");
     const diff = v - Number(s.amount);
-    showToast(diff ? `Đã ghi ${s.from_name} trả ${vnd(v)}\n${diff > 0 ? "Dư" : "Thiếu"} ${vnd(Math.abs(diff))} vào quỹ của ${s.from_name}` : `Đã ghi ${s.from_name} trả đủ`);
+    showToast(diff ? `Đã ghi ${s.from_name} trả ${vnd(v)}\n${diff > 0 ? "Dư" : "Thiếu"} ${vnd(Math.abs(diff))} vào quỹ của ${s.from_name} · chờ ${s.from_name} xác nhận` : `Đã ghi ${s.from_name} trả đủ`);
     renderCurrentSession();
     loadSessions();
     if (typeof loadFund === "function") loadFund(true);
