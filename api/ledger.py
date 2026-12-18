@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
+import api.pay_marks as pay_marks
 from api.paycodes import attach_settlement_codes
 from api.schemas import ExpenseIn
 from api.money_log import LOCK_DAYS, frozen_matches, frozen_states, is_locked, log_money, stored_state
@@ -341,10 +342,13 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
     # "Hẹn ngày chuyển" from the same page: the day the person who owes said they would pay.
     cur.execute("SELECT from_member_id, to_member_id, due_on FROM pay_promises WHERE session_id = ?", (session_id,))
     promised = {(int(r["from_member_id"]), int(r["to_member_id"])): r["due_on"] for r in cur.fetchall()}
+    # R3: a mark taken back says who, when, why — the payer reads it until it is paid again.
+    taken_back = pay_marks.unmarks_of(cur, session_id)
     today = today_vn()
     for st in settlements:
         key = (int(st["from_member_id"]), int(st["to_member_id"]))
         st["claim"] = None if int(st["is_paid"]) else reports.get(key)
+        st["unmarked"] = None if int(st["is_paid"]) else taken_back.get(key)
         # Làm tròn tiền chuyển: the amount before rounding up (None when it was not rounded).
         st["exact"] = exact_amounts.get(key)
         st["promise"] = None if int(st["is_paid"]) or key not in promised else promises.describe(promised[key], today)

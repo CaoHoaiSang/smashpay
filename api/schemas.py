@@ -90,6 +90,9 @@ class SettlementToggle(BaseModel):
     paid_at: Optional[str] = None
     # 8.1: what the fund holder actually received, when it differs from the amount.
     received: Optional[int] = Field(default=None, ge=0, le=100_000_000)
+    # 19/12/2026 (R3): taking a mark back says why: not_arrived / wrong_person / other (+ note).
+    reason: Optional[str] = Field(default=None, max_length=20)
+    note: Optional[str] = Field(default=None, max_length=120)
 
 
 class SettlementsPaidIn(BaseModel):

@@ -220,6 +220,7 @@ def init_db() -> None:
         _ensure_member_bank_columns(cur)
         _ensure_one_pending_redemption(cur)
         _ensure_name_claim_tables(cur)
+        _ensure_pay_mark_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -322,6 +323,30 @@ def _ensure_member_bank_columns(cur) -> None:
             cur.execute(stmt)
         except sqlite3.OperationalError:
             pass
+
+
+def _ensure_pay_mark_tables(cur) -> None:
+    """19/12/2026 (mockups R1–R4): a mark taken back always says who, when and why, so the
+    person who paid sees it. One row per transfer (session, from, to): the latest wins.
+    Transfers are keyed like settlement_claims because settlement rows are rebuilt when
+    the amounts change."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS settlement_unmarks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            from_member_id INTEGER NOT NULL,
+            to_member_id INTEGER NOT NULL,
+            amount INTEGER NOT NULL DEFAULT 0,
+            by_name TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_settlement_unmarks_session ON settlement_unmarks(session_id)")
 
 
 def _ensure_name_claim_tables(cur) -> None:

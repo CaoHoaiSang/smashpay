@@ -6,10 +6,11 @@ from typing import Any, Dict, Optional
 
 import price_book
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from api.deps import require_access, require_owner
+import api.pay_marks as pay_marks
+from api.deps import login_account_id, require_access, require_owner
 from api.ledger import (
     _assert_members_in_group,
     _compute_stored_total,
@@ -493,24 +494,31 @@ def outstanding_debts(access: Dict[str, Any] = Depends(require_access)):
 
 
 @router.post("/api/settlements/mark-paid")
-def mark_settlements_paid(payload: SettlementsPaidIn, access: Dict[str, Any] = Depends(require_access)):
-    """Mark the given unpaid transfers of this group as paid (stale or foreign ids are skipped)."""
+def mark_settlements_paid(payload: SettlementsPaidIn, request: Request, access: Dict[str, Any] = Depends(require_access)):
+    """Mark the given unpaid transfers of this group as paid (stale or foreign ids are skipped).
+    R1–R4: only the person who receives them, the Trưởng nhóm or the Phó nhóm."""
     group_id = access["group_id"]
     ids = list(dict.fromkeys(int(i) for i in payload.settlement_ids))
     marks = ",".join("?" for _ in ids)
     paid_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         cur.execute(
             f"""
-            SELECT st.id, st.session_id
+            SELECT st.id, st.session_id, st.from_member_id, st.to_member_id, mt.name AS to_name
             FROM settlements st
             JOIN sessions s ON s.id = st.session_id
+            JOIN members mt ON mt.id = st.to_member_id
             WHERE st.id IN ({marks}) AND s.group_id = ? AND st.is_paid = 0
             """,
             (*ids, group_id),
         )
         rows = cur.fetchall()
+        for to_id, to_name in {int(row["to_member_id"]): row["to_name"] for row in rows}.items():
+            pay_marks.ensure_can_mark(cur, access, account_id, to_id, to_name)
         found = [int(row["id"]) for row in rows]
+        for row in rows:
+            pay_marks.clear_unmark(cur, int(row["session_id"]), int(row["from_member_id"]), int(row["to_member_id"]))
         if found:
             cur.execute(
                 f"UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id IN ({','.join('?' for _ in found)})",
@@ -522,21 +530,45 @@ def mark_settlements_paid(payload: SettlementsPaidIn, access: Dict[str, Any] = D
 
 
 @router.patch("/api/settlements/{settlement_id}")
-def toggle_settlement(settlement_id: int, payload: SettlementToggle, access: Dict[str, Any] = Depends(require_access)):
+def toggle_settlement(settlement_id: int, payload: SettlementToggle, request: Request, access: Dict[str, Any] = Depends(require_access)):
+    group_id = access["group_id"]
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT st.session_id
+            SELECT st.session_id, st.from_member_id, st.to_member_id, st.amount, st.is_paid,
+                   mf.name AS from_name, mt.name AS to_name, s.title, s.played_at
             FROM settlements st
             JOIN sessions s ON s.id = st.session_id
+            JOIN members mf ON mf.id = st.from_member_id
+            JOIN members mt ON mt.id = st.to_member_id
             WHERE st.id = ? AND s.group_id = ?
             """,
-            (settlement_id, access["group_id"]),
+            (settlement_id, group_id),
         )
         row = cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy giao dịch.")
         session_id = row["session_id"]
+        frm, to = int(row["from_member_id"]), int(row["to_member_id"])
+        role = pay_marks.ensure_can_mark(cur, access, account_id, to, row["to_name"])
+        if payload.is_paid:
+            pay_marks.clear_unmark(cur, session_id, frm, to)
+        elif int(row["is_paid"]):
+            # R3: taking a mark back says why; the payer sees who, when, and the money log keeps it.
+            key, note = pay_marks.clean_reason(payload.reason, payload.note)
+            by = pay_marks.actor_name(cur, group_id, role, account_id)
+            pay_marks.record_unmark(cur, group_id, session_id, frm, to, int(row["amount"]), by, key, note)
+            add_log(
+                cur,
+                group_id,
+                session_id,
+                row["title"],
+                row["played_at"],
+                actor_of(access),
+                [f"{by} bỏ đánh dấu {row['from_name']} → {row['to_name']} {int(row['amount']):,}đ".replace(",", ".")
+                 + f" · {pay_marks.reason_text(key, note)}"],
+            )
         if payload.is_paid:
             paid_at = payload.paid_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         else:
