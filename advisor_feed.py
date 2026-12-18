@@ -111,15 +111,39 @@ def is_marketplace(url: Any) -> bool:
     return any(m in host for m in MARKETPLACES)
 
 
+_NOTE_ODD = re.compile(r"https?:|www\.|\.(?:com|vn|net)\b|%|\d{6,}|shop+e+|lazada|tiki|tiktok|sendo|zalo", re.I)
+
+
+def _plain_note(raw: Any) -> str:
+    """A short note shown in the public advisor: no links, phone numbers, discounts or
+    marketplace names (those come from model output, not from us)."""
+    note = _short(raw, 140)
+    return "" if _NOTE_ODD.search(note) else note
+
+
+# The site name may be the brand alone or the brand + "sport(s)" (victorsport.com);
+# anything else (yonex-sale…, victorinox…) is not the brand's own site (19/12/2026 review).
+OFFICIAL_SUFFIXES = ("", "sport", "sports")
+
+
+def _site_label(host: str) -> str:
+    """The name part of a host: badminton.yonex.co.jp → yonex, victorsport.com → victorsport."""
+    parts = [p for p in host.split(".") if p]
+    if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in ("co", "com", "net", "org"):
+        return parts[-3]
+    return parts[-2] if len(parts) >= 2 else ""
+
+
 def is_official(url: Any, brand: str, extra: Iterable[str] = ()) -> bool:
-    """The brand's own site (its key in the domain) or a domain the owner trusts."""
+    """The brand's own site (its name is the site name) or a domain the owner trusts."""
     host = domain(url)
     if not host or is_marketplace(url) or not str(url).startswith("https://"):
         return False
     if any(host == d or host.endswith("." + d) for d in extra):
         return True
-    folded = fold(host)
-    return any(k and len(k) >= 4 and k in folded for k in BRANDS.get(brand, ()) + (fold(brand),))
+    label = fold(_site_label(host))
+    keys = {k for k in (fold(x) for x in BRANDS.get(brand, ()) + (brand,)) if len(k) >= 4}
+    return any(label == k + s for k in keys for s in OFFICIAL_SUFFIXES)
 
 
 def _choices(raw: Any, allowed: Tuple[str, ...]) -> List[str]:
@@ -175,7 +199,7 @@ def clean_candidate(raw: Any) -> Tuple[Optional[Dict[str, Any]], List[str]]:
         "kind": kind,
         "brand": brand or _short(raw.get("brand"), 30),
         "model": model,
-        "note_vi": _short(raw.get("note_vi"), 140),
+        "note_vi": _plain_note(raw.get("note_vi")),
         "official_url": str(raw.get("official_url") or "").strip()[:300],
         "sources": [],
         "released": _short(raw.get("released"), 7) if re.fullmatch(r"\d{4}(-\d{2})?", str(raw.get("released") or "").strip()) else "",
@@ -358,9 +382,10 @@ def score(item: Dict[str, Any], problems: List[str], official_ok: bool, evidence
     label = f"Trang {where}" if where else "Trang chính hãng"
     checks.append({"ok": page_ok, "text": f"{label} có tên mẫu này" if page_ok else "Chưa đọc được trang chính hãng / trang tin cậy có tên mẫu này"})
     total += 0.35 if page_ok else 0.0
+    # Other sources are listed for the owner but not read by the server, so they add nothing
+    # to the score (19/12/2026 review: a source nobody read is no proof).
     others = {domain(u) for u in item.get("sources") or [] if u and not is_marketplace(u) and not is_official(u, item.get("brand", ""), extra)}
-    checks.append({"ok": bool(others), "text": f"Thêm nguồn khác: {', '.join(sorted(others))}" if others else "Chưa có nguồn thứ hai"})
-    total += 0.10 if others else 0.0
+    checks.append({"ok": None, "text": f"Nguồn khác (chưa đối chiếu): {', '.join(sorted(others))}" if others else "Chưa có nguồn thứ hai"})
     missing = [p for p in problems if p.startswith("thiếu")]
     checks.append({"ok": not missing, "text": "Đủ thông số" if not missing else "Còn " + ", ".join(missing)})
     total += 0.20 * (1.0 if not missing else max(0.0, 1 - 0.34 * len(missing)))
@@ -387,7 +412,7 @@ def decide(item: Dict[str, Any], value: float, evidence: Optional[Dict[str, Any]
     wrong = any(v is False for v in fields.values())
     confirmed = sum(1 for v in fields.values() if v)
     need = 2 if item.get("kind") == "racket" else 1 if item.get("kind") in ("string",) else 0
-    if auto and value >= AUTO_SCORE and evidence and evidence.get("name") and not wrong and confirmed >= need:
+    if auto and value >= AUTO_SCORE and evidence and evidence.get("name") and not evidence.get("listing") and not wrong and confirmed >= need:
         return "approved"
     if value < REJECT_SCORE and not (evidence and evidence.get("name")):
         return "rejected"

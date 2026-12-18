@@ -43,6 +43,10 @@ MAX_CALLS_WEEK = 24  # free tier: a handful of calls a week is plenty
 CALL_GAP_SECONDS = 8
 MAX_PAGE_BYTES = 1_500_000
 PAGE_TIMEOUT = 12
+PAGE_DEADLINE = 30
+# What a model may not set by itself: prices shown as "Giá tham khảo" and the pick for
+# players with arm pain (19/12/2026 review). The research file and the owner still can.
+MODEL_ONLY_SKIP = ("price_vnd", "price_vnd_per_set", "price_vnd_per_tube", "arm_friendly")
 CHECKS_PER_RUN = 40
 RECHECK_DAYS = 30
 USER_AGENT = "Mozilla/5.0 (compatible; SmashPayAdvisor/1.0; +https://smashpay.bot-keep.xyz)"
@@ -168,7 +172,7 @@ def _check_url(url: str) -> None:
         raise FeedError("không tìm thấy trang") from exc
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+        if not ip.is_global or ip.is_multicast:
             raise FeedError("địa chỉ không được phép")
 
 
@@ -179,13 +183,33 @@ def read_page(url: str) -> Tuple[int, str]:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html", "Accept-Language": "vi,en;q=0.8"})
     try:
         with opener.open(request, timeout=PAGE_TIMEOUT) as res:
-            body = res.read(MAX_PAGE_BYTES + 1)[:MAX_PAGE_BYTES]
+            # A whole-page deadline too: the timeout above is per read, so a page sent a few
+            # bytes at a time would otherwise hold the job (19/12/2026 review).
+            deadline = time.monotonic() + PAGE_DEADLINE
+            chunks, size = [], 0
+            read = getattr(res, "read1", res.read)
+            while size <= MAX_PAGE_BYTES:
+                if time.monotonic() > deadline:
+                    raise FeedError("trang tải quá lâu")
+                chunk = read(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+            body = b"".join(chunks)[:MAX_PAGE_BYTES]
             charset = res.headers.get_content_charset() or "utf-8"
             return res.status, feed.page_text(body.decode(charset, errors="replace"))
     except urllib.error.HTTPError as exc:
         return exc.code, ""
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise FeedError("không đọc được trang") from exc
+
+
+def _free(cur) -> None:
+    """Commit what this cursor wrote so far, so no write lock is held during a network call
+    (every other write of the app waits for it — 19/12/2026 review)."""
+    if cur.connection.in_transaction:
+        cur.connection.commit()
 
 
 # ---------- Gemini ----------
@@ -215,6 +239,7 @@ def gemini(cur, prompt: str) -> Any:
         )
         st["calls"] = int(st.get("calls") or 0) + 1
         _write(cur, STATE_KEY, st)
+        _free(cur)  # never hold the database's write lock through a network call
         try:
             with urllib.request.urlopen(request, timeout=90) as res:
                 data = json.loads(res.read().decode("utf-8"))
@@ -330,7 +355,9 @@ def check_one(cur, row, use_gemini: bool) -> Dict[str, Any]:
     page_ok = False
     note = ""
     text = ""
+    listing = official in {p["url"] for p in settings(cur)["pages"]}
     if official and feed.is_official(official, item.get("brand", ""), trusted):
+        _free(cur)
         try:
             status, text = read_page(official)
             page_ok = status == 200 and bool(text.strip())
@@ -346,6 +373,8 @@ def check_one(cur, row, use_gemini: bool) -> Dict[str, Any]:
                     extra, _ = feed.clean_candidate({**item, **_dict(gemini(cur, enrich_prompt(item, text))), "kind": item["kind"], "brand": item["brand"], "model": item["model"]})
                     if extra:
                         for key, value in extra.items():
+                            if key in MODEL_ONLY_SKIP:
+                                continue
                             if value not in (None, "", []) and item.get(key) in (None, "", []):
                                 item[key] = value
                         item, problems = feed.clean_candidate(item)
@@ -356,6 +385,11 @@ def check_one(cur, row, use_gemini: bool) -> Dict[str, Any]:
         note = "chưa có trang chính hãng hay trang tin cậy để đối chiếu"
     else:
         note = "chưa có link để đối chiếu"
+    if evidence is not None and listing:
+        # A brand's list of products names many models: it proves the model exists, not its
+        # specs, so it never approves by itself.
+        evidence["listing"] = True
+        note = note or "trang danh sách sản phẩm, chưa có trang riêng của mẫu này"
     value, checks = feed.score(item, problems, page_ok, evidence, trusted)
     if note:
         checks.insert(0, {"ok": False, "text": note[0].upper() + note[1:]})
@@ -411,6 +445,8 @@ def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
                         found = gemini(cur, discovery_prompt(page["kind"], page["url"], text))
                         for raw in found if isinstance(found, list) else []:
                             if isinstance(raw, dict):
+                                for key in MODEL_ONLY_SKIP:
+                                    raw.pop(key, None)
                                 raw["kind"] = page["kind"]
                                 raw.setdefault("sources", [page["url"]])
                                 if add_candidate(cur, raw, "gemini"):

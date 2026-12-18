@@ -31,7 +31,7 @@ RACKET = {
     "formats": ["doubles", "singles"],
     "max_tension_lbs": 30,
     "note_vi": "Vợt nặng đầu cho người đánh tấn công.",
-    "official_url": "https://www.mizunobadminton.com/fortius-99-test",
+    "official_url": "https://www.mizuno.com/badminton/fortius-99-test",
     "sources": [],
 }
 
@@ -232,3 +232,33 @@ def test_read_page_refuses_private_and_marketplace(client):
     for url in ("http://www.yonex.com/a", "https://127.0.0.1/a", "https://shopee.vn/a", "https://localhost/a"):
         with pytest.raises(products.FeedError):
             products.read_page(url)
+
+
+def test_only_the_brands_own_site_counts_as_official():
+    """19/12/2026 review: "victorinox.com" or "yonex-sale.example" are not the brand's site."""
+    assert feed.is_official("https://www.yonex.com/a", "Yonex")
+    assert feed.is_official("https://badminton.yonex.co.jp/a", "Yonex")
+    assert feed.is_official("https://www.victorsport.com/a", "Victor")
+    assert not feed.is_official("https://victorinox.com/a", "Victor")
+    assert not feed.is_official("https://yonex-sale.example/a", "Yonex")
+    assert not feed.is_official("https://yonex.evil.example/a", "Yonex")
+    assert feed.is_official("https://shopvnb.com/a", "Yonex", ["shopvnb.com"])
+
+
+def test_public_note_drops_links_discounts_and_marketplaces():
+    assert feed.clean_candidate({**RACKET, "note_vi": "Giảm 50% tại Shopee"})[0]["note_vi"] == ""
+    assert feed.clean_candidate({**RACKET, "note_vi": "Gọi 0912345678"})[0]["note_vi"] == ""
+    assert feed.clean_candidate(RACKET)[0]["note_vi"] == RACKET["note_vi"]
+
+
+def test_a_list_page_never_approves_by_itself(client, monkeypatch):
+    listing = "https://www.mizuno.com/badminton/racquets"
+    monkeypatch.setattr(products, "RESEARCH_PATH", products.RESEARCH_PATH.with_name("nope.json"))
+    monkeypatch.setattr(products, "read_page", _page(PAGE_OK))
+    with db_cursor() as cur:
+        products.save_settings(cur, None, [{"kind": "racket", "url": listing}], None)
+        products.add_candidate(cur, {**RACKET, "model": "Fortius 99 Test", "official_url": listing}, "gemini")
+    summary = products.run_once("test", discover=False)
+    assert summary["approved"] == 0
+    with db_cursor() as cur:
+        products.save_settings(cur, None, products.DEFAULT_PAGES, None)
