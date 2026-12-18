@@ -7870,3 +7870,25 @@ html[data-theme="dark"] .adv-compare-toggle.is-on { color: #bfe0ff; }
 .paybox .pay-copyall .pay-hint {
   display: none;
 }
+
+/* §44 V6 (19/12/2026): Rời nhóm / Chuyển Trưởng nhóm — the choice rows are cards, the picked one mint */
+.lg-lead { margin: 4px 2px 12px; font-size: 14.5px; line-height: 1.5; color: var(--text-2); }
+.lg-lead b { color: var(--text); }
+.lg-opts.ios-list { display: grid; gap: 8px; background: transparent; box-shadow: none; border: 0; padding: 0; overflow: visible; }
+.lg-opts .lg-opt { border-radius: 16px; background: var(--group); border: 2px solid transparent; box-shadow: 0 1px 0 var(--hair); }
+.lg-opts .lg-opt::before, .lg-opts .lg-opt::after { display: none; }
+.lg-opts .lg-opt.is-on { background: var(--mint-bg); border-color: var(--btn-a); }
+.lg-opts .lg-opt.is-on b { color: var(--mint-text); }
+.lg-warn { margin: 14px 0 4px; padding: 12px 14px; border-radius: 16px; background: rgba(255, 214, 102, 0.3); color: #6b4300; font-size: 14px; line-height: 1.5; }
+.lg-warn b { color: #5a3700; }
+html[data-theme="dark"] .lg-warn { background: rgba(255, 206, 90, 0.14); color: #ffdf94; }
+html[data-theme="dark"] .lg-warn b { color: #ffe9b8; }
+.lg-pending { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+.lg-pending .btn { flex: none; margin-left: auto; }
+.lo-card { display: grid; justify-items: center; gap: 4px; margin: -6px 0 14px; padding: 18px 16px 16px; border-radius: 22px; text-align: center; background: linear-gradient(160deg, rgba(255, 236, 170, 0.55), rgba(150, 240, 210, 0.35)); }
+.lo-card .lo-ico .ico, .lo-card .lo-ico img { width: 56px; height: 56px; }
+.lo-card small { font-size: 13px; color: var(--text-2); }
+.lo-card h3 { margin: 0; font-size: 22px; line-height: 1.25; color: var(--text); }
+html[data-theme="dark"] .lo-card { background: linear-gradient(160deg, rgba(255, 206, 90, 0.16), rgba(94, 234, 212, 0.12)); }
+#modal-leader-offer .modal-footer.lo-foot { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+#modal-leader-offer .lo-foot .btn { width: 100%; margin: 0; }

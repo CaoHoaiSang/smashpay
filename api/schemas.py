@@ -126,6 +126,13 @@ class MemberCostsIn(BaseModel):
     on: bool
 
 
+class LeaderOfferIn(BaseModel):
+    """Mẫu V6: offer Trưởng nhóm to one phone; `after` = what the giver becomes once it is taken."""
+
+    device_key: str = Field(..., min_length=4, max_length=40)
+    after: Literal["owner", "member", "leave"] = "owner"
+
+
 class LeaderTransferIn(BaseModel):
     """Hand Trưởng nhóm to another owner device of this group. The owner code changes."""
 

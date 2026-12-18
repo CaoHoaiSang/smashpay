@@ -193,7 +193,7 @@ function saveGroupRecord(group, token, role) {
   if (isNewToken && typeof scheduleLoginLink === "function") scheduleLoginLink();
 }
 
-function removeSavedGroup(groupId) {
+async function removeSavedGroup(groupId) {
   const list = getSavedGroups();
   const target = list.find((g) => g.id === groupId);
   if (!target) return;
@@ -202,11 +202,13 @@ function removeSavedGroup(groupId) {
   const isActive = state.group && (state.group.id === groupId || currentToken === target.token);
   const groupName = target.name || "nhóm này";
 
-  const confirmMsg = isActive
-    ? `Bạn đang ở trong nhóm "${groupName}".\n\nBạn có chắc chắn muốn xóa và rời khỏi nhóm này trên thiết bị này không?\n\n(Dữ liệu trên máy chủ vẫn được giữ nguyên, bạn có thể tham gia lại bằng mã mời hoặc mã chủ bất cứ lúc nào).`
-    : `Xóa nhóm "${groupName}" khỏi danh sách lưu trên thiết bị này?\n\n(Bạn có thể vào lại bằng mã mời hoặc link chia sẻ bất kỳ lúc nào).`;
-
+  // V6 (19/12/2026): leaving takes this phone out of the group on the server too. Before, only
+  // the phone forgot the group and the server still counted it — a Trưởng nhóm who left this
+  // way kept the seat and nobody could take it.
+  const confirmMsg = `Rời nhóm "${groupName}"?\n\nMáy này thoát khỏi nhóm. Tiền bạn còn nợ / còn nhận vẫn giữ trong sổ của nhóm. Muốn vào lại thì xin bằng mã mời.`;
   if (!confirm(confirmMsg)) return;
+  const gone = await leaveOnServer(target.token, isActive, groupName);
+  if (!gone) return;
 
   const updatedList = list.filter((g) => g.id !== groupId);
   localStorage.setItem(SAVED_GROUPS_KEY, JSON.stringify(updatedList));
@@ -216,18 +218,18 @@ function removeSavedGroup(groupId) {
     localStorage.removeItem(JOIN_CLAIM_KEY);
     if (updatedList.length > 0) {
       closeModal("modal-switch-group");
-      showToast(`Đã xóa nhóm "${groupName}". Đang chuyển sang "${updatedList[0].name}"...`);
+      showToast(`Đã rời nhóm "${groupName}"\nĐang chuyển sang "${updatedList[0].name}"`);
       switchToGroup(updatedList[0].id);
     } else {
       closeModal("modal-switch-group");
       dropGroupAccess();
-      showToast(`Đã rời và xóa nhóm "${groupName}" trên thiết bị này.`);
+      showToast(`Đã rời nhóm "${groupName}"`);
     }
   } else {
     renderGroupSwitcherBadge();
     renderSavedGroupsModalList();
     renderGateSavedGroups();
-    showToast(`Đã xóa nhóm "${groupName}" khỏi danh sách máy này.`);
+    showToast(`Đã rời nhóm "${groupName}"`);
   }
 }
 
@@ -836,6 +838,7 @@ async function enterGroup() {
   loadShuttles();
   loadAutopay();
   loadNotices();
+  loadLeaderOffer();
   loadKhaiXuan(true);
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
@@ -2468,6 +2471,7 @@ function bellItems() {
       run: () => openSession(sid).then(scrollToSettlements),
     });
   }
+  items.push(...leaderBellItems());
   items.push(...fundBellItems());
   (noticeState.list || []).forEach((n) => {
     const section = bellSectionOf(n);
@@ -33442,6 +33446,7 @@ async function renderRolesPage() {
     const leader = Boolean(state.group?.is_leader);
     box.innerHTML =
       subpageHead("Quyền trong nhóm", "Chỉ Trưởng nhóm đổi được quyền") +
+      leaderPendingHtml() +
       `<div class="ios-list">${rows || `<div class="ios-row"><span class="ios-text"><small>Đang tải…</small></span></div>`}</div>
        <p class="gs-note">Mỗi dòng là một người. Máy đã đăng nhập cùng một tài khoản gộp làm một và có cùng quyền — Trưởng nhóm đăng nhập thì máy nào của họ cũng là Trưởng nhóm. Máy chưa đăng nhập là một dòng riêng. Gỡ máy ở Cài đặt → Duyệt máy.</p>
        <div class="ios-sec sd-sec"><span>Máy thành viên được</span></div>
@@ -33498,7 +33503,7 @@ function renderRoleSheet() {
     "thêm người, ghi chi phí, chốt và thu tiền, quỹ, kho cầu, lịch ghi tên"
   )}</div>
     <div class="sd-sumbox"><b>Chỉ Trưởng nhóm:</b> đổi quyền, mã chủ nhóm, ai nhận tiền (thủ quỹ, cọc, lệ phí giải), SePay, PRO, xoá nhóm.</div>
-    <button type="button" class="btn btn-secondary sf-submit gs-transfer" data-role-transfer>Chuyển Trưởng nhóm cho ${escapeHtml(d.label)}…</button>`;
+    <button type="button" class="btn btn-secondary sf-submit gs-transfer" data-role-transfer>Chuyển Trưởng nhóm cho ${escapeHtml(d.label)} ›</button>`;
 }
 
 async function saveRole() {
@@ -33515,21 +33520,259 @@ async function saveRole() {
   renderRolesPage();
 }
 
-async function transferLeader() {
+// K7 → V6 (19/12/2026): handing over Trưởng nhóm is an offer the other phone accepts.
+function transferLeader() {
   const d = roleState.target;
   if (!d) return;
-  if (!confirm(`Chuyển Trưởng nhóm cho ${d.label}?\n\nBạn thành Phó nhóm. Mã chủ nhóm đổi mới — chỉ Trưởng nhóm mới thấy mã mới.`)) return;
   closeModal("modal-role");
+  openLeaderGive(d, "owner");
+}
+
+// ----- V6 (19/12/2026): Rời nhóm + Chuyển Trưởng nhóm, "Nhận" on the other phone -----
+
+const leaderGive = { mode: "give", target: null, after: "owner", people: [], offer: null, shownFor: 0 };
+
+// Take this phone out of a group on the server. true = gone (or already gone): forget it here.
+async function leaveOnServer(token, isActive, groupName) {
+  if (!token) return true;
+  let res;
   try {
-    if (d.role !== "owner") await api(`/api/group/devices/${encodeURIComponent(d.device_key)}/role`, { method: "POST", body: JSON.stringify({ role: "owner" }) });
-    await api("/api/group/leader", { method: "POST", body: JSON.stringify({ device_key: d.device_key }) });
-    state.group = await api("/api/group");
-    renderGroupBar();
-    showToast(`${d.label} là Trưởng nhóm\nBạn là Phó nhóm`);
+    res = await fetch("/api/group/leave", { method: "POST", headers: { Authorization: `Bearer ${token}`, "X-SmashPay-App": "1" } });
+  } catch (_) {
+    showToast("Mất mạng — chưa rời được nhóm\nThử lại khi có mạng");
+    return false;
+  }
+  if (res.ok || res.status === 401) return true;
+  const body = await res.json().catch(() => ({}));
+  const detail = body && body.detail;
+  if (res.status === 409 && detail && detail.code === "leader_last") {
+    if (!isActive) {
+      showToast(`Bạn là Trưởng nhóm của "${groupName}"\nMở nhóm đó, chuyển Trưởng nhóm rồi mới rời`);
+      return false;
+    }
+    closeModal("modal-switch-group");
+    openLeaderPicker();
+    return false;
+  }
+  showToast(typeof detail === "string" ? detail : detail?.message || "Chưa rời được nhóm");
+  return false;
+}
+
+// Pick who takes Trưởng nhóm before leaving: one row per person, Phó nhóm first.
+async function openLeaderPicker() {
+  leaderGive.mode = "pick";
+  leaderGive.people = null;
+  renderLeaderGive();
+  openModal("modal-leader-give");
+  try {
+    const devices = await api("/api/group/devices");
+    const mine = devices.find((d) => d.is_current);
+    const seen = new Set();
+    leaderGive.people = devices
+      .filter((d) => !d.is_current && !(mine && mine.person && d.person === mine.person) && !d.is_leader)
+      .filter((d) => {
+        if (!d.person) return true;
+        if (seen.has(d.person)) return false;
+        seen.add(d.person);
+        return true;
+      })
+      .sort((a, b) => (b.role === "owner") - (a.role === "owner") || Number(b.logged_in) - Number(a.logged_in));
+  } catch (err) {
+    showToast(err.message);
+  }
+  if (leaderGive.mode === "pick") renderLeaderGive();
+}
+
+function openLeaderGive(d, after) {
+  leaderGive.mode = "give";
+  leaderGive.target = d;
+  leaderGive.after = after || "owner";
+  renderLeaderGive();
+  openModal("modal-leader-give");
+}
+
+function renderLeaderGive() {
+  const title = document.getElementById("lg-title");
+  const body = document.getElementById("lg-body");
+  const foot = document.getElementById("lg-foot");
+  if (!title || !body) return;
+  if (leaderGive.mode === "pick") {
+    title.textContent = "Rời nhóm";
+    const rows = (leaderGive.people || [])
+      .map(
+        (d, i) => `<button type="button" class="ios-row gs-who" data-lg-person="${i}">
+          <span class="avatar-sm gs-av" style="${getAvatarStyle(d.label, i + 1)}">${escapeHtml(getInitials(d.label))}</span>
+          <span class="ios-text"><b>${escapeHtml(d.label)}</b><small>${d.logged_in ? "đã đăng nhập" : "chưa đăng nhập"}</small></span>
+          ${roleBadgeHtml(d)}<span class="ios-chev" aria-hidden="true">›</span></button>`
+      )
+      .join("");
+    body.innerHTML = `<p class="lg-lead">Bạn là <b>Trưởng nhóm</b>. Chọn người nhận Trưởng nhóm trước — người đó bấm <b>Nhận</b> thì máy này mới rời nhóm.</p>
+      <div class="ios-sec sd-sec"><span>Chuyển Trưởng nhóm cho</span></div>
+      <div class="ios-list">${rows || `<div class="ios-row"><span class="ios-text"><small>${leaderGive.people === null ? "Đang tải…" : "Nhóm chưa có máy nào khác. Mời một người vào nhóm trước, hoặc xoá hẳn nhóm ở Vùng cẩn thận."}</small></span></div>`}</div>`;
+    foot.classList.add("hidden");
+    return;
+  }
+  const d = leaderGive.target;
+  if (!d) return;
+  const name = d.label;
+  title.textContent = `Chuyển Trưởng nhóm cho ${name}?`;
+  const opt = (v, t, sub) => `<button type="button" class="ios-row gs-radio lg-opt${leaderGive.after === v ? " is-on" : ""}" data-lg-after="${v}" role="radio" aria-checked="${leaderGive.after === v}">
+      <span class="gs-rad${leaderGive.after === v ? " is-on" : ""}" aria-hidden="true"></span><span class="ios-text"><b>${t}</b>${sub ? `<small>${sub}</small>` : ""}</span></button>`;
+  body.innerHTML = `<div class="ios-sec sd-sec"><span>Sau khi ${escapeHtml(name)} nhận, bạn</span></div>
+    <div class="ios-list lg-opts">${opt("owner", "Ở lại làm Phó nhóm", "")}${opt("member", "Làm Thành viên", "")}${opt(
+      "leave",
+      "Rời nhóm",
+      "Máy này thoát nhóm; tiền bạn còn nợ / còn nhận vẫn giữ trong sổ"
+    )}</div>
+    <div class="lg-warn">Mã chủ nhóm <b>đổi mới ngay</b> khi ${escapeHtml(name)} nhận. ${
+      d.logged_in
+        ? `${escapeHtml(name)} đã đăng nhập nên mở được nhóm trên máy khác.`
+        : `${escapeHtml(name)} chưa đăng nhập: nhắc ${escapeHtml(name)} đăng nhập hoặc lưu mã chủ nhóm mới, để đổi máy không mất quyền.`
+    } Chưa nhận thì chưa đổi gì.</div>`;
+  foot.classList.remove("hidden");
+  document.getElementById("btn-lg-send").textContent = `Gửi cho ${name}`;
+}
+
+async function sendLeaderOffer() {
+  const d = leaderGive.target;
+  if (!d) return;
+  const btn = document.getElementById("btn-lg-send");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/group/leader-offer", { method: "POST", body: JSON.stringify({ device_key: d.device_key, after: leaderGive.after }) });
+    leaderGive.offer = res.offer;
+    closeModal("modal-leader-give");
+    showToast(`Đã gửi cho ${d.label}\n${d.label} bấm Nhận thì mới đổi`, "ok");
+    trackMonetizationEvent("leader", `offer_${leaderGive.after}`);
+  } catch (err) {
+    showToast(err.message);
+  }
+  btn.disabled = false;
+  renderBellBadge();
+  const page = document.getElementById("group-subpage");
+  if (page?.dataset.kind === "roles" && !page.classList.contains("hidden")) renderRolesPage();
+}
+
+async function loadLeaderOffer() {
+  if (!state.group) return (leaderGive.offer = null);
+  try {
+    leaderGive.offer = (await api("/api/group/leader-offer")).offer;
+  } catch (_) {
+    leaderGive.offer = null;
+  }
+  renderBellBadge();
+  maybeShowLeaderOffer();
+}
+
+function leaderBellItems() {
+  const o = leaderGive.offer;
+  if (!o || !o.for_me) return [];
+  return [
+    {
+      section: "todo",
+      counts: true,
+      icon: "crown",
+      tone: "amber",
+      label: `${o.from_label} chuyển Trưởng nhóm cho bạn`,
+      sub: "Bấm để xem và nhận",
+      run: () => openLeaderOffer(),
+    },
+  ];
+}
+
+// The taker sees it once by itself (it changes who runs the group), then in the bell.
+function maybeShowLeaderOffer() {
+  const o = leaderGive.offer;
+  if (!o || !o.for_me || leaderGive.shownFor === o.id) return;
+  if (document.querySelector(".modal-backdrop:not(.hidden)")) return;
+  leaderGive.shownFor = o.id;
+  openLeaderOffer();
+}
+
+function openLeaderOffer() {
+  const o = leaderGive.offer;
+  const body = document.getElementById("lo-body");
+  if (!o || !body) return;
+  body.innerHTML = `<div class="lo-card">
+      <span class="lo-ico">${iconImg("crown")}</span>
+      <small>${escapeHtml(state.group?.name || "")}</small>
+      <h3 id="lo-title">${escapeHtml(o.from_label)} chuyển Trưởng nhóm cho bạn</h3>
+    </div>
+    <div class="sd-sumbox"><b>Trưởng nhóm:</b> đổi quyền trong nhóm, giữ mã chủ nhóm, chọn ai nhận tiền (thủ quỹ, cọc, lệ phí giải), SePay, PRO, xoá nhóm.</div>
+    <p class="lg-lead">Nhận xong, mã chủ nhóm đổi mới — app mở mã mới để bạn lưu. ${escapeHtml(o.from_label)} ${
+      o.after === "leave" ? "rời nhóm" : o.after === "member" ? "thành Thành viên" : "ở lại làm Phó nhóm"
+    }.</p>`;
+  openModal("modal-leader-offer");
+}
+
+async function answerLeaderOffer(take) {
+  const o = leaderGive.offer;
+  if (!o) return;
+  const btns = document.querySelectorAll("#modal-leader-offer .sf-foot .btn");
+  btns.forEach((b) => (b.disabled = true));
+  try {
+    await api(`/api/group/leader-offer/${o.id}/${take ? "accept" : "decline"}`, { method: "POST" });
+    leaderGive.offer = null;
+    closeModal("modal-leader-offer");
+    trackMonetizationEvent("leader", take ? "accept" : "decline");
+    if (take) {
+      await refreshGroupRights();
+      showToast("Bạn là Trưởng nhóm", "ok");
+      openOwnerCodeModal("rotated");
+    } else showToast("Đã từ chối");
+  } catch (err) {
+    showToast(err.message);
+    if (/không còn|huỷ/i.test(err.message)) {
+      leaderGive.offer = null;
+      closeModal("modal-leader-offer");
+    }
+  }
+  btns.forEach((b) => (b.disabled = false));
+  renderBellBadge();
+}
+
+async function cancelLeaderOffer() {
+  const o = leaderGive.offer;
+  if (!o) return;
+  try {
+    await api(`/api/group/leader-offer/${o.id}/decline`, { method: "POST" });
+    leaderGive.offer = null;
+    showToast("Đã huỷ lời chuyển Trưởng nhóm");
   } catch (err) {
     showToast(err.message);
   }
   renderRolesPage();
+}
+
+function leaderPendingHtml() {
+  const o = leaderGive.offer;
+  if (!o || !o.from_me) return "";
+  return `<div class="gs-box lg-pending"><span>Đang chờ <b>${escapeHtml(o.to_label)}</b> nhận Trưởng nhóm. Chưa nhận thì chưa đổi gì.</span>
+    <button type="button" class="btn btn-secondary btn-xs" data-lg-cancel>Huỷ</button></div>`;
+}
+
+function bindLeaderGive() {
+  document.getElementById("lg-body")?.addEventListener("click", (e) => {
+    const person = e.target.closest("[data-lg-person]");
+    if (person) {
+      const d = leaderGive.people[Number(person.dataset.lgPerson)];
+      if (d) {
+        leaderGive.mode = "give";
+        leaderGive.target = d;
+        leaderGive.after = "leave";
+        renderLeaderGive();
+      }
+      return;
+    }
+    const after = e.target.closest("[data-lg-after]");
+    if (after) {
+      leaderGive.after = after.dataset.lgAfter;
+      renderLeaderGive();
+    }
+  });
+  document.getElementById("btn-lg-send")?.addEventListener("click", sendLeaderOffer);
+  document.getElementById("btn-lo-take")?.addEventListener("click", () => answerLeaderOffer(true));
+  document.getElementById("btn-lo-no")?.addEventListener("click", () => answerLeaderOffer(false));
 }
 
 function bindGroupSubpages() {
@@ -33542,6 +33785,7 @@ function bindGroupSubpages() {
     if (e.target.closest("[data-gs-back]")) return sub.dataset.kind === "notify" ? notifyBack() : closeGroupSubpage();
     const who = e.target.closest("[data-role-i]");
     if (who) openRoleSheet(Number(who.dataset.roleI));
+    if (e.target.closest("[data-lg-cancel]")) cancelLeaderOffer();
   });
   sub?.addEventListener("change", (e) => {
     const sw = e.target.closest("[data-feature]");
@@ -33558,6 +33802,7 @@ function bindGroupSubpages() {
     if (e.target.closest("[data-role-transfer]")) transferLeader();
   });
   document.getElementById("btn-role-save")?.addEventListener("click", saveRole);
+  bindLeaderGive();
   document.getElementById("btn-sd-gf-save")?.addEventListener("click", saveSdGuestFee);
   ["sd-gf-male", "sd-gf-female"].forEach((id) => document.getElementById(id)?.addEventListener("input", (e) => formatMoneyField(e.target)));
 }

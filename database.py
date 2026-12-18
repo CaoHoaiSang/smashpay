@@ -221,6 +221,7 @@ def init_db() -> None:
         _ensure_one_pending_redemption(cur)
         _ensure_name_claim_tables(cur)
         _ensure_pay_mark_tables(cur)
+        _ensure_leader_offer_tables(cur)
         _ensure_advisor_product_tables(cur)
         _attach_legacy_rows(cur)
 
@@ -352,6 +353,26 @@ def _ensure_advisor_product_tables(cur) -> None:
         """
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_advisor_products_status ON advisor_products(status, kind)")
+
+
+def _ensure_leader_offer_tables(cur) -> None:
+    """19/12/2026 (mockup V6): a Trưởng nhóm offers the seat to one phone; nothing changes
+    until that phone presses "Nhận". `after` = owner (stay Phó nhóm) / member / leave."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS leader_offers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            from_token TEXT NOT NULL,
+            to_token TEXT NOT NULL,
+            after TEXT NOT NULL DEFAULT 'owner',
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            answered_at TEXT
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_leader_offers_group ON leader_offers(group_id, status)")
 
 
 def _ensure_pay_mark_tables(cur) -> None:
