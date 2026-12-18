@@ -145,3 +145,19 @@ def test_admin_page_installs_as_its_own_app():
         assert Image.open(path).size == (size, size)
     for name in ("apple-touch-icon-admin-180.png", "icon-admin-maskable-512.png"):
         assert Image.open(ROOT / "static" / name).mode == "RGB"  # iPhone / Android mask: no transparency
+
+
+def test_static_files_are_cached_by_version():
+    """19/12/2026: versioned files are kept a year, others an hour; the page itself is never cached."""
+    from fastapi.testclient import TestClient
+
+    from main import app
+
+    with TestClient(app) as client:
+        versioned = client.get("/static/vietqr.js?v=5.52")
+        assert versioned.status_code == 200
+        assert versioned.headers["cache-control"] == "public, max-age=31536000, immutable"
+        plain = client.get("/static/img/icons/scan.svg")
+        assert plain.status_code == 200 and plain.headers["cache-control"] == "public, max-age=3600"
+        assert "no-cache" in client.get("/").headers.get("cache-control", "")
+        assert "immutable" not in client.get("/sw.js").headers.get("cache-control", "")
