@@ -20,8 +20,9 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 
+import api.pay_marks as pay_marks
 from api import name_claims
-from api.deps import _client_ip, _pay_link_limiter, _pay_report_limiter, require_access, require_admin, require_admin_write
+from api.deps import _client_ip, _pay_link_limiter, _pay_report_limiter, login_account_id, require_access, require_admin, require_admin_write
 from api.ledger import _load_session_full
 from api.schemas import FundDeviceIn, PayClaimIn, PayPromiseIn, PayReportIn
 from autopay import note_with_code
@@ -213,6 +214,8 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
                         else None
                     ),
                     "promise": promise,
+                    # R3: the mark was taken back — by whom, when, why.
+                    "unmarked": s.get("unmarked") if not int(s["is_paid"]) else None,
                 }
             )
         incoming = [s for s in settlements if int(s["to_member_id"]) == me]
@@ -465,12 +468,60 @@ def _group_claim(cur, claim_id: int, group_id: int):
     return row
 
 
+def _answerer(cur, access: Dict[str, Any], request: Request, claim) -> None:
+    """R1–R4: the person the money went to (logged in, name approved), the Trưởng or Phó nhóm."""
+    cur.execute("SELECT name FROM members WHERE id = ?", (claim["to_member_id"],))
+    row = cur.fetchone()
+    pay_marks.ensure_can_mark(cur, access, login_account_id(request), int(claim["to_member_id"]), row["name"] if row else "")
+
+
+@router.post("/api/settlements/{settlement_id}/claim", status_code=201)
+def report_paid_in_app(settlement_id: int, payload: FundDeviceIn, request: Request, access: Dict[str, Any] = Depends(require_access)):
+    """R2: "Mình đã chuyển" from the app, like the pay page. The receiver (or the Trưởng /
+    Phó nhóm) answers Đã nhận / Chưa thấy; nothing is marked paid here."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT st.session_id FROM settlements st JOIN sessions s ON s.id = st.session_id WHERE st.id = ? AND s.group_id = ?",
+            (settlement_id, group_id),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không còn khoản chuyển này (số tiền buổi chơi vừa đổi). Tải lại nhé.")
+        session_id = int(row["session_id"])
+        _load_session_full(cur, session_id, group_id)
+        cur.execute("SELECT from_member_id, to_member_id, amount, is_paid FROM settlements WHERE id = ?", (settlement_id,))
+        st = cur.fetchone()
+        if not st:
+            raise HTTPException(status_code=404, detail="Số tiền buổi chơi vừa đổi. Xem lại phần của bạn rồi báo lại nhé.")
+        if int(st["is_paid"]):
+            raise HTTPException(status_code=409, detail="Khoản này đã được đánh dấu là đã trả rồi 🎉")
+        cur.execute(
+            "SELECT COUNT(*) FROM settlement_claims WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND status = 'pending'",
+            (session_id, st["from_member_id"], st["to_member_id"]),
+        )
+        if int(cur.fetchone()[0]) >= MAX_PENDING:
+            raise HTTPException(status_code=409, detail="Bạn đã báo rồi — chờ người nhận kiểm tra tài khoản và xác nhận nhé.")
+        if not _pay_link_limiter.hit(_client_ip(request)):
+            raise HTTPException(status_code=429, detail="Thử lại sau ít phút nhé.")
+        cur.execute(
+            """
+            INSERT INTO settlement_claims (group_id, session_id, from_member_id, to_member_id, amount, device_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (group_id, session_id, st["from_member_id"], st["to_member_id"], int(st["amount"]), _device_hash(payload.device_key), _utc_now()),
+        )
+        record_monetization_event(cur, "pay_link", "claim_app", group_id=group_id)
+        return _load_session_full(cur, session_id, group_id)
+
+
 @router.post("/api/settlement-claims/{claim_id}/confirm")
-def confirm_report(claim_id: int, access: Dict[str, Any] = Depends(require_access)):
+def confirm_report(claim_id: int, request: Request, access: Dict[str, Any] = Depends(require_access)):
     """Money arrived: mark the transfer paid at the time of the report."""
     group_id = access["group_id"]
     with db_cursor() as cur:
         claim = _group_claim(cur, claim_id, group_id)
+        _answerer(cur, access, request, claim)
         session_id = int(claim["session_id"])
         _load_session_full(cur, session_id, group_id)
         # The costs may have grown since the report: confirming would mark the bigger amount
@@ -490,6 +541,7 @@ def confirm_report(claim_id: int, access: Dict[str, Any] = Depends(require_acces
             "UPDATE settlements SET is_paid = 1, paid_at = ? WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND is_paid = 0",
             (claim["created_at"], session_id, claim["from_member_id"], claim["to_member_id"]),
         )
+        pay_marks.clear_unmark(cur, session_id, int(claim["from_member_id"]), int(claim["to_member_id"]))
         cur.execute(
             "UPDATE settlement_claims SET status = 'done', resolved_at = ? WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND status = 'pending'",
             (_utc_now(), session_id, claim["from_member_id"], claim["to_member_id"]),
@@ -503,11 +555,12 @@ def confirm_report(claim_id: int, access: Dict[str, Any] = Depends(require_acces
 
 
 @router.post("/api/settlement-claims/{claim_id}/dismiss")
-def dismiss_report(claim_id: int, access: Dict[str, Any] = Depends(require_access)):
+def dismiss_report(claim_id: int, request: Request, access: Dict[str, Any] = Depends(require_access)):
     """"Chưa thấy tiền": the report goes away, the transfer stays open."""
     group_id = access["group_id"]
     with db_cursor() as cur:
         claim = _group_claim(cur, claim_id, group_id)
+        _answerer(cur, access, request, claim)
         cur.execute(
             "UPDATE settlement_claims SET status = 'dismissed', resolved_at = ? WHERE id = ?",
             (_utc_now(), claim_id),
