@@ -7986,3 +7986,8 @@ html[data-theme="dark"] .pfm-login-ico { background: rgba(255, 255, 255, 0.1); }
 .pfm-free { margin: 0 4px 6px; font-size: 13.5px; color: var(--text-2); }
 .pfm-free b, .pfm-note b { color: var(--text); }
 .pfm-note { margin: 8px 4px 4px; font-size: 13.5px; line-height: 1.45; color: var(--text-2); }
+/* T3: one block per group on the Thông báo page */
+.nt-sec { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.nt-sec > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-sec em { flex: none; font-style: normal; font-weight: 600; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text-3, var(--text-2)); }
+.nt-pick { margin: 6px 8px 0; }

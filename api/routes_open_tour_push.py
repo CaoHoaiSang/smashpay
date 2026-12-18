@@ -85,6 +85,9 @@ def open_tour_push_me(token: str, x_device_key: Optional[str] = Header(default=N
         "public_key": key,
         "subscribed": bool(row),
         "can": has_entry and tour["status"] != "finished",
+        # T3: the Thông báo page names each tournament (both shown on the public page anyway)
+        "title": tour["title"],
+        "starts_on": tour["starts_on"],
     }
 
 

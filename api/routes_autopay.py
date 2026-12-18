@@ -20,8 +20,9 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 
+from api import fund_confirm
 from api.deps import _autopay_failures, _client_ip, require_access, require_leader
 from api.ledger import _load_session_full, _outstanding_debts
 from api.paycodes import now_vn
@@ -388,7 +389,7 @@ def _apply(cur, hook, code: str, amount: int) -> Tuple[str, str]:
 
 
 @router.post("/api/hooks/sepay/{token}", include_in_schema=False)
-async def sepay_webhook(token: str, request: Request):
+async def sepay_webhook(token: str, request: Request, background: BackgroundTasks):
     ip = _client_ip(request)
     raw = await request.body()
     if len(raw) > MAX_BODY:
@@ -455,4 +456,18 @@ async def sepay_webhook(token: str, request: Request):
                     break
         cur.execute("UPDATE bank_events SET result = ?, detail = ?, code = ? WHERE id = ?", (result, detail[:200], code, event_id))
         record_monetization_event(cur, "autopay", result, group_id=int(hook["group_id"]))
+        fund_entry = 0
+        if result == "matched":
+            cur.execute("SELECT kind, ref FROM pay_codes WHERE code = ?", (code,))
+            pc = cur.fetchone()
+            if pc and pc["kind"] == "fund":
+                cur.execute(
+                    "SELECT id FROM fund_entries WHERE group_id = ? AND member_id = ? AND source = 'sepay' ORDER BY id DESC LIMIT 1",
+                    (hook["group_id"], int(pc["ref"])),
+                )
+                row = cur.fetchone()
+                fund_entry = int(row["id"]) if row else 0
+    if fund_entry:
+        # T5: tell the treasurer and the payer once the money is written (after the reply).
+        background.add_task(fund_confirm.notify_sepay, int(hook["group_id"]), fund_entry)
     return {"success": True}

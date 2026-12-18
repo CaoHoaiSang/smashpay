@@ -82,7 +82,18 @@ def test_notification_permission_is_asked_only_from_the_push_buttons():
 
     # 12/2026: a third button, "Bật báo trận" on an open tournament's page (data-ot-push="on").
     # 18/12/2026: two more, both inside notifyTurnOn (a group topic, a tournament).
-    assert len(callers("pushSubscribe")) == 5
+    # 19/12/2026 (mẫu T3): two more for the other groups on this phone and one tournament,
+    # inside notifyOther / notifyOtherGroup — reached only from notifyToggle (a switch tap).
+    assert len(callers("pushSubscribe")) == 7
+
+    def inside(pos):
+        head = max(app_js.rfind("\nasync function ", 0, pos), app_js.rfind("\nfunction ", 0, pos))
+        return re.match(r"\n(?:async )?function (\w+)", app_js[head:]).group(1)
+
+    where = sorted({inside(pos) for pos in callers("pushSubscribe")})
+    assert where == ["enablePush", "enableStockPush", "notifyOther", "notifyOtherGroup", "notifyTurnOn", "otEnablePush"], where
+    assert {inside(pos) for pos in callers("notifyOther")} == {"notifyToggle"}
+    assert {inside(pos) for pos in callers("notifyOtherGroup")} <= {"notifyOther", "notifyToggle"}
     start = app_js.index("async function notifyTurnOn(")
     end = app_js.index("\nasync function ", start + 1)
     assert app_js.count("pushSubscribe(", start, end) == 2

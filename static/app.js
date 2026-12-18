@@ -19387,8 +19387,9 @@ function renderPushCard() {
 // it: "Bật báo" (Đến lượt bạn → enablePush) and "Bật nhắc" in Kho cầu (→ enableStockPush).
 // `topic` = what this phone wants to be told; the server keeps what it had already asked for.
 // topic "match" (12/2026): a player of an open tournament; `target` = {url, key} of that page.
-async function pushSubscribe(topic, target = null) {
-  const me = getMe();
+async function pushSubscribe(topic, target = null, ctx = null) {
+  // ctx (T3): another group on this phone — its own token and the name this phone holds there
+  const me = ctx ? ctx.me : getMe();
   const serverKey = target ? target.key : pushState.publicKey;
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
@@ -19411,7 +19412,7 @@ async function pushSubscribe(topic, target = null) {
       })
     : await fetch("/api/push/subscribe", {
         method: "POST",
-        headers: pushHeaders(),
+        headers: ctx ? otherGroupHeaders(ctx.token) : pushHeaders(),
         body: JSON.stringify({ member_id: me, endpoint: json.endpoint, keys: json.keys, topic }),
       });
   const body = await res.json().catch(() => ({}));
@@ -34757,7 +34758,59 @@ function bindFundConfirmEvents() {
 // logged in, from a row in Nhóm → Cài đặt. The scattered "Bật báo / Bật nhắc" rows stay for a
 // phone that has not turned that kind on, and go once it has (N3).
 const NOTIFY_SEEN_KEY = "smashpay.notifySeen";
-const notifyState = { from: "setup", tours: [], toursFor: null, busy: false, isNew: false };
+const notifyState = { from: "setup", tours: [], toursFor: null, busy: false, isNew: false, others: [], othersFor: null };
+
+// T3 (19/12/2026): every other group saved on this phone gets its own block on the page.
+function otherGroupHeaders(token) {
+  return { "Content-Type": "application/json", "X-SmashPay-App": "1", "X-Device-Key": signupDeviceKey(), Authorization: `Bearer ${token}` };
+}
+
+function otherGroupMe(groupId) {
+  try {
+    return Number((JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {})[groupId] || 0);
+  } catch (_) {
+    return 0;
+  }
+}
+
+async function loadNotifyOthers(force = false) {
+  const list = getSavedGroups().filter((g) => g && g.token && g.id && g.id !== state.group?.id).slice(0, 5);
+  const key = list.map((g) => g.id).join(",");
+  if (!force && notifyState.othersFor === key) return;
+  notifyState.othersFor = key;
+  const rows = await Promise.all(
+    list.map(async (g) => {
+      try {
+        const h = otherGroupHeaders(g.token);
+        const [me, feat, members] = await Promise.all(
+          ["/api/push/me", "/api/group/features", "/api/members"].map((u) => fetch(u, { headers: h }).then((r) => (r.ok ? r.json() : null)))
+        );
+        if (!me || !me.enabled) return null;
+        const mine = Number(me.member_id || otherGroupMe(g.id) || 0);
+        const person = (Array.isArray(members) ? members : members?.members || []).find((m) => Number(m.id) === mine);
+        const f = feat?.features || {};
+        const granted = pushSupport() !== "ok" || Notification.permission === "granted";
+        return {
+          id: g.id,
+          name: g.name || "Nhóm",
+          token: g.token,
+          me: person ? mine : 0,
+          meName: person?.name || "",
+          key: me.public_key || "",
+          kinds: { turn: f.ranking !== false, stock: Boolean(f.stock), fund: Boolean(f.fund) },
+          on: { turn: granted && Boolean(me.subscribed), stock: granted && Boolean(me.stock), fund: granted && Boolean(me.fund) },
+        };
+      } catch (_) {
+        return null;
+      }
+    })
+  );
+  notifyState.others = rows.filter(Boolean);
+}
+
+function notifyOtherCount() {
+  return notifyState.others.reduce((n, g) => n + ["turn", "stock", "fund"].filter((k) => g.kinds[k] && g.on[k]).length, 0);
+}
 
 function notifyAvailable() {
   return Boolean(state.group) && pushState.enabled && pushState.groupId === state.group.id && pushSupport() !== "no";
@@ -34779,9 +34832,9 @@ function notifyIsNew() {
 function notifyRows() {
   const rows = [];
   if (groupFeatureOn("ranking")) rows.push({ key: "turn", icon: "pairs", tone: "is-lilac", label: "Đến lượt bạn lên sân", sub: "Khi Chia cặp xếp bạn vào sân", ask: "đến lượt bạn lên sân", on: pushState.subscribed });
-  if (groupFeatureOn("stock")) rows.push({ key: "stock", icon: "tube-low", tone: "is-mint", label: "Kho cầu sắp hết", sub: "Trước buổi tới 2 ngày và 1 ngày, không báo ban đêm", ask: "kho cầu sắp hết", on: pushState.stock });
+  if (groupFeatureOn("stock")) rows.push({ key: "stock", icon: "tube-low", tone: "is-mint", label: "Kho cầu sắp hết", sub: "Trước buổi tới 2 ngày và 1 ngày", ask: "kho cầu sắp hết", on: pushState.stock });
   const f = fundData();
-  if (groupFeatureOn("fund") && f && f.has_fund) rows.push({ key: "fund", icon: "piggy", tone: "is-rose", label: "Quỹ của bạn", sub: "Thủ quỹ ghi khoản cần bạn xác nhận, hoặc sửa theo lời bạn", ask: "có khoản quỹ cần bạn xác nhận", on: pushState.fund, fresh: true });
+  if (groupFeatureOn("fund") && f && f.has_fund) rows.push({ key: "fund", icon: "piggy", tone: "is-rose", label: "Quỹ của bạn", sub: "Khoản cần xác nhận · tiền quỹ về", ask: "có khoản quỹ cần bạn xác nhận", on: pushState.fund, fresh: true });
   const tours = notifyState.tours;
   if (tours.length) rows.push({ key: "tour", icon: "medal", tone: "is-amber", label: "Giải đấu bạn đăng ký", sub: `“Mời bạn vào sân” · ${tours.length} giải`, ask: "tới trận ở giải bạn đăng ký", on: tours.some((t) => t.subscribed) });
   return rows;
@@ -34810,7 +34863,9 @@ async function loadNotifyTours(force = false) {
         const res = await fetch(`/api/public/open-tours/${encodeURIComponent(token)}/push`, { headers: { "X-Device-Key": signupDeviceKey() } });
         if (!res.ok) return null;
         const b = await res.json();
-        return b.enabled && b.can ? { token, subscribed: Boolean(b.subscribed), key: b.public_key || "" } : null;
+        return b.enabled && b.can
+          ? { token, subscribed: Boolean(b.subscribed), key: b.public_key || "", title: b.title || "Giải đấu", date: b.starts_on || "" }
+          : null;
       } catch (_) {
         return null;
       }
@@ -34872,7 +34927,13 @@ function drawNotifyPage() {
   const canTour = support === "ok" && !blocked && !notifyState.busy;
   const canGroup = canTour && Boolean(me);
   const groupName = state.group?.name || "nhóm";
-  const sub = me ? `Trên máy này · cho ${pairingMemberName(me)} trong ${groupName}` : `Trên máy này · trong ${groupName}`;
+  const others = notifyState.others;
+  const tours = notifyState.tours;
+  const sub = others.length
+    ? "Trên máy này · bật riêng từng nhóm"
+    : me
+    ? `Trên máy này · cho ${pairingMemberName(me)} trong ${groupName}`
+    : `Trên máy này · trong ${groupName}`;
   let top = "";
   if (support === "ios-install") {
     top = `<div class="nt-ask"><div class="nt-ask-h">${iconImg("bell")}<b>Cài SmashPay ra màn hình chính</b></div>
@@ -34890,21 +34951,94 @@ function drawNotifyPage() {
       <span class="ios-text"><b>${escapeHtml(r.label)}${r.fresh && notifyState.isNew ? `<span class="nt-new">MỚI</span>` : ""}</b><small>${escapeHtml(r.sub)}</small></span>
       <input type="checkbox" class="sf-switch gs-switch" data-notify="${r.key}" ${r.on ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(r.label)}" /></label>`;
   };
-  const masterCan = rows.length > 0 && (on > 0 ? !notifyState.busy : canGroup || (canTour && rows.some((r) => r.key === "tour")));
+  const total = on + notifyOtherCount();
+  const anyRows = rows.length > 0 || others.length > 0;
+  const masterCan = anyRows && (total > 0 ? !notifyState.busy : canGroup || (canTour && (tours.length > 0 || others.some((g) => g.me))));
+  const secHead = (name, who) =>
+    `<div class="ios-sec sd-sec nt-sec"><span>${escapeHtml(name)}</span>${who ? `<em>bạn là ${escapeHtml(who)}</em>` : ""}</div>`;
+  const groupRows = rows.filter((r) => r.key !== "tour");
+  const KIND = {
+    turn: { icon: "pairs", tone: "is-lilac", label: "Đến lượt bạn lên sân", sub: "Khi Chia cặp xếp bạn vào sân" },
+    stock: { icon: "tube-low", tone: "is-mint", label: "Kho cầu sắp hết", sub: "Trước buổi tới 2 ngày và 1 ngày" },
+    fund: { icon: "piggy", tone: "is-rose", label: "Quỹ của bạn", sub: "Khoản cần xác nhận · tiền quỹ về" },
+  };
+  const otherHtml = others
+    .map((g) => {
+      const kinds = ["turn", "stock", "fund"].filter((k) => g.kinds[k]);
+      if (!kinds.length) return "";
+      const can = canTour && Boolean(g.me);
+      const list = kinds
+        .map((k) => {
+          const d = KIND[k];
+          return `<label class="ios-row gs-row has-sub"><span class="ios-ico ${d.tone}">${iconImg(d.icon)}</span>
+            <span class="ios-text"><b>${d.label}</b><small>${d.sub}</small></span>
+            <input type="checkbox" class="sf-switch gs-switch" data-notify="g:${g.id}:${k}" ${g.on[k] ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(`${d.label} · ${g.name}`)}" /></label>`;
+        })
+        .join("");
+      const note = g.me ? "" : `<p class="gs-note nt-pick">Mở nhóm này, chọn “Bạn là ai” rồi bật ở đây.</p>`;
+      return `${secHead(g.name, g.meName)}<div class="ios-list">${list}</div>${note}`;
+    })
+    .join("");
+  const tourHtml = tours.length
+    ? `${secHead("Giải đấu bạn đăng ký", "")}<div class="ios-list">${tours
+        .map((t) => {
+          const d = t.date ? new Date(`${t.date}T00:00:00Z`) : null;
+          const when = d && !Number.isNaN(d.getTime()) ? `${WEEKDAYS_VI[d.getUTCDay()]}, ${t.date.slice(8, 10)}/${t.date.slice(5, 7)} · ` : "";
+          return `<label class="ios-row gs-row has-sub"><span class="ios-ico is-amber">${iconImg("medal")}</span>
+            <span class="ios-text"><b>${escapeHtml(t.title)}</b><small>${when}“Mời bạn vào sân”</small></span>
+            <input type="checkbox" class="sf-switch gs-switch" data-notify="tour:${escapeHtml(t.token)}" ${t.subscribed ? "checked" : ""} ${canTour ? "" : "disabled"} aria-label="${escapeHtml(t.title)}" /></label>`;
+        })
+        .join("")}</div>`
+    : "";
   box.innerHTML = `<button type="button" class="gs-back" data-gs-back>${notifyState.from === "profile" ? "‹ Cài đặt của bạn" : "‹ Cài đặt"}</button>
     <h2 class="gs-title">Thông báo</h2><p class="gs-sub">${escapeHtml(sub)}</p>
     ${top}
     <div class="ios-list nt-master"><label class="ios-row gs-row"><span class="ios-ico is-mint">${iconImg("bell")}</span>
-      <span class="ios-text"><b>Thông báo trên máy này</b><small>${on ? `Đang bật · ${on} loại` : "Đang tắt"}</small></span>
-      <input type="checkbox" class="sf-switch gs-switch" data-notify="all" ${on ? "checked" : ""} ${masterCan ? "" : "disabled"} aria-label="Thông báo trên máy này" /></label></div>
-    ${rows.length ? `<div class="ios-sec sd-sec"><span>Báo cho bạn khi</span></div><div class="ios-list">${rows.map(rowHtml).join("")}</div>` : ""}
+      <span class="ios-text"><b>Thông báo trên máy này</b><small>${total ? "Đang bật" : "Đang tắt"}</small></span>
+      <input type="checkbox" class="sf-switch gs-switch" data-notify="all" ${total ? "checked" : ""} ${masterCan ? "" : "disabled"} aria-label="Thông báo trên máy này" /></label></div>
+    ${groupRows.length ? `${secHead(groupName, me ? pairingMemberName(me) : "")}<div class="ios-list">${groupRows.map(rowHtml).join("")}</div>` : ""}
+    ${otherHtml}
+    ${tourHtml}
     <p class="gs-note nt-note">Không có quảng cáo trong thông báo. Mỗi máy bật riêng. iPhone cần <b>cài SmashPay ra màn hình chính</b> mới nhận được.</p>`;
 }
 
 async function renderNotifyPage() {
   drawNotifyPage();
-  await loadNotifyTours();
+  await Promise.all([loadNotifyTours(), loadNotifyOthers()]);
   drawNotifyPage();
+}
+
+// T3: one switch of another group on this phone, or of one tournament.
+async function notifyOther(key, on) {
+  if (key.startsWith("tour:")) {
+    const t = notifyState.tours.find((x) => x.token === key.slice(5));
+    if (!t) return;
+    const url = `/api/public/open-tours/${encodeURIComponent(t.token)}/push`;
+    if (on) await pushSubscribe("match", { url, key: t.key || pushState.publicKey });
+    else await fetch(url, { method: "DELETE", headers: { "X-Device-Key": signupDeviceKey() } });
+    t.subscribed = on;
+    trackMonetizationEvent("push", on ? "tour_on" : "tour_off");
+    return;
+  }
+  const [, id, kind] = key.split(":");
+  const g = notifyState.others.find((x) => String(x.id) === id);
+  if (!g) return;
+  await notifyOtherGroup(g, on ? [kind] : [], on ? [] : [kind]);
+}
+
+async function notifyOtherGroup(g, onKinds, offKinds) {
+  for (const kind of onKinds) {
+    if (!g.me) throw new Error(`Mở nhóm ${g.name} chọn tên của bạn trước nhé.`);
+    const body = await pushSubscribe(kind, null, { token: g.token, me: g.me });
+    Object.assign(g.on, { turn: Boolean(body.subscribed), stock: Boolean(body.stock), fund: Boolean(body.fund) });
+    trackMonetizationEvent("push", kind === "turn" ? "other_on" : `other_${kind}_on`);
+  }
+  for (const kind of offKinds) {
+    const res = await fetch("/api/push/subscribe", { method: "DELETE", headers: otherGroupHeaders(g.token), body: JSON.stringify({ endpoint: "", topic: kind }) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Chưa tắt được.");
+    Object.assign(g.on, { turn: Boolean(body.subscribed), stock: Boolean(body.stock), fund: Boolean(body.fund) });
+  }
 }
 
 async function notifyGroupOff(topic) {
@@ -34948,7 +35082,9 @@ async function notifyToggle(key, on) {
   const notes = [];
   let failed = "";
   try {
-    if (on) {
+    if (key.startsWith("tour:") || key.startsWith("g:")) {
+      await notifyOther(key, on);
+    } else if (on) {
       const keys = key === "all" ? rows.filter((r) => !r.on && (r.key === "tour" || getMe())).map((r) => r.key) : [key];
       for (const k of keys) {
         try {
@@ -34958,9 +35094,18 @@ async function notifyToggle(key, on) {
           if (key !== "all" || /cho phép/i.test(failed)) break;
         }
       }
+      if (key === "all" && !/cho phép/i.test(failed)) {
+        for (const g of notifyState.others.filter((x) => x.me)) {
+          const want = ["turn", "stock", "fund"].filter((k) => g.kinds[k] && !g.on[k]);
+          await notifyOtherGroup(g, want, []).catch((err) => (failed = failed || err.message));
+        }
+      }
     } else if (key === "all") {
       if (pushState.subscribed || pushState.stock || pushState.fund) await notifyGroupOff("all");
       await notifyToursOff();
+      for (const g of notifyState.others.filter((x) => x.on.turn || x.on.stock || x.on.fund)) {
+        await notifyOtherGroup(g, [], ["all"]).catch(() => {});
+      }
       trackMonetizationEvent("push", "all_off");
     } else if (key === "tour") {
       await notifyToursOff();
@@ -34977,8 +35122,9 @@ async function notifyToggle(key, on) {
   }
   if (failed) return showToast(failed);
   if (notes.length) return showToast(notes[0]);
-  const n = notifyRows().filter((r) => r.on).length;
-  if (key === "all") showToast(on ? `Đã bật thông báo trên máy này\n${n} loại` : "Đã tắt thông báo trên máy này");
+  if (key === "all") showToast(on ? "Đã bật thông báo trên máy này" : "Đã tắt thông báo trên máy này");
+  else if (key.startsWith("tour:")) showToast(`${on ? "Đã bật" : "Đã tắt"} báo trận\n${notifyState.tours.find((t) => `tour:${t.token}` === key)?.title || ""}`);
+  else if (key.startsWith("g:")) showToast(`${on ? "Đã bật" : "Đã tắt"} thông báo\n${notifyState.others.find((g) => key.startsWith(`g:${g.id}:`))?.name || ""}`);
   else showToast(`${on ? "Đã bật" : "Đã tắt"} thông báo\n${label}`);
 }
 
