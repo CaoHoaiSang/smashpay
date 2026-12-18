@@ -363,7 +363,7 @@ class PushSubscribeIn(BaseModel):
     member_id: int
     endpoint: str = Field(..., min_length=10, max_length=1000)
     keys: PushKeysIn
-    topic: Literal["turn", "stock"] = "turn"
+    topic: Literal["turn", "stock", "fund", "all"] = "turn"
 
 
 class OpenTourPushIn(BaseModel):
@@ -375,7 +375,7 @@ class OpenTourPushIn(BaseModel):
 
 class PushEndpointIn(BaseModel):
     endpoint: str = Field(default="", max_length=1000)
-    topic: Literal["turn", "stock"] = "turn"
+    topic: Literal["turn", "stock", "fund", "all"] = "turn"
 
 
 class LeagueJoinIn(BaseModel):
@@ -557,6 +557,27 @@ class FundDeviceIn(BaseModel):
 
 class FundClaimConfirmIn(BaseModel):
     amount: Optional[int] = Field(default=None, ge=1_000, le=50_000_000)
+
+
+class FundDisputeIn(BaseModel):
+    """18/12/2026 (mẫu Q3): "Không đúng" — what the person really sent (0 = not yet) and a note."""
+
+    amount: int = Field(..., ge=0, le=100_000_000)
+    note: str = Field(default="", max_length=160)
+
+
+class FundPublicDisputeIn(FundDisputeIn):
+    device_key: str = Field(..., min_length=16, max_length=64)
+
+
+class FundFixIn(BaseModel):
+    """Mẫu Q1 "Sửa thành …": the amount the person said (omitted = theirs); 0 removes the entry."""
+
+    amount: Optional[int] = Field(default=None, ge=0, le=100_000_000)
+
+
+class FundReplyIn(BaseModel):
+    note: str = Field(..., min_length=1, max_length=160)
 
 
 class ShuttleBatchIn(BaseModel):

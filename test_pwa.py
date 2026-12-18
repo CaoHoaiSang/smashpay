@@ -66,7 +66,9 @@ def test_notification_permission_is_asked_only_from_the_push_buttons():
     """Đợt 8.5: never on page open. The one prompt lives in pushSubscribe, which only three
     buttons reach: "Bật báo" (data-push="on" → enablePush), since 15/12/2026 "Bật nhắc"
     in Kho cầu (data-shuttle-remind="on" → enableStockPush), and since 12/2026 "Bật báo trận"
-    on an open tournament page (data-ot-push="on" → otEnablePush)."""
+    on an open tournament page (data-ot-push="on" → otEnablePush). Since 18/12/2026 (mẫu N1–N2)
+    also a switch on the Thông báo page (data-notify, change → notifyToggle) and the
+    "Bật thông báo" button in the bell (data-notify-ask="on" → onNotifyAsk → notifyToggle)."""
     import re
 
     app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
@@ -79,7 +81,15 @@ def test_notification_permission_is_asked_only_from_the_push_buttons():
         return [m.start() for m in re.finditer(name + r"\(", app_js) if not app_js[max(0, m.start() - 15):m.start()].endswith("async function ")]
 
     # 12/2026: a third button, "Bật báo trận" on an open tournament's page (data-ot-push="on").
-    assert len(callers("pushSubscribe")) == 3
+    # 18/12/2026: two more, both inside notifyTurnOn (a group topic, a tournament).
+    assert len(callers("pushSubscribe")) == 5
+    start = app_js.index("async function notifyTurnOn(")
+    end = app_js.index("\nasync function ", start + 1)
+    assert app_js.count("pushSubscribe(", start, end) == 2
+    assert len(callers("notifyTurnOn")) == 1 and "await notifyTurnOn(k, notes);" in app_js
+    assert len(callers("notifyToggle")) == 2
+    assert "notifyToggle(sw.dataset.notify, sw.checked);" in app_js and 'return notifyToggle("all", true);' in app_js
+    assert len(callers("onNotifyAsk")) == 2 and "onNotifyAsk(ask.dataset.notifyAsk)" in app_js  # itself + the bell tap
     assert 'await pushSubscribe("turn")' in app_js and 'await pushSubscribe("stock")' in app_js
     assert 'await pushSubscribe("match", ' in app_js
     assert len(callers("otEnablePush")) == 1

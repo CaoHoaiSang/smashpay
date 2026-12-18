@@ -1676,6 +1676,7 @@ function layerIsOpen(layer) {
   if (layer.kind === "modal") return !document.getElementById(layer.id)?.classList.contains("hidden");
   if (layer.kind === "session") return navState.sessionView === "detail";
   if (layer.kind === "groupsub") return Boolean(document.getElementById("group-pane-setup")?.classList.contains("is-sub"));
+  if (layer.kind === "moneysub") return Boolean(document.getElementById("group-pane-money")?.classList.contains("is-sub"));
   return false;
 }
 
@@ -1728,6 +1729,7 @@ function closeLayerFromHistory(layer) {
   if (layer.kind === "modal") closeModal(layer.id, true);
   else if (layer.kind === "session") showSessionHome(true);
   else if (layer.kind === "groupsub") closeGroupSubpage(true);
+  else if (layer.kind === "moneysub") closeMoneySubpage(true);
 }
 
 window.addEventListener("popstate", (e) => {
@@ -2373,6 +2375,7 @@ function bellItems() {
       run: () => openSession(sid).then(scrollToSettlements),
     });
   }
+  items.push(...fundBellItems());
   (noticeState.list || []).forEach((n) => {
     const section = bellSectionOf(n);
     const unread = !(log[n.id] || {}).seen;
@@ -2419,12 +2422,13 @@ function renderBell() {
   const items = bellItems();
   bellRows = items;
   document.getElementById("btn-bell-seen")?.classList.toggle("hidden", !items.some((it) => it.unread));
+  const ask = notifyAskHtml();
   if (!items.length) {
-    body.innerHTML = `<div class="ios-list"><div class="ios-row"><span class="ios-ico is-mint">${iconImg("bell")}</span>
+    body.innerHTML = `${ask}<div class="ios-list"><div class="ios-row"><span class="ios-ico is-mint">${iconImg("bell")}</span>
       <span class="ios-text"><b>Chưa có gì mới</b><small>Việc cần làm, lời chúc và tin của nhóm sẽ hiện ở đây.</small></span></div></div>`;
     return;
   }
-  body.innerHTML = BELL_SECTIONS.map(([key, title]) => {
+  body.innerHTML = ask + BELL_SECTIONS.map(([key, title]) => {
     const rows = items
       .map((it, i) => [it, i])
       .filter(([it]) => it.section === key)
@@ -2464,6 +2468,8 @@ function openBell() {
 
 function bindBellEvents() {
   document.getElementById("bell-body")?.addEventListener("click", (e) => {
+    const ask = e.target.closest("[data-notify-ask]");
+    if (ask) return void onNotifyAsk(ask.dataset.notifyAsk);
     const row = e.target.closest("[data-bell-row]");
     if (!row) return;
     const it = bellRows[Number(row.dataset.bellRow)];
@@ -2548,6 +2554,7 @@ const GROUP_SUBS = ["people", "money", "setup"];
 function setGroupSub(sub, opts = {}) {
   navState.groupSub = GROUP_SUBS.includes(sub) ? sub : "people";
   if (navState.groupSub !== "setup") closeGroupSubpage();
+  if (navState.groupSub !== "money") closeMoneySubpage();
   // No group yet: there are no tabs, the join card and the "Khác" links show together.
   const all = !state.group;
   document
@@ -4048,6 +4055,7 @@ async function initApp() {
       noteHandoffArrival();
       openTurnFromPush();
       openStockFromPush();
+      openFundFromPush();
       setTimeout(() => maybeOfferInstall("open"), 9000);
       return;
     } catch (_) {}
@@ -4900,6 +4908,10 @@ async function loadFund() {
   } catch (_) {}
   renderFundCard();
   refreshSessionFund(true);
+  renderBellBadge();
+  renderMyFundPage();
+  renderNotifySetupRow();
+  runPendingFundOpen();
 }
 
 function fundLockHtml() {
@@ -4985,10 +4997,14 @@ function fundClaimsHtml(f) {
         (c) => `<li>
           <span class="avatar-sm" style="${getAvatarStyle(c.name, c.member_id)}">${getInitials(c.name)}</span>
           <span class="fund-claim-who"><strong>${escapeHtml(c.name)}</strong> báo đã chuyển <b>${vnd(c.amount)}</b><small>${fundClaimTime(c.created_at)}</small></span>
-          <span class="fund-claim-actions">
+          ${
+            f.can_write
+              ? `<span class="fund-claim-actions">
             ${f.can_edit ? `<button type="button" class="btn btn-primary btn-xs" data-fund-claim-ok="${c.id}">Đã nhận</button>` : ""}
             <button type="button" class="btn btn-ghost btn-xs" data-fund-claim-no="${c.id}">Chưa thấy</button>
-          </span>
+          </span>`
+              : ""
+          }
         </li>`
       )
       .join("")}</ul>
@@ -5022,6 +5038,8 @@ function renderFundCard() {
       ${
         f && !f.can_edit
           ? fundLockHtml()
+          : f && f.can_write === false
+          ? `<p class="muted small">Trưởng nhóm, Phó nhóm chọn thủ quỹ và ghi các khoản nộp.</p>`
           : `<div class="fund-actions">
               <button type="button" class="btn btn-primary btn-sm" data-fund-add="deposit">+ Ghi nộp quỹ</button>
               <button type="button" class="btn btn-secondary btn-sm" data-fund-settings>Chọn thủ quỹ</button>
@@ -5049,7 +5067,7 @@ function renderFundCard() {
         <p class="muted small">${
           f.holder ? `Thủ quỹ: <strong>${escapeHtml(f.holder.name)}</strong>` : "Chưa chọn thủ quỹ"
         }${f.monthly_amount ? ` · nộp ${vnd(f.monthly_amount)}/lần` : ""}${
-          f.can_edit ? ` · <button type="button" class="btn-link-tip" data-fund-settings>Cài đặt</button>` : ""
+          f.can_edit && f.can_write ? ` · <button type="button" class="btn-link-tip" data-fund-settings>Cài đặt</button>` : ""
         }</p>
       </div>
       <div class="fund-cash">
@@ -5072,7 +5090,7 @@ function renderFundCard() {
           <span class="fund-name">${escapeHtml(m.name)}${m.is_active ? "" : ` <small>(đã ẩn)</small>`}${tip}</span>
           <span class="fund-bal">${signedVnd(m.balance)}</span>
           ${
-            f.can_edit
+            f.can_edit && f.can_write
               ? `<button type="button" class="btn btn-ghost btn-xs" data-fund-add="deposit" data-member="${m.member_id}"${
                   m.suggest ? ` data-amount="${Number(m.suggest)}"` : ""
                 }>+ Nộp</button>`
@@ -5089,12 +5107,11 @@ function renderFundCard() {
         : ""
     }
     <div class="fund-actions">
-      ${f.can_edit ? `<button type="button" class="btn btn-primary btn-sm" data-fund-add="deposit">+ Ghi nộp quỹ</button>` : ""}
+      ${f.can_edit && f.can_write ? `<button type="button" class="btn btn-primary btn-sm" data-fund-add="deposit">+ Ghi nộp quỹ</button>` : ""}
       <button type="button" class="btn btn-secondary btn-sm" data-fund-remind>Nhắc nộp quỹ</button>
       <button type="button" class="btn btn-ghost btn-sm" data-fund-remind="link">Link sổ quỹ</button>
-      <button type="button" class="btn btn-ghost btn-sm" data-fund-history aria-expanded="${fundState.historyOpen}">${fundState.historyOpen ? "Ẩn lịch sử" : "Lịch sử quỹ"}</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-fund-history>${fundHistoryButtonText(f)}</button>
     </div>
-    ${fundState.historyOpen ? fundHistoryHtml(f) : ""}
     ${f.can_edit ? "" : fundLockHtml()}`;
 }
 
@@ -5149,9 +5166,8 @@ function fundPrivateHtml(f) {
       }
     </div>
     <div class="fund-actions">
-      <button type="button" class="btn btn-ghost btn-sm" data-fund-history aria-expanded="${fundState.historyOpen}">${fundState.historyOpen ? "Ẩn lịch sử" : "Lịch sử của bạn"}</button>
-    </div>
-    ${fundState.historyOpen ? fundHistoryHtml(f) : ""}`;
+      <button type="button" class="btn btn-ghost btn-sm" data-fund-history>Lịch sử của bạn</button>
+    </div>`;
 }
 
 async function pickMyFundName() {
@@ -5724,9 +5740,11 @@ function renderPublicFund() {
         .map((x) => {
           const label = x.kind === "deposit" ? "Nộp quỹ" : x.kind === "withdraw" ? "Rút / nhận lại" : x.title || "Buổi chơi";
           const sub = x.kind === "session" ? (x.amount < 0 ? "phần của bạn trong buổi" : "bạn đã ứng tiền buổi này") : x.note;
+          // Mẫu Q2–Q4: an entry the treasurer typed in waits for this person.
+          const st = x.kind === "session" ? "" : fundStatusHtml({ ...x, member_name: me.name }, "member", x.confirm === "pending" && x.confirm_by === "member");
           return `<li>
             <span class="fund-h-date">${escapeHtml(shortDateVi(x.date))}</span>
-            <span class="fund-h-main"><strong>${escapeHtml(label)}</strong>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>
+            <span class="fund-h-main"><strong>${escapeHtml(label)}</strong>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${st ? `<span class="fq-st">${st}</span>` : ""}</span>
             <span class="fund-h-amt ${x.amount < 0 ? "is-neg" : "is-pos"}">${signedVnd(x.amount)}</span>
           </li>`;
         })
@@ -5906,8 +5924,8 @@ function renderSessionFund() {
           }</small>
         </div>
         <div class="fund-applied-actions">
-          ${st.outdated && st.can_edit ? `<button type="button" class="btn btn-primary btn-xs" data-fund-apply>Cập nhật trừ quỹ</button>` : ""}
-          <button type="button" class="btn btn-ghost btn-xs" data-fund-undo>Hoàn tác</button>
+          ${st.outdated && st.can_edit && st.can_write !== false ? `<button type="button" class="btn btn-primary btn-xs" data-fund-apply>Cập nhật trừ quỹ</button>` : ""}
+          ${st.can_write !== false ? `<button type="button" class="btn btn-ghost btn-xs" data-fund-undo>Hoàn tác</button>` : ""}
         </div>
       </div>
       ${
@@ -5946,7 +5964,9 @@ function renderSessionFund() {
         .join("")}</ul>
       ${st.balanced ? "" : `<p class="warning-banner">Số tiền buổi này chưa cân — xem cảnh báo phía trên trước khi trừ quỹ.</p>`}
       ${
-        st.can_edit
+        st.can_write === false
+          ? `<p class="muted small">Thủ quỹ, Trưởng nhóm hoặc Phó nhóm bấm trừ quỹ cho buổi này.</p>`
+          : st.can_edit
           ? `<button type="button" class="btn btn-primary btn-sm" data-fund-apply ${st.balanced ? "" : "disabled"}>Trừ quỹ cho buổi này</button>`
           : fundLockHtml()
       }
@@ -6275,7 +6295,8 @@ function shuttleKindsLine(d) {
 // the Kho cầu card and in the low-stock pop-up. Hidden while push is off on the server.
 function shuttleRemindHtml() {
   const support = pushSupport();
-  if (!state.group || !pushState.enabled || pushState.groupId !== state.group.id || support === "no") return "";
+  // N3: gone once this phone has it on (Nhóm → Cài đặt → Thông báo turns it off).
+  if (!state.group || !pushState.enabled || pushState.groupId !== state.group.id || support === "no" || pushState.stock) return "";
   const bell = iconImg("bell", "ico");
   let body;
   if (support === "ios-install") {
@@ -7344,6 +7365,7 @@ function renderQrAutopay(s) {
 }
 
 function bindFundEvents() {
+  bindFundConfirmEvents();
   document.getElementById("fund-card")?.addEventListener("click", (e) => {
     const add = e.target.closest("[data-fund-add]");
     if (add) {
@@ -7384,8 +7406,11 @@ function bindFundEvents() {
       return renderFundCard();
     }
     if (e.target.closest("[data-fund-history]")) {
-      fundState.historyOpen = !fundState.historyOpen;
-      return renderFundCard();
+      if (fundData()?.private_view) {
+        closeModal("modal-fund");
+        return openMyFundPage();
+      }
+      return openFundHistory();
     }
     const open = e.target.closest("[data-fund-open-session]");
     if (open) {
@@ -10823,6 +10848,9 @@ function otPushHtml(t) {
   const push = openTourState.push;
   const support = pushSupport();
   if (!push || !push.enabled || !push.can || support === "no" || t.status === "finished") return "";
+  // N3: on, and this phone is in a group (so it has the Thông báo page): no card here. A player
+  // with no group keeps the card, the only place to turn it off.
+  if (push.subscribed && state.group) return "";
   const bell = iconImg("bell", "ico");
   let html;
   if (support === "ios-install") {
@@ -19013,7 +19041,8 @@ function tellMyTurn() {
 // when the shared queue puts this phone's name (Bạn là ai) on a court; push stays hidden
 // until the site owner sets the VAPID key on the server.
 // `subscribed` = "Đến lượt bạn"; `stock` = "kho cầu sắp hết" (its own switch in the Kho cầu card).
-const pushState = { groupId: null, enabled: false, publicKey: "", subscribed: false, stock: false, memberId: null, busy: false, note: "", stockNote: "" };
+// `fund` = "Quỹ của bạn" (mẫu Q/N, 18/12/2026): a khoản quỹ waiting for this phone's answer.
+const pushState = { groupId: null, enabled: false, publicKey: "", subscribed: false, stock: false, fund: false, memberId: null, busy: false, note: "", stockNote: "" };
 
 function pushHeaders() {
   return authHeaders({ "Content-Type": "application/json", "X-Device-Key": signupDeviceKey() });
@@ -19055,13 +19084,16 @@ async function loadPushState() {
       publicKey: body.public_key || "",
       subscribed: Boolean(body.subscribed),
       stock: Boolean(body.stock),
+      fund: Boolean(body.fund),
       memberId: body.member_id || null,
     });
     // Permission taken back in the browser settings: show it as off, not as a dead "on".
-    if (pushSupport() === "ok" && Notification.permission !== "granted") Object.assign(pushState, { subscribed: false, stock: false });
+    if (pushSupport() === "ok" && Notification.permission !== "granted") Object.assign(pushState, { subscribed: false, stock: false, fund: false });
   } catch (_) {}
   renderPushCard();
   renderShuttleRemind();
+  renderNotifySetupRow();
+  if (pushState.enabled) loadNotifyTours().then(notifyRefreshAll);
 }
 
 // id "" → the Kho cầu card / low-stock pop-up copy (marked data-shuttle-me, may show twice).
@@ -19078,7 +19110,8 @@ function renderPushCard() {
   const box = document.getElementById("pairing-push");
   if (!box) return;
   const support = pushSupport();
-  if (!state.group || !pushState.enabled || pushState.groupId !== state.group.id || support === "no") {
+  // N3: once this phone has "Đến lượt bạn" on, the switch lives in Thông báo, not here.
+  if (!state.group || !pushState.enabled || pushState.groupId !== state.group.id || support === "no" || pushState.subscribed) {
     box.classList.add("hidden");
     return;
   }
@@ -19146,7 +19179,7 @@ async function enablePush() {
   pushState.note = "";
   try {
     const body = await pushSubscribe("turn");
-    Object.assign(pushState, { subscribed: true, memberId: me, stock: Boolean(body.stock) });
+    Object.assign(pushState, { subscribed: true, memberId: me, stock: Boolean(body.stock), fund: Boolean(body.fund) });
     showToast("🔔 Đã bật báo khi tới lượt bạn.");
     trackMonetizationEvent("push", "on");
   } catch (err) {
@@ -19165,7 +19198,7 @@ async function enableStockPush() {
   renderShuttleRemind();
   try {
     const body = await pushSubscribe("stock");
-    Object.assign(pushState, { stock: true, subscribed: Boolean(body.subscribed), memberId: body.member_id || pushState.memberId });
+    Object.assign(pushState, { stock: true, subscribed: Boolean(body.subscribed), fund: Boolean(body.fund), memberId: body.member_id || pushState.memberId });
     showToast("🔔 Đã bật nhắc khi kho cầu sắp hết.");
     trackMonetizationEvent("push", "stock_on");
   } catch (err) {
@@ -26948,6 +26981,8 @@ function bindMoneyTiles() {
     const id = t.dataset.moneyOpen;
     trackMonetizationEvent("money_tile", id.replace("modal-", ""));
     if (id === "modal-host-pnl") loadHostPnl();
+    // Mẫu Q4: a member phone's Quỹ opens "Quỹ của bạn", a page of its own.
+    if (id === "modal-fund" && fundData()?.private_view) return openMyFundPage();
     openModal(id);
   });
 }
@@ -30128,6 +30163,12 @@ function openPfMore() {
     </div>
     <div class="sf-h">Máy này</div>
     <div class="sf-group">
+      ${
+        notifyAvailable() && notifyRows().length
+          ? `<button type="button" class="sf-row sf-tap" data-pfm="notify"><span class="sf-ic sf-mint"><img src="/static/img/icons/bell.svg" alt="" /></span>
+              <span class="sf-lbl"><b>Thông báo${notifyIsNew() ? `<span class="nt-new">MỚI</span>` : ""}</b><small>${escapeHtml(notifyStatusLine())}</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+          : ""
+      }
       <div class="sf-row"><span class="sf-lbl"><b>Giao diện</b></span><span class="pfm-seg" role="radiogroup" aria-label="Giao diện">${seg}</span></div>
       ${
         canInstall
@@ -30159,6 +30200,9 @@ function onPfmClick(el) {
   else if (what === "install") {
     if (el.dataset.how === "prompt") runInstallPrompt("profile");
     else openInstallSheet("profile");
+  } else if (what === "notify") {
+    closeModal("modal-profile");
+    openNotifyPage("profile");
   } else if (what === "names") {
     closeModal("modal-profile");
     if (myClaim()) goToGroupCard("members-list");
@@ -32554,6 +32598,7 @@ function openGroupSubpage(kind) {
   sub.classList.remove("hidden");
   window.scrollTo(0, 0);
   if (kind === "features") renderFeaturesPage();
+  else if (kind === "notify") renderNotifyPage();
   else renderRolesPage();
 }
 
@@ -32743,7 +32788,7 @@ function bindGroupSubpages() {
   });
   const sub = document.getElementById("group-subpage");
   sub?.addEventListener("click", (e) => {
-    if (e.target.closest("[data-gs-back]")) return closeGroupSubpage();
+    if (e.target.closest("[data-gs-back]")) return sub.dataset.kind === "notify" ? notifyBack() : closeGroupSubpage();
     const who = e.target.closest("[data-role-i]");
     if (who) openRoleSheet(Number(who.dataset.roleI));
   });
@@ -32856,4 +32901,829 @@ function bindSdEvents() {
   bindBatchEdit();
   bindSdPeople();
   bindGroupSubpages();
+  bindNotifyEvents();
+}
+
+// ---------- Quỹ: khoản quỹ phải được người đó xác nhận (18/12/2026, mẫu Q1–Q4) ----------
+// The treasurer / Trưởng / Phó nhóm types in a deposit for someone: it counts at once but waits
+// for that person ("Chờ Tú xác nhận"). The person answers Đúng, or Không đúng with what they
+// really sent and a note; a writer then takes their number ("Sửa thành …") or answers with a
+// note, and the person is asked again. No answer in 7 days counts as right (api/fund_confirm.py).
+
+const fundAsk = { entry: null, ctx: "app", amount: null, replyFor: 0, pending: null, busy: false };
+
+function fundDayText(iso) {
+  return shortDateVi(String(iso || "").slice(0, 10));
+}
+
+function fundKindOf(h) {
+  return h.type || h.kind || "";
+}
+
+function fundWho(h) {
+  if (h.added_by) return h.added_by;
+  const r = String(h.added_role || "");
+  return r ? r.charAt(0).toUpperCase() + r.slice(1) : "Thủ quỹ";
+}
+
+function fundVerb(h) {
+  return fundKindOf(h) === "withdraw" ? "rút quỹ" : "nộp quỹ";
+}
+
+function fundAbs(h) {
+  return Math.abs(Number(h.amount) || 0);
+}
+
+function fundSaidText(h) {
+  return h.dispute_amount ? `Mình chuyển ${vnd(h.dispute_amount)}` : "Mình chưa chuyển";
+}
+
+// "12/12 · Hoàng ghi", "10/12 · Hoàng sửa 150.000đ → 200.000đ theo lời bạn"
+function fundRowSub(h, view) {
+  const who = fundWho(h);
+  const them = view === "member" ? "bạn" : h.member_name || "";
+  let tail = "";
+  if (h.source === "sepay") tail = "tiền về qua SePay";
+  else if (h.source === "claim") tail = view === "member" ? "bạn báo “Mình đã chuyển”" : `${them} báo đã chuyển`;
+  else if (h.confirm === "disputed") tail = `${who} ghi ${vnd(fundAbs(h))}`;
+  else if (h.fixed_from !== null && h.fixed_from !== undefined) tail = `${who} sửa ${vnd(h.fixed_from)} → ${vnd(fundAbs(h))} theo lời ${them}`;
+  else if (h.confirm_by === "leader" || h.confirm_by === "deputy") tail = `${who} tự ghi cho mình`;
+  else if (h.confirm) tail = `${who} ghi`;
+  else tail = h.note || "";
+  return [fundDayText(h.entry_date || h.date), tail].filter(Boolean).join(" · ");
+}
+
+function fundStatusHtml(h, view, mine) {
+  const c = h.confirm || "";
+  const name = h.member_name || "";
+  if (c === "pending") {
+    if (mine) return `<button type="button" class="sd-chipbtn is-pri fq-ask" data-fund-answer="${h.id}">${view === "member" ? "Chờ bạn xác nhận ›" : "Xác nhận ›"}</button>`;
+    const by = h.confirm_by === "member" ? (view === "member" ? "bạn" : name) : h.confirmer || "Trưởng nhóm";
+    return `<span class="sd-stt is-sky">Chờ ${escapeHtml(by)} xác nhận</span>`;
+  }
+  if (c === "disputed") {
+    return view === "member"
+      ? `<span class="sd-stt is-warn">Bạn báo sai · chờ ${escapeHtml(fundWho(h))} xem lại</span>`
+      : `<span class="sd-stt is-warn">${escapeHtml(h.confirm_by === "member" ? name : h.confirmer || "Trưởng nhóm")} báo sai</span>`;
+  }
+  if (c === "confirmed") {
+    if (h.confirm_by !== "member") return `<span class="sd-stt is-paid">✓ ${escapeHtml(h.confirmer || "Trưởng nhóm")} xác nhận</span>`;
+    return `<span class="sd-stt is-paid">✓ ${view === "member" ? "Bạn đã" : escapeHtml(name)} xác nhận</span>`;
+  }
+  if (c === "auto") return `<span class="sd-stt is-paid">✓ Coi như đúng sau ${Number(fundData()?.confirm_days) || 7} ngày</span>`;
+  if (h.source === "claim") return `<span class="sd-stt is-paid">✓ Tiền về, ${escapeHtml(fundWho(h))} xác nhận</span>`;
+  if (h.source === "sepay") return `<span class="sd-stt is-paid">✓ Tiền về, app tự ghi</span>`;
+  return "";
+}
+
+function fundHistoryButtonText(f) {
+  const review = (f?.history || []).filter((h) => h.confirm === "disputed").length;
+  return review ? `Lịch sử quỹ · ${review} cần xem lại` : "Lịch sử quỹ";
+}
+
+function fundTodoIds(kind) {
+  return new Set((fundData()?.todo || []).filter((t) => t.todo === kind).map((t) => t.id));
+}
+
+function fundSessionTitle(t) {
+  const s = String(t || "Buổi chơi");
+  return /^buổi/i.test(s) ? s : `Buổi ${s}`;
+}
+
+// One row of Lịch sử quỹ (view "writer") or Quỹ của bạn (view "member").
+function fundRowHtml(h, view, f) {
+  const kind = fundKindOf(h);
+  if (kind === "session" || kind === "session_me") {
+    const signed = kind === "session" ? -Number(h.charged || 0) : Number(h.amount) || 0;
+    const sub =
+      kind === "session"
+        ? `Trừ quỹ ${h.people} người${h.cash ? ` · thủ quỹ chi ${vnd(-h.cash)}` : ""}`
+        : signed < 0
+        ? "Trừ quỹ phần của bạn"
+        : "Bạn đã ứng tiền buổi này";
+    return `<div class="ios-row fq-row is-tap" role="button" tabindex="0" data-fund-open-session="${h.session_id}">
+      <span class="ios-ico is-sky">${iconImg("calendar")}</span>
+      <span class="ios-text"><b>${escapeHtml(fundSessionTitle(h.title))}</b><small>${escapeHtml(sub)}</small></span>
+      <span class="fq-amt ${signed < 0 ? "is-dn" : "is-up"}">${signed < 0 ? "−" : "+"}${vnd(Math.abs(signed))}</span></div>`;
+  }
+  const up = kind !== "withdraw";
+  const title = view === "member" ? (up ? "Nộp quỹ" : "Rút quỹ") : `${h.member_name || "?"} ${fundVerb(h)}`;
+  const mine = view === "member" ? h.confirm === "pending" && h.confirm_by === "member" : fundTodoIds("confirm").has(h.id);
+  const st = fundStatusHtml(h, view, mine);
+  const tap = view === "writer" && f?.can_write;
+  let disp = "";
+  if (view === "writer" && h.confirm === "disputed" && f?.can_write) {
+    const who = h.confirm_by === "member" ? h.member_name || "" : h.confirmer || "Trưởng nhóm";
+    const reply =
+      fundAsk.replyFor === h.id
+        ? `<div class="fq-reply"><textarea id="fq-reply-text" rows="2" maxlength="160" placeholder="Trả lời ${escapeHtml(who)}…"></textarea>
+            <button type="button" class="sd-chipbtn is-pri" data-fq-reply-send="${h.id}">Gửi</button></div>`
+        : "";
+    disp = `<div class="fq-disp">${escapeHtml(who)}: <b>“${escapeHtml(h.dispute_note || fundSaidText(h))}”</b>
+      <div class="fq-disp-acts"><button type="button" class="sd-chipbtn is-pri" data-fq-fix="${h.id}">${
+        h.dispute_amount ? `Sửa thành ${vnd(h.dispute_amount)}` : "Bỏ khoản này"
+      }</button><button type="button" class="sd-chipbtn" data-fq-reply="${h.id}">Trả lời</button></div>${reply}</div>`;
+  }
+  return `<div class="ios-row fq-row${tap ? " is-tap" : ""}"${tap ? ` role="button" tabindex="0" data-fq-row="${h.id}"` : ""}>
+      <span class="ios-ico is-rose">${iconImg("piggy")}</span>
+      <span class="ios-text"><b>${escapeHtml(title)}</b><small>${escapeHtml(fundRowSub(h, view))}</small>${st ? `<span class="fq-st">${st}</span>` : ""}</span>
+      <span class="fq-amt ${up ? "is-up" : "is-dn"}">${up ? "+" : "−"}${vnd(fundAbs(h))}</span></div>${disp}`;
+}
+
+// Mẫu Q1: Lịch sử quỹ of the treasurer / Trưởng / Phó nhóm.
+function openFundHistory() {
+  fundAsk.replyFor = 0;
+  renderFundHistorySheet();
+  openModal("modal-fund-history");
+}
+
+function renderFundHistorySheet() {
+  const body = document.getElementById("fund-history-body");
+  const f = fundData();
+  if (!body || !f) return;
+  // Mẫu Q1: what needs someone comes first (said to be wrong, then waiting), then by date.
+  const rank = (h) => (h.confirm === "disputed" ? 0 : h.confirm === "pending" ? 1 : 2);
+  const rows = (f.history || []).map((h, i) => [h, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([h]) => h);
+  const waiting = rows.filter((h) => h.confirm === "pending").length;
+  const review = rows.filter((h) => h.confirm === "disputed").length;
+  const parts = [`Quỹ đang giữ <b>${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}</b>`];
+  if (waiting) parts.push(`${waiting} khoản chờ xác nhận`);
+  if (review) parts.push(`<b class="fq-warn">${review} khoản cần xem lại</b>`);
+  body.innerHTML = `<p class="fq-note">${parts.join(" · ")}</p>${
+    rows.length
+      ? `<div class="ios-list fq-list">${rows.map((h) => fundRowHtml(h, "writer", f)).join("")}</div>`
+      : `<p class="muted small">Chưa có khoản nào.</p>`
+  }`;
+}
+
+// Mẫu Q4: "Quỹ của bạn", a page inside Nhóm → Quỹ · Cầu for a member phone.
+function openMyFundPage() {
+  const pane = document.getElementById("group-pane-money");
+  const sub = document.getElementById("money-subpage");
+  if (!pane || !sub) return;
+  if (typeof setGroupSub === "function" && pane.classList.contains("hidden")) setGroupSub("money");
+  if (!pane.classList.contains("is-sub")) pushLayer({ kind: "moneysub" });
+  pane.classList.add("is-sub");
+  sub.classList.remove("hidden");
+  window.scrollTo(0, 0);
+  renderMyFundPage();
+}
+
+function closeMoneySubpage(fromHistory = false) {
+  const pane = document.getElementById("group-pane-money");
+  if (!pane || !pane.classList.contains("is-sub")) return;
+  if (fromHistory !== true) dropLayer((l) => l.kind === "moneysub");
+  pane.classList.remove("is-sub");
+  document.getElementById("money-subpage")?.classList.add("hidden");
+}
+
+function renderMyFundPage() {
+  const box = document.getElementById("money-subpage");
+  const f = fundData();
+  if (!box || box.classList.contains("hidden")) return;
+  const mine = f?.members?.[0];
+  const holder = f?.holder ? `thủ quỹ ${f.holder.name}` : "chưa chọn thủ quỹ";
+  const head = `<button type="button" class="gs-back" data-ms-back>‹ Quỹ · Cầu</button>
+    <h2 class="gs-title">Quỹ của bạn</h2><p class="gs-sub">${escapeHtml(mine ? `${mine.name} · ${holder}` : holder)}</p>`;
+  if (!f || !f.private_view) {
+    box.innerHTML = head + `<p class="muted small">Đang tải…</p>`;
+    return;
+  }
+  if (!mine) {
+    const options = (f.names || [])
+      .map((n) => `<option value="${Number(n.member_id)}" ${n.taken ? "disabled" : ""}>${escapeHtml(n.name)}${n.taken ? " (đã có máy mở)" : ""}</option>`)
+      .join("");
+    box.innerHTML = `${head}
+      <div class="fund-pick">
+        <p><strong>Bạn là ai trong nhóm?</strong> Chọn tên để xem số dư quỹ của bạn. Số dư từng người chỉ host và thủ quỹ xem hết; mỗi tên mở trên 1 máy.</p>
+        <div class="fund-pick-row">
+          <select id="fq-pick-name" aria-label="Tên của bạn"><option value="">Chọn tên…</option>${options}</select>
+          <button type="button" class="btn btn-primary btn-sm" data-fq-me>Đây là mình</button>
+        </div>
+        <p class="muted small">Chọn nhầm thì nhờ thủ quỹ bấm “Mở lại” ở Link sổ quỹ.</p>
+      </div>`;
+    return;
+  }
+  const bal = Number(mine.balance) || 0;
+  const avg = Number(mine.avg_cost) || 0;
+  const left = bal < 0 ? `đang thiếu ${vnd(-bal)}` : bal > 0 && avg > 0 ? `đủ khoảng ${Math.floor(bal / avg)} buổi` : bal > 0 ? "" : "chưa có tiền quỹ";
+  const line = [left, `quỹ nhóm đang giữ ${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}`].filter(Boolean).join(" · ");
+  const payBtn =
+    f.share_token && (bal < 0 || mine.suggest)
+      ? `<button type="button" class="btn btn-primary btn-sm fq-pay" data-fund-open-book>Nộp quỹ bằng mã QR</button>`
+      : "";
+  const rows = f.history || [];
+  box.innerHTML = `${head}
+    <div class="fq-bal${bal < 0 ? " is-neg" : ""}"><small>Số dư của bạn</small><b>${bal < 0 ? "−" : ""}${vnd(Math.abs(bal))}</b><span>${escapeHtml(line)}</span></div>
+    ${payBtn}
+    <div class="ios-sec"><span>Lịch sử</span></div>
+    ${rows.length ? `<div class="ios-list fq-list">${rows.map((h) => fundRowHtml(h, "member", f)).join("")}</div>` : `<p class="muted small">Chưa có khoản nào.</p>`}`;
+}
+
+// Mẫu Q2: "Xác nhận khoản quỹ". ctx "app" (in the group) or "public" (the Sổ quỹ link page).
+function openFundConfirm(id, ctx = "app") {
+  const list = ctx === "public" ? fundPublic.data?.me?.history || [] : [...(fundData()?.todo || []), ...(fundData()?.history || [])];
+  const entry = list.find((h) => Number(h.id) === Number(id) && fundKindOf(h) !== "session");
+  if (!entry) return showToast("Khoản quỹ này đã được xác nhận rồi.");
+  fundAsk.entry = entry;
+  fundAsk.ctx = ctx;
+  renderFundConfirm();
+  openModal("modal-fund-confirm");
+}
+
+function fundTimeText(at) {
+  const m = String(at || "").match(/(\d{2}):(\d{2})/);
+  return m ? `${m[1]}:${m[2]}` : "";
+}
+
+function renderFundConfirm() {
+  const body = document.getElementById("fund-confirm-body");
+  const e = fundAsk.entry;
+  if (!body || !e) return;
+  const who = fundWho(e);
+  const role = e.added_role ? ` (${e.added_role})` : "";
+  const forMember = e.confirm_by === "member";
+  const verb = fundVerb(e);
+  const label = forMember ? `${who}${role} ghi bạn ${fundKindOf(e) === "withdraw" ? "rút" : "nộp"}` : `${who}${role} tự ghi ${verb} cho mình`;
+  // "12/12 lúc 20:15": the time only when it was typed in on the day it is for.
+  const day = String(e.entry_date || e.date || "").slice(0, 10);
+  const at = String(e.asked_at || e.created_at || "");
+  const time = at.slice(0, 10) === day ? fundTimeText(at) : "";
+  const by = [`${fundDayText(day)}${time ? ` lúc ${time}` : ""}`, e.note ? `“${e.note}”` : ""].filter(Boolean).join(" · ");
+  const extra = e.reply_note
+    ? `<div class="fq-by fq-by-reply">${escapeHtml(who)} trả lời: “${escapeHtml(e.reply_note)}”</div>`
+    : e.fixed_from !== null && e.fixed_from !== undefined
+    ? `<div class="fq-by">Đã sửa từ ${vnd(e.fixed_from)} theo lời ${forMember ? "bạn" : e.confirmer || ""}</div>`
+    : "";
+  // Balance: the entry already counts, so "before → now".
+  let facts = "";
+  const signed = fundKindOf(e) === "withdraw" ? -fundAbs(e) : fundAbs(e);
+  let bal = null;
+  let whose = "Quỹ của bạn";
+  if (fundAsk.ctx === "public") bal = fundPublic.data?.me?.balance;
+  else {
+    const m = (fundData()?.members || []).find((x) => Number(x.member_id) === Number(e.member_id));
+    if (m) bal = m.balance;
+    if (!forMember) whose = `Quỹ của ${e.member_name || ""}`;
+  }
+  const plain = (n) => `${n < 0 ? "−" : ""}${vnd(Math.abs(n))}`;
+  if (bal !== null && bal !== undefined) facts = `<div class="fq-facts"><span>${escapeHtml(whose)}</span><b>${plain(bal - signed)} → ${plain(bal)}</b></div>`;
+  body.innerHTML = `
+    <div class="fq-amtbox"><small>${escapeHtml(label)}</small><div class="fq-big">${vnd(fundAbs(e))}</div><div class="fq-by">${escapeHtml(by)}</div>${extra}</div>
+    ${facts}
+    <div class="fq-two"><button type="button" class="btn btn-secondary fq-btn" data-fq-no>Không đúng</button><button type="button" class="btn btn-primary fq-btn" data-fq-yes ${fundAsk.busy ? "disabled" : ""}>Đúng</button></div>
+    <p class="fq-foot">Không trả lời trong ${Number(fundData()?.confirm_days) || 7} ngày thì app coi như đúng.</p>`;
+}
+
+function afterFundUpdate(data) {
+  fundState.data = data;
+  renderFundCard();
+  if (!document.getElementById("modal-fund-history")?.classList.contains("hidden")) renderFundHistorySheet();
+  renderMyFundPage();
+  renderBellBadge();
+  if (!document.getElementById("modal-bell")?.classList.contains("hidden")) renderBell();
+  refreshSessionFund(true);
+}
+
+async function answerFund(yes) {
+  const e = fundAsk.entry;
+  if (!e || fundAsk.busy) return;
+  if (!yes) {
+    closeModal("modal-fund-confirm");
+    return openFundDispute();
+  }
+  fundAsk.busy = true;
+  renderFundConfirm();
+  try {
+    if (fundAsk.ctx === "public") {
+      fundPublic.data = await fundPublicApi(`/api/public/fund/${fundPublic.token}/me/entries/${e.id}/confirm`, {
+        method: "POST",
+        body: JSON.stringify({ device_key: signupDeviceKey() }),
+      });
+      renderPublicFund();
+    } else {
+      afterFundUpdate(await api(`/api/fund/entries/${e.id}/confirm`, { method: "POST", body: JSON.stringify({}) }));
+    }
+    closeModal("modal-fund-confirm");
+    showToast("Đã xác nhận khoản quỹ ✓");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    fundAsk.busy = false;
+  }
+}
+
+// Mẫu Q3: "Không đúng ở đâu?" — what the person really sent (Chưa chuyển = 0) and a note.
+function fundDisputeChips(e) {
+  const recorded = fundAbs(e);
+  const pool = [Number(fundData()?.monthly_amount) || 0, 50000, 100000, 200000, 300000, 500000, 1000000].filter((a) => a > recorded);
+  const next = pool.length ? Math.min(...pool) : recorded * 2;
+  return [0, recorded, next].filter((a, i, all) => all.indexOf(a) === i);
+}
+
+function openFundDispute() {
+  const e = fundAsk.entry;
+  if (!e) return;
+  fundAsk.amount = null;
+  const who = fundWho(e);
+  const forMember = e.confirm_by === "member";
+  const body = document.getElementById("fund-dispute-body");
+  body.innerHTML = `
+    <div class="fq-amtbox">
+      <small>${forMember ? `Bạn đã ${fundKindOf(e) === "withdraw" ? "nhận lại từ" : "chuyển cho"} ${escapeHtml(who)}` : "Số đúng là"}</small>
+      <label class="fq-big fq-big-input"><input id="fq-dispute-amount" type="text" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Số tiền đúng" /><span>đ</span></label>
+      <div class="fq-chips">${fundDisputeChips(e)
+        .map((a) => `<button type="button" class="fq-chip" data-fq-amt="${a}">${a ? vnd(a) : "Chưa chuyển"}</button>`)
+        .join("")}</div>
+    </div>
+    <label class="fq-txt"><small>Ghi cho ${escapeHtml(who)}</small><textarea id="fq-dispute-note" rows="2" maxlength="160" placeholder="VD: Mình chuyển 2 lần 100k ngày 10 và 12/12"></textarea></label>
+    <button type="button" class="btn btn-primary sf-submit fq-send" data-fq-send disabled>Gửi cho ${escapeHtml(who)}</button>
+    <p class="fq-foot">${escapeHtml(who)} sửa xong, bạn xác nhận lại một lần nữa.</p>`;
+  openModal("modal-fund-dispute");
+}
+
+function syncFundDispute() {
+  const body = document.getElementById("fund-dispute-body");
+  if (!body) return;
+  body.querySelectorAll("[data-fq-amt]").forEach((b) => b.classList.toggle("is-on", fundAsk.amount !== null && Number(b.dataset.fqAmt) === fundAsk.amount));
+  const send = body.querySelector("[data-fq-send]");
+  if (send) send.disabled = fundAsk.amount === null || fundAsk.busy;
+}
+
+async function sendFundDispute() {
+  const e = fundAsk.entry;
+  if (!e || fundAsk.amount === null || fundAsk.busy) return;
+  const note = (document.getElementById("fq-dispute-note")?.value || "").trim();
+  fundAsk.busy = true;
+  syncFundDispute();
+  try {
+    if (fundAsk.ctx === "public") {
+      fundPublic.data = await fundPublicApi(`/api/public/fund/${fundPublic.token}/me/entries/${e.id}/dispute`, {
+        method: "POST",
+        body: JSON.stringify({ device_key: signupDeviceKey(), amount: fundAsk.amount, note }),
+      });
+      renderPublicFund();
+    } else {
+      afterFundUpdate(await api(`/api/fund/entries/${e.id}/dispute`, { method: "POST", body: JSON.stringify({ amount: fundAsk.amount, note }) }));
+    }
+    closeModal("modal-fund-dispute");
+    showToast(`Đã gửi cho ${fundWho(e)}\nSửa xong bạn xác nhận lại nhé`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    fundAsk.busy = false;
+    syncFundDispute();
+  }
+}
+
+async function fixFundEntry(id) {
+  const h = (fundData()?.history || []).find((x) => x.id === id);
+  if (!h) return;
+  if (!h.dispute_amount && !confirm(`${h.member_name || "Bạn này"} báo chưa chuyển. Bỏ khoản ${vnd(fundAbs(h))} này?`)) return;
+  try {
+    afterFundUpdate(await api(`/api/fund/entries/${id}/fix`, { method: "POST", body: JSON.stringify({}) }));
+    showToast(h.dispute_amount ? `Đã sửa thành ${vnd(h.dispute_amount)}\n${h.member_name || ""} sẽ xác nhận lại` : "Đã bỏ khoản này");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function replyFundEntry(id) {
+  const note = (document.getElementById("fq-reply-text")?.value || "").trim();
+  if (!note) return showToast("Viết vài chữ trả lời trước nhé");
+  try {
+    fundAsk.replyFor = 0;
+    afterFundUpdate(await api(`/api/fund/entries/${id}/reply`, { method: "POST", body: JSON.stringify({ note }) }));
+    showToast("Đã gửi trả lời\nBạn ấy sẽ xác nhận lại");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function deleteFundEntryFromSheet(id) {
+  const h = (fundData()?.history || []).find((x) => x.id === id);
+  if (!h) return;
+  openActionSheet(`${h.member_name || ""} ${fundVerb(h)} ${vnd(fundAbs(h))}`, [
+    {
+      label: "Xoá khoản này",
+      sub: "Ghi nhầm thì xoá rồi ghi lại",
+      run: () => {
+        if (!confirm("Xoá khoản nộp/rút này?")) return;
+        api(`/api/fund/entries/${id}`, { method: "DELETE" })
+          .then((data) => {
+            afterFundUpdate(data);
+            showToast("Đã xoá.");
+          })
+          .catch((err) => showToast(err.message));
+      },
+    },
+  ]);
+}
+
+// Bell (mẫu N1): "Xác nhận khoản quỹ" for this phone, "… báo sai" for the writers.
+function fundBellItems() {
+  const out = [];
+  for (const t of fundData()?.todo || []) {
+    if (t.todo === "confirm") {
+      const sub = t.confirm_by === "member" ? `${fundWho(t)} ghi bạn ${fundVerb(t)} ${vnd(t.amount)}` : `${fundWho(t)} tự ghi ${fundVerb(t)} ${vnd(t.amount)}`;
+      out.push({ section: "todo", counts: true, icon: "piggy", tone: "rose", label: "Xác nhận khoản quỹ", sub: `${sub} · ${fundDayText(t.entry_date)}`, run: () => openFundConfirm(t.id) });
+    } else if (t.todo === "dispute") {
+      out.push({
+        section: "todo",
+        counts: true,
+        icon: "piggy",
+        tone: "rose",
+        label: `${t.confirm_by === "member" ? t.member_name : t.confirmer} báo sai khoản quỹ`,
+        sub: `${fundDayText(t.entry_date)} · ${t.dispute_amount ? `đã chuyển ${vnd(t.dispute_amount)}` : "chưa chuyển"}`,
+        run: () => openFundHistory(),
+      });
+    }
+  }
+  return out;
+}
+
+// A notification opens /?quyxn=<id>&g=<group> (confirm) or /?quysua=<id>&g=<group> (look again).
+function openFundFromPush() {
+  const params = new URLSearchParams(location.search);
+  const ask = params.get("quyxn");
+  const fix = params.get("quysua");
+  if (!ask && !fix) return;
+  const groupId = Number(params.get("g")) || 0;
+  ["quyxn", "quysua", "g"].forEach((k) => params.delete(k));
+  const q = params.toString();
+  history.replaceState(null, "", location.pathname + (q ? `?${q}` : "") + location.hash);
+  fundAsk.pending = { id: Number(ask || fix) || 0, mode: ask ? "ask" : "fix", groupId };
+  trackMonetizationEvent("fund_confirm", ask ? "push_open" : "push_fix");
+  if (groupId && state.group && state.group.id !== groupId) {
+    if (getSavedGroups().some((g) => g.id === groupId)) return void switchToGroup(groupId).then(runPendingFundOpen);
+    fundAsk.pending = null;
+    return showToast("Thông báo này của một nhóm khác, máy này chưa vào nhóm đó.");
+  }
+  runPendingFundOpen();
+}
+
+function runPendingFundOpen() {
+  const p = fundAsk.pending;
+  const f = fundData();
+  if (!p || !f || !state.group) return;
+  if (p.groupId && state.group.id !== p.groupId) return;
+  fundAsk.pending = null;
+  switchTab("members");
+  if (p.mode === "fix") return f.private_view ? openMyFundPage() : openFundHistory();
+  if ((f.todo || []).some((t) => t.id === p.id && t.todo === "confirm")) return openFundConfirm(p.id);
+  if (f.private_view) openMyFundPage();
+  showToast("Khoản quỹ này đã được xác nhận rồi.");
+}
+
+async function pickMyFundNameOnPage() {
+  const id = Number(document.getElementById("fq-pick-name")?.value) || 0;
+  if (!id) return showToast("Chọn tên của bạn trước nhé");
+  try {
+    afterFundUpdate(await api("/api/fund/me", { method: "POST", body: JSON.stringify({ member_id: id, device_key: signupDeviceKey() }) }));
+    showToast("Đã mở quỹ của bạn ✓");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function onFundListClick(e) {
+  const answer = e.target.closest("[data-fund-answer]");
+  if (answer) return openFundConfirm(Number(answer.dataset.fundAnswer));
+  const fix = e.target.closest("[data-fq-fix]");
+  if (fix) return fixFundEntry(Number(fix.dataset.fqFix));
+  const reply = e.target.closest("[data-fq-reply]");
+  if (reply) {
+    fundAsk.replyFor = Number(reply.dataset.fqReply);
+    renderFundHistorySheet();
+    return document.getElementById("fq-reply-text")?.focus();
+  }
+  const send = e.target.closest("[data-fq-reply-send]");
+  if (send) return replyFundEntry(Number(send.dataset.fqReplySend));
+  if (e.target.closest(".fq-disp")) return;
+  const open = e.target.closest("[data-fund-open-session]");
+  if (open) {
+    closeModal("modal-fund-history");
+    return openSession(Number(open.dataset.fundOpenSession))
+      .then(() => switchTab("session"))
+      .catch((err) => showToast(err.message));
+  }
+  const row = e.target.closest("[data-fq-row]");
+  if (row) deleteFundEntryFromSheet(Number(row.dataset.fqRow));
+}
+
+function bindFundConfirmEvents() {
+  document.getElementById("fund-history-body")?.addEventListener("click", onFundListClick);
+  const page = document.getElementById("money-subpage");
+  page?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-ms-back]")) return closeMoneySubpage();
+    if (e.target.closest("[data-fq-me]")) return pickMyFundNameOnPage();
+    if (e.target.closest("[data-fund-open-book]")) {
+      const token = fundData()?.share_token;
+      if (token) openPublicFund(token);
+      return;
+    }
+    onFundListClick(e);
+  });
+  document.getElementById("fund-confirm-body")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-fq-yes]")) return answerFund(true);
+    if (e.target.closest("[data-fq-no]")) return answerFund(false);
+  });
+  const dispute = document.getElementById("fund-dispute-body");
+  dispute?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-fq-amt]");
+    if (chip) {
+      fundAsk.amount = Number(chip.dataset.fqAmt) || 0;
+      const input = document.getElementById("fq-dispute-amount");
+      if (input) {
+        input.value = fundAsk.amount ? fundAsk.amount.toLocaleString("vi-VN").replace(/,/g, ".") : "0";
+        input.style.setProperty("--len", String(Math.max(1, input.value.length)));
+      }
+      return syncFundDispute();
+    }
+    if (e.target.closest("[data-fq-send]")) return sendFundDispute();
+  });
+  dispute?.addEventListener("input", (e) => {
+    if (e.target.id !== "fq-dispute-amount") return;
+    formatMoneyField(e.target);
+    fundAsk.amount = e.target.value === "" ? null : moneyDigits(e.target.value);
+    syncFundDispute();
+  });
+  document.getElementById("fund-public-body")?.addEventListener("click", (e) => {
+    const answer = e.target.closest("[data-fund-answer]");
+    if (answer) openFundConfirm(Number(answer.dataset.fundAnswer), "public");
+  });
+}
+
+// ----- Mẫu N0–N3 (18/12/2026): một trang Thông báo cho cả máy -----
+// Each kind keeps its own switch: the server topics turn / stock / fund of this group, and the
+// open-tour push of each tournament this phone registered in. The page lives in Nhóm → Cài đặt
+// (N2); it opens from ⋯ on the profile (N0), from the bell card (N1) and, for a phone that is not
+// logged in, from a row in Nhóm → Cài đặt. The scattered "Bật báo / Bật nhắc" rows stay for a
+// phone that has not turned that kind on, and go once it has (N3).
+const NOTIFY_SEEN_KEY = "smashpay.notifySeen";
+const notifyState = { from: "setup", tours: [], toursFor: null, busy: false, isNew: false };
+
+function notifyAvailable() {
+  return Boolean(state.group) && pushState.enabled && pushState.groupId === state.group.id && pushSupport() !== "no";
+}
+
+function notifyBlocked() {
+  return pushSupport() === "ok" && Notification.permission === "denied";
+}
+
+function notifyIsNew() {
+  try {
+    return !localStorage.getItem(NOTIFY_SEEN_KEY);
+  } catch (_) {
+    return false;
+  }
+}
+
+// The kinds this phone can be told about, in the order of mẫu N2.
+function notifyRows() {
+  const rows = [];
+  if (groupFeatureOn("ranking")) rows.push({ key: "turn", icon: "pairs", tone: "is-lilac", label: "Đến lượt bạn lên sân", sub: "Khi Chia cặp xếp bạn vào sân", ask: "đến lượt bạn lên sân", on: pushState.subscribed });
+  if (groupFeatureOn("stock")) rows.push({ key: "stock", icon: "tube-low", tone: "is-mint", label: "Kho cầu sắp hết", sub: "Trước buổi tới 2 ngày và 1 ngày, không báo ban đêm", ask: "kho cầu sắp hết", on: pushState.stock });
+  const f = fundData();
+  if (groupFeatureOn("fund") && f && f.has_fund) rows.push({ key: "fund", icon: "piggy", tone: "is-rose", label: "Quỹ của bạn", sub: "Thủ quỹ ghi khoản cần bạn xác nhận, hoặc sửa theo lời bạn", ask: "có khoản quỹ cần bạn xác nhận", on: pushState.fund, fresh: true });
+  const tours = notifyState.tours;
+  if (tours.length) rows.push({ key: "tour", icon: "medal", tone: "is-amber", label: "Giải đấu bạn đăng ký", sub: `“Mời bạn vào sân” · ${tours.length} giải`, ask: "tới trận ở giải bạn đăng ký", on: tours.some((t) => t.subscribed) });
+  return rows;
+}
+
+function notifyStatusLine() {
+  if (pushSupport() === "ios-install") return "Cài SmashPay ra màn hình chính để nhận";
+  if (notifyBlocked()) return "Trình duyệt đang chặn thông báo";
+  const n = notifyRows().filter((r) => r.on).length;
+  return n ? `Đang bật · ${n} loại` : "Chưa bật";
+}
+
+// Open tournaments this phone registered in that still play: their push lives per tournament.
+async function loadNotifyTours(force = false) {
+  const tokens = myOpenTourTokens().slice(0, 10);
+  const key = tokens.join(",");
+  if (!force && notifyState.toursFor === key) return;
+  notifyState.toursFor = key;
+  if (!tokens.length) {
+    notifyState.tours = [];
+    return;
+  }
+  const rows = await Promise.all(
+    tokens.map(async (token) => {
+      try {
+        const res = await fetch(`/api/public/open-tours/${encodeURIComponent(token)}/push`, { headers: { "X-Device-Key": signupDeviceKey() } });
+        if (!res.ok) return null;
+        const b = await res.json();
+        return b.enabled && b.can ? { token, subscribed: Boolean(b.subscribed), key: b.public_key || "" } : null;
+      } catch (_) {
+        return null;
+      }
+    })
+  );
+  notifyState.tours = rows.filter(Boolean);
+  if (pushSupport() === "ok" && Notification.permission !== "granted") notifyState.tours.forEach((t) => (t.subscribed = false));
+}
+
+function renderNotifySetupRow() {
+  const row = document.getElementById("notify-setup-row");
+  if (!row) return;
+  const show = notifyAvailable() && notifyRows().length > 0;
+  row.classList.toggle("hidden", !show);
+  const sub = document.getElementById("notify-setup-sub");
+  if (show && sub) sub.textContent = notifyStatusLine();
+}
+
+function notifyRefreshAll() {
+  renderNotifySetupRow();
+  renderPushCard();
+  renderShuttleRemind();
+  drawNotifyPage();
+  if (!document.getElementById("modal-bell")?.classList.contains("hidden")) renderBell();
+}
+
+function openNotifyPage(from = "setup") {
+  if (!state.group) return;
+  notifyState.from = from;
+  notifyState.isNew = notifyIsNew();
+  try {
+    localStorage.setItem(NOTIFY_SEEN_KEY, "1");
+  } catch (_) {}
+  switchTab("members");
+  setGroupSub("setup");
+  openGroupSubpage("notify");
+  trackMonetizationEvent("push", `page_${from}`);
+}
+
+function notifyBack() {
+  const from = notifyState.from;
+  closeGroupSubpage();
+  if (from !== "profile") return;
+  openProfilePage()
+    .then(() => {
+      if (!document.getElementById("modal-profile")?.classList.contains("hidden")) openPfMore();
+    })
+    .catch(() => {});
+}
+
+function drawNotifyPage() {
+  const box = document.getElementById("group-subpage");
+  if (!box || box.dataset.kind !== "notify" || box.classList.contains("hidden")) return;
+  const support = pushSupport();
+  const blocked = notifyBlocked();
+  const me = getMe();
+  const rows = notifyRows();
+  const on = rows.filter((r) => r.on).length;
+  const canTour = support === "ok" && !blocked && !notifyState.busy;
+  const canGroup = canTour && Boolean(me);
+  const groupName = state.group?.name || "nhóm";
+  const sub = me ? `Trên máy này · cho ${pairingMemberName(me)} trong ${groupName}` : `Trên máy này · trong ${groupName}`;
+  let top = "";
+  if (support === "ios-install") {
+    top = `<div class="nt-ask"><div class="nt-ask-h">${iconImg("bell")}<b>Cài SmashPay ra màn hình chính</b></div>
+      <p>iPhone chỉ nhận thông báo khi SmashPay đã ở màn hình chính. Cài xong mở app là vào luôn nhóm, bật ở đây.</p>
+      <div class="nt-ask-row"><button type="button" class="btn btn-primary" data-install="sheet">Cài app — 10 giây</button></div></div>`;
+  } else if (blocked) {
+    top = `<p class="nt-warn">Trình duyệt đang chặn thông báo của SmashPay. Mở cài đặt trang (ổ khóa cạnh địa chỉ) → cho phép <em>Thông báo</em>, rồi tải lại trang.</p>`;
+  } else if (!me) {
+    top = `<div class="ios-sec sd-sec"><span>Bạn là ai trong nhóm?</span></div>
+      <div class="ios-list nt-me"><div class="ios-row gs-row"><span class="ios-text"><b>Chọn tên của bạn</b><small>Để app biết báo cho ai</small></span>${pushMeSelect("notify-me-select")}</div></div>`;
+  }
+  const rowHtml = (r) => {
+    const can = r.key === "tour" ? canTour : canGroup;
+    return `<label class="ios-row gs-row has-sub"><span class="ios-ico ${r.tone}">${iconImg(r.icon)}</span>
+      <span class="ios-text"><b>${escapeHtml(r.label)}${r.fresh && notifyState.isNew ? `<span class="nt-new">MỚI</span>` : ""}</b><small>${escapeHtml(r.sub)}</small></span>
+      <input type="checkbox" class="sf-switch gs-switch" data-notify="${r.key}" ${r.on ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(r.label)}" /></label>`;
+  };
+  const masterCan = rows.length > 0 && (on > 0 ? !notifyState.busy : canGroup || (canTour && rows.some((r) => r.key === "tour")));
+  box.innerHTML = `<button type="button" class="gs-back" data-gs-back>${notifyState.from === "profile" ? "‹ Cài đặt của bạn" : "‹ Cài đặt"}</button>
+    <h2 class="gs-title">Thông báo</h2><p class="gs-sub">${escapeHtml(sub)}</p>
+    ${top}
+    <div class="ios-list nt-master"><label class="ios-row gs-row"><span class="ios-ico is-mint">${iconImg("bell")}</span>
+      <span class="ios-text"><b>Thông báo trên máy này</b><small>${on ? `Đang bật · ${on} loại` : "Đang tắt"}</small></span>
+      <input type="checkbox" class="sf-switch gs-switch" data-notify="all" ${on ? "checked" : ""} ${masterCan ? "" : "disabled"} aria-label="Thông báo trên máy này" /></label></div>
+    ${rows.length ? `<div class="ios-sec sd-sec"><span>Báo cho bạn khi</span></div><div class="ios-list">${rows.map(rowHtml).join("")}</div>` : ""}
+    <p class="gs-note nt-note">Không có quảng cáo trong thông báo. Mỗi máy bật riêng. iPhone cần <b>cài SmashPay ra màn hình chính</b> mới nhận được.</p>`;
+}
+
+async function renderNotifyPage() {
+  drawNotifyPage();
+  await loadNotifyTours();
+  drawNotifyPage();
+}
+
+async function notifyGroupOff(topic) {
+  const res = await fetch("/api/push/subscribe", { method: "DELETE", headers: pushHeaders(), body: JSON.stringify({ endpoint: "", topic }) });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Chưa tắt được.");
+  Object.assign(pushState, { subscribed: Boolean(body.subscribed), stock: Boolean(body.stock), fund: Boolean(body.fund) });
+}
+
+async function notifyToursOff() {
+  for (const t of notifyState.tours.filter((x) => x.subscribed)) {
+    await fetch(`/api/public/open-tours/${encodeURIComponent(t.token)}/push`, { method: "DELETE", headers: { "X-Device-Key": signupDeviceKey() } }).catch(() => {});
+    t.subscribed = false;
+  }
+}
+
+async function notifyTurnOn(key, notes) {
+  if (key === "tour") {
+    for (const t of notifyState.tours.filter((x) => !x.subscribed)) {
+      await pushSubscribe("match", { url: `/api/public/open-tours/${encodeURIComponent(t.token)}/push`, key: t.key || pushState.publicKey });
+      t.subscribed = true;
+    }
+    trackMonetizationEvent("push", "tour_on");
+    return;
+  }
+  const me = getMe();
+  if (!me) throw new Error("Chọn tên của bạn trước nhé.");
+  const body = await pushSubscribe(key);
+  Object.assign(pushState, { subscribed: Boolean(body.subscribed), stock: Boolean(body.stock), fund: Boolean(body.fund), memberId: body.member_id || me });
+  if (body.fund_note) notes.push(body.fund_note);
+  trackMonetizationEvent("push", key === "turn" ? "on" : `${key}_on`);
+}
+
+// key "all" = the switch at the top (mẫu N2): every kind shown here at once.
+async function notifyToggle(key, on) {
+  if (notifyState.busy) return;
+  const rows = notifyRows();
+  const label = rows.find((r) => r.key === key)?.label || "";
+  notifyState.busy = true;
+  drawNotifyPage();
+  const notes = [];
+  let failed = "";
+  try {
+    if (on) {
+      const keys = key === "all" ? rows.filter((r) => !r.on && (r.key === "tour" || getMe())).map((r) => r.key) : [key];
+      for (const k of keys) {
+        try {
+          await notifyTurnOn(k, notes);
+        } catch (err) {
+          failed = err.message || "Chưa bật được.";
+          if (key !== "all" || /cho phép/i.test(failed)) break;
+        }
+      }
+    } else if (key === "all") {
+      if (pushState.subscribed || pushState.stock || pushState.fund) await notifyGroupOff("all");
+      await notifyToursOff();
+      trackMonetizationEvent("push", "all_off");
+    } else if (key === "tour") {
+      await notifyToursOff();
+      trackMonetizationEvent("push", "tour_off");
+    } else {
+      await notifyGroupOff(key);
+      trackMonetizationEvent("push", key === "turn" ? "off" : `${key}_off`);
+    }
+  } catch (err) {
+    failed = err.message || "Chưa đổi được.";
+  } finally {
+    notifyState.busy = false;
+    notifyRefreshAll();
+  }
+  if (failed) return showToast(failed);
+  if (notes.length) return showToast(notes[0]);
+  const n = notifyRows().filter((r) => r.on).length;
+  if (key === "all") showToast(on ? `Đã bật thông báo trên máy này\n${n} loại` : "Đã tắt thông báo trên máy này");
+  else showToast(`${on ? "Đã bật" : "Đã tắt"} thông báo\n${label}`);
+}
+
+// N1: the card at the top of the bell, only while this phone has nothing on.
+function notifyAskHtml() {
+  if (!notifyAvailable() || notifyBlocked()) return "";
+  const rows = notifyRows();
+  if (!rows.length || rows.some((r) => r.on)) return "";
+  const asks = rows.map((r) => `<b>${escapeHtml(r.ask)}</b>`);
+  const list = asks.length > 1 ? `${asks.slice(0, -1).join(", ")}, ${asks[asks.length - 1]}` : asks[0];
+  if (pushSupport() === "ios-install") {
+    return `<div class="nt-ask"><div class="nt-ask-h">${iconImg("bell")}<b>Bật thông báo trên máy này</b></div>
+      <p>Biết ngay khi ${list} — kể cả khi đã tắt app. iPhone cần cài SmashPay ra màn hình chính trước.</p>
+      <div class="nt-ask-row"><button type="button" class="btn btn-primary" data-install="sheet">Cài app — 10 giây</button><button type="button" class="nt-link" data-notify-ask="page">Chọn từng loại ›</button></div></div>`;
+  }
+  return `<div class="nt-ask"><div class="nt-ask-h">${iconImg("bell")}<b>Bật thông báo trên máy này</b></div>
+    <p>Biết ngay khi ${list} — kể cả khi đã tắt app.</p>
+    <div class="nt-ask-row"><button type="button" class="btn btn-primary" data-notify-ask="on" ${notifyState.busy ? "disabled" : ""}>Bật thông báo</button><button type="button" class="nt-link" data-notify-ask="page">Chọn từng loại ›</button></div></div>`;
+}
+
+function onNotifyAsk(what) {
+  if (what === "on" && getMe()) {
+    trackMonetizationEvent("push", "ask_on");
+    return notifyToggle("all", true);
+  }
+  closeModal("modal-bell");
+  openNotifyPage("bell");
+}
+
+function bindNotifyEvents() {
+  document.getElementById("notify-setup-row")?.addEventListener("click", () => openNotifyPage("setup"));
+  const sub = document.getElementById("group-subpage");
+  sub?.addEventListener("change", (e) => {
+    const sw = e.target.closest?.("[data-notify]");
+    if (sw) {
+      notifyToggle(sw.dataset.notify, sw.checked);
+      return;
+    }
+    if (e.target.id === "notify-me-select" && e.target.value) {
+      setMe(Number(e.target.value));
+      drawNotifyPage();
+    }
+  });
 }

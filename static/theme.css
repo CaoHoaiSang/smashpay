@@ -6880,3 +6880,174 @@ body.feat-off-guest_fee #modal-session:not(.keep-guest-fee) #guest-fee-group { d
 .sd-pp-av .avatar-sm { width: 44px !important; height: 44px !important; font-size: 14px !important; }
 .sd-cbtn .sf-chev { color: inherit; }
 .sf-seg.pe-seg3.is-4, .is-4 > .sf-seg.pe-seg3 { grid-template-columns: repeat(2, 1fr); }
+
+/* ---------- 36. Khoản quỹ phải được người đó xác nhận (18/12/2026, owner approved mockups Q1–Q4) ---------- */
+#group-pane-money.is-sub > :not(#money-subpage) { display: none !important; }
+.fq-note { margin: -4px 4px 12px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.fq-note b { color: var(--text); }
+.fq-note b.fq-warn { color: #a35a00; }
+html[data-theme="dark"] .fq-note b.fq-warn { color: #ffd77a; }
+.fq-row { min-height: 62px; align-items: flex-start; padding-top: 10px; padding-bottom: 10px; gap: 12px; }
+.fq-row.is-tap { cursor: pointer; }
+.fq-row .ios-text small { white-space: normal; }
+.fq-st { display: block; margin-top: 4px; }
+.fq-st .sd-stt, .fq-st .sd-chipbtn { height: 26px; font-size: 12.5px; }
+.fq-amt { flex: none; font-weight: 800; white-space: nowrap; margin-top: 1px; }
+.fq-amt.is-up { color: var(--mint-text); }
+.fq-amt.is-dn { color: #c2412d; }
+html[data-theme="dark"] .fq-amt.is-dn { color: #ff8c73; }
+.fq-disp {
+  margin: 0 12px 12px 59px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: rgba(255, 206, 90, 0.26);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #5e3a00;
+}
+.fq-disp b { color: #3d2600; }
+html[data-theme="dark"] .fq-disp { background: rgba(255, 206, 90, 0.14); color: #ffe2a3; }
+html[data-theme="dark"] .fq-disp b { color: #fff0cc; }
+.fq-disp-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.fq-disp-acts .sd-chipbtn:not(.is-pri) { background: rgba(255, 255, 255, 0.6); color: #3d2600; }
+html[data-theme="dark"] .fq-disp-acts .sd-chipbtn:not(.is-pri) { background: rgba(255, 255, 255, 0.12); color: #fff0cc; }
+.fq-reply { display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
+.fq-reply textarea {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13.5px;
+  background: var(--group);
+  color: var(--text);
+  resize: vertical;
+}
+.fq-bal {
+  border-radius: 24px;
+  background: linear-gradient(160deg, #e2fbf2, #dcefff);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+html[data-theme="dark"] .fq-bal { background: linear-gradient(160deg, rgba(64, 214, 168, 0.16), rgba(110, 170, 255, 0.14)); }
+.fq-bal small { display: block; font-size: 12.5px; font-weight: 700; color: var(--text-2); }
+.fq-bal b { display: block; font-size: 30px; font-weight: 850; letter-spacing: -0.02em; line-height: 1.2; color: var(--text); }
+.fq-bal.is-neg b { color: #c2412d; }
+.fq-bal span { font-size: 12.5px; color: var(--text-2); }
+.fq-pay { margin: -4px 0 14px; }
+.fq-amtbox {
+  border-radius: 22px;
+  background: var(--group);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  padding: 14px;
+  text-align: center;
+  margin-bottom: 12px;
+}
+.fq-amtbox small { display: block; font-size: 12.5px; font-weight: 700; color: var(--text-2); }
+.fq-big { font-size: 38px; font-weight: 850; letter-spacing: -0.03em; line-height: 1.15; margin-top: 2px; color: var(--text); }
+.fq-big-input { display: inline-flex; align-items: baseline; justify-content: center; max-width: 100%; cursor: text; }
+.fq-big-input input {
+  width: calc(var(--len, 1) * 0.62em + 0.2em);
+  min-width: 0.8em;
+  max-width: 9em;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: right;
+  outline: none;
+  caret-color: var(--btn-a);
+}
+.fq-amtbox .fq-big-input input { font-size: 38px !important; font-weight: 850; letter-spacing: -0.03em; height: auto; line-height: 1.15; }
+.fq-big-input input::placeholder { color: var(--text-3); opacity: 1; }
+.fq-by { font-size: 12.5px; color: var(--text-2); margin-top: 4px; line-height: 1.4; }
+.fq-by-reply { color: var(--text); }
+.fq-facts {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 18px;
+  background: var(--chip);
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text-2);
+  margin-bottom: 12px;
+}
+.fq-facts b { color: var(--text); white-space: nowrap; }
+.fq-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fq-two .fq-btn { height: 50px; width: 100%; font-size: 16px; font-weight: 800; }
+.fq-two .btn-secondary { background: var(--chip); box-shadow: none; color: var(--text); }
+.fq-foot { margin: 9px 0 0; font-size: 12px; line-height: 1.4; text-align: center; color: var(--text-2); }
+.fq-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
+.fq-chip {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--chip);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.fq-chip.is-on { background: var(--mint-bg); color: var(--mint-text); }
+.fq-txt {
+  display: block;
+  border-radius: 16px;
+  background: var(--group);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  padding: 11px 13px;
+  margin-bottom: 12px;
+}
+.fq-txt small { display: block; font-size: 12px; font-weight: 700; color: var(--text-2); margin-bottom: 3px; }
+.fq-txt textarea {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+  resize: none;
+  outline: none;
+}
+.fq-send { width: 100%; height: 52px; }
+
+/* 37. Mẫu N0–N3 (18/12/2026): một trang Thông báo cho cả máy */
+.nt-new { display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 6px; background: #ff5f8f; color: #fff; font-size: 10px; font-weight: 850; letter-spacing: 0.02em; vertical-align: 2px; line-height: 1.3; }
+.nt-master { margin-bottom: 16px; }
+.nt-master .ios-row { min-height: 66px; }
+.nt-master .ios-ico { width: 40px; height: 40px; border-radius: 12px; }
+.nt-master .ios-ico .ico { width: 28px; height: 28px; }
+.nt-master .ios-text b { font-size: 16px; font-weight: 850; }
+.nt-master .ios-text small { color: var(--mint-text); font-weight: 650; }
+.nt-master:has(.gs-switch:not(:checked)) .ios-text small { color: var(--text-2); }
+#group-subpage .gs-row.has-sub .ios-text small { white-space: normal; }
+.nt-note { margin: 12px 8px 14px; line-height: 1.5; }
+.nt-note b { color: var(--text); }
+.nt-warn { margin: 0 2px 14px; padding: 11px 14px; border-radius: 16px; background: var(--warn-bg); color: var(--warn-text, #7a4b00); font-size: 13px; line-height: 1.45; }
+.nt-me { margin-bottom: 14px; }
+.nt-me .ios-row { flex-wrap: wrap; }
+.nt-me select { flex: 1 1 100%; min-height: 44px; margin: 2px 0 4px; }
+.nt-ask { margin: 0 0 14px; padding: 14px; border-radius: 22px; background: linear-gradient(160deg, #e2fbf2, #dcefff); box-shadow: inset 0 0 0 1px var(--hair); }
+html[data-theme="dark"] .nt-ask { background: linear-gradient(160deg, rgba(25, 214, 174, 0.16), rgba(90, 169, 255, 0.14)); }
+.nt-ask-h { display: flex; gap: 10px; align-items: center; }
+.nt-ask-h .ico { width: 34px; height: 34px; }
+.nt-ask-h b { font-size: 16px; font-weight: 850; }
+.nt-ask p { margin: 6px 0 10px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.nt-ask p b { color: var(--text); }
+.nt-ask-row { display: flex; gap: 8px; align-items: center; }
+.nt-ask-row .btn { flex: 1; height: 44px; min-height: 44px; font-size: 15px; }
+.nt-link { flex: none; padding: 6px 4px; border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 750; color: var(--accent-text); white-space: nowrap; cursor: pointer; }
+.notify-setup-row { margin: 0 0 14px; }
+.notify-setup-row.hidden,
+body.has-login #notify-setup-row { display: none !important; }

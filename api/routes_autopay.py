@@ -264,7 +264,7 @@ def _apply_fund(cur, group_id: int, hook_member: int, ref: str, amount: int, gro
     if not member:
         return "unmatched", "Thành viên không còn trong nhóm"
     cur.execute(
-        "INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date) VALUES (?, ?, 'deposit', ?, ?, ?)",
+        "INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date, source) VALUES (?, ?, 'deposit', ?, ?, ?, 'sepay')",
         (group_id, member_id, amount, "Tự ghi khi tiền về (SePay)", today_vn().isoformat()),
     )
     entry_id = cur.lastrowid

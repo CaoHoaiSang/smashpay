@@ -13,14 +13,15 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 
 import fund_outlook
+from api import fund_confirm
 from api.deps import ensure_leader, require_access
 from api.ledger import _load_session_full
 from api.paycodes import fund_codes
 from api.routes_pro import _selling
-from api.schemas import FundEntryIn, FundPickIn, FundSettingsIn
+from api.schemas import FundDisputeIn, FundEntryIn, FundFixIn, FundPickIn, FundReplyIn, FundSettingsIn
 from api.money_log import actor_of, add_log, fund_line
 from database import db_cursor
 from monetization import VN_TZ, pro_is_active, pro_settings, record_monetization_event, today_vn
@@ -174,6 +175,7 @@ def _session_status(cur, full: Dict[str, Any], access: Dict[str, Any]) -> Dict[s
             for mid, change in sorted(changes.items(), key=lambda kv: (kv[1], names.get(kv[0], "")))
         ],
         **_fund_access(access),
+        "can_write": fund_confirm.writer(cur, access)["can_write"],
     }
 
 
@@ -278,7 +280,7 @@ def _private_view(cur, access: Dict[str, Any], data: Dict[str, Any]) -> Dict[str
         **data,
         "members": [m for m in data["members"] if me is not None and m["member_id"] == me],
         "names": names,
-        "history": [h for h in data["history"] if me is not None and h.get("member_id") == me],
+        "history": _my_history(cur, group_id, me, data["history"]),
         "claims": [],
         "pay_codes": {k: v for k, v in (data.get("pay_codes") or {}).items() if me is not None and int(k) == me},
         "private_view": True,
@@ -286,8 +288,44 @@ def _private_view(cur, access: Dict[str, Any], data: Dict[str, Any]) -> Dict[str
     }
 
 
+def _my_history(cur, group_id: int, me: Optional[int], history: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Mẫu Q4: a member's own deposits / withdrawals and what each fund session took from (or
+    gave back to) them, newest first."""
+    if me is None:
+        return []
+    mine = [h for h in history if h.get("member_id") == me]
+    cur.execute(
+        """
+        SELECT f.session_id, s.title, MIN(f.entry_date) AS entry_date, SUM(f.amount) AS amount
+        FROM fund_entries f JOIN sessions s ON s.id = f.session_id
+        WHERE f.group_id = ? AND f.member_id = ? AND f.session_id IS NOT NULL
+        GROUP BY f.session_id
+        ORDER BY entry_date DESC, f.session_id DESC
+        LIMIT ?
+        """,
+        (group_id, me, HISTORY_LIMIT),
+    )
+    mine += [
+        {"type": "session_me", "session_id": int(r["session_id"]), "title": r["title"], "entry_date": r["entry_date"], "amount": int(r["amount"] or 0)}
+        for r in cur.fetchall()
+    ]
+    mine.sort(key=lambda h: (str(h.get("entry_date") or ""), int(h.get("id") or 0)), reverse=True)
+    return mine[:HISTORY_LIMIT]
+
+
 def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
-    return _private_view(cur, access, _full_overview(cur, access))
+    data = _private_view(cur, access, _full_overview(cur, access))
+    w = fund_confirm.writer(cur, access)
+    # 18/12/2026 (Q1–Q4): only the treasurer's phone, the Trưởng and Phó nhóm write the fund;
+    # `todo` = entries waiting for this phone (confirm) or for a writer (said to be wrong).
+    return {
+        **data,
+        "me": w["me"],
+        "can_write": w["can_write"],
+        "writer_role": w["role"],
+        "todo": fund_confirm.todo(cur, access) if data.get("has_fund") else [],
+        "confirm_days": fund_confirm.CONFIRM_DAYS,
+    }
 
 
 def _full_overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
@@ -334,9 +372,10 @@ def _full_overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
         )
     rows.sort(key=lambda r: (r["balance"], r["name"].casefold()))
 
+    fund_confirm.sweep(cur, group_id)
     cur.execute(
         """
-        SELECT f.id, f.kind, f.member_id, f.amount, f.note, f.entry_date, f.created_at, m.name AS member_name
+        SELECT f.*, m.name AS member_name
         FROM fund_entries f
         LEFT JOIN members m ON m.id = f.member_id
         WHERE f.group_id = ? AND f.kind IN ('deposit', 'withdraw')
@@ -355,6 +394,7 @@ def _full_overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
             "note": r["note"],
             "entry_date": r["entry_date"],
             "sort": f"{r['entry_date']} {r['created_at']}",
+            **fund_confirm.entry_fields(r),
         }
         for r in cur.fetchall()
     ]
@@ -453,6 +493,7 @@ def update_fund_settings(payload: FundSettingsIn, access: Dict[str, Any] = Depen
     _require_edit(access)
     group_id = access["group_id"]
     with db_cursor() as cur:
+        fund_confirm.ensure_writer(cur, access)
         new_holder = _member(cur, payload.holder_member_id, group_id) if payload.holder_member_id is not None else None
         cur.execute(
             "SELECT s.holder_member_id, m.name FROM fund_settings s LEFT JOIN members m ON m.id = s.holder_member_id WHERE s.group_id = ?",
@@ -488,10 +529,11 @@ def update_fund_settings(payload: FundSettingsIn, access: Dict[str, Any] = Depen
 
 
 @router.post("/api/fund/entries", status_code=201)
-def add_fund_entry(payload: FundEntryIn, access: Dict[str, Any] = Depends(fund_access)):
+def add_fund_entry(payload: FundEntryIn, background: BackgroundTasks, access: Dict[str, Any] = Depends(fund_access)):
     _require_edit(access)
     group_id = access["group_id"]
     with db_cursor() as cur:
+        w = fund_confirm.ensure_writer(cur, access)
         person = _member(cur, payload.member_id, group_id)
         amount = payload.amount if payload.kind == "deposit" else -payload.amount
         cur.execute(
@@ -508,6 +550,9 @@ def add_fund_entry(payload: FundEntryIn, access: Dict[str, Any] = Depends(fund_a
                 payload.entry_date or today_vn().isoformat(),
             ),
         )
+        entry_id = int(cur.lastrowid)
+        fund_confirm.stamp_new_entry(cur, entry_id, payload.member_id, w)
+        background.add_task(fund_confirm.notify, group_id, entry_id, "ask")
         record_monetization_event(cur, "fund_entry", payload.kind, group_id=group_id)
         add_log(cur, group_id, None, "Quỹ nhóm", payload.entry_date or today_vn().isoformat(), actor_of(access), [fund_line("Ghi", payload.kind, person["name"], payload.amount, payload.note)])
         return _overview(cur, access)
@@ -517,6 +562,7 @@ def add_fund_entry(payload: FundEntryIn, access: Dict[str, Any] = Depends(fund_a
 def delete_fund_entry(entry_id: int, access: Dict[str, Any] = Depends(fund_access)):
     _require_edit(access)
     with db_cursor() as cur:
+        fund_confirm.ensure_writer(cur, access)
         cur.execute(
             """
             SELECT f.kind, f.amount, f.note, f.entry_date, m.name FROM fund_entries f
@@ -552,6 +598,7 @@ def apply_session_fund(session_id: int, access: Dict[str, Any] = Depends(fund_ac
     _require_edit(access)
     group_id = access["group_id"]
     with db_cursor() as cur:
+        fund_confirm.ensure_writer(cur, access, "Chỉ thủ quỹ, Trưởng nhóm và Phó nhóm trừ quỹ cho buổi.")
         full = _load_session_full(cur, session_id, group_id)
         changes, cash, balanced = session_fund_plan(full, _settings(cur, group_id)["holder_member_id"])
         if not balanced:
@@ -611,6 +658,7 @@ def undo_session_fund(session_id: int, access: Dict[str, Any] = Depends(fund_acc
     """Take a session back out of the fund; transfers it had marked paid are unpaid again."""
     group_id = access["group_id"]
     with db_cursor() as cur:
+        fund_confirm.ensure_writer(cur, access, "Chỉ thủ quỹ, Trưởng nhóm và Phó nhóm hoàn tác trừ quỹ.")
         full = _load_session_full(cur, session_id, group_id)
         try:
             marked = [int(i) for i in json.loads(full["session"].get("fund_marked_ids") or "[]")]
@@ -628,3 +676,100 @@ def undo_session_fund(session_id: int, access: Dict[str, Any] = Depends(fund_acc
         )
         full = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         return {"fund": _session_status(cur, full, access), "session": full}
+
+
+# ---------- Khoản quỹ phải được người đó xác nhận (18/12/2026, mẫu Q1–Q4) ----------
+
+
+def _said(entry) -> str:
+    amount = entry["dispute_amount"]
+    return "chưa chuyển" if not amount else f"đã chuyển {int(amount):,}đ".replace(",", ".")
+
+
+@router.post("/api/fund/entries/{entry_id}/confirm")
+def confirm_fund_entry(entry_id: int, access: Dict[str, Any] = Depends(fund_access)):
+    """"Đúng": the person (or the Trưởng / Phó nhóm for a writer's own entry) agrees."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        fund_confirm.sweep(cur, group_id)
+        entry = fund_confirm.load_entry(cur, group_id, entry_id)
+        fund_confirm.check_answerer(cur, group_id, entry, access.get("fund_device"), access)
+        fund_confirm.confirm_entry(cur, group_id, entry)
+        add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], actor_of(access),
+                [fund_line("Xác nhận đúng", entry["kind"], entry["member_name"] or "?", abs(int(entry["amount"])), entry["note"])])
+        record_monetization_event(cur, "fund_confirm", "yes", group_id=group_id)
+        return _overview(cur, access)
+
+
+@router.post("/api/fund/entries/{entry_id}/dispute")
+def dispute_fund_entry(entry_id: int, payload: FundDisputeIn, background: BackgroundTasks, access: Dict[str, Any] = Depends(fund_access)):
+    """"Không đúng": what the person really sent (0 = not yet) and a note for the writer."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        fund_confirm.sweep(cur, group_id)
+        entry = fund_confirm.load_entry(cur, group_id, entry_id)
+        fund_confirm.check_answerer(cur, group_id, entry, access.get("fund_device"), access)
+        fund_confirm.dispute_entry(cur, entry, payload.amount, payload.note)
+        entry = fund_confirm.load_entry(cur, group_id, entry_id)
+        add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], actor_of(access),
+                [fund_line("Báo sai", entry["kind"], entry["member_name"] or "?", abs(int(entry["amount"])), entry["note"]) + f" → {_said(entry)}"])
+        background.add_task(fund_confirm.notify, group_id, entry_id, "dispute")
+        record_monetization_event(cur, "fund_confirm", "no", group_id=group_id)
+        return _overview(cur, access)
+
+
+@router.post("/api/fund/entries/{entry_id}/fix")
+def fix_fund_entry(entry_id: int, payload: FundFixIn, background: BackgroundTasks, access: Dict[str, Any] = Depends(fund_access)):
+    """"Sửa thành …": a writer takes the amount the person said; 0 takes the entry away.
+    The person is asked again."""
+    _require_edit(access)
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        w = fund_confirm.ensure_writer(cur, access)
+        entry = fund_confirm.load_entry(cur, group_id, entry_id)
+        if entry["confirm"] != "disputed":
+            raise HTTPException(status_code=409, detail="Khoản này không có ai báo sai.")
+        amount = payload.amount if payload.amount is not None else int(entry["dispute_amount"] or 0)
+        old = abs(int(entry["amount"]))
+        name = entry["member_name"] or "?"
+        if amount == 0:
+            cur.execute("DELETE FROM fund_entries WHERE id = ?", (entry_id,))
+            add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], actor_of(access),
+                    [fund_line("Xóa theo lời người nộp", entry["kind"], name, old, entry["note"])])
+        else:
+            signed = amount if entry["kind"] == "deposit" else -amount
+            cur.execute(
+                """
+                UPDATE fund_entries SET amount = ?, fixed_from = ?, confirm = 'pending', asked_at = ?, reply_note = '',
+                    added_by = ?, added_role = ?, added_device = ?
+                WHERE id = ?
+                """,
+                (signed, old, fund_confirm.now_vn(), w["name"], w["role"], w["device"], entry_id),
+            )
+            add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], actor_of(access),
+                    [f"Sửa theo lời người nộp: {fund_line('', entry['kind'], name, old).strip()} → {amount:,}đ".replace(",", ".")])
+            background.add_task(fund_confirm.notify, group_id, entry_id, "ask")
+        record_monetization_event(cur, "fund_confirm", "fix", group_id=group_id)
+        return _overview(cur, access)
+
+
+@router.post("/api/fund/entries/{entry_id}/reply")
+def reply_fund_entry(entry_id: int, payload: FundReplyIn, background: BackgroundTasks, access: Dict[str, Any] = Depends(fund_access)):
+    """"Trả lời": a writer keeps the amount and explains; the person is asked again."""
+    _require_edit(access)
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        w = fund_confirm.ensure_writer(cur, access)
+        entry = fund_confirm.load_entry(cur, group_id, entry_id)
+        if entry["confirm"] != "disputed":
+            raise HTTPException(status_code=409, detail="Khoản này không có ai báo sai.")
+        note = " ".join(payload.note.split())[:160]
+        cur.execute(
+            "UPDATE fund_entries SET confirm = 'pending', asked_at = ?, reply_note = ?, added_by = ?, added_role = ?, added_device = ? WHERE id = ?",
+            (fund_confirm.now_vn(), note, w["name"], w["role"], w["device"], entry_id),
+        )
+        add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], actor_of(access),
+                [fund_line("Giữ số, trả lời", entry["kind"], entry["member_name"] or "?", abs(int(entry["amount"])), note)])
+        background.add_task(fund_confirm.notify, group_id, entry_id, "ask")
+        record_monetization_event(cur, "fund_confirm", "reply", group_id=group_id)
+        return _overview(cur, access)

@@ -452,6 +452,8 @@
       </div>
 
       <div id="group-pane-money" class="group-pane hidden">
+        <!-- Mẫu Q4 (18/12/2026): "Quỹ của bạn", a page inside Quỹ · Cầu (‹ Quỹ · Cầu goes back) -->
+        <div id="money-subpage" class="group-subpage hidden" aria-live="polite"></div>
         <!-- Quỹ, Kho cầu, Dư / bù, Tự đánh dấu: small tiles like Apple Health (17/12/2026, owner approved
              mockup n3). A tile opens the full card in a sheet (the sheets sit before the other popups). -->
         <div id="money-tiles" class="money-tiles"></div>
@@ -570,6 +572,14 @@
           </details>
         </div>
         <div id="account-card" class="card account-card hidden" aria-live="polite"></div>
+        <!-- Mẫu N2: lối vào trang Thông báo cho máy chưa đăng nhập (đã đăng nhập thì ở ⋯ trên hồ sơ) -->
+        <div id="notify-setup-row" class="ios-list notify-setup-row hidden">
+          <button type="button" class="ios-row">
+            <span class="ios-ico is-mint"><img class="ico" src="/static/img/icons/bell.svg" alt="" aria-hidden="true" /></span>
+            <span class="ios-text"><b>Thông báo</b><small id="notify-setup-sub">Chưa bật</small></span>
+            <span class="ios-chev" aria-hidden="true">›</span>
+          </button>
+        </div>
         <div id="install-card" class="card install-card hidden" aria-live="polite"></div>
         <div id="theme-card" class="card theme-card">
           <h3>Giao diện</h3>
@@ -879,6 +889,34 @@
         <button class="icon-close" data-close-modal="modal-fund" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body"><div id="fund-card" class="card fund-card hidden" aria-live="polite"></div></div>
+    </div>
+  </div>
+  <!-- 18/12/2026 (mẫu Q1–Q3): Lịch sử quỹ có trạng thái xác nhận; xác nhận / báo sai một khoản -->
+  <div id="modal-fund-history" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fund-history-title">
+    <div class="modal-card sheet-form fq-sheet">
+      <div class="modal-head">
+        <h3 id="fund-history-title">Lịch sử quỹ</h3>
+        <button class="icon-close" data-close-modal="modal-fund-history" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="fund-history-body" aria-live="polite"></div></div>
+    </div>
+  </div>
+  <div id="modal-fund-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fund-confirm-title">
+    <div class="modal-card sheet-form fq-sheet">
+      <div class="modal-head">
+        <h3 id="fund-confirm-title">Xác nhận khoản quỹ</h3>
+        <button class="icon-close" data-close-modal="modal-fund-confirm" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="fund-confirm-body" aria-live="polite"></div></div>
+    </div>
+  </div>
+  <div id="modal-fund-dispute" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fund-dispute-title">
+    <div class="modal-card sheet-form fq-sheet">
+      <div class="modal-head">
+        <h3 id="fund-dispute-title">Không đúng ở đâu?</h3>
+        <button class="icon-close" data-close-modal="modal-fund-dispute" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="fund-dispute-body"></div></div>
     </div>
   </div>
   <!-- Buổi chơi theo 3 bước (H1–H5, owner approved 18/12/2026) -->
