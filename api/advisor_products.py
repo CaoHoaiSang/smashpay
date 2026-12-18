@@ -563,8 +563,14 @@ def public_info() -> Dict[str, Any]:
     brands = {}
     fresh = []
     for kind_key, list_key in feed.KINDS.items():
-        names = sorted({x.get("brand") for x in data.get(list_key) or [] if x.get("brand")})
-        brands[kind_key] = names
+        seen: Dict[str, Dict[str, Any]] = {}
+        for x in data.get(list_key) or []:
+            if not x.get("brand"):
+                continue
+            key = advisor._brand_key(x["brand"])
+            entry = seen.setdefault(key, {"key": key, "name": feed.brand_name(x["brand"]) or x["brand"], "count": 0})
+            entry["count"] += 1
+        brands[kind_key] = sorted(seen.values(), key=lambda e: (-e["count"], e["name"]))
         for x in data.get(list_key) or []:
             if x.get("fresh"):
                 fresh.append({"kind": kind_key, "brand": x.get("brand"), "model": x.get("model"), "id": x.get("id"), "added_at": x.get("added_at", "")})

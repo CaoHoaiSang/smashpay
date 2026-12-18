@@ -142,7 +142,7 @@ def test_research_file_goes_through_checks(client, monkeypatch):
     names = [r["model"] for r in products.catalog()["rackets"]]
     assert "Fortius 99 Test" in names
     info = client.get("/api/advisor/info").json()
-    assert "Mizuno" in info["brands"]["racket"]
+    assert {"key": "mizuno", "name": "Mizuno", "count": 1} in info["brands"]["racket"]
     assert pid
 
 
