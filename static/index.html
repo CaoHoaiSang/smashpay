@@ -72,7 +72,11 @@
       <form id="form-join-group">
         <label for="group-join-code">Mã mời hoặc mã chủ</label>
         <input id="group-join-code" type="text" maxlength="24" placeholder="Mã mời thì chờ duyệt. Mã chủ vào thẳng." required autocapitalize="characters" autocomplete="off" />
-        <button class="btn btn-secondary" type="submit">Tiếp tục</button>
+        <div class="gate-join-btns">
+          <button class="btn btn-secondary" type="submit">Tiếp tục</button>
+          <!-- W1: the camera of an iPhone opens Safari, not the installed app — scan here instead -->
+          <button class="btn btn-primary gate-scan" type="button" data-open-scan="gate"><img class="ico" src="/static/img/icons/scan.svg" alt="" aria-hidden="true" /> Quét mã QR</button>
+        </div>
       </form>
       <div class="group-divider">hoặc</div>
       <div class="group-gate-sb-box">
@@ -987,6 +991,24 @@
           <button type="button" class="btn btn-primary sf-submit" id="btn-sd-gf-save">Lưu</button>
         </div>
       </div>
+    </div>
+  </div>
+  <!-- W3–W5: scan a SmashPay QR inside the app -->
+  <div id="modal-scan" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="scan-title">
+    <div class="scan-screen">
+      <div class="scan-top">
+        <button type="button" class="scan-round" data-scan="close" aria-label="Đóng">&times;</button>
+        <h3 id="scan-title">Quét mã</h3>
+        <button type="button" class="scan-round hidden" data-scan="torch" aria-label="Bật đèn pin" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></button>
+      </div>
+      <div class="scan-view">
+        <video id="scan-video" playsinline muted autoplay></video>
+        <div class="scan-frame" aria-hidden="true"><i></i><i></i><i></i><i></i><span class="scan-line"></span></div>
+      </div>
+      <div class="scan-text"><b id="scan-msg">Đưa mã QR vào khung</b><small>Mã mời · Điểm danh · Trả tiền · Giải đấu</small></div>
+      <button type="button" class="scan-pick" data-scan="pick"><img class="ico" src="/static/img/icons/picture.svg" alt="" aria-hidden="true" /> Chọn ảnh có mã</button>
+      <input type="file" id="scan-file" accept="image/*" hidden />
+      <div class="scan-odd hidden" id="scan-odd"></div>
     </div>
   </div>
   <!-- V6: Rời nhóm / Chuyển Trưởng nhóm (the giver) -->

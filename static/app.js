@@ -2401,7 +2401,7 @@ function openActionSheet(title, rows) {
     .map(
       (r, i) => `
       <button type="button" class="row-link${r.icon ? " has-ico" : ""}" data-sheet-row="${i}">
-        ${r.icon ? iconImg(r.icon, "sheet-row-ico") : ""}<span><strong>${escapeHtml(r.label)}</strong>${r.sub ? `<small>${escapeHtml(r.sub)}</small>` : ""}</span>
+        ${r.icon ? iconImg(r.icon, "sheet-row-ico") : ""}<span><strong>${escapeHtml(r.label)}${r.badge ? ` <em class="sheet-badge">${escapeHtml(r.badge)}</em>` : ""}</strong>${r.sub ? `<small>${escapeHtml(r.sub)}</small>` : ""}</span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
       </button>`
     )
@@ -4115,6 +4115,7 @@ async function initApp() {
   bindLoginEvents();
   bindAvatarEvents();
   bindClaimEvents();
+  bindScanner();
   initScoreboard();
   renderTabPlaceholders();
   loadMonetizationConfig();
@@ -31465,7 +31466,7 @@ function sdHeroModel(t) {
       count: `${going.length} người đã ghi tên`,
       steps: [{ k: "people", text: "Ai đi", st: "now" }, { k: "cost", text: "Chi phí" }, { k: "collect", text: "Thu tiền" }],
       main: owner ? (over ? { act: "start-cost", text: "Chốt tiền" } : { act: "start-checkin", text: "Điểm danh" }) : { act: "signup", text: "Xem danh sách ghi tên" },
-      qr: owner && over ? "start-checkin" : "",
+      qr: owner && over ? "start-checkin" : owner ? "" : "scan",
     };
   }
   const s = t.s;
@@ -31494,7 +31495,8 @@ function sdHeroModel(t) {
   } else {
     const planned = c ? sdPlanned(c) : Number(s.total_spent) || 0;
     main = owner || planned ? { act: "open", text: "Chốt tiền", small: planned ? `· dự tính ${vnd(planned)}` : "" } : { act: "open", text: "Xem buổi" };
-    qr = owner ? "checkin" : "";
+    // W2: a member phone scans the code the host shows at the court
+    qr = owner ? "checkin" : "scan";
   }
   return {
     day,
@@ -31532,7 +31534,13 @@ function renderTonight() {
         <b class="sd-hero-title">${escapeHtml(m.title || "Buổi chơi")}</b>
         ${sub ? `<small class="sd-hero-sub">${escapeHtml(sub)}</small>` : ""}
       </button>
-      ${m.qr ? `<button type="button" class="sd-qrbtn" data-sd-hero="${m.qr}" aria-label="Điểm danh QR tại sân">${iconImg("qrcheck", "")}<small>Điểm danh</small></button>` : ""}
+      ${
+        m.qr === "scan"
+          ? `<button type="button" class="sd-qrbtn" data-sd-hero="scan" aria-label="Quét mã điểm danh">${iconImg("scan", "")}<small>Quét</small></button>`
+          : m.qr
+            ? `<button type="button" class="sd-qrbtn" data-sd-hero="${m.qr}" aria-label="Điểm danh QR tại sân">${iconImg("qrcheck", "")}<small>Điểm danh</small></button>`
+            : ""
+      }
     </div>
     <button type="button" class="sd-hero-people" data-sd-hero="${t.kind === "signup" ? "signup" : "open"}">${sdFacesHtml(m.faces, "")}<span>${escapeHtml(m.count)}</span></button>
     <div class="sd-steps sd-steps-hero">${sdStepsHtml(m.steps)}</div>
@@ -31589,6 +31597,7 @@ function sdPayMine(c) {
 }
 
 async function onTonightTap(act) {
+  if (act === "scan") return openScanner("tonight");
   const box = document.getElementById("tonight-card");
   const id = Number(box?.dataset.id || 0);
   if (!id) return;
@@ -33135,6 +33144,7 @@ function openNewThingSheet() {
   openActionSheet("Tạo mới", [
     { label: "Buổi chơi", sub: "Chọn người đi, app điền sẵn tiền sân, cầu", icon: "pricebook", run: () => openNewSessionModal() },
     { label: "Lịch ghi tên buổi tới", sub: "Gửi link vào nhóm Zalo — ai đánh tự ghi tên giữ chỗ", icon: "calendar", run: openSignupCreate },
+    { label: "Quét mã QR", badge: "Mới", sub: "Điểm danh, vào nhóm, trả tiền, giải đấu", icon: "scan", run: () => openScanner("new") },
   ]);
 }
 
@@ -34961,4 +34971,252 @@ function bindNotifyEvents() {
       drawNotifyPage();
     }
   });
+}
+
+// ===== W1–W5 (19/12/2026): Quét mã QR ngay trong app =====
+// The camera app of an iPhone opens every QR in Safari, never in the installed app — so the app
+// has its own scanner. It opens only codes of SmashPay (and does that job in the app); a bank
+// transfer code says "open your bank app"; anything else is not opened and gets a warning.
+const scanState = { stream: null, timer: 0, busy: false, detector: undefined, torch: false, loading: null, done: false };
+const SCAN_PARAMS = ["diemdanh", "join", "tra", "giai", "quy", "dk", "trongtai", "ref"];
+const SCAN_HOSTS = ["smashpay.bot-keep.xyz"];
+
+function loadJsQr() {
+  if (window.jsQR) return Promise.resolve(window.jsQR);
+  if (scanState.loading) return scanState.loading;
+  scanState.loading = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = `/static/vendor/jsQR.js?v=${encodeURIComponent(APP_ASSET_VERSION)}`;
+    s.onload = () => (window.jsQR ? resolve(window.jsQR) : reject(new Error("Chưa tải được bộ đọc mã.")));
+    s.onerror = () => {
+      scanState.loading = null;
+      reject(new Error("Chưa tải được bộ đọc mã — thử lại khi có mạng."));
+    };
+    document.head.appendChild(s);
+  });
+  return scanState.loading;
+}
+
+// The browser's own reader when it has one (Android Chrome); jsQR everywhere else (iPhone).
+async function scanDetector() {
+  if (scanState.detector !== undefined) return scanState.detector;
+  scanState.detector = null;
+  try {
+    if ("BarcodeDetector" in window) {
+      const formats = (await window.BarcodeDetector.getSupportedFormats?.()) || [];
+      if (formats.includes("qr_code")) scanState.detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+    }
+  } catch (_) {
+    scanState.detector = null;
+  }
+  return scanState.detector;
+}
+
+function scanMsg(text) {
+  const el = document.getElementById("scan-msg");
+  if (el) el.textContent = text;
+}
+
+async function openScanner(from = "") {
+  const el = document.getElementById("modal-scan");
+  if (!el) return;
+  scanState.done = false;
+  document.getElementById("scan-odd").classList.add("hidden");
+  el.querySelector(".scan-screen").classList.remove("is-odd");
+  scanMsg("Đưa mã QR vào khung");
+  openModal("modal-scan");
+  whenModalCloses("modal-scan", stopScanCamera);
+  trackMonetizationEvent("scan", `open_${from || "other"}`);
+  loadJsQr().catch(() => {});
+  startScanCamera(); // asked only now: the person just tapped "Quét mã QR"
+}
+
+async function startScanCamera() {
+  stopScanCamera();
+  const video = document.getElementById("scan-video");
+  const torch = document.querySelector('#modal-scan [data-scan="torch"]');
+  torch?.classList.add("hidden");
+  if (!navigator.mediaDevices?.getUserMedia) {
+    scanMsg("Máy này không mở được camera ở đây — bấm Chọn ảnh có mã.");
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false });
+    if (document.getElementById("modal-scan")?.classList.contains("hidden") || scanState.done) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    scanState.stream = stream;
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    const caps = stream.getVideoTracks()[0]?.getCapabilities?.() || {};
+    torch?.classList.toggle("hidden", !caps.torch);
+    scanLoop();
+  } catch (_) {
+    scanMsg("Chưa mở được camera. Cho phép camera cho trang này, hoặc bấm Chọn ảnh có mã.");
+  }
+}
+
+function stopScanCamera() {
+  clearTimeout(scanState.timer);
+  scanState.timer = 0;
+  if (scanState.stream) scanState.stream.getTracks().forEach((t) => t.stop());
+  scanState.stream = null;
+  scanState.torch = false;
+  const video = document.getElementById("scan-video");
+  if (video) video.srcObject = null;
+}
+
+async function scanFrame(source, w, h, both) {
+  const detector = await scanDetector();
+  if (detector) {
+    try {
+      const found = await detector.detect(source);
+      if (found && found[0]?.rawValue) return found[0].rawValue;
+      if (!both) return "";
+    } catch (_) {}
+  }
+  const jsQR = await loadJsQr().catch(() => null);
+  if (!jsQR || !w || !h) return "";
+  const scale = Math.min(1, (both ? 1100 : 720) / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * scale));
+  const ch = Math.max(1, Math.round(h * scale));
+  const canvas = scanState.canvas || (scanState.canvas = document.createElement("canvas"));
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0, cw, ch);
+  const img = ctx.getImageData(0, 0, cw, ch);
+  const code = jsQR(img.data, cw, ch, { inversionAttempts: both ? "attemptBoth" : "dontInvert" });
+  return code?.data || "";
+}
+
+function scanLoop() {
+  clearTimeout(scanState.timer);
+  scanState.timer = setTimeout(async () => {
+    const video = document.getElementById("scan-video");
+    if (!scanState.stream || scanState.done) return;
+    if (!scanState.busy && video && video.readyState >= 2) {
+      scanState.busy = true;
+      try {
+        const text = await scanFrame(video, video.videoWidth, video.videoHeight, false);
+        if (text && !scanState.done) return scanResult(text);
+      } finally {
+        scanState.busy = false;
+      }
+    }
+    scanLoop();
+  }, 180);
+}
+
+async function scanFromFile(file) {
+  if (!file) return;
+  scanMsg("Đang đọc ảnh…");
+  try {
+    const bmp = await createImageBitmap(file);
+    const text = await scanFrame(bmp, bmp.width, bmp.height, true);
+    bmp.close?.();
+    if (text) return scanResult(text);
+    scanMsg("Không thấy mã QR trong ảnh này. Thử ảnh rõ hơn, hoặc quét trực tiếp.");
+  } catch (_) {
+    scanMsg("Không đọc được ảnh này.");
+  }
+}
+
+async function toggleScanTorch(btn) {
+  const track = scanState.stream?.getVideoTracks?.()[0];
+  if (!track) return;
+  try {
+    scanState.torch = !scanState.torch;
+    await track.applyConstraints({ advanced: [{ torch: scanState.torch }] });
+    btn.setAttribute("aria-pressed", String(scanState.torch));
+    btn.classList.toggle("is-on", scanState.torch);
+  } catch (_) {
+    scanState.torch = false;
+  }
+}
+
+// A SmashPay link: same site (or the public address) and one of the pages the app opens.
+function smashpayScanUrl(text) {
+  let url = null;
+  try {
+    url = new URL(String(text || "").trim());
+  } catch (_) {
+    return null;
+  }
+  if (!/^https?:$/.test(url.protocol)) return null;
+  if (url.host !== location.host && !SCAN_HOSTS.includes(url.host)) return null;
+  const key = SCAN_PARAMS.find((k) => url.searchParams.get(k));
+  return key ? { key, search: url.search } : null;
+}
+
+function scanResult(text) {
+  scanState.done = true;
+  stopScanCamera();
+  if (navigator.vibrate) navigator.vibrate(40);
+  const hit = smashpayScanUrl(text);
+  if (hit) {
+    trackMonetizationEvent("scan", `ok_${hit.key}`);
+    closeModal("modal-scan");
+    // The app opens these pages itself at start (check-in, join, pay…): same tab, same app.
+    location.assign(`${location.origin}/${hit.search}`);
+    return;
+  }
+  const bank = /^000201/.test(String(text).trim());
+  trackMonetizationEvent("scan", bank ? "bank" : "odd");
+  showScanOdd(bank, String(text));
+}
+
+// W5: not ours — never opened, no copy button.
+function showScanOdd(bank, text) {
+  const box = document.getElementById("scan-odd");
+  if (!box) return;
+  let shown = String(text || "").replace(/\s+/g, " ").trim();
+  try {
+    const u = new URL(shown);
+    shown = (u.host + u.pathname + u.search).replace(/\/$/, "");
+  } catch (_) {}
+  if (shown.length > 42) shown = `${shown.slice(0, 40)}…`;
+  box.innerHTML = bank
+    ? `<span class="scan-odd-grip"></span>
+      <h3>Đây là mã chuyển khoản</h3><p class="scan-odd-sub">Mã ngân hàng (VietQR), không phải mã SmashPay</p>
+      <div class="scan-odd-warn">Mở <b>app ngân hàng của bạn</b> rồi quét mã này. Trước khi bấm chuyển, xem kỹ tên người nhận app ngân hàng hiện ra.</div>
+      <button type="button" class="btn btn-primary scan-again" data-scan="again">Quét lại</button>`
+    : `<span class="scan-odd-grip"></span>
+      <h3>Đây không phải mã SmashPay</h3><p class="scan-odd-sub">SmashPay chỉ mở mã của SmashPay</p>
+      <div class="scan-odd-where">Mã này dẫn tới: <b>${escapeHtml(shown || "(trống)")}</b></div>
+      <div class="scan-odd-warn">Mã lạ dán ở sân có thể dẫn tới trang lừa đảo. Không chắc thì hỏi lại trong nhóm Zalo.</div>
+      <button type="button" class="btn btn-primary scan-again" data-scan="again">Quét lại</button>`;
+  box.classList.remove("hidden");
+  document.querySelector("#modal-scan .scan-screen")?.classList.add("is-odd");
+}
+
+function bindScanner() {
+  document.addEventListener("click", (e) => {
+    const open = e.target.closest?.("[data-open-scan]");
+    if (open) {
+      e.preventDefault();
+      openScanner(open.dataset.openScan);
+    }
+  });
+  const el = document.getElementById("modal-scan");
+  el?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-scan]");
+    if (!b) return;
+    const what = b.dataset.scan;
+    if (what === "close") closeModal("modal-scan");
+    else if (what === "torch") toggleScanTorch(b);
+    else if (what === "pick") {
+      const input = document.getElementById("scan-file");
+      input.value = "";
+      input.click();
+    } else if (what === "again") {
+      document.getElementById("scan-odd").classList.add("hidden");
+      el.querySelector(".scan-screen").classList.remove("is-odd");
+      scanState.done = false;
+      scanMsg("Đưa mã QR vào khung");
+      startScanCamera();
+    }
+  });
+  document.getElementById("scan-file")?.addEventListener("change", (e) => scanFromFile(e.target.files && e.target.files[0]));
 }
