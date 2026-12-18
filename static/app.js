@@ -32425,9 +32425,9 @@ function renderFundDiff(keepInput = false) {
   const effect = !v
     ? ""
     : diff > 0
-    ? `<div class="fd-effect is-more">${iconImg("piggy")}<span><b>Dư ${vnd(diff)} → cộng vào quỹ của ${escapeHtml(s.from_name)}</b><small>${escapeHtml(s.from_name)} chuyển dư, phần dư giữ làm quỹ cho buổi sau.</small>${fundLine(before + diff)}</span></div>`
+    ? `<div class="fd-effect is-more">${iconImg("piggy")}<span><b><span class="fd-nb">Dư ${vnd(diff)} → cộng</span> <span class="fd-nb">vào quỹ của ${escapeHtml(s.from_name)}</span></b><small>${escapeHtml(s.from_name)} chuyển dư, phần dư giữ làm quỹ cho buổi sau.</small>${fundLine(before + diff)}</span></div>`
     : diff < 0
-    ? `<div class="fd-effect is-less">${iconImg("piggy")}<span><b>Thiếu ${vnd(-diff)} → trừ vào quỹ của ${escapeHtml(s.from_name)}</b><small>Lần nhắc nộp quỹ sau tự tính phần thiếu này.</small>${fundLine(before + diff)}</span></div>`
+    ? `<div class="fd-effect is-less">${iconImg("piggy")}<span><b><span class="fd-nb">Thiếu ${vnd(-diff)} → trừ</span> <span class="fd-nb">vào quỹ của ${escapeHtml(s.from_name)}</span></b><small>Lần nhắc nộp quỹ sau tự tính phần thiếu này.</small>${fundLine(before + diff)}</span></div>`
     : "";
   const chips = fundDiffChips(amount)
     .map((c, i) => `<button type="button" class="fd-chip${c === v ? " is-on" : ""}" data-fd-chip="${c}">${i === 0 ? "Đúng " : ""}${vnd(c)}</button>`)
