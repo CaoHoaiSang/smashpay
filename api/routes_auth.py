@@ -393,18 +393,21 @@ def link_device(payload: LinkDeviceIn, request: Request):
     if not account_id:
         raise HTTPException(status_code=401, detail="Chưa đăng nhập.")
     linked = 0
+    changed = 0
     with db_cursor() as cur:
         for item in payload.devices:
             cur.execute(
-                "SELECT token, group_id, role FROM access_tokens WHERE token = ? AND status = 'active'",
+                "SELECT token, group_id, role, account_id FROM access_tokens WHERE token = ? AND status = 'active'",
                 (item.token.strip(),),
             )
             row = cur.fetchone()
             if not row:
                 continue
+            if row["account_id"] != account_id:
+                changed += 1  # newly tied to this login: rights that follow the login may change
             accounts.link_token(cur, account_id, dict(row), item.member_id)
             linked += 1
-        return {"linked": linked, **accounts.account_view(cur, account_id)}
+        return {"linked": linked, "changed": changed, **accounts.account_view(cur, account_id)}
 
 
 @router.post("/api/account/groups/{group_id}/enter")

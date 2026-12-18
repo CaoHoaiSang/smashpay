@@ -137,3 +137,34 @@ def test_only_the_leader_sees_the_sepay_key(monkeypatch):
         assert seen["can_manage"] is False
         assert "api_key" not in seen["hooks"][0] and "webhook_url" not in seen["hooks"][0]
         assert seen["hooks"][0]["name"] == "Tú"
+
+
+def test_a_promoted_phone_of_the_leaders_login_is_the_leader_and_one_person(monkeypatch):
+    import login_providers
+    from test_leader import APP, _devices, _login, _promote
+
+    monkeypatch.setenv("SMASHPAY_GOOGLE_CLIENT_ID", "google-id")
+    monkeypatch.setenv("SMASHPAY_GOOGLE_CLIENT_SECRET", "google-secret-value")
+    monkeypatch.setattr(login_providers, "fetch_profile", lambda provider, code, verifier: {"subject": "g-same", "name": "Sang"})
+    with TestClient(app) as computer:
+        created = computer.post("/api/groups", json={"name": "CLB Hai Máy"}).json()
+        leader = created["token"]
+        _login(computer)
+        first = computer.post("/api/account/link-device", headers=APP, json={"devices": [{"token": leader}]}).json()
+        assert first["changed"] == 1
+        again = computer.post("/api/account/link-device", headers=APP, json={"devices": [{"token": leader}]}).json()
+        assert again["changed"] == 0  # every start links again; nothing new the second time
+        group = computer.get("/api/group", headers=_auth(leader)).json()
+        # The phone came in with the invite code and was made Phó nhóm before it logged in.
+        phone_token, _ = _promote(computer, leader, group["invite_code"], "Điện thoại")
+        assert computer.get("/api/group", headers=_auth(phone_token)).json()["is_leader"] is False
+    with TestClient(app) as phone:
+        _login(phone)
+        tied = phone.post("/api/account/link-device", headers=APP, json={"devices": [{"token": phone_token}]}).json()
+        assert tied["changed"] == 1
+        assert phone.get("/api/group", headers=_auth(phone_token)).json()["is_leader"] is True
+        rows = _devices(phone, phone_token)
+        mine = [d for d in rows if d["logged_in"]]
+        assert len(mine) == 2 and all(d["is_leader"] for d in mine)
+        assert mine[0]["person"] and mine[0]["person"] == mine[1]["person"]
+        assert "account" not in str(rows)  # a key, never the account id

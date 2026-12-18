@@ -3380,6 +3380,8 @@ html[data-theme="dark"] .bell-tag { color: #fbbf24; }
   cursor: pointer;
 }
 .money-tile.is-wide { grid-column: 1 / -1; height: 128px; }
+/* A lone empty tile (the other tiles switched off) is a short call to action, not a big hole */
+.money-tile.is-wide.is-empty { height: auto; min-height: 92px; }
 .money-tile.is-empty {
   border: 2px dashed var(--hair);
   background: rgba(255, 255, 255, 0.35);
@@ -6852,8 +6854,9 @@ body.feat-off-tournaments #btn-open-tour-intro,
 body.feat-off-tournaments #open-tours-card,
 body.feat-off-deposit #signup-deposit-field,
 body.feat-off-deposit #btn-signup-deposit-lock,
-body.feat-off-guest_fee #btn-guest-fee-toggle,
-body.feat-off-guest_fee #guest-fee-fields { display: none !important; }
+body.feat-off-deposit #signup-deposit-head,
+body.feat-off-guest_fee #modal-session:not(.keep-guest-fee) #guest-fee-head,
+body.feat-off-guest_fee #modal-session:not(.keep-guest-fee) #guest-fee-group { display: none !important; }
 #sd-progress.sd-progress { margin: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; }
 /* styles.css shrinks .avatar-sm to 22px on phones with !important: the faces of the mockups */
 .sd-stack .avatar-sm.sd-face { width: 30px !important; height: 30px !important; font-size: 10.5px !important; }

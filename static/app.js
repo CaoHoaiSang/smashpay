@@ -1086,7 +1086,7 @@ function renderDeviceLists(requests, devices) {
           <span class="ios-ico ${d.role === "owner" ? "is-mint" : "is-sky"}">${iconImg("phone")}</span>
           <div class="ios-text">
             <strong>${escapeHtml(d.label)}</strong>
-            <div class="muted small">${d.is_leader ? "Trưởng nhóm" : d.role === "owner" ? "Phó nhóm" : "Thành viên"}${d.is_current ? " · Máy này" : ""}</div>
+            <div class="muted small">${d.is_leader ? "Trưởng nhóm" : d.role === "owner" ? "Phó nhóm" : "Thành viên"}${d.is_current ? " · Máy này" : d.person && devs.some((x) => x.is_current && x.person === d.person) ? " · cùng tài khoản với máy này" : ""}</div>
           </div>
           ${
             // A Phó nhóm removes member phones only; owner phones are the Trưởng nhóm's call.
@@ -2653,7 +2653,9 @@ function discoverSubs() {
   const features = (state.monetization && state.monetization.features) || {};
   return [
     { id: "keo", on: Boolean(features.open_discovery) }, // Tìm kèo cho người lạ (Đợt 5.5): off until the site owner switches it on
-    { id: "giai", on: true },
+    // Giải đấu: the group's own tours, or tours this phone signed up for elsewhere (18/12/2026:
+    // the tab stayed when the group switched tournaments off).
+    { id: "giai", on: !state.group || groupFeatureOn("tournaments") || myOpenTourTokens().length > 0 },
     { id: "dua", on: Boolean(features.open_discovery) }, // Thi đua giữa các nhóm (Đợt 9), same switch as Tìm kèo
     { id: "tin", on: true },
     { id: "tuvan", on: advisorEnabled() },
@@ -3385,7 +3387,8 @@ function renderDiscoverTours() {
       })
     )
     .join("");
-  const ours = state.group && openTourState.groupId === state.group.id ? openTourState.list || [] : [];
+  const groupTours = !state.group || groupFeatureOn("tournaments");
+  const ours = groupTours && state.group && openTourState.groupId === state.group.id ? openTourState.list || [] : [];
   const ourRows = ours.length
     ? discoverCard({
         kicker: "Nhóm bạn tổ chức",
@@ -3398,7 +3401,7 @@ function renderDiscoverTours() {
       })
     : "";
   const host =
-    state.group && state.group.role === "owner"
+    groupTours && state.group && state.group.role === "owner"
       ? discoverCard({
           kicker: "Ban tổ chức",
           title: "Tổ chức giải mở có lệ phí",
@@ -4013,6 +4016,9 @@ async function initApp() {
   loadMonetizationConfig();
   loadLoginState()
     .then(handleLoginReturn)
+    // Every start while logged in: tie this phone's groups to the login (a phone that opened a
+    // group before the login state had loaded was never tied, so it stayed Phó nhóm — 18/12/2026).
+    .then(() => (loginState.linkedThisStart ? null : linkThisDevice()))
     .then(() => setTimeout(() => offerClaim(false), 2500)); // a person logged in before names could be claimed
   checkAdminStatsHash();
   checkAdvisorHash();
@@ -7847,6 +7853,7 @@ function syncSignupCreateDeposit() {
   const notLeader = !state.group?.is_leader;
   document.getElementById("signup-deposit-field")?.classList.toggle("hidden", locked || notLeader);
   document.getElementById("btn-signup-deposit-lock")?.classList.toggle("hidden", !locked || notLeader);
+  document.getElementById("signup-deposit-head")?.classList.toggle("hidden", notLeader);
   return locked || notLeader;
 }
 
@@ -9010,7 +9017,7 @@ function renderSignupManage() {
           ${s.session_id || !state.group?.is_leader ? "" : `<button type="button" class="btn btn-ghost btn-xs" data-signup-deposit-edit>Sửa</button>`}
         </span>
       </div>`;
-  } else if (!s.session_id && state.group?.is_leader) {
+  } else if (!s.session_id && state.group?.is_leader && groupFeatureOn("deposit")) {
     depositBox = signupDepositLocked()
       ? `<button type="button" class="signup-deposit-lock" data-signup-deposit-lock><span>${iconImg("shield", "ico")} Thu cọc giữ chỗ chống bùng kèo</span><span class="signup-pro-chip">PRO</span></button>`
       : `<button type="button" class="btn btn-ghost btn-xs signup-deposit-add" data-signup-deposit-edit>+ Thu cọc giữ chỗ (chống bùng kèo)</button>`;
@@ -14802,11 +14809,18 @@ function todaySessionTitle() {
   return { today, title: `Cầu lông ${today.split("-").reverse().join("/")}` };
 }
 
+// "Giá khách" switched off for the group still shows in a session that already has a guest price.
+function keepGuestFeeRow() {
+  const has = ["input-session-guest-fee", "input-session-guest-fee-female"].some((id) => Number(document.getElementById(id)?.value) > 0);
+  document.getElementById("modal-session")?.classList.toggle("keep-guest-fee", has);
+}
+
 function applyBlankSessionDefaults() {
   document.getElementById("input-session-parking").value = Number(groupBook().parking ?? 5000);
   resetSessionFormPlan({});
   document.getElementById("input-session-guest-fee").value = "";
   document.getElementById("input-session-guest-fee-female").value = "";
+  keepGuestFeeRow();
   document.getElementById("input-session-notes").value = "";
   state.sessionParticipantIds = new Set(state.members.filter((m) => m.is_regular).map((m) => m.id));
   state.sessionCouplePairs = new Map();
@@ -14836,6 +14850,7 @@ function applyTemplateSource(full) {
   document.getElementById("input-session-guest-fee").value = Number(full.session.guest_fee) > 0 ? full.session.guest_fee : "";
   document.getElementById("input-session-guest-fee-female").value =
     Number(full.session.guest_fee_female) > 0 ? full.session.guest_fee_female : "";
+  keepGuestFeeRow();
   document.getElementById("input-session-notes").value = full.session.notes || "";
 }
 
@@ -14949,6 +14964,7 @@ function openEditSessionModal() {
   document.getElementById("input-session-guest-fee").value = Number(session.guest_fee) > 0 ? session.guest_fee : "";
   document.getElementById("input-session-guest-fee-female").value =
     Number(session.guest_fee_female) > 0 ? session.guest_fee_female : "";
+  keepGuestFeeRow();
   document.getElementById("input-session-notes").value = session.notes || "";
 
   state.sessionParticipantIds = new Set(participants.map((p) => p.id));
@@ -26889,9 +26905,12 @@ function renderMoneyTiles() {
         : { sheet: "modal-autopay", icon: "autopay", label: "Tự đánh dấu", empty: true, value: "+ Bật", sub: "Chưa bật · cài 2 phút qua SePay" }
     );
   }
-  if (tiles.length % 2) tiles[tiles.length - 1].wide = true;
   const tileFeature = { "modal-fund": "fund", "modal-stock": "stock", "modal-autopay": "autopay" };
-  box.innerHTML = tiles.filter((t) => !tileFeature[t.sheet] || groupFeatureOn(tileFeature[t.sheet])).map(moneyTileHtml).join("");
+  // Switched-off tiles go first, then the odd last tile spans the row (18/12/2026: a tile
+  // switched off used to leave a half-width tile and a hole beside it).
+  const shown = tiles.filter((t) => !tileFeature[t.sheet] || groupFeatureOn(tileFeature[t.sheet]));
+  if (shown.length % 2) shown[shown.length - 1].wide = true;
+  box.innerHTML = shown.map(moneyTileHtml).join("");
   // Plain rows under the tiles: Bảng giá của nhóm (everyone reads it, 18/12/2026 mockup G1),
   // then Thẻ 10 buổi (its card shows only for the host with guests).
   if (!priceBookData() && priceBookState.tried !== state.group.id) {
@@ -28045,11 +28064,31 @@ async function linkThisDevice() {
     .filter((g) => g.token)
     .map((g) => ({ token: g.token, member_id: Number(meMap[g.id]) || null }));
   if (!devices.length) return;
+  loginState.linkedThisStart = true;
   try {
     const body = await loginApi("/api/account/link-device", { method: "POST", body: JSON.stringify({ devices }) });
     loginState.account = body.account || loginState.account;
     loginState.groups = Array.isArray(body.groups) ? body.groups : loginState.groups;
     renderLoginUi();
+    // Newly tied: Trưởng nhóm (and host rights) follow the login, so this phone may have them now.
+    if (body.changed && state.group) await refreshGroupRights();
+  } catch (_) {}
+}
+
+async function refreshGroupRights() {
+  try {
+    const fresh = await api("/api/group");
+    const before = `${state.group?.role}:${state.group?.is_leader}`;
+    state.group = fresh;
+    const token = groupToken();
+    if (token) saveGroupRecord(fresh, token, fresh.role);
+    renderGroupBar();
+    if (before !== `${fresh.role}:${fresh.is_leader}`) {
+      renderTabPlaceholders();
+      renderSessionHome();
+      if (state.current) renderCurrentSession();
+      if (fresh.is_leader) showToast("Máy này là Trưởng nhóm\ncùng tài khoản đăng nhập");
+    }
   } catch (_) {}
 }
 
@@ -32570,19 +32609,33 @@ async function renderRolesPage() {
   const box = document.getElementById("group-subpage");
   if (!box) return;
   const draw = () => {
-    const rows = roleState.devices
-      .map((d, i) => {
-        const sub = [d.is_current ? "máy này" : "", d.logged_in ? "đã đăng nhập" : "", d.created_at ? `vào ${shortDateVi(String(d.created_at).slice(0, 10))}` : ""].filter(Boolean).join(" · ");
+    // One row per person: phones logged in to the same account are one person (one role).
+    const people = [];
+    roleState.devices.forEach((d, i) => {
+      const same = d.person && people.find((p) => p.person === d.person);
+      if (same) {
+        same.items.push({ d, i });
+        if (d.is_current) same.lead = { d, i };
+      } else people.push({ person: d.person, items: [{ d, i }], lead: { d, i } });
+    });
+    const rows = people
+      .map((p, n) => {
+        const { d, i } = p.lead;
+        const mine = p.items.some((x) => x.d.is_current);
+        const count = p.items.length;
+        const names = count > 1 ? p.items.map((x) => (x.d.is_current ? "máy này" : x.d.label)).join(", ") : "";
+        // Mockup K7: "iPhone, máy tính · đăng nhập Google" — the phones of one person, then the login.
+        const sub = [count > 1 ? names : d.is_current ? "máy này" : "1 máy", d.logged_in ? "đã đăng nhập" : "chưa đăng nhập"].join(" · ");
         return `<button type="button" class="ios-row gs-who" data-role-i="${i}">
-          <span class="avatar-sm gs-av" style="${getAvatarStyle(d.label, i + 1)}">${escapeHtml(getInitials(d.label))}</span>
-          <span class="ios-text"><b>${escapeHtml(d.label)}${d.is_current ? " · bạn" : ""}</b><small>${escapeHtml(sub)}</small></span>
+          <span class="avatar-sm gs-av" style="${getAvatarStyle(d.label, n + 1)}">${escapeHtml(getInitials(d.label))}</span>
+          <span class="ios-text"><b>${escapeHtml(d.label)}${mine ? " · bạn" : ""}</b><small>${escapeHtml(sub)}</small></span>
           ${roleBadgeHtml(d)}<span class="ios-chev" aria-hidden="true">›</span></button>`;
       })
       .join("");
     box.innerHTML =
       subpageHead("Quyền trong nhóm", "Chỉ Trưởng nhóm đổi được quyền") +
       `<div class="ios-list">${rows || `<div class="ios-row"><span class="ios-text"><small>Đang tải…</small></span></div>`}</div>
-       <p class="gs-note">Mỗi dòng là một máy đã vào nhóm. Gỡ máy ở Cài đặt → Duyệt máy.</p>`;
+       <p class="gs-note">Mỗi dòng là một người. Máy đã đăng nhập cùng một tài khoản gộp làm một và có cùng quyền — Trưởng nhóm đăng nhập thì máy nào của họ cũng là Trưởng nhóm. Máy chưa đăng nhập là một dòng riêng. Gỡ máy ở Cài đặt → Duyệt máy.</p>`;
   };
   draw();
   try {
@@ -32597,7 +32650,8 @@ function openRoleSheet(i) {
   const d = roleState.devices[i];
   if (!d) return;
   if (!state.group?.is_leader) return showToast("Chỉ Trưởng nhóm đổi được quyền.");
-  if (d.is_current || d.is_leader) return showToast(d.is_current ? "Đây là máy của bạn." : "Máy này cũng là của Trưởng nhóm.");
+  const mine = d.is_current || (d.person && roleState.devices.some((x) => x.is_current && x.person === d.person));
+  if (mine || d.is_leader) return showToast(mine ? "Đây là bạn." : "Máy này cũng là của Trưởng nhóm.");
   roleState.target = d;
   roleState.pick = d.role === "owner" ? "owner" : "member";
   renderRoleSheet();
