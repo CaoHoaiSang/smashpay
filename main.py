@@ -103,12 +103,14 @@ app.add_middleware(GZipMiddleware, minimum_size=800)
 @app.middleware("http")
 async def cache_static(request, call_next):
     """19/12/2026: /static files carry ?v=<version> (bumped on every frontend change), so a phone
-    may keep them for a year without asking again; a file without ?v= (icons, fonts) is kept for
-    an hour. index.html itself stays no-cache, so a new version is picked up on the next open."""
+    may keep them a day without asking again; a file without ?v= (icons, fonts) an hour.
+    index.html itself stays no-cache, so a new version is picked up on the next open. Not
+    "immutable" / a year: a file cut off by an upload, or served old during a deploy, would stay
+    on phones that long under that ?v= (review 19/12/2026) — bump ?v= to fix one at once."""
     response = await call_next(request)
     if request.url.path.startswith("/static/") and response.status_code in (200, 304) and "cache-control" not in response.headers:
         if request.query_params.get("v"):
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            response.headers["Cache-Control"] = "public, max-age=86400"
         else:
             response.headers["Cache-Control"] = "public, max-age=3600"
     return response

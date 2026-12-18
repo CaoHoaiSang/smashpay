@@ -156,7 +156,7 @@ def test_static_files_are_cached_by_version():
     with TestClient(app) as client:
         versioned = client.get("/static/vietqr.js?v=5.52")
         assert versioned.status_code == 200
-        assert versioned.headers["cache-control"] == "public, max-age=31536000, immutable"
+        assert versioned.headers["cache-control"] == "public, max-age=86400"
         plain = client.get("/static/img/icons/scan.svg")
         assert plain.status_code == 200 and plain.headers["cache-control"] == "public, max-age=3600"
         assert "no-cache" in client.get("/").headers.get("cache-control", "")

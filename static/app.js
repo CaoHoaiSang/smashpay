@@ -19395,7 +19395,7 @@ function renderPushCard() {
 async function pushSubscribe(topic, target = null, ctx = null) {
   // ctx (T3): another group on this phone — its own token and the name this phone holds there
   const me = ctx ? ctx.me : getMe();
-  const serverKey = target ? target.key : pushState.publicKey;
+  const serverKey = target ? target.key : (ctx && ctx.key) || pushState.publicKey;
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
     trackMonetizationEvent("push", "denied");
@@ -34814,7 +34814,8 @@ async function loadNotifyOthers(force = false) {
           ["/api/push/me", "/api/group/features", "/api/members"].map((u) => fetch(u, { headers: h }).then((r) => (r.ok ? r.json() : null)))
         );
         if (!me || !me.enabled) return null;
-        const mine = Number(me.member_id || otherGroupMe(g.id) || 0);
+        // The name this phone picked in that group (not an old one on the server's push row).
+        const mine = Number(otherGroupMe(g.id) || 0);
         const person = (Array.isArray(members) ? members : members?.members || []).find((m) => Number(m.id) === mine);
         const f = feat?.features || {};
         const granted = pushSupport() !== "ok" || Notification.permission === "granted";
@@ -34937,6 +34938,7 @@ function notifyBack() {
   const from = notifyState.from;
   closeGroupSubpage();
   if (from !== "profile") return;
+  if (!loginState.account) return openPfMore(); // not logged in: back to "Cài đặt của bạn"
   openProfilePage()
     .then(() => {
       if (!document.getElementById("modal-profile")?.classList.contains("hidden")) openPfMore();
@@ -35057,7 +35059,7 @@ async function notifyOther(key, on) {
 async function notifyOtherGroup(g, onKinds, offKinds) {
   for (const kind of onKinds) {
     if (!g.me) throw new Error(`Mở nhóm ${g.name} chọn tên của bạn trước nhé.`);
-    const body = await pushSubscribe(kind, null, { token: g.token, me: g.me });
+    const body = await pushSubscribe(kind, null, { token: g.token, me: g.me, key: g.key });
     Object.assign(g.on, { turn: Boolean(body.subscribed), stock: Boolean(body.stock), fund: Boolean(body.fund) });
     trackMonetizationEvent("push", kind === "turn" ? "other_on" : `other_${kind}_on`);
   }
@@ -35133,6 +35135,15 @@ async function notifyToggle(key, on) {
       await notifyToursOff();
       for (const g of notifyState.others.filter((x) => x.on.turn || x.on.stock || x.on.fund)) {
         await notifyOtherGroup(g, [], ["all"]).catch(() => {});
+      }
+      // Groups the page did not load (past the fifth, or offline) share this phone's push
+      // address: dropping it stops them too; their rows go away on the next send (410).
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration?.();
+        const sub = reg && (await reg.pushManager.getSubscription());
+        if (sub) await sub.unsubscribe();
+      } catch (_) {
+        /* nothing more to stop */
       }
       trackMonetizationEvent("push", "all_off");
     } else if (key === "tour") {
