@@ -52,6 +52,15 @@ def ensure_cost_writer(cur, access: Dict[str, Any], session_id: int) -> None:
         _refuse(access, OFF_DETAIL)
 
 
+def ensure_new_session_writer(cur, access: Dict[str, Any]) -> None:
+    """A new evening carries people and prices (and, from a template, its costs): the same
+    switch as the costs of an evening that is still open (19/12/2026 review)."""
+    if access.get("role") == "owner":
+        return
+    if not member_costs_on(cur, access["group_id"]):
+        _refuse(access, OFF_DETAIL)
+
+
 def ensure_people_writer(cur, access: Dict[str, Any], session_id: int) -> None:
     """Ai đi after "Chốt": who came changes every share, so it is closed to member phones
     too. Before "Chốt" anyone in the group fixes who came (check-in QR does it as well)."""

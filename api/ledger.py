@@ -302,16 +302,28 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
     ]
 
     if sorted(existing_map.keys()) != sorted(desired_keys):
-        cur.execute("DELETE FROM settlements WHERE session_id = ?", (session_id,))
+        # 19/12/2026: a transfer that did not change keeps its row (and id), so what hangs on
+        # the id stays right — the treasurer's surplus / shortfall fund row (8.1, M1–M3), the
+        # ids "Trừ quỹ" marked. A transfer that went away takes its fund row with it.
+        desired = set(desired_keys)
+        kept: Dict[Any, int] = {}
+        for row in existing_rows:
+            key = (row["from_member_id"], row["to_member_id"], row["amount"])
+            if key in desired and key not in kept:
+                kept[key] = int(row["id"])
+                continue
+            cur.execute("DELETE FROM fund_entries WHERE settlement_id = ? AND group_id = ?", (row["id"], group_id))
+            cur.execute("DELETE FROM settlements WHERE id = ?", (row["id"],))
         for tr in summary["transfers"]:
             key = (tr["from_member_id"], tr["to_member_id"], tr["amount"])
-            is_paid, paid_at = existing_map.get(key, (0, None))
+            if key in kept:
+                continue
             cur.execute(
                 """
                 INSERT INTO settlements (session_id, from_member_id, to_member_id, amount, is_paid, paid_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, 0, NULL)
                 """,
-                (session_id, tr["from_member_id"], tr["to_member_id"], tr["amount"], is_paid, paid_at),
+                (session_id, tr["from_member_id"], tr["to_member_id"], tr["amount"]),
             )
 
     cur.execute(

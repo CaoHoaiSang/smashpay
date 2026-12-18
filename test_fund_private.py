@@ -137,3 +137,85 @@ def test_paying_more_or_less_to_the_holder_stays_on_the_balance():
         assert bad.status_code == 400
         after = client.get(f"/api/sessions/{sid}", headers=_auth(owner)).json()["settlements"]
         assert not next(s for s in after if s["id"] == minh_to_tu["id"])["is_paid"]  # nothing half-saved
+
+
+def _evening(client, owner, ids, people=None):
+    people = people or [ids["Lan"], ids["Minh"], ids["Tú"]]
+    sid = client.post("/api/sessions", headers=_auth(owner), json={"title": "Cầu tối", "played_at": "2026-12-11", "participant_ids": people}).json()["session"]["id"]
+    client.post(
+        f"/api/sessions/{sid}/expenses",
+        headers=_auth(owner),
+        json={"category": "court", "title": "Tiền sân", "split_type": "equal_split", "payer_id": ids["Tú"], "total_amount": 150000, "participant_ids": people},
+    )
+    full = client.get(f"/api/sessions/{sid}", headers=_auth(owner)).json()
+    return sid, full
+
+
+def test_surplus_row_follows_its_transfer_when_other_transfers_change():
+    """19/12/2026 review: a change elsewhere in the evening rebuilt every transfer row with new
+    ids, so the treasurer's +10k lost its transfer: un-marking left it, re-marking doubled it."""
+    with TestClient(app) as client:
+        owner, _, ids = _setup(client)
+        sid, full = _evening(client, owner, ids)
+        lan = next(s for s in full["settlements"] if s["from_member_id"] == ids["Lan"])
+        start = {m["name"]: m["balance"] for m in client.get("/api/fund", headers=_auth(owner)).json()["members"]}
+        assert client.patch(f"/api/settlements/{lan['id']}", headers=_auth(owner), json={"is_paid": True, "received": 60000}).status_code == 200
+        # Minh's share changes (a drink only for him): Minh → Tú changes, Lan → Tú does not.
+        client.post(
+            f"/api/sessions/{sid}/expenses",
+            headers=_auth(owner),
+            json={"category": "drink", "title": "Nước", "split_type": "equal_split", "payer_id": ids["Tú"], "total_amount": 15000, "participant_ids": [ids["Minh"]]},
+        )
+        after = client.get(f"/api/sessions/{sid}", headers=_auth(owner)).json()["settlements"]
+        same = next(s for s in after if s["from_member_id"] == ids["Lan"])
+        assert same["id"] == lan["id"] and same["is_paid"]
+        # Marking it paid again (no amount) keeps the +10k; un-marking takes it away.
+        client.patch(f"/api/settlements/{lan['id']}", headers=_auth(owner), json={"is_paid": True})
+        bal = {m["name"]: m["balance"] for m in client.get("/api/fund", headers=_auth(owner)).json()["members"]}
+        assert bal["Lan"] == start["Lan"] + 10000
+        client.patch(f"/api/settlements/{lan['id']}", headers=_auth(owner), json={"is_paid": False, "reason": "not_arrived"})
+        bal = {m["name"]: m["balance"] for m in client.get("/api/fund", headers=_auth(owner)).json()["members"]}
+        assert bal["Lan"] == start["Lan"]
+
+
+def test_received_amount_is_checked_and_waits_for_the_payer():
+    with TestClient(app) as client:
+        owner, _, ids = _setup(client)
+        sid, full = _evening(client, owner, ids)
+        lan = next(s for s in full["settlements"] if s["from_member_id"] == ids["Lan"])
+        assert client.patch(f"/api/settlements/{lan['id']}", headers=_auth(owner), json={"is_paid": True, "received": 0}).status_code == 400
+        assert client.patch(f"/api/settlements/{lan['id']}", headers=_auth(owner), json={"is_paid": True, "received": 90_000_000}).status_code == 400
+        assert client.patch(f"/api/settlements/{lan['id']}", headers=_auth(owner), json={"is_paid": True, "received": 70000}).status_code == 200
+        hist = client.get("/api/fund", headers=_auth(owner)).json()["history"]
+        row = next(h for h in hist if h.get("amount") == 20000 and "Chuyển dư" in (h.get("note") or ""))
+        assert row.get("confirm") == "pending"
+        # Deleting the evening takes the surplus row with it.
+        assert client.delete(f"/api/sessions/{sid}", headers=_auth(owner)).status_code == 200
+        hist = client.get("/api/fund", headers=_auth(owner)).json()["history"]
+        assert not any("Chuyển dư" in (h.get("note") or "") for h in hist)
+
+
+def test_member_phone_cannot_delete_an_evening_or_create_one_when_costs_are_hosts_only():
+    with TestClient(app) as client:
+        owner, invite, ids = _setup(client)
+        sid, _ = _evening(client, owner, ids)
+        member = _member_token(client, owner, invite, "Máy Minh")
+        assert client.delete(f"/api/sessions/{sid}", headers=_auth(member)).status_code == 403
+        body = {"title": "Buổi mới", "played_at": "2026-12-12", "participant_ids": [ids["Lan"]]}
+        assert client.post("/api/sessions", headers=_auth(member), json=body).status_code == 201  # switch on (default)
+        from database import db_cursor
+
+        with db_cursor() as cur:
+            cur.execute("UPDATE groups SET member_costs = 0 WHERE id = (SELECT group_id FROM members WHERE id = ?)", (ids["Lan"],))
+        assert client.post("/api/sessions", headers=_auth(member), json=body).status_code == 403
+        assert client.post("/api/sessions", headers=_auth(owner), json=body).status_code == 201
+
+
+def test_transfer_paid_from_the_fund_is_not_unmarked_alone():
+    with TestClient(app) as client:
+        owner, _, ids = _setup(client)
+        sid, full = _evening(client, owner, ids)
+        assert client.post(f"/api/sessions/{sid}/fund", headers=_auth(owner)).status_code == 200
+        st = client.get(f"/api/sessions/{sid}", headers=_auth(owner)).json()["settlements"][0]
+        res = client.patch(f"/api/settlements/{st['id']}", headers=_auth(owner), json={"is_paid": False, "reason": "not_arrived"})
+        assert res.status_code == 409
