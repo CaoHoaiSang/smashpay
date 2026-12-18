@@ -9,8 +9,9 @@ import price_book
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+import api.cost_lock as cost_lock
 import api.pay_marks as pay_marks
-from api.deps import login_account_id, require_access, require_owner
+from api.deps import ensure_host, login_account_id, require_access, require_owner
 from api.ledger import (
     _assert_members_in_group,
     _compute_stored_total,
@@ -157,6 +158,23 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(row["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        # L4–L5: prices of the evening and who pays for whom are costs; who came is "Ai đi".
+        changes_money = any(
+            new is not None and int(new or 0) != int(row[key] or 0)
+            for new, key in ((payload.parking_fee, "parking_fee"), (payload.guest_fee, "guest_fee"), (payload.guest_fee_female, "guest_fee_female"))
+        )
+        cur.execute("SELECT member_id, payer_member_id FROM session_participants WHERE session_id = ?", (session_id,))
+        now_payers = {int(r["member_id"]): r["payer_member_id"] for r in cur.fetchall()}
+        if payload.participant_payers:
+            changes_money = changes_money or any(
+                now_payers.get(int(mid)) != (payer if payer and payer != mid else None)
+                for mid, payer in payload.participant_payers.items()
+                if int(mid) in now_payers
+            )
+        if changes_money:
+            cost_lock.ensure_cost_writer(cur, access, session_id)
+        if payload.participant_ids is not None and set(now_payers) != {int(m) for m in payload.participant_ids}:
+            cost_lock.ensure_people_writer(cur, access, session_id)
 
         title = payload.title.strip() if payload.title is not None else row["title"]
         played_at = payload.played_at.strip() if payload.played_at is not None else row["played_at"]
@@ -263,6 +281,7 @@ def set_participant_payer(session_id: int, member_id: int, payload: ParticipantP
             raise HTTPException(status_code=404, detail="Thành viên không nằm trong buổi đánh.")
         _guard_fresh(found["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
 
         payer = payload.payer_member_id
         if payer == member_id:
@@ -292,6 +311,7 @@ def set_shuttle_split(session_id: int, payload: ShuttleSplitIn, access: Dict[str
     """Đợt 8.3: share this session's shuttles by matches played (court stays per head)."""
     with db_cursor() as cur:
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         cur.execute(
             "UPDATE sessions SET shuttle_by_matches = ?, updated_at = datetime('now', 'localtime') WHERE id = ? AND group_id = ?",
             (1 if payload.by_matches else 0, session_id, access["group_id"]),
@@ -317,16 +337,27 @@ def close_session(session_id: int, payload: SessionCloseIn, access: Dict[str, An
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(row["updated_at"], payload.base_updated_at)
+        if bool(payload.closed) != bool(row["closed_at"]):
+            # L4–L5: "Mở lại chi phí" is the Trưởng / Phó nhóm's; a member phone "Chốt" only
+            # where it may write the costs itself.
+            if payload.closed:
+                cost_lock.ensure_cost_writer(cur, access, session_id)
+            else:
+                ensure_host(access, "Chỉ Trưởng nhóm, Phó nhóm mở lại chi phí đã chốt.")
         if payload.closed and not row["closed_at"]:
             cur.execute("SELECT COUNT(*) AS n FROM expenses WHERE session_id = ?", (session_id,))
             if not int(cur.fetchone()["n"]):
                 raise HTTPException(status_code=400, detail="Buổi chưa có khoản chi nào để chốt.")
         if bool(payload.closed) != bool(row["closed_at"]):
+            when = now_vn_text()
             cur.execute(
                 "UPDATE sessions SET closed_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
-                (now_vn_text() if payload.closed else None, session_id),
+                (when if payload.closed else None, session_id),
             )
             record_monetization_event(cur, "session_close", "close" if payload.closed else "reopen", group_id=access["group_id"])
+            if payload.closed:
+                full = _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
+                cost_lock.note_chot(cur, session_id, full, when)
         return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
@@ -368,6 +399,7 @@ def create_expense(session_id: int, payload: ExpenseIn, access: Dict[str, Any] =
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(session_row["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
 
         allowed_pids = _session_participant_ids(cur, session_id)
@@ -415,6 +447,7 @@ def update_expense(expense_id: int, payload: ExpenseIn, access: Dict[str, Any] =
         session_id = row["session_id"]
         _guard_fresh(row["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
 
         allowed_pids = _session_participant_ids(cur, session_id)
@@ -463,6 +496,7 @@ def delete_expense(expense_id: int, base_updated_at: Optional[str] = None, acces
         session_id = row["session_id"]
         _guard_fresh(row["updated_at"], base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         cur.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
         cur.execute(
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",

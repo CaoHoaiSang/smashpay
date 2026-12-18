@@ -7205,3 +7205,39 @@ html[data-theme="dark"] .sd-verify, html[data-theme="dark"] .sd-det > div.sd-ver
 .um-go { background: #1f2937; color: #fff; border: 0; }
 html[data-theme="dark"] .um-go { background: #e8ecf3; color: #111827; }
 .um-go:disabled { opacity: 0.45; }
+
+/* ============================================================
+   40. Khoá chi phí (19/12/2026, mẫu L4–L5)
+   ============================================================ */
+/* L5: rows a member phone only reads — no ›, no press effect. */
+.sd-cost-row.is-view,
+.sd-people-row.is-view { cursor: default; }
+.sd-cost-row.is-view:active,
+.sd-people-row.is-view:active { transform: none; background: transparent; }
+.sd-cost-note-row { align-items: flex-start; gap: 10px; }
+.sd-cost-note-row small { font-size: 13.5px; line-height: 1.45; color: var(--text-2); }
+.sd-cost-note-row .sd-em { font-weight: 800; color: var(--text); }
+.sd-lock-ico { flex: none; width: 26px; height: 26px; margin-top: 1px; }
+.sd-lock-ico .ico, .sd-lock-ico img { width: 26px; height: 26px; }
+/* The member's dock before "Chốt": where the evening stands, not a button. */
+.sd-dock-btn.is-info { background: var(--sheet); color: var(--text); box-shadow: 0 10px 26px -14px rgba(15, 40, 30, 0.35); cursor: default; }
+html[data-theme="dark"] .sd-dock-btn.is-info { background: #262c38; color: #eef2f7; }
+.sd-dock-btn.is-info small { opacity: 1; font-weight: 800; }
+/* L4: "Máy thành viên được" — two grey notes under the switch. */
+.gs-box { margin: 12px 0 0; padding: 12px 14px; border-radius: 18px; background: var(--chip); font-size: 14px; line-height: 1.5; color: var(--text-2); }
+.gs-box b { color: var(--text); }
+/* Costs changed after the group was told: send again. */
+.sd-changed { display: grid; grid-template-columns: 34px 1fr; gap: 4px 10px; align-items: start; margin: 4px 0 12px; padding: 12px 14px; border-radius: 18px; background: #fff3d6; color: #5c3b00; }
+.sd-changed-ico { width: 34px; height: 34px; border-radius: 12px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.7); }
+.sd-changed-ico .ico, .sd-changed-ico img { width: 22px; height: 22px; }
+.sd-changed-text { display: flex; flex-direction: column; gap: 2px; }
+.sd-changed-text b { font-size: 15px; }
+.sd-changed-text small { font-size: 13px; line-height: 1.45; }
+.sd-changed .btn { grid-column: 2; justify-self: start; margin-top: 6px; }
+html[data-theme="dark"] .sd-changed { background: rgba(255, 196, 77, 0.15); color: #ffe7b3; }
+html[data-theme="dark"] .sd-changed-ico { background: rgba(255, 255, 255, 0.08); }
+/* Đề xuất 3: Ai uống / Ai ăn in the Nước & bánh sheet (everybody picked to start with). */
+.cc-dwho { margin-top: 12px; }
+.cc-dwho-head { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 8px; font-size: 12.5px; font-weight: 800; letter-spacing: 0.02em; text-transform: uppercase; color: var(--text-2); }
+.cc-dwho-head .btn-link-tip { text-transform: none; letter-spacing: 0; font-size: 13px; }
+.cc-dwho-list { display: flex; flex-wrap: wrap; gap: 8px; }

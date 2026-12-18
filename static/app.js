@@ -2323,9 +2323,11 @@ function renderSessionActbar() {
     bar.innerHTML = "";
     return;
   }
-  bar.innerHTML = `<button type="button" class="sd-dock-btn" data-act="${dock.act}"${sdState.busy ? " disabled" : ""}>${escapeHtml(dock.text)}${
-    dock.small ? ` <small>${escapeHtml(dock.small)}</small>` : ""
-  }</button>`;
+  bar.innerHTML = dock.info
+    ? `<div class="sd-dock-btn is-info" role="status">${escapeHtml(dock.text)}${dock.small ? ` <small>${escapeHtml(dock.small)}</small>` : ""}</div>`
+    : `<button type="button" class="sd-dock-btn" data-act="${dock.act}"${sdState.busy ? " disabled" : ""}>${escapeHtml(dock.text)}${
+        dock.small ? ` <small>${escapeHtml(dock.small)}</small>` : ""
+      }</button>`;
   bar.classList.remove("hidden");
 }
 
@@ -2356,6 +2358,7 @@ function bindSessionActbarEvents() {
     if (act === "chot") return sdChot();
     if (act === "send") {
       sdState.sendFor = 0;
+      sdMarkResent(state.current);
       copyZaloShort();
       return renderSessionActbar();
     }
@@ -13230,9 +13233,30 @@ function costSync(c) {
     extraCount: p.shuttle_count || 0,
     parkingOn: saved && p.parking_mode !== "self" && p.parking > 0,
     drinks: {},
+    drinkWho: {},
     stockEdit: false,
     busy: false,
   });
+}
+
+// Đề xuất 3 (19/12/2026): who shares the drinks / the snacks — everybody unless the sheet
+// said otherwise. kind "" (one row for both) is kept on both kinds.
+function costDrinkWho(kind, m) {
+  const ids = m.people.map((p) => Number(p.id));
+  const picked = costState.drinkWho?.[kind === "snack" ? "snack" : "drink"];
+  if (!Array.isArray(picked)) return ids;
+  const keep = ids.filter((id) => picked.includes(id));
+  return keep.length ? keep : ids;
+}
+
+function costToggleDrinkWho(id, m) {
+  const kind = costState.drinkKind;
+  const now = costDrinkWho(kind || "drink", m);
+  const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+  if (!next.length) return showToast("Chọn ít nhất 1 người");
+  costState.drinkWho = costState.drinkWho || {};
+  if (kind !== "drink") costState.drinkWho.snack = next;
+  if (kind !== "snack") costState.drinkWho.drink = next;
 }
 
 function costPayer(kind, people) {
@@ -13464,10 +13488,25 @@ function costDrinksRow(c, m) {
   const kind = costState.drinkKind;
   const shown = m.drinks.lines.filter((l) => !kind || (kind === "snack" ? l.preset.kind === "snack" : l.preset.kind !== "snack"));
   const shownAmount = shown.reduce((a, l) => a + l.amount, 0);
+  const who = costDrinkWho(kind || "drink", m);
+  const all = who.length === m.people.length;
   const note = shownAmount
-    ? `<div class="cc-line cc-sub"><span>Chia đều cho ${m.people.length} người · ai không ${kind === "snack" ? "ăn" : "uống"} thì sửa khoản sau khi ghi</span></div>`
+    ? `<div class="cc-line cc-sub"><span>Chia đều cho ${all ? `cả ${m.people.length} người` : `${who.length}/${m.people.length} người`}</span></div>`
     : !costDrinkPresets().length && state.group?.role === "owner"
     ? `<div class="cc-line cc-sub"><span>Lưu món hay dùng ở Bảng giá nhóm để chạm là thêm</span></div>`
+    : "";
+  // Ai uống / Ai ăn: everybody picked to start with; tap a name to leave them out.
+  const people = m.people.length > 1
+    ? `<div class="cc-dwho"><div class="cc-dwho-head"><span>${kind === "snack" ? "Ai ăn" : kind === "drink" ? "Ai uống" : "Ai dùng"}</span>${
+        all ? "" : `<button type="button" class="btn-link-tip" data-cc-who-all>Chọn hết</button>`
+      }</div><div class="cc-dwho-list">${m.people
+        .map((p) => {
+          const sel = who.includes(Number(p.id));
+          return `<button type="button" class="sf-pp${sel ? "" : " off"}" aria-pressed="${sel}" data-cc-who="${p.id}"><span class="avatar-sm" style="${getAvatarStyle(p.name, p.id)}">${getInitials(
+            p.name
+          )}</span>${escapeHtml(p.name)}${sel ? `<span class="sf-ck" aria-hidden="true">✓</span>` : ""}</button>`;
+        })
+        .join("")}</div></div>`
     : "";
   return `<div class="cc-row">
     <span class="cc-ic sf-sky">${iconImg(kind === "snack" ? "cake" : "coffee", "")}</span>
@@ -13475,6 +13514,7 @@ function costDrinksRow(c, m) {
       <div class="cc-top"><b>${kind === "snack" ? "Bánh" : kind === "drink" ? "Nước" : "Nước &amp; bánh"}</b><strong class="cc-amt">${shownAmount ? vnd(shownAmount) : ""}</strong></div>
       <div class="cc-chips">${chips}<button type="button" class="cc-chip" data-cc-act="drink-other">+ Món khác</button></div>
       ${note}
+      ${people}
     </div>
   </div>`;
 }
@@ -13609,7 +13649,7 @@ async function costWritePending() {
           parking_mode: null,
           unit_fee: 0,
           participant_ids: [],
-          items: lines.map((l) => ({ item_name: `${l.preset.name} × ${l.n}`, amount: l.amount, pricing_mode: "split_total", participant_ids: ids() })),
+          items: lines.map((l) => ({ item_name: `${l.preset.name} × ${l.n}`, amount: l.amount, pricing_mode: "split_total", participant_ids: costDrinkWho(kind, m) })),
         });
         done++;
       }
@@ -13624,7 +13664,7 @@ async function costWritePending() {
       done++;
     }
     saveQuickSplitPrefs({ payer: courtPayer, buyPayer, courts: costState.courts, start: costState.start, end: costState.end });
-    Object.assign(costState, { drinks: {}, extraBuy: false, stockEdit: false });
+    Object.assign(costState, { drinks: {}, drinkWho: {}, extraBuy: false, stockEdit: false });
     trackMonetizationEvent("cost_card", m.pend.join("_"));
   } catch (err) {
     err.done = done;
@@ -13709,6 +13749,18 @@ function bindCostCard() {
       delete costState.drinks[clear.dataset.ccDrinkClear];
       return renderCostCard();
     }
+    const who = e.target.closest("[data-cc-who]");
+    if (who && state.current) {
+      costToggleDrinkWho(Number(who.dataset.ccWho), costModel(state.current));
+      return renderCostCard();
+    }
+    if (e.target.closest("[data-cc-who-all]")) {
+      const k = costState.drinkKind;
+      costState.drinkWho = costState.drinkWho || {};
+      if (k !== "drink") delete costState.drinkWho.snack;
+      if (k !== "snack") delete costState.drinkWho.drink;
+      return renderCostCard();
+    }
     const act = e.target.closest("[data-cc-act]")?.dataset.ccAct;
     if (!act) return;
     if (act === "save") return costSave();
@@ -13752,7 +13804,8 @@ function openPriceSheet(ctx, what) {
     to: opts.to || "",
     mode: opts.mode || "",
     count: opts.count || 0,
-    saveGroup: false,
+    // Đề xuất 5 (19/12/2026): a group with no court price yet keeps the first one it types.
+    saveGroup: Boolean(opts.canSaveGroup && opts.what === "court" && !Number(groupRates().normal || 0)),
   });
   document.getElementById("price-edit-title").textContent = opts.title;
   document.getElementById("price-edit-ico").src = `/static/img/icons/${opts.icon}.svg`;
@@ -30834,6 +30887,15 @@ function sdIsOwner() {
   return state.group?.role === "owner";
 }
 
+// L4–L5 (19/12/2026): may this phone write the costs of this evening? Trưởng / Phó nhóm
+// always; a member phone only before "Chốt" and while the group lets member phones write
+// costs (Quyền trong nhóm → Ghi và sửa chi phí). The server says the same (api/cost_lock).
+function sdCanEditCosts(c) {
+  if (sdIsOwner()) return true;
+  if (!c || sdClosed(c.session, c)) return false;
+  return state.group?.member_costs !== false;
+}
+
 // R1–R4 (19/12/2026): who may mark a transfer paid or take the mark back — the person who
 // receives it (logged in, name approved by the Trưởng nhóm), the Trưởng nhóm, the Phó nhóm.
 // The server checks the same; picking "Bạn là ai" on a phone proves nothing.
@@ -31310,8 +31372,12 @@ function renderSdPeople(c) {
     : [checked ? `${checked} đã quét QR` : "", guests ? `${guests} khách` : ""].filter(Boolean).join(" · ");
   const max = closed ? 4 : 5;
   const faces = sdFacesHtml(people.map((p) => ({ name: p.name, id: p.id })), people.length > max ? `+${people.length - max}` : "", max);
+  // After "Chốt" who came is part of the amounts: a member phone only reads it (L5).
+  const view = closed && !sdIsOwner();
   const rows = [
-    `<button type="button" class="ios-row sd-people-row" data-sd-people>
+    view
+      ? `<div class="ios-row sd-people-row is-view"><span class="ios-text"><b>Ai đi · ${people.length} người</b></span>${faces}</div>`
+      : `<button type="button" class="ios-row sd-people-row" data-sd-people>
       <span class="ios-text"><b>Ai đi · ${people.length} người</b>${!closed && sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>${faces}<span class="ios-chev" aria-hidden="true">›</span></button>`,
   ];
   if (closed) {
@@ -31325,12 +31391,14 @@ function renderSdPeople(c) {
 
 const SD_CAT_ICON = { court: ["pricebook", "is-sky"], shuttle: ["tube", "is-mint"], parking: ["ticket", "is-amber"], drink: ["coffee", "is-rose"], snack: ["cake", "is-rose"], other: ["piggy", "is-sky"] };
 
-function sdRowHtml({ icon, tone, title, sub, amount, attrs, mid = "", muted = false }) {
-  return `<button type="button" class="ios-row sd-cost-row" ${attrs}>
+function sdRowHtml({ icon, tone, title, sub, amount, attrs, mid = "", muted = false, view = false }) {
+  // view: a row to read only (L5) — no ›, nothing happens on a tap.
+  const tag = view ? "div" : "button";
+  return `<${tag}${view ? "" : ` type="button"`} class="ios-row sd-cost-row${view ? " is-view" : ""}" ${view ? "" : attrs}>
     <span class="ios-ico ${tone}">${iconImg(icon)}</span>
     <span class="ios-text"><b>${escapeHtml(title)}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${mid}</span>
     <span class="sd-amt${muted ? " is-muted" : ""}">${amount}</span>
-    <span class="ios-chev" aria-hidden="true">›</span></button>`;
+    ${view ? "" : `<span class="ios-chev" aria-hidden="true">›</span>`}</${tag}>`;
 }
 
 function sdExpenseSub(e, c) {
@@ -31394,7 +31462,7 @@ function sdShuttleParts(c, m) {
   return parts;
 }
 
-function sdShuttleRowHtml(c, m, open) {
+function sdShuttleRowHtml(c, m, open, view = false) {
   const parts = sdShuttleParts(c, m);
   const mode = m.p.shuttle_mode;
   if (!parts.length && !open) return "";
@@ -31407,11 +31475,13 @@ function sdShuttleRowHtml(c, m, open) {
     subs = `<span class="sd-subs">${parts.map((p) => `<span><i>${escapeHtml(p.text)}</i><b>${vnd(p.amount)}</b></span>`).join("")}</span>`;
   else if (parts.length === 1) small = parts[0].text;
   else small = mode === "included" ? "Sân đã gồm tiền cầu · chạm để đổi" : "Chạm để chọn cầu";
-  return `<button type="button" class="ios-row sd-cost-row${subs ? " has-subs" : ""}" data-sd-row="shuttle">
+  if (view && !parts.length) return "";
+  const tag = view ? "div" : "button";
+  return `<${tag}${view ? "" : ` type="button" data-sd-row="shuttle"`} class="ios-row sd-cost-row${subs ? " has-subs" : ""}${view ? " is-view" : ""}">
     <span class="ios-ico is-mint">${iconImg("tube")}</span>
     <span class="ios-text"><b>${escapeHtml(title)}</b>${small ? `<small>${escapeHtml(small)}</small>` : ""}</span>
     <span class="sd-amt${amount ? "" : " is-muted"}">${amount ? vnd(amount) : "—"}</span>
-    <span class="ios-chev" aria-hidden="true">›</span>${subs}</button>`;
+    ${view ? "" : `<span class="ios-chev" aria-hidden="true">›</span>`}${subs}</${tag}>`;
 }
 
 function sdDrinkRowHtml(m, kind, written) {
@@ -31432,13 +31502,14 @@ function renderSdCost(c) {
   const s = c.session;
   const closed = sdClosed(s, c);
   const locked = Boolean(s.locked);
-  const open = !closed && !locked;
+  const can = sdCanEditCosts(c);
+  const open = !closed && !locked && can;
   const slots = Object.fromEntries(SD_CAT_ORDER.map((k) => [k, []]));
   for (const e of c.expenses || []) {
     if (e.category === "shuttle") continue; // all of it goes in the one "Tiền cầu" row
     const k = sdCatOf(e);
     const [icon, tone] = SD_CAT_ICON[k] || SD_CAT_ICON.other;
-    slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"` }));
+    slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"`, view: !can }));
   }
   if (open && m.people.length) {
     if (!m.hasCourt) {
@@ -31460,17 +31531,26 @@ function renderSdCost(c) {
       if (row) slots[k].push(row);
     });
   }
-  const shuttleRow = sdShuttleRowHtml(c, m, open && m.people.length > 0);
+  const shuttleRow = sdShuttleRowHtml(c, m, open && m.people.length > 0, !can);
   if (shuttleRow) slots.shuttle.push(shuttleRow);
   const rows = SD_CAT_ORDER.flatMap((k) => slots[k]);
   if (closed && !locked && s.closed_at && sdIsOwner() && Number(s.is_template) !== 1)
     rows.push(`<button type="button" class="ios-row sd-cost-row sd-add-row" data-sd-reopen>
       <span class="ios-ico is-sky">${iconImg("replay")}</span><span class="ios-text"><b>Mở lại chi phí</b><small>Sửa xong thì chốt lại</small></span></button>`);
-  if (!locked)
+  if (!locked && can)
     rows.push(`<button type="button" class="ios-row sd-cost-row sd-add-row" data-sd-add>
       <span class="ios-ico sd-plus" aria-hidden="true">+</span><span class="ios-text"><b>Thêm khoản khác</b></span></button>`);
   if (!m.people.length && open)
     rows.unshift(`<div class="ios-row sd-cost-empty"><span class="ios-text"><small>Chọn người đi buổi này trước (bấm Ai đi), rồi app điền sẵn tiền sân, cầu, gửi xe.</small></span></div>`);
+  // L5: a member phone that only reads the costs is told why, and where its own drink goes.
+  if (!can && Number(s.is_template) !== 1) {
+    if (!(c.expenses || []).length)
+      rows.unshift(`<div class="ios-row sd-cost-empty"><span class="ios-text"><small>Trưởng nhóm, Phó nhóm chưa ghi chi phí buổi này.</small></span></div>`);
+    const why = closed
+      ? `Đã chốt tiền. <span class="sd-em">Trưởng nhóm, Phó nhóm</span> mở lại chi phí khi cần sửa. Thiếu món của bạn? Thêm ở link trả tiền.`
+      : `Chi phí do <span class="sd-em">Trưởng nhóm, Phó nhóm</span> ghi. Thiếu món của bạn? Thêm ở link trả tiền sau khi chốt.`;
+    rows.push(`<div class="ios-row sd-cost-note-row"><span class="sd-lock-ico">${iconImg("shield")}</span><span class="ios-text"><small>${why}</small></span></div>`);
+  }
   list.innerHTML = rows.join("");
   const total = Number(c.summary?.total_spent || 0) + (open ? sdPendingTotal(m) : 0);
   const title = document.getElementById("sd-cost-title");
@@ -31989,6 +32069,8 @@ function renderSdProgress(c) {
       : `Cả nhóm · đã trả ${d.paid}/${d.total}`;
     html.push(`<div class="ios-sec sd-sec"><span>${escapeHtml(head)}</span>${auto}</div>`);
   }
+  const changed = owner ? sdChangedHtml(c) : "";
+  if (changed) html.unshift(changed);
   box.innerHTML = html.join("");
   box.classList.remove("hidden");
   renderSdCollectMore(c);
@@ -32319,10 +32401,14 @@ function sdDockModel(c) {
   if (!closed) {
     if (c.session.locked) return null;
     const people = (c.participants || []).length;
-    const total = sdPlanned(c);
+    const can = sdCanEditCosts(c);
+    // L5: a member phone that cannot write costs only reads where the evening stands.
+    const total = can ? sdPlanned(c) : Number(c.summary?.total_spent || 0);
     if (!total || !people) return null;
     const per = Math.round(total / people / 1000) * 1000;
-    return { act: "chot", text: sdState.busy ? "Đang chốt…" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ~${vnd(per)}/người` };
+    if (!can) return { act: "", info: true, text: "Chưa chốt", small: `· dự tính ~${vnd(per)}/người` };
+    const again = c.session.chot_total != null; // "Mở lại chi phí" earlier: the group was told once
+    return { act: "chot", text: sdState.busy ? "Đang chốt…" : again ? "Chốt lại & gửi vào Zalo" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ~${vnd(per)}/người` };
   }
   if (sdState.sendFor === c.session.id) return { act: "send", text: "Gửi vào nhóm Zalo" };
   const unpaid = (c.settlements || []).filter((s) => !s.is_paid);
@@ -32378,8 +32464,16 @@ async function sdChot() {
     ready(shortZaloText(document.getElementById("zalo-greeting-check")?.checked !== false));
     const ok = await copied;
     sdState.sendFor = ok ? 0 : sid;
+    const changed = Boolean(state.current.session.chot_changed) && sdResentMap()[sid] !== state.current.session.chot_changed.at;
+    if (ok) sdMarkResent(state.current);
     trackMonetizationEvent("session_chot", ok ? "copied" : "tap_send");
-    showToast(ok ? "Đã chốt và chép tin\nDán vào nhóm Zalo nhé!" : "Đã chốt tiền\nBấm Gửi vào nhóm Zalo để chép tin");
+    showToast(
+      ok
+        ? changed
+          ? "Đã chốt lại và chép tin mới\nSố tiền đã đổi — dán vào nhóm Zalo nhé!"
+          : "Đã chốt và chép tin\nDán vào nhóm Zalo nhé!"
+        : "Đã chốt tiền\nBấm Gửi vào nhóm Zalo để chép tin"
+    );
   } catch (err) {
     fail(err);
     showToast(err.message);
@@ -32389,6 +32483,36 @@ async function sdChot() {
     loadSessions();
     loadDebts();
   }
+}
+
+// L4: costs changed after the group was told → remind the host to send the new message.
+// Gone once this phone sent it again (localStorage, per "Chốt").
+function sdResentMap() {
+  try {
+    return JSON.parse(localStorage.getItem("smashpay.chotResent") || "{}") || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function sdMarkResent(c) {
+  const ch = c?.session?.chot_changed;
+  if (!ch) return;
+  const map = sdResentMap();
+  map[c.session.id] = ch.at;
+  const keys = Object.keys(map);
+  if (keys.length > 40) delete map[keys[0]];
+  localStorage.setItem("smashpay.chotResent", JSON.stringify(map));
+}
+
+function sdChangedHtml(c) {
+  const ch = c.session.chot_changed;
+  if (!ch || sdResentMap()[c.session.id] === ch.at) return "";
+  const what = Number(ch.from) !== Number(ch.to) ? `Lần chốt trước ${vnd(ch.from)} → giờ ${vnd(ch.to)}.` : "Số tiền từng người đã đổi.";
+  return `<div class="sd-changed" role="status">
+    <span class="sd-changed-ico">${iconImg("send")}</span>
+    <span class="sd-changed-text"><b>Chi phí vừa đổi</b><small>${escapeHtml(what)} Gửi lại để mọi người chuyển đúng số mới.</small></span>
+    <button type="button" class="btn btn-sm btn-primary" data-sd-resend>Gửi lại vào nhóm Zalo</button></div>`;
 }
 
 async function sdReopenCosts() {
@@ -33006,10 +33130,20 @@ async function renderRolesPage() {
           ${roleBadgeHtml(d)}<span class="ios-chev" aria-hidden="true">›</span></button>`;
       })
       .join("");
+    // L4 (19/12/2026): what member phones may do with the costs of an evening.
+    const costsOn = state.group?.member_costs !== false;
+    const leader = Boolean(state.group?.is_leader);
     box.innerHTML =
       subpageHead("Quyền trong nhóm", "Chỉ Trưởng nhóm đổi được quyền") +
       `<div class="ios-list">${rows || `<div class="ios-row"><span class="ios-text"><small>Đang tải…</small></span></div>`}</div>
-       <p class="gs-note">Mỗi dòng là một người. Máy đã đăng nhập cùng một tài khoản gộp làm một và có cùng quyền — Trưởng nhóm đăng nhập thì máy nào của họ cũng là Trưởng nhóm. Máy chưa đăng nhập là một dòng riêng. Gỡ máy ở Cài đặt → Duyệt máy.</p>`;
+       <p class="gs-note">Mỗi dòng là một người. Máy đã đăng nhập cùng một tài khoản gộp làm một và có cùng quyền — Trưởng nhóm đăng nhập thì máy nào của họ cũng là Trưởng nhóm. Máy chưa đăng nhập là một dòng riêng. Gỡ máy ở Cài đặt → Duyệt máy.</p>
+       <div class="ios-sec sd-sec"><span>Máy thành viên được</span></div>
+       <div class="ios-list"><label class="ios-row gs-row has-sub"><span class="ios-ico is-lilac">${iconImg("pricebook")}</span>
+         <span class="ios-text"><b>Ghi và sửa chi phí</b><small>Tắt: chỉ Trưởng nhóm, Phó nhóm ghi tiền sân, cầu, nước…</small></span>
+         <input type="checkbox" class="sf-switch gs-switch" data-member-costs ${costsOn ? "checked" : ""} ${leader ? "" : "disabled"} aria-label="Máy thành viên được ghi và sửa chi phí" /></label></div>
+       <div class="gs-box"><b>Luôn như vậy, không cần bật:</b> sau khi <b>Chốt</b>, chi phí khoá với mọi máy thành viên. Trưởng / Phó nhóm bấm <b>Mở lại chi phí</b> để sửa, sửa xong app nhắc gửi lại tin Zalo vì số tiền đã đổi.</div>
+       <div class="gs-box">Thành viên vẫn <b>thêm món riêng</b> của mình (nước, bánh) ở link trả tiền, vẫn báo “Mình đã chuyển”.</div>
+       ${leader ? "" : `<p class="gs-note">Chỉ Trưởng nhóm đổi được.</p>`}`;
   };
   draw();
   try {
@@ -33018,6 +33152,19 @@ async function renderRolesPage() {
     showToast(err.message);
   }
   if (box.dataset.kind === "roles" && !box.classList.contains("hidden")) draw();
+}
+
+async function saveMemberCosts(on) {
+  try {
+    const d = await api("/api/group/member-costs", { method: "PUT", body: JSON.stringify({ on }) });
+    if (state.group) state.group.member_costs = d.member_costs;
+    showToast(on ? "Máy thành viên được ghi chi phí\nTrước khi chốt" : "Chỉ Trưởng nhóm, Phó nhóm ghi chi phí\nMáy thành viên chỉ xem");
+    if (state.current) renderCurrentSession();
+  } catch (err) {
+    showToast(err.message);
+  }
+  const page = document.getElementById("group-subpage");
+  if (page?.dataset.kind === "roles" && !page.classList.contains("hidden")) renderRolesPage();
 }
 
 function openRoleSheet(i) {
@@ -33092,6 +33239,8 @@ function bindGroupSubpages() {
   sub?.addEventListener("change", (e) => {
     const sw = e.target.closest("[data-feature]");
     if (sw) saveGroupFeature(sw.dataset.feature, sw.checked);
+    const mc = e.target.closest("[data-member-costs]");
+    if (mc) saveMemberCosts(mc.checked);
   });
   document.getElementById("role-body")?.addEventListener("click", (e) => {
     const pick = e.target.closest("[data-role-pick]");
@@ -33184,6 +33333,12 @@ function bindSdEvents() {
     renderSdProgress(c);
   };
   document.getElementById("settlements-list")?.addEventListener("click", onPay);
+  document.getElementById("sd-progress")?.addEventListener("click", (e) => {
+    if (!e.target.closest("[data-sd-resend]") || !state.current) return;
+    sdMarkResent(state.current);
+    copyZaloShort();
+    renderSdProgress(state.current);
+  });
   document.getElementById("sd-progress")?.addEventListener("click", onPay);
   document.getElementById("sd-progress")?.addEventListener("change", (e) => {
     if (e.target.matches("[data-sd-me]") && e.target.value) {

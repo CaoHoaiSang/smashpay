@@ -1191,6 +1191,20 @@ def _ensure_level_vote_table(cur) -> None:
     if "round_up" not in session_cols:
         cur.execute("ALTER TABLE sessions ADD COLUMN round_up INTEGER DEFAULT NULL")
         cur.execute("UPDATE sessions SET round_up = 0")
+    # 19/12/2026 (mockups L4–L5): what the last "Chốt" told the group (total, and a short
+    # fingerprint of who sends whom how much — api/cost_lock.money_sig). When a later "Chốt"
+    # tells different amounts, chot_changed = {"from", "to", "at"}: the page asks the host to
+    # send the new message to the group again.
+    if "chot_total" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN chot_total INTEGER DEFAULT NULL")
+    if "chot_sig" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN chot_sig TEXT DEFAULT NULL")
+    if "chot_changed" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN chot_changed TEXT NOT NULL DEFAULT ''")
+    # "Máy thành viên được ghi và sửa chi phí" (Quyền trong nhóm, L4). On for every group, as
+    # before; the Trưởng nhóm turns it off. After "Chốt" member phones never edit costs.
+    if "member_costs" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN member_costs INTEGER NOT NULL DEFAULT 1")
 
 
 def _ensure_pairing_rule_table(cur) -> None:

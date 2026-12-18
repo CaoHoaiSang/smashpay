@@ -120,6 +120,12 @@ class DeviceRoleIn(BaseModel):
     role: Literal["owner", "member"]
 
 
+class MemberCostsIn(BaseModel):
+    """L4: may member phones write and edit the costs of an evening (before "Chốt")."""
+
+    on: bool
+
+
 class LeaderTransferIn(BaseModel):
     """Hand Trưởng nhóm to another owner device of this group. The owner code changes."""
 

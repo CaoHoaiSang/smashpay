@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
+import api.cost_lock as cost_lock
 import api.pay_marks as pay_marks
 from api.paycodes import attach_settlement_codes
 from api.schemas import ExpenseIn
@@ -203,6 +204,8 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
         raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
     session = dict(sess_row)
     session.pop("checkin_secret", None)  # makes the check-in codes; never leaves the server
+    session.pop("chot_sig", None)
+    session["chot_changed"] = cost_lock.chot_changed(session.get("chot_changed"))
     session["price_plan"] = _price_plan(session.get("price_plan"))
     locked = is_locked(session)
     stored = stored_state(cur, session_id)
@@ -532,6 +535,8 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
     sessions = [dict(row) for row in cur.fetchall()]
     for session in sessions:
         session.pop("checkin_secret", None)
+        session.pop("chot_sig", None)
+        session.pop("chot_changed", None)
         session["price_plan"] = _price_plan(session.get("price_plan"))
     if not sessions:
         return []
