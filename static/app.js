@@ -982,7 +982,7 @@ function inviteLink() {
 function inviteMessage() {
   const name = state.group ? state.group.name : "SmashPay";
   if (selectedInviteRole() === "owner") {
-    return `Mở link để vào thẳng SmashPay nhóm ${name} với quyền chủ nhóm: ${inviteLink()}`;
+    return `Mở link để vào thẳng SmashPay nhóm ${name} làm Trưởng nhóm: ${inviteLink()}`;
   }
   return `Mở link để vào SmashPay nhóm ${name}. Mã mời đã gắn sẵn, gõ tên và chờ duyệt: ${inviteLink()}`;
 }
@@ -991,10 +991,20 @@ function refreshSharePreview() {
   const preview = document.getElementById("share-link-preview");
   const note = document.getElementById("share-role-note");
   if (preview) preview.textContent = inviteLink();
+  // The code the selected link carries, with its own copy button (18/12/2026, owner asked:
+  // the invite code moved here from Nhóm → Cài đặt).
+  const owner = selectedInviteRole() === "owner";
+  const code = state.group ? (owner ? state.group.owner_code : state.group.invite_code) || "" : "";
+  const codeEl = document.getElementById("share-code");
+  if (codeEl) codeEl.textContent = code || "------";
+  const label = document.getElementById("share-code-label");
+  if (label) label.textContent = owner ? "Mã chủ nhóm" : "Mã mời";
+  document.getElementById("share-code-copy")?.setAttribute("aria-label", owner ? "Sao chép mã chủ nhóm" : "Sao chép mã mời");
+  document.getElementById("share-sheet")?.classList.toggle("is-owner-link", owner);
   if (note) {
-    note.textContent = selectedInviteRole() === "owner"
-      ? "Người nhận mở link là vào thẳng với quyền chủ nhóm."
-      : "Người nhận mở link, thấy sẵn mã mời, gõ tên và chờ duyệt.";
+    note.textContent = owner
+      ? "Ai mở link này cũng thành Trưởng nhóm như bạn. Chỉ dùng cho máy khác của chính bạn. Cần Phó nhóm: mời làm Thành viên rồi nâng quyền ở Máy trong nhóm."
+      : "Bạn bè mở link là thấy sẵn mã, hoặc tự gõ mã ở màn Vào nhóm, rồi chờ duyệt.";
   }
 }
 
@@ -1516,6 +1526,15 @@ function bindGroupEvents() {
     shareCopy.addEventListener("click", () => {
       copyGroupText(inviteLink(), "Đã sao chép link mời.");
       closeShareSheet();
+    });
+  }
+  const shareCodeCopy = document.getElementById("share-code-copy");
+  if (shareCodeCopy) {
+    shareCodeCopy.addEventListener("click", () => {
+      if (!state.group) return;
+      const owner = selectedInviteRole() === "owner";
+      const code = owner ? state.group.owner_code : state.group.invite_code;
+      copyGroupText(code, owner ? `Đã sao chép mã chủ nhóm: ${code}` : `Đã sao chép mã mời: ${code}`, shareCodeCopy);
     });
   }
   if (shareMore) {

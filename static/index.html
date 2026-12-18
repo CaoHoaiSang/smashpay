@@ -503,24 +503,7 @@
           </div>
 
           <div class="group-actions-grid">
-            <!-- 1. Mã mời (Tần suất dùng cao nhất) -->
-            <div class="group-action-card group-action-invite">
-              <div class="group-action-info">
-                <span class="group-action-label">Mã mời bạn chơi</span>
-                <div class="group-code-row">
-                  <code id="group-invite-code" class="group-code">------</code>
-                  <button id="btn-copy-invite" class="btn-icon-copy" type="button" title="Sao chép mã mời" aria-label="Sao chép mã mời">
-                    <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                  </button>
-                </div>
-              </div>
-              <button id="btn-share-invite" class="btn btn-primary btn-sm btn-gradient btn-share-invite owner-only" type="button" title="Gửi link mời qua Zalo / Messenger">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-                <span class="btn-text-full">Mời thành viên</span>
-                <span class="btn-text-short">Mời bạn</span>
-              </button>
-            </div>
-
+            <!-- Mã mời: chuyển vào popup "Mời vào nhóm" (nút người+ đầu trang), 18/12/2026. -->
             <!-- 2. Quản lý duyệt máy -->
             <div class="group-action-card group-action-devices owner-only">
               <div class="group-action-info">
@@ -3384,7 +3367,10 @@
     <button class="share-sheet-backdrop" type="button" data-close-share aria-label="Đóng"></button>
     <div class="share-sheet-panel">
       <div class="share-sheet-handle"></div>
-      <h3>Mời vào nhóm</h3>
+      <div class="share-head">
+        <h3>Mời vào nhóm</h3>
+        <button type="button" class="share-x" data-close-share aria-label="Đóng">&times;</button>
+      </div>
       <div class="share-role" role="radiogroup" aria-label="Quyền của người được mời">
         <label>
           <input type="radio" name="invite-role" value="member" checked />
@@ -3392,10 +3378,19 @@
         </label>
         <label>
           <input type="radio" name="invite-role" value="owner" />
-          Chủ nhóm
+          Trưởng nhóm
         </label>
       </div>
-      <p id="share-role-note" class="muted small">Người nhận mở link, thấy sẵn mã mời, gõ tên và chờ duyệt.</p>
+      <div class="share-code">
+        <div class="share-code-txt">
+          <span class="share-code-label" id="share-code-label">Mã mời</span>
+          <code id="share-code">------</code>
+        </div>
+        <button type="button" class="share-code-copy" id="share-code-copy" aria-label="Sao chép mã mời">
+          <span class="btn-copy-icon"><svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></span>
+        </button>
+      </div>
+      <p id="share-role-note" class="muted small">Bạn bè mở link là thấy sẵn mã, hoặc tự gõ mã ở màn Vào nhóm, rồi chờ duyệt.</p>
       <p id="share-link-preview" class="share-link-preview"></p>
       <div class="share-apps">
         <button type="button" class="share-app" id="share-zalo">
