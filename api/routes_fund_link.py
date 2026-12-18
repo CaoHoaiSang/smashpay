@@ -110,7 +110,7 @@ def _pending_claim(cur, claim_id: int, group_id: int):
 
 
 @router.post("/api/fund/claims/{claim_id}/confirm")
-def confirm_claim(claim_id: int, payload: FundClaimConfirmIn, access: Dict[str, Any] = Depends(fund_access)):
+def confirm_claim(claim_id: int, payload: FundClaimConfirmIn, background: BackgroundTasks, access: Dict[str, Any] = Depends(fund_access)):
     """The holder saw the money arrive: write it as a deposit (amount may be corrected)."""
     _require_edit(access)
     group_id = access["group_id"]
@@ -127,6 +127,7 @@ def confirm_claim(claim_id: int, payload: FundClaimConfirmIn, access: Dict[str, 
             # The holder wrote a different amount than the person reported: that one waits for them.
             fund_confirm.stamp_new_entry(cur, entry_id, int(claim["member_id"]), w)
             cur.execute("UPDATE fund_entries SET source = 'claim' WHERE id = ?", (entry_id,))
+            background.add_task(fund_confirm.notify, group_id, int(entry_id), "ask")
         cur.execute("UPDATE fund_claims SET status = 'done', amount = ?, entry_id = ? WHERE id = ?", (amount, entry_id, claim_id))
         cur.execute("SELECT name FROM members WHERE id = ?", (claim["member_id"],))
         who = cur.fetchone()

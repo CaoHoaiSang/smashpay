@@ -60,6 +60,9 @@ def push_me(access: Dict[str, Any] = Depends(require_access), x_device_key: Opti
     if x_device_key and len(x_device_key.strip()) >= 8:
         with db_cursor() as cur:
             row = _mine(cur, access["group_id"], _device_hash(x_device_key))
+            # Rows from before 18/12/2026 learn which group phone they are on the next open.
+            if row and (row["token_device"] or "") != (access.get("device_key") or ""):
+                cur.execute("UPDATE push_subscriptions SET token_device = ? WHERE id = ?", (access.get("device_key") or "", row["id"]))
     return {
         "enabled": key is not None,
         "public_key": key,
@@ -114,8 +117,8 @@ def push_subscribe(
             raise HTTPException(status_code=409, detail="Nhóm đã có quá nhiều máy bật báo.")
         cur.execute(
             """
-            INSERT INTO push_subscriptions (group_id, member_id, device_hash, endpoint, p256dh, auth, turn, stock, fund)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO push_subscriptions (group_id, member_id, device_hash, endpoint, p256dh, auth, turn, stock, fund, token_device)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 group_id,
@@ -127,6 +130,7 @@ def push_subscribe(
                 int(topics["turn"]),
                 int(topics["stock"]),
                 int(topics["fund"]),
+                access.get("device_key") or "",
             ),
         )
         record_monetization_event(cur, "push", "subscribe" if payload.topic == "turn" else f"subscribe_{payload.topic}", group_id=group_id)

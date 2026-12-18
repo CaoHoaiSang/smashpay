@@ -192,7 +192,8 @@ def check_answerer(cur, group_id: int, entry, device_key: Optional[str], access:
         raise HTTPException(status_code=403, detail="Khoản này do Trưởng nhóm xác nhận trong app.")
     if by == "leader" and not access.get("is_leader"):
         raise HTTPException(status_code=403, detail="Khoản thủ quỹ tự ghi cho mình do Trưởng nhóm xác nhận.")
-    if by == "deputy" and access.get("role") != "owner":
+    # A Trưởng nhóm's other phone (same login) is still the Trưởng nhóm: it does not count.
+    if by == "deputy" and (access.get("role") != "owner" or access.get("is_leader")):
         raise HTTPException(status_code=403, detail="Khoản Trưởng nhóm tự ghi cho mình do Phó nhóm xác nhận.")
 
 
@@ -236,7 +237,7 @@ def todo(cur, access: Dict[str, Any]) -> List[Dict[str, Any]]:
                 kind = "confirm"
             elif by == "leader" and w["leader"]:
                 kind = "confirm"
-            elif by == "deputy" and w["owner"]:
+            elif by == "deputy" and w["owner"] and not w["leader"]:
                 kind = "confirm"
         elif r["confirm"] == "disputed" and w["can_write"]:
             kind = "dispute"
@@ -284,6 +285,21 @@ def _day(iso: str) -> str:
         return ""
 
 
+def _host_phones(cur, group_id: int, leader: bool) -> List[str]:
+    """access_tokens.device_key of the Trưởng nhóm's phones (leader=True: the leader row, and
+    any other host phone logged in to the same account — the leader follows the login) or of
+    the Phó nhóm phones (the other host phones)."""
+    cur.execute(
+        "SELECT device_key, is_leader, account_id FROM access_tokens WHERE group_id = ? AND status = 'active' AND role = 'owner'",
+        (group_id,),
+    )
+    rows = cur.fetchall()
+    accounts = {r["account_id"] for r in rows if int(r["is_leader"] or 0) == 1 and r["account_id"]}
+    leads = [r for r in rows if int(r["is_leader"] or 0) == 1 or (r["account_id"] and r["account_id"] in accounts)]
+    keys = {r["device_key"] for r in (leads if leader else [r for r in rows if r not in leads])}
+    return sorted(k for k in keys if k)
+
+
 def notify(group_id: int, entry_id: int, event: str) -> int:
     """event "ask": the entry waits for its member (new, fixed, or answered with a note);
     "dispute": the member said it is wrong. Runs after the reply (BackgroundTasks)."""
@@ -301,7 +317,21 @@ def notify(group_id: int, entry_id: int, event: str) -> int:
         if not e:
             return 0
         targets: List[str] = []
-        if event == "ask":
+        phones: List[str] = []  # access_tokens.device_key (push_subscriptions.token_device)
+        if event == "ask" and e["confirm"] == "pending" and e["confirm_by"] in ("leader", "deputy"):
+            # The treasurer wrote for themself (or the Trưởng nhóm did): the Trưởng nhóm's phones
+            # are asked (the Phó nhóm phones when the Trưởng nhóm wrote it).
+            phones = _host_phones(cur, group_id, leader=e["confirm_by"] == "leader")
+            who = e["added_by"] or ROLE_LABEL.get(e["added_role"], "Thủ quỹ").capitalize()
+            role = ROLE_LABEL.get(e["added_role"], "")
+            what = "nộp quỹ" if e["kind"] == "deposit" else "rút quỹ"
+            if e["fixed_from"] is not None and not e["reply_note"]:
+                body = f"{who} đã sửa khoản {what} của mình thành {_vnd(abs(e['amount']))}. Bạn xác nhận giúp nhé."
+            elif e["reply_note"]:
+                body = f"{who} trả lời khoản {what} {_vnd(abs(e['amount']))}: “{e['reply_note'][:80]}”"
+            else:
+                body = f"{who}{f' ({role})' if role else ''} tự ghi {what} {_vnd(abs(e['amount']))} cho mình ({_day(e['entry_date'])}). Bạn xác nhận giúp nhé."
+        elif event == "ask":
             if e["confirm"] != "pending" or e["confirm_by"] != "member":
                 return 0
             cur.execute("SELECT device_key FROM fund_viewers WHERE group_id = ? AND member_id = ?", (group_id, e["member_id"]))
@@ -329,13 +359,21 @@ def notify(group_id: int, entry_id: int, event: str) -> int:
         else:
             return 0
         targets = sorted({t for t in targets if t})
-        if not targets:
+        if phones:
+            # Never the phone that wrote it, even when it is a host phone itself.
+            marks = ",".join("?" for _ in phones)
+            cur.execute(
+                f"SELECT * FROM push_subscriptions WHERE group_id = ? AND fund = 1 AND token_device IN ({marks}) AND device_hash != ?",
+                (group_id, *phones, e["added_device"] or ""),
+            )
+        elif targets:
+            marks = ",".join("?" for _ in targets)
+            cur.execute(
+                f"SELECT * FROM push_subscriptions WHERE group_id = ? AND fund = 1 AND device_hash IN ({marks})",
+                (group_id, *targets),
+            )
+        else:
             return 0
-        marks = ",".join("?" for _ in targets)
-        cur.execute(
-            f"SELECT * FROM push_subscriptions WHERE group_id = ? AND fund = 1 AND device_hash IN ({marks})",
-            (group_id, *targets),
-        )
         subs = [dict(r) for r in cur.fetchall()]
     message = {
         "title": "Quỹ nhóm",

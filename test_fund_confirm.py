@@ -271,3 +271,47 @@ def test_fund_switch_claims_the_name_or_says_why_not(monkeypatch):
         )
         body = res.json()
         assert res.status_code == 200 and body["subscribed"] is True and body["fund_note"]
+
+
+def test_entry_written_for_themself_is_pushed_to_the_leader_then_the_deputy(monkeypatch):
+    private, _public = _vapid_tools.make_pair()
+    monkeypatch.setenv("SMASHPAY_VAPID_PRIVATE_KEY", private)
+    sent = []
+
+    def fake(subscription, message, **kwargs):
+        sent.append((subscription["endpoint"].rsplit("/", 1)[1], message))
+        return "ok"
+
+    monkeypatch.setattr(push_notify, "send", fake)
+    with TestClient(app) as client:
+        owner, ids, phones = _setup(client, "CLB Báo Trưởng")
+        ids["Lan"] = client.post("/api/members", headers=_auth(owner), json={"name": "Lan"}).json()["id"]
+        assert client.post("/api/fund/me", headers=_auth(owner, PHONE_HOST), json={"member_id": ids["Lan"], "device_key": PHONE_HOST}).status_code == 200
+        hoang_tok, hoang_key = phones["Hoàng"]
+        tu_tok, tu_key = phones["Tú"]
+        subs = (("Lan", owner, PHONE_HOST), ("Hoàng", hoang_tok, hoang_key), ("Tú", tu_tok, tu_key))
+        for who, tok, key in subs:
+            res = client.post(
+                "/api/push/subscribe",
+                headers=_auth(tok, key),
+                json={"member_id": ids[who], "endpoint": f"https://fcm.googleapis.com/fcm/send/{who}", "keys": KEYS, "topic": "all"},
+            )
+            assert res.status_code == 200, res.text
+        # The treasurer writes a deposit for themself: only the Trưởng nhóm's phone hears of it.
+        eid, _ = _add(client, hoang_tok, hoang_key, ids["Hoàng"], 300000)
+        assert [s[0] for s in sent] == ["Lan"]
+        assert "Hoàng (thủ quỹ) tự ghi nộp quỹ 300.000đ cho mình" in sent[0][1]["body"]
+        assert f"quyxn={eid}" in sent[0][1]["url"]
+        assert client.post(f"/api/fund/entries/{eid}/confirm", headers=_auth(owner, PHONE_HOST)).status_code == 200
+        # Tú becomes Phó nhóm; the Trưởng nhóm writes for themself: the Phó nhóm is asked.
+        devices = client.get("/api/group/devices", headers=_auth(owner)).json()
+        tu_device = next(d["device_key"] for d in devices if d["label"] == "Máy Tú")
+        assert client.post(f"/api/group/devices/{tu_device}/role", headers=_auth(owner), json={"role": "owner"}).status_code == 200
+        sent.clear()
+        lan_eid, _ = _add(client, owner, PHONE_HOST, ids["Lan"], 200000)
+        assert [s[0] for s in sent] == ["Tú"]
+        assert "Lan (Trưởng nhóm) tự ghi nộp quỹ 200.000đ cho mình" in sent[0][1]["body"]
+        # The Trưởng nhóm cannot answer it from any phone; the Phó nhóm can.
+        assert client.post(f"/api/fund/entries/{lan_eid}/confirm", headers=_auth(owner, "host-second-phone-key-01")).status_code == 403
+        assert [t["id"] for t in client.get("/api/fund", headers=_auth(owner, "host-second-phone-key-01")).json()["todo"]] == []
+        assert client.post(f"/api/fund/entries/{lan_eid}/confirm", headers=_auth(tu_tok, tu_key)).status_code == 200

@@ -1244,6 +1244,11 @@ def _ensure_push_tables(cur) -> None:
     # or someone said an entry this phone wrote is wrong).
     if "fund" not in cols:
         cur.execute("ALTER TABLE push_subscriptions ADD COLUMN fund INTEGER NOT NULL DEFAULT 0")
+    # `token_device` = access_tokens.device_key of the phone that turned it on: the push key
+    # (X-Device-Key) and the group key are different, and a khoản quỹ the treasurer wrote for
+    # themself waits for the Trưởng nhóm's phone, found through this column.
+    if "token_device" not in cols:
+        cur.execute("ALTER TABLE push_subscriptions ADD COLUMN token_device TEXT NOT NULL DEFAULT ''")
     # One row per group while its shuttle stock is short for one evening (api/shuttle_alerts.py):
     # which reminders went out, so none is sent twice. Deleted when the stock is fine again.
     cur.executescript(
