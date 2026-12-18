@@ -22,7 +22,7 @@ from typing import Any, Dict, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.deps import _autopay_failures, _client_ip, require_access, require_owner
+from api.deps import _autopay_failures, _client_ip, require_access, require_leader
 from api.ledger import _load_session_full, _outstanding_debts
 from api.paycodes import now_vn
 from api.routes_fund import _fund_access, _settings
@@ -147,7 +147,7 @@ def get_autopay(access: Dict[str, Any] = Depends(require_access)):
 
 
 @router.post("/api/autopay/hooks")
-def create_hook(payload: AutopayHookIn, access: Dict[str, Any] = Depends(require_owner)):
+def create_hook(payload: AutopayHookIn, access: Dict[str, Any] = Depends(require_leader)):
     group_id = access["group_id"]
     if not feature_on("autopay"):
         raise HTTPException(status_code=403, detail="Tự đánh dấu khi tiền về đang tắt — chủ web chưa mở tính năng này.")
@@ -175,7 +175,7 @@ def create_hook(payload: AutopayHookIn, access: Dict[str, Any] = Depends(require
 
 
 @router.post("/api/autopay/hooks/{hook_id}/rotate")
-def rotate_hook_key(hook_id: int, access: Dict[str, Any] = Depends(require_owner)):
+def rotate_hook_key(hook_id: int, access: Dict[str, Any] = Depends(require_leader)):
     with db_cursor() as cur:
         _owner_hook(cur, hook_id, access["group_id"])
         cur.execute("UPDATE bank_hooks SET api_key = ? WHERE id = ?", (secrets.token_urlsafe(24), hook_id))
@@ -183,7 +183,7 @@ def rotate_hook_key(hook_id: int, access: Dict[str, Any] = Depends(require_owner
 
 
 @router.delete("/api/autopay/hooks/{hook_id}")
-def delete_hook(hook_id: int, access: Dict[str, Any] = Depends(require_owner)):
+def delete_hook(hook_id: int, access: Dict[str, Any] = Depends(require_leader)):
     with db_cursor() as cur:
         _owner_hook(cur, hook_id, access["group_id"])
         cur.execute("DELETE FROM bank_hooks WHERE id = ?", (hook_id,))

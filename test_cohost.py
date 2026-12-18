@@ -40,9 +40,10 @@ def test_owner_makes_a_co_host_and_takes_it_back():
         assert res.status_code == 200 and res.json()["role"] == "owner"
         assert client.get("/api/group/devices", headers=_auth(lan)).status_code == 200  # straight away
         assert client.get("/api/group", headers=_auth(lan)).json()["role"] == "owner"
-        # A co-host cannot change its own rights, but can take back another owner device's.
-        own = next(d["device_key"] for d in client.get("/api/group/devices", headers=_auth(lan)).json() if d["is_current"])
-        assert client.post(f"/api/group/devices/{own}/role", headers=_auth(lan), json={"role": "member"}).status_code == 400
+        # Only Trưởng nhóm changes roles, and not on their own phone (a Phó nhóm is refused).
+        own = next(d["device_key"] for d in client.get("/api/group/devices", headers=_auth(owner)).json() if d["is_current"])
+        assert client.post(f"/api/group/devices/{own}/role", headers=_auth(owner), json={"role": "member"}).status_code == 400
+        assert client.post(f"/api/group/devices/{key}/role", headers=_auth(lan), json={"role": "member"}).status_code == 403
         assert client.post(f"/api/group/devices/{key}/role", headers=_auth(owner), json={"role": "member"}).status_code == 200
         assert client.get("/api/group/devices", headers=_auth(lan)).status_code == 403
         # Bad role, another group's device.

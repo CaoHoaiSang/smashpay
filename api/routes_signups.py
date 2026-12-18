@@ -41,7 +41,7 @@ from fastapi.responses import Response
 
 from court_rates import clean_plan, clean_rates, court_cost, plan_price
 
-from api.deps import _client_ip, _signup_entry_limiter, ensure_host, require_access, require_owner
+from api.deps import _client_ip, _signup_entry_limiter, ensure_leader, require_access, require_owner
 from api.ledger import _load_session_full
 from api.paycodes import deposit_codes
 from api.routes_pro import _selling
@@ -746,7 +746,7 @@ def _deposit_settings(cur, access: Dict[str, Any], deposit: int, member_id: Opti
     return int(deposit), int(member_id)
 
 
-DEPOSIT_HOST_ONLY = "Chỉ chủ nhóm (host) đặt hoặc đổi cọc giữ chỗ và người nhận cọc."
+DEPOSIT_HOST_ONLY = "Chỉ Trưởng nhóm đặt hoặc đổi cọc giữ chỗ và người nhận cọc."
 
 
 def _paid_deposits(cur, signup_id: int) -> Tuple[int, int]:
@@ -798,7 +798,7 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
         deposit, receiver = _deposit_settings(cur, access, payload.deposit, payload.deposit_member_id)
         if deposit:
             # A deposit asks people outside the group to send money to a named account.
-            ensure_host(access, DEPOSIT_HOST_ONLY)
+            ensure_leader(access, DEPOSIT_HOST_ONLY)
         cur.execute(
             """
             INSERT INTO signups (group_id, token, title, starts_at, venue, slots, guest_fee, note, repeat_weekly,
@@ -860,7 +860,7 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
         was_deposit, was_receiver = int(row["deposit"] or 0), row["deposit_member_id"]
         receiver_moved = bool(deposit) and bool(was_deposit) and receiver != was_receiver
         if deposit != was_deposit or (deposit and receiver != was_receiver):
-            ensure_host(access, DEPOSIT_HOST_ONLY)
+            ensure_leader(access, DEPOSIT_HOST_ONLY)
             people, total = _paid_deposits(cur, signup_id) if not row["session_id"] else (0, 0)
             if people and (receiver_moved or not deposit):
                 # The money already sits in the first receiver's account: a new receiver would be

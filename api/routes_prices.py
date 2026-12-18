@@ -51,12 +51,18 @@ def read_book(cur, group_id: int) -> Dict[str, Any]:
     return price_book.clean_book(raw)
 
 
-def _view(cur, group_id: int, access: Dict[str, Any]) -> Dict[str, Any]:
+def shown_book(cur, group_id: int) -> Dict[str, Any]:
+    """The book the group sees: the saved one, or the guess (stock when the group has tubes)."""
     book = read_book(cur, group_id)
-    saved = bool(book)
-    if not saved:
-        cur.execute("SELECT 1 FROM shuttle_batches WHERE group_id = ? LIMIT 1", (group_id,))
-        book = {**price_book.DEFAULT_BOOK, "shuttle_mode": "stock" if cur.fetchone() else "buy"}
+    if book:
+        return book
+    cur.execute("SELECT 1 FROM shuttle_batches WHERE group_id = ? LIMIT 1", (group_id,))
+    return {**price_book.DEFAULT_BOOK, "shuttle_mode": "stock" if cur.fetchone() else "buy"}
+
+
+def _view(cur, group_id: int, access: Dict[str, Any]) -> Dict[str, Any]:
+    saved = bool(read_book(cur, group_id))
+    book = shown_book(cur, group_id)
     return {
         "rates": _rates(cur, group_id),
         "book": book,

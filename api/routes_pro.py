@@ -16,6 +16,7 @@ from api.deps import (
     _pro_request_limiter,
     require_admin,
     require_admin_write,
+    require_leader,
     require_owner,
     require_pro_owner,
 )
@@ -125,7 +126,7 @@ def get_group_pro(access: Dict[str, Any] = Depends(require_owner)):
 
 
 @router.post("/api/group/pro-trial")
-def start_pro_trial(access: Dict[str, Any] = Depends(require_owner)):
+def start_pro_trial(access: Dict[str, Any] = Depends(require_leader)):
     """Owner starts the group's one free PRO trial (today counts as day 1)."""
     pro = pro_settings()
     group_id = access["group_id"]
@@ -170,7 +171,7 @@ def _reward_referrer(cur, group) -> Optional[Dict[str, Any]]:
 def create_pro_request(
     payload: ProRequestIn,
     request: Request,
-    access: Dict[str, Any] = Depends(require_owner),
+    access: Dict[str, Any] = Depends(require_leader),
 ):
     pro = load_monetization_config().get("pro")
     if not pro:

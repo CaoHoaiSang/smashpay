@@ -18,14 +18,17 @@ from api.deps import (
     _code_failures,
     _group_create_limiter,
     _join_request_limiter,
+    heal_leader,
     login_account_id,
     login_required_error,
     require_access,
     require_admin,
     require_admin_write,
+    require_leader,
     require_owner,
 )
-from api.schemas import DeviceRoleIn, GroupCreate, GroupDeleteIn, GroupJoin, GroupRequestIn
+from api.routes_features import feature_flags
+from api.schemas import DeviceRoleIn, GroupCreate, GroupDeleteIn, GroupJoin, GroupRequestIn, LeaderTransferIn
 from database import DB_PATH, db_cursor, make_code
 from monetization import feature_on, group_pro_status, record_monetization_event
 from referrals import referral_summary, resolve_referrer
@@ -142,7 +145,7 @@ def _delete_group_rows(cur, group_id: int) -> None:
 
 
 @router.delete("/api/group")
-def delete_group(payload: GroupDeleteIn, access: Dict[str, Any] = Depends(require_owner)):
+def delete_group(payload: GroupDeleteIn, access: Dict[str, Any] = Depends(require_leader)):
     group_id = access["group_id"]
     with db_cursor() as cur:
         cur.execute("BEGIN IMMEDIATE")
@@ -218,29 +221,35 @@ def admin_delete_group(group_id: int, payload: GroupDeleteIn, _: str = Depends(r
 
 
 def _public_group(access: Dict[str, Any]) -> Dict[str, Any]:
+    is_leader = bool(access.get("is_leader"))
     group = {
         "id": access["group_id"],
         "name": access["name"],
         "invite_code": access["invite_code"],
         "role": access["role"],
+        "is_leader": is_leader,
         **group_pro_status(access.get("plan"), access.get("pro_until")),
     }
-    if access["role"] == "owner":
+    # The owner code is the leader's key. A Phó nhóm is an owner and still does not see it.
+    if is_leader:
         group["owner_code"] = access["owner_code"]
     if access.get("host_needs_login"):
         group["host_needs_login"] = True
     return group
 
 
-def _issue_token(cur, group_id: int, role: str, label: str = "") -> str:
+def _issue_token(cur, group_id: int, role: str, label: str = "", is_leader: int = 0) -> str:
+    # A leader phone is always an owner phone.
+    if is_leader:
+        role = "owner"
     token = make_code(24)
     device_key = _fresh_device_key(cur)
     cur.execute(
         """
-        INSERT INTO access_tokens (token, group_id, role, label, device_key, status)
-        VALUES (?, ?, ?, ?, ?, 'active')
+        INSERT INTO access_tokens (token, group_id, role, label, device_key, status, is_leader)
+        VALUES (?, ?, ?, ?, ?, 'active', ?)
         """,
-        (token, group_id, role, label.strip()[:40], device_key),
+        (token, group_id, role, label.strip()[:40], device_key, 1 if is_leader else 0),
     )
     return token
 
@@ -277,16 +286,19 @@ def _legacy_unclaimed(cur) -> bool:
     return groups == 1 and tokens == 0
 
 
-def _group_login(cur, group_row, role: str) -> Dict[str, Any]:
-    token = _issue_token(cur, group_row["id"], role)
+def _group_login(cur, group_row, role: str, leader: bool = False) -> Dict[str, Any]:
+    if leader:
+        role = "owner"
+    token = _issue_token(cur, group_row["id"], role, is_leader=1 if leader else 0)
     group = {
         "id": group_row["id"],
         "name": group_row["name"],
         "invite_code": group_row["invite_code"],
         "role": role,
+        "is_leader": bool(leader),
         **group_pro_status(group_row["plan"], group_row["pro_until"]),
     }
-    if role == "owner":
+    if leader:
         group["owner_code"] = group_row["owner_code"]
     return {"token": token, "group": group}
 
@@ -342,7 +354,7 @@ def create_group(payload: GroupCreate, request: Request):
         if source:
             cur.execute("UPDATE groups SET ref_source = ? WHERE id = ? AND referred_by IS NOT NULL", (source, new_id))
         cur.execute("SELECT * FROM groups WHERE id = ?", (new_id,))
-        body = _group_login(cur, cur.fetchone(), "owner")
+        body = _group_login(cur, cur.fetchone(), "owner", leader=True)
         if account_id:
             accounts.link_token(cur, account_id, {"token": body["token"], "group_id": new_id, "role": "owner"})
         return body
@@ -369,7 +381,8 @@ def join_group(payload: GroupJoin, request: Request):
                 status_code=400,
                 detail="Mã mời cần gõ tên và chờ chủ nhóm duyệt.",
             )
-        body = _group_login(cur, row, "owner")
+        # The owner code is the leader's key: a phone that joins with it is Trưởng nhóm too.
+        body = _group_login(cur, row, "owner", leader=True)
         account_id = login_account_id(request)
         if account_id:
             accounts.link_token(cur, account_id, {"token": body["token"], "group_id": row["id"], "role": "owner"})
@@ -441,7 +454,7 @@ def claim_legacy():
         if not _legacy_unclaimed(cur):
             raise HTTPException(status_code=409, detail="Sổ cũ đã có người nhận.")
         cur.execute("SELECT * FROM groups ORDER BY id ASC LIMIT 1")
-        return _group_login(cur, cur.fetchone(), "owner")
+        return _group_login(cur, cur.fetchone(), "owner", leader=True)
 
 
 @router.get("/api/group")
@@ -449,9 +462,10 @@ def get_current_group(access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
         # Đợt 5.6: an invited group that just became real gives both groups their PRO month.
         gift = maybe_grant(cur, access["group_id"])
+        features = feature_flags(cur, access["group_id"])
     if gift:
         access = {**access, "plan": "pro", "pro_until": gift["pro_until"]}
-    return _public_group(access)
+    return {**_public_group(access), "features": features}
 
 
 @router.get("/api/group/referral")
@@ -519,7 +533,7 @@ def list_devices(access: Dict[str, Any] = Depends(require_owner)):
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT device_key, label, role, created_at, token, account_id
+            SELECT device_key, label, role, created_at, token, account_id, is_leader
             FROM access_tokens
             WHERE group_id = ? AND status = 'active'
             ORDER BY created_at ASC, rowid ASC
@@ -539,6 +553,7 @@ def list_devices(access: Dict[str, Any] = Depends(require_owner)):
                     "created_at": row["created_at"],
                     "is_current": row["token"] == access["token"],
                     "logged_in": bool(row["account_id"]),
+                    "is_leader": bool(row["is_leader"]),
                 }
             )
         return devices
@@ -550,7 +565,7 @@ def revoke_device(device_key: str, access: Dict[str, Any] = Depends(require_owne
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT token, role, group_id, account_id FROM access_tokens
+            SELECT token, role, group_id, account_id, is_leader FROM access_tokens
             WHERE group_id = ? AND device_key = ? AND status = 'active'
             """,
             (access["group_id"], key),
@@ -561,6 +576,24 @@ def revoke_device(device_key: str, access: Dict[str, Any] = Depends(require_owne
         if row["token"] == access["token"]:
             raise HTTPException(status_code=400, detail="Máy này đang dùng. Hãy bấm Rời nhóm nếu muốn thoát.")
         if row["role"] == "owner":
+            # Any owner may remove a member phone. Removing a Phó nhóm or a leader phone is the leader's.
+            if not access.get("is_leader"):
+                if access.get("host_needs_login"):
+                    raise login_required_error()
+                raise HTTPException(status_code=403, detail="Chỉ Trưởng nhóm làm được việc này.")
+            if int(row["is_leader"] or 0) == 1:
+                cur.execute(
+                    """
+                    SELECT COUNT(*) AS n FROM access_tokens
+                    WHERE group_id = ? AND status = 'active' AND is_leader = 1
+                    """,
+                    (access["group_id"],),
+                )
+                if int(cur.fetchone()["n"] or 0) <= 1:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Đây là máy Trưởng nhóm cuối cùng. Chuyển Trưởng nhóm cho người khác trước.",
+                    )
             cur.execute(
                 """
                 SELECT COUNT(*) AS n FROM access_tokens
@@ -575,26 +608,32 @@ def revoke_device(device_key: str, access: Dict[str, Any] = Depends(require_owne
             (row["token"], access["group_id"]),
         )
         accounts.device_removed(cur, dict(row))
+        heal_leader(cur, access["group_id"])
         return {"ok": True}
 
 
-# Đồng host (Đợt 5.3): the owner and up to 2 co-hosts, about two devices each. Every owner
-# device has the same rights (there is no "first owner"), so the list shows who is host.
+# Host phones: Trưởng nhóm plus Phó nhóm, at most MAX_OWNER_DEVICES together (leader phones
+# count). Promoting here makes a Phó nhóm — it does not hand over Trưởng nhóm.
 MAX_OWNER_DEVICES = 6
 
 
 @router.post("/api/group/devices/{device_key}/role")
-def set_device_role(device_key: str, payload: DeviceRoleIn, access: Dict[str, Any] = Depends(require_owner)):
-    """Make an approved device a co-host without sharing the owner code, or take it back."""
+def set_device_role(device_key: str, payload: DeviceRoleIn, access: Dict[str, Any] = Depends(require_leader)):
+    """Make an approved device a Phó nhóm without sharing the owner code, or take it back."""
     key = _normalize_code(device_key)
     with db_cursor() as cur:
         cur.execute(
-            "SELECT token, role, group_id, account_id FROM access_tokens WHERE group_id = ? AND device_key = ? AND status = 'active'",
+            """
+            SELECT token, role, group_id, account_id, is_leader
+            FROM access_tokens WHERE group_id = ? AND device_key = ? AND status = 'active'
+            """,
             (access["group_id"], key),
         )
         row = cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không thấy máy này.")
+        if payload.role != "owner" and _device_holds_leader(cur, row):
+            raise HTTPException(status_code=400, detail="Chuyển Trưởng nhóm cho người khác trước.")
         if row["token"] == access["token"]:
             raise HTTPException(status_code=400, detail="Không đổi quyền của chính máy này. Nhờ một chủ nhóm khác làm giúp.")
         if row["account_id"] and row["account_id"] == access.get("account_id"):
@@ -633,8 +672,61 @@ def rotate_invite(access: Dict[str, Any] = Depends(require_owner)):
     return _public_group(access)
 
 
+def _device_holds_leader(cur, row) -> bool:
+    """This phone is a leader phone, or it shares a login with one (demoting it would demote that phone too)."""
+    if int(row["is_leader"] or 0) == 1:
+        return True
+    if not row["account_id"]:
+        return False
+    cur.execute(
+        """
+        SELECT 1 FROM access_tokens
+        WHERE group_id = ? AND status = 'active' AND account_id = ? AND is_leader = 1
+        LIMIT 1
+        """,
+        (row["group_id"], row["account_id"]),
+    )
+    return cur.fetchone() is not None
+
+
+@router.post("/api/group/leader")
+def transfer_leader(payload: LeaderTransferIn, access: Dict[str, Any] = Depends(require_leader)):
+    """The target owner phone becomes Trưởng nhóm. Every other leader phone becomes Phó nhóm,
+    and the owner code changes so the previous leader's copy no longer works."""
+    key = _normalize_code(payload.device_key)
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT token, role, is_leader FROM access_tokens
+            WHERE group_id = ? AND device_key = ? AND status = 'active'
+            """,
+            (access["group_id"], key),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không thấy máy này.")
+        if row["role"] != "owner":
+            raise HTTPException(status_code=400, detail="Cho máy này làm Phó nhóm trước.")
+        if int(row["is_leader"] or 0) == 1:
+            raise HTTPException(status_code=400, detail="Máy này đã là Trưởng nhóm.")
+        cur.execute(
+            "UPDATE access_tokens SET is_leader = 0 WHERE group_id = ? AND status = 'active'",
+            (access["group_id"],),
+        )
+        cur.execute(
+            "UPDATE access_tokens SET is_leader = 1, role = 'owner' WHERE token = ?",
+            (row["token"],),
+        )
+        cur.execute(
+            "UPDATE groups SET owner_code = ? WHERE id = ?",
+            (_fresh_code(cur, "owner_code", 10), access["group_id"]),
+        )
+        record_monetization_event(cur, "leader", "transfer", group_id=access["group_id"])
+        return {"ok": True}
+
+
 @router.post("/api/group/owner-code/rotate")
-def rotate_owner_code(access: Dict[str, Any] = Depends(require_owner)):
+def rotate_owner_code(access: Dict[str, Any] = Depends(require_leader)):
     """Mã chủ nhóm bị lộ (12/2026): a new code, the old one stops working at once. Phones that
     are already hosts stay hosts; a phone that got in with the leaked code is removed from the
     device list, as before."""

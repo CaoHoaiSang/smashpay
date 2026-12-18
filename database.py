@@ -1120,6 +1120,11 @@ def _ensure_level_vote_table(cur) -> None:
     # and a session's own prices that differ from the group's (JSON, price_book.clean_plan).
     if "price_book" not in group_cols:
         cur.execute("ALTER TABLE groups ADD COLUMN price_book TEXT NOT NULL DEFAULT ''")
+    # "Nhóm dùng những gì": JSON of the seven stored switches. Empty = not saved yet
+    # (each missing key is guessed from the group's data). Parking / stock / buy live
+    # in price_book, not here.
+    if "features" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN features TEXT NOT NULL DEFAULT ''")
     cur.execute("PRAGMA table_info(sessions)")
     session_cols = {r[1] for r in cur.fetchall()}
     if "price_plan" not in session_cols:
@@ -1626,6 +1631,32 @@ def _ensure_access_extras(cur) -> None:
             cur.execute("UPDATE access_tokens SET device_key = ? WHERE token = ?", (key, token))
             break
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_access_device_key ON access_tokens(device_key)")
+    # Trưởng nhóm (one person, possibly several phones). A leader row is always role 'owner'.
+    # Existing groups: the oldest active owner phone becomes the leader. Idempotent.
+    cur.execute("PRAGMA table_info(access_tokens)")
+    if "is_leader" not in {row["name"] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE access_tokens ADD COLUMN is_leader INTEGER NOT NULL DEFAULT 0")
+    cur.execute(
+        """
+        SELECT group_id FROM access_tokens
+        WHERE status = 'active' AND role = 'owner'
+        GROUP BY group_id
+        HAVING SUM(CASE WHEN is_leader = 1 THEN 1 ELSE 0 END) = 0
+        """
+    )
+    for group in cur.fetchall():
+        cur.execute(
+            """
+            UPDATE access_tokens SET is_leader = 1
+            WHERE rowid = (
+                SELECT rowid FROM access_tokens
+                WHERE group_id = ? AND status = 'active' AND role = 'owner'
+                ORDER BY created_at ASC, rowid ASC
+                LIMIT 1
+            )
+            """,
+            (group["group_id"],),
+        )
 
 
 def _attach_legacy_rows(cur) -> None:
