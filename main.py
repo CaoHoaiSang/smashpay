@@ -59,7 +59,7 @@ from api import (
     routes_voice,
 )
 import push_notify
-from api import advisor_products, shuttle_alerts
+from api import shuttle_alerts
 from api.deps import refresh_login_cookie
 from api.ledger import _prune_all_orphaned_expense_participants
 from database import backup_db_daily, db_cursor, init_db
@@ -82,16 +82,13 @@ async def lifespan(_: FastAPI):
     startup()
     # "Kho cầu sắp hết" reminders (api/shuttle_alerts.py): only when push is switched on.
     reminders = asyncio.create_task(shuttle_alerts.reminder_loop()) if push_notify.enabled() else None
-    # Tư vấn: new products, checked against brand pages, weekly (api/advisor_products.py).
-    feed = asyncio.create_task(advisor_products.feed_loop()) if advisor_products.loop_enabled() else None
     try:
         yield
     finally:
-        for task in (reminders, feed):
-            if task is not None:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+        if reminders is not None:
+            reminders.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reminders
 
 
 app = FastAPI(title="SmashPay - Chia Tiền Cầu Lông", version="1.1.0", lifespan=lifespan)

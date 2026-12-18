@@ -330,7 +330,6 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <li><strong>Google:</strong> nhận đoạn ghi âm khi bạn dùng nhập điểm bằng giọng nói trên Bảng điểm.</li>
 <li><strong>Dịch vụ thông báo của trình duyệt</strong> (Google, Mozilla, Apple, Microsoft): khi bạn bật báo.</li>
 <li><strong>SePay:</strong> khi chủ nhóm tự kết nối tài khoản của mình. SePay thấy mọi giao dịch của tài khoản đã kết nối, nên app khuyên dùng một tài khoản riêng cho tiền nhóm.</li>
-<li><strong>Google Gemini</strong> (khi chủ web bật): máy chủ SmashPay hỏi Gemini về sản phẩm cầu lông mới trên trang của các hãng, để mục Tư vấn có mẫu mới. Chỉ gửi nội dung trang sản phẩm, không bao giờ gửi dữ liệu của bạn, nhóm hay người chơi.</li>
 <li><strong>Link mua hàng</strong> (Shopee, TikTok Shop…) là link tiếp thị và luôn có nhãn. Shop biết bạn đến từ SmashPay; SmashPay không gửi tên hay dữ liệu nhóm.</li>
 </ul>
 <h2>Cookie và dữ liệu trên máy</h2>

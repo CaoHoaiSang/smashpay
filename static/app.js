@@ -2323,11 +2323,9 @@ function renderSessionActbar() {
     bar.innerHTML = "";
     return;
   }
-  bar.innerHTML = dock.info
-    ? `<div class="sd-dock-btn is-info" role="status">${escapeHtml(dock.text)}${dock.small ? ` <small>${escapeHtml(dock.small)}</small>` : ""}</div>`
-    : `<button type="button" class="sd-dock-btn" data-act="${dock.act}"${sdState.busy ? " disabled" : ""}>${escapeHtml(dock.text)}${
-        dock.small ? ` <small>${escapeHtml(dock.small)}</small>` : ""
-      }</button>`;
+  bar.innerHTML = `<button type="button" class="sd-dock-btn" data-act="${dock.act}"${sdState.busy ? " disabled" : ""}>${escapeHtml(dock.text)}${
+    dock.small ? ` <small>${escapeHtml(dock.small)}</small>` : ""
+  }</button>`;
   bar.classList.remove("hidden");
 }
 
@@ -2358,7 +2356,6 @@ function bindSessionActbarEvents() {
     if (act === "chot") return sdChot();
     if (act === "send") {
       sdState.sendFor = 0;
-      sdMarkResent(state.current);
       copyZaloShort();
       return renderSessionActbar();
     }
@@ -12299,7 +12296,7 @@ function renderDebts() {
           <div class="debt-actions">
             <button type="button" class="btn btn-secondary btn-xs" data-debt-remind="${i}">Nhắc Zalo</button>
             <button type="button" class="btn btn-secondary btn-xs" data-debt-qr="${i}">Mã QR</button>
-            ${canMarkTo(p.to_member_id) ? `<button type="button" class="btn btn-primary btn-xs" data-debt-paid="${i}">✓ Đã trả hết</button>` : ""}
+            <button type="button" class="btn btn-primary btn-xs" data-debt-paid="${i}">✓ Đã trả hết</button>
           </div>
         </article>`;
     })
@@ -13233,30 +13230,9 @@ function costSync(c) {
     extraCount: p.shuttle_count || 0,
     parkingOn: saved && p.parking_mode !== "self" && p.parking > 0,
     drinks: {},
-    drinkWho: {},
     stockEdit: false,
     busy: false,
   });
-}
-
-// Đề xuất 3 (19/12/2026): who shares the drinks / the snacks — everybody unless the sheet
-// said otherwise. kind "" (one row for both) is kept on both kinds.
-function costDrinkWho(kind, m) {
-  const ids = m.people.map((p) => Number(p.id));
-  const picked = costState.drinkWho?.[kind === "snack" ? "snack" : "drink"];
-  if (!Array.isArray(picked)) return ids;
-  const keep = ids.filter((id) => picked.includes(id));
-  return keep.length ? keep : ids;
-}
-
-function costToggleDrinkWho(id, m) {
-  const kind = costState.drinkKind;
-  const now = costDrinkWho(kind || "drink", m);
-  const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
-  if (!next.length) return showToast("Chọn ít nhất 1 người");
-  costState.drinkWho = costState.drinkWho || {};
-  if (kind !== "drink") costState.drinkWho.snack = next;
-  if (kind !== "snack") costState.drinkWho.drink = next;
 }
 
 function costPayer(kind, people) {
@@ -13488,25 +13464,10 @@ function costDrinksRow(c, m) {
   const kind = costState.drinkKind;
   const shown = m.drinks.lines.filter((l) => !kind || (kind === "snack" ? l.preset.kind === "snack" : l.preset.kind !== "snack"));
   const shownAmount = shown.reduce((a, l) => a + l.amount, 0);
-  const who = costDrinkWho(kind || "drink", m);
-  const all = who.length === m.people.length;
   const note = shownAmount
-    ? `<div class="cc-line cc-sub"><span>Chia đều cho ${all ? `cả ${m.people.length} người` : `${who.length}/${m.people.length} người`}</span></div>`
+    ? `<div class="cc-line cc-sub"><span>Chia đều cho ${m.people.length} người · ai không ${kind === "snack" ? "ăn" : "uống"} thì sửa khoản sau khi ghi</span></div>`
     : !costDrinkPresets().length && state.group?.role === "owner"
     ? `<div class="cc-line cc-sub"><span>Lưu món hay dùng ở Bảng giá nhóm để chạm là thêm</span></div>`
-    : "";
-  // Ai uống / Ai ăn: everybody picked to start with; tap a name to leave them out.
-  const people = m.people.length > 1
-    ? `<div class="cc-dwho"><div class="cc-dwho-head"><span>${kind === "snack" ? "Ai ăn" : kind === "drink" ? "Ai uống" : "Ai dùng"}</span>${
-        all ? "" : `<button type="button" class="btn-link-tip" data-cc-who-all>Chọn hết</button>`
-      }</div><div class="cc-dwho-list">${m.people
-        .map((p) => {
-          const sel = who.includes(Number(p.id));
-          return `<button type="button" class="sf-pp${sel ? "" : " off"}" aria-pressed="${sel}" data-cc-who="${p.id}"><span class="avatar-sm" style="${getAvatarStyle(p.name, p.id)}">${getInitials(
-            p.name
-          )}</span>${escapeHtml(p.name)}${sel ? `<span class="sf-ck" aria-hidden="true">✓</span>` : ""}</button>`;
-        })
-        .join("")}</div></div>`
     : "";
   return `<div class="cc-row">
     <span class="cc-ic sf-sky">${iconImg(kind === "snack" ? "cake" : "coffee", "")}</span>
@@ -13514,7 +13475,6 @@ function costDrinksRow(c, m) {
       <div class="cc-top"><b>${kind === "snack" ? "Bánh" : kind === "drink" ? "Nước" : "Nước &amp; bánh"}</b><strong class="cc-amt">${shownAmount ? vnd(shownAmount) : ""}</strong></div>
       <div class="cc-chips">${chips}<button type="button" class="cc-chip" data-cc-act="drink-other">+ Món khác</button></div>
       ${note}
-      ${people}
     </div>
   </div>`;
 }
@@ -13649,7 +13609,7 @@ async function costWritePending() {
           parking_mode: null,
           unit_fee: 0,
           participant_ids: [],
-          items: lines.map((l) => ({ item_name: `${l.preset.name} × ${l.n}`, amount: l.amount, pricing_mode: "split_total", participant_ids: costDrinkWho(kind, m) })),
+          items: lines.map((l) => ({ item_name: `${l.preset.name} × ${l.n}`, amount: l.amount, pricing_mode: "split_total", participant_ids: ids() })),
         });
         done++;
       }
@@ -13664,7 +13624,7 @@ async function costWritePending() {
       done++;
     }
     saveQuickSplitPrefs({ payer: courtPayer, buyPayer, courts: costState.courts, start: costState.start, end: costState.end });
-    Object.assign(costState, { drinks: {}, drinkWho: {}, extraBuy: false, stockEdit: false });
+    Object.assign(costState, { drinks: {}, extraBuy: false, stockEdit: false });
     trackMonetizationEvent("cost_card", m.pend.join("_"));
   } catch (err) {
     err.done = done;
@@ -13749,18 +13709,6 @@ function bindCostCard() {
       delete costState.drinks[clear.dataset.ccDrinkClear];
       return renderCostCard();
     }
-    const who = e.target.closest("[data-cc-who]");
-    if (who && state.current) {
-      costToggleDrinkWho(Number(who.dataset.ccWho), costModel(state.current));
-      return renderCostCard();
-    }
-    if (e.target.closest("[data-cc-who-all]")) {
-      const k = costState.drinkKind;
-      costState.drinkWho = costState.drinkWho || {};
-      if (k !== "drink") delete costState.drinkWho.snack;
-      if (k !== "snack") delete costState.drinkWho.drink;
-      return renderCostCard();
-    }
     const act = e.target.closest("[data-cc-act]")?.dataset.ccAct;
     if (!act) return;
     if (act === "save") return costSave();
@@ -13804,8 +13752,7 @@ function openPriceSheet(ctx, what) {
     to: opts.to || "",
     mode: opts.mode || "",
     count: opts.count || 0,
-    // Đề xuất 5 (19/12/2026): a group with no court price yet keeps the first one it types.
-    saveGroup: Boolean(opts.canSaveGroup && opts.what === "court" && !Number(groupRates().normal || 0)),
+    saveGroup: false,
   });
   document.getElementById("price-edit-title").textContent = opts.title;
   document.getElementById("price-edit-ico").src = `/static/img/icons/${opts.icon}.svg`;
@@ -16334,18 +16281,9 @@ function renderQrModal(s, addInfo, subtitle) {
     `;
   }
 
-  // R1–R4: only the receiver (verified), the Trưởng and the Phó nhóm mark it; the person who
-  // pays reports "Mình đã chuyển"; anyone else just shows the code.
   const btnPaid = document.getElementById("btn-qr-mark-paid");
-  const canMark = canMarkTo(s.to_member_id);
-  const payer = !s.debtIds && getMe() && Number(getMe()) === Number(s.from_member_id);
-  btnPaid.dataset.qrAct = canMark ? "mark" : payer ? "claim" : "";
-  btnPaid.classList.toggle("hidden", !canMark && !payer);
-  if (s.is_paid) btnPaid.textContent = `✓ Đã chuyển (${formatPaidTime(s.paid_at)})`;
-  else if (canMark) btnPaid.textContent = claimIsMine(s.to_member_id) ? "✓ Đã nhận tiền" : "✓ Đánh dấu đã chuyển";
-  else if (s.claim) btnPaid.textContent = `Đã báo chuyển · chờ ${s.to_name} xác nhận`;
-  else btnPaid.textContent = "✓ Mình đã chuyển";
-  btnPaid.disabled = Boolean(s.is_paid) || (!canMark && Boolean(s.claim));
+  btnPaid.textContent = s.is_paid ? `✓ Đã chuyển (${formatPaidTime(s.paid_at)})` : "✓ Đánh dấu đã chuyển";
+  btnPaid.disabled = Boolean(s.is_paid);
   renderQrAutopay(s);
   renderQrAccountNote(s.to_bank_id && s.to_account_no ? s.to_member_id : 0, s.to_bank_id && s.to_account_no ? s : null);
   renderQrQuick(s, addInfo);
@@ -16971,17 +16909,8 @@ function bindEvents() {
     });
   }
 
-  bindUnmark();
-  bindFundDiff();
-  document.getElementById("btn-qr-mark-paid").addEventListener("click", async (e) => {
+  document.getElementById("btn-qr-mark-paid").addEventListener("click", async () => {
     if (!state.qrTarget) return;
-    if (e.currentTarget.dataset.qrAct === "claim") {
-      const s = state.qrTarget;
-      closeModal("modal-qr");
-      await sendPayClaim(s);
-      return;
-    }
-    if (e.currentTarget.dataset.qrAct !== "mark") return;
     if (state.qrTarget.debtIds) {
       const t = state.qrTarget;
       closeModal("modal-qr");
@@ -25927,12 +25856,7 @@ function renderPublicPay() {
           : `<button type="button" class="btn pay-paid" data-pay-paid="${key}">✓ Mình đã chuyển</button>
              <small class="pay-hint">Bấm sau khi chuyển xong — ${escapeHtml(p.to_name)} kiểm tra tài khoản rồi xác nhận.</small>`;
         const holder = p.account_name || removeVietnameseTones(p.to_name).toUpperCase();
-        // R3: the mark was taken back — who, when, why.
-        const back = p.unmarked
-          ? `<p class="sd-unmark-note">${iconImg("bell")}<span><b>${escapeHtml(p.unmarked.by)} bỏ đánh dấu lúc ${escapeHtml(sdClock(p.unmarked.at))}</b> · ${escapeHtml(p.unmarked.why)}</span></p>`
-          : "";
         return `<div class="pay-card">
-          ${back}
           <div class="pay-top">
             ${
               p.account_no
@@ -28173,7 +28097,6 @@ const LOGIN_REASONS = {
   create: "Tạo nhóm mới cần đăng nhập để nhóm không mất khi đổi máy.",
   stats: "Đổi điện thoại vẫn giữ thành tích, điểm và tích cầu của bạn.",
   me: "Đăng nhập để có hồ sơ của bạn (ảnh, trình độ, giờ rảnh) và giữ tên, thành tích khi đổi máy. Trả tiền, ghi tên đi đánh không cần đăng nhập.",
-  mark: "Đăng nhập rồi nhận tên của bạn trong nhóm: Trưởng nhóm duyệt một lần là máy này tự đánh dấu được tiền người khác chuyển cho bạn.",
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
 };
 const loginState = { loaded: false, providers: [], hostLogin: false, account: null, groups: [], reason: "", linkTimer: null };
@@ -30888,31 +30811,6 @@ function sdIsOwner() {
   return state.group?.role === "owner";
 }
 
-// L4–L5 (19/12/2026): may this phone write the costs of this evening? Trưởng / Phó nhóm
-// always; a member phone only before "Chốt" and while the group lets member phones write
-// costs (Quyền trong nhóm → Ghi và sửa chi phí). The server says the same (api/cost_lock).
-function sdCanEditCosts(c) {
-  if (sdIsOwner()) return true;
-  if (!c || sdClosed(c.session, c)) return false;
-  return state.group?.member_costs !== false;
-}
-
-// R1–R4 (19/12/2026): who may mark a transfer paid or take the mark back — the person who
-// receives it (logged in, name approved by the Trưởng nhóm), the Trưởng nhóm, the Phó nhóm.
-// The server checks the same; picking "Bạn là ai" on a phone proves nothing.
-function canMarkTo(memberId) {
-  return sdIsOwner() || claimIsMine(memberId);
-}
-
-// "21:52" today, "21:52 · 18/12" another day (a time written in Việt Nam time).
-function sdClock(text) {
-  const t = String(text || "");
-  const day = t.slice(0, 10);
-  const hm = t.slice(11, 16);
-  if (!hm) return "";
-  return day === vnDayIso() ? hm : `${hm} · ${day.slice(8, 10)}/${day.slice(5, 7)}`;
-}
-
 // Costs done: "Chốt" pressed, or an older evening that already has costs and is past or paid
 // (evenings made before this page had no "Chốt").
 function sdClosed(s, c = null) {
@@ -31373,12 +31271,8 @@ function renderSdPeople(c) {
     : [checked ? `${checked} đã quét QR` : "", guests ? `${guests} khách` : ""].filter(Boolean).join(" · ");
   const max = closed ? 4 : 5;
   const faces = sdFacesHtml(people.map((p) => ({ name: p.name, id: p.id })), people.length > max ? `+${people.length - max}` : "", max);
-  // After "Chốt" who came is part of the amounts: a member phone only reads it (L5).
-  const view = closed && !sdIsOwner();
   const rows = [
-    view
-      ? `<div class="ios-row sd-people-row is-view"><span class="ios-text"><b>Ai đi · ${people.length} người</b></span>${faces}</div>`
-      : `<button type="button" class="ios-row sd-people-row" data-sd-people>
+    `<button type="button" class="ios-row sd-people-row" data-sd-people>
       <span class="ios-text"><b>Ai đi · ${people.length} người</b>${!closed && sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>${faces}<span class="ios-chev" aria-hidden="true">›</span></button>`,
   ];
   if (closed) {
@@ -31392,14 +31286,12 @@ function renderSdPeople(c) {
 
 const SD_CAT_ICON = { court: ["pricebook", "is-sky"], shuttle: ["tube", "is-mint"], parking: ["ticket", "is-amber"], drink: ["coffee", "is-rose"], snack: ["cake", "is-rose"], other: ["piggy", "is-sky"] };
 
-function sdRowHtml({ icon, tone, title, sub, amount, attrs, mid = "", muted = false, view = false }) {
-  // view: a row to read only (L5) — no ›, nothing happens on a tap.
-  const tag = view ? "div" : "button";
-  return `<${tag}${view ? "" : ` type="button"`} class="ios-row sd-cost-row${view ? " is-view" : ""}" ${view ? "" : attrs}>
+function sdRowHtml({ icon, tone, title, sub, amount, attrs, mid = "", muted = false }) {
+  return `<button type="button" class="ios-row sd-cost-row" ${attrs}>
     <span class="ios-ico ${tone}">${iconImg(icon)}</span>
     <span class="ios-text"><b>${escapeHtml(title)}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${mid}</span>
     <span class="sd-amt${muted ? " is-muted" : ""}">${amount}</span>
-    ${view ? "" : `<span class="ios-chev" aria-hidden="true">›</span>`}</${tag}>`;
+    <span class="ios-chev" aria-hidden="true">›</span></button>`;
 }
 
 function sdExpenseSub(e, c) {
@@ -31463,7 +31355,7 @@ function sdShuttleParts(c, m) {
   return parts;
 }
 
-function sdShuttleRowHtml(c, m, open, view = false) {
+function sdShuttleRowHtml(c, m, open) {
   const parts = sdShuttleParts(c, m);
   const mode = m.p.shuttle_mode;
   if (!parts.length && !open) return "";
@@ -31476,13 +31368,11 @@ function sdShuttleRowHtml(c, m, open, view = false) {
     subs = `<span class="sd-subs">${parts.map((p) => `<span><i>${escapeHtml(p.text)}</i><b>${vnd(p.amount)}</b></span>`).join("")}</span>`;
   else if (parts.length === 1) small = parts[0].text;
   else small = mode === "included" ? "Sân đã gồm tiền cầu · chạm để đổi" : "Chạm để chọn cầu";
-  if (view && !parts.length) return "";
-  const tag = view ? "div" : "button";
-  return `<${tag}${view ? "" : ` type="button" data-sd-row="shuttle"`} class="ios-row sd-cost-row${subs ? " has-subs" : ""}${view ? " is-view" : ""}">
+  return `<button type="button" class="ios-row sd-cost-row${subs ? " has-subs" : ""}" data-sd-row="shuttle">
     <span class="ios-ico is-mint">${iconImg("tube")}</span>
     <span class="ios-text"><b>${escapeHtml(title)}</b>${small ? `<small>${escapeHtml(small)}</small>` : ""}</span>
     <span class="sd-amt${amount ? "" : " is-muted"}">${amount ? vnd(amount) : "—"}</span>
-    ${view ? "" : `<span class="ios-chev" aria-hidden="true">›</span>`}${subs}</${tag}>`;
+    <span class="ios-chev" aria-hidden="true">›</span>${subs}</button>`;
 }
 
 function sdDrinkRowHtml(m, kind, written) {
@@ -31503,14 +31393,13 @@ function renderSdCost(c) {
   const s = c.session;
   const closed = sdClosed(s, c);
   const locked = Boolean(s.locked);
-  const can = sdCanEditCosts(c);
-  const open = !closed && !locked && can;
+  const open = !closed && !locked;
   const slots = Object.fromEntries(SD_CAT_ORDER.map((k) => [k, []]));
   for (const e of c.expenses || []) {
     if (e.category === "shuttle") continue; // all of it goes in the one "Tiền cầu" row
     const k = sdCatOf(e);
     const [icon, tone] = SD_CAT_ICON[k] || SD_CAT_ICON.other;
-    slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"`, view: !can }));
+    slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"` }));
   }
   if (open && m.people.length) {
     if (!m.hasCourt) {
@@ -31532,26 +31421,17 @@ function renderSdCost(c) {
       if (row) slots[k].push(row);
     });
   }
-  const shuttleRow = sdShuttleRowHtml(c, m, open && m.people.length > 0, !can);
+  const shuttleRow = sdShuttleRowHtml(c, m, open && m.people.length > 0);
   if (shuttleRow) slots.shuttle.push(shuttleRow);
   const rows = SD_CAT_ORDER.flatMap((k) => slots[k]);
   if (closed && !locked && s.closed_at && sdIsOwner() && Number(s.is_template) !== 1)
     rows.push(`<button type="button" class="ios-row sd-cost-row sd-add-row" data-sd-reopen>
       <span class="ios-ico is-sky">${iconImg("replay")}</span><span class="ios-text"><b>Mở lại chi phí</b><small>Sửa xong thì chốt lại</small></span></button>`);
-  if (!locked && can)
+  if (!locked)
     rows.push(`<button type="button" class="ios-row sd-cost-row sd-add-row" data-sd-add>
       <span class="ios-ico sd-plus" aria-hidden="true">+</span><span class="ios-text"><b>Thêm khoản khác</b></span></button>`);
   if (!m.people.length && open)
     rows.unshift(`<div class="ios-row sd-cost-empty"><span class="ios-text"><small>Chọn người đi buổi này trước (bấm Ai đi), rồi app điền sẵn tiền sân, cầu, gửi xe.</small></span></div>`);
-  // L5: a member phone that only reads the costs is told why, and where its own drink goes.
-  if (!can && Number(s.is_template) !== 1) {
-    if (!(c.expenses || []).length)
-      rows.unshift(`<div class="ios-row sd-cost-empty"><span class="ios-text"><small>Trưởng nhóm, Phó nhóm chưa ghi chi phí buổi này.</small></span></div>`);
-    const why = closed
-      ? `Đã chốt tiền. <span class="sd-em">Trưởng nhóm, Phó nhóm</span> mở lại chi phí khi cần sửa. Thiếu món của bạn? Thêm ở link trả tiền.`
-      : `Chi phí do <span class="sd-em">Trưởng nhóm, Phó nhóm</span> ghi. Thiếu món của bạn? Thêm ở link trả tiền sau khi chốt.`;
-    rows.push(`<div class="ios-row sd-cost-note-row"><span class="sd-lock-ico">${iconImg("shield")}</span><span class="ios-text"><small>${why}</small></span></div>`);
-  }
   list.innerHTML = rows.join("");
   const total = Number(c.summary?.total_spent || 0) + (open ? sdPendingTotal(m) : 0);
   const title = document.getElementById("sd-cost-title");
@@ -32070,8 +31950,6 @@ function renderSdProgress(c) {
       : `Cả nhóm · đã trả ${d.paid}/${d.total}`;
     html.push(`<div class="ios-sec sd-sec"><span>${escapeHtml(head)}</span>${auto}</div>`);
   }
-  const changed = owner ? sdChangedHtml(c) : "";
-  if (changed) html.unshift(changed);
   box.innerHTML = html.join("");
   box.classList.remove("hidden");
   renderSdCollectMore(c);
@@ -32090,9 +31968,9 @@ function renderSdCollectMore(c) {
   box.classList.toggle("hidden", !fund);
 }
 
-function sdPayStatusHtml(s, viaFund, can = canMarkTo(s.to_member_id)) {
+function sdPayStatusHtml(s, viaFund, owner = sdIsOwner()) {
   if (s.is_paid) return `<span class="sd-stt is-paid">${viaFund ? "✓ Trừ quỹ" : "✓ Đã trả"}</span>`;
-  if (s.claim) return can ? `<span class="sd-chipbtn is-pri" data-sd-claim="${s.claim.id}" role="button" tabindex="0">Xác nhận</span>` : `<span class="sd-stt is-sky">Đã báo</span>`;
+  if (s.claim) return owner ? `<span class="sd-chipbtn is-pri" data-sd-claim="${s.claim.id}" role="button" tabindex="0">Xác nhận</span>` : `<span class="sd-stt is-sky">Đã báo</span>`;
   if (s.promise) {
     if (s.promise.late) return `<span class="sd-stt is-warn">Quá hẹn</span>`;
     return `<span class="sd-stt is-sky">Hẹn ${escapeHtml(sdDayText(s.promise))}</span>`;
@@ -32143,53 +32021,17 @@ function sdDetHtml(c, s, o) {
       `<div class="sd-det-tot"><span>${escapeHtml(s.from_name)} chuyển</span><b>${vnd(s.amount)}</b></div>`;
   }
   const acts = [];
-  const after = [];
   const chip = (act, label, pri = false) => `<button type="button" class="sd-chipbtn${pri ? " is-pri" : ""}" data-sd-act="${act}" data-id="${s.id}">${label}</button>`;
-  const to = escapeHtml(s.to_name);
-  // R3: a mark taken back says who, when, why — above everything else in the row.
-  const back = !s.is_paid && s.unmarked
-    ? `<p class="sd-unmark-note">${iconImg("bell")}<span><b>${escapeHtml(s.unmarked.by)} bỏ đánh dấu lúc ${escapeHtml(sdClock(s.unmarked.at))}</b> · ${escapeHtml(s.unmarked.why)}</span></p>`
-    : "";
-  if (o.mine) {
-    // R2: the person who pays reports it; the receiver (or Trưởng / Phó nhóm) marks it.
-    if (!s.is_paid) {
-      if (s.claim) {
-        acts.push(chip("qr", "Mã QR"));
-        after.push(`Bạn đã báo chuyển lúc ${escapeHtml(formatPaidTime(s.claim.created_at))} · chờ ${to} xác nhận.`);
-      } else {
-        acts.push(chip("qr", "Mã QR"), chip("claim-send", "Mình đã chuyển", true));
-        after.push(`Bấm <b>Mình đã chuyển</b> → ${to} thấy và bấm Đã nhận. Tiền về qua SePay thì app tự đánh dấu.`);
-      }
-    }
-  } else if (canMarkTo(s.to_member_id)) {
-    // R1: the receiver's phone (and the Trưởng / Phó nhóm on every row).
-    const self = claimIsMine(s.to_member_id);
+  if (o.owner) {
     if (!s.is_paid && s.claim) acts.push(chip("claim-no", "Chưa thấy tiền"), chip("claim-yes", "Đã nhận tiền", true));
-    else if (!s.is_paid) acts.push(chip("qr", "Mã QR"), chip("paid", self ? "✓ Đã nhận tiền" : "Đánh dấu đã trả", true));
+    else if (!s.is_paid) acts.push(chip("qr", "Mã QR"), chip("paid", "Đánh dấu đã trả", true));
     else acts.push(chip("unpaid", "Bỏ đánh dấu"));
     const f = fundData();
-    if (!s.is_paid && f && f.has_fund && f.holder && Number(f.holder.member_id) === Number(s.to_member_id)) acts.push(chip("fund-diff", `${s.from_name} chuyển dư / thiếu?`));
-  } else {
-    if (!s.is_paid) acts.push(chip("qr", "Mã QR"));
-    // R4: this phone picked the receiver's name, but nothing says it is theirs.
-    const me = getMe();
-    if (!s.is_paid && me && Number(me) === Number(s.to_member_id)) after.push(sdUnverifiedHtml(s.to_name, me));
-    else if (!s.is_paid) after.push(`<b>${to}</b> đánh dấu khi nhận được tiền · Trưởng nhóm, Phó nhóm đánh dấu hộ được.`);
+    if (!s.is_paid && f && f.has_fund && f.holder && Number(f.holder.member_id) === Number(s.to_member_id)) acts.push(chip("fund-diff", "Thủ quỹ nhận số khác…"));
+  } else if (o.mine && !s.is_paid) {
+    acts.push(chip("qr", `Mã QR · ${vnd(s.amount)}`, true));
   }
-  const tail = after.map((t) => (t.startsWith("<div") ? t : `<p class="sd-det-hint">${t}</p>`)).join("");
-  return `<div class="sd-det">${back}${rowsHtml}${total}${diff}${acts.length ? `<div class="sd-det-acts">${acts.join("")}</div>` : ""}${tail}</div>`;
-}
-
-// R4: "Bạn là Lan? Máy này chưa được xác nhận là của Lan…" and the way to make it so.
-function sdUnverifiedHtml(name, memberId) {
-  const who = escapeHtml(name);
-  const mine = myClaim();
-  let act = `<button type="button" class="sd-chipbtn is-pri" data-sd-verify="login">Đăng nhập để tự đánh dấu</button>`;
-  if (loginState.account && mine && mine.status === "pending" && Number(mine.member_id) === Number(memberId))
-    act = `<small>Đang chờ Trưởng nhóm duyệt tên ${who}.</small>`;
-  else if (loginState.account) act = `<button type="button" class="sd-chipbtn is-pri" data-sd-verify="claim">Nhận tên ${who}</button>`;
-  return `<div class="sd-verify"><p>Bạn là <b>${who}</b>? Máy này chưa được xác nhận là của ${who} nên chưa đánh dấu được.</p>${act}</div>
-    <p class="sd-det-hint">Trưởng nhóm, Phó nhóm đánh dấu hộ được.</p>`;
+  return `<div class="sd-det">${rowsHtml}${total}${diff}${acts.length ? `<div class="sd-det-acts">${acts.join("")}</div>` : ""}</div>`;
 }
 
 function sdPayRowHtml(c, s, o) {
@@ -32198,7 +32040,7 @@ function sdPayRowHtml(c, s, o) {
       <span class="avatar-sm sd-pay-face" style="${getAvatarStyle(s.from_name, s.from_member_id)}">${escapeHtml(getInitials(s.from_name))}</span>
       <span class="ios-text"><b>${escapeHtml(s.from_name)}</b></span>
       <strong class="sd-pay-amt">${vnd(s.amount)}</strong>
-      <span class="sd-stbox">${sdPayStatusHtml(s, o.viaFund.has(Number(s.id)))}</span>
+      <span class="sd-stbox">${sdPayStatusHtml(s, o.viaFund.has(Number(s.id)), o.owner)}</span>
       <span class="sd-cbtn" aria-hidden="true"><i class="sf-chev"></i></span>
     </div>${open ? sdDetHtml(c, s, o) : ""}`;
 }
@@ -32206,17 +32048,7 @@ function sdPayRowHtml(c, s, o) {
 function sdMineRowHtml(c, s) {
   const open = sdState.payOpen.has(Number(s.id));
   const viaFund = sessionFundMarkedIds().has(Number(s.id));
-  const status = s.is_paid
-    ? viaFund
-      ? "✓ trừ quỹ"
-      : "✓ đã trả"
-    : s.claim
-      ? "đã báo chuyển"
-      : s.unmarked
-        ? "đã bỏ đánh dấu"
-        : s.promise
-          ? `hẹn ${sdDayText(s.promise)}`
-          : "chưa trả";
+  const status = s.is_paid ? (viaFund ? "✓ trừ quỹ" : "✓ đã trả") : s.claim ? "đã báo chuyển" : s.promise ? `hẹn ${sdDayText(s.promise)}` : "chưa trả";
   const many = (c.settlements || []).filter((x) => Number(x.from_member_id) === Number(s.from_member_id)).length > 1;
   return `<div class="ios-row sd-pay-row sd-mine-row${s.is_paid ? " is-paid" : ""}" role="button" tabindex="0" data-sd-pay="${s.id}" aria-expanded="${open ? "true" : "false"}">
       <span class="avatar-sm sd-mine-face" style="${getAvatarStyle(s.from_name, s.from_member_id)}">${escapeHtml(getInitials(s.from_name))}</span>
@@ -32252,9 +32084,7 @@ function sdPayListHtml(c, settlements) {
         const pct = sum ? Math.round((100 * (sum - left)) / sum) : 100;
         const exactSum = list.reduce((a, s) => a + Number(s.exact ?? s.amount ?? 0), 0);
         const extra = sum - exactSum;
-        const fh = fundData();
-        const holder = fh && fh.has_fund && fh.holder && Number(fh.holder.member_id) === Number(t.to_member_id);
-        head = `<div class="sd-payto"><span>Chuyển cho ${escapeHtml(t.to_name)}${holder ? ` <i class="sd-tq">thủ quỹ</i>` : ""} · ${escapeHtml(acc)}</span><span>${left ? `còn ${vnd(left)}` : "✓ đã nhận đủ"}</span></div>
+        head = `<div class="sd-payto"><span>Chuyển cho ${escapeHtml(t.to_name)} · ${escapeHtml(acc)}</span><span>${left ? `còn ${vnd(left)}` : "✓ đã nhận đủ"}</span></div>
           <div class="sd-payto-bar"><div class="sd-bar"><i style="width:${pct}%"></i></div></div>${
             extra > 0
               ? `<div class="sd-round-note">${iconImg("piggy")}<span>Làm tròn lên nghìn: ${escapeHtml(t.to_name)} nhận <b>${vnd(sum)}</b> thay vì ${vnd(exactSum)} — <b>dư ${vnd(extra)}</b>.</span></div>`
@@ -32269,246 +32099,24 @@ function sdPayListHtml(c, settlements) {
 async function sdPayAct(act, s) {
   if (act === "qr") return window.openQrModal(s.id);
   if (act === "paid") return window.toggleSettlementPaid(s.id, true);
-  if (act === "unpaid") return openUnmark(s);
-  if (act === "claim-send") return sendPayClaim(s);
+  if (act === "unpaid") return window.toggleSettlementPaid(s.id, false);
   if (act === "claim-yes" && s.claim) return window.confirmPayClaim(s.claim.id, true);
   if (act === "claim-no" && s.claim) return window.confirmPayClaim(s.claim.id, false);
   if (act === "fund-diff") return sdPaidDifferent(s);
 }
 
-// R2: "Mình đã chuyển" from the app — the receiver sees it and answers Đã nhận / Chưa thấy.
-async function sendPayClaim(s) {
+async function sdPaidDifferent(s) {
+  const raw = window.prompt(`Thủ quỹ đã nhận bao nhiêu từ ${s.from_name}? (phải trả ${vnd(s.amount)})`, String(s.amount));
+  if (raw == null) return;
+  const received = Math.round(Number(String(raw).replace(/[^\d]/g, "")));
+  if (!Number.isFinite(received) || received < 0) return showToast("Nhập số tiền thủ quỹ đã nhận");
   try {
-    state.current = await api(`/api/settlements/${s.id}/claim`, { method: "POST", body: JSON.stringify({ device_key: signupDeviceKey() }) });
+    state.current = await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify({ is_paid: true, paid_at: new Date().toISOString(), received }) });
     renderCurrentSession();
     loadSessions();
-    showToast(`Đã báo ${s.to_name}\nChờ ${s.to_name} thấy tiền về rồi xác nhận`);
   } catch (err) {
     showToast(err.message);
   }
-}
-
-// R3: taking a mark back says why; the person who paid sees who did it and when.
-const UNMARK_REASONS = [
-  ["not_arrived", "Chưa thấy tiền về"],
-  ["wrong_person", "Đánh dấu nhầm người"],
-  ["other", "Khác…"],
-];
-const unmarkState = { s: null, why: "", note: "", busy: false };
-
-function openUnmark(s) {
-  Object.assign(unmarkState, { s, why: "", note: "", busy: false });
-  renderUnmark();
-  openModal("modal-unmark");
-}
-
-function unmarkBy(s) {
-  if (claimIsMine(s.to_member_id)) return s.to_name;
-  return state.group?.is_leader ? "Trưởng nhóm" : "Phó nhóm";
-}
-
-function renderUnmark() {
-  const box = document.getElementById("unmark-body");
-  const s = unmarkState.s;
-  if (!box || !s) return;
-  const viaFund = sessionFundMarkedIds().has(Number(s.id));
-  const when = s.paid_at ? formatPaidTime(s.paid_at) : "";
-  const why = UNMARK_REASONS.find(([k]) => k === unmarkState.why);
-  const whyText = unmarkState.why === "other" ? unmarkState.note.trim() || "…" : why ? why[1] : "…";
-  const hm = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(11, 16);
-  const ready = unmarkState.why && (unmarkState.why !== "other" || unmarkState.note.trim());
-  box.innerHTML = `<div class="um-card">
-      <span class="avatar-sm" style="${getAvatarStyle(s.from_name, s.from_member_id)}">${escapeHtml(getInitials(s.from_name))}</span>
-      <span class="um-who"><b>${escapeHtml(s.from_name)} → ${escapeHtml(s.to_name)}</b><small>${viaFund ? "Đã trừ quỹ" : `Đánh dấu đã trả${when ? ` lúc ${escapeHtml(when)}` : ""}`}</small></span>
-      <strong>${vnd(s.amount)}</strong>
-    </div>
-    <div class="sf-h"><span>Vì sao?</span></div>
-    <div class="um-why">${UNMARK_REASONS.map(
-      ([k, label]) => `<button type="button" class="um-chip${unmarkState.why === k ? " is-on" : ""}" data-um-why="${k}" aria-pressed="${unmarkState.why === k}">${label}</button>`
-    ).join("")}</div>
-    ${
-      unmarkState.why === "other"
-        ? `<input type="text" class="um-note" data-um-note maxlength="80" placeholder="Ghi ngắn lý do" value="${escapeHtml(unmarkState.note)}" />`
-        : ""
-    }
-    <p class="um-info">${escapeHtml(s.from_name)} thấy ngay trên máy mình: <b>“${escapeHtml(unmarkBy(s))} bỏ đánh dấu lúc ${hm} · ${escapeHtml(whyText)}”</b>. Ghi vào <b>Nhật ký sửa tiền</b> của buổi.</p>
-    <div class="um-foot">
-      <button type="button" class="btn um-keep" data-close-modal="modal-unmark">Giữ nguyên</button>
-      <button type="button" class="btn um-go" data-um-go ${ready && !unmarkState.busy ? "" : "disabled"}>${unmarkState.busy ? "Đang bỏ…" : "Bỏ đánh dấu"}</button>
-    </div>`;
-}
-
-async function doUnmark() {
-  const s = unmarkState.s;
-  if (!s || unmarkState.busy) return;
-  unmarkState.busy = true;
-  renderUnmark();
-  try {
-    state.current = await api(`/api/settlements/${s.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ is_paid: false, paid_at: null, reason: unmarkState.why, note: unmarkState.note.trim() }),
-    });
-    closeModal("modal-unmark");
-    renderCurrentSession();
-    loadSessions();
-    showToast(`Đã bỏ đánh dấu\n${s.from_name} thấy lý do trên máy mình`);
-  } catch (err) {
-    unmarkState.busy = false;
-    renderUnmark();
-    showToast(err.message);
-  }
-}
-
-function bindUnmark() {
-  const box = document.getElementById("unmark-body");
-  if (!box) return;
-  box.addEventListener("click", (e) => {
-    const why = e.target.closest("[data-um-why]");
-    if (why) {
-      unmarkState.why = why.dataset.umWhy;
-      renderUnmark();
-      if (unmarkState.why === "other") box.querySelector("[data-um-note]")?.focus();
-      return;
-    }
-    if (e.target.closest("[data-um-go]")) doUnmark();
-  });
-  box.addEventListener("input", (e) => {
-    if (!e.target.matches("[data-um-note]")) return;
-    unmarkState.note = e.target.value;
-    const go = box.querySelector("[data-um-go]");
-    if (go) go.disabled = !unmarkState.note.trim();
-    const quote = box.querySelector(".um-info b");
-    if (quote) quote.textContent = `“${unmarkBy(unmarkState.s)} bỏ đánh dấu lúc ${new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(11, 16)} · ${unmarkState.note.trim() || "…"}”`;
-  });
-}
-
-// M1–M3 (19/12/2026): the fund holder got more or less than the transfer. The difference goes
-// on the payer's fund balance (as before); a sheet replaces the browser's prompt box and shows
-// what happens to that balance while typing.
-const fundDiffState = { s: null, value: 0, busy: false };
-
-function fundDiffChips(amount) {
-  const up = (n, step) => Math.ceil(n / step) * step;
-  const out = [amount];
-  for (const step of [10000, 50000, 100000]) {
-    let v = up(amount, step);
-    if (v === amount) v += step;
-    if (!out.includes(v)) out.push(v);
-    if (out.length >= 3) break;
-  }
-  return out;
-}
-
-function sdPaidDifferent(s) {
-  fundDiffState.s = s;
-  fundDiffState.value = Number(s.amount) || 0;
-  fundDiffState.busy = false;
-  document.getElementById("fund-diff-title").textContent = `${s.from_name} chuyển dư / thiếu?`;
-  renderFundDiff();
-  openModal("modal-fund-diff");
-}
-
-function renderFundDiff(keepInput = false) {
-  const s = fundDiffState.s;
-  const box = document.getElementById("fund-diff-body");
-  if (!s || !box) return;
-  const amount = Number(s.amount) || 0;
-  const v = Number(fundDiffState.value) || 0;
-  const diff = v - amount;
-  const f = fundData();
-  const row = f?.members?.find((m) => Number(m.member_id) === Number(s.from_member_id));
-  const before = row ? Number(row.balance) || 0 : null;
-  const fundLine = (after) =>
-    before == null
-      ? ""
-      : `<span class="fd-bal">Quỹ của ${escapeHtml(s.from_name)}: <s>${vnd(before)}</s> → <b>${vnd(after)}</b>${after < 0 ? ` (${escapeHtml(s.from_name)} nợ quỹ)` : ""}</span>`;
-  const effect = !v
-    ? ""
-    : diff > 0
-    ? `<div class="fd-effect is-more">${iconImg("piggy")}<span><b><span class="fd-nb">Dư ${vnd(diff)} → cộng</span> <span class="fd-nb">vào quỹ của ${escapeHtml(s.from_name)}</span></b><small>${escapeHtml(s.from_name)} chuyển dư, phần dư giữ làm quỹ cho buổi sau.</small>${fundLine(before + diff)}</span></div>`
-    : diff < 0
-    ? `<div class="fd-effect is-less">${iconImg("piggy")}<span><b><span class="fd-nb">Thiếu ${vnd(-diff)} → trừ</span> <span class="fd-nb">vào quỹ của ${escapeHtml(s.from_name)}</span></b><small>Lần nhắc nộp quỹ sau tự tính phần thiếu này.</small>${fundLine(before + diff)}</span></div>`
-    : "";
-  const chips = fundDiffChips(amount)
-    .map((c, i) => `<button type="button" class="fd-chip${c === v ? " is-on" : ""}" data-fd-chip="${c}">${i === 0 ? "Đúng " : ""}${vnd(c)}</button>`)
-    .join("");
-  const label = !v ? "Gõ số tiền đã nhận" : diff ? `Lưu · ${s.from_name} đã trả ${vnd(v)}` : "Lưu · đã trả đủ";
-  const html = `<p class="fd-lead">${escapeHtml(s.from_name)} phải trả <b>${vnd(amount)}</b> cho ${escapeHtml(s.to_name)} (thủ quỹ). Nhận số khác thì ghi số thật — phần chênh vào quỹ của ${escapeHtml(
-    s.from_name
-  )}, khỏi trả lại tiền lẻ.</p>
-    <div class="fd-amount"><small>${escapeHtml(s.to_name)} đã nhận của ${escapeHtml(s.from_name)}</small>
-      <span class="fd-num"><input type="text" inputmode="numeric" id="fd-value" class="fd-input" value="${v ? vnd(v).replace("đ", "") : ""}" aria-label="Số tiền đã nhận" autocomplete="off" /><span class="fd-unit">đ</span></span>
-      <div class="fd-chips">${chips}</div></div>
-    <div id="fd-effect">${effect}</div>
-    <button type="button" class="btn btn-primary sf-submit fd-save" data-fd-save ${v && !fundDiffState.busy ? "" : "disabled"}>${escapeHtml(fundDiffState.busy ? "Đang lưu…" : label)}</button>
-    <p class="fd-foot">Lỡ ghi sai thì bấm Bỏ đánh dấu — dòng quỹ này tự xoá.</p>`;
-  if (!keepInput) {
-    box.innerHTML = html;
-    return fitFundDiffInput(box.querySelector("#fd-value"));
-  }
-  // While typing: keep the field (and the caret), redraw the rest.
-  const tmp = document.createElement("div");
-  tmp.innerHTML = html;
-  box.querySelector(".fd-chips").innerHTML = tmp.querySelector(".fd-chips").innerHTML;
-  box.querySelector("#fd-effect").innerHTML = tmp.querySelector("#fd-effect").innerHTML;
-  const btn = box.querySelector("[data-fd-save]");
-  btn.outerHTML = tmp.querySelector("[data-fd-save]").outerHTML;
-}
-
-// The amount field is exactly as wide as its digits, so "100.000đ" sits in the middle (M2).
-function fitFundDiffInput(input) {
-  if (!input) return;
-  const probe = document.createElement("span");
-  const cs = getComputedStyle(input);
-  probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
-  probe.textContent = input.value || "0";
-  document.body.appendChild(probe);
-  input.style.width = `${Math.ceil(probe.getBoundingClientRect().width) + 2}px`;
-  probe.remove();
-}
-
-async function saveFundDiff() {
-  const s = fundDiffState.s;
-  const v = Number(fundDiffState.value) || 0;
-  if (!s || !v || fundDiffState.busy) return;
-  fundDiffState.busy = true;
-  renderFundDiff();
-  const body = { is_paid: true, paid_at: new Date().toISOString() };
-  if (v !== Number(s.amount)) body.received = v;
-  try {
-    state.current = await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify(body) });
-    closeModal("modal-fund-diff");
-    const diff = v - Number(s.amount);
-    showToast(diff ? `Đã ghi ${s.from_name} trả ${vnd(v)}\n${diff > 0 ? "Dư" : "Thiếu"} ${vnd(Math.abs(diff))} vào quỹ của ${s.from_name}` : `Đã ghi ${s.from_name} trả đủ`);
-    renderCurrentSession();
-    loadSessions();
-    if (typeof loadFund === "function") loadFund(true);
-  } catch (err) {
-    showToast(err.message);
-  } finally {
-    fundDiffState.busy = false;
-    if (!document.getElementById("modal-fund-diff")?.classList.contains("hidden")) renderFundDiff();
-  }
-}
-
-function bindFundDiff() {
-  const box = document.getElementById("fund-diff-body");
-  if (!box) return;
-  box.addEventListener("click", (e) => {
-    const chip = e.target.closest("[data-fd-chip]");
-    if (chip) {
-      fundDiffState.value = Number(chip.dataset.fdChip) || 0;
-      return renderFundDiff();
-    }
-    if (e.target.closest("[data-fd-save]")) saveFundDiff();
-  });
-  box.addEventListener("input", (e) => {
-    if (e.target.id !== "fd-value") return;
-    formatMoneyField(e.target);
-    fundDiffState.value = moneyDigits(e.target.value);
-    fitFundDiffInput(e.target);
-    renderFundDiff(true);
-  });
 }
 
 // ----- the button at the bottom -----
@@ -32519,14 +32127,10 @@ function sdDockModel(c) {
   if (!closed) {
     if (c.session.locked) return null;
     const people = (c.participants || []).length;
-    const can = sdCanEditCosts(c);
-    // L5: a member phone that cannot write costs only reads where the evening stands.
-    const total = can ? sdPlanned(c) : Number(c.summary?.total_spent || 0);
+    const total = sdPlanned(c);
     if (!total || !people) return null;
     const per = Math.round(total / people / 1000) * 1000;
-    if (!can) return { act: "", info: true, text: "Chưa chốt", small: `· dự tính ~${vnd(per)}/người` };
-    const again = c.session.chot_total != null; // "Mở lại chi phí" earlier: the group was told once
-    return { act: "chot", text: sdState.busy ? "Đang chốt…" : again ? "Chốt lại & gửi vào Zalo" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ~${vnd(per)}/người` };
+    return { act: "chot", text: sdState.busy ? "Đang chốt…" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ~${vnd(per)}/người` };
   }
   if (sdState.sendFor === c.session.id) return { act: "send", text: "Gửi vào nhóm Zalo" };
   const unpaid = (c.settlements || []).filter((s) => !s.is_paid);
@@ -32582,16 +32186,8 @@ async function sdChot() {
     ready(shortZaloText(document.getElementById("zalo-greeting-check")?.checked !== false));
     const ok = await copied;
     sdState.sendFor = ok ? 0 : sid;
-    const changed = Boolean(state.current.session.chot_changed) && sdResentMap()[sid] !== state.current.session.chot_changed.at;
-    if (ok) sdMarkResent(state.current);
     trackMonetizationEvent("session_chot", ok ? "copied" : "tap_send");
-    showToast(
-      ok
-        ? changed
-          ? "Đã chốt lại và chép tin mới\nSố tiền đã đổi — dán vào nhóm Zalo nhé!"
-          : "Đã chốt và chép tin\nDán vào nhóm Zalo nhé!"
-        : "Đã chốt tiền\nBấm Gửi vào nhóm Zalo để chép tin"
-    );
+    showToast(ok ? "Đã chốt và chép tin\nDán vào nhóm Zalo nhé!" : "Đã chốt tiền\nBấm Gửi vào nhóm Zalo để chép tin");
   } catch (err) {
     fail(err);
     showToast(err.message);
@@ -32601,36 +32197,6 @@ async function sdChot() {
     loadSessions();
     loadDebts();
   }
-}
-
-// L4: costs changed after the group was told → remind the host to send the new message.
-// Gone once this phone sent it again (localStorage, per "Chốt").
-function sdResentMap() {
-  try {
-    return JSON.parse(localStorage.getItem("smashpay.chotResent") || "{}") || {};
-  } catch (_) {
-    return {};
-  }
-}
-
-function sdMarkResent(c) {
-  const ch = c?.session?.chot_changed;
-  if (!ch) return;
-  const map = sdResentMap();
-  map[c.session.id] = ch.at;
-  const keys = Object.keys(map);
-  if (keys.length > 40) delete map[keys[0]];
-  localStorage.setItem("smashpay.chotResent", JSON.stringify(map));
-}
-
-function sdChangedHtml(c) {
-  const ch = c.session.chot_changed;
-  if (!ch || sdResentMap()[c.session.id] === ch.at) return "";
-  const what = Number(ch.from) !== Number(ch.to) ? `Lần chốt trước ${vnd(ch.from)} → giờ ${vnd(ch.to)}.` : "Số tiền từng người đã đổi.";
-  return `<div class="sd-changed" role="status">
-    <span class="sd-changed-ico">${iconImg("send")}</span>
-    <span class="sd-changed-text"><b>Chi phí vừa đổi</b><small>${escapeHtml(what)} Gửi lại để mọi người chuyển đúng số mới.</small></span>
-    <button type="button" class="btn btn-sm btn-primary" data-sd-resend>Gửi lại vào nhóm Zalo</button></div>`;
 }
 
 async function sdReopenCosts() {
@@ -33248,20 +32814,10 @@ async function renderRolesPage() {
           ${roleBadgeHtml(d)}<span class="ios-chev" aria-hidden="true">›</span></button>`;
       })
       .join("");
-    // L4 (19/12/2026): what member phones may do with the costs of an evening.
-    const costsOn = state.group?.member_costs !== false;
-    const leader = Boolean(state.group?.is_leader);
     box.innerHTML =
       subpageHead("Quyền trong nhóm", "Chỉ Trưởng nhóm đổi được quyền") +
       `<div class="ios-list">${rows || `<div class="ios-row"><span class="ios-text"><small>Đang tải…</small></span></div>`}</div>
-       <p class="gs-note">Mỗi dòng là một người. Máy đã đăng nhập cùng một tài khoản gộp làm một và có cùng quyền — Trưởng nhóm đăng nhập thì máy nào của họ cũng là Trưởng nhóm. Máy chưa đăng nhập là một dòng riêng. Gỡ máy ở Cài đặt → Duyệt máy.</p>
-       <div class="ios-sec sd-sec"><span>Máy thành viên được</span></div>
-       <div class="ios-list"><label class="ios-row gs-row has-sub"><span class="ios-ico is-lilac">${iconImg("pricebook")}</span>
-         <span class="ios-text"><b>Ghi và sửa chi phí</b><small>Tắt: chỉ Trưởng nhóm, Phó nhóm ghi tiền sân, cầu, nước…</small></span>
-         <input type="checkbox" class="sf-switch gs-switch" data-member-costs ${costsOn ? "checked" : ""} ${leader ? "" : "disabled"} aria-label="Máy thành viên được ghi và sửa chi phí" /></label></div>
-       <div class="gs-box"><b>Luôn như vậy, không cần bật:</b> sau khi <b>Chốt</b>, chi phí khoá với mọi máy thành viên. Trưởng / Phó nhóm bấm <b>Mở lại chi phí</b> để sửa, sửa xong app nhắc gửi lại tin Zalo vì số tiền đã đổi.</div>
-       <div class="gs-box">Thành viên vẫn <b>thêm món riêng</b> của mình (nước, bánh) ở link trả tiền, vẫn báo “Mình đã chuyển”.</div>
-       ${leader ? "" : `<p class="gs-note">Chỉ Trưởng nhóm đổi được.</p>`}`;
+       <p class="gs-note">Mỗi dòng là một người. Máy đã đăng nhập cùng một tài khoản gộp làm một và có cùng quyền — Trưởng nhóm đăng nhập thì máy nào của họ cũng là Trưởng nhóm. Máy chưa đăng nhập là một dòng riêng. Gỡ máy ở Cài đặt → Duyệt máy.</p>`;
   };
   draw();
   try {
@@ -33270,19 +32826,6 @@ async function renderRolesPage() {
     showToast(err.message);
   }
   if (box.dataset.kind === "roles" && !box.classList.contains("hidden")) draw();
-}
-
-async function saveMemberCosts(on) {
-  try {
-    const d = await api("/api/group/member-costs", { method: "PUT", body: JSON.stringify({ on }) });
-    if (state.group) state.group.member_costs = d.member_costs;
-    showToast(on ? "Máy thành viên được ghi chi phí\nTrước khi chốt" : "Chỉ Trưởng nhóm, Phó nhóm ghi chi phí\nMáy thành viên chỉ xem");
-    if (state.current) renderCurrentSession();
-  } catch (err) {
-    showToast(err.message);
-  }
-  const page = document.getElementById("group-subpage");
-  if (page?.dataset.kind === "roles" && !page.classList.contains("hidden")) renderRolesPage();
 }
 
 function openRoleSheet(i) {
@@ -33357,8 +32900,6 @@ function bindGroupSubpages() {
   sub?.addEventListener("change", (e) => {
     const sw = e.target.closest("[data-feature]");
     if (sw) saveGroupFeature(sw.dataset.feature, sw.checked);
-    const mc = e.target.closest("[data-member-costs]");
-    if (mc) saveMemberCosts(mc.checked);
   });
   document.getElementById("role-body")?.addEventListener("click", (e) => {
     const pick = e.target.closest("[data-role-pick]");
@@ -33433,8 +32974,6 @@ function bindSdEvents() {
     if (!c) return;
     const claim = e.target.closest("[data-sd-claim]");
     if (claim) return window.confirmPayClaim(Number(claim.dataset.sdClaim), true);
-    const verify = e.target.closest("[data-sd-verify]");
-    if (verify) return verify.dataset.sdVerify === "claim" ? openClaimSheet() : openLogin("mark");
     const find = (id) => (c.settlements || []).find((x) => Number(x.id) === Number(id));
     const act = e.target.closest("[data-sd-act]");
     if (act) {
@@ -33451,12 +32990,6 @@ function bindSdEvents() {
     renderSdProgress(c);
   };
   document.getElementById("settlements-list")?.addEventListener("click", onPay);
-  document.getElementById("sd-progress")?.addEventListener("click", (e) => {
-    if (!e.target.closest("[data-sd-resend]") || !state.current) return;
-    sdMarkResent(state.current);
-    copyZaloShort();
-    renderSdProgress(state.current);
-  });
   document.getElementById("sd-progress")?.addEventListener("click", onPay);
   document.getElementById("sd-progress")?.addEventListener("change", (e) => {
     if (e.target.matches("[data-sd-me]") && e.target.value) {
