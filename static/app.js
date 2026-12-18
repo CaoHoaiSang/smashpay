@@ -25763,6 +25763,8 @@ function payTwoStepApp(p, key) {
   const f = state.monetization?.features || {};
   const app = chosenBankApp();
   if (!f.bank_deeplink || !app || app.autofill || bankPick.open === key || !p.bank_id || !p.account_no) return null;
+  // Step 1 saves the QR picture: a bank the app cannot draw a QR for keeps the old layout.
+  if (window.SmashQR && !window.SmashQR.bankBin(p.bank_id)) return null;
   return app;
 }
 
@@ -26644,7 +26646,9 @@ async function renderQrQuick(s, addInfo) {
   if (s.to_bank_id && s.to_account_no) {
     try {
       const ref = await loadReferral();
-      qrModalFile = await buildQrPicture({ ...p, toName: s.to_name }, ref?.ref_code ? `${window.location.origin}/?ref=${ref.ref_code}&src=qr` : window.location.origin);
+      const file = await buildQrPicture({ ...p, toName: s.to_name }, ref?.ref_code ? `${window.location.origin}/?ref=${ref.ref_code}&src=qr` : window.location.origin);
+      // The popup may already show another transfer: its picture is never this one.
+      if (state.qrQuick === p) qrModalFile = file;
     } catch (_) {}
   }
 }
@@ -28071,6 +28075,10 @@ async function composePost() {
     showToast("Đã đăng tin cho nhóm\nTự xoá sau 24 giờ.");
     topMe.alive = true;
     renderTopMe();
+    if (loginState.account) {
+      resetPfStories();
+      loadOwnStories();
+    }
     await loadStories(true);
   } catch (err) {
     showToast(err.message || "Chưa đăng được.");
@@ -29604,6 +29612,7 @@ function memberById(id) {
 }
 
 async function openAvatarPicker(target, opts = {}) {
+  if (!opts.silent) photoSheet.direct = "";
   const pick = avatarPick;
   if (pick.blobUrl) URL.revokeObjectURL(pick.blobUrl);
   Object.assign(pick, { target, tab: "char", blob: null, blobUrl: "", saving: false, hadPhoto: false, hadPhotoUrl: "", lockText: "", allowPhoto: false });
@@ -30600,6 +30609,8 @@ async function openPfStoryViewer(id) {
 }
 
 async function storyPin(id, on) {
+  const cur = tinState.rings[tinState.ri]?.person?.stories?.find((x) => Number(x.id) === Number(id));
+  if (!on && cur && !cur.alive && !confirm("Bỏ ghim Tin này? Tin đã quá 24 giờ nên sẽ bị xoá luôn khỏi hồ sơ.")) return;
   try {
     await loginApi(`/api/profile/stories/${id}/pin`, { method: "POST", body: JSON.stringify({ pinned: on }) });
     const st = tinState.rings[tinState.ri]?.person?.stories?.find((x) => Number(x.id) === Number(id));
@@ -30678,12 +30689,15 @@ async function onPhotoSheetTap(b) {
   const what = b.dataset.pp;
   const memberId = claimIsMine(getMe()) ? getMe() : 0;
   if (what === "avatar-file") {
-    if (!(await openAvatarPicker({ type: "profile", memberId }, { silent: true }))) return;
+    // The click happens inside the tap (iPhone opens no file picker after a network wait);
+    // the picker's state is set synchronously at the start of openAvatarPicker.
+    const ready = openAvatarPicker({ type: "profile", memberId }, { silent: true });
     photoSheet.direct = "avatar";
     const input = document.getElementById("avp-file");
     input.removeAttribute("capture");
     input.value = "";
     input.click();
+    if (!(await ready)) photoSheet.direct = "";
   } else if (what === "avatar-char") {
     openAvatarPicker({ type: "profile", memberId }, { tab: "char" });
   } else if (what === "cover-file") {
@@ -30872,6 +30886,7 @@ async function setShareStats(on) {
 const coverPick = { tab: "preset", kind: "keo", use: "preset", hadPhoto: false, blob: null, blobUrl: "", saving: false };
 
 function openCoverPicker(opts = {}) {
+  if (!opts.silent) photoSheet.direct = "";
   const pr = profileState.data?.profile;
   if (!pr) return;
   if (coverPick.blobUrl) URL.revokeObjectURL(coverPick.blobUrl);
