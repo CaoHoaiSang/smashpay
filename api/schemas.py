@@ -303,6 +303,20 @@ class AdvisorGearIn(BaseModel):
     breaks: bool = False
     pain: bool = False
     use: str = Field(default="", max_length=20)
+    brand: str = Field(default="", max_length=20)
+
+
+class AdvisorProductReviewIn(BaseModel):
+    """/quan-tri → Tư vấn: approve / reject / retire / send back a proposed product, with edits."""
+
+    action: Literal["approve", "reject", "retire", "wait"]
+    edits: Optional[Dict[str, Any]] = None
+
+
+class AdvisorFeedSettingsIn(BaseModel):
+    auto: Optional[bool] = None
+    pages: Optional[List[Dict[str, Any]]] = None
+    trusted: Optional[List[str]] = None
 
 
 class BankOfferConfigIn(BaseModel):

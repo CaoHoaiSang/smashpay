@@ -221,6 +221,7 @@ def init_db() -> None:
         _ensure_one_pending_redemption(cur)
         _ensure_name_claim_tables(cur)
         _ensure_pay_mark_tables(cur)
+        _ensure_advisor_product_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -323,6 +324,34 @@ def _ensure_member_bank_columns(cur) -> None:
             cur.execute(stmt)
         except sqlite3.OperationalError:
             pass
+
+
+def _ensure_advisor_product_tables(cur) -> None:
+    """19/12/2026: products proposed for Tư vấn after the hand-checked catalog (Gemini, the
+    research file, or the owner). Not tied to any group: never in a group backup."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS advisor_products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pkey TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,
+            data TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'candidate',
+            source TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            problems TEXT NOT NULL DEFAULT '[]',
+            checks TEXT NOT NULL DEFAULT '[]',
+            score REAL NOT NULL DEFAULT 0,
+            auto INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            checked_at TEXT,
+            page_ok_at TEXT,
+            reviewed_at TEXT,
+            reviewed_by TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_advisor_products_status ON advisor_products(status, kind)")
 
 
 def _ensure_pay_mark_tables(cur) -> None:

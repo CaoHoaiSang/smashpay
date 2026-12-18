@@ -1,0 +1,234 @@
+"""Tư vấn tự cập nhật sản phẩm mới (19/12/2026): checks before a product is recommended."""
+
+import os
+import tempfile
+
+if "DATA_DIR" not in os.environ:
+    os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="smashpay-advisor-feed-")
+
+import pytest
+from fastapi.testclient import TestClient
+
+import advisor
+import advisor_feed as feed
+from api import advisor_products as products
+from api.deps import reset_limiters
+from database import db_cursor, init_db
+from main import app
+
+ADMIN = {"X-Admin-Key": "advisor-feed-test-only-2026"}
+
+RACKET = {
+    "kind": "racket",
+    "brand": "Mizuno",
+    "model": "Fortius 99 Test",
+    "price_vnd": [2_100_000, 2_400_000],
+    "weights": ["4U"],
+    "balance": "head_heavy",
+    "flex": "stiff",
+    "levels": ["intermediate", "advanced"],
+    "styles": ["attack"],
+    "formats": ["doubles", "singles"],
+    "max_tension_lbs": 30,
+    "note_vi": "Vợt nặng đầu cho người đánh tấn công.",
+    "official_url": "https://www.mizunobadminton.com/fortius-99-test",
+    "sources": [],
+}
+
+PAGE_OK = "<html><h1>Mizuno Fortius 99 Test</h1><p>Weight: 4U · Balance: Head heavy · Flex: Stiff · 30 lbs</p></html>"
+PAGE_WRONG = "<html><h1>Mizuno Fortius 99 Test</h1><p>Weight: 4U · Balance: Head light · Flex: Flexible</p></html>"
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN["X-Admin-Key"])
+    monkeypatch.delenv("SMASHPAY_GEMINI_API_KEY", raising=False)
+    init_db()
+    reset_limiters()
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM advisor_products")
+        cur.execute("DELETE FROM app_settings WHERE key LIKE 'advisor_feed%'")
+    products._bump()
+    return TestClient(app)
+
+
+def _page(html, status=200):
+    def read(url):
+        assert url.startswith("https://")
+        return status, feed.page_text(html)
+
+    return read
+
+
+# ---------- pure rules ----------
+
+
+def test_clean_candidate_keeps_known_values_only():
+    item, problems = feed.clean_candidate({**RACKET, "balance": "very heavy", "weights": ["4U", "9U"], "price_vnd": [10, 20]})
+    assert item["balance"] == "" and item["weights"] == ["4U"] and item["price_vnd"] is None
+    assert "thiếu điểm cân bằng" in problems and "giá ngoài khoảng hợp lý" in problems
+
+
+def test_marketplace_and_unknown_brand_never_enter():
+    item, problems = feed.clean_candidate({**RACKET, "sources": ["https://shopee.vn/abc"]})
+    assert "sàn" in feed.hard_fail(item, problems, set())
+    item, problems = feed.clean_candidate({**RACKET, "brand": "NoName"})
+    assert "Hãng" in feed.hard_fail(item, problems, set())
+
+
+def test_known_product_is_a_duplicate_whatever_the_spelling():
+    known = {feed.product_key("Yonex", "Astrox 99 Pro")}
+    item, problems = feed.clean_candidate({**RACKET, "brand": "yonex", "model": "ASTROX 99 PRO (2024)"})
+    assert feed.hard_fail(item, problems, known) == "Đã có trong danh sách sản phẩm."
+
+
+def test_page_evidence_reads_vietnamese_spec_lines():
+    text = feed.page_text("<p>Vợt Mizuno Fortius 99 Test</p><p>Độ cứng: Trung bình</p><p>Điểm cân bằng: Nặng đầu</p>")
+    ev = feed.page_evidence({**RACKET, "flex": "medium"}, text)
+    assert ev["name"] and ev["fields"]["flex"] is True and ev["fields"]["balance"] is True
+    # the label "Độ cứng" alone is not "stiff"
+    ev = feed.page_evidence(RACKET, text)
+    assert ev["fields"]["flex"] is False
+
+
+def test_auto_approve_needs_page_name_and_no_contradiction():
+    item, problems = feed.clean_candidate(RACKET)
+    ev = feed.page_evidence(item, feed.page_text(PAGE_OK))
+    value, _ = feed.score(item, problems, True, ev)
+    assert feed.decide(item, value, ev, auto=True) == "approved"
+    assert feed.decide(item, value, ev, auto=False) == "candidate"
+    ev = feed.page_evidence(item, feed.page_text(PAGE_WRONG))
+    value, _ = feed.score(item, problems, True, ev)
+    assert feed.decide(item, value, ev, auto=True) == "candidate"
+    value, _ = feed.score(item, problems, False, None)
+    assert feed.decide(item, value, None, auto=True) != "approved"
+
+
+def test_merge_adds_approved_marks_fresh_and_static_wins():
+    static = {"rackets": [{"brand": "Yonex", "model": "Astrox 99 Pro"}], "strings": [], "shoes": [], "shuttles": []}
+    fresh, _ = feed.clean_candidate({**RACKET, "released": "2026-10"})
+    dup, _ = feed.clean_candidate({**RACKET, "brand": "Yonex", "model": "Astrox 99 Pro"})
+    out = feed.merge(static, [fresh, dup], "2026-12-19")
+    assert len(out["rackets"]) == 2 and out["rackets"][1]["fresh"] is True
+
+
+def test_unknown_price_is_kept_in_every_budget():
+    item, _ = feed.clean_candidate({**RACKET, "price_vnd": None, "levels": ["new", "casual", "intermediate", "advanced"], "styles": ["attack", "allround", "defense", "control"]})
+    catalog = feed.merge({"rackets": [], "strings": [], "shoes": [], "shuttles": []}, [item], "2026-12-19")
+    for budget in advisor.BUDGETS:
+        names = [r["model"] for r in advisor.recommend({"budget": budget}, catalog)["rackets"]]
+        assert "Fortius 99 Test" in names
+
+
+def test_any_known_brand_can_be_chosen():
+    item, _ = feed.clean_candidate({**RACKET, "levels": ["intermediate"], "styles": ["attack"]})
+    catalog = feed.merge(advisor.load_catalog(), [item], "2026-12-19")
+    out = advisor.recommend({"brand": "mizuno", "budget": "1500_3000", "level": "intermediate", "style": "attack"}, catalog)
+    assert out["answers"]["brand"] == "mizuno"
+    assert out["rackets"][0]["brand"] == "Mizuno"
+
+
+# ---------- server ----------
+
+
+def test_research_file_goes_through_checks(client, monkeypatch):
+    monkeypatch.setattr(products, "RESEARCH_PATH", products.RESEARCH_PATH.with_name("nope.json"))
+    monkeypatch.setattr(products, "read_page", _page(PAGE_OK))
+    with db_cursor() as cur:
+        pid = products.add_candidate(cur, RACKET, "research")
+        assert products.add_candidate(cur, RACKET, "research") is None  # once only
+    summary = products.run_once("test", discover=False)
+    assert summary["approved"] == 1
+    names = [r["model"] for r in products.catalog()["rackets"]]
+    assert "Fortius 99 Test" in names
+    info = client.get("/api/advisor/info").json()
+    assert "Mizuno" in info["brands"]["racket"]
+    assert pid
+
+
+def test_contradicting_page_waits_for_the_owner(client, monkeypatch):
+    monkeypatch.setattr(products, "RESEARCH_PATH", products.RESEARCH_PATH.with_name("nope.json"))
+    monkeypatch.setattr(products, "read_page", _page(PAGE_WRONG))
+    with db_cursor() as cur:
+        pid = products.add_candidate(cur, RACKET, "research")
+    products.run_once("test", discover=False)
+    assert "Fortius 99 Test" not in [r["model"] for r in products.catalog()["rackets"]]
+    listing = client.get("/api/admin/advisor-products", headers=ADMIN).json()
+    row = next(r for r in listing["items"] if r["id"] == pid)
+    assert row["status"] == "candidate" and any(c["ok"] is False for c in row["checks"])
+    # the owner approves after reading the checks
+    out = client.post(f"/api/admin/advisor-products/{pid}", json={"action": "approve"}, headers=ADMIN)
+    assert out.status_code == 200 and out.json()["status"] == "approved"
+    assert "Fortius 99 Test" in [r["model"] for r in products.catalog()["rackets"]]
+    # retire takes it out again
+    client.post(f"/api/admin/advisor-products/{pid}", json={"action": "retire"}, headers=ADMIN)
+    assert "Fortius 99 Test" not in [r["model"] for r in products.catalog()["rackets"]]
+
+
+def test_approve_refuses_items_the_advisor_cannot_score(client):
+    with db_cursor() as cur:
+        pid = products.add_candidate(cur, {**RACKET, "balance": None, "flex": None}, "research")
+    out = client.post(f"/api/admin/advisor-products/{pid}", json={"action": "approve"}, headers=ADMIN)
+    assert out.status_code == 400
+    out = client.post(
+        f"/api/admin/advisor-products/{pid}",
+        json={"action": "approve", "edits": {"balance": "head_heavy", "flex": "stiff"}},
+        headers=ADMIN,
+    )
+    assert out.status_code == 200 and out.json()["item"]["flex"] == "stiff"
+
+
+def test_admin_routes_need_the_key(client):
+    assert client.get("/api/admin/advisor-products").status_code in (401, 403)
+    assert client.post("/api/admin/advisor-feed/run").status_code in (401, 403)
+    assert client.put("/api/admin/advisor-feed/settings", json={"auto": False}).status_code in (401, 403)
+
+
+def test_settings_drop_marketplace_pages(client):
+    out = client.put(
+        "/api/admin/advisor-feed/settings",
+        json={"auto": False, "pages": [{"kind": "racket", "url": "https://shopee.vn/x"}, {"kind": "racket", "url": "https://www.yonex.com/a"}]},
+        headers=ADMIN,
+    ).json()
+    assert out["settings"]["auto"] is False
+    assert [p["url"] for p in out["settings"]["pages"]] == ["https://www.yonex.com/a"]
+
+
+def test_gemini_needs_a_key_and_counts_calls(client, monkeypatch):
+    with db_cursor() as cur:
+        with pytest.raises(products.FeedError):
+            products.gemini(cur, "x")
+    monkeypatch.setenv("SMASHPAY_GEMINI_API_KEY", "test-key-not-real")
+    calls = []
+
+    class Res:
+        status = 200
+
+        def __init__(self, body):
+            self.body = body
+
+        def read(self):
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(request, timeout=0):
+        calls.append(request.full_url)
+        assert request.headers.get("X-goog-api-key") == "test-key-not-real"
+        assert "test-key-not-real" not in request.full_url  # key in a header, never in the URL
+        return Res(b'{"candidates":[{"content":{"parts":[{"text":"[{\\"model\\":\\"A\\"}]"}]}}]}')
+
+    monkeypatch.setattr(products.urllib.request, "urlopen", fake_urlopen)
+    with db_cursor() as cur:
+        assert products.gemini(cur, "x") == [{"model": "A"}]
+        assert products.state(cur)["calls"] == 1
+
+
+def test_read_page_refuses_private_and_marketplace(client):
+    for url in ("http://www.yonex.com/a", "https://127.0.0.1/a", "https://shopee.vn/a", "https://localhost/a"):
+        with pytest.raises(products.FeedError):
+            products.read_page(url)
