@@ -16972,6 +16972,7 @@ function bindEvents() {
   }
 
   bindUnmark();
+  bindFundDiff();
   document.getElementById("btn-qr-mark-paid").addEventListener("click", async (e) => {
     if (!state.qrTarget) return;
     if (e.currentTarget.dataset.qrAct === "claim") {
@@ -32167,7 +32168,7 @@ function sdDetHtml(c, s, o) {
     else if (!s.is_paid) acts.push(chip("qr", "Mã QR"), chip("paid", self ? "✓ Đã nhận tiền" : "Đánh dấu đã trả", true));
     else acts.push(chip("unpaid", "Bỏ đánh dấu"));
     const f = fundData();
-    if (!s.is_paid && f && f.has_fund && f.holder && Number(f.holder.member_id) === Number(s.to_member_id)) acts.push(chip("fund-diff", "Thủ quỹ nhận số khác…"));
+    if (!s.is_paid && f && f.has_fund && f.holder && Number(f.holder.member_id) === Number(s.to_member_id)) acts.push(chip("fund-diff", `${s.from_name} chuyển dư / thiếu?`));
   } else {
     if (!s.is_paid) acts.push(chip("qr", "Mã QR"));
     // R4: this phone picked the receiver's name, but nothing says it is theirs.
@@ -32251,7 +32252,9 @@ function sdPayListHtml(c, settlements) {
         const pct = sum ? Math.round((100 * (sum - left)) / sum) : 100;
         const exactSum = list.reduce((a, s) => a + Number(s.exact ?? s.amount ?? 0), 0);
         const extra = sum - exactSum;
-        head = `<div class="sd-payto"><span>Chuyển cho ${escapeHtml(t.to_name)} · ${escapeHtml(acc)}</span><span>${left ? `còn ${vnd(left)}` : "✓ đã nhận đủ"}</span></div>
+        const fh = fundData();
+        const holder = fh && fh.has_fund && fh.holder && Number(fh.holder.member_id) === Number(t.to_member_id);
+        head = `<div class="sd-payto"><span>Chuyển cho ${escapeHtml(t.to_name)}${holder ? ` <i class="sd-tq">thủ quỹ</i>` : ""} · ${escapeHtml(acc)}</span><span>${left ? `còn ${vnd(left)}` : "✓ đã nhận đủ"}</span></div>
           <div class="sd-payto-bar"><div class="sd-bar"><i style="width:${pct}%"></i></div></div>${
             extra > 0
               ? `<div class="sd-round-note">${iconImg("piggy")}<span>Làm tròn lên nghìn: ${escapeHtml(t.to_name)} nhận <b>${vnd(sum)}</b> thay vì ${vnd(exactSum)} — <b>dư ${vnd(extra)}</b>.</span></div>`
@@ -32379,18 +32382,118 @@ function bindUnmark() {
   });
 }
 
-async function sdPaidDifferent(s) {
-  const raw = window.prompt(`Thủ quỹ đã nhận bao nhiêu từ ${s.from_name}? (phải trả ${vnd(s.amount)})`, String(s.amount));
-  if (raw == null) return;
-  const received = Math.round(Number(String(raw).replace(/[^\d]/g, "")));
-  if (!Number.isFinite(received) || received < 0) return showToast("Nhập số tiền thủ quỹ đã nhận");
+// M1–M3 (19/12/2026): the fund holder got more or less than the transfer. The difference goes
+// on the payer's fund balance (as before); a sheet replaces the browser's prompt box and shows
+// what happens to that balance while typing.
+const fundDiffState = { s: null, value: 0, busy: false };
+
+function fundDiffChips(amount) {
+  const up = (n, step) => Math.ceil(n / step) * step;
+  const out = [amount];
+  for (const step of [10000, 50000, 100000]) {
+    let v = up(amount, step);
+    if (v === amount) v += step;
+    if (!out.includes(v)) out.push(v);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+function sdPaidDifferent(s) {
+  fundDiffState.s = s;
+  fundDiffState.value = Number(s.amount) || 0;
+  fundDiffState.busy = false;
+  document.getElementById("fund-diff-title").textContent = `${s.from_name} chuyển dư / thiếu?`;
+  renderFundDiff();
+  openModal("modal-fund-diff");
+}
+
+function renderFundDiff(keepInput = false) {
+  const s = fundDiffState.s;
+  const box = document.getElementById("fund-diff-body");
+  if (!s || !box) return;
+  const amount = Number(s.amount) || 0;
+  const v = Number(fundDiffState.value) || 0;
+  const diff = v - amount;
+  const f = fundData();
+  const row = f?.members?.find((m) => Number(m.member_id) === Number(s.from_member_id));
+  const before = row ? Number(row.balance) || 0 : null;
+  const fundLine = (after) =>
+    before == null
+      ? ""
+      : `<span class="fd-bal">Quỹ của ${escapeHtml(s.from_name)}: <s>${vnd(before)}</s> → <b>${vnd(after)}</b>${after < 0 ? ` (${escapeHtml(s.from_name)} nợ quỹ)` : ""}</span>`;
+  const effect = !v
+    ? ""
+    : diff > 0
+    ? `<div class="fd-effect is-more">${iconImg("piggy")}<span><b>Dư ${vnd(diff)} → cộng vào quỹ của ${escapeHtml(s.from_name)}</b><small>${escapeHtml(s.from_name)} chuyển dư, phần dư giữ làm quỹ cho buổi sau.</small>${fundLine(before + diff)}</span></div>`
+    : diff < 0
+    ? `<div class="fd-effect is-less">${iconImg("piggy")}<span><b>Thiếu ${vnd(-diff)} → trừ vào quỹ của ${escapeHtml(s.from_name)}</b><small>Lần nhắc nộp quỹ sau tự tính phần thiếu này.</small>${fundLine(before + diff)}</span></div>`
+    : "";
+  const chips = fundDiffChips(amount)
+    .map((c, i) => `<button type="button" class="fd-chip${c === v ? " is-on" : ""}" data-fd-chip="${c}">${i === 0 ? "Đúng " : ""}${vnd(c)}</button>`)
+    .join("");
+  const label = !v ? "Gõ số tiền đã nhận" : diff ? `Lưu · ${s.from_name} đã trả ${vnd(v)}` : "Lưu · đã trả đủ";
+  const html = `<p class="fd-lead">${escapeHtml(s.from_name)} phải trả <b>${vnd(amount)}</b> cho ${escapeHtml(s.to_name)} (thủ quỹ). Nhận số khác thì ghi số thật — phần chênh vào quỹ của ${escapeHtml(
+    s.from_name
+  )}, khỏi trả lại tiền lẻ.</p>
+    <div class="fd-amount"><small>${escapeHtml(s.to_name)} đã nhận của ${escapeHtml(s.from_name)}</small>
+      <span class="fd-num"><input type="text" inputmode="numeric" id="fd-value" class="fd-input" value="${v ? vnd(v).replace("đ", "") : ""}" style="width:${Math.max(2, (v ? vnd(v).length - 1 : 1)) + 0.3}ch" aria-label="Số tiền đã nhận" autocomplete="off" /><span class="fd-unit">đ</span></span>
+      <div class="fd-chips">${chips}</div></div>
+    <div id="fd-effect">${effect}</div>
+    <button type="button" class="btn btn-primary sf-submit fd-save" data-fd-save ${v && !fundDiffState.busy ? "" : "disabled"}>${escapeHtml(fundDiffState.busy ? "Đang lưu…" : label)}</button>
+    <p class="fd-foot">Lỡ ghi sai thì bấm Bỏ đánh dấu — dòng quỹ này tự xoá.</p>`;
+  if (!keepInput) return void (box.innerHTML = html);
+  // While typing: keep the field (and the caret), redraw the rest.
+  const tmp = document.createElement("div");
+  tmp.innerHTML = html;
+  box.querySelector(".fd-chips").innerHTML = tmp.querySelector(".fd-chips").innerHTML;
+  box.querySelector("#fd-effect").innerHTML = tmp.querySelector("#fd-effect").innerHTML;
+  const btn = box.querySelector("[data-fd-save]");
+  btn.outerHTML = tmp.querySelector("[data-fd-save]").outerHTML;
+}
+
+async function saveFundDiff() {
+  const s = fundDiffState.s;
+  const v = Number(fundDiffState.value) || 0;
+  if (!s || !v || fundDiffState.busy) return;
+  fundDiffState.busy = true;
+  renderFundDiff();
+  const body = { is_paid: true, paid_at: new Date().toISOString() };
+  if (v !== Number(s.amount)) body.received = v;
   try {
-    state.current = await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify({ is_paid: true, paid_at: new Date().toISOString(), received }) });
+    state.current = await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify(body) });
+    closeModal("modal-fund-diff");
+    const diff = v - Number(s.amount);
+    showToast(diff ? `Đã ghi ${s.from_name} trả ${vnd(v)}\n${diff > 0 ? "Dư" : "Thiếu"} ${vnd(Math.abs(diff))} vào quỹ của ${s.from_name}` : `Đã ghi ${s.from_name} trả đủ`);
     renderCurrentSession();
     loadSessions();
+    if (typeof loadFund === "function") loadFund(true);
   } catch (err) {
     showToast(err.message);
+  } finally {
+    fundDiffState.busy = false;
+    if (!document.getElementById("modal-fund-diff")?.classList.contains("hidden")) renderFundDiff();
   }
+}
+
+function bindFundDiff() {
+  const box = document.getElementById("fund-diff-body");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-fd-chip]");
+    if (chip) {
+      fundDiffState.value = Number(chip.dataset.fdChip) || 0;
+      return renderFundDiff();
+    }
+    if (e.target.closest("[data-fd-save]")) saveFundDiff();
+  });
+  box.addEventListener("input", (e) => {
+    if (e.target.id !== "fd-value") return;
+    formatMoneyField(e.target);
+    fundDiffState.value = moneyDigits(e.target.value);
+    e.target.style.width = `${Math.max(2, e.target.value.length) + 0.3}ch`;
+    renderFundDiff(true);
+  });
 }
 
 // ----- the button at the bottom -----
