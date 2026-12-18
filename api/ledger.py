@@ -569,6 +569,13 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
         session["total_spent"] = summary["total_spent"]
         session["total_transfers"] = len(summary["transfers"])
         session["paid_transfers"] = sum(1 for item in settlement_view if item["is_paid"])
+        # People rather than transfers for the ring on the list (one person may owe two).
+        owing: Dict[int, bool] = {}
+        for tr, item in zip(summary["transfers"], settlement_view):
+            who = int(tr["from_member_id"])
+            owing[who] = owing.get(who, True) and bool(item["is_paid"])
+        session["debtors"] = len(owing)
+        session["paid_debtors"] = sum(1 for done in owing.values() if done)
         cards.append(session)
     return cards
 

@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.47" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.47" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.47" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.47" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.48" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.48" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.48" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.48" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -154,9 +154,10 @@
         <div class="large-title-row"><h1 class="large-title">Buổi chơi</h1><button type="button" class="streak-badge hidden" data-streak-badge aria-label="Chuỗi tuần của nhóm"></button><button type="button" class="group-chip hidden" data-group-chip aria-label="Đổi nhóm"><span class="group-chip-name">Nhóm</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
         <div id="me-todo" class="card me-todo hidden" aria-live="polite"></div>
         <div id="notice-banner" class="notice-banner hidden" role="region" aria-live="polite" aria-label="Thông báo"></div>
-        <!-- Buổi tới: one row per sign-up sheet, like an invite in a calendar app (17/12/2026, mockup n5) -->
+        <!-- H1 (owner approved 18/12/2026): Tối nay · Cần làm · Gần đây. A sign-up sheet of today is tonight by itself. -->
+        <div id="tonight-card" class="sd-hero hidden" aria-live="polite"></div>
         <div id="signups-card" class="next-block hidden">
-          <div class="ios-sec"><span>Buổi tới</span><button type="button" class="ios-sec-link" id="btn-signup-new">+ Tạo lịch</button></div>
+          <div class="ios-sec"><span>Cần làm</span><button type="button" class="ios-sec-link hidden" id="btn-signup-new">+ Tạo lịch</button></div>
           <div id="signups-list" class="ios-list next-list"></div>
         </div>
         <div id="session-empty" class="card empty-state hidden">
@@ -191,26 +192,11 @@
             🔑 Tham gia hoặc Tạo nhóm ngay
           </button>
         </div>
-        <div id="debts-card" class="card debts-card hidden">
-          <div class="section-head">
-            <div>
-              <h2>Công nợ chưa trả</h2>
-              <p class="muted small" id="debts-sub"></p>
-            </div>
-            <strong class="debts-total" id="debts-total"></strong>
-          </div>
-          <div id="debts-list" class="debts-list"></div>
+        <div id="history-content-box" class="next-block hidden">
+          <div class="ios-sec"><span>Gần đây</span><button type="button" class="ios-sec-link hidden" id="btn-history-all">Xem hết ›</button></div>
+          <div id="history-list" class="ios-list sd-history-list"></div>
         </div>
-        <div id="history-content-box" class="card">
-          <div class="section-head">
-            <div>
-              <h2>Lịch sử các buổi đánh</h2>
-              <p class="muted small">Chọn một buổi để xem chi tiết, quét VietQR hoặc đánh dấu đã chuyển khoản.</p>
-            </div>
-          </div>
-          <div id="history-list" class="history-list"></div>
-        </div>
-        <button type="button" id="fab-new-session" class="fab-new-session hidden" aria-label="Tạo buổi mới">
+        <button type="button" id="fab-new-session" class="fab-new-session hidden" aria-label="Tạo mới: buổi chơi hoặc lịch ghi tên">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           <span>Tạo buổi</span>
         </button>
@@ -221,8 +207,33 @@
           <span id="session-backbar-title" class="session-backbar-title" aria-hidden="true"></span>
         </div>
         <div id="session-workspace" class="hidden">
-          <!-- Session Header Card -->
-          <div class="card session-header-card">
+          <!-- H2 / H3 (owner approved 18/12/2026): Ai đi → Chi phí → Thu tiền. One wide button at the bottom
+               (#session-actbar) does the next step; the rest is under ⋯. -->
+          <div class="sd-head">
+            <div class="sd-head-text">
+              <h2 id="sd-date" class="sd-title"></h2>
+              <p id="sd-sub" class="sd-sub"></p>
+            </div>
+            <button type="button" id="btn-sd-more" class="sd-more" aria-label="Thêm cho buổi này"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="18.5" cy="12" r="2" /></svg></button>
+          </div>
+          <div id="sd-steps" class="sd-steps sd-steps-detail" role="group" aria-label="Các bước của buổi"></div>
+          <div id="session-lock-box" class="session-lock-box hidden"></div>
+          <div id="session-warnings" class="warning-banner hidden"></div>
+          <div id="sd-pane-cost" class="sd-pane">
+            <div id="sd-people" class="ios-list sd-people hidden"></div>
+            <div class="ios-sec sd-cost-sec"><span id="sd-cost-title">Chi phí</span><small id="sd-cost-note" class="sd-cost-note"></small></div>
+            <div id="sd-cost-list" class="ios-list sd-cost-list" aria-live="polite"></div>
+            <div id="session-guest-note" class="guest-note hidden"></div>
+            <div id="session-shuttle-split" class="session-shuttle-split hidden"></div>
+          </div>
+          <div id="sd-pane-collect" class="sd-pane hidden">
+            <div id="sd-progress" class="sd-progress hidden"></div>
+            <div id="session-deposit-box" class="session-deposit-box hidden"></div>
+            <div id="settlements-list" class="ios-list sd-pay-list"></div>
+          </div>
+          <!-- Kept out of sight: the code that fills the old header, the expense list and the share buttons still runs. -->
+          <div class="sd-legacy" hidden>
+            <div class="card session-header-card">
             <div class="session-header-top">
               <div>
                 <div class="badge-row">
@@ -283,31 +294,18 @@
               </div>
             </div>
 
-            <div id="session-lock-box" class="session-lock-box hidden"></div>
-            <div id="session-guest-note" class="guest-note hidden"></div>
-            <div id="session-deposit-box" class="session-deposit-box hidden"></div>
-            <div id="session-warnings" class="warning-banner hidden"></div>
-          </div>
 
-          <!-- Quick Add Expenses: Modern Grid with Crisp SVGs -->
-          <div class="card" id="expenses-card">
+
+
+
+          </div>
+            <div class="card" id="expenses-card">
             <!-- 18/12/2026 (owner approved mockup G2): one card "Chi phí buổi này" filled from the
                  group's price book replaces Chia tiền nhanh, the 6 quick-add tiles and the stock box. -->
-            <div id="cost-card" class="cost-card hidden" aria-live="polite"></div>
             <div id="expenses-list" class="expenses-list"></div>
             <div id="session-shuttle-box" class="session-shuttle-box hidden" aria-live="polite"></div>
-            <div id="session-shuttle-split" class="session-shuttle-split hidden"></div>
+            
           </div>
-
-          <!-- Settlements (Who pays whom + VietQR + Tick Paid) -->
-          <div class="card">
-            <!-- 17/12/2026 (owner approved mockup 2): one way to send (short message + pay link,
-                 each person opens it and sees their own QR); picture / long message under ⋯ -->
-            <div class="section-head">
-              <div>
-                <h3>Ai chuyển cho ai</h3>
-              </div>
-            </div>
             <div class="share-row">
               <button class="btn btn-primary share-main" id="btn-zalo-short" type="button" title="Tin ngắn: số người, số tiền, bao nhiêu bạn đã trả + link trả tiền">
                 <img class="ico" src="/static/img/icons/send.svg" alt="" aria-hidden="true" /> <span>Gửi vào nhóm Zalo</span>
@@ -318,43 +316,6 @@
             </div>
             <p class="share-hint">Tin ngắn + link: mỗi người mở link thấy mã QR của mình.</p>
             <label id="zalo-greeting-toggle" class="zalo-greeting-toggle hidden"><input type="checkbox" id="zalo-greeting-check" checked /> <span></span></label>
-            <div id="session-khai-xuan" class="session-khai-xuan hidden" aria-live="polite"></div>
-            <div id="session-highlights" class="session-highlights hidden" aria-live="polite"></div>
-            <div id="session-levels-box" class="session-levels-box hidden" aria-live="polite"></div>
-            <div id="session-fund-box" class="session-fund-box hidden" aria-live="polite"></div>
-            <div id="settlements-list" class="settlements-list"></div>
-          </div>
-
-          <!-- Per-member Breakdown Table & Mobile Cards -->
-          <div class="card">
-            <div class="section-head">
-              <div>
-                <h3>Chi tiết từng thành viên</h3>
-                <p class="muted small">Từng khoản chi tiêu, người trả chung / trả kèm 🔗 và cân đối thu/chi.</p>
-              </div>
-            </div>
-            <!-- Desktop table view -->
-            <div class="table-wrap desktop-only">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Thành viên</th>
-                    <th class="num">Sân</th>
-                    <th class="num">Cầu</th>
-                    <th class="num">Xe</th>
-                    <th class="num">Bánh</th>
-                    <th class="num">Nước/Khác</th>
-                    <th class="num">Thực tiêu</th>
-                    <th class="num">Đã ứng</th>
-                    <th class="num">Cân đối</th>
-                    <th>Trả chung</th>
-                  </tr>
-                </thead>
-                <tbody id="breakdown-tbody"></tbody>
-              </table>
-            </div>
-            <!-- Mobile cards view for iPhone / smartphones -->
-            <div id="breakdown-cards" class="breakdown-cards mobile-only"></div>
           </div>
         </div>
         <div id="session-actbar" class="session-actbar hidden" role="toolbar" aria-label="Việc trong buổi"></div>
@@ -901,6 +862,122 @@
         <button class="icon-close" data-close-modal="modal-fund" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body"><div id="fund-card" class="card fund-card hidden" aria-live="polite"></div></div>
+    </div>
+  </div>
+  <!-- Buổi chơi theo 3 bước (H1–H5, owner approved 18/12/2026) -->
+  <div id="modal-debts" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-debts-title">
+    <div class="modal-card money-sheet">
+      <div class="modal-head">
+        <h3 id="modal-debts-title"><img class="ico-title" src="/static/img/icons/piggy.svg" alt="" aria-hidden="true" /> Nợ cũ chưa trả</h3>
+        <button class="icon-close" data-close-modal="modal-debts" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="debts-card" class="debts-card hidden">
+          <div class="section-head">
+            <div>
+              <h2>Công nợ chưa trả</h2>
+              <p class="muted small" id="debts-sub"></p>
+            </div>
+            <strong class="debts-total" id="debts-total"></strong>
+          </div>
+          <div id="debts-list" class="debts-list"></div>
+        </div></div>
+    </div>
+  </div>
+  <div id="modal-cost-row" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cost-row-title">
+    <div class="modal-card sheet-form sd-row-sheet">
+      <div class="modal-head">
+        <img class="sf-head-ico" id="cost-row-ico" src="/static/img/icons/pricebook.svg" alt="" aria-hidden="true" />
+        <h3 id="cost-row-title">Tiền sân</h3>
+        <button class="icon-close" data-close-modal="modal-cost-row" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="cost-card" class="cost-card hidden" aria-live="polite"></div>
+        <div class="modal-footer sf-foot">
+          <button type="button" class="btn btn-primary sf-submit" id="btn-cost-row-done">Xong</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="modal-shuttle-pick" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shuttle-pick-title">
+    <div class="modal-card sheet-form sd-pick-sheet">
+      <div class="modal-head">
+        <h3 id="shuttle-pick-title">Cầu buổi này</h3>
+        <button class="icon-close" data-close-modal="modal-shuttle-pick" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="shuttle-pick-body"></div>
+        <div class="modal-footer sf-foot">
+          <button type="button" class="btn btn-primary sf-submit" id="btn-shuttle-pick-save">Lưu</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="modal-batch-edit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="batch-edit-title">
+    <div class="modal-card sheet-form sd-batch-sheet">
+      <div class="modal-head sd-head-ios">
+        <button type="button" class="sd-head-btn" data-close-modal="modal-batch-edit">Huỷ</button>
+        <h3 id="batch-edit-title">Lần mua</h3>
+        <button type="button" class="sd-head-btn is-save" id="btn-batch-save">Lưu</button>
+      </div>
+      <div class="modal-body"><div id="batch-edit-body"></div></div>
+    </div>
+  </div>
+  <div id="modal-sd-breakdown" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sd-breakdown-title">
+    <div class="modal-card money-sheet">
+      <div class="modal-head">
+        <h3 id="modal-sd-breakdown-title"><img class="ico-title" src="/static/img/icons/scale.svg" alt="" aria-hidden="true" /> Chi tiết từng người</h3>
+        <button class="icon-close" data-close-modal="modal-sd-breakdown" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><!-- Desktop table view -->
+            <div class="table-wrap desktop-only">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Thành viên</th>
+                    <th class="num">Sân</th>
+                    <th class="num">Cầu</th>
+                    <th class="num">Xe</th>
+                    <th class="num">Bánh</th>
+                    <th class="num">Nước/Khác</th>
+                    <th class="num">Thực tiêu</th>
+                    <th class="num">Đã ứng</th>
+                    <th class="num">Cân đối</th>
+                    <th>Trả chung</th>
+                  </tr>
+                </thead>
+                <tbody id="breakdown-tbody"></tbody>
+              </table>
+            </div>
+            <!-- Mobile cards view for iPhone / smartphones -->
+            <div id="breakdown-cards" class="breakdown-cards mobile-only"></div></div>
+    </div>
+  </div>
+  <div id="modal-sd-fund" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sd-fund-title">
+    <div class="modal-card money-sheet">
+      <div class="modal-head">
+        <h3 id="modal-sd-fund-title"><img class="ico-title" src="/static/img/icons/piggy.svg" alt="" aria-hidden="true" /> Quỹ nhóm</h3>
+        <button class="icon-close" data-close-modal="modal-sd-fund" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="session-fund-box" class="session-fund-box hidden" aria-live="polite"></div></div>
+    </div>
+  </div>
+  <div id="modal-sd-night" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sd-night-title">
+    <div class="modal-card money-sheet">
+      <div class="modal-head">
+        <h3 id="modal-sd-night-title"><img class="ico-title" src="/static/img/icons/recap.svg" alt="" aria-hidden="true" /> Tối nay có gì</h3>
+        <button class="icon-close" data-close-modal="modal-sd-night" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="session-khai-xuan" class="session-khai-xuan hidden" aria-live="polite"></div>
+        <div id="session-highlights" class="session-highlights hidden" aria-live="polite"></div></div>
+    </div>
+  </div>
+  <div id="modal-sd-levels" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sd-levels-title">
+    <div class="modal-card money-sheet">
+      <div class="modal-head">
+        <h3 id="modal-sd-levels-title"><img class="ico-title" src="/static/img/icons/scorecard.svg" alt="" aria-hidden="true" /> Trình khách mới</h3>
+        <button class="icon-close" data-close-modal="modal-sd-levels" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="session-levels-box" class="session-levels-box hidden" aria-live="polite"></div></div>
     </div>
   </div>
   <div id="modal-stock" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-stock-title">
@@ -3281,8 +3358,8 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.47"></script>
-  <script src="/static/taste.js?v=5.47"></script>
-  <script src="/static/app.js?v=5.47"></script>
+  <script src="/static/vietqr.js?v=5.48"></script>
+  <script src="/static/taste.js?v=5.48"></script>
+  <script src="/static/app.js?v=5.48"></script>
 </body>
 </html>

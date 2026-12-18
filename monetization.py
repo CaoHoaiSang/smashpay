@@ -101,6 +101,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "theme",  # Giao diện: auto / light / dark picked in Nhóm → Cài đặt
         "price_book",  # Bảng giá của nhóm (18/12/2026): open / save / save_from_session
         "cost_card",  # Chi phí buổi này: which rows were recorded with one tap (court+stock+parking…)
+        "session_chot",  # Buổi chơi 3 bước (18/12/2026): "Chốt & gửi" — copied / tap_send (copy refused, second tap)
+        "session_remind",  # the bottom button "Nhắc … chưa trả" after Chốt
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]

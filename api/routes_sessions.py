@@ -33,9 +33,9 @@ from api.schemas import (
     TemplateFlag,
 )
 from api.paycodes import attach_debt_codes
-from api.money_log import actor_of, add_log, guard_session
+from api.money_log import actor_of, add_log, guard_session, now_vn_text
 from database import db_cursor
-from monetization import today_vn
+from monetization import record_monetization_event, today_vn
 
 router = APIRouter()
 
@@ -282,6 +282,35 @@ def set_shuttle_split(session_id: int, payload: ShuttleSplitIn, access: Dict[str
         )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
+        return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
+
+
+class SessionCloseIn(BaseModel):
+    closed: bool = True
+    base_updated_at: Optional[str] = None
+
+
+@router.post("/api/sessions/{session_id}/close")
+def close_session(session_id: int, payload: SessionCloseIn, access: Dict[str, Any] = Depends(require_access)):
+    """18/12/2026 (mockup H2/H3): "Chốt" — the costs of this evening are done, the page moves
+    on to collecting. No money changes here (the costs were written before), so a locked old
+    evening is not refused; closed=false opens the costs again."""
+    with db_cursor() as cur:
+        cur.execute("SELECT updated_at, closed_at FROM sessions WHERE id = ? AND group_id = ?", (session_id, access["group_id"]))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
+        _guard_fresh(row["updated_at"], payload.base_updated_at)
+        if payload.closed and not row["closed_at"]:
+            cur.execute("SELECT COUNT(*) AS n FROM expenses WHERE session_id = ?", (session_id,))
+            if not int(cur.fetchone()["n"]):
+                raise HTTPException(status_code=400, detail="Buổi chưa có khoản chi nào để chốt.")
+        if bool(payload.closed) != bool(row["closed_at"]):
+            cur.execute(
+                "UPDATE sessions SET closed_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+                (now_vn_text() if payload.closed else None, session_id),
+            )
+            record_monetization_event(cur, "session_close", "close" if payload.closed else "reopen", group_id=access["group_id"])
         return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
