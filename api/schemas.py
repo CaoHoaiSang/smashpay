@@ -90,9 +90,6 @@ class SettlementToggle(BaseModel):
     paid_at: Optional[str] = None
     # 8.1: what the fund holder actually received, when it differs from the amount.
     received: Optional[int] = Field(default=None, ge=0, le=100_000_000)
-    # 19/12/2026 (R3): taking a mark back says why: not_arrived / wrong_person / other (+ note).
-    reason: Optional[str] = Field(default=None, max_length=20)
-    note: Optional[str] = Field(default=None, max_length=120)
 
 
 class SettlementsPaidIn(BaseModel):
@@ -118,12 +115,6 @@ class DeviceRoleIn(BaseModel):
     Promoting makes a Phó nhóm, not the Trưởng nhóm."""
 
     role: Literal["owner", "member"]
-
-
-class MemberCostsIn(BaseModel):
-    """L4: may member phones write and edit the costs of an evening (before "Chốt")."""
-
-    on: bool
 
 
 class LeaderTransferIn(BaseModel):
@@ -303,20 +294,6 @@ class AdvisorGearIn(BaseModel):
     breaks: bool = False
     pain: bool = False
     use: str = Field(default="", max_length=20)
-    brand: str = Field(default="", max_length=20)
-
-
-class AdvisorProductReviewIn(BaseModel):
-    """/quan-tri → Tư vấn: approve / reject / retire / send back a proposed product, with edits."""
-
-    action: Literal["approve", "reject", "retire", "wait"]
-    edits: Optional[Dict[str, Any]] = None
-
-
-class AdvisorFeedSettingsIn(BaseModel):
-    auto: Optional[bool] = None
-    pages: Optional[List[Dict[str, Any]]] = None
-    trusted: Optional[List[str]] = None
 
 
 class BankOfferConfigIn(BaseModel):

@@ -73,13 +73,13 @@ def test_every_money_change_is_logged_with_who_and_from_to():
             json={"category": "court", "title": "Tiền sân", "split_type": "equal_split", "payer_id": ids["An"], "total_amount": 300000, "participant_ids": list(ids.values()), "base_updated_at": stamp},
         ).json()
         transfer = next(s for s in full["settlements"] if s["from_name"] == "Bình")
-        client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(host), json={"is_paid": True})
-        client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(host), json={"is_paid": False, "reason": "wrong_person"})
+        client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(member), json={"is_paid": True})
+        client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(host), json={"is_paid": False})
 
         lines = _lines(client, member, sid)  # a member phone reads it too
         assert ("Máy Bình (thành viên)", "Thêm khoản chi “Tiền sân”: 240.000đ (An ứng)") in lines
         assert any("host" in actor and line == "“Tiền sân”: 240.000đ → 300.000đ" for actor, line in lines)
-        assert ("Máy host", "✓ Đã trả: Bình → An 100.000đ") in lines
+        assert ("Máy Bình (thành viên)", "✓ Đã trả: Bình → An 100.000đ") in lines
         assert any(line == "Bỏ đánh dấu đã trả: Bình → An 100.000đ" for _, line in lines)
 
         # A change made outside every route (a path someone forgot) is still caught on the next read.
@@ -136,7 +136,7 @@ def test_old_sessions_lock_and_a_host_unlocks_with_a_reason():
 
         # Paying an old debt still works, and is logged.
         transfer = next(s for s in full["settlements"] if s["from_name"] == "Bình")
-        assert client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(host), json={"is_paid": True}).status_code == 200
+        assert client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(member), json={"is_paid": True}).status_code == 200
         assert any("✓ Đã trả: Bình → An" in line for _, line in _lines(client, host, sid))
 
         # Unlocking: host only, with a reason; then edits work again and are logged.

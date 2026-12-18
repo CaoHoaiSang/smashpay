@@ -124,7 +124,7 @@ def test_paying_more_or_less_to_the_holder_stays_on_the_balance():
         client.patch(f"/api/settlements/{lan_to_tu['id']}", headers=_auth(owner), json={"is_paid": True, "received": 45000})
         assert fund()["Lan"] == start["Lan"] - 5000
         # Un-marking takes the difference away again.
-        client.patch(f"/api/settlements/{lan_to_tu['id']}", headers=_auth(owner), json={"is_paid": False, "reason": "not_arrived"})
+        client.patch(f"/api/settlements/{lan_to_tu['id']}", headers=_auth(owner), json={"is_paid": False})
         assert fund() == start
         # Exactly the amount, or no amount given: nothing on the fund (as before).
         client.patch(f"/api/settlements/{lan_to_tu['id']}", headers=_auth(owner), json={"is_paid": True, "received": 50000})
