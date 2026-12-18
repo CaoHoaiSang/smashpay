@@ -373,7 +373,8 @@ def test_deposit_flow_from_link_to_session(monkeypatch):
         sheet = client.post(
             "/api/signups",
             headers=_auth(token),
-            json={"title": "Cầu tối", "date": "2026-12-18", "time": "19:00", "slots": 3, "deposit": 50000, "deposit_member_id": hoang, "repeat_weekly": True},
+            # a date still ahead: a weekly sheet whose day has passed moves on to next week
+            json={"title": "Cầu tối", "date": "2027-12-17", "time": "19:00", "slots": 3, "deposit": 50000, "deposit_member_id": hoang, "repeat_weekly": True},
         ).json()
         link = sheet["token"]
         public = client.get(f"/api/public/signups/{link}").json()
@@ -523,7 +524,8 @@ def test_giving_a_place_up_hands_it_on_and_says_if_it_was_late():
 def test_group_vibe_is_shown_on_the_link_and_copied_to_next_week():
     with TestClient(app) as client:
         token, _ids = _group(client, name="CLB Không Khí")
-        sheet = _sheet(client, token, level="mid", tags=["rackets", "welcome", "bogus", "welcome"], repeat_weekly=True)
+        # a date still ahead: a weekly sheet whose day has passed moves on to next week by itself
+        sheet = _sheet(client, token, date="2027-12-17", level="mid", tags=["rackets", "welcome", "bogus", "welcome"], repeat_weekly=True)
         assert sheet["level"] == "mid" and sheet["tags"] == ["welcome", "rackets"]
         public = client.get(f"/api/public/signups/{sheet['token']}").json()
         assert public["level"] == "mid" and public["tags"] == ["welcome", "rackets"]

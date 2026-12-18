@@ -467,21 +467,47 @@ function toVietnameseUpperNoTones(str) {
 // a black pill, readable on light and dark pages. A done message ("Đã …", "✅ …") gets a green
 // check; anything else (hints, errors) a neutral "i". "Title\nmore" = bold line + a smaller one.
 const TOAST_OK = /^(✅|Đã|Lưu|Copy|Đã copy|Xong|Tiền đã về)/i;
+const TOAST_BAD = /^(Lỗi|Có lỗi|Mất mạng|Không (thể|được|lưu|tải|kết nối|gửi|đủ|tìm|mở|chép)|Chưa (lưu|gửi|tải|chép|mở) được|Failed to fetch|Load failed|NetworkError)/i;
+// The message api() last threw: showToast(err.message) then shows it as an error (or as info for
+// "máy khác vừa sửa") without every catch block saying so.
+const lastApiError = { msg: "", kind: "", at: 0 };
 
-function showToast(msg) {
+// Thông báo nổi (Kiểu 2, 19/12/2026): one glass capsule under the island, one colour per kind.
+const TOAST_ICONS = {
+  ok: '<path d="m5 12.5 4.5 4.5L19 7.5" stroke-width="3" stroke-linejoin="round"/>',
+  coin: '<circle cx="12" cy="12" r="8" stroke-width="2.4"/><path d="M12 8v8M9.5 10.2c0-1 1.1-1.7 2.5-1.7s2.5.7 2.5 1.7-1 1.5-2.5 1.8-2.5.8-2.5 1.8 1.1 1.7 2.5 1.7 2.5-.7 2.5-1.7" stroke-width="2.2"/>',
+  info: '<path d="M12 11v6" stroke-width="2.8"/><circle cx="12" cy="7.2" r="1.3" fill="currentColor" stroke="none"/>',
+  bad: '<path d="M12 7v6" stroke-width="2.8"/><circle cx="12" cy="17" r="1.3" fill="currentColor" stroke="none"/>',
+};
+
+function toastIcon(kind, size) {
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-linecap="round">${TOAST_ICONS[kind] || TOAST_ICONS.info}</svg>`;
+}
+
+function toastKind(text, kind) {
+  if (TOAST_ICONS[kind]) return kind;
+  if (/^Tiền đã về/i.test(text)) return "coin";
+  if (lastApiError.msg && text === lastApiError.msg && Date.now() - lastApiError.at < 8000) return lastApiError.kind;
+  if (TOAST_OK.test(text)) return "ok";
+  if (TOAST_BAD.test(text)) return "bad";
+  return "info";
+}
+
+// showToast("Tiêu đề\nchi tiết", kind?) — kind: ok / coin / info / bad, guessed when left out.
+function showToast(msg, kind) {
   const el = document.getElementById("toast");
   if (!el) return;
-  let text = String(msg ?? "").trim();
-  const ok = TOAST_OK.test(text);
-  text = text.replace(/^✅\s*/, "");
+  bindPillSwipe(el, hideToast);
+  const text = String(msg ?? "").trim().replace(/^✅\s*/, "");
+  const type = toastKind(text, kind);
   const [title, ...rest] = text.split("\n");
+  const one = !rest.length;
   el.replaceChildren();
+  el.classList.toggle("is-one", one);
   const ico = document.createElement("span");
-  ico.className = `toast-ico ${ok ? "is-ok" : "is-info"}`;
+  ico.className = `toast-ico is-${type}`;
   ico.setAttribute("aria-hidden", "true");
-  ico.innerHTML = ok
-    ? '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>'
-    : '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 11v6"/><circle cx="12" cy="7.2" r="1.2" fill="currentColor" stroke="none"/></svg>';
+  ico.innerHTML = toastIcon(type, one ? 15 : 17);
   const body = document.createElement("span");
   body.className = "toast-body";
   const b = document.createElement("b");
@@ -494,16 +520,50 @@ function showToast(msg) {
   }
   el.append(ico, body);
   el.classList.remove("hidden", "is-leaving");
-  // replay the drop each time, also when a toast replaces the one on screen
+  // replay the grow each time, also when a toast replaces the one on screen
   el.style.animation = "none";
   void el.offsetWidth;
   el.style.animation = "";
   clearTimeout(showToast._t);
   clearTimeout(showToast._h);
-  showToast._t = setTimeout(() => {
-    el.classList.add("is-leaving");
-    showToast._h = setTimeout(() => el.classList.add("hidden"), 260);
-  }, 2600);
+  // an error stays a little longer: it usually asks you to do something
+  showToast._t = setTimeout(hideToast, type === "bad" ? 4000 : 2600);
+}
+
+function hideToast() {
+  const el = document.getElementById("toast");
+  if (!el || el.classList.contains("hidden")) return;
+  clearTimeout(showToast._t);
+  clearTimeout(showToast._h);
+  el.classList.add("is-leaving");
+  showToast._h = setTimeout(() => el.classList.add("hidden"), 260);
+}
+
+// Swipe the capsule up to put it away now (a tap on its button still works).
+function bindPillSwipe(el, dismiss) {
+  if (!el || el.dataset.swipe) return;
+  el.dataset.swipe = "1";
+  let y0 = null;
+  let dy = 0;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    y0 = e.clientY;
+    dy = 0;
+    el.setPointerCapture?.(e.pointerId);
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (y0 === null) return;
+    dy = Math.min(0, e.clientY - y0);
+    el.style.translate = `0 ${dy}px`;
+  });
+  const end = () => {
+    if (y0 === null) return;
+    y0 = null;
+    el.style.translate = "";
+    if (dy < -24) dismiss();
+  };
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
 }
 
 function groupToken() {
@@ -542,6 +602,17 @@ function withSessionStamp(payload) {
 }
 
 async function api(url, options = {}) {
+  try {
+    return await apiCall(url, options);
+  } catch (err) {
+    lastApiError.msg = String((err && err.message) || "").trim();
+    lastApiError.kind = err && err.conflict ? "info" : "bad";
+    lastApiError.at = Date.now();
+    throw err;
+  }
+}
+
+async function apiCall(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const writing = method !== "GET" && method !== "HEAD";
   if (writing) state.saving = true;
@@ -7357,7 +7428,7 @@ function startQrWatch() {
         if (await qrTargetPaid(t)) {
           if (state.qrTarget !== t) return;
           closeModal("modal-qr");
-          showToast(`✅ Tiền đã về! ${t.from_name} → ${t.to_name} đã được tự đánh dấu.`);
+          showToast(`Tiền đã về${t.amount ? ` · ${vnd(t.amount)}` : "!"}\n${t.from_name} → ${t.to_name} · đã tự đánh dấu`);
           loadSessions();
           if (t.debtIds) loadDebts();
           return;
@@ -18143,9 +18214,9 @@ async function submitSaveMatch(e) {
       rankingState.lastSaved = { id: matchId, signature: JSON.stringify(setScores), context: rankingState.saveContext };
     }
     if (!data.duplicate && matchId && Number(data.undo_seconds) > 0) {
-      showMatchUndoBar(matchId, `✅ Đã lưu! ${moves}`, Number(data.undo_seconds));
+      showMatchUndoBar(matchId, `Đã lưu trận\n${moves}`, Number(data.undo_seconds));
     } else {
-      showToast(data.duplicate ? "Trận này đã được lưu rồi." : `✅ Đã lưu! ${moves}`);
+      showToast(data.duplicate ? "Trận này đã được lưu rồi." : `Đã lưu trận\n${moves}`);
     }
     loadRanking();
   } catch (err) {
@@ -18205,7 +18276,18 @@ function showMatchUndoBar(matchId, text, seconds) {
   const bar = document.getElementById("match-undo-bar");
   if (!bar) return;
   document.getElementById("toast")?.classList.add("hidden");
-  document.getElementById("match-undo-text").textContent = text;
+  const [title, ...rest] = String(text || "").split("\n");
+  const box = document.getElementById("match-undo-text");
+  box.replaceChildren();
+  const b = document.createElement("b");
+  b.textContent = title;
+  box.append(b);
+  if (rest.length) {
+    const sub = document.createElement("small");
+    sub.textContent = rest.join("\n");
+    box.append(sub);
+  }
+  bindPillSwipe(bar, hideMatchUndoBar);
   bar.dataset.matchId = String(matchId);
   bar.classList.remove("hidden", "is-leaving");
   // Restart the shrinking timer line on every show.
@@ -18221,9 +18303,13 @@ function hideMatchUndoBar() {
   clearTimeout(showMatchUndoBar._t);
   const bar = document.getElementById("match-undo-bar");
   if (!bar || bar.classList.contains("hidden")) return;
-  bar.classList.add("hidden");
-  bar.classList.remove("is-timing");
   delete bar.dataset.matchId;
+  bar.classList.add("is-leaving");
+  setTimeout(() => {
+    if (bar.dataset.matchId) return; // shown again meanwhile
+    bar.classList.add("hidden");
+    bar.classList.remove("is-timing", "is-leaving");
+  }, 260);
 }
 
 function matchUndoSecondsLeft(match) {
