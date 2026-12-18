@@ -16,7 +16,10 @@ kẹt"). Now:
 
 from typing import Any, Dict, List, Optional
 
+from datetime import datetime, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 
 from api import accounts
 from api.deps import heal_leader, require_access, require_leader
@@ -29,6 +32,20 @@ from monetization import record_monetization_event
 router = APIRouter()
 
 AFTER = {"owner": "Ở lại làm Phó nhóm", "member": "Làm Thành viên", "leave": "Rời nhóm"}
+OFFER_DAYS = 7  # an offer nobody answered goes away by itself
+
+
+def _lock(cur) -> None:
+    """Checks and writes in one transaction: two phones pressing at once cannot both pass."""
+    cur.execute("BEGIN IMMEDIATE")
+
+
+def _expired(offer) -> bool:
+    try:
+        made = datetime.strptime(str(offer["created_at"])[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return False
+    return datetime.strptime(now_vn_text()[:19], "%Y-%m-%d %H:%M:%S") - made > timedelta(days=OFFER_DAYS)
 
 
 def _label(row) -> str:
@@ -63,12 +80,16 @@ def _giver_rows(cur, giver) -> List[Any]:
 
 def _remove_phone(cur, row, why: str) -> None:
     cur.execute("DELETE FROM access_tokens WHERE token = ? AND group_id = ?", (row["token"], row["group_id"]))
+    # A phone that left is not told about the group any more (turn, stock, fund pushes).
+    if row["device_key"]:
+        cur.execute("DELETE FROM push_subscriptions WHERE group_id = ? AND token_device = ?", (row["group_id"], row["device_key"]))
     accounts.device_removed(cur, dict(row), actor="Máy đó", why=why)
 
 
 @router.post("/api/group/leave")
 def leave_group(access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
+        _lock(cur)
         row = _token_row(cur, access["token"])
         if not row:
             return {"ok": True}
@@ -84,6 +105,16 @@ def leave_group(access: Dict[str, Any] = Depends(require_access)):
                 (group_id, row["token"], row["account_id"], row["account_id"]),
             )
             other_leader = int(cur.fetchone()["n"] or 0) > 0
+            if row["account_id"]:
+                # The seat stays with the same person: their other phones become leader phones
+                # (a phone that only shares the login may not carry the flag yet).
+                cur.execute(
+                    """
+                    UPDATE access_tokens SET is_leader = 1, role = 'owner'
+                    WHERE group_id = ? AND status = 'active' AND account_id = ? AND token != ?
+                    """,
+                    (group_id, row["account_id"], row["token"]),
+                )
             cur.execute(
                 "SELECT COUNT(*) AS n FROM access_tokens WHERE group_id = ? AND status = 'active' AND token != ?",
                 (group_id, row["token"]),
@@ -133,6 +164,11 @@ def get_leader_offer(access: Dict[str, Any] = Depends(require_access)):
         offer = cur.fetchone()
         if not offer:
             return {"offer": None}
+        giver = _token_row(cur, offer["from_token"])
+        if _expired(offer) or not giver or not _device_holds_leader(cur, giver):
+            # Too old, or the giver no longer leads: the offer means nothing now.
+            cur.execute("UPDATE leader_offers SET status = 'cancelled', answered_at = ? WHERE id = ?", (now_vn_text(), offer["id"]))
+            return {"offer": None}
         view = _offer_view(cur, offer, access["token"])
         # Only the two phones (and the giver's other leader phones) see the offer.
         if not (view["for_me"] or view["from_me"] or access.get("is_leader")):
@@ -144,6 +180,7 @@ def get_leader_offer(access: Dict[str, Any] = Depends(require_access)):
 def make_leader_offer(payload: LeaderOfferIn, access: Dict[str, Any] = Depends(require_leader)):
     key = _normalize_code(payload.device_key)
     with db_cursor() as cur:
+        _lock(cur)
         cur.execute(
             """
             SELECT token, device_key, label, role, group_id, account_id, is_leader FROM access_tokens
@@ -182,7 +219,7 @@ def _pending_offer(cur, offer_id: int, group_id: int):
         (offer_id, group_id),
     )
     offer = cur.fetchone()
-    if not offer:
+    if not offer or _expired(offer):
         raise HTTPException(status_code=404, detail="Lời chuyển này không còn.")
     return offer
 
@@ -190,6 +227,7 @@ def _pending_offer(cur, offer_id: int, group_id: int):
 @router.post("/api/group/leader-offer/{offer_id}/accept")
 def accept_leader_offer(offer_id: int, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
+        _lock(cur)
         offer = _pending_offer(cur, offer_id, access["group_id"])
         if offer["to_token"] != access["token"]:
             raise HTTPException(status_code=403, detail="Lời chuyển này dành cho máy khác.")
@@ -198,8 +236,9 @@ def accept_leader_offer(offer_id: int, access: Dict[str, Any] = Depends(require_
         now = now_vn_text()
         if not giver or not _device_holds_leader(cur, giver):
             # The giver left or is no longer Trưởng nhóm: the offer means nothing now.
+            # Answered (not raised) so the cancel is kept: an exception would roll it back.
             cur.execute("UPDATE leader_offers SET status = 'cancelled', answered_at = ? WHERE id = ?", (now, offer_id))
-            raise HTTPException(status_code=409, detail="Người gửi không còn là Trưởng nhóm. Lời chuyển đã huỷ.")
+            return JSONResponse(status_code=409, content={"detail": "Người gửi không còn là Trưởng nhóm. Lời chuyển đã huỷ."})
         group_id = int(access["group_id"])
         givers = _giver_rows(cur, giver)
         cur.execute("UPDATE access_tokens SET is_leader = 0 WHERE group_id = ? AND status = 'active'", (group_id,))
@@ -229,7 +268,7 @@ def accept_leader_offer(offer_id: int, access: Dict[str, Any] = Depends(require_
             "UPDATE groups SET owner_code = ? WHERE id = ?",
             (_fresh_code(cur, "owner_code", 10), group_id),
         )
-        cur.execute("UPDATE leader_offers SET status = 'accepted', answered_at = ? WHERE id = ?", (now, offer_id))
+        cur.execute("UPDATE leader_offers SET status = 'accepted', answered_at = ? WHERE id = ? AND status = 'pending'", (now, offer_id))
         record_monetization_event(cur, "leader", f"accept_{after}", group_id=group_id)
         return {"ok": True, "after": after}
 
@@ -238,6 +277,7 @@ def accept_leader_offer(offer_id: int, access: Dict[str, Any] = Depends(require_
 def decline_leader_offer(offer_id: int, access: Dict[str, Any] = Depends(require_access)):
     """The taker says no, or a leader phone takes the offer back."""
     with db_cursor() as cur:
+        _lock(cur)
         offer = _pending_offer(cur, offer_id, access["group_id"])
         if offer["to_token"] != access["token"] and not access.get("is_leader"):
             raise HTTPException(status_code=403, detail="Lời chuyển này dành cho máy khác.")

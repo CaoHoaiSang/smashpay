@@ -33828,6 +33828,12 @@ async function leaveOnServer(token, isActive, groupName) {
   if (!token) return true;
   let res;
   try {
+    // A phone that leaves is not told about the group any more.
+    await fetch("/api/push/subscribe", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-SmashPay-App": "1", "X-Device-Key": signupDeviceKey() },
+      body: JSON.stringify({ endpoint: "", topic: "all" }),
+    }).catch(() => {});
     res = await fetch("/api/group/leave", { method: "POST", headers: { Authorization: `Bearer ${token}`, "X-SmashPay-App": "1" } });
   } catch (_) {
     showToast("Mất mạng — chưa rời được nhóm\nThử lại khi có mạng");
@@ -34037,7 +34043,7 @@ async function cancelLeaderOffer() {
 
 function leaderPendingHtml() {
   const o = leaderGive.offer;
-  if (!o || !o.from_me) return "";
+  if (!o || o.for_me || !(o.from_me || state.group?.is_leader)) return "";
   return `<div class="gs-box lg-pending"><span>Đang chờ <b>${escapeHtml(o.to_label)}</b> nhận Trưởng nhóm. Chưa nhận thì chưa đổi gì.</span>
     <button type="button" class="btn btn-secondary btn-xs" data-lg-cancel>Huỷ</button></div>`;
 }
@@ -34774,7 +34780,9 @@ function otherGroupMe(groupId) {
 }
 
 async function loadNotifyOthers(force = false) {
-  const list = getSavedGroups().filter((g) => g && g.token && g.id && g.id !== state.group?.id).slice(0, 5);
+  const list = getSavedGroups()
+    .filter((g) => g && g.token && Number.isInteger(Number(g.id)) && Number(g.id) > 0 && Number(g.id) !== Number(state.group?.id))
+    .slice(0, 5);
   const key = list.map((g) => g.id).join(",");
   if (!force && notifyState.othersFor === key) return;
   notifyState.othersFor = key;
@@ -34791,7 +34799,7 @@ async function loadNotifyOthers(force = false) {
         const f = feat?.features || {};
         const granted = pushSupport() !== "ok" || Notification.permission === "granted";
         return {
-          id: g.id,
+          id: Number(g.id),
           name: g.name || "Nhóm",
           token: g.token,
           me: person ? mine : 0,
@@ -34972,7 +34980,7 @@ function drawNotifyPage() {
           const d = KIND[k];
           return `<label class="ios-row gs-row has-sub"><span class="ios-ico ${d.tone}">${iconImg(d.icon)}</span>
             <span class="ios-text"><b>${d.label}</b><small>${d.sub}</small></span>
-            <input type="checkbox" class="sf-switch gs-switch" data-notify="g:${g.id}:${k}" ${g.on[k] ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(`${d.label} · ${g.name}`)}" /></label>`;
+            <input type="checkbox" class="sf-switch gs-switch" data-notify="g:${Number(g.id)}:${k}" ${g.on[k] ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(`${d.label} · ${g.name}`)}" /></label>`;
         })
         .join("");
       const note = g.me ? "" : `<p class="gs-note nt-pick">Mở nhóm này, chọn “Bạn là ai” rồi bật ở đây.</p>`;
@@ -35176,6 +35184,7 @@ function bindNotifyEvents() {
 // transfer code says "open your bank app"; anything else is not opened and gets a warning.
 const scanState = { stream: null, timer: 0, busy: false, detector: undefined, torch: false, loading: null, done: false };
 const SCAN_PARAMS = ["diemdanh", "join", "tra", "giai", "quy", "dk", "trongtai", "ref"];
+const SCAN_EXTRA = { diemdanh: ["k"], dk: ["src", "xn"], ref: ["src"] };
 const SCAN_HOSTS = ["smashpay.bot-keep.xyz"];
 
 function loadJsQr() {
@@ -35344,7 +35353,18 @@ function smashpayScanUrl(text) {
   if (!/^https?:$/.test(url.protocol)) return null;
   if (url.host !== location.host && !SCAN_HOSTS.includes(url.host)) return null;
   const key = SCAN_PARAMS.find((k) => url.searchParams.get(k));
-  return key ? { key, search: url.search } : null;
+  if (!key) return null;
+  // Only the page's own value and its known companions travel — never anything else a printed
+  // code could carry (e.g. ?mo= would hand this phone someone else's group).
+  const safe = (v) => /^[A-Za-z0-9_-]{1,64}$/.test(v || "");
+  if (!safe(url.searchParams.get(key))) return null;
+  const out = new URLSearchParams();
+  out.set(key, url.searchParams.get(key));
+  for (const extra of SCAN_EXTRA[key] || []) {
+    const v = url.searchParams.get(extra);
+    if (safe(v)) out.set(extra, v);
+  }
+  return { key, search: `?${out.toString()}` };
 }
 
 function scanResult(text) {

@@ -172,3 +172,74 @@ def test_backup_never_carries_offers():
         assert con.execute("SELECT COUNT(*) FROM leader_offers").fetchone()[0] == 0
     finally:
         con.close()
+
+
+# ----- fixes after review (19/12/2026) -----
+from database import db_cursor  # noqa: E402
+
+
+def _row(token):
+    with db_cursor() as cur:
+        cur.execute("SELECT * FROM access_tokens WHERE token = ?", (token,))
+        r = cur.fetchone()
+        return dict(r) if r else None
+
+
+def test_offer_from_a_giver_who_no_longer_leads_stays_cancelled():
+    client, leader, g = _group("CLB Lời Cũ")
+    lan = _member_token(client, leader, g["invite_code"], "Máy Lan")
+    minh = _member_token(client, leader, g["invite_code"], "Máy Minh")
+    offer = client.post("/api/group/leader-offer", headers=_auth(leader), json={"device_key": _key(client, leader, "Máy Lan"), "after": "owner"}).json()["offer"]
+    with db_cursor() as cur:  # the seat moved some other way meanwhile
+        cur.execute("UPDATE access_tokens SET is_leader = 0 WHERE token = ?", (leader,))
+        cur.execute("UPDATE access_tokens SET is_leader = 1, role = 'owner' WHERE token = ?", (minh,))
+    res = client.post(f"/api/group/leader-offer/{offer['id']}/accept", headers=_auth(lan))
+    assert res.status_code == 409
+    # the cancel is kept: the offer does not come back, cannot be taken later
+    assert client.get("/api/group/leader-offer", headers=_auth(lan)).json()["offer"] is None
+    with db_cursor() as cur:
+        cur.execute("UPDATE access_tokens SET is_leader = 1 WHERE token = ?", (leader,))
+    assert client.post(f"/api/group/leader-offer/{offer['id']}/accept", headers=_auth(lan)).status_code == 404
+    assert _row(lan)["is_leader"] == 0
+
+
+def test_leader_leaving_hands_the_seat_to_their_own_other_phone():
+    client, leader, g = _group("CLB Hai Máy")
+    pho = _member_token(client, leader, g["invite_code"], "Máy Phó")
+    assert client.post(f"/api/group/devices/{_key(client, leader, 'Máy Phó')}/role", headers=_auth(leader), json={"role": "owner"}).status_code == 200
+    second = _member_token(client, leader, g["invite_code"], "Máy 2 của Trưởng nhóm")
+    with db_cursor() as cur:  # both leader phones share one login; the second carries no flag yet
+        cur.execute("INSERT INTO accounts (name) VALUES ('Trưởng nhóm')")
+        acc = cur.lastrowid
+        cur.execute("UPDATE access_tokens SET account_id = ? WHERE token IN (?, ?)", (acc, leader, second))
+    assert client.post("/api/group/leave", headers=_auth(leader)).status_code == 200
+    assert _row(second)["is_leader"] == 1 and _row(second)["role"] == "owner"
+    assert _row(pho)["is_leader"] == 0  # the Phó nhóm did not get the seat by itself
+
+
+def test_phone_that_leaves_gets_no_more_pushes_of_the_group():
+    client, leader, g = _group("CLB Thôi Báo")
+    lan = _member_token(client, leader, g["invite_code"], "Máy Lan")
+    member = client.post("/api/members", headers=_auth(leader), json={"name": "Lan"}).json()["id"]
+    lan_key = _row(lan)["device_key"]
+    with db_cursor() as cur:
+        cur.execute(
+            """INSERT INTO push_subscriptions (group_id, member_id, device_hash, endpoint, p256dh, auth, turn, stock, fund, token_device)
+               VALUES (?, ?, 'hash-lan-0001', 'https://fcm.googleapis.com/fcm/send/lan', 'p', 'a', 1, 1, 1, ?)""",
+            (g["id"], member, lan_key),
+        )
+    assert client.post("/api/group/leave", headers=_auth(lan)).status_code == 200
+    with db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS n FROM push_subscriptions WHERE group_id = ?", (g["id"],))
+        assert cur.fetchone()["n"] == 0
+
+
+def test_offer_goes_away_after_seven_days_and_any_leader_phone_sees_it():
+    client, leader, g = _group("CLB Hết Hạn")
+    lan = _member_token(client, leader, g["invite_code"], "Máy Lan")
+    offer = client.post("/api/group/leader-offer", headers=_auth(leader), json={"device_key": _key(client, leader, "Máy Lan"), "after": "owner"}).json()["offer"]
+    with db_cursor() as cur:
+        cur.execute("UPDATE leader_offers SET created_at = '2026-01-01 08:00:00' WHERE id = ?", (offer["id"],))
+    assert client.post(f"/api/group/leader-offer/{offer['id']}/accept", headers=_auth(lan)).status_code == 404
+    assert client.get("/api/group/leader-offer", headers=_auth(leader)).json()["offer"] is None
+    assert _row(lan)["is_leader"] == 0
