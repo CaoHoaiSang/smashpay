@@ -7637,3 +7637,236 @@ html[data-theme="dark"] .adv-compare-toggle.is-on { color: #bfe0ff; }
 #advisor-body .rules-toggle .advisor-chip.active { background: var(--mint-bg); color: var(--mint-text); font-weight: 800; }
 #advisor-body .rules-toggle .advisor-chip.active::before { content: "✓"; margin-right: 5px; font-weight: 900; }
 #advisor-body .rules-card h4, #advisor-body .rules-search-label { color: var(--text); }
+
+/* ---------- 43. X1–X4 (19/12/2026): app ngân hàng không tự điền → 2 bước: lưu mã QR, mở app ---------- */
+.pay-steps {
+  margin: 0 0 12px;
+  padding: 12px 12px 10px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 22px;
+  background: var(--glass-strong);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+}
+.pay-steps-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pay-steps-head .bankapp-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: #fff;
+  flex: none;
+}
+.pay-steps-head strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 15.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--text);
+}
+.pay-steps-head .btn-link-tip {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--accent-text);
+  text-decoration: none;
+}
+.pay-steps-why {
+  margin: 8px 2px 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.pay-step {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+.pay-step-no {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-edge);
+  background: var(--sheet, #fff);
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+}
+.pay-step.is-done .pay-step-no {
+  border-color: transparent;
+  background: linear-gradient(180deg, var(--btn-a), var(--btn-b));
+  color: var(--btn-on);
+}
+.pay-step .btn {
+  width: 100%;
+  min-height: 48px;
+  justify-content: center;
+}
+.pay-step .btn .bankapp-logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: #fff;
+}
+.pay-step-open,
+.pay-step-open:hover {
+  background: var(--sheet, #fff);
+  border-color: var(--glass-edge);
+  color: var(--text);
+}
+.pay-step-saved,
+.pay-step-saved:hover {
+  background: var(--mint-bg);
+  border-color: transparent;
+  color: var(--mint-text);
+  box-shadow: none;
+}
+.pay-step-saved u {
+  margin-left: 4px;
+  text-underline-offset: 3px;
+}
+.pay-steps-how {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 2px 40px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.pay-steps-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+.pay-steps-path b {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--sheet, #fff);
+  border: 1px solid var(--glass-edge);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+.pay-steps-path b .ico {
+  width: 16px;
+  height: 16px;
+}
+.pay-steps-path i {
+  font-style: normal;
+  color: var(--text-3, var(--text-2));
+}
+.pay-actions .pay-twin .btn {
+  background: var(--glass-strong);
+  border-color: var(--glass-edge);
+  color: var(--text);
+}
+.pay-actions .pay-twin .btn .ico {
+  width: 20px;
+  height: 20px;
+}
+
+/* X4: Sổ quỹ dùng cùng trang như trang trả tiền (tiêu đề nhỏ ở giữa, "Quỹ của Minh" chữ lớn, thẻ mã QR) */
+#modal-fund-public.modal-backdrop {
+  align-items: flex-start !important;
+  padding: 0 !important;
+  background: var(--bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overflow: hidden;
+}
+#modal-fund-public.modal-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: -80px;
+  pointer-events: none;
+  background:
+    radial-gradient(320px 280px at 8% 6%, var(--blob1), transparent 70%),
+    radial-gradient(300px 300px at 100% 18%, var(--blob2), transparent 70%),
+    radial-gradient(320px 300px at 96% 72%, var(--blob3), transparent 70%),
+    radial-gradient(300px 260px at 0% 92%, var(--blob4), transparent 70%);
+  filter: blur(6px);
+}
+#modal-fund-public .modal-card.pay-sheet {
+  width: 100% !important;
+  max-width: 520px !important;
+  height: 100%;
+  max-height: 100dvh !important;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 30px) 16px calc(40px + env(safe-area-inset-bottom)) !important;
+  border: 0;
+  border-radius: 0 !important;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none !important;
+  animation: none !important;
+}
+#modal-fund-public .modal-card.pay-sheet::before {
+  content: none;
+}
+#modal-fund-public .pay-sheet .modal-head .icon-close {
+  right: 0;
+  top: -4px;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-line);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  font-size: 20px;
+  line-height: 1;
+}
+.fundpub-line .is-neg {
+  color: var(--money-red);
+  font-weight: 800;
+}
+.fundpub-amounts.as-chips {
+  margin: 0 2px 12px;
+}
+.fundpub-card .pay-auto-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--mint-bg);
+  color: var(--mint-text);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+.fundpub-card .pay-auto-tag .ico {
+  width: 13px;
+  height: 13px;
+}
+.fundpub-card .fundpub-paid-hint {
+  display: block;
+  margin: 8px 6px 0;
+}
+.fundpub-card .fundpub-claims {
+  margin-top: 10px;
+}
+/* the coloured blobs reach 80px past the edges: "clip" keeps a scrollIntoView from sliding the page sideways */
+#modal-pay-public.modal-backdrop,
+#modal-fund-public.modal-backdrop {
+  overflow: clip;
+}
+.paybox {
+  margin: 10px 0 4px;
+}
+.paybox .pay-copyall .pay-hint {
+  display: none;
+}

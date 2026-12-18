@@ -5655,7 +5655,7 @@ function copyFundRemind(kind, memberId) {
 // that phone then shows only that member's balance, history and a QR for their amount.
 // A phone keeps one name and a name opens on one phone (server rules, routes_fund_link).
 
-const fundPublic = { token: "", data: null, amount: 0, busy: false };
+const fundPublic = { token: "", data: null, amount: 0, busy: false, qr: null }; // qr = {key, file} for "Lưu mã QR"
 
 function fundLinkUrl(f) {
   return f?.share_token ? `${window.location.origin}/?quy=${encodeURIComponent(f.share_token)}` : "";
@@ -5734,32 +5734,29 @@ function fundPublicFootHtml() {
   </div>`;
 }
 
+// X4 (19/12/2026, mẫu chủ web duyệt): the same card as the pay page — small QR left, the
+// transfer right, then the bank app (2 steps when it does not fill in), then "Mình đã chuyển".
+function fundPayTarget() {
+  const d = fundPublic.data;
+  const h = d?.holder;
+  if (!h || !h.bank_id || !h.account_no) return null;
+  return {
+    bank_id: h.bank_id,
+    account_no: h.account_no,
+    account_name: h.account_name || removeVietnameseTones(h.name).toUpperCase(),
+    amount: Number(fundPublic.amount) || 0,
+    note: d.me.transfer_note,
+    to_name: h.name,
+  };
+}
+
 function fundPublicPayDynHtml() {
   const d = fundPublic.data;
   const me = d.me;
   const h = d.holder;
   const amt = Number(fundPublic.amount) || 0;
-  const bank = h.bank_id && h.account_no;
-  const qr =
-    bank && amt >= 1000
-      ? `<img class="fundpub-qr" alt="Mã VietQR ${vnd(amt)}" src="${escapeHtml(
-          buildVietQrUrl({
-            bankId: h.bank_id,
-            accountNo: h.account_no,
-            accountName: h.account_name || removeVietnameseTones(h.name).toUpperCase(),
-            amount: amt,
-            addInfo: me.transfer_note,
-          })
-        )}" />`
-      : "";
-  const acc = bank
-    ? `<div class="fundpub-acc">
-        <span><strong>${escapeHtml(h.bank_id)} · ${escapeHtml(h.account_no)}</strong>${h.account_name ? ` · ${escapeHtml(h.account_name)}` : ""}
-          <small>Thủ quỹ ${escapeHtml(h.name)} · nội dung: ${escapeHtml(me.transfer_note)}</small>
-          <small class="pay-namecheck">${nameCheckHtml(h.account_name, h.name)}</small></span>
-        <button type="button" class="btn btn-ghost btn-xs" data-fundpub-copy="acc">Copy STK</button>
-      </div>`
-    : `<p class="muted small">Chuyển cho thủ quỹ ${escapeHtml(h.name)} như mọi khi nhé (thủ quỹ chưa có số tài khoản trong app).</p>`;
+  const p = fundPayTarget();
+  const auto = /^SP\d{8}/.test(me.transfer_note || "");
   const claims = [
     ...(me.confirmed || []).map((c) => `<li class="is-done">✅ ${escapeHtml(h.name)} đã nhận <strong>${vnd(c.amount)}</strong></li>`),
     ...(me.pending || []).map(
@@ -5767,22 +5764,60 @@ function fundPublicPayDynHtml() {
         <button type="button" class="btn-link-tip" data-fundpub-cancel="${c.id}">Hủy</button></li>`
     ),
   ];
-  return `${qr}${acc}
-    <button type="button" class="btn btn-primary fundpub-paid" data-fundpub-paid ${amt >= 1000 ? "" : "disabled"}>Mình đã chuyển${amt >= 1000 ? ` ${vnd(amt)}` : ""}</button>
-    <small class="muted fundpub-paid-hint">Bấm sau khi chuyển xong — ${escapeHtml(h.name)} kiểm tra tài khoản rồi xác nhận, số dư của bạn tự cập nhật.</small>
+  const paid = `<button type="button" class="btn pay-paid" data-fundpub-paid ${amt >= 1000 ? "" : "disabled"}>✓ Mình đã chuyển${amt >= 1000 ? ` ${vnd(amt)}` : ""}</button>
+    <small class="muted fundpub-paid-hint">Bấm sau khi chuyển xong — ${escapeHtml(h.name)} kiểm tra tài khoản rồi xác nhận${auto ? " (tiền về là tự ghi)" : ""}, số dư của bạn tự cập nhật.</small>
     ${claims.length ? `<ul class="fundpub-claims">${claims.join("")}</ul>` : ""}`;
+  if (!p) {
+    return `<div class="pay-card fundpub-card">
+      <p class="muted small">Chuyển cho thủ quỹ ${escapeHtml(h.name)} như mọi khi nhé (thủ quỹ chưa có số tài khoản trong app).</p>
+      ${paid}
+    </div>`;
+  }
+  const qr =
+    amt >= 1000
+      ? `<button type="button" class="pay-qr-thumb" data-pay-zoom aria-label="Phóng to mã QR"><img class="pay-qr" alt="Mã VietQR ${vnd(amt)}" src="${escapeHtml(
+          buildVietQrUrl({ bankId: p.bank_id, accountNo: p.account_no, accountName: p.account_name, amount: amt, addInfo: p.note })
+        )}" /><span class="pay-qr-zoom" aria-hidden="true">⤢</span></button>`
+      : "";
+  return `<div class="pay-card fundpub-card">
+    <div class="pay-top">
+      ${qr}
+      <div class="pay-info">
+        <small>Nộp quỹ cho <b>${escapeHtml(h.name)}</b> · thủ quỹ</small>
+        <strong class="pay-amount">${amt >= 1000 ? vnd(amt) : "Chọn số tiền"}</strong>
+        <span class="pay-holder">${escapeHtml(p.account_name)} · ${escapeHtml(p.bank_id)}</span>
+        <span class="pay-accno"><b>${escapeHtml(p.account_no)}</b>${payMiniCopyHtml("acc", "fund", "Chép số tài khoản")}</span>
+        <span class="pay-note">ND: ${escapeHtml(p.note)}${auto ? `<span class="pay-auto-tag">${iconImg("autopay")} tự ghi</span>` : ""}</span>
+      </div>
+    </div>
+    <p class="qr-account-note">${nameCheckHtml(h.account_name, h.name)}</p>
+    ${amt >= 1000 ? payActionsHtml(p, "fund", "data-fundpub-saveqr") : ""}
+    ${paid}
+  </div>`;
+}
+
+// The QR picture for "Lưu / Gửi mã QR", made before the tap (iPhone opens the share sheet
+// only straight from a tap).
+async function prepareFundQrFile() {
+  const p = fundPayTarget();
+  if (!p || p.amount < 1000) return;
+  const key = payStepsKey(p, "fund");
+  if (fundPublic.qr?.key === key) return;
+  try {
+    const file = await buildQrPicture({ ...p, toName: p.to_name }, window.location.origin);
+    if (fundPayTarget() && payStepsKey(fundPayTarget(), "fund") === key) fundPublic.qr = { key, file };
+  } catch (_) {}
 }
 
 function renderPublicFund() {
   const d = fundPublic.data;
   const body = document.getElementById("fund-public-body");
   if (!d || !body) return;
+  const sheetTitle = document.querySelector("#modal-fund-public .modal-head h3");
+  if (sheetTitle) sheetTitle.textContent = `Sổ quỹ · ${d.group_name}`;
   if (!d.me) {
-    body.innerHTML = `
-      <div class="fundpub-hello">
-        ${iconImg("piggy", "ico-lg")}
-        <div><h4>Quỹ cầu lông ${escapeHtml(d.group_name)}</h4><p>Bạn là ai? Chọn tên mình để xem số dư quỹ và mã QR đúng số tiền của bạn.</p></div>
-      </div>
+    body.innerHTML = `<h1 class="large-title pay-title">Bạn là ai?</h1>
+      <p class="pay-me-line">Chọn tên mình để xem số dư quỹ và mã QR đúng số tiền của bạn.</p>
       ${
         d.names.length
           ? `<div class="fundpub-names">${d.names
@@ -5818,8 +5853,7 @@ function renderPublicFund() {
   const custom = fundPublic.amount && !options.some((o) => o[0] === fundPublic.amount) ? fundPublic.amount : "";
   const pay = d.holder
     ? `<section class="fundpub-pay">
-        <h5>${tone === "ok" ? "Nộp thêm quỹ" : "Nộp quỹ"}</h5>
-        <div class="fundpub-amounts">
+        <div class="fundpub-amounts as-chips">
           ${options
             .map(([a, label]) => `<button type="button" class="advisor-chip ${a === fundPublic.amount ? "active" : ""}" data-fundpub-amount="${a}">${label}</button>`)
             .join("")}
@@ -5843,26 +5877,25 @@ function renderPublicFund() {
         })
         .join("")}</ul>`
     : `<p class="muted small">Chưa có khoản nào.</p>`;
-  body.innerHTML = `
-    <div class="fundpub-me">
-      <span class="avatar-sm" style="${getAvatarStyle(me.name, me.member_id)}">${getInitials(me.name)}</span>
-      <div><small>Sổ quỹ ${escapeHtml(d.group_name)}</small><h4>${escapeHtml(me.name)}</h4></div>
-    </div>
-    <div class="fundpub-balance is-${tone}">
-      <small>Số dư quỹ của bạn</small>
-      <strong>${signedVnd(me.balance)}</strong>
-      <span>${msg}</span>
-    </div>
+  // X4: "Quỹ của Minh" in large letters, the balance and what to pay on one line.
+  const sessions = me.suggest && me.avg_cost ? Math.max(1, Math.round(me.suggest / me.avg_cost)) : 0;
+  const line = [`Số dư <b class="${me.balance < 0 ? "is-neg" : ""}">${me.balance < 0 ? "−" : ""}${vnd(Math.abs(me.balance))}</b>`];
+  if (me.suggest) line.push(`nên nộp ${vnd(me.suggest)}${sessions ? ` (~${sessions} buổi)` : ""}`);
+  else if (me.balance > 0 && me.avg_cost > 0) line.push(`đủ khoảng ${Math.floor(me.balance / me.avg_cost)} buổi nữa`);
+  body.innerHTML = `<h1 class="large-title pay-title">Quỹ của ${escapeHtml(me.name)}</h1>
+    <p class="pay-me-line fundpub-line is-${tone}" title="${escapeHtml(msg)}">${line.join(" · ")}</p>
     ${pay}
     <section class="fundpub-hist-wrap"><h5>Các khoản của bạn</h5>${hist}</section>
     ${fundPublicSummaryHtml(d)}
     <p class="fundpub-privacy">🔒 Chỉ máy này xem được sổ quỹ của ${escapeHtml(me.name)}. Không phải bạn? Nhờ thủ quỹ bấm “Mở lại”.</p>
     ${fundPublicFootHtml()}`;
+  prepareFundQrFile();
 }
 
 function refreshFundPublicPay() {
   const dyn = document.getElementById("fundpub-pay-dyn");
   if (dyn && fundPublic.data?.me && fundPublic.data.holder) dyn.innerHTML = fundPublicPayDynHtml();
+  prepareFundQrFile();
 }
 
 function bindPublicFundEvents() {
@@ -5901,12 +5934,30 @@ function bindPublicFundEvents() {
       body.querySelectorAll("[data-fundpub-amount]").forEach((b) => b.classList.toggle("active", b === amount));
       return refreshFundPublicPay();
     }
-    if (e.target.closest("[data-fundpub-copy]") && d?.holder?.account_no) {
-      trackMonetizationEvent("fund_link_copy", "acc");
-      (navigator.clipboard?.writeText ? navigator.clipboard.writeText(d.holder.account_no) : Promise.reject())
-        .then(() => showToast("Đã copy số tài khoản"))
-        .catch(() => window.prompt("Số tài khoản:", d.holder.account_no));
-      return;
+    const fp = d?.me ? fundPayTarget() : null;
+    if (fp) {
+      const copy = e.target.closest("[data-pay-copy]");
+      if (copy) {
+        trackMonetizationEvent("fund_link_copy", copy.dataset.payCopy);
+        return payCopyTap(fp, copy);
+      }
+      if (handleBankAppTap(e, fp, refreshFundPublicPay)) return;
+      const zoom = e.target.closest("[data-pay-zoom]");
+      if (zoom) {
+        zoom.closest(".pay-top")?.classList.toggle("is-zoomed");
+        return;
+      }
+      const save = e.target.closest("[data-fundpub-saveqr]");
+      if (save) {
+        const file = fundPublic.qr?.key === payStepsKey(fp, "fund") ? fundPublic.qr.file : null;
+        if (!file) {
+          prepareFundQrFile();
+          return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
+        }
+        trackMonetizationEvent("fund_link_copy", save.dataset.how === "send" ? "send_qr" : "save_qr");
+        await payQrSave(file, save, fp, "fund", refreshFundPublicPay);
+        return;
+      }
     }
     if (e.target.closest("[data-fundpub-paid]")) {
       const amt = Number(fundPublic.amount) || 0;
@@ -11102,7 +11153,10 @@ function otPayBoxHtml(t, entries, id = "") {
         <small class="pay-namecheck">${nameCheckHtml(r.account_name, r.name)}</small>
       </div>
       <img class="signup-deposit-qr" src="${escapeHtml(qr)}" alt="Mã VietQR đóng lệ phí ${escapeHtml(vnd(amount))}" loading="lazy" />
-    </div>`;
+    </div>${payBoxHtml(
+      { bank_id: r.bank_id, account_no: r.account_no, account_name: r.account_name || removeVietnameseTones(r.name).toUpperCase(), amount, note, to_name: r.name },
+      `lp-${id || t.token}`
+    )}`;
 }
 
 function otMyEntriesHtml(t, mine) {
@@ -12070,7 +12124,17 @@ function renderPublicSignup(highlightId = 0) {
           <small class="pay-namecheck">${nameCheckHtml(to.account_name, to.name)}</small>
         </div>
         <img class="signup-deposit-qr" src="${escapeHtml(signupDepositQr(s, names, amount, "svg", code))}" alt="Mã VietQR chuyển cọc ${escapeHtml(vnd(amount))}" loading="lazy" />
-      </div>`;
+      </div>${payBoxHtml(
+        {
+          bank_id: to.bank_id,
+          account_no: to.account_no,
+          account_name: to.account_name || removeVietnameseTones(to.name || "").toUpperCase(),
+          amount,
+          note: signupDepositNote(s, names, code),
+          to_name: to.name || "",
+        },
+        `dep-${s.token || s.id}`
+      )}`;
   } else if (s.deposit && s.deposit_strikes && s.going.some((e) => mine.has(e.id)) && s.status === "open") {
     deposit = `<p class="muted small signup-deposit-wait">✅ Bạn không cần cọc buổi này — cảm ơn bạn luôn đúng hẹn!</p>`;
   } else if (s.deposit && s.waitlist.some((e) => mine.has(e.id))) {
@@ -25525,7 +25589,7 @@ function bankDeeplinkUrl(p, appId) {
 // first) and the phone remembers the pick. Only apps marked autofill open on a filled-in
 // transfer; for the others the page copies the details first, to paste in the app.
 const BANK_APP_SHOWN = 11;
-const bankPick = { open: "", all: false }; // which QR's picker is open, and "N app khác" shown
+const bankPick = { open: "", all: false, saved: {} }; // which QR's picker is open, "N app khác" shown, QR pictures saved
 
 function bankApps() {
   return (state.monetization?.features?.deeplink_apps || []).filter((a) => a && a.id);
@@ -25633,7 +25697,13 @@ function handleBankAppTap(e, p, redraw) {
     const app = chosenBankApp();
     copySilently(payTransferText(p));
     trackMonetizationEvent("pay_copy", "bank_app");
-    showToast(app && app.autofill ? `Đang mở ${app.name}…` : "Đã chép thông tin chuyển khoản · trong app, dán vào ô chuyển tiền nhanh");
+    showToast(
+      app && app.autofill
+        ? `Đang mở ${app.name}…`
+        : app
+          ? `Trong ${app.short || app.name}: Quét QR → Ảnh → chọn ảnh vừa lưu`
+          : "Đã chép thông tin chuyển khoản · trong app, dán vào ô chuyển tiền nhanh"
+    );
     return true; // the link itself opens the app
   }
   if (e.target.closest("[data-bankapp-choose], [data-bankapp-change]")) {
@@ -25659,14 +25729,137 @@ function handleBankAppTap(e, p, redraw) {
     localStorage.setItem(BANK_APP_KEY, app.id);
     bankPick.open = "";
     trackMonetizationEvent("pay_copy", "bank_pick");
+    redraw();
+    if (!app.autofill && p.bank_id) {
+      // X1: no jump to the app yet — the QR picture has to be saved first.
+      showToast(`${app.short || app.name}: lưu mã QR vào ảnh trước, rồi mở app`);
+      return true;
+    }
     copySilently(payTransferText(p));
     const url = bankDeeplinkUrl(p, app.id);
-    redraw();
     showToast(app.autofill ? `Đang mở ${app.name}…` : `Đã chép thông tin · đang mở ${app.name}, dán vào ô chuyển tiền nhanh`);
     if (url) window.location.href = url;
     return true;
   }
   return false;
+}
+
+// X1–X4 (19/12/2026, mẫu chủ web duyệt): an app that does not fill the transfer from a link
+// gets 2 steps — save the QR picture, then open the app and pick that picture in its QR
+// scanner (the QR carries bank, account, amount and note, SP… code included).
+function payStepsKey(p, key) {
+  return `${key}|${Math.round(Number(p.amount) || 0)}|${p.account_no || ""}|${p.note || ""}`;
+}
+
+function payTwoStepApp(p, key) {
+  const f = state.monetization?.features || {};
+  const app = chosenBankApp();
+  if (!f.bank_deeplink || !app || app.autofill || bankPick.open === key || !p.bank_id || !p.account_no) return null;
+  return app;
+}
+
+function bankStepsHtml(p, key, app, saveAttr) {
+  const k = escapeHtml(key);
+  const name = escapeHtml(app.name);
+  const saved = Boolean(bankPick.saved[payStepsKey(p, key)]);
+  const url = bankDeeplinkUrl(p, app.id);
+  return `<div class="pay-bankapp pay-steps" data-bankapp-box="${k}">
+    <div class="pay-steps-head">${bankAppLogo(app)}<strong>Chuyển bằng ${name}</strong><button type="button" class="btn-link-tip" data-bankapp-change data-key="${k}">Đổi</button></div>
+    <p class="pay-steps-why">${escapeHtml(app.short || app.name)} không tự điền từ link được. Làm 2 bước — app đọc mã QR là có đủ số tiền, nội dung:</p>
+    <div class="pay-step${saved ? " is-done" : ""}">
+      <span class="pay-step-no" aria-hidden="true">${saved ? "✓" : "1"}</span>${
+        saved
+          ? `<button type="button" class="btn pay-pill pay-step-saved" ${saveAttr} data-how="save" data-step="1">Đã lưu vào Ảnh · <u>Lưu lại</u></button>`
+          : `<button type="button" class="btn btn-primary pay-pill" ${saveAttr} data-how="save" data-step="1">${iconImg("picture")} Lưu mã QR vào ảnh</button>`
+      }
+    </div>
+    <div class="pay-step">
+      <span class="pay-step-no" aria-hidden="true">2</span>
+      <a class="btn pay-pill ${saved ? "btn-primary" : "pay-step-open"}" href="${escapeHtml(url)}" rel="noopener" data-bankapp-open data-key="${k}">${bankAppLogo(app)} Mở ${name}</a>
+    </div>
+    <p class="pay-steps-how"><span>Trong app ngân hàng:</span><span class="pay-steps-path"><b>Quét QR</b><i aria-hidden="true">›</i><b>${iconImg("picture")} Ảnh</b><i aria-hidden="true">›</i><b>ảnh vừa lưu</b></span></p>
+  </div>`;
+}
+
+// Everything under a QR: copy, bank app, save / send. `saveAttr` marks the save buttons.
+function payActionsHtml(p, key, saveAttr) {
+  if (!p.account_no) return "";
+  const app = payTwoStepApp(p, key);
+  const inner = app
+    ? `${bankStepsHtml(p, key, app, saveAttr)}
+      <div class="pay-twin">
+        <button type="button" class="btn pay-pill" data-pay-copy="all" data-key="${escapeHtml(key)}">${iconImg("copy")} Chép thông tin</button>
+        <button type="button" class="btn pay-pill" ${saveAttr} data-how="send">${iconImg("send")} Gửi mã QR</button>
+      </div>`
+    : `${payCopyButtonsHtml(p, key)}${bankAppHtml(p, key)}${paySaveQrHtml(p, saveAttr)}`;
+  return `<div class="pay-actions" data-pay-actions="${escapeHtml(key)}">${inner}</div>`;
+}
+
+// The same buttons under the deposit QR and the tournament fee QR (X1–X4: "cùng 2 bước cho cọc
+// giữ chỗ, lệ phí giải"). Each box keeps its transfer and a QR picture made before the tap.
+const payBoxes = {};
+
+function payBoxHtml(p, key) {
+  if (!p || !p.bank_id || !p.account_no || !(Number(p.amount) > 0)) return "";
+  payBoxes[key] = { ...(payBoxes[key] || {}), p };
+  preparePayBoxFile(key);
+  return `<div class="paybox" data-paybox="${escapeHtml(key)}">${payActionsHtml(p, key, `data-paybox-save="${escapeHtml(key)}"`)}</div>`;
+}
+
+async function preparePayBoxFile(key) {
+  const box = payBoxes[key];
+  const sig = payStepsKey(box.p, key);
+  if (box.sig === sig && box.file) return;
+  box.sig = sig;
+  box.file = null;
+  try {
+    const file = await buildQrPicture({ ...box.p, toName: box.p.to_name }, window.location.origin);
+    if (payBoxes[key]?.sig === sig) payBoxes[key].file = file;
+  } catch (_) {}
+}
+
+document.addEventListener("click", async (e) => {
+  const wrap = e.target.closest("[data-paybox]");
+  if (!wrap) return;
+  const key = wrap.dataset.paybox;
+  const box = payBoxes[key];
+  if (!box) return;
+  const redraw = () => {
+    wrap.innerHTML = payActionsHtml(box.p, key, `data-paybox-save="${escapeHtml(key)}"`);
+  };
+  const copy = e.target.closest("[data-pay-copy]");
+  if (copy) {
+    e.stopPropagation();
+    payCopyTap(box.p, copy);
+    return;
+  }
+  if (handleBankAppTap(e, box.p, redraw)) {
+    e.stopPropagation();
+    return;
+  }
+  const save = e.target.closest("[data-paybox-save]");
+  if (save) {
+    e.stopPropagation();
+    if (!box.file) {
+      preparePayBoxFile(key);
+      showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
+      return;
+    }
+    trackMonetizationEvent("pay_copy", save.dataset.how === "send" ? "send_qr" : "save_qr");
+    await payQrSave(box.file, save, box.p, key, redraw);
+  }
+});
+
+// Save / send the QR picture; step 1 of the 2 steps lights up step 2 once the picture is kept.
+async function payQrSave(file, btn, p, key, redraw) {
+  const how = btn.dataset.how;
+  const done = await saveOrSendQr(file, how, Boolean(btn.dataset.step));
+  if (how === "save" && btn.dataset.step && (done === "native" || done === "download")) {
+    bankPick.saved[payStepsKey(p, key)] = true;
+    trackMonetizationEvent("pay_copy", "step_saved");
+    redraw();
+  }
+  return done;
 }
 
 function payCopyButtonsHtml(p, key) {
@@ -25692,11 +25885,11 @@ function paySaveQrHtml(p, saveAttr) {
 
 // iPhone keeps pictures in Photos only through the share sheet ("Lưu hình ảnh"); elsewhere a
 // download lands in the gallery / Downloads.
-async function saveOrSendQr(file, how) {
+async function saveOrSendQr(file, how, step) {
   if (how === "send" || isIosDevice()) {
     const done = await shareOrDownloadFile(file, "Mã VietQR");
-    if (done === "download") showToast("Đã tải mã QR về máy.");
-    else if (done === "native" && how !== "send") showToast("Chọn “Lưu hình ảnh” để cất mã QR vào Ảnh.");
+    if (done === "download") showToast(step ? "Đã lưu mã QR về máy · giờ mở app ngân hàng" : "Đã tải mã QR về máy.");
+    else if (done === "native" && how !== "send") showToast(step ? "Đã lưu mã QR vào Ảnh" : "Chọn “Lưu hình ảnh” để cất mã QR vào Ảnh.", "ok");
     return done;
   }
   const url = URL.createObjectURL(file);
@@ -25707,7 +25900,7 @@ async function saveOrSendQr(file, how) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
-  showToast("Đã lưu mã QR về máy.");
+  showToast(step ? "Đã lưu mã QR về máy · giờ mở app ngân hàng" : "Đã lưu mã QR về máy.", "ok");
   return "download";
 }
 
@@ -25953,9 +26146,7 @@ function renderPublicPay() {
             </div>
           </div>
           ${p.account_no ? payAccountNoteHtml(p) : ""}
-          ${p.account_no ? payCopyButtonsHtml(p, key) : ""}
-          ${bankAppHtml(p, key)}
-          ${paySaveQrHtml(p, `data-pay-saveqr="${key}"`)}
+          ${payActionsHtml(p, key, `data-pay-saveqr="${key}"`)}
           ${claim}
           ${payPromiseHtml(d, p, key)}
         </div>`;
@@ -26268,7 +26459,8 @@ function bindPublicPayEvents() {
       const file = payPublic.qrFiles[save.dataset.paySaveqr];
       if (!file) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
       trackMonetizationEvent("pay_copy", save.dataset.how === "send" ? "send_qr" : "save_qr");
-      await saveOrSendQr(file, save.dataset.how);
+      const p = d.me.pays[Number(save.dataset.paySaveqr)];
+      await payQrSave(file, save, p || {}, save.dataset.paySaveqr, renderPublicPay);
       return;
     }
     if (e.target.closest("[data-self-open]")) {
@@ -26440,9 +26632,7 @@ async function renderQrQuick(s, addInfo) {
   const p = { bank_id: s.to_bank_id, account_no: s.to_account_no, account_name: s.to_account_name, amount: s.amount, note: addInfo, to_name: s.to_name };
   state.qrQuick = p;
   bankPick.open = "";
-  box.innerHTML = `${payCopyButtonsHtml(p, "qr")}
-    ${bankAppHtml(p, "qr")}
-    ${paySaveQrHtml(p, "data-qr-save")}`;
+  box.innerHTML = payActionsHtml(p, "qr", "data-qr-save");
   if (s.to_bank_id && s.to_account_no) {
     try {
       const ref = await loadReferral();
@@ -26460,14 +26650,13 @@ function bindQrQuickEvents() {
     const copy = e.target.closest("[data-pay-copy]");
     if (copy) return payCopyTap(p, copy);
     const redraw = () => {
-      const holder = box.querySelector("[data-bankapp-box]");
-      if (holder) holder.outerHTML = bankAppHtml(p, "qr");
+      box.innerHTML = payActionsHtml(p, "qr", "data-qr-save");
     };
     if (handleBankAppTap(e, p, redraw)) return;
     const save = e.target.closest("[data-qr-save]");
     if (save) {
       if (!qrModalFile) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
-      await saveOrSendQr(qrModalFile, save.dataset.how);
+      await payQrSave(qrModalFile, save, p, "qr", redraw);
     }
   });
   // The card above the buttons: tap the small QR to see it big, small copy buttons next to
