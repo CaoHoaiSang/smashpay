@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 import fund_outlook
-from api.deps import ensure_host, require_access
+from api.deps import ensure_leader, require_access
 from api.ledger import _load_session_full
 from api.paycodes import fund_codes
 from api.routes_pro import _selling
@@ -463,7 +463,7 @@ def update_fund_settings(payload: FundSettingsIn, access: Dict[str, Any] = Depen
         if payload.holder_member_id != old_holder:
             # Fund payments are addressed to the holder's account: whoever picks the holder
             # picks where everyone's money goes.
-            ensure_host(access, "Chỉ chủ nhóm (host) chọn hoặc đổi thủ quỹ — tiền nộp quỹ chuyển vào tài khoản thủ quỹ.")
+            ensure_leader(access, "Chỉ Trưởng nhóm chọn hoặc đổi thủ quỹ — tiền nộp quỹ chuyển vào tài khoản thủ quỹ.")
             add_log(
                 cur,
                 group_id,

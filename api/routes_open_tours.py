@@ -39,6 +39,7 @@ from api.deps import (
     _open_tour_ref_limiter,
     _pro_request_limiter,
     ensure_host,
+    ensure_leader,
     require_access,
     require_admin_write,
 )
@@ -545,7 +546,7 @@ def _check_events(payload: OpenTourIn) -> None:
         seen.add(key)
 
 
-FEE_HOST_ONLY = "Chỉ chủ nhóm (host) đặt hoặc đổi người nhận lệ phí của giải."
+FEE_HOST_ONLY = "Chỉ Trưởng nhóm đặt hoặc đổi người nhận lệ phí của giải."
 
 
 def _paid_fees(cur, tour_id: int) -> int:
@@ -678,7 +679,7 @@ def create_open_tour(payload: OpenTourIn, access: Dict[str, Any] = Depends(requi
         receiver = _check_receiver(cur, group_id, payload)
         if receiver:
             # Entry fees ask strangers to send money to a named account.
-            ensure_host(access, FEE_HOST_ONLY)
+            ensure_leader(access, FEE_HOST_ONLY)
         selling = cap_state(0, int(pro_settings().get("tour_free_entries") or 0), int(pro_settings().get("tour_price") or 0), False)
         sponsors = _clean_sponsors(payload, _sponsor_limit(None, selling))
         cur.execute(
@@ -801,7 +802,7 @@ def edit_open_tour(tour_id: int, payload: OpenTourIn, access: Dict[str, Any] = D
         tour = _tour(cur, tour_id, group_id)  # 404 for another group's tournament
         receiver = _check_receiver(cur, group_id, payload)
         if receiver != tour["receiver_member_id"]:
-            ensure_host(access, FEE_HOST_ONLY)
+            ensure_leader(access, FEE_HOST_ONLY)
             paid = _paid_fees(cur, tour["id"])
             if paid:
                 raise HTTPException(

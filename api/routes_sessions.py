@@ -201,6 +201,14 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
             existing_payers = {r["member_id"]: r["payer_member_id"] for r in existing_rows}
             existing_guest = {r["member_id"]: r["is_guest"] for r in existing_rows}
             new_guests = _guest_ids(cur, pids - set(existing_guest))
+            # "Ai đi" (18/12/2026): the "chia đều" costs that cover everybody now, before any change.
+            full_splits = []
+            if payload.join_full_splits and existing_guest:
+                cur.execute("SELECT id FROM expenses WHERE session_id = ? AND split_type = 'equal_split'", (session_id,))
+                for expense in cur.fetchall():
+                    cur.execute("SELECT member_id FROM expense_participants WHERE expense_id = ?", (expense["id"],))
+                    if set(existing_guest) <= {int(r["member_id"]) for r in cur.fetchall()}:
+                        full_splits.append(int(expense["id"]))
 
             cur.execute("DELETE FROM session_participants WHERE session_id = ?", (session_id,))
             # Someone the host took out is no longer "checked in"; scanning again puts them back.
@@ -226,6 +234,13 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
                     (session_id, mid, payer, is_guest),
                 )
             _prune_all_orphaned_expense_participants(cur, session_id=session_id)
+            added = pids - set(existing_guest)
+            if added and full_splits:
+                # someone added after the costs were written shares them, as a QR check-in does
+                cur.executemany(
+                    "INSERT OR IGNORE INTO expense_participants (expense_id, member_id) VALUES (?, ?)",
+                    [(eid, mid) for eid in full_splits for mid in sorted(added)],
+                )
 
         return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 

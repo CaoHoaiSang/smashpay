@@ -2,7 +2,8 @@
 
 The host sets the group's usual prices once: court (court_rates.py keeps the price bands),
 how many courts, where the shuttles come from (the Kho cầu, bought loose at the court at a
-price per shuttle, or included in the court price), parking per person and who pays it. A
+price per shuttle, both on the same evening, or included in the court price), parking per
+person and who pays it. A
 session starts from these and may change any of them for that evening only (`plan`): only the
 keys that differ are kept, so a later change to the group's prices still reaches sessions that
 did not change that price.
@@ -12,7 +13,8 @@ Pure functions, no database.
 
 from typing import Any, Dict
 
-SHUTTLE_MODES = ("stock", "buy", "included")
+# both = tubes from Kho cầu and shuttles bought at the court, the same evening.
+SHUTTLE_MODES = ("stock", "buy", "included", "both")
 # court = paid together with the court bill (the court payer is paid back), payer = one
 # person paid everybody's parking, self = each pays at the gate (nothing to split).
 PARKING_MODES = ("court", "payer", "self")

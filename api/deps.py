@@ -162,6 +162,47 @@ def login_required_error(detail: str = "Việc này cần host đăng nhập. B�
     return HTTPException(status_code=403, detail=detail, headers={LOGIN_HEADER: "host"})
 
 
+def heal_leader(cur, group_id: int) -> None:
+    """A group with host phones but no Trưởng nhóm gets one: the oldest active owner phone.
+
+    One statement. A group that already has an active leader row is left alone.
+    """
+    cur.execute(
+        """
+        UPDATE access_tokens SET is_leader = 1
+        WHERE group_id = ?
+          AND status = 'active'
+          AND role = 'owner'
+          AND NOT EXISTS (
+              SELECT 1 FROM access_tokens
+              WHERE group_id = ? AND status = 'active' AND is_leader = 1
+          )
+          AND rowid = (
+              SELECT rowid FROM access_tokens
+              WHERE group_id = ? AND status = 'active' AND role = 'owner'
+              ORDER BY created_at ASC, rowid ASC
+              LIMIT 1
+          )
+        """,
+        (group_id, group_id, group_id),
+    )
+
+
+def _account_leads(cur, group_id: int, account_id: Optional[int]) -> bool:
+    """The leader follows the login: another active phone of the same account is Trưởng nhóm."""
+    if not account_id:
+        return False
+    cur.execute(
+        """
+        SELECT 1 FROM access_tokens
+        WHERE group_id = ? AND status = 'active' AND account_id = ? AND is_leader = 1
+        LIMIT 1
+        """,
+        (group_id, account_id),
+    )
+    return cur.fetchone() is not None
+
+
 def require_access(request: Request, authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Hãy vào nhóm trước.")
@@ -170,7 +211,7 @@ def require_access(request: Request, authorization: Optional[str] = Header(defau
         cur.execute(
             """
             SELECT t.token, t.role, t.group_id, t.label, t.device_key, t.status, t.account_id,
-                   g.name, g.invite_code, g.owner_code, g.plan, g.pro_until
+                   t.is_leader, g.name, g.invite_code, g.owner_code, g.plan, g.pro_until
             FROM access_tokens t
             JOIN groups g ON g.id = t.group_id
             WHERE t.token = ? AND t.status = 'active'
@@ -183,7 +224,20 @@ def require_access(request: Request, authorization: Optional[str] = Header(defau
     access = dict(row)
     access["host_needs_login"] = False
     group_id = int(access["group_id"])
+    token_leads = int(access.get("is_leader") or 0) == 1
     if access["role"] == "owner":
+        if not token_leads:
+            # A Phó nhóm phone reads once; only a group left with no leader at all writes (heal).
+            with db_cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM access_tokens WHERE group_id = ? AND status = 'active' AND is_leader = 1 LIMIT 1",
+                    (group_id,),
+                )
+                if cur.fetchone() is None:
+                    heal_leader(cur, group_id)
+                    cur.execute("SELECT is_leader FROM access_tokens WHERE token = ?", (access["token"],))
+                    fresh = cur.fetchone()
+                    token_leads = bool(fresh and int(fresh["is_leader"] or 0) == 1)
         if feature_on("host_login"):
             account_id = login_account_id(request)
             with db_cursor() as cur:
@@ -197,6 +251,15 @@ def require_access(request: Request, authorization: Optional[str] = Header(defau
             with db_cursor() as cur:
                 if is_group_host(cur, account_id, group_id):
                     access["role"] = "owner"
+    # False when host_login lowered this phone to a member. True when this phone's row is the
+    # leader, or another active phone of the same login in this group is.
+    access["is_leader"] = False
+    if access["role"] == "owner":
+        leads = token_leads
+        if not leads and access.get("account_id"):
+            with db_cursor() as cur:
+                leads = _account_leads(cur, group_id, access["account_id"])
+        access["is_leader"] = leads
     return access
 
 
@@ -230,6 +293,20 @@ def ensure_host(access: Dict[str, Any], detail: str = "Chỉ chủ nhóm làm đ
         if access.get("host_needs_login"):
             raise login_required_error()
         raise HTTPException(status_code=403, detail=detail)
+
+
+def ensure_leader(access: Dict[str, Any], detail: str = "Chỉ Trưởng nhóm làm được việc này.") -> None:
+    """Trưởng nhóm only. A Phó nhóm (owner, not leader) is refused. A host phone that
+    host_login lowered gets the same login error as ensure_host."""
+    if not access.get("is_leader"):
+        if access.get("host_needs_login"):
+            raise login_required_error()
+        raise HTTPException(status_code=403, detail=detail)
+
+
+def require_leader(access: Dict[str, Any] = Depends(require_access)) -> Dict[str, Any]:
+    ensure_leader(access)
+    return access
 
 
 def require_pro_owner(access: Dict[str, Any] = Depends(require_owner)) -> Dict[str, Any]:

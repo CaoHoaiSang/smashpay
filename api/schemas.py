@@ -55,6 +55,8 @@ class SessionUpdate(BaseModel):
     end_time: Optional[str] = Field(default=None, max_length=5)
     participant_ids: Optional[List[int]] = None
     participant_payers: Optional[Dict[int, Optional[int]]] = None
+    # "Ai đi" sheet: people added also join the "chia đều" costs that covered everybody before.
+    join_full_splits: bool = False
     base_updated_at: Optional[str] = None
 
 
@@ -109,9 +111,16 @@ class GroupJoin(BaseModel):
 
 
 class DeviceRoleIn(BaseModel):
-    """Đồng host (Đợt 5.3): give an approved device the owner's rights, or take them back."""
+    """Đồng host (Đợt 5.3): give an approved device the owner's rights, or take them back.
+    Promoting makes a Phó nhóm, not the Trưởng nhóm."""
 
     role: Literal["owner", "member"]
+
+
+class LeaderTransferIn(BaseModel):
+    """Hand Trưởng nhóm to another owner device of this group. The owner code changes."""
+
+    device_key: str = Field(..., min_length=4, max_length=40)
 
 
 class GroupRequestIn(BaseModel):
