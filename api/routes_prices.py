@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 import price_book
+import api.cost_lock as cost_lock
 from api.deps import require_access, require_owner
 from api.ledger import _guard_fresh, _load_session_full
 from api.money_log import actor_of, guard_session
@@ -107,6 +108,7 @@ def put_session_plan(session_id: int, payload: SessionPlanIn, access: Dict[str, 
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(row["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         plan = price_book.clean_plan(payload.plan)
         cur.execute(
             "UPDATE sessions SET price_plan = ?, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",

@@ -1,10 +1,14 @@
 """Badminton advisor (/#tu-van): racket + string picks from a few answers. Public, no group needed."""
 
-from fastapi import APIRouter, HTTPException, Request
+import threading
 
-from advisor import load_catalog, recommend, recommend_gear
-from api.deps import _advisor_limiter, _client_ip
-from api.schemas import AdvisorGearIn, AdvisorRacketIn
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+
+from advisor import recommend, recommend_gear
+from api import advisor_products as products
+from api.deps import _advisor_limiter, _client_ip, require_admin, require_admin_write
+from api.schemas import AdvisorFeedSettingsIn, AdvisorGearIn, AdvisorProductReviewIn, AdvisorRacketIn
+from database import db_cursor
 from monetization import advisor_settings, training_settings
 from training import catalog
 
@@ -23,7 +27,7 @@ def _advisor_gate(request: Request) -> dict:
 @router.post("/api/advisor/racket")
 def advise_racket(payload: AdvisorRacketIn, request: Request):
     settings = _advisor_gate(request)
-    return recommend(payload.model_dump(), load_catalog(), link_template=settings["link_template"])
+    return recommend(payload.model_dump(), products.catalog(), link_template=settings["link_template"])
 
 
 @router.post("/api/advisor/gear")
@@ -31,7 +35,74 @@ def advise_gear(payload: AdvisorGearIn, request: Request):
     settings = _advisor_gate(request)
     answers = payload.model_dump()
     kind = answers.pop("kind")
-    return recommend_gear(kind, answers, load_catalog(), link_template=settings["link_template"])
+    return recommend_gear(kind, answers, products.catalog(), link_template=settings["link_template"])
+
+
+@router.get("/api/advisor/info")
+def advisor_info(request: Request):
+    """Brands per kind (for the brand chips) and the newest approved products ("Mới ra")."""
+    _advisor_gate(request)
+    return products.public_info()
+
+
+# ---------- /quan-tri → Tư vấn: products proposed after the catalog ----------
+
+@router.get("/api/admin/advisor-products")
+def admin_advisor_products(
+    status: str = Query(default="candidate", pattern="^(candidate|approved|rejected|retired|all)$"),
+    kind: str = Query(default="", pattern="^(|racket|string|shoe|shuttle)$"),
+    _: str = Depends(require_admin),
+):
+    with db_cursor() as cur:
+        sql = "SELECT * FROM advisor_products WHERE 1 = 1"
+        args = []
+        if status != "all":
+            sql += " AND status = ?"
+            args.append(status)
+        if kind:
+            sql += " AND kind = ?"
+            args.append(kind)
+        sql += " ORDER BY score DESC, id DESC LIMIT 300"
+        cur.execute(sql, args)
+        rows = [products.row_view(r) for r in cur.fetchall()]
+        return {"items": rows, **products.overview(cur)}
+
+
+@router.post("/api/admin/advisor-products/{product_id}")
+def admin_review_product(product_id: int, payload: AdvisorProductReviewIn, _: str = Depends(require_admin_write)):
+    with db_cursor() as cur:
+        try:
+            return products.review(cur, product_id, payload.action, payload.edits, "admin")
+        except products.FeedError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/admin/advisor-products/{product_id}/check")
+def admin_check_product(product_id: int, _: str = Depends(require_admin_write)):
+    """Read the brand page again now (and ask Gemini for missing specs when a key is set)."""
+    with db_cursor() as cur:
+        row = products._row(cur, product_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy sản phẩm.")
+        products.check_one(cur, row, use_gemini=bool(products.api_key()))
+        return products.row_view(products._row(cur, product_id))
+
+
+@router.post("/api/admin/advisor-feed/run")
+def admin_run_feed(_: str = Depends(require_admin_write)):
+    """Run the weekly job now, in the background (it reads pages and may take a few minutes)."""
+    with db_cursor() as cur:
+        running = bool(products.state(cur).get("running")) and products._lock.locked()
+    if not running:
+        threading.Thread(target=products.run_once, kwargs={"reason": "admin"}, daemon=True).start()
+    return {"started": not running}
+
+
+@router.put("/api/admin/advisor-feed/settings")
+def admin_feed_settings(payload: AdvisorFeedSettingsIn, _: str = Depends(require_admin_write)):
+    with db_cursor() as cur:
+        products.save_settings(cur, payload.auto, payload.pages, payload.trusted)
+        return products.overview(cur)
 
 
 @router.get("/api/training")

@@ -1,0 +1,131 @@
+"""Who may mark a transfer paid, or take the mark back (mockups R1–R4, 19/12/2026).
+
+The person who receives the money, the Trưởng nhóm and the Phó nhóm. "The person who
+receives" means a phone logged in with the account the Trưởng nhóm approved for that name
+(name_claims): picking "Bạn là ai" on a phone proves nothing, anybody can pick any name.
+The person who pays reports "Mình đã chuyển" instead, and sees who took a mark back, when
+and why. SePay and "Trừ quỹ" mark transfers by themselves and do not come through here.
+"""
+
+from datetime import datetime
+from typing import Any, Dict, Mapping, Optional, Tuple
+
+from fastapi import HTTPException
+
+from api.deps import login_required_error
+from monetization import VN_TZ
+
+REASONS = {
+    "not_arrived": "Chưa thấy tiền về",
+    "wrong_person": "Đánh dấu nhầm người",
+    "other": "Khác",
+}
+
+
+def now_vn() -> str:
+    return datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def verified_member(cur, group_id: int, account_id: Optional[int]) -> Optional[int]:
+    """The member this login is, once the Trưởng nhóm approved the name (None otherwise)."""
+    if not account_id:
+        return None
+    cur.execute(
+        "SELECT member_id FROM name_claims WHERE group_id = ? AND account_id = ? AND status = 'approved'",
+        (group_id, int(account_id)),
+    )
+    row = cur.fetchone()
+    return int(row["member_id"]) if row else None
+
+
+def mark_role(cur, access: Mapping[str, Any], account_id: Optional[int], to_member_id: int) -> str:
+    """'leader' / 'deputy' / 'receiver', or '' when this phone may not mark that transfer."""
+    if access.get("is_leader"):
+        return "leader"
+    if access.get("role") == "owner":
+        return "deputy"
+    me = verified_member(cur, int(access["group_id"]), account_id)
+    if me is not None and int(me) == int(to_member_id):
+        return "receiver"
+    return ""
+
+
+def ensure_can_mark(cur, access: Mapping[str, Any], account_id: Optional[int], to_member_id: int, to_name: str) -> str:
+    role = mark_role(cur, access, account_id, to_member_id)
+    if role:
+        return role
+    if access.get("host_needs_login"):
+        raise login_required_error()
+    who = to_name or "người nhận tiền"
+    raise HTTPException(
+        status_code=403,
+        detail=f"Chỉ {who}, Trưởng nhóm hoặc Phó nhóm đánh dấu được khoản này. "
+        "Bạn đã chuyển thì bấm “Mình đã chuyển”.",
+    )
+
+
+def actor_name(cur, group_id: int, role: str, account_id: Optional[int]) -> str:
+    """How the payer sees who did it: the person's name when the login holds one, else the role."""
+    me = verified_member(cur, group_id, account_id)
+    name = ""
+    if me is not None:
+        cur.execute("SELECT name FROM members WHERE id = ?", (me,))
+        row = cur.fetchone()
+        name = row["name"] if row else ""
+    label = {"leader": "Trưởng nhóm", "deputy": "Phó nhóm"}.get(role, "")
+    if name and label:
+        return f"{name} ({label})"
+    return name or label or "Người nhận"
+
+
+def clean_reason(reason: Optional[str], note: Optional[str]) -> Tuple[str, str]:
+    key = str(reason or "").strip()
+    if key not in REASONS:
+        raise HTTPException(status_code=400, detail="Chọn lý do bỏ đánh dấu: chưa thấy tiền về, đánh dấu nhầm người hoặc khác.")
+    text = " ".join(str(note or "").split())[:80]
+    if key == "other" and not text:
+        raise HTTPException(status_code=400, detail="Ghi ngắn lý do bỏ đánh dấu nhé.")
+    return key, text
+
+
+def reason_text(key: str, note: str) -> str:
+    if key == "other":
+        return note or REASONS["other"]
+    return REASONS.get(key, key) + (f" · {note}" if note else "")
+
+
+def record_unmark(cur, group_id: int, session_id: int, frm: int, to: int, amount: int, by: str, key: str, note: str) -> None:
+    """Only the latest one per transfer is kept: that is what the payer reads."""
+    cur.execute(
+        "DELETE FROM settlement_unmarks WHERE session_id = ? AND from_member_id = ? AND to_member_id = ?",
+        (session_id, frm, to),
+    )
+    cur.execute(
+        """
+        INSERT INTO settlement_unmarks (group_id, session_id, from_member_id, to_member_id, amount, by_name, reason, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (group_id, session_id, frm, to, int(amount), by[:60], key, note, now_vn()),
+    )
+
+
+def clear_unmark(cur, session_id: int, frm: int, to: int) -> None:
+    cur.execute(
+        "DELETE FROM settlement_unmarks WHERE session_id = ? AND from_member_id = ? AND to_member_id = ?",
+        (session_id, frm, to),
+    )
+
+
+def unmarks_of(cur, session_id: int) -> Dict[Tuple[int, int], Dict[str, Any]]:
+    cur.execute(
+        "SELECT from_member_id, to_member_id, by_name, reason, note, created_at FROM settlement_unmarks WHERE session_id = ?",
+        (session_id,),
+    )
+    out: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    for r in cur.fetchall():
+        out[(int(r["from_member_id"]), int(r["to_member_id"]))] = {
+            "by": r["by_name"],
+            "why": reason_text(r["reason"], r["note"]),
+            "at": r["created_at"],
+        }
+    return out

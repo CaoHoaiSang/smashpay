@@ -130,11 +130,14 @@ def test_marking_a_transfer_paid_on_a_locked_session_is_logged():
         full = _lock(client, host, sid)
         transfer = next(s for s in full["settlements"] if s["from_name"] == "Bình")
         before = _entries(client, host, sid)
-        res = client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(member), json={"is_paid": True})
+        # R1–R4: a member phone cannot mark (Bình pays; An receives and has no login).
+        refused = client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(member), json={"is_paid": True})
+        assert refused.status_code == 403, refused.text
+        res = client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(host), json={"is_paid": True})
         assert res.status_code == 200, res.text
         paid = next(s for s in res.json()["settlements"] if s["id"] == transfer["id"])
         assert int(paid["is_paid"]) == 1
-        _assert_new_log(before, _entries(client, host, sid), "Máy Bình (thành viên)", "✓ Đã trả: Bình → An 100.000đ")
+        _assert_new_log(before, _entries(client, host, sid), "Máy host", "✓ Đã trả: Bình → An 100.000đ")
 
 
 def test_unmarking_a_transfer_on_a_locked_session_is_logged():
@@ -143,14 +146,20 @@ def test_unmarking_a_transfer_on_a_locked_session_is_logged():
         full = _court(client, host, sid, ids)
         full = _lock(client, host, sid)
         transfer = next(s for s in full["settlements"] if s["from_name"] == "Bình")
-        marked = client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(member), json={"is_paid": True})
+        marked = client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(host), json={"is_paid": True})
         assert marked.status_code == 200, marked.text
         before = _entries(client, host, sid)
-        res = client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(member), json={"is_paid": False})
+        assert client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(member), json={"is_paid": False, "reason": "other", "note": "x"}).status_code == 403
+        # R3: taking the mark back needs a reason.
+        assert client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(host), json={"is_paid": False}).status_code == 400
+        res = client.patch(f"/api/settlements/{transfer['id']}", headers=_auth(host), json={"is_paid": False, "reason": "not_arrived"})
         assert res.status_code == 200, res.text
         paid = next(s for s in res.json()["settlements"] if s["id"] == transfer["id"])
         assert int(paid["is_paid"]) == 0
-        _assert_new_log(before, _entries(client, host, sid), "Máy Bình (thành viên)", "Bỏ đánh dấu đã trả: Bình → An 100.000đ")
+        assert paid["unmarked"]["why"] == "Chưa thấy tiền về" and paid["unmarked"]["by"] == "Trưởng nhóm"
+        after = _entries(client, host, sid)
+        _assert_new_log(before, after, "Máy host", "Bỏ đánh dấu đã trả: Bình → An 100.000đ")
+        _assert_new_log(before, after, "Máy host", "Trưởng nhóm bỏ đánh dấu Bình → An 100.000đ · Chưa thấy tiền về")
 
 
 def test_mark_paid_bulk_on_a_locked_session_is_logged():
@@ -160,13 +169,15 @@ def test_mark_paid_bulk_on_a_locked_session_is_logged():
         full = _lock(client, host, sid)
         transfer = next(s for s in full["settlements"] if s["from_name"] == "Chi")
         before = _entries(client, host, sid)
-        res = client.post("/api/settlements/mark-paid", headers=_auth(member), json={"settlement_ids": [transfer["id"]]})
+        refused = client.post("/api/settlements/mark-paid", headers=_auth(member), json={"settlement_ids": [transfer["id"]]})
+        assert refused.status_code == 403, refused.text
+        res = client.post("/api/settlements/mark-paid", headers=_auth(host), json={"settlement_ids": [transfer["id"]]})
         assert res.status_code == 200, res.text
         assert res.json()["updated"] == 1
         seen = client.get(f"/api/sessions/{sid}", headers=_auth(host)).json()
         paid = next(s for s in seen["settlements"] if s["id"] == transfer["id"])
         assert int(paid["is_paid"]) == 1
-        _assert_new_log(before, _entries(client, host, sid), "Máy Bình (thành viên)", "✓ Đã trả: Chi → An 100.000đ")
+        _assert_new_log(before, _entries(client, host, sid), "Máy host", "✓ Đã trả: Chi → An 100.000đ")
 
 
 def test_pay_link_confirm_on_a_locked_session_is_logged():
@@ -186,8 +197,9 @@ def test_pay_link_confirm_on_a_locked_session_is_logged():
         assert claim.status_code == 201, claim.text
         claim_id = next(p["claim"]["id"] for p in claim.json()["me"]["pays"] if p.get("claim"))
         before = _entries(client, host, sid)
-        res = client.post(f"/api/settlement-claims/{claim_id}/confirm", headers=_auth(member))
+        assert client.post(f"/api/settlement-claims/{claim_id}/confirm", headers=_auth(member)).status_code == 403
+        res = client.post(f"/api/settlement-claims/{claim_id}/confirm", headers=_auth(host))
         assert res.status_code == 200, res.text
         paid = next(s for s in res.json()["settlements"] if s["id"] == transfer["id"])
         assert int(paid["is_paid"]) == 1
-        _assert_new_log(before, _entries(client, host, sid), "Máy Bình (thành viên)", "✓ Đã trả: Bình → An 100.000đ")
+        _assert_new_log(before, _entries(client, host, sid), "Máy host", "✓ Đã trả: Bình → An 100.000đ")
