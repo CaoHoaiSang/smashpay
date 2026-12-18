@@ -481,3 +481,26 @@ def test_the_host_of_a_keo_sees_the_cover_and_a_report_takes_it_off(monkeypatch)
         host.post(f"/api/keo/host/requests/{req['id']}/report-photo", headers=_auth(owner))
         assert host.get(f"/api/keo/host/requests/{req['id']}/cover", headers=_auth(owner)).status_code == 404
         assert host.get(f"/api/keo/host/requests/{req['id']}/profile", headers=_auth(owner)).json()["profile"]["cover_v"] == ""
+
+
+def test_your_tin_on_the_profile_shows_icons_viewers_and_replies():
+    """L3 (19/12/2026): the profile viewer shows what Thành tích shows the poster."""
+    with TestClient(app) as host:
+        owner, group = _group(host, "Nhóm Tin L3")
+        hoang = _add(host, owner, "Hoàng")
+        lan = _add(host, owner, "Lan")
+        phone, token = _hold_name(host, owner, group, hoang)
+        res = phone.post("/api/stories", headers=_auth(token, **APP), json={"member_id": hoang, "caption": "Tối nay", "photo": _jpeg(600, 600)})
+        assert res.status_code == 200, res.text
+        sid = res.json()["id"]
+        assert host.post(f"/api/stories/{sid}/view", headers=_auth(owner), json={"member_id": lan}).status_code == 200
+        assert host.post(f"/api/stories/{sid}/react", headers=_auth(owner), json={"kind": "fire", "member_id": lan}).status_code == 200
+        assert host.post(f"/api/stories/{sid}/reply", headers=_auth(owner), json={"text": "Đẹp quá", "member_id": lan}).status_code == 200
+        st = phone.get("/api/profile/stories").json()["stories"][0]
+        assert st["viewers"] == ["Lan"]
+        assert st["reactions"] == {"fire": 1, "cup": 0}
+        assert [(r["name"], r["text"]) for r in st["replies"]] == [("Lan", "Đẹp quá")]
+        # another login never gets them
+        other = TestClient(app)
+        _login(other, "code-lan")
+        assert other.get("/api/profile/stories").json()["stories"] == []

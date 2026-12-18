@@ -27424,7 +27424,16 @@ async function loadStories(force = false) {
 }
 
 // A story photo comes only with the group's key, so it is fetched, not linked.
-async function storyPhotoUrl(id) {
+async function storyPhotoUrl(id, story) {
+  if (story && story.pf) {
+    // L3: a Tin of your profile may be from another group or past its 24 hours (pinned)
+    const key = `pf${id}`;
+    if (tinState.urls[key]) return tinState.urls[key];
+    const r = await fetch(`/api/profile/stories/${id}/photo?v=${encodeURIComponent(story.v || "")}`, { credentials: "same-origin" });
+    if (!r.ok) throw new Error("Ảnh không còn.");
+    tinState.urls[key] = URL.createObjectURL(await r.blob());
+    return tinState.urls[key];
+  }
   if (tinState.urls[id]) return tinState.urls[id];
   const res = await fetch(`/api/stories/${id}/photo`, { headers: authHeaders() });
   if (!res.ok) throw new Error("Ảnh không còn.");
@@ -27662,6 +27671,12 @@ function storyStep(delta) {
 
 function storyHeadHtml(r, page) {
   const close = `<button type="button" class="tin-x" data-story-close aria-label="Đóng">×</button>`;
+  if (r.kind === "person" && r.pf) {
+    const s = page.story;
+    const when = s.alive ? storyAgo(s.minutes_ago) : "đã ghim";
+    return `<div class="tin-head"><span class="tin-av is-face">${faceHtml(ownFace(), r.person.name, 40)}</span>
+      <div class="tin-who"><b>Tin của bạn</b><small>${escapeHtml([s.group_name, when].filter(Boolean).join(" · "))}</small></div>${close}</div>`;
+  }
   if (r.kind === "person") {
     const s = page.story;
     const del = s.can_delete && !s.mine ? `<button type="button" class="tin-remove" data-story-delete="${s.id}">Gỡ tin</button>` : "";
@@ -27676,7 +27691,10 @@ function storyChipsHtml(s) {
   const chips = [];
   if (s.reactions.fire) chips.push(`<span class="tin-chip">${iconImg("flame")}<b>${s.reactions.fire}</b></span>`);
   if (s.reactions.cup) chips.push(`<span class="tin-chip">${iconImg("cup")}<b>${s.reactions.cup}</b></span>`);
-  if (s.viewers.length) chips.push(`<span class="tin-chip is-text">${escapeHtml(s.viewers.slice(0, 3).join(", "))}${s.viewers.length > 3 ? ` +${s.viewers.length - 3}` : ""} đã xem</span>`);
+  // L3: your own Tin — tap "đã xem" to see every name
+  if (s.viewers.length && s.mine && s.viewers.length > 2 && !s.allViewers)
+    chips.push(`<button type="button" class="tin-chip is-text" data-story-viewers>${escapeHtml(s.viewers.slice(0, 2).join(", "))} +${s.viewers.length - 2} đã xem ›</button>`);
+  else if (s.viewers.length) chips.push(`<span class="tin-chip is-text">${escapeHtml((s.allViewers ? s.viewers : s.viewers.slice(0, 3)).join(", "))}${!s.allViewers && s.viewers.length > 3 ? ` +${s.viewers.length - 3}` : ""} đã xem</span>`);
   else if (s.mine) chips.push(`<span class="tin-chip is-text">Chưa ai xem</span>`);
   return chips.length ? `<div class="tin-chips">${chips.join("")}</div>` : "";
 }
@@ -27724,6 +27742,18 @@ function storyFootHtml(r, page) {
           .map((x) => `<p><b>${escapeHtml(x.name)}:</b> ${escapeHtml(x.text)}</p>`)
           .join("")}${s.replies.length > 3 ? `<small>+ ${s.replies.length - 3} trả lời trước</small>` : ""}</div>`
       : `<p class="tin-replies is-empty">Trả lời của mọi người chỉ bạn đọc được.</p>`;
+    if (s.pf) {
+      // L3: from the profile — pin / unpin, delete, post another (in the open group)
+      const pin = s.pinned
+        ? `<button type="button" class="tin-btn" data-story-pin="${s.id}" data-on="0">${TIN_PIN_ICON}Bỏ ghim</button>`
+        : s.alive
+          ? `<button type="button" class="tin-btn" data-story-pin="${s.id}" data-on="1">${TIN_PIN_ICON}Ghim</button>`
+          : "";
+      const old = s.alive ? "" : `<p class="tin-old">Quá 24 giờ — nhóm không còn thấy Tin này, chỉ bạn xem lại trên hồ sơ.</p>`;
+      return `<div class="tin-foot">${old}${replies}
+      <div class="tin-foot-actions"><button type="button" class="tin-btn" data-story-pfdel="${s.id}">Xoá tin</button>${pin}
+      ${pfCanPost() ? `<button type="button" class="tin-btn is-white" data-story-new>${iconImg("picture")}Đăng thêm</button>` : ""}</div></div>`;
+    }
     return `<div class="tin-foot">${replies}
       <div class="tin-foot-actions"><button type="button" class="tin-btn" data-story-delete="${s.id}">Xoá tin</button>
       <button type="button" class="tin-btn is-white" data-story-new>${iconImg("picture")}Đăng thêm</button></div></div>`;
@@ -27753,7 +27783,7 @@ function renderStory() {
   if (page.type === "photo") {
     const s = page.story;
     const imgs = stage.querySelectorAll("[data-story-photo]");
-    storyPhotoUrl(s.id)
+    storyPhotoUrl(s.id, s)
       .then((url) => imgs.forEach((img) => (img.src = url)))
       .catch(() => imgs.forEach((img) => img.classList.add("is-gone")));
     if (!s.mine && !s.seen && !tinState.viewed.has(s.id)) {
@@ -28119,6 +28149,15 @@ function bindStatsRings() {
     if (react) return storyReact(react.dataset.storyReact);
     const del = t.closest("[data-story-delete]");
     if (del) return storyDelete(Number(del.dataset.storyDelete));
+    const pfdel = t.closest("[data-story-pfdel]");
+    if (pfdel) return storyPfDelete(Number(pfdel.dataset.storyPfdel));
+    const pin = t.closest("[data-story-pin]");
+    if (pin) return storyPin(Number(pin.dataset.storyPin), pin.dataset.on === "1");
+    if (t.closest("[data-story-viewers]")) {
+      const s = tinState.rings[tinState.ri]?.pages?.[tinState.pi]?.story;
+      if (s) s.allViewers = true;
+      return renderStory();
+    }
     if (t.closest("[data-story-new]")) {
       closeModal("modal-story");
       openStoryComposer();
@@ -29560,7 +29599,7 @@ function memberById(id) {
   return [...(state.members || []), ...(state.hiddenMembers || [])].find((m) => Number(m.id) === Number(id)) || null;
 }
 
-async function openAvatarPicker(target) {
+async function openAvatarPicker(target, opts = {}) {
   const pick = avatarPick;
   if (pick.blobUrl) URL.revokeObjectURL(pick.blobUrl);
   Object.assign(pick, { target, tab: "char", blob: null, blobUrl: "", saving: false, hadPhoto: false, hadPhotoUrl: "", lockText: "", allowPhoto: false });
@@ -29598,9 +29637,12 @@ async function openAvatarPicker(target) {
     pick.tab = pick.hadPhoto ? "photo" : "char";
   }
   if (!parseAvatar(pick.code) && pick.use === "char") pick.code = "";
+  if (opts.tab) pick.tab = opts.tab;
+  if (opts.silent) return true;
   renderAvatarPicker();
   openModal("modal-avatar");
   trackMonetizationEvent("profile_view", "avatar_open");
+  return true;
 }
 
 function avatarPickFace() {
@@ -29905,6 +29947,10 @@ async function finishCrop() {
     if (coverPick.blobUrl) URL.revokeObjectURL(coverPick.blobUrl);
     Object.assign(coverPick, { blob, blobUrl: URL.createObjectURL(blob), use: "photo", tab: "photo" });
     closeModal("modal-cover-crop");
+    if (photoSheet.direct === "cover") {
+      photoSheet.direct = "";
+      return saveCoverPicker();
+    }
     renderCoverPicker();
     return;
   }
@@ -29914,6 +29960,10 @@ async function finishCrop() {
   avatarPick.use = "photo";
   avatarPick.tab = "photo";
   closeModal("modal-avatar-crop");
+  if (photoSheet.direct === "avatar") {
+    photoSheet.direct = "";
+    return saveAvatarPicker();
+  }
   renderAvatarPicker();
 }
 
@@ -30093,6 +30143,7 @@ function profileRowHtml() {
 
 function renderProfileViews() {
   renderProfilePage();
+  renderPhotoSheet();
   renderAccountCard();
   renderTopMe();
 }
@@ -30265,7 +30316,7 @@ function ownStats(facts) {
 
 // The top every profile shares (d1 and d5): cover fading into the page, name + numbers on the
 // left, a big avatar on the right.
-function pfTopHtml({ cover, name, verified, sub, statsHtml, face, avatarAttr, plus, titleId }) {
+function pfTopHtml({ cover, name, verified, sub, statsHtml, face, avatarAttr, plus, titleId, ring }) {
   return `
     <div class="pf-cover">${coverImgHtml(cover)}</div>
     <div class="pf-head">
@@ -30274,7 +30325,7 @@ function pfTopHtml({ cover, name, verified, sub, statsHtml, face, avatarAttr, pl
         ${sub ? `<div class="pf-sub">${sub}</div>` : ""}
         ${statsHtml}
       </div>
-      <${avatarAttr ? "button type=\"button\"" : "span"} class="pf-av" ${avatarAttr || ""}>${faceHtml(face, name, 104)}${plus ? '<span class="pf-plus" aria-hidden="true">+</span>' : ""}</${avatarAttr ? "button" : "span"}>
+      <${avatarAttr ? "button type=\"button\"" : "span"} class="pf-av${ring === "grey" ? " is-grey" : ""}" ${avatarAttr || ""}>${faceHtml(face, name, 104)}${plus ? '<span class="pf-plus" aria-hidden="true">+</span>' : ""}</${avatarAttr ? "button" : "span"}>
     </div>`;
 }
 
@@ -30286,6 +30337,7 @@ async function openProfilePage() {
   }
   pfState.tab = pfState.tab || "tin";
   resetPfStories();
+  loadOwnStories();
   openModal("modal-profile");
   document.getElementById("pf-scroll").scrollTop = 0;
   renderProfilePage();
@@ -30316,14 +30368,15 @@ function renderProfilePage() {
       sub: pr.area ? escapeHtml(pr.area) : `<button type="button" class="pf-add" data-pf="edit">+ Thêm khu vực</button>`,
       statsHtml: pfStatsHtml(ownStats(data.facts)),
       face,
-      avatarAttr: 'data-pf="avatar" aria-label="Đổi ảnh đại diện"',
-      plus: true,
+      // L1 (19/12/2026): no "+" — a colour ring while a Tin is up, tap = look at your Tin
+      avatarAttr: pfAliveStories().length ? 'data-pf="avatar-tap" aria-label="Xem Tin của bạn"' : 'data-pf="avatar-tap" aria-label="Đăng Tin"',
+      ring: pfAliveStories().length ? "" : "grey",
       titleId: "pf-name",
     })}
     <div class="pf-btns">
       <button type="button" class="pf-pri" data-pf="edit">${PF_ICON.pen} Sửa hồ sơ</button>
       <button type="button" class="pf-sec" data-pf="host">${PF_ICON.eye} Host thấy gì</button>
-      <button type="button" class="pf-rnd" data-pf="cover" aria-label="Đổi ảnh bìa">${PF_ICON.img}</button>
+      <button type="button" class="pf-rnd" data-pf="photos" aria-label="Ảnh đại diện và ảnh bìa">${PF_ICON.img}</button>
     </div>
     <p class="pf-bio">${pr.intro ? escapeHtml(pr.intro) : `<button type="button" class="pf-add" data-pf="edit">Viết một câu về lối chơi của bạn</button>`}</p>
     ${
@@ -30348,10 +30401,14 @@ function pfTinHtml() {
     loadOwnStories();
     return `${head}<div class="pf-grid pf-grid-wait">${'<span class="pf-tile"></span>'.repeat(3)}</div>`;
   }
+  const add = pfCanPost()
+    ? `<button type="button" class="pf-tile pf-add-tile" data-pf="add-tin"><span class="pf-add-plus" aria-hidden="true">+</span><b>Thêm tin</b></button>`
+    : "";
   if (!pfState.stories.length) {
+    if (add) return `${head}<div class="pf-grid">${add}</div><p class="pf-grid-note">Tin ở lại trong nhóm 24 giờ. Ghim thì giữ trên hồ sơ.</p>`;
     return `${head}<div class="pf-empty">${iconImg("picture", "ico-lg")}<p>Chưa có Tin nào. Đăng Tin ở tab Thành tích — Tin ở lại 24 giờ, ghim thì giữ trên hồ sơ.</p></div>`;
   }
-  return `${head}<div class="pf-grid">${pfState.stories
+  return `${head}<div class="pf-grid">${add}${pfState.stories
     .map((st) => {
       const url = pfState.photos.get(`${st.id}:${st.v}`);
       return `<button type="button" class="pf-tile" data-pf-story="${st.id}" aria-label="Tin ${escapeHtml(st.caption || st.group_name)}">
@@ -30445,6 +30502,169 @@ function openPfStory(id) {
           : "Ghim để giữ Tin này trên hồ sơ sau 24 giờ."
     }</p>`;
   openModal("modal-pf-story");
+}
+
+// ----- L1–L3 (19/12/2026): chạm ảnh đại diện = xem Tin, sửa ảnh một chỗ, + Thêm tin -----
+
+const TIN_PIN_ICON =
+  '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/></svg>';
+const photoSheet = { direct: "" };
+
+function pfAliveStories() {
+  return (pfState.stories || []).filter((st) => st.alive);
+}
+
+// A Tin goes to the group open on this phone, under your held name there.
+function pfCanPost() {
+  return Boolean(state.group) && Number(profileState.data?.held) > 0 && claimIsMine(getMe());
+}
+
+function pfAddTin() {
+  if (!pfCanPost()) return showToast("Mở nhóm có tên của bạn (host đã duyệt) để đăng Tin.");
+  openStoryComposer();
+}
+
+async function onPfAvatarTap() {
+  if (pfState.stories === null) await loadOwnStories();
+  const alive = pfAliveStories();
+  if (alive.length) return openPfStoryViewer(alive[0].id);
+  if (pfCanPost()) return openStoryComposer();
+  openPhotoSheet();
+}
+
+function pfStoryItem(st) {
+  const at = Date.parse(String(st.created_at || "").replace(" ", "T") + "+07:00");
+  return {
+    id: st.id,
+    pf: true,
+    v: st.v,
+    caption: st.caption,
+    group_name: st.group_name,
+    minutes_ago: at ? Math.max(0, Math.round((Date.now() - at) / 60000)) : 0,
+    alive: st.alive,
+    pinned: st.pinned,
+    mine: true,
+    seen: true,
+    can_delete: true,
+    viewers: st.viewers || [],
+    viewer_count: st.views || 0,
+    reactions: st.reactions || { fire: 0, cup: 0 },
+    reacted: { fire: false, cup: false },
+    replies: (st.replies || []).map((x) => ({ ...x, mine: false })),
+  };
+}
+
+// L3: the same viewer as Thành tích, one page per Tin of your profile.
+async function openPfStoryViewer(id) {
+  if (pfState.stories === null) await loadOwnStories();
+  const stories = (pfState.stories || []).map(pfStoryItem);
+  if (!stories.length) return;
+  const pi = Math.max(0, stories.findIndex((x) => Number(x.id) === Number(id)));
+  tinState.rings = [{ key: "pf", kind: "person", pf: true, mine: true, label: "Tin của bạn", person: { member_id: getMe() || 0, name: profileName(), stories, mine: true } }];
+  openStoryRing(0, pi);
+}
+
+async function storyPin(id, on) {
+  try {
+    await loginApi(`/api/profile/stories/${id}/pin`, { method: "POST", body: JSON.stringify({ pinned: on }) });
+    const st = tinState.rings[tinState.ri]?.person?.stories?.find((x) => Number(x.id) === Number(id));
+    if (st) st.pinned = on;
+    showToast(on ? "Đã ghim lên hồ sơ\nGiữ trên hồ sơ sau 24 giờ" : "Đã bỏ ghim", "ok");
+    renderStory();
+    resetPfStories();
+    loadOwnStories();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function storyPfDelete(id) {
+  if (!confirm("Xoá Tin này? Nhóm cũng không xem được nữa.")) return;
+  try {
+    await loginApi(`/api/profile/stories/${id}`, { method: "DELETE" });
+    const r = tinState.rings[tinState.ri];
+    if (r?.person) r.person.stories = r.person.stories.filter((x) => Number(x.id) !== Number(id));
+    showToast("Đã xoá Tin");
+    resetPfStories();
+    loadOwnStories();
+    if (state.group) loadStories(true).catch(() => {});
+    if (!r?.person?.stories.length) return closeModal("modal-story");
+    r.pages = r.person.stories.map((x) => ({ type: "photo", story: x }));
+    tinState.pi = Math.min(tinState.pi, r.pages.length - 1);
+    renderStory();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// L2: "Ảnh của bạn" — the photo / character and the cover, in one sheet.
+async function openPhotoSheet() {
+  const data = await loadProfile(true);
+  if (!data) return openLogin("account");
+  renderPhotoSheet(true);
+  openModal("modal-pf-photos");
+  trackMonetizationEvent("profile_view", "photos_open");
+}
+
+function renderPhotoSheet(force) {
+  const el = document.getElementById("modal-pf-photos");
+  const body = document.getElementById("pp-body");
+  if (!el || !body || (!force && el.classList.contains("hidden"))) return;
+  const pr = profileState.data?.profile || {};
+  const name = profileName();
+  const photoCover = Boolean(pr.cover_v && profileState.coverUrl);
+  const row = (what, icon, title, sub) => `<button type="button" class="ios-row pp-row" data-pp="${what}">
+      <span class="ios-ico is-sky">${icon}</span><span class="ios-text"><b>${title}</b><small>${sub}</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+  body.innerHTML = `
+    <div class="pp-prev">
+      <img src="${escapeHtml(ownCoverUrl())}" alt="" draggable="false" />
+      <div class="cv-preview-fade"></div>
+      <div class="pp-prev-name"><b>${escapeHtml(name)}</b><small>${escapeHtml(ownStatsLine())}</small></div>
+      <span class="pp-prev-av">${faceHtml(ownFace(), name, 76)}</span>
+    </div>
+    <div class="ios-sec sd-sec"><span>Ảnh đại diện</span></div>
+    <div class="ios-list">${row("avatar-file", iconImg("picture"), "Chọn ảnh trong máy", "Căn vào khung tròn")}${row(
+      "avatar-char",
+      faceHtml({ avatar: "meo.0" }, "", 26),
+      "Nhân vật vẽ sẵn",
+      "Chọn nhân vật là thay luôn ảnh đang dùng"
+    )}</div>
+    <div class="ios-sec sd-sec"><span>Ảnh bìa</span></div>
+    <div class="ios-list pp-covers-box">
+      <div class="pp-covers">${COVER_KINDS.map((k) => {
+        const on = !photoCover && (pr.cover || "keo") === k;
+        return `<button type="button" class="pp-cover${on ? " on" : ""}" data-pp="cover" data-kind="${k}" aria-pressed="${on}"><span><img src="${coverPresetUrl(k)}" alt="" /></span>${escapeHtml(COVER_LABELS[k])}</button>`;
+      }).join("")}</div>
+      ${row("cover-file", iconImg("picture"), "Chọn ảnh trong máy", "Căn khung 16:9, phần dưới mờ dần")}
+    </div>`;
+}
+
+async function onPhotoSheetTap(b) {
+  const what = b.dataset.pp;
+  const memberId = claimIsMine(getMe()) ? getMe() : 0;
+  if (what === "avatar-file") {
+    if (!(await openAvatarPicker({ type: "profile", memberId }, { silent: true }))) return;
+    photoSheet.direct = "avatar";
+    const input = document.getElementById("avp-file");
+    input.removeAttribute("capture");
+    input.value = "";
+    input.click();
+  } else if (what === "avatar-char") {
+    openAvatarPicker({ type: "profile", memberId }, { tab: "char" });
+  } else if (what === "cover-file") {
+    openCoverPicker({ silent: true });
+    photoSheet.direct = "cover";
+    const input = document.getElementById("cv-file");
+    input.removeAttribute("capture");
+    input.value = "";
+    input.click();
+  } else if (what === "cover") {
+    // Tapping a cover changes it at once (mockup L2).
+    openCoverPicker({ silent: true });
+    coverPick.kind = b.dataset.kind;
+    coverPick.use = "preset";
+    await saveCoverPicker();
+  }
 }
 
 async function pinPfStory(id, on) {
@@ -30598,7 +30818,7 @@ async function setShareStats(on) {
 // ---------- d3: chọn ảnh bìa ----------
 const coverPick = { tab: "preset", kind: "keo", use: "preset", hadPhoto: false, blob: null, blobUrl: "", saving: false };
 
-function openCoverPicker() {
+function openCoverPicker(opts = {}) {
   const pr = profileState.data?.profile;
   if (!pr) return;
   if (coverPick.blobUrl) URL.revokeObjectURL(coverPick.blobUrl);
@@ -30612,6 +30832,7 @@ function openCoverPicker() {
     blobUrl: "",
     saving: false,
   });
+  if (opts.silent) return;
   renderCoverPicker();
   openModal("modal-cover");
   trackMonetizationEvent("profile_view", "cover_open");
@@ -30952,6 +31173,9 @@ function bindAvatarEvents() {
       else if (what === "edit") openProfileEdit();
       else if (what === "host") openHostPreview();
       else if (what === "cover") openCoverPicker();
+      else if (what === "photos") openPhotoSheet();
+      else if (what === "avatar-tap") onPfAvatarTap();
+      else if (what === "add-tin") pfAddTin();
       else if (what === "avatar") openAvatarPicker({ type: "profile", memberId: claimIsMine(getMe()) ? getMe() : 0 });
       else if (what === "story-close") closeModal("modal-pf-story");
       else if (what === "close-sheet") closeModal("modal-keo-profile");
@@ -30970,7 +31194,12 @@ function bindAvatarEvents() {
     }
     const pfStory = t.closest("[data-pf-story]");
     if (pfStory) {
-      openPfStory(Number(pfStory.dataset.pfStory));
+      openPfStoryViewer(Number(pfStory.dataset.pfStory));
+      return;
+    }
+    const pp = t.closest("[data-pp]");
+    if (pp) {
+      onPhotoSheetTap(pp);
       return;
     }
     const pin = t.closest("[data-pf-pin]");

@@ -351,6 +351,39 @@ def _own_story(cur, account_id: int, story_id: int) -> Dict[str, Any]:
     raise HTTPException(status_code=404, detail="Tin này đã hết hạn hoặc đã gỡ.")
 
 
+def _own_story_extras(cur, ids: List[int]) -> Dict[int, Dict[str, Any]]:
+    """Who saw each Tin (names, not the poster's own phone), the icons and every reply."""
+    out: Dict[int, Dict[str, Any]] = {}
+    if not ids:
+        return out
+    marks = ",".join("?" * len(ids))
+    for sid in ids:
+        out[int(sid)] = {"viewers": [], "reactions": {k: 0 for k in routes_stories.REACTIONS}, "replies": []}
+    cur.execute(
+        f"""SELECT v.story_id, m.name FROM story_views v
+            JOIN group_stories s ON s.id = v.story_id
+            LEFT JOIN members m ON m.id = v.member_id
+            WHERE v.story_id IN ({marks}) AND v.device_hash != s.device_hash ORDER BY v.viewed_at""",
+        ids,
+    )
+    for r in cur.fetchall():
+        names = out[int(r["story_id"])]["viewers"]
+        if r["name"] and r["name"] not in names:
+            names.append(r["name"])
+    cur.execute(f"SELECT story_id, kind, COUNT(*) AS n FROM story_reactions WHERE story_id IN ({marks}) GROUP BY story_id, kind", ids)
+    for r in cur.fetchall():
+        if r["kind"] in out[int(r["story_id"])]["reactions"]:
+            out[int(r["story_id"])]["reactions"][r["kind"]] = int(r["n"])
+    cur.execute(
+        f"""SELECT r.id, r.story_id, r.text, r.created_at, m.name FROM story_replies r
+            LEFT JOIN members m ON m.id = r.member_id WHERE r.story_id IN ({marks}) ORDER BY r.created_at, r.id""",
+        ids,
+    )
+    for r in cur.fetchall():
+        out[int(r["story_id"])]["replies"].append({"id": r["id"], "name": r["name"] or "Ai đó", "text": r["text"], "at": r["created_at"]})
+    return out
+
+
 @router.get("/api/profile/stories")
 def list_own_stories(request: Request):
     account_id = _login(request, write=False)
@@ -359,6 +392,7 @@ def list_own_stories(request: Request):
         routes_stories.ensure_tables(cur)
         routes_stories.sweep(cur)
         rows = profiles.own_stories(cur, account_id, now.strftime("%Y-%m-%d %H:%M:%S"))
+        extra = _own_story_extras(cur, [r["id"] for r in rows])
     out = []
     for r in rows:
         alive = r["expires_at"] > now.strftime("%Y-%m-%d %H:%M:%S")
@@ -376,6 +410,8 @@ def list_own_stories(request: Request):
                 "pinned": bool(r["pinned_at"]),
                 "views": int(r["views"] or 0),
                 "v": str(r["photo"]).split(".", 1)[0][:12],
+                # L3 (19/12/2026): the poster sees on the profile what Thành tích shows them.
+                **extra.get(int(r["id"]), {"viewers": [], "reactions": {k: 0 for k in routes_stories.REACTIONS}, "replies": []}),
             }
         )
     return {"stories": out, "max_pins": profiles.MAX_PINS}
