@@ -139,6 +139,12 @@ def group_trust(cur, group_id: int) -> Dict[str, Any]:
     }
 
 
+def _per_person(total: int, people: int, rounds: bool) -> int:
+    """The "~X/người" of the summary line; up to whole thousands when the evening rounds."""
+    per = round(total / people) if people else 0
+    return -(-per // 1000) * 1000 if rounds else per
+
+
 def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str, Any]:
     session_id, group_id = int(srow["id"]), int(srow["group_id"])
     full = _load_session_full(cur, session_id, group_id)
@@ -195,6 +201,8 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
                     "account_self": bool(about.get("self")),
                     "account_changed": about.get("changed") or "",
                     "amount": int(s["amount"]),
+                    # Làm tròn tiền chuyển: the share before rounding up (None = not rounded).
+                    "exact": s.get("exact"),
                     "is_paid": bool(int(s["is_paid"])),
                     "paid_at": s.get("paid_at"),
                     "note": note_with_code(s.get("pay_code"), transfer_note(session["played_at"], name), 40),
@@ -234,7 +242,7 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
         "payers": len(payers),
         "paid": len(payers - owing),
         "total": total,
-        "per_person": round(total / len(people)) if people else 0,
+        "per_person": _per_person(total, len(people), bool(session.get("rounds"))),
         "names": people,
         "me": me_view,
         "trust": group_trust(cur, group_id),

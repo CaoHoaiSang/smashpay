@@ -128,6 +128,66 @@ def session_match_counts(cur, group_id: int, sessions: List[Dict[str, Any]]) -> 
     return out
 
 
+ROUND_UNIT = 1000
+
+
+def group_rounds(cur, group_id: int) -> bool:
+    """Nhóm dùng những gì → "Làm tròn tiền chuyển" (18/12/2026, mockup L6). Off until saved."""
+    cur.execute("SELECT features FROM groups WHERE id = ?", (group_id,))
+    row = cur.fetchone()
+    try:
+        data = json.loads((row["features"] if row else "") or "{}")
+    except ValueError:
+        return False
+    return isinstance(data, dict) and bool(data.get("round"))
+
+
+def session_rounding(cur, session: Dict[str, Any], group_round: bool, money_moved: bool, locked: bool) -> bool:
+    """Whether this evening's transfers are rounded up to whole thousands.
+
+    While nothing is settled the evening follows the group switch. Once it is closed (Chốt),
+    someone paid or reported paying, the fund paid it, or it is locked, the value of that
+    moment is kept in sessions.round_up: a paid transfer is matched by its amount, so turning
+    the switch later must not change an amount people were already asked to send. Opening
+    the costs again (no money moved) lets it follow the switch again."""
+    keep = money_moved or locked or bool(session.get("closed_at")) or bool(session.get("fund_applied_at"))
+    pinned = session.get("round_up")
+    if keep:
+        if pinned is None:
+            pinned = 1 if group_round else 0
+            cur.execute("UPDATE sessions SET round_up = ? WHERE id = ?", (pinned, session["id"]))
+            session["round_up"] = pinned
+        return bool(pinned)
+    if pinned is not None:
+        cur.execute("UPDATE sessions SET round_up = NULL WHERE id = ?", (session["id"],))
+        session["round_up"] = None
+    return bool(group_round)
+
+
+def round_transfers(transfers: List[Dict[str, Any]], on: bool) -> Dict[Tuple[int, int], int]:
+    """Round each transfer up to ROUND_UNIT in place and return the exact amounts of the ones
+    that changed, by (from, to). Up, never to the nearest: whoever fronted the money gets at
+    most 999đ more from each person and never less (the owner chose this, 18/12/2026)."""
+    exact: Dict[Tuple[int, int], int] = {}
+    if not on:
+        return exact
+    for tr in transfers:
+        amount = int(tr["amount"])
+        rounded = -(-amount // ROUND_UNIT) * ROUND_UNIT
+        if rounded != amount:
+            exact[(int(tr["from_member_id"]), int(tr["to_member_id"]))] = amount
+            tr["amount"] = rounded
+    return exact
+
+
+def _money_moved(cur, session_id: int) -> bool:
+    cur.execute("SELECT 1 FROM settlements WHERE session_id = ? AND is_paid = 1 LIMIT 1", (session_id,))
+    if cur.fetchone() is not None:
+        return True
+    cur.execute("SELECT 1 FROM settlement_claims WHERE session_id = ? AND status = 'pending' LIMIT 1", (session_id,))
+    return cur.fetchone() is not None
+
+
 def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str] = None) -> Dict[str, Any]:
     """The whole session with its money worked out. Đợt 8.7: compares the result with the
     stored snapshot and logs any change (`actor` = who made it; None = "Tự tính lại")."""
@@ -221,6 +281,10 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
         shuttle_matches=shuttle_counts,
     )
 
+    rounds = session_rounding(cur, session, group_rounds(cur, group_id), _money_moved(cur, session_id), locked)
+    exact_amounts = round_transfers(summary["transfers"], rounds)
+    session["rounds"] = rounds
+
     # Sync settlements only when transfer set actually changes, preserving stable IDs and is_paid flags
     cur.execute("SELECT * FROM settlements WHERE session_id = ?", (session_id,))
     existing_rows = cur.fetchall()
@@ -281,6 +345,8 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
     for st in settlements:
         key = (int(st["from_member_id"]), int(st["to_member_id"]))
         st["claim"] = None if int(st["is_paid"]) else reports.get(key)
+        # Làm tròn tiền chuyển: the amount before rounding up (None when it was not rounded).
+        st["exact"] = exact_amounts.get(key)
         st["promise"] = None if int(st["is_paid"]) or key not in promised else promises.describe(promised[key], today)
 
     # Attach computed total to each expense for UI convenience
@@ -527,10 +593,16 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
         ids,
     )
     paid_by_session: Dict[int, Dict[tuple, int]] = {}
+    moved = set()
     for row in cur.fetchall():
         paid_by_session.setdefault(row["session_id"], {})[
             (row["from_member_id"], row["to_member_id"], row["amount"])
         ] = row["is_paid"]
+        if int(row["is_paid"]):
+            moved.add(int(row["session_id"]))
+    cur.execute(f"SELECT DISTINCT session_id FROM settlement_claims WHERE status = 'pending' AND session_id IN ({placeholders})", ids)
+    moved.update(int(row["session_id"]) for row in cur.fetchall())
+    group_round = group_rounds(cur, group_id)
 
     shuttle_counts = session_match_counts(cur, group_id, sessions)
     frozen_by_session = frozen_states(cur, sessions)
@@ -556,6 +628,9 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             if session_id in frozen_by_session
             else shuttle_counts.get(session_id),
         )
+        rounds = session_rounding(cur, session, group_round, session_id in moved, is_locked(session))
+        round_transfers(summary["transfers"], rounds)
+        session["rounds"] = rounds
         paid_map = paid_by_session.get(session_id, {})
         settlement_view = [
             {"is_paid": paid_map.get((tr["from_member_id"], tr["to_member_id"], tr["amount"]), 0)}

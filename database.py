@@ -1134,6 +1134,12 @@ def _ensure_level_vote_table(cur) -> None:
     # done by the page when they have costs and are past (no backfill needed).
     if "closed_at" not in session_cols:
         cur.execute("ALTER TABLE sessions ADD COLUMN closed_at TEXT DEFAULT NULL")
+    # 18/12/2026 (mockup L6–L7): "Làm tròn tiền chuyển" of this evening. NULL = follows the
+    # group switch; 0 / 1 = kept, written once money moved (see ledger.session_rounding).
+    # Evenings that existed before keep the exact amounts: they may already be paid.
+    if "round_up" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN round_up INTEGER DEFAULT NULL")
+        cur.execute("UPDATE sessions SET round_up = 0")
 
 
 def _ensure_pairing_rule_table(cur) -> None:

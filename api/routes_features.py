@@ -1,9 +1,10 @@
-"""Nhóm dùng những gì: ten switches for the whole group.
+"""Nhóm dùng những gì: eleven switches for the whole group.
 
 The app hides the cards of a switch that is off. Nothing is deleted and these routes do
 not block the feature's own API. parking / stock / buy are the price book's parking_mode
-and shuttle_mode. The other seven are a JSON object on groups.features; a key that was
-never saved is guessed from data the group already has.
+and shuttle_mode. The other eight are a JSON object on groups.features; a key that was
+never saved is guessed from data the group already has. "round" (Làm tròn tiền chuyển) is
+not a card: it changes the amounts of the transfers (api/ledger.session_rounding).
 """
 
 import json
@@ -26,6 +27,7 @@ FEATURE_KEYS = (
     "guest_fee",
     "stock",
     "buy",
+    "round",
     "fund",
     "passes",
     "deposit",
@@ -33,7 +35,7 @@ FEATURE_KEYS = (
     "ranking",
     "tournaments",
 )
-STORED_KEYS = ("guest_fee", "fund", "passes", "deposit", "autopay", "ranking", "tournaments")
+STORED_KEYS = ("guest_fee", "round", "fund", "passes", "deposit", "autopay", "ranking", "tournaments")
 
 
 class FeaturesIn(BaseModel):
@@ -58,7 +60,7 @@ def _load_stored(cur, group_id: int):
 
 
 def _guess_stored(cur, group_id: int) -> Dict[str, bool]:
-    """Defaults for the seven stored switches when the group has not saved them."""
+    """Defaults for the stored switches when the group has not saved them."""
     gid = (group_id,)
 
     def has(sql: str) -> bool:
@@ -79,6 +81,8 @@ def _guess_stored(cur, group_id: int) -> Dict[str, bool]:
         "autopay": has("SELECT 1 FROM bank_hooks WHERE group_id = ? LIMIT 1"),
         "ranking": True,
         "tournaments": tournaments,
+        # Làm tròn tiền chuyển (18/12/2026): off until a leader turns it on.
+        "round": False,
     }
 
 
@@ -93,7 +97,7 @@ def _price_flags(book: Dict[str, Any]) -> Dict[str, bool]:
 
 
 def feature_flags(cur, group_id: int) -> Dict[str, bool]:
-    """The ten switches the app should show, stored value or guess."""
+    """The switches the app should show, stored value or guess."""
     stored, _saved = _load_stored(cur, group_id)
     guess = _guess_stored(cur, group_id)
     flags = _price_flags(shown_book(cur, group_id))

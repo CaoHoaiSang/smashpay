@@ -16141,7 +16141,7 @@ function renderQrModal(s, addInfo, subtitle) {
       <button type="button" class="pay-qr-thumb" data-pay-zoom aria-label="Phóng to mã QR"><img class="pay-qr" src="${qrUrl}" alt="Mã VietQR ${vnd(s.amount)}" /><span class="pay-qr-zoom" aria-hidden="true">⤢</span></button>
       <div class="pay-info">
         <small>${escapeHtml(subtitle)}</small>
-        <strong class="pay-amount">${vnd(s.amount)}</strong>
+        <strong class="pay-amount">${vnd(s.amount)}</strong>${s.exact != null ? `<span class="pay-round">Làm tròn lên từ ${vnd(s.exact)}</span>` : ""}
         <span class="pay-holder">${escapeHtml(holder)} · ${escapeHtml(s.to_bank_id)}</span>
         <span class="pay-accno"><b>${escapeHtml(s.to_account_no)}</b>${payMiniCopyHtml("acc", "qr", "Chép số tài khoản")}</span>
         <span class="pay-note">ND: ${escapeHtml(addInfo)}${payMiniCopyHtml("note", "qr", "Chép nội dung")}</span>
@@ -16232,6 +16232,7 @@ function copyZaloSummary() {
       const code = !s.is_paid && s.pay_code ? ` · ND: ${s.pay_code}` : "";
       lines.push(`${tick} ${s.from_name} → ${s.to_name}: ${vnd(s.amount)}${bank}${code}`);
     });
+    if (settlements.some((s) => s.exact != null)) lines.push("🔢 Số tiền đã làm tròn lên nghìn cho dễ chuyển.");
     if (settlements.some((s) => !s.is_paid && s.pay_code)) {
       lines.push("⚡ Ghi mã SP… (ND) ở đầu nội dung chuyển khoản — tiền về là app tự đánh dấu đã trả.");
     }
@@ -25726,7 +25727,7 @@ function renderPublicPay() {
             }
             <div class="pay-info">
               <small>Chuyển cho <b>${escapeHtml(p.to_name)}</b></small>
-              <strong class="pay-amount">${vnd(p.amount)}</strong>
+              <strong class="pay-amount">${vnd(p.amount)}</strong>${p.exact != null ? `<span class="pay-round">Làm tròn lên từ ${vnd(p.exact)}</span>` : ""}
               ${
                 p.account_no
                   ? `<span class="pay-holder">${escapeHtml(holder)} · ${escapeHtml(p.bank_id)}</span>
@@ -26179,8 +26180,11 @@ function shortZaloText(includeGreeting) {
   const shares = (summary.member_summaries || []).map((m) => Number(m.consumed) || 0).filter((v) => v > 0);
   const even = shares.length === people && shares.length > 0 && Math.max(...shares) - Math.min(...shares) <= 1000;
   const per = people && even ? Math.round(summary.total_spent / people / 1000) * 1000 : 0;
+  // Làm tròn lên nghìn: when everyone sends the same rounded amount, that is the number.
+  const sends = settlements.map((s) => Number(s.amount) || 0);
+  const sameSend = session.rounds && even && sends.length === payers.size && sends.length > 0 && new Set(sends).size === 1 ? sends[0] : 0;
   const lines = [`🏸 ${session.title} · ${payShortDate(session.played_at)}`];
-  lines.push(`👥 ${people} người · 💸 ${per ? `~${vnd(per)}/người` : `tổng ${vnd(summary.total_spent || 0)}`}`);
+  lines.push(`👥 ${people} người · 💸 ${sameSend ? `${vnd(sameSend)}/người` : per ? `~${vnd(per)}/người` : `tổng ${vnd(summary.total_spent || 0)}`}`);
   if (!settlements.length) lines.push("✅ Không ai phải chuyển khoản buổi này.");
   else if (done >= payers.size) lines.push("✅ Cả nhóm đã trả đủ, cảm ơn mọi người! 🎉");
   else lines.push(`✅ ${done}/${payers.size} bạn đã trả, còn ${payers.size - done} bạn nhé!`);
@@ -31858,7 +31862,15 @@ function sdDetHtml(c, s, o) {
   }
   const rowsHtml = lines.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><b>${v < 0 ? "−" : ""}${vnd(Math.abs(v))}</b></div>`).join("");
   const total = r ? `<div class="sd-det-tot"><span>Phần của ${escapeHtml(r.name)} · đã ứng ${vnd(r.paid || 0)}</span><b>${vnd(r.consumed || 0)}</b></div>` : "";
-  const diff = r && Number(r.consumed || 0) !== Number(s.amount) ? `<p class="sd-det-note">Chuyển ${escapeHtml(s.to_name)}: ${vnd(s.amount)}</p>` : "";
+  let diff = r && Number(r.consumed || 0) !== Number(s.amount) ? `<p class="sd-det-note">Chuyển ${escapeHtml(s.to_name)}: ${vnd(s.amount)}</p>` : "";
+  if (s.exact != null && Number(s.exact) !== Number(s.amount)) {
+    // Làm tròn tiền chuyển (mockup L7): the real share, the rounding, what is sent.
+    const exact = Number(s.exact);
+    diff =
+      (r && Number(r.consumed || 0) !== exact ? `<div><span>Phải chuyển ${escapeHtml(s.to_name)}</span><b>${vnd(exact)}</b></div>` : "") +
+      `<div><span>Làm tròn lên</span><b>+${vnd(Number(s.amount) - exact)}</b></div>` +
+      `<div class="sd-det-tot"><span>${escapeHtml(s.from_name)} chuyển</span><b>${vnd(s.amount)}</b></div>`;
+  }
   const acts = [];
   const chip = (act, label, pri = false) => `<button type="button" class="sd-chipbtn${pri ? " is-pri" : ""}" data-sd-act="${act}" data-id="${s.id}">${label}</button>`;
   if (o.owner) {
@@ -31921,8 +31933,14 @@ function sdPayListHtml(c, settlements) {
         const sum = list.reduce((a, s) => a + Number(s.amount || 0), 0);
         const left = list.filter((s) => !s.is_paid).reduce((a, s) => a + Number(s.amount || 0), 0);
         const pct = sum ? Math.round((100 * (sum - left)) / sum) : 100;
+        const exactSum = list.reduce((a, s) => a + Number(s.exact ?? s.amount ?? 0), 0);
+        const extra = sum - exactSum;
         head = `<div class="sd-payto"><span>Chuyển cho ${escapeHtml(t.to_name)} · ${escapeHtml(acc)}</span><span>${left ? `còn ${vnd(left)}` : "✓ đã nhận đủ"}</span></div>
-          <div class="sd-payto-bar"><div class="sd-bar"><i style="width:${pct}%"></i></div></div>`;
+          <div class="sd-payto-bar"><div class="sd-bar"><i style="width:${pct}%"></i></div></div>${
+            extra > 0
+              ? `<div class="sd-round-note">${iconImg("piggy")}<span>Làm tròn lên nghìn: ${escapeHtml(t.to_name)} nhận <b>${vnd(sum)}</b> thay vì ${vnd(exactSum)} — <b>dư ${vnd(extra)}</b>.</span></div>`
+              : ""
+          }`;
       }
       return head + shown.map((s) => sdPayRowHtml(c, s, { owner, mine: false, viaFund })).join("");
     })
@@ -32480,7 +32498,7 @@ async function saveSdGuestFee() {
 // ----- K6 (18/12/2026): Nhóm dùng những gì — what is switched off is not shown to the group -----
 
 const GROUP_FEATURES = [
-  ["Tiền buổi chơi", [["parking", "Gửi xe", "ticket", "is-amber"], ["guest_fee", "Khách vãng lai trả giá riêng", "scorecard", "is-lilac"], ["stock", "Kho cầu (mua theo ống)", "tube", "is-mint"], ["buy", "Mua cầu ở sân", "", "is-sky"]]],
+  ["Tiền buổi chơi", [["parking", "Gửi xe", "ticket", "is-amber"], ["guest_fee", "Khách vãng lai trả giá riêng", "scorecard", "is-lilac"], ["stock", "Kho cầu (mua theo ống)", "tube", "is-mint"], ["buy", "Mua cầu ở sân", "", "is-sky"], ["round", "Làm tròn tiền chuyển", "piggy", "is-rose", "Mỗi người chuyển số chẵn nghìn"]]],
   ["Tiền chung", [["fund", "Quỹ nhóm", "piggy", "is-rose"], ["passes", "Thẻ 10 buổi · gói tháng", "calendar", "is-sky"], ["deposit", "Cọc giữ chỗ", "shield", "is-amber"], ["autopay", "Tự đánh dấu khi tiền về", "autopay", "is-mint"]]],
   ["Trên sân", [["ranking", "Xếp hạng & chia cặp", "pairs", "is-lilac"], ["tournaments", "Giải đấu", "medal", "is-amber"]]],
 ];
@@ -32500,6 +32518,7 @@ function groupFeatureOn(key) {
     return book.shuttle_mode === "buy" || book.shuttle_mode === "both";
   }
   const f = groupFeatures();
+  if (key === "round") return Boolean(f && f.round === true); // off unless a leader turned it on
   return !f || f[key] !== false;
 }
 
@@ -32560,12 +32579,17 @@ async function renderFeaturesPage() {
       subpageHead("Nhóm dùng những gì", "Tắt mục nào thì cả nhóm không thấy mục đó") +
       GROUP_FEATURES.map(
         ([title, rows]) => `<div class="ios-sec sd-sec"><span>${escapeHtml(title)}</span></div><div class="ios-list">${rows
-          .map(([key, label, icon, tone]) => {
+          .map(([key, label, icon, tone, sub]) => {
             const on = groupFeatureOn(key);
             const art = icon ? iconImg(icon) : `<img class="gs-art" src="/static/img/aff/shuttle.svg" alt="" aria-hidden="true" />`;
-            return `<label class="ios-row gs-row"><span class="ios-ico ${tone}">${art}</span>
-              <span class="ios-text"><b>${escapeHtml(label)}${key === "deposit" ? ` <span class="gs-pro">PRO</span>` : ""}</b></span>
-              <input type="checkbox" class="sf-switch gs-switch" data-feature="${key}" ${on ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(label)}" /></label>`;
+            // Làm tròn (owner 18/12/2026: "Lên nghìn" only) — what it does, under the switch.
+            const more =
+              key === "round" && on
+                ? `<div class="gs-round"><b>Lên nghìn</b><small>61.667đ → 62.000đ. Người nhận tiền dư tối đa 999đ mỗi người chuyển — người ứng tiền không bao giờ lỗ. Buổi đã chốt hoặc đã có người trả giữ nguyên số cũ; trừ quỹ nhóm vẫn tính đúng số lẻ.</small></div>`
+                : "";
+            return `<label class="ios-row gs-row${sub ? " has-sub" : ""}"><span class="ios-ico ${tone}">${art}</span>
+              <span class="ios-text"><b>${escapeHtml(label)}${key === "deposit" ? ` <span class="gs-pro">PRO</span>` : ""}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>
+              <input type="checkbox" class="sf-switch gs-switch" data-feature="${key}" ${on ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(label)}" /></label>${more}`;
           })
           .join("")}</div>`
       ).join("") +
@@ -32587,6 +32611,14 @@ async function saveGroupFeature(key, on) {
     }
     applyGroupFeatures();
     renderMoneyTiles();
+    if (key === "round") {
+      // The amounts come from the server: load them again.
+      const page = document.getElementById("group-subpage");
+      if (page && page.dataset.kind === "features" && !page.classList.contains("hidden")) renderFeaturesPage();
+      if (state.current) await reloadCurrentSessionQuietly();
+      loadSessions();
+      return showToast(on ? "Đã bật làm tròn lên nghìn\nBuổi chưa chốt đổi ngay, buổi đã chốt giữ số cũ" : "Đã tắt làm tròn\nBuổi chưa chốt về số lẻ chính xác");
+    }
     if (state.current) renderCurrentSession();
     showToast(on ? "Đã bật cho cả nhóm" : "Đã tắt cho cả nhóm\nDữ liệu cũ vẫn giữ, bật lại là thấy");
   } catch (err) {

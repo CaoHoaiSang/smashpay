@@ -1136,6 +1136,11 @@ html[data-theme="dark"] .modal-card {
   line-height: 1.15;
   color: var(--accent-text);
 }
+.pay-info .pay-round {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-2);
+}
 .pay-holder {
   font-size: 13.5px;
   font-weight: 700;
@@ -6600,6 +6605,11 @@ body.sd-has-dock #session-detail { padding-bottom: 84px; }
 .sd-payto > span:last-child { flex: none; }
 .sd-payto-bar { padding: 0 14px 6px; }
 .sd-payto-bar .sd-bar { margin: 2px 0 0; height: 7px; }
+/* Làm tròn tiền chuyển (mockup L7): how much more the receiver gets */
+.sd-round-note { display: flex; gap: 8px; align-items: flex-start; padding: 2px 14px 10px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.sd-round-note .ico { width: 20px; height: 20px; flex: none; }
+.sd-round-note b { color: var(--text); }
+.sd-round-note + .sd-pay-row::before { display: none; }
 .sd-payto-bar + .sd-pay-row::before { display: none; }
 .sd-stbox { width: auto; min-width: 64px; }
 .sd-cbtn {
@@ -6830,6 +6840,11 @@ body.sd-has-dock #session-detail { padding-bottom: 84px; }
   color: #5b2a00;
 }
 .gs-note { margin: 10px 6px 0; font-size: 12.5px; color: var(--text-2); }
+.gs-row.has-sub { min-height: 58px; }
+/* Làm tròn tiền chuyển (mockup L6, "Lên nghìn" only): what the switch does */
+.gs-round { padding: 0 14px 12px 62px; }
+.gs-round b { display: block; font-size: 14px; }
+.gs-round small { display: block; margin-top: 1px; font-size: 12px; line-height: 1.4; color: var(--text-2); }
 .gs-who { min-height: 58px; padding: 9px 14px; gap: 11px; }
 .gs-av { width: 36px; height: 36px; flex: none; font-size: 12px; }
 .gs-crown,
