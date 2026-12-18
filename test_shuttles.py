@@ -108,8 +108,14 @@ def test_buy_use_pay_back_and_undo():
         card = client.get("/api/shuttles", headers=_auth(token)).json()
         assert card["stock"] == 36 - 8 and card["recent"][0]["count"] == 8
 
-        # A used batch cannot be deleted, but can be marked used up.
+        # A used batch cannot be deleted once someone has paid, but can be marked used up.
         lan_batch = next(b for b in card["batches"] if b["brand"] == "Hải Yến S70")
+        using = client.get(f"/api/sessions/{copy}", headers=_auth(token)).json()
+        assert client.patch(
+            f"/api/settlements/{using['settlements'][0]['id']}",
+            headers=_auth(token),
+            json={"is_paid": True},
+        ).status_code == 200
         assert client.delete(f"/api/shuttles/batches/{lan_batch['id']}", headers=_auth(token)).status_code == 409
         closed = client.post(f"/api/shuttles/batches/{lan_batch['id']}/close", headers=_auth(token), json={"closed": True}).json()
         assert closed["stock"] == 22  # Minh's 24 minus the 2 used

@@ -1124,6 +1124,11 @@ def _ensure_level_vote_table(cur) -> None:
     session_cols = {r[1] for r in cur.fetchall()}
     if "price_plan" not in session_cols:
         cur.execute("ALTER TABLE sessions ADD COLUMN price_plan TEXT NOT NULL DEFAULT ''")
+    # 18/12/2026 (mockup H2/H3): "Chốt" — the evening's costs are done and the group was
+    # asked to pay (VN time). NULL = still filling in costs; older evenings are treated as
+    # done by the page when they have costs and are past (no backfill needed).
+    if "closed_at" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN closed_at TEXT DEFAULT NULL")
 
 
 def _ensure_pairing_rule_table(cur) -> None:

@@ -571,20 +571,34 @@ class ShuttleCloseIn(BaseModel):
 
 
 class ShuttlePickIn(BaseModel):
-    """Shuttles of one kind (brand name as shown in the stock) used by a session."""
+    """Shuttles taken for a session: one kind (`brand`, oldest tube of that kind first)
+    or one tube (`batch_id`). A pick may set either; both may appear in one request."""
 
     brand: str = Field(default="", max_length=60)
+    batch_id: Optional[int] = None
     count: int = Field(..., ge=0, le=300)
 
 
 class SessionShuttlesIn(BaseModel):
     """Shuttles from the stock this session used (0 = none). Without `picks` the oldest tube
-    goes first; with `picks` (stock holding several kinds) each kind is taken as chosen and
-    `count` must be their sum."""
+    goes first; with `picks` each pick is one kind or one tube and `count` must be their sum."""
 
     count: int = Field(..., ge=0, le=300)
     picks: Optional[List[ShuttlePickIn]] = Field(default=None, max_length=12)
     base_updated_at: Optional[str] = None
+
+
+class ShuttleBatchEditIn(BaseModel):
+    """Change one purchase. None leaves the stored value alone. Who paid, how many tubes
+    and the price are the host's; the name, the date and how many are left are any phone."""
+
+    brand: Optional[str] = Field(default=None, max_length=60)
+    bought_on: Optional[str] = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    payer_id: Optional[int] = None
+    tubes: Optional[int] = Field(default=None, ge=1, le=100)
+    per_tube: Optional[int] = Field(default=None, ge=1, le=50)
+    price_per_tube: Optional[int] = Field(default=None, ge=0, le=5_000_000)
+    remaining: Optional[int] = Field(default=None, ge=0, le=5000)
 
 
 class FundSettingsIn(BaseModel):

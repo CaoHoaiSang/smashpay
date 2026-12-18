@@ -14,10 +14,10 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 
-from api.deps import require_access
+from api.deps import ensure_host, require_access
 from api.ledger import _guard_fresh, _load_session_full, _session_participant_ids
-from api.schemas import SessionShuttlesIn, ShuttleBatchIn, ShuttleCloseIn
-from api.money_log import actor_of, guard_session
+from api.schemas import SessionShuttlesIn, ShuttleBatchEditIn, ShuttleBatchIn, ShuttleCloseIn
+from api.money_log import _vnd, actor_of, add_log, guard_session, is_locked
 from database import db_cursor
 from monetization import record_monetization_event, today_vn
 from shuttle_habits import PLAY_WEEKS, brand_key, next_play, play_weekdays
@@ -212,6 +212,9 @@ def _session_state(cur, session_id: int, group_id: int) -> Dict[str, Any]:
                 "used_before": b["used"],
                 "price_per_tube": b["price_per_tube"],
                 "per_tube": b["per_tube"],
+                "unit_price": b["unit_price"],
+                "bought_on": b["bought_on"],
+                "brand_key": brand_key(b["brand"]),
                 "payer_id": b["payer_id"],
                 "payer_name": b["payer_name"] or "",
             }
@@ -415,21 +418,313 @@ def close_batch(batch_id: int, payload: ShuttleCloseIn, access: Dict[str, Any] =
         return _overview(cur, group_id)
 
 
-@router.delete("/api/shuttles/batches/{batch_id}")
-def delete_batch(batch_id: int, access: Dict[str, Any] = Depends(require_access)):
+def _day_label(iso: str) -> str:
+    """'2026-12-16' → '16/12' (the year is not needed on a purchase or an evening)."""
+    text = str(iso or "")[:10]
+    parts = text.split("-")
+    if len(parts) == 3 and len(parts[1]) == 2 and len(parts[2]) == 2:
+        return f"{parts[2]}/{parts[1]}"
+    return text
+
+
+def _session_label(title: str, played_at: str) -> str:
+    return f"{title} {_day_label(played_at)}".strip()
+
+
+def _buy_label(bought_on: str, brand: str) -> str:
+    name = str(brand or "").strip() or "cầu chưa ghi tên"
+    return f"Lần mua {_day_label(bought_on)} ({name})"
+
+
+def _member_name(cur, member_id: Optional[int]) -> str:
+    if not member_id:
+        return ""
+    cur.execute("SELECT name FROM members WHERE id = ?", (member_id,))
+    row = cur.fetchone()
+    return row["name"] if row else ""
+
+
+def _session_editable(cur, session_id: int):
+    """Whether this evening's stock lines may still be rebuilt.
+
+    Locked evenings, evenings already paid, and evenings whose fund share was applied
+    stay as they were. Reason is "" or "paid" / "fund" / "locked".
+    """
+    cur.execute(
+        "SELECT played_at, created_at, unlocked_until, fund_applied_at FROM sessions WHERE id = ?",
+        (session_id,),
+    )
+    row = cur.fetchone()
+    if not row or is_locked(row):
+        return False, "locked"
+    if row["fund_applied_at"]:
+        return False, "fund"
+    cur.execute("SELECT 1 FROM settlements WHERE session_id = ? AND is_paid = 1 LIMIT 1", (session_id,))
+    if cur.fetchone():
+        return False, "paid"
+    return True, ""
+
+
+def _find_batch(cur, batch_id: int, group_id: int) -> Dict[str, Any]:
+    found = next((b for b in _batches(cur, group_id) if int(b["id"]) == int(batch_id)), None)
+    if not found:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lần mua cầu này.")
+    return found
+
+
+def _public_batch(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "brand": row["brand"],
+        "bought_on": row["bought_on"],
+        "tubes": row["tubes"],
+        "per_tube": row["per_tube"],
+        "price_per_tube": row["price_per_tube"],
+        "unit_price": row["unit_price"],
+        "payer_id": row["payer_id"],
+        "payer_name": row["payer_name"] or "",
+        "quantity": row["quantity"],
+        "used": row["used"],
+        "spent_before": row["spent_before"],
+        "remaining": row["remaining"],
+        "closed": row["closed"],
+    }
+
+
+def _usage_sessions(cur, batch_id: int) -> List[Dict[str, Any]]:
+    """One row per evening that took shuttles from this purchase, newest first."""
+    cur.execute(
+        """
+        SELECT s.id AS session_id, s.title, s.played_at, SUM(su.count) AS count, SUM(su.amount) AS amount
+        FROM shuttle_usage su
+        JOIN sessions s ON s.id = su.session_id
+        WHERE su.batch_id = ?
+        GROUP BY s.id
+        ORDER BY s.played_at DESC, s.id DESC
+        """,
+        (batch_id,),
+    )
+    out = []
+    for r in cur.fetchall():
+        editable, reason = _session_editable(cur, int(r["session_id"]))
+        out.append(
+            {
+                "session_id": int(r["session_id"]),
+                "title": r["title"] or "",
+                "played_at": r["played_at"],
+                "count": int(r["count"] or 0),
+                "amount": int(r["amount"] or 0),
+                "editable": editable,
+                "reason": reason,
+            }
+        )
+    return out
+
+
+def _brief(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {"session_id": row["session_id"], "title": row["title"], "played_at": row["played_at"]}
+
+
+def _rewrite_stock(cur, group_id: int, session_id: int, lines: List[Dict[str, Any]], access: Dict[str, Any]) -> None:
+    """Replace a session's stock expenses with `lines` (other expenses stay)."""
+    participants = sorted(_session_participant_ids(cur, session_id))
+    _clear_session_usage(cur, session_id)
+    if lines:
+        by_batch = {int(line["batch_id"]): {"brand": line.get("brand") or ""} for line in lines}
+        _write_usage(
+            cur,
+            group_id,
+            session_id,
+            participants,
+            [
+                {
+                    "batch_id": int(line["batch_id"]),
+                    "count": int(line["count"]),
+                    "amount": int(line["amount"]),
+                    "payer_id": line["payer_id"],
+                }
+                for line in lines
+            ],
+            by_batch,
+        )
+    _touch_session(cur, session_id)
+    _load_session_full(cur, session_id, group_id, actor=actor_of(access))
+
+
+def _lines_after_batch_change(cur, session_id: int, batch_id: int, price: int, per_tube: int, drop: bool) -> List[Dict[str, Any]]:
+    """Stored stock lines, with this purchase repriced (or removed). Other lines keep their amount."""
+    changed = []
+    for row in _session_usage_lines(cur, session_id):
+        bid = int(row["batch_id"])
+        if drop and bid == batch_id:
+            continue
+        amount = int(row["amount"])
+        if bid == batch_id:
+            amount = usage_amount(0, int(row["count"]), price, per_tube)
+        changed.append(
+            {
+                "batch_id": bid,
+                "count": int(row["count"]),
+                "amount": amount,
+                "payer_id": row["payer_id"],
+                "brand": row["brand"] or "",
+            }
+        )
+    return changed
+
+
+def _blocked_detail(row: Dict[str, Any]) -> str:
+    why = "buổi đã khoá" if row["reason"] == "locked" else "buổi đã trừ quỹ" if row["reason"] == "fund" else "buổi đã có người trả"
+    return (
+        f"Cầu của lần mua này đã tính vào {why} ({_session_label(row['title'], row['played_at'])}). "
+        'Bấm "Đã hết" thay vì xoá.'
+    )
+
+
+@router.get("/api/shuttles/batches/{batch_id}")
+def get_batch(batch_id: int, access: Dict[str, Any] = Depends(require_access)):
+    with db_cursor() as cur:
+        batch = _find_batch(cur, batch_id, access["group_id"])
+        uses = _usage_sessions(cur, batch_id)
+        return {
+            "batch": _public_batch(batch),
+            "uses": uses,
+            "can_delete": all(row["editable"] for row in uses),
+            "host": access.get("role") == "owner",
+        }
+
+
+@router.patch("/api/shuttles/batches/{batch_id}")
+def edit_batch(batch_id: int, payload: ShuttleBatchEditIn, access: Dict[str, Any] = Depends(require_access)):
+    """Rename a purchase, correct what is left, or (host) change who paid and the price.
+
+    A new price, tube size or payer rebuilds the stock lines of evenings that are still
+    open. Evenings someone already paid, or that are locked, keep the old figure.
+    """
     group_id = access["group_id"]
     with db_cursor() as cur:
-        cur.execute("SELECT 1 FROM shuttle_batches WHERE id = ? AND group_id = ?", (batch_id, group_id))
-        if not cur.fetchone():
-            raise HTTPException(status_code=404, detail="Không tìm thấy lần mua cầu này.")
-        cur.execute("SELECT COUNT(*) AS n FROM shuttle_usage WHERE batch_id = ?", (batch_id,))
-        if int(cur.fetchone()["n"]):
-            raise HTTPException(
-                status_code=409,
-                detail="Cầu của lần mua này đã được tính vào buổi chơi. Bấm \"Đã hết\" thay vì xóa, hoặc bỏ cầu kho ở các buổi đó trước.",
-            )
+        batch = _find_batch(cur, batch_id, group_id)
+        new_payer = int(payload.payer_id) if payload.payer_id is not None else batch["payer_id"]
+        new_tubes = int(payload.tubes) if payload.tubes is not None else int(batch["tubes"])
+        new_per = int(payload.per_tube) if payload.per_tube is not None else int(batch["per_tube"])
+        new_price = int(payload.price_per_tube) if payload.price_per_tube is not None else int(batch["price_per_tube"])
+        brand = payload.brand.strip() if payload.brand is not None else batch["brand"]
+        bought_on = batch["bought_on"]
+        if payload.bought_on is not None:
+            bought_on = payload.bought_on or today_vn().isoformat()
+            if bought_on > today_vn().isoformat():
+                raise HTTPException(status_code=400, detail="Ngày mua không thể ở tương lai.")
+        price_changed = int(new_price) != int(batch["price_per_tube"])
+        per_changed = int(new_per) != int(batch["per_tube"])
+        payer_changed = int(new_payer or 0) != int(batch["payer_id"] or 0)
+        tubes_changed = int(new_tubes) != int(batch["tubes"])
+        if price_changed or per_changed or payer_changed or tubes_changed:
+            ensure_host(access, "Chỉ host đổi người bỏ tiền, giá hoặc số ống của lần mua cầu.")
+        if payload.payer_id is not None:
+            cur.execute("SELECT 1 FROM members WHERE id = ? AND group_id = ?", (new_payer, group_id))
+            if not cur.fetchone():
+                raise HTTPException(status_code=400, detail="Người mua cầu phải là thành viên của nhóm.")
+        charged = int(batch["used"]) - int(batch["spent_before"])
+        quantity_now = new_tubes * new_per
+        if payload.remaining is not None:
+            new_spent = quantity_now - charged - int(payload.remaining)
+            if new_spent < 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Lần mua này còn tối đa {quantity_now - charged} quả trong kho.",
+                )
+        else:
+            new_spent = int(batch["spent_before"])
+            if quantity_now < charged + new_spent:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Đã dùng {charged + new_spent} quả của lần mua này, số quả không thể ít hơn.",
+                )
+        closed_at = batch["closed_at"]
+        if payload.remaining is not None and int(payload.remaining) > 0 and batch["closed"]:
+            closed_at = None
+        old_name = batch["payer_name"] or _member_name(cur, batch["payer_id"])
+        new_name = _member_name(cur, new_payer) if payer_changed else old_name
+        cur.execute(
+            """
+            UPDATE shuttle_batches
+            SET brand = ?, bought_on = ?, payer_id = ?, tubes = ?, per_tube = ?, price_per_tube = ?,
+                spent_before = ?, closed_at = ?
+            WHERE id = ? AND group_id = ?
+            """,
+            (brand, bought_on, new_payer, new_tubes, new_per, new_price, new_spent, closed_at, batch_id, group_id),
+        )
+        recomputed: List[Dict[str, Any]] = []
+        kept: List[Dict[str, Any]] = []
+        if price_changed or per_changed or payer_changed:
+            for use in reversed(_usage_sessions(cur, batch_id)):
+                if not use["editable"]:
+                    kept.append({**_brief(use), "reason": use["reason"]})
+                    continue
+                if not _session_participant_ids(cur, use["session_id"]):
+                    kept.append({**_brief(use), "reason": "empty"})
+                    continue
+                lines = _lines_after_batch_change(cur, use["session_id"], batch_id, new_price, new_per, drop=False)
+                _rewrite_stock(cur, group_id, use["session_id"], lines, access)
+                recomputed.append(_brief(use))
+        if price_changed or per_changed or payer_changed or tubes_changed:
+            label = _buy_label(bought_on, brand)
+            log_lines = []
+            if price_changed:
+                log_lines.append(f"{label}: giá mỗi ống {_vnd(batch['price_per_tube'])} → {_vnd(new_price)}")
+            if payer_changed:
+                log_lines.append(f"{label}: người bỏ tiền {old_name} → {new_name}")
+            if tubes_changed or per_changed:
+                log_lines.append(
+                    f"{label}: số ống {int(batch['tubes'])} × {int(batch['per_tube'])} → {new_tubes} × {new_per}"
+                )
+            if recomputed:
+                log_lines.append("Tính lại tiền cầu: " + ", ".join(_session_label(s["title"], s["played_at"]) for s in recomputed))
+            if kept:
+                log_lines.append("Giữ số cũ (đã có người trả): " + ", ".join(_session_label(s["title"], s["played_at"]) for s in kept))
+            add_log(cur, group_id, None, "Kho cầu", "", actor_of(access), log_lines)
+        overview = _overview(cur, group_id)
+        overview["recomputed"] = recomputed
+        overview["kept"] = kept
+        return overview
+
+
+@router.delete("/api/shuttles/batches/{batch_id}")
+def delete_batch(batch_id: int, access: Dict[str, Any] = Depends(require_access)):
+    """Drop a purchase. Unused tubes go straight away. Tubes already shared across
+    evenings are removed from those evenings by the host, unless one of them is paid or locked."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        batch = _find_batch(cur, batch_id, group_id)
+        uses = _usage_sessions(cur, batch_id)
+        if not uses:
+            cur.execute("DELETE FROM shuttle_batches WHERE id = ? AND group_id = ?", (batch_id, group_id))
+            return _overview(cur, group_id)
+        blocked = next((row for row in uses if not row["editable"]), None)
+        if blocked:
+            raise HTTPException(status_code=409, detail=_blocked_detail(blocked))
+        ensure_host(access, "Chỉ host xoá lần mua cầu đã tính vào buổi chơi.")
+        recomputed = []
+        # Oldest evening first, so the log reads in play order.
+        for use in reversed(uses):
+            lines = _lines_after_batch_change(cur, use["session_id"], batch_id, 0, 1, drop=True)
+            _rewrite_stock(cur, group_id, use["session_id"], lines, access)
+            recomputed.append(_brief(use))
         cur.execute("DELETE FROM shuttle_batches WHERE id = ? AND group_id = ?", (batch_id, group_id))
-        return _overview(cur, group_id)
+        name = str(batch["brand"] or "").strip() or "cầu chưa ghi tên"
+        phrase = ", ".join(_session_label(s["title"], s["played_at"]) for s in recomputed)
+        add_log(
+            cur,
+            group_id,
+            None,
+            "Kho cầu",
+            "",
+            actor_of(access),
+            [f"Xoá lần mua {_day_label(batch['bought_on'])} ({name}) — bỏ cầu khỏi: {phrase}"],
+        )
+        overview = _overview(cur, group_id)
+        overview["recomputed"] = recomputed
+        return overview
 
 
 # ---------- Inside a session ----------
@@ -443,16 +738,53 @@ def get_session_shuttles(session_id: int, access: Dict[str, Any] = Depends(requi
 
 
 def _allocate_picks(batches: List[Dict[str, Any]], picks, total: int) -> List[Dict[str, Any]]:
-    """Take the shuttles kind by kind as the host chose (oldest tube of each kind first)."""
+    """Take the shuttles as chosen.
+
+    A pick with `batch_id` takes that tube (two picks of the same tube add up). A pick
+    without one takes the oldest open tube of that kind, as before. Both may be mixed;
+    the counts still have to add up to `total`. Each line is priced from zero.
+    """
+    by_id = {b["id"]: b for b in batches}
+    specific: Dict[int, int] = {}
     wanted: "OrderedDict[str, int]" = OrderedDict()
     for pick in picks:
-        if pick.count > 0:
+        count = int(pick.count)
+        if count <= 0:
+            continue
+        if pick.batch_id is not None:
+            bid = int(pick.batch_id)
+            if bid not in by_id:
+                raise ValueError("Ống cầu này không còn trong kho. Tải lại trang rồi chọn lại nhé.")
+            specific[bid] = specific.get(bid, 0) + count
+        else:
             key = brand_key(pick.brand)
-            wanted[key] = wanted.get(key, 0) + int(pick.count)
-    if sum(wanted.values()) != int(total):
+            wanted[key] = wanted.get(key, 0) + count
+    if sum(specific.values()) + sum(wanted.values()) != int(total):
         raise ValueError("Số quả từng loại cộng lại chưa khớp tổng số quả.")
-    kinds = {k["key"]: k for k in _kinds(batches)}
+    left = {b["id"]: int(b["remaining"]) for b in batches}
+    for bid, count in specific.items():
+        batch = by_id[bid]
+        if count > left[bid]:
+            who = batch.get("payer_name") or "người mua"
+            raise ValueError(f"Ống của {who} chỉ còn {left[bid]} quả, không đủ {count} quả.")
+        left[bid] -= count
     lines: List[Dict[str, Any]] = []
+    for bid, count in specific.items():
+        batch = by_id[bid]
+        lines.append(
+            {
+                "batch_id": bid,
+                "count": count,
+                "amount": usage_amount(0, count, batch["price_per_tube"], batch["per_tube"]),
+                "payer_id": batch.get("payer_id"),
+            }
+        )
+    adjusted = []
+    for batch in batches:
+        copy = dict(batch)
+        copy["remaining"] = left[batch["id"]]
+        adjusted.append(copy)
+    kinds = {k["key"]: k for k in _kinds(adjusted)}
     for key, count in wanted.items():
         kind = kinds.get(key)
         if kind is None:
@@ -460,8 +792,18 @@ def _allocate_picks(batches: List[Dict[str, Any]], picks, total: int) -> List[Di
         if count > kind["remaining"]:
             raise ValueError(f"Loại {kind['brand'] or 'cầu chưa ghi tên'} chỉ còn {kind['remaining']} quả, không đủ {count} quả.")
         lines += allocate(kind["batches"], count)
+    # One line per tube, so two picks of the same tube are priced once from zero.
+    merged: Dict[int, Dict[str, Any]] = {}
+    for line in lines:
+        bid = int(line["batch_id"])
+        if bid in merged:
+            merged[bid]["count"] += int(line["count"])
+            batch = by_id[bid]
+            merged[bid]["amount"] = usage_amount(0, merged[bid]["count"], batch["price_per_tube"], batch["per_tube"])
+        else:
+            merged[bid] = dict(line)
     order = {b["id"]: i for i, b in enumerate(batches)}
-    return sorted(lines, key=lambda line: order[line["batch_id"]])
+    return sorted(merged.values(), key=lambda line: order[line["batch_id"]])
 
 
 @router.put("/api/sessions/{session_id}/shuttles")
