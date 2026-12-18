@@ -58,7 +58,7 @@ def ensure_new_session_writer(cur, access: Dict[str, Any]) -> None:
     if access.get("role") == "owner":
         return
     if not member_costs_on(cur, access["group_id"]):
-        _refuse(access, OFF_DETAIL)
+        _refuse(access, "Buổi mới do Trưởng nhóm, Phó nhóm tạo.")
 
 
 def ensure_people_writer(cur, access: Dict[str, Any], session_id: int) -> None:

@@ -15128,6 +15128,11 @@ function syncTemplateHelp() {
 }
 
 async function openNewSessionModal(sourceSessionId) {
+  // A new evening carries people and prices: hosts only when the group keeps costs to them
+  // (the server refuses too — cost_lock.ensure_new_session_writer).
+  if (state.group && !sdIsOwner() && state.group.member_costs === false) {
+    return showToast("Buổi mới do Trưởng nhóm, Phó nhóm tạo. Bạn ghi tên ở lịch buổi tới nhé.", "info");
+  }
   await loadPriceBook(); // "Giá buổi này" and the parking default come from the group's book
   document.getElementById("modal-session-title").textContent = "Buổi đánh mới";
   document.getElementById("session-edit-id").value = "";

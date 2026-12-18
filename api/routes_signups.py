@@ -42,6 +42,7 @@ from fastapi.responses import Response
 from court_rates import clean_plan, clean_rates, court_cost, plan_price
 from price_book import MAX_COURTS
 
+import api.cost_lock as cost_lock
 from api.deps import _client_ip, _signup_entry_limiter, ensure_leader, require_access, require_owner
 from api.ledger import _load_session_full
 from api.paycodes import deposit_codes
@@ -1061,6 +1062,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
     """Turn the confirmed names (not the waiting list) into a session of this group."""
     group_id = access["group_id"]
     with db_cursor() as cur:
+        cost_lock.ensure_new_session_writer(cur, access)
         row = _signup_for_group(cur, signup_id, group_id)
         signup = dict(row)
         going = _entries(cur, signup)["going"]
