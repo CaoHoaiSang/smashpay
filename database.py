@@ -703,6 +703,32 @@ def _ensure_fund_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_fund_claims_group ON fund_claims(group_id, status);
         """
     )
+    # 18/12/2026 (mẫu Q1–Q4): a deposit / withdrawal the treasurer, Trưởng or Phó nhóm types
+    # in for someone waits for that person to say it is right (api/fund_confirm.py).
+    # confirm: '' (nothing to confirm: older rows, the member's own report, SePay), 'pending',
+    # 'confirmed', 'auto' (no answer in 7 days), 'disputed'. confirm_by: 'member', or 'leader' /
+    # 'deputy' when the writer typed it in for themself. added_device = sha256(device key)[:16]
+    # of the phone that wrote it (that phone never confirms it).
+    cur.execute("PRAGMA table_info(fund_entries)")
+    fund_cols = {row[1] for row in cur.fetchall()}
+    for column, ddl in (
+        ("confirm", "TEXT NOT NULL DEFAULT ''"),
+        ("confirm_by", "TEXT NOT NULL DEFAULT ''"),
+        ("source", "TEXT NOT NULL DEFAULT ''"),
+        ("added_by", "TEXT NOT NULL DEFAULT ''"),
+        ("added_role", "TEXT NOT NULL DEFAULT ''"),
+        ("added_device", "TEXT NOT NULL DEFAULT ''"),
+        ("asked_at", "TEXT DEFAULT NULL"),
+        ("confirmed_at", "TEXT DEFAULT NULL"),
+        ("dispute_amount", "INTEGER DEFAULT NULL"),
+        ("dispute_note", "TEXT NOT NULL DEFAULT ''"),
+        ("disputed_at", "TEXT DEFAULT NULL"),
+        ("reply_note", "TEXT NOT NULL DEFAULT ''"),
+        ("fixed_from", "INTEGER DEFAULT NULL"),
+    ):
+        if column not in fund_cols:
+            cur.execute(f"ALTER TABLE fund_entries ADD COLUMN {column} {ddl}")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_fund_confirm ON fund_entries(group_id, confirm)")
 
 
 def _ensure_shuttle_tables(cur) -> None:
@@ -1134,6 +1160,12 @@ def _ensure_level_vote_table(cur) -> None:
     # done by the page when they have costs and are past (no backfill needed).
     if "closed_at" not in session_cols:
         cur.execute("ALTER TABLE sessions ADD COLUMN closed_at TEXT DEFAULT NULL")
+    # 18/12/2026 (mockup L6–L7): "Làm tròn tiền chuyển" of this evening. NULL = follows the
+    # group switch; 0 / 1 = kept, written once money moved (see ledger.session_rounding).
+    # Evenings that existed before keep the exact amounts: they may already be paid.
+    if "round_up" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN round_up INTEGER DEFAULT NULL")
+        cur.execute("UPDATE sessions SET round_up = 0")
 
 
 def _ensure_pairing_rule_table(cur) -> None:
@@ -1208,6 +1240,15 @@ def _ensure_push_tables(cur) -> None:
         cur.execute("ALTER TABLE push_subscriptions ADD COLUMN turn INTEGER NOT NULL DEFAULT 1")
     if "stock" not in cols:
         cur.execute("ALTER TABLE push_subscriptions ADD COLUMN stock INTEGER NOT NULL DEFAULT 0")
+    # 18/12/2026: `fund` = "Quỹ của bạn" (a fund entry waits for this phone's name to confirm,
+    # or someone said an entry this phone wrote is wrong).
+    if "fund" not in cols:
+        cur.execute("ALTER TABLE push_subscriptions ADD COLUMN fund INTEGER NOT NULL DEFAULT 0")
+    # `token_device` = access_tokens.device_key of the phone that turned it on: the push key
+    # (X-Device-Key) and the group key are different, and a khoản quỹ the treasurer wrote for
+    # themself waits for the Trưởng nhóm's phone, found through this column.
+    if "token_device" not in cols:
+        cur.execute("ALTER TABLE push_subscriptions ADD COLUMN token_device TEXT NOT NULL DEFAULT ''")
     # One row per group while its shuttle stock is short for one evening (api/shuttle_alerts.py):
     # which reminders went out, so none is sent twice. Deleted when the stock is fine again.
     cur.executescript(

@@ -74,7 +74,9 @@ def _access_gate(plan: Any, pro_until: Any) -> Dict[str, bool]:
 
 def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
     group_id = access["group_id"]
-    is_owner = access.get("role") == "owner"
+    # The webhook link and API key move money marks: Trưởng nhóm only (18/12/2026), like
+    # connecting / rotating / disconnecting (require_leader).
+    is_owner = access.get("role") == "owner" and bool(access.get("is_leader"))
     cur.execute(
         """
         SELECT h.id, h.member_id, h.hook_token, h.api_key, h.created_at, h.last_event_at,
@@ -130,6 +132,7 @@ def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
         "receivers": receivers,
         "events": events,
         "month_count": int(cur.fetchone()["n"]),
+        "can_manage": is_owner,
         **_access_gate(access.get("plan"), access.get("pro_until")),
     }
 
@@ -261,7 +264,7 @@ def _apply_fund(cur, group_id: int, hook_member: int, ref: str, amount: int, gro
     if not member:
         return "unmatched", "Thành viên không còn trong nhóm"
     cur.execute(
-        "INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date) VALUES (?, ?, 'deposit', ?, ?, ?)",
+        "INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date, source) VALUES (?, ?, 'deposit', ?, ?, ?, 'sepay')",
         (group_id, member_id, amount, "Tự ghi khi tiền về (SePay)", today_vn().isoformat()),
     )
     entry_id = cur.lastrowid

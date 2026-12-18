@@ -9,6 +9,10 @@ and the server sends it when the shared queue (routes_board) puts that name on a
 - 15/12/2026: a row carries what the phone asked for: `turn` ("Đến lượt bạn") and / or `stock`
   ("kho cầu sắp hết", api/shuttle_alerts.py). Each is switched on by its own button; turning
   the last one off deletes the row.
+- 18/12/2026 (mẫu N0–N3): `fund` ("Quỹ của bạn", api/fund_confirm.py) and topic "all" (the
+  switch at the top of the Thông báo page: every topic at once). Fund pushes reach the phone
+  holding the name in Sổ quỹ, so turning `fund` on also claims the name there when the group
+  has a fund (same one-phone-per-name rule as the Sổ quỹ link).
 """
 
 import hashlib
@@ -26,6 +30,7 @@ from rate_limit import SlidingWindowLimiter
 router = APIRouter()
 
 MAX_PER_GROUP = 300
+TOPICS = ("turn", "stock", "fund")
 _push_limiter = SlidingWindowLimiter(limit=30, window_seconds=600)
 OFF = "Báo khi tắt app chưa bật trên máy chủ."
 
@@ -55,11 +60,15 @@ def push_me(access: Dict[str, Any] = Depends(require_access), x_device_key: Opti
     if x_device_key and len(x_device_key.strip()) >= 8:
         with db_cursor() as cur:
             row = _mine(cur, access["group_id"], _device_hash(x_device_key))
+            # Rows from before 18/12/2026 learn which group phone they are on the next open.
+            if row and (row["token_device"] or "") != (access.get("device_key") or ""):
+                cur.execute("UPDATE push_subscriptions SET token_device = ? WHERE id = ?", (access.get("device_key") or "", row["id"]))
     return {
         "enabled": key is not None,
         "public_key": key,
         "subscribed": bool(row and row["turn"]),
         "stock": bool(row and row["stock"]),
+        "fund": bool(row and row["fund"]),
         "member_id": int(row["member_id"]) if row else None,
     }
 
@@ -89,12 +98,16 @@ def push_subscribe(
         # The same phone re-subscribing in this group replaces its old row (other groups keep
         # theirs) and keeps what it had already asked for.
         cur.execute(
-            "SELECT MAX(turn) AS turn, MAX(stock) AS stock FROM push_subscriptions WHERE group_id = ? AND (endpoint = ? OR device_hash = ?)",
+            "SELECT MAX(turn) AS turn, MAX(stock) AS stock, MAX(fund) AS fund FROM push_subscriptions WHERE group_id = ? AND (endpoint = ? OR device_hash = ?)",
             (group_id, payload.endpoint, device),
         )
         had = cur.fetchone()
-        topics = {"turn": bool(had and had["turn"]), "stock": bool(had and had["stock"])}
-        topics[payload.topic] = True
+        topics = {k: bool(had and had[k]) for k in TOPICS}
+        for key in TOPICS if payload.topic == "all" else (payload.topic,):
+            topics[key] = True
+        fund_note = ""
+        if topics["fund"] and payload.topic in ("fund", "all"):
+            fund_note = _claim_fund_name(cur, group_id, payload.member_id, x_device_key, strict=payload.topic == "fund")
         cur.execute(
             "DELETE FROM push_subscriptions WHERE group_id = ? AND (endpoint = ? OR device_hash = ?)",
             (group_id, payload.endpoint, device),
@@ -104,8 +117,8 @@ def push_subscribe(
             raise HTTPException(status_code=409, detail="Nhóm đã có quá nhiều máy bật báo.")
         cur.execute(
             """
-            INSERT INTO push_subscriptions (group_id, member_id, device_hash, endpoint, p256dh, auth, turn, stock)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO push_subscriptions (group_id, member_id, device_hash, endpoint, p256dh, auth, turn, stock, fund, token_device)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 group_id,
@@ -116,10 +129,28 @@ def push_subscribe(
                 payload.keys.auth,
                 int(topics["turn"]),
                 int(topics["stock"]),
+                int(topics["fund"]),
+                access.get("device_key") or "",
             ),
         )
-        record_monetization_event(cur, "push", "subscribe" if payload.topic == "turn" else "subscribe_stock", group_id=group_id)
-    return {"subscribed": topics["turn"], "stock": topics["stock"], "member_id": payload.member_id}
+        record_monetization_event(cur, "push", "subscribe" if payload.topic == "turn" else f"subscribe_{payload.topic}", group_id=group_id)
+    return {"subscribed": topics["turn"], "stock": topics["stock"], "fund": topics["fund"], "fund_note": fund_note, "member_id": payload.member_id}
+
+
+def _claim_fund_name(cur, group_id: int, member_id: int, device_key: Optional[str], strict: bool) -> str:
+    """The fund pushes go to the phone that holds the name in Sổ quỹ: hold it now (when the
+    group has a fund). strict = this was the "Quỹ của bạn" switch itself: say no out loud."""
+    from api.routes_fund import _group_has_fund, claim_name
+
+    if not _group_has_fund(cur, group_id):
+        return ""
+    try:
+        claim_name(cur, group_id, member_id, str(device_key or "").strip()[:64])
+    except HTTPException as err:
+        if strict:
+            raise
+        return str(err.detail)
+    return ""
 
 
 @router.delete("/api/push/subscribe")
@@ -133,13 +164,14 @@ def push_unsubscribe(
     topic = payload.topic if payload else "turn"
     where = "group_id = ? AND (device_hash = ? OR endpoint = ?)"
     args = (access["group_id"], device, endpoint)
+    off = ", ".join(f"{k} = 0" for k in (TOPICS if topic == "all" else (topic,)))
     with db_cursor() as cur:
         # Only the topic asked for goes; a phone with nothing left to be told loses its row.
-        cur.execute(f"UPDATE push_subscriptions SET {topic} = 0 WHERE {where}", args)
-        cur.execute(f"DELETE FROM push_subscriptions WHERE {where} AND turn = 0 AND stock = 0", args)
-        cur.execute(f"SELECT MAX(turn) AS turn, MAX(stock) AS stock FROM push_subscriptions WHERE {where}", args)
+        cur.execute(f"UPDATE push_subscriptions SET {off} WHERE {where}", args)
+        cur.execute(f"DELETE FROM push_subscriptions WHERE {where} AND turn = 0 AND stock = 0 AND fund = 0", args)
+        cur.execute(f"SELECT MAX(turn) AS turn, MAX(stock) AS stock, MAX(fund) AS fund FROM push_subscriptions WHERE {where}", args)
         left = cur.fetchone()
-    return {"subscribed": bool(left and left["turn"]), "stock": bool(left and left["stock"])}
+    return {"subscribed": bool(left and left["turn"]), "stock": bool(left and left["stock"]), "fund": bool(left and left["fund"])}
 
 
 @router.post("/api/push/test")

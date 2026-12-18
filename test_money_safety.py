@@ -267,8 +267,8 @@ def test_only_a_host_picks_who_holds_the_fund():
         grab = client.put("/api/fund/settings", headers=_auth(member), json={"holder_member_id": chi, "monthly_amount": 200000})
         assert grab.status_code == 403 and "thủ quỹ" in grab.json()["detail"]
         assert client.get("/api/fund", headers=_auth(token)).json()["holder"]["member_id"] == hoang
-        # ...but may still suggest another monthly amount with the holder left as is.
-        assert client.put("/api/fund/settings", headers=_auth(member), json={"holder_member_id": hoang, "monthly_amount": 300000}).status_code == 200
+        # 18/12/2026: a plain member phone does not write the fund at all (not even the amount).
+        assert client.put("/api/fund/settings", headers=_auth(member), json={"holder_member_id": hoang, "monthly_amount": 300000}).status_code == 403
         assert client.put("/api/fund/settings", headers=_auth(token), json={"holder_member_id": chi, "monthly_amount": 300000}).status_code == 200
         lines = _log_lines(client, token)
         assert any("Đổi thủ quỹ: chưa có → Hoàng" in line for line in lines)

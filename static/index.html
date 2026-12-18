@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.49" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.49" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.49" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.49" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.50" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.50" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.50" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.50" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -452,6 +452,8 @@
       </div>
 
       <div id="group-pane-money" class="group-pane hidden">
+        <!-- Mẫu Q4 (18/12/2026): "Quỹ của bạn", a page inside Quỹ · Cầu (‹ Quỹ · Cầu goes back) -->
+        <div id="money-subpage" class="group-subpage hidden" aria-live="polite"></div>
         <!-- Quỹ, Kho cầu, Dư / bù, Tự đánh dấu: small tiles like Apple Health (17/12/2026, owner approved
              mockup n3). A tile opens the full card in a sheet (the sheets sit before the other popups). -->
         <div id="money-tiles" class="money-tiles"></div>
@@ -501,24 +503,7 @@
           </div>
 
           <div class="group-actions-grid">
-            <!-- 1. Mã mời (Tần suất dùng cao nhất) -->
-            <div class="group-action-card group-action-invite">
-              <div class="group-action-info">
-                <span class="group-action-label">Mã mời bạn chơi</span>
-                <div class="group-code-row">
-                  <code id="group-invite-code" class="group-code">------</code>
-                  <button id="btn-copy-invite" class="btn-icon-copy" type="button" title="Sao chép mã mời" aria-label="Sao chép mã mời">
-                    <svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                  </button>
-                </div>
-              </div>
-              <button id="btn-share-invite" class="btn btn-primary btn-sm btn-gradient btn-share-invite owner-only" type="button" title="Gửi link mời qua Zalo / Messenger">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-                <span class="btn-text-full">Mời thành viên</span>
-                <span class="btn-text-short">Mời bạn</span>
-              </button>
-            </div>
-
+            <!-- Mã mời: chuyển vào popup "Mời vào nhóm" (nút người+ đầu trang), 18/12/2026. -->
             <!-- 2. Quản lý duyệt máy -->
             <div class="group-action-card group-action-devices owner-only">
               <div class="group-action-info">
@@ -570,6 +555,14 @@
           </details>
         </div>
         <div id="account-card" class="card account-card hidden" aria-live="polite"></div>
+        <!-- Mẫu N2: lối vào trang Thông báo cho máy chưa đăng nhập (đã đăng nhập thì ở ⋯ trên hồ sơ) -->
+        <div id="notify-setup-row" class="ios-list notify-setup-row hidden">
+          <button type="button" class="ios-row">
+            <span class="ios-ico is-mint"><img class="ico" src="/static/img/icons/bell.svg" alt="" aria-hidden="true" /></span>
+            <span class="ios-text"><b>Thông báo</b><small id="notify-setup-sub">Chưa bật</small></span>
+            <span class="ios-chev" aria-hidden="true">›</span>
+          </button>
+        </div>
         <div id="install-card" class="card install-card hidden" aria-live="polite"></div>
         <div id="theme-card" class="card theme-card">
           <h3>Giao diện</h3>
@@ -881,6 +874,34 @@
       <div class="modal-body"><div id="fund-card" class="card fund-card hidden" aria-live="polite"></div></div>
     </div>
   </div>
+  <!-- 18/12/2026 (mẫu Q1–Q3): Lịch sử quỹ có trạng thái xác nhận; xác nhận / báo sai một khoản -->
+  <div id="modal-fund-history" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fund-history-title">
+    <div class="modal-card sheet-form fq-sheet">
+      <div class="modal-head">
+        <h3 id="fund-history-title">Lịch sử quỹ</h3>
+        <button class="icon-close" data-close-modal="modal-fund-history" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="fund-history-body" aria-live="polite"></div></div>
+    </div>
+  </div>
+  <div id="modal-fund-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fund-confirm-title">
+    <div class="modal-card sheet-form fq-sheet">
+      <div class="modal-head">
+        <h3 id="fund-confirm-title">Xác nhận khoản quỹ</h3>
+        <button class="icon-close" data-close-modal="modal-fund-confirm" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="fund-confirm-body" aria-live="polite"></div></div>
+    </div>
+  </div>
+  <div id="modal-fund-dispute" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fund-dispute-title">
+    <div class="modal-card sheet-form fq-sheet">
+      <div class="modal-head">
+        <h3 id="fund-dispute-title">Không đúng ở đâu?</h3>
+        <button class="icon-close" data-close-modal="modal-fund-dispute" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body"><div id="fund-dispute-body"></div></div>
+    </div>
+  </div>
   <!-- Buổi chơi theo 3 bước (H1–H5, owner approved 18/12/2026) -->
   <div id="modal-debts" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-debts-title">
     <div class="modal-card money-sheet">
@@ -1155,8 +1176,8 @@
           </div>
         </div>
 
-        <div class="sf-h">Khách vãng lai</div>
-        <div class="sf-group">
+        <div class="sf-h" id="guest-fee-head">Khách vãng lai</div>
+        <div class="sf-group" id="guest-fee-group">
           <button type="button" class="sf-row sf-tap" id="btn-guest-fee-toggle" aria-expanded="false" aria-controls="guest-fee-fields">
             <span class="sf-ic sf-pink"><img src="/static/img/icons/ticket.svg" alt="" aria-hidden="true" /></span>
             <span class="sf-lbl">Giá khách<small>Tiền sân + cầu · trống thì chia đều</small></span>
@@ -2498,7 +2519,7 @@
           </datalist>
         </details>
 
-        <div class="sf-h">Cọc giữ chỗ</div>
+        <div class="sf-h" id="signup-deposit-head">Cọc giữ chỗ</div>
         <div id="signup-deposit-field" class="signup-deposit-field">
           <div class="sf-group">
             <label class="sf-row sf-pickrow sf-cover" for="input-signup-deposit" data-sf-pick="input-signup-deposit" data-sf-kind="money" data-sf-empty="Không thu">
@@ -3346,7 +3367,10 @@
     <button class="share-sheet-backdrop" type="button" data-close-share aria-label="Đóng"></button>
     <div class="share-sheet-panel">
       <div class="share-sheet-handle"></div>
-      <h3>Mời vào nhóm</h3>
+      <div class="share-head">
+        <h3>Mời vào nhóm</h3>
+        <button type="button" class="share-x" data-close-share aria-label="Đóng">&times;</button>
+      </div>
       <div class="share-role" role="radiogroup" aria-label="Quyền của người được mời">
         <label>
           <input type="radio" name="invite-role" value="member" checked />
@@ -3354,10 +3378,19 @@
         </label>
         <label>
           <input type="radio" name="invite-role" value="owner" />
-          Chủ nhóm
+          Trưởng nhóm
         </label>
       </div>
-      <p id="share-role-note" class="muted small">Người nhận mở link, thấy sẵn mã mời, gõ tên và chờ duyệt.</p>
+      <div class="share-code">
+        <div class="share-code-txt">
+          <span class="share-code-label" id="share-code-label">Mã mời</span>
+          <code id="share-code">------</code>
+        </div>
+        <button type="button" class="share-code-copy" id="share-code-copy" aria-label="Sao chép mã mời">
+          <span class="btn-copy-icon"><svg class="icon-copy-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></span>
+        </button>
+      </div>
+      <p id="share-role-note" class="muted small">Bạn bè mở link là thấy sẵn mã, hoặc tự gõ mã ở màn Vào nhóm, rồi chờ duyệt.</p>
       <p id="share-link-preview" class="share-link-preview"></p>
       <div class="share-apps">
         <button type="button" class="share-app" id="share-zalo">
@@ -3419,13 +3452,14 @@
   </div>
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <div id="match-undo-bar" class="undo-bar hidden" role="status" aria-live="polite">
-    <span class="undo-bar-text" id="match-undo-text"></span>
-    <button type="button" class="undo-bar-btn" id="btn-match-undo">↩ Hoàn tác</button>
+    <span class="toast-ico is-ok undo-ring" aria-hidden="true"><svg class="undo-ring-svg" viewBox="0 0 38 38"><circle cx="19" cy="19" r="17"/><circle class="undo-ring-left" cx="19" cy="19" r="17"/></svg><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+    <span class="undo-bar-text toast-body" id="match-undo-text"></span>
+    <button type="button" class="undo-bar-btn" id="btn-match-undo">Hoàn tác</button>
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.49"></script>
-  <script src="/static/taste.js?v=5.49"></script>
-  <script src="/static/app.js?v=5.49"></script>
+  <script src="/static/vietqr.js?v=5.50"></script>
+  <script src="/static/taste.js?v=5.50"></script>
+  <script src="/static/app.js?v=5.50"></script>
 </body>
 </html>

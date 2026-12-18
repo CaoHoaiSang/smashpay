@@ -18,12 +18,13 @@ import string
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 
-from api.deps import _client_ip, _fund_link_limiter, require_access
+from api import fund_confirm
+from api.deps import _client_ip, _fund_link_limiter
 from api.money_log import actor_of, add_log, fund_line
-from api.routes_fund import _full_overview, _overview, _require_edit, claim_name
-from api.schemas import FundClaimConfirmIn, FundDeviceIn, FundPaidIn, FundPickIn, FundShareIn
+from api.routes_fund import _full_overview, _overview, _require_edit, claim_name, fund_access
+from api.schemas import FundClaimConfirmIn, FundDeviceIn, FundPaidIn, FundPickIn, FundPublicDisputeIn, FundShareIn
 from autopay import note_with_code
 from database import db_cursor
 from monetization import VN_TZ, ascii_note, record_monetization_event, today_vn
@@ -60,11 +61,13 @@ def _new_token(cur) -> str:
 
 
 @router.post("/api/fund/share")
-def share_fund(payload: FundShareIn, access: Dict[str, Any] = Depends(require_access)):
+def share_fund(payload: FundShareIn, access: Dict[str, Any] = Depends(fund_access)):
     """Create the group's Sổ quỹ link (or a new one: the old link stops working and every
     phone picks its name again)."""
     group_id = access["group_id"]
     with db_cursor() as cur:
+        if payload.reset:
+            fund_confirm.ensure_writer(cur, access, "Chỉ thủ quỹ, Trưởng nhóm và Phó nhóm đổi link sổ quỹ.")
         cur.execute("SELECT share_token FROM fund_settings WHERE group_id = ?", (group_id,))
         row = cur.fetchone()
         if row and row["share_token"] and not payload.reset:
@@ -84,10 +87,11 @@ def share_fund(payload: FundShareIn, access: Dict[str, Any] = Depends(require_ac
 
 
 @router.delete("/api/fund/viewers/{member_id}")
-def reopen_member(member_id: int, access: Dict[str, Any] = Depends(require_access)):
+def reopen_member(member_id: int, access: Dict[str, Any] = Depends(fund_access)):
     """"Mở lại": forget which phone opened this member's fund (picked the wrong name,
     new phone). Both the phone and the name are free to pick again."""
     with db_cursor() as cur:
+        fund_confirm.ensure_writer(cur, access, "Chỉ thủ quỹ, Trưởng nhóm và Phó nhóm mở lại tên trong sổ quỹ.")
         cur.execute("DELETE FROM fund_viewers WHERE group_id = ? AND member_id = ?", (access["group_id"], member_id))
         return _overview(cur, access)
 
@@ -106,18 +110,24 @@ def _pending_claim(cur, claim_id: int, group_id: int):
 
 
 @router.post("/api/fund/claims/{claim_id}/confirm")
-def confirm_claim(claim_id: int, payload: FundClaimConfirmIn, access: Dict[str, Any] = Depends(require_access)):
+def confirm_claim(claim_id: int, payload: FundClaimConfirmIn, background: BackgroundTasks, access: Dict[str, Any] = Depends(fund_access)):
     """The holder saw the money arrive: write it as a deposit (amount may be corrected)."""
     _require_edit(access)
     group_id = access["group_id"]
     with db_cursor() as cur:
+        w = fund_confirm.ensure_writer(cur, access)
         claim = _pending_claim(cur, claim_id, group_id)
         amount = int(payload.amount or claim["amount"])
         cur.execute(
-            "INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date) VALUES (?, ?, 'deposit', ?, ?, ?)",
-            (group_id, claim["member_id"], amount, "Báo đã chuyển qua link sổ quỹ", today_vn().isoformat()),
+            "INSERT INTO fund_entries (group_id, member_id, kind, amount, note, entry_date, source, added_by, added_role, added_device) VALUES (?, ?, 'deposit', ?, ?, ?, 'claim', ?, ?, ?)",
+            (group_id, claim["member_id"], amount, "Báo đã chuyển qua link sổ quỹ", today_vn().isoformat(), w["name"], w["role"], w["device"]),
         )
         entry_id = cur.lastrowid
+        if amount != int(claim["amount"]):
+            # The holder wrote a different amount than the person reported: that one waits for them.
+            fund_confirm.stamp_new_entry(cur, entry_id, int(claim["member_id"]), w)
+            cur.execute("UPDATE fund_entries SET source = 'claim' WHERE id = ?", (entry_id,))
+            background.add_task(fund_confirm.notify, group_id, int(entry_id), "ask")
         cur.execute("UPDATE fund_claims SET status = 'done', amount = ?, entry_id = ? WHERE id = ?", (amount, entry_id, claim_id))
         cur.execute("SELECT name FROM members WHERE id = ?", (claim["member_id"],))
         who = cur.fetchone()
@@ -136,10 +146,11 @@ def confirm_claim(claim_id: int, payload: FundClaimConfirmIn, access: Dict[str, 
 
 
 @router.post("/api/fund/claims/{claim_id}/dismiss")
-def dismiss_claim(claim_id: int, access: Dict[str, Any] = Depends(require_access)):
+def dismiss_claim(claim_id: int, access: Dict[str, Any] = Depends(fund_access)):
     """The money did not arrive (or was already written): drop the report."""
     group_id = access["group_id"]
     with db_cursor() as cur:
+        fund_confirm.ensure_writer(cur, access)
         _pending_claim(cur, claim_id, group_id)
         cur.execute("UPDATE fund_claims SET status = 'dismissed' WHERE id = ?", (claim_id,))
         return _overview(cur, access)
@@ -177,9 +188,10 @@ def _device_member(cur, group_id: int, device_key: Optional[str]) -> Optional[in
 
 def _statement(cur, group_id: int, member: Dict[str, Any], code: Optional[str] = None) -> Dict[str, Any]:
     mid = int(member["member_id"])
+    fund_confirm.sweep(cur, group_id)
     cur.execute(
         """
-        SELECT f.kind, f.amount, f.entry_date, f.note, f.session_id, s.title
+        SELECT f.*, s.title
         FROM fund_entries f LEFT JOIN sessions s ON s.id = f.session_id
         WHERE f.group_id = ? AND f.member_id = ?
         ORDER BY f.entry_date DESC, f.id DESC LIMIT ?
@@ -188,11 +200,13 @@ def _statement(cur, group_id: int, member: Dict[str, Any], code: Optional[str] =
     )
     history = [
         {
+            "id": int(r["id"]),
             "kind": r["kind"] if not r["session_id"] else "session",
             "amount": int(r["amount"]),
             "date": r["entry_date"],
             "title": r["title"] or "",
             "note": r["note"] if not r["session_id"] else "",
+            **(fund_confirm.entry_fields(r) if not r["session_id"] else {}),
         }
         for r in cur.fetchall()
     ]
@@ -322,4 +336,42 @@ def cancel_paid(token: str, claim_id: int, payload: FundDeviceIn):
         )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Lần báo này đã được thủ quỹ xử lý.")
+        return _public_view(cur, group, payload.device_key)
+
+
+# ---------- Khoản quỹ chờ xác nhận, trên trang Sổ quỹ (18/12/2026, mẫu Q2–Q3) ----------
+
+
+def _public_entry(cur, token: str, entry_id: int, device_key: str):
+    group = _group_by_token(cur, token)
+    group_id = int(group["id"])
+    fund_confirm.sweep(cur, group_id)
+    entry = fund_confirm.load_entry(cur, group_id, entry_id)
+    fund_confirm.check_answerer(cur, group_id, entry, device_key, None)
+    return group, group_id, entry
+
+
+@router.post("/api/public/fund/{token}/me/entries/{entry_id}/confirm")
+def public_confirm_entry(token: str, entry_id: int, payload: FundDeviceIn):
+    with db_cursor() as cur:
+        group, group_id, entry = _public_entry(cur, token, entry_id, payload.device_key)
+        fund_confirm.confirm_entry(cur, group_id, entry)
+        add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], f"{entry['member_name'] or '?'} (link sổ quỹ)",
+                [fund_line("Xác nhận đúng", entry["kind"], entry["member_name"] or "?", abs(int(entry["amount"])), entry["note"])])
+        record_monetization_event(cur, "fund_confirm", "yes_link", group_id=group_id)
+        return _public_view(cur, group, payload.device_key)
+
+
+@router.post("/api/public/fund/{token}/me/entries/{entry_id}/dispute")
+def public_dispute_entry(token: str, entry_id: int, payload: FundPublicDisputeIn, background: BackgroundTasks, request: Request):
+    with db_cursor() as cur:
+        if not _fund_link_limiter.hit(_client_ip(request)):
+            raise HTTPException(status_code=429, detail="Thử lại sau ít phút nhé.")
+        group, group_id, entry = _public_entry(cur, token, entry_id, payload.device_key)
+        fund_confirm.dispute_entry(cur, entry, payload.amount, payload.note)
+        said = "chưa chuyển" if not payload.amount else f"đã chuyển {payload.amount:,}đ".replace(",", ".")
+        add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], f"{entry['member_name'] or '?'} (link sổ quỹ)",
+                [fund_line("Báo sai", entry["kind"], entry["member_name"] or "?", abs(int(entry["amount"])), entry["note"]) + f" → {said}"])
+        background.add_task(fund_confirm.notify, group_id, entry_id, "dispute")
+        record_monetization_event(cur, "fund_confirm", "no_link", group_id=group_id)
         return _public_view(cur, group, payload.device_key)

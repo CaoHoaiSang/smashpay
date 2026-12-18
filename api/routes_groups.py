@@ -1,5 +1,6 @@
 """Groups: create/join, join requests, devices, invite codes and backups."""
 
+import hashlib
 import os
 import re
 import sqlite3
@@ -540,11 +541,16 @@ def list_devices(access: Dict[str, Any] = Depends(require_owner)):
             """,
             (access["group_id"],),
         )
+        rows = [dict(r) for r in cur.fetchall()]
+        # The leader is a person when they are logged in: every phone of that login leads too
+        # (18/12/2026 — the list showed a logged-in leader's second phone as Phó nhóm).
+        leading = {r["account_id"] for r in rows if r["account_id"] and int(r["is_leader"] or 0) == 1}
         devices = []
-        for row in cur.fetchall():
+        for row in rows:
             label = (row["label"] or "").strip()
             if not label:
                 label = "Chủ nhóm" if row["role"] == "owner" else "Máy đã vào"
+            account = row["account_id"]
             devices.append(
                 {
                     "device_key": row["device_key"],
@@ -552,8 +558,10 @@ def list_devices(access: Dict[str, Any] = Depends(require_owner)):
                     "role": row["role"],
                     "created_at": row["created_at"],
                     "is_current": row["token"] == access["token"],
-                    "logged_in": bool(row["account_id"]),
-                    "is_leader": bool(row["is_leader"]),
+                    "logged_in": bool(account),
+                    "is_leader": bool(row["is_leader"]) or (row["role"] == "owner" and bool(account) and account in leading),
+                    # Phones of one login show as one person; a key, not the account id.
+                    "person": hashlib.sha256(f"{access['group_id']}:{account}".encode()).hexdigest()[:10] if account else "",
                 }
             )
         return devices

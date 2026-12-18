@@ -197,7 +197,7 @@ def test_stock_reminders_are_asked_for_apart_from_the_turn_call(monkeypatch):
         token, ids, gid = _group(client, "CLB Bật Nhắc")
         assert client.get("/api/push/me", headers=_auth(token, DEVICE_AN)).json()["stock"] is False
         out = _subscribe(client, token, DEVICE_AN, ids["An"], "an-stock", topic="stock")
-        assert out == {"subscribed": False, "stock": True, "member_id": ids["An"]}
+        assert out == {"subscribed": False, "stock": True, "fund": False, "fund_note": "", "member_id": ids["An"]}
         # A phone that only asked about the stock is not called to a court.
         assert notify_turns(gid, {ids["An"]: {"court": 1, "key": "d:1:1", "partners": [], "opponents": []}}) == 0 and sent == []
         out = _subscribe(client, token, DEVICE_AN, ids["An"], "an-stock", topic="turn")
@@ -206,11 +206,11 @@ def test_stock_reminders_are_asked_for_apart_from_the_turn_call(monkeypatch):
             cur.execute("SELECT COUNT(*) AS n FROM push_subscriptions WHERE group_id = ?", (gid,))
             assert cur.fetchone()["n"] == 1
         off = client.request("DELETE", "/api/push/subscribe", headers=_auth(token, DEVICE_AN), json={"endpoint": "", "topic": "stock"}).json()
-        assert off == {"subscribed": True, "stock": False}
+        assert off == {"subscribed": True, "stock": False, "fund": False}
         assert client.get("/api/push/me", headers=_auth(token, DEVICE_AN)).json()["subscribed"] is True
         # The old app sends no topic: that is the turn call; nothing left means the row goes.
         off = client.request("DELETE", "/api/push/subscribe", headers=_auth(token, DEVICE_AN), json={"endpoint": ""}).json()
-        assert off == {"subscribed": False, "stock": False}
+        assert off == {"subscribed": False, "stock": False, "fund": False}
         with db_cursor() as cur:
             cur.execute("SELECT COUNT(*) AS n FROM push_subscriptions WHERE group_id = ?", (gid,))
             assert cur.fetchone()["n"] == 0
