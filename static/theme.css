@@ -7251,7 +7251,7 @@ html[data-theme="dark"] .sd-changed-ico { background: rgba(255, 255, 255, 0.08);
 .fd-amount { position: relative; padding: 16px 14px 14px; border-radius: 22px; background: var(--group); text-align: center; }
 .fd-amount > small { display: block; font-size: 14px; font-weight: 650; color: var(--text-2); }
 .fd-num { display: inline-flex; align-items: baseline; justify-content: center; max-width: 100%; margin: 4px 0 2px; }
-#fund-diff-body .fd-input { width: 6ch; min-width: 2ch; max-width: 100%; height: auto; min-height: 0; margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; font: inherit; font-size: 44px !important; font-weight: 900; letter-spacing: -0.02em; text-align: right; color: var(--text); outline: none; }
+#fund-diff-body .fd-input { width: 6ch; text-align: center; min-width: 2ch; max-width: 100%; height: auto; min-height: 0; margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; font: inherit; font-size: 44px !important; font-weight: 900; letter-spacing: -0.02em; color: var(--text); outline: none; }
 .fd-unit { font-size: 40px; font-weight: 900; color: var(--text); }
 .fd-chips { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .fd-chip { height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--chip); font: inherit; font-size: 14px; font-weight: 750; color: var(--text-2); cursor: pointer; }
@@ -7259,7 +7259,7 @@ html[data-theme="dark"] .sd-changed-ico { background: rgba(255, 255, 255, 0.08);
 .fd-effect { display: grid; grid-template-columns: 34px 1fr; gap: 10px; margin-top: 14px; padding: 14px; border-radius: 20px; }
 .fd-effect .ico, .fd-effect img { width: 34px; height: 34px; }
 .fd-effect > span { display: flex; flex-direction: column; gap: 3px; }
-.fd-effect b { font-size: 15.5px; }
+.fd-effect b { font-size: 15.5px; line-height: 1.3; text-wrap: balance; }
 .fd-effect small { font-size: 13.5px; line-height: 1.45; }
 .fd-effect .fd-bal { margin-top: 4px; font-size: 14px; font-weight: 750; }
 .fd-effect .fd-bal s { opacity: 0.55; font-weight: 600; }
@@ -7267,4 +7267,4 @@ html[data-theme="dark"] .sd-changed-ico { background: rgba(255, 255, 255, 0.08);
 .fd-effect.is-less { background: #fff3d6; color: #6b4300; }
 html[data-theme="dark"] .fd-effect.is-less { background: rgba(255, 196, 77, 0.15); color: #ffe7b3; }
 .fd-save { width: 100%; margin-top: 16px; }
-.fd-foot { margin: 10px 0 2px; text-align: center; font-size: 13px; color: var(--text-2); }
+.fd-foot { margin: 10px 0 0; padding-bottom: max(10px, env(safe-area-inset-bottom)); text-align: center; font-size: 13px; color: var(--text-2); }

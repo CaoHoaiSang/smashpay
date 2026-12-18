@@ -32437,12 +32437,15 @@ function renderFundDiff(keepInput = false) {
     s.from_name
   )}, khỏi trả lại tiền lẻ.</p>
     <div class="fd-amount"><small>${escapeHtml(s.to_name)} đã nhận của ${escapeHtml(s.from_name)}</small>
-      <span class="fd-num"><input type="text" inputmode="numeric" id="fd-value" class="fd-input" value="${v ? vnd(v).replace("đ", "") : ""}" style="width:${Math.max(2, (v ? vnd(v).length - 1 : 1)) + 0.3}ch" aria-label="Số tiền đã nhận" autocomplete="off" /><span class="fd-unit">đ</span></span>
+      <span class="fd-num"><input type="text" inputmode="numeric" id="fd-value" class="fd-input" value="${v ? vnd(v).replace("đ", "") : ""}" aria-label="Số tiền đã nhận" autocomplete="off" /><span class="fd-unit">đ</span></span>
       <div class="fd-chips">${chips}</div></div>
     <div id="fd-effect">${effect}</div>
     <button type="button" class="btn btn-primary sf-submit fd-save" data-fd-save ${v && !fundDiffState.busy ? "" : "disabled"}>${escapeHtml(fundDiffState.busy ? "Đang lưu…" : label)}</button>
     <p class="fd-foot">Lỡ ghi sai thì bấm Bỏ đánh dấu — dòng quỹ này tự xoá.</p>`;
-  if (!keepInput) return void (box.innerHTML = html);
+  if (!keepInput) {
+    box.innerHTML = html;
+    return fitFundDiffInput(box.querySelector("#fd-value"));
+  }
   // While typing: keep the field (and the caret), redraw the rest.
   const tmp = document.createElement("div");
   tmp.innerHTML = html;
@@ -32450,6 +32453,18 @@ function renderFundDiff(keepInput = false) {
   box.querySelector("#fd-effect").innerHTML = tmp.querySelector("#fd-effect").innerHTML;
   const btn = box.querySelector("[data-fd-save]");
   btn.outerHTML = tmp.querySelector("[data-fd-save]").outerHTML;
+}
+
+// The amount field is exactly as wide as its digits, so "100.000đ" sits in the middle (M2).
+function fitFundDiffInput(input) {
+  if (!input) return;
+  const probe = document.createElement("span");
+  const cs = getComputedStyle(input);
+  probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+  probe.textContent = input.value || "0";
+  document.body.appendChild(probe);
+  input.style.width = `${Math.ceil(probe.getBoundingClientRect().width) + 2}px`;
+  probe.remove();
 }
 
 async function saveFundDiff() {
@@ -32491,7 +32506,7 @@ function bindFundDiff() {
     if (e.target.id !== "fd-value") return;
     formatMoneyField(e.target);
     fundDiffState.value = moneyDigits(e.target.value);
-    e.target.style.width = `${Math.max(2, e.target.value.length) + 0.3}ch`;
+    fitFundDiffInput(e.target);
     renderFundDiff(true);
   });
 }
