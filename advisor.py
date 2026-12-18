@@ -423,7 +423,8 @@ def recommend(raw_answers: Optional[Dict[str, Any]], catalog: Dict[str, Any], li
         return 1 if _brand_matches(r.get("brand", ""), brand_pref) and r["score"] >= BRAND_MIN_SCORE else 0
 
     # A chosen brand goes first; other brands only fill the list when that brand runs short.
-    fitting.sort(key=lambda r: (brand_first(r), r["score"], -r["price_vnd"][0]), reverse=True)
+    # On a tie the cheaper racket first; an unknown price (new product) goes after the known ones.
+    fitting.sort(key=lambda r: (brand_first(r), r["score"], -((r.get("price_vnd") or [0])[0] or 10**9)), reverse=True)
     upgrades.sort(key=lambda r: (brand_first(r), r["score"]), reverse=True)
     picks = _diverse(fitting, limit, same_brand_cap=limit if answers["brand"] != "any" else 2)
     best_now = picks[0]["score"] if picks else 0
