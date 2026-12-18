@@ -7967,3 +7967,22 @@ html[data-theme="dark"] .pf-av.is-grey { background: rgba(255, 255, 255, 0.22); 
 .scan-odd-warn { padding: 12px 14px; border-radius: 16px; background: rgba(255, 196, 77, 0.18); text-align: left; font-size: 14.5px; line-height: 1.5; color: #ffd98a; }
 .scan-odd-warn b { color: #ffe9b8; }
 .scan-again { width: 100%; height: 54px; }
+
+/* §47 T1–T4 (19/12/2026): cài đặt của máy ở nút tròn góc trên; Nhóm → Cài đặt chỉ còn việc của nhóm */
+body:not(.group-locked) #group-pane-setup #account-card,
+body:not(.group-locked) #group-pane-setup #notify-setup-row,
+body:not(.group-locked) #group-pane-setup #install-card,
+body:not(.group-locked) #group-pane-setup #theme-card { display: none !important; }
+.moved-note { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 11px 12px 11px 14px; border-radius: 16px; background: var(--mint-bg); color: var(--mint-text); font-size: 14px; line-height: 1.45; }
+.moved-note b { color: var(--mint-text); }
+.moved-note button { flex: none; width: 28px; height: 28px; margin-left: auto; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.pfm-login { display: flex; gap: 14px; align-items: flex-start; margin: 6px 0 10px; padding: 16px; border-radius: 22px; background: linear-gradient(150deg, rgba(150, 240, 210, 0.5), rgba(170, 215, 255, 0.45)); }
+.pfm-login-ico { flex: none; width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; background: rgba(255, 255, 255, 0.7); color: var(--text-2); }
+.pfm-login-ico svg { width: 26px; height: 26px; }
+.pfm-login b { display: block; font-size: 17px; color: var(--text); }
+.pfm-login p { margin: 4px 0 12px; font-size: 14px; line-height: 1.45; color: var(--text-2); }
+html[data-theme="dark"] .pfm-login { background: linear-gradient(150deg, rgba(52, 224, 181, 0.16), rgba(90, 169, 255, 0.14)); }
+html[data-theme="dark"] .pfm-login-ico { background: rgba(255, 255, 255, 0.1); }
+.pfm-free { margin: 0 4px 6px; font-size: 13.5px; color: var(--text-2); }
+.pfm-free b, .pfm-note b { color: var(--text); }
+.pfm-note { margin: 8px 4px 4px; font-size: 13.5px; line-height: 1.45; color: var(--text-2); }

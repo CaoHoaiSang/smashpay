@@ -2658,6 +2658,7 @@ function setGroupSub(sub, opts = {}) {
     .querySelectorAll("[data-group-sub]")
     .forEach((b) => b.setAttribute("aria-selected", b.dataset.groupSub === navState.groupSub ? "true" : "false"));
   GROUP_SUBS.forEach((s) => document.getElementById(`group-pane-${s}`)?.classList.toggle("hidden", !all && s !== navState.groupSub));
+  if (navState.groupSub === "setup" && state.group) renderMovedNote();
   if (opts.toTop) {
     // Scrolled down inside one tab: the next one starts at its top, right under the tab bar.
     const pane = document.getElementById(`group-pane-${navState.groupSub}`);
@@ -4116,6 +4117,7 @@ async function initApp() {
   bindAvatarEvents();
   bindClaimEvents();
   bindScanner();
+  document.querySelector("[data-moved-x]")?.addEventListener("click", dismissMovedNote);
   initScoreboard();
   renderTabPlaceholders();
   loadMonetizationConfig();
@@ -30197,9 +30199,40 @@ function renderTopMe() {
   }
 }
 
+// T4 (19/12/2026): Nhóm → Cài đặt keeps only what changes the whole group. A mint line says where
+// Thông báo, Giao diện, Cài app went — for 14 days or until ×.
+const MOVED_NOTE_KEY = "smashpay.movedNote";
+
+function renderMovedNote() {
+  const el = document.getElementById("moved-note");
+  if (!el) return;
+  let first = "";
+  try {
+    first = localStorage.getItem(MOVED_NOTE_KEY) || "";
+  } catch (_) {}
+  if (first === "x") return el.classList.add("hidden");
+  if (!first) {
+    first = localIsoDate();
+    try {
+      localStorage.setItem(MOVED_NOTE_KEY, first);
+    } catch (_) {}
+  }
+  const days = (Date.parse(localIsoDate()) - Date.parse(first)) / 86400000;
+  el.classList.toggle("hidden", !(days >= 0 && days < 14));
+}
+
+function dismissMovedNote() {
+  try {
+    localStorage.setItem(MOVED_NOTE_KEY, "x");
+  } catch (_) {}
+  renderMovedNote();
+}
+
 function openTopMe() {
+  // T1 (19/12/2026): not logged in → "Cài đặt của bạn" (log in + this phone's settings),
+  // not the log-in page straight away: notifications, look and install belong to the phone.
   if (!loginState.account) {
-    openLogin("me");
+    openPfMore();
     return;
   }
   openProfilePage();
@@ -30725,8 +30758,40 @@ function openPfMore() {
   const seg = [["auto", "Tự động"], ["light", "Sáng"], ["dark", "Tối"]]
     .map(([k, label]) => `<button type="button" role="radio" data-theme-pick="${k}" aria-checked="${pref === k}">${label}</button>`)
     .join("");
+  const machine = `<div class="sf-h">Máy này</div>
+    <div class="sf-group">
+      ${
+        notifyAvailable() && notifyRows().length
+          ? `<button type="button" class="sf-row sf-tap" data-pfm="notify"><span class="sf-ic sf-mint"><img src="/static/img/icons/bell.svg" alt="" /></span>
+              <span class="sf-lbl"><b>Thông báo${notifyIsNew() ? `<span class="nt-new">MỚI</span>` : ""}</b><small>${escapeHtml(notifyStatusLine())}</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+          : ""
+      }
+      <div class="sf-row"><span class="sf-lbl"><b>Giao diện</b></span><span class="pfm-seg" role="radiogroup" aria-label="Giao diện">${seg}</span></div>
+      ${
+        canInstall
+          ? `<button type="button" class="sf-row sf-tap" data-pfm="install" data-how="${platform === "prompt" ? "prompt" : "sheet"}"><span class="sf-ic sf-mint"><img src="/static/img/icons/phone.svg" alt="" /></span>
+              <span class="sf-lbl"><b>Cài SmashPay lên màn hình</b></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+          : ""
+      }
+    </div>
+    <p class="pfm-note">Ba mục này <b>chỉ ở máy này</b>: đổi điện thoại, đổi trình duyệt thì đặt lại. Không theo nhóm, không theo tài khoản.</p>`;
+  const head = `<div class="avp-head"><span></span><h3 id="pfs-title">Cài đặt của bạn</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>`;
+  if (!loginState.account) {
+    // T1: a phone that is not logged in — log in (optional) + this phone's settings
+    document.getElementById("pfs-body").innerHTML = `${head}
+    <div class="pfm-login">
+      <span class="pfm-login-ico" aria-hidden="true">${TOP_ME_GUEST}</span>
+      <div><b>Chưa đăng nhập</b><p>Đăng nhập để có hồ sơ, giữ tên của bạn trong nhóm, mở lại nhóm trên máy khác.</p>
+      <button type="button" class="btn btn-primary btn-sm" data-pfm="login">Đăng nhập</button></div>
+    </div>
+    <p class="pfm-free">Trả tiền, xem nhóm, nhận thông báo <b>không cần đăng nhập</b>.</p>
+    ${machine}`;
+    openModal("modal-pf-story");
+    trackMonetizationEvent("profile_view", "settings_guest");
+    return;
+  }
   document.getElementById("pfs-body").innerHTML = `
-    <div class="avp-head"><span></span><h3 id="pfs-title">Cài đặt của bạn</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>
+    ${head}
     <div class="sf-h">Tài khoản</div>
     <div class="sf-group">
       <div class="sf-row"><span class="sf-ic pfm-mark">${mark}</span><span class="sf-lbl"><b>${escapeHtml(acc.name || profileState.data?.name || "Bạn")}</b>
@@ -30757,22 +30822,7 @@ function openPfMore() {
         <p>Ảnh bìa và Tin đã ghim chỉ hiện trên hồ sơ này. Xoá tài khoản đăng nhập là xoá hết.</p>
       </div>
     </div>
-    <div class="sf-h">Máy này</div>
-    <div class="sf-group">
-      ${
-        notifyAvailable() && notifyRows().length
-          ? `<button type="button" class="sf-row sf-tap" data-pfm="notify"><span class="sf-ic sf-mint"><img src="/static/img/icons/bell.svg" alt="" /></span>
-              <span class="sf-lbl"><b>Thông báo${notifyIsNew() ? `<span class="nt-new">MỚI</span>` : ""}</b><small>${escapeHtml(notifyStatusLine())}</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`
-          : ""
-      }
-      <div class="sf-row"><span class="sf-lbl"><b>Giao diện</b></span><span class="pfm-seg" role="radiogroup" aria-label="Giao diện">${seg}</span></div>
-      ${
-        canInstall
-          ? `<button type="button" class="sf-row sf-tap" data-pfm="install" data-how="${platform === "prompt" ? "prompt" : "sheet"}"><span class="sf-ic sf-mint"><img src="/static/img/icons/phone.svg" alt="" /></span>
-              <span class="sf-lbl"><b>Cài SmashPay lên màn hình</b></span><span class="sf-chev" aria-hidden="true">›</span></button>`
-          : ""
-      }
-    </div>
+    ${machine}
     <div class="pfm-acts">
       <button type="button" class="btn btn-secondary" data-pfm="logout">Đăng xuất</button>
       <button type="button" class="btn btn-secondary pfm-del" data-pfm="delete">Xoá tài khoản</button>
@@ -30793,6 +30843,7 @@ function onPfmClick(el) {
   if (what === "delete") return void deleteLoginAccount();
   closeModal("modal-pf-story");
   if (what === "add-login") openLogin("add");
+  else if (what === "login") openLogin("me");
   else if (what === "install") {
     if (el.dataset.how === "prompt") runInstallPrompt("profile");
     else openInstallSheet("profile");
