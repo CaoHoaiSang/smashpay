@@ -1,4 +1,4 @@
-"""Nhóm dùng những gì: eleven switches for the whole group.
+"""Nhóm dùng những gì: twelve switches for the whole group (share_data = Góp số liệu ẩn danh, đợt 2).
 
 The app hides the cards of a switch that is off. Nothing is deleted and these routes do
 not block the feature's own API. parking / stock / buy are the price book's parking_mode
@@ -34,8 +34,9 @@ FEATURE_KEYS = (
     "autopay",
     "ranking",
     "tournaments",
+    "share_data",
 )
-STORED_KEYS = ("guest_fee", "round", "fund", "passes", "deposit", "autopay", "ranking", "tournaments")
+STORED_KEYS = ("guest_fee", "round", "fund", "passes", "deposit", "autopay", "ranking", "tournaments", "share_data")
 
 
 class FeaturesIn(BaseModel):
@@ -83,7 +84,18 @@ def _guess_stored(cur, group_id: int) -> Dict[str, bool]:
         "tournaments": tournaments,
         # Làm tròn tiền chuyển (18/12/2026): off until a leader turns it on.
         "round": False,
+        # Góp số liệu ẩn danh (đợt 2): on unless the group turns it off (owner approved).
+        "share_data": True,
     }
+
+
+def shares_data(features_text: Any) -> bool:
+    """Whether a group's numbers may go into the anonymous market report (api/routes_market.py)."""
+    try:
+        parsed = json.loads(features_text or "{}")
+    except ValueError:
+        parsed = {}
+    return not (isinstance(parsed, dict) and parsed.get("share_data") is False)
 
 
 def _price_flags(book: Dict[str, Any]) -> Dict[str, bool]:

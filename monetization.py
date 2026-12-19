@@ -43,6 +43,9 @@ ALLOWED_EVENT_TYPES = frozenset(
         "voice",
         "gear",
         "body",
+        "passport",  # Đợt 2: open (the server records share_on / share_off / signup itself)
+        "challenge",  # Đợt 2: open / copy_code (join / leave / give are recorded by the server)
+        "group_buy",  # Đợt 2: open (orders are recorded by the server)
         "advisor_click",
         "pairing_open",
         "signup_share",
@@ -685,6 +688,7 @@ FEATURE_SWITCHES = (
     "host_login",  # Đợt 7: a host who logged in once must be logged in for owner actions
     "autopay",  # Đợt 8.10: new SePay connections (groups already connected keep working)
     "tiktok_shop",  # 19/12/2026: "Xem trên TikTok Shop" buttons (api/tiktok_links.py); off until ACCESSTRADE approves the campaign
+    "group_buy",  # đợt 2: Mua chung cầu theo thùng (api/routes_group_buy.py); off until a lawyer says gathering orders is fine
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 # Bank apps the "Mở app ngân hàng" picker offers, most used first. Taken from VietQR's own

@@ -620,7 +620,7 @@ async function apiCall(url, options = {}) {
   if (writing) state.saving = true;
   // Fund routes show a phone only its own money; the shuttle count of an evening carries the
   // key so the phone that recorded it is not pushed the "kho sắp hết" it already shows.
-  const phone = /^\/api\/(fund|sessions\/\d+\/shuttles)/.test(String(url)) ? { "X-Device-Key": signupDeviceKey() } : {};
+  const phone = /^\/api\/(fund|group-buy|sessions\/\d+\/shuttles)/.test(String(url)) ? { "X-Device-Key": signupDeviceKey() } : {};
   // "X-SmashPay-App": routes that act on the login cookie (your own account number) only
   // answer the app itself, never a form on another site.
   const headers = authHeaders({ "Content-Type": "application/json", "X-SmashPay-App": "1", ...phone, ...(options.headers || {}) });
@@ -2474,7 +2474,7 @@ function bellItems() {
   }
   items.push(...leaderBellItems());
   items.push(...fundBellItems());
-  items.push(...gearBellItems(), ...bodyBellItems());
+  items.push(...gearBellItems(), ...bodyBellItems(), ...shareDataBellItems());
   (noticeState.list || []).forEach((n) => {
     const section = bellSectionOf(n);
     const unread = !(log[n.id] || {}).seen;
@@ -6499,6 +6499,9 @@ function renderShuttleCard() {
     return;
   }
   card.classList.remove("hidden");
+  // Đợt 2 (mockup O3): the group-buy order sits above the stock while it is on its way.
+  renderGroupBuyOrder();
+  if (buyState.groupId !== state.group.id || Date.now() - buyState.at > 120000) loadGroupBuy();
   const d = shuttleData();
   const head = (sub) => `
     <div class="fund-head">
@@ -6698,6 +6701,7 @@ function renderShuttleLowModal() {
         }</span>
       </div>
     </div>
+    ${groupBuyLowHtml(d)}
     ${facts.length ? `<div class="sf-h">Chuẩn bị buổi tới</div><ul class="shuttle-low-facts ios-list">${facts.map((f) => `<li class="ios-row">${f}</li>`).join("")}</ul>` : ""}
     <p class="sf-note">Ghi số ống và giá lần này (giá đổi thì sửa luôn) để kho và tiền cầu các buổi sau đúng.</p>
     <div class="shuttle-low-more">
@@ -6717,6 +6721,7 @@ function openShuttleLowModal(source) {
   if (!shuttleData()) return;
   renderShuttleLowModal();
   openModal("modal-shuttle-low");
+  loadGroupBuy().then(() => renderShuttleLowModal());
   trackMonetizationEvent("shuttle_alert", `show_${source || "card"}`);
 }
 
@@ -8494,14 +8499,16 @@ function handleSignupFriendsClick(e) {
 document.addEventListener("click", handleSignupFriendsClick);
 
 function signupProfileHtml(s) {
-  if (!signupWantsProfile(s)) return "";
+  const pass = signupPassportHtml();
+  if (!signupWantsProfile(s)) return pass ? `<div class="signup-profile">${pass}</div>` : "";
   const p = signupProfile();
   const chip = (attr, value, label, on) =>
     `<button type="button" class="pick-chip ${on ? "active" : ""}" data-${attr}="${value}" aria-pressed="${on ? "true" : "false"}">${label}</button>`;
   return `<div class="signup-profile">
       <div class="pick-row" data-profile-gender>${chip("pg", "m", "Nam", p.gender === "m")}${chip("pg", "f", "Nữ", p.gender === "f")}</div>
-      <div class="pick-row pick-row-scroll" data-profile-level>${LEVEL_SCALE.map((l) => chip("pl", l, l, p.level === l)).join("")}</div>
-      <small class="muted">Trình của bạn (tự chọn, chỉ trưởng nhóm thấy) · ${escapeHtml(
+      ${pass}
+      <div class="pick-row pick-row-scroll${pass ? " hidden" : ""}" data-profile-level>${LEVEL_SCALE.map((l) => chip("pl", l, l, p.level === l)).join("")}</div>
+      <small class="muted${pass ? " hidden" : ""}" data-profile-level-note>Trình của bạn (tự chọn, chỉ trưởng nhóm thấy) · ${escapeHtml(
         recruitLevelText(s) ? `buổi này tuyển ${recruitLevelText(s)}` : "chọn để nhóm chia cặp cân sức"
       )}</small>
     </div>`;
@@ -9310,7 +9317,11 @@ function renderSignupManage() {
       <span class="signup-person">${escapeHtml(e.name)}${e.with ? ` <small class="signup-with">· đi cùng ${escapeHtml(e.with)}</small>` : ""}${
         e.promoted ? ` <span class="signup-promo-pill">vừa có chỗ</span>` : ""
       }${
-        e.gender || e.level
+        e.passport
+          ? ` <button type="button" class="signup-level-pill is-passport ${e.off_level ? "is-off" : ""}" data-signup-passport="${s.id}:${e.id}" aria-label="Xem trình độ của ${escapeHtml(e.name)}">${escapeHtml(
+              [e.gender === "f" ? "Nữ" : e.gender === "m" ? "Nam" : "", e.passport.label].filter(Boolean).join(" · ")
+            )} ✓ hộ chiếu${e.off_level ? " · lệch trình" : ""}</button>`
+          : e.gender || e.level
           ? ` <span class="signup-level-pill ${e.off_level ? "is-off" : ""}" title="${e.off_level ? "Lệch trình buổi này" : "Trình tự chọn"}">${escapeHtml(
               [e.gender === "f" ? "Nữ" : e.gender === "m" ? "Nam" : "", e.level].filter(Boolean).join(" · ")
             )}${e.off_level ? " · lệch trình" : ""}</span>`
@@ -12153,6 +12164,13 @@ async function openPublicSignup(token) {
   }
   renderPublicSignup();
   loadSignupMine();
+  loadPassport(true).then((p) => {
+    if (!p || !p.share || !p.label || !signupState.publicData) return;
+    const typed = document.querySelector("[data-signup-public-add] input")?.value || "";
+    renderPublicSignup();
+    const input = document.querySelector("[data-signup-public-add] input");
+    if (input && typed) input.value = typed;
+  });
 }
 
 // This phone's own places: confirmed?, deposit owed (the "2 lần thì phải cọc" rule is only
@@ -12392,7 +12410,7 @@ async function submitPublicSignup(input) {
     const companions = [...(form?.querySelectorAll("[data-friend-name]") || [])].map((el) => el.value.trim());
     const res = await api(`/api/public/signups/${s.token}/entries`, {
       method: "POST",
-      body: JSON.stringify({ name, device_key: signupDeviceKey(), gender, level, companions }),
+      body: JSON.stringify({ name, device_key: signupDeviceKey(), gender, level, companions, passport: Boolean(form?.querySelector("[data-passport-attach]")?.checked) }),
     });
     signupState.publicData = res;
     signupState.gaveUp = null;
@@ -19945,7 +19963,11 @@ function renderPairingResult(data) {
   }
   const name = (p) =>
     `<span class="pairing-name">${escapeHtml(p.name || pairingMemberName(p.id))}${
-      Number(p.matches) === 0 ? `<small title="Chưa có trận nào, tạm tính 1000 điểm">mới</small>` : ""
+      p.passport
+        ? `<small title="Hộ chiếu trình độ: tạm tính ${Number(p.rating) || ""} điểm tới khi đủ 5 trận ở nhóm này">${escapeHtml(p.passport)} ✓</small>`
+        : Number(p.matches) === 0
+        ? `<small title="Chưa có trận nào, tạm tính 1000 điểm">mới</small>`
+        : ""
     }</span>`;
   const label = data.locked ? `Lượt ${data.round}` : `Lượt ${data.round + 1} · chưa chốt`;
   box.innerHTML = `
@@ -27699,6 +27721,7 @@ function renderStatsRings() {
 
 // Tích cầu: one row with a bar under the rings (not a story, owner approved mockup s1).
 function renderPointsRow() {
+  renderChallengeRow();
   const box = document.getElementById("stats-points-row");
   if (!box) return;
   const d = state.group && pointsState.groupId === state.group.id ? pointsState.data : null;
@@ -30630,6 +30653,7 @@ function renderProfilePage() {
         ? `<div class="pf-chips pf-chips-wrap">${lead ? `<span>${PF_ICON.chart} ${escapeHtml(lead)}</span>` : ""}${free ? `<span>${PF_ICON.clock} ${escapeHtml(free)}</span>` : ""}</div>`
         : ""
     }
+    ${pfPassportRowHtml()}
     <div class="pf-tabs" role="tablist">
       <button type="button" role="tab" data-pf-tab="tin" aria-label="Tin" aria-selected="${pfState.tab === "tin"}">${PF_ICON.grid}</button>
       <button type="button" role="tab" data-pf-tab="loi" aria-label="Lối chơi" aria-selected="${pfState.tab === "loi"}">${PF_ICON.racket}</button>
@@ -31444,6 +31468,7 @@ function bindAvatarEvents() {
       else if (what === "host") openHostPreview();
       else if (what === "cover") openCoverPicker();
       else if (what === "photos") openPhotoSheet();
+      else if (what === "passport") openPassport();
       else if (what === "avatar-tap") onPfAvatarTap();
       else if (what === "add-tin") pfAddTin();
       else if (what === "avatar") openAvatarPicker({ type: "profile", memberId: claimIsMine(getMe()) ? getMe() : 0 });
@@ -33785,6 +33810,8 @@ const GROUP_FEATURES = [
   ["Tiền buổi chơi", [["parking", "Gửi xe", "ticket", "is-amber"], ["guest_fee", "Khách vãng lai trả giá riêng", "scorecard", "is-lilac"], ["stock", "Kho cầu (mua theo ống)", "tube", "is-mint"], ["buy", "Mua cầu ở sân", "", "is-sky"], ["round", "Làm tròn tiền chuyển", "piggy", "is-rose", "Mỗi người chuyển số chẵn nghìn"]]],
   ["Tiền chung", [["fund", "Quỹ nhóm", "piggy", "is-rose"], ["passes", "Thẻ 10 buổi · gói tháng", "calendar", "is-sky"], ["deposit", "Cọc giữ chỗ", "shield", "is-amber"], ["autopay", "Tự đánh dấu khi tiền về", "autopay", "is-mint"]]],
   ["Trên sân", [["ranking", "Xếp hạng & chia cặp", "pairs", "is-lilac"], ["tournaments", "Giải đấu", "medal", "is-amber"]]],
+  // Đợt 2 (mockup I1): on unless the group turns it off; only ever summed with ≥ 10 other groups.
+  ["Góp cho SmashPay", [["share_data", "Góp số liệu ẩn danh", "chart", "is-sky", "Giá và loại cầu nhóm mua, số quả mỗi buổi. Chỉ cộng gộp với ít nhất 10 nhóm khác — không có tên nhóm, tên người."]]],
 ];
 const featureState = { groupId: null, data: null, busy: false };
 
@@ -33858,6 +33885,7 @@ function subpageHead(title, sub) {
 async function renderFeaturesPage() {
   const box = document.getElementById("group-subpage");
   if (!box) return;
+  const fresh = !shareDataSeen();
   const draw = () => {
     const can = sdIsOwner();
     box.innerHTML =
@@ -33871,9 +33899,11 @@ async function renderFeaturesPage() {
             const more =
               key === "round" && on
                 ? `<div class="gs-round"><b>Lên nghìn</b><small>61.667đ → 62.000đ. Người nhận tiền dư tối đa 999đ mỗi người chuyển — người ứng tiền không bao giờ lỗ. Buổi đã chốt hoặc đã có người trả giữ nguyên số cũ; trừ quỹ nhóm vẫn tính đúng số lẻ.</small></div>`
+                : key === "share_data"
+                ? shareDataMoreHtml()
                 : "";
             return `<label class="ios-row gs-row${sub ? " has-sub" : ""}"><span class="ios-ico ${tone}">${art}</span>
-              <span class="ios-text"><b>${escapeHtml(label)}${key === "deposit" ? ` <span class="gs-pro">PRO</span>` : ""}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>
+              <span class="ios-text"><b>${escapeHtml(label)}${key === "deposit" ? ` <span class="gs-pro">PRO</span>` : ""}${key === "share_data" && fresh ? ` <span class="gs-new">MỚI</span>` : ""}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>
               <input type="checkbox" class="sf-switch gs-switch" data-feature="${key}" ${on ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(label)}" /></label>${more}`;
           })
           .join("")}</div>`
@@ -33881,6 +33911,7 @@ async function renderFeaturesPage() {
       (can ? "" : `<p class="gs-note">Chỉ Trưởng nhóm, Phó nhóm đổi được.</p>`);
   };
   draw();
+  markShareDataSeen();
   await Promise.all([loadGroupFeatures(), loadPriceBook()]);
   if (box.dataset.kind === "features" && !box.classList.contains("hidden")) draw();
 }
@@ -33905,6 +33936,7 @@ async function saveGroupFeature(key, on) {
       return showToast(on ? "Đã bật làm tròn lên nghìn\nBuổi chưa chốt đổi ngay, buổi đã chốt giữ số cũ" : "Đã tắt làm tròn\nBuổi chưa chốt về số lẻ chính xác");
     }
     if (state.current) renderCurrentSession();
+    if (key === "share_data") return showToast(on ? "Nhóm góp số liệu ẩn danh\nChỉ cộng gộp với ít nhất 10 nhóm khác" : "Đã tắt góp số liệu\nTừ nay số liệu nhóm không vào báo cáo");
     showToast(on ? "Đã bật cho cả nhóm" : "Đã tắt cho cả nhóm\nDữ liệu cũ vẫn giữ, bật lại là thấy");
   } catch (err) {
     showToast(err.message);
@@ -36313,4 +36345,803 @@ document.addEventListener("change", (e) => {
 });
 document.addEventListener("submit", (e) => {
   if (e.target?.id === "form-gear-edit") submitGearEdit(e);
+});
+
+// ===================== Đợt 2 (19/12/2026, owner approved mockups P, C, O, I) =====================
+// Hộ chiếu trình độ · Thử thách tháng có nhà tài trợ · Mua chung cầu theo thùng · Góp số liệu ẩn danh.
+
+const W2_TICK = `<span class="sf-ic pt-ic" aria-hidden="true">✓</span>`;
+const W2_WARN = `<span class="sf-ic pt-ic is-warn" aria-hidden="true">!</span>`;
+const W2_DOT = `<span class="sf-ic pt-ic is-grey" aria-hidden="true">·</span>`;
+
+function w2Row(icon, tone, label, sub = "", right = "", attrs = "") {
+  const tag = attrs ? "button" : "div";
+  return `<${tag} ${attrs ? `type="button" ${attrs}` : ""} class="sf-row"><span class="sf-ic ${tone}">${iconImg(icon)}</span><span class="sf-lbl">${label}${
+    sub ? `<small>${sub}</small>` : ""
+  }</span>${right}${attrs && !right ? `<span class="sf-chev" aria-hidden="true">›</span>` : ""}</${tag}>`;
+}
+
+function w2Mark(mark, label, sub = "", right = "") {
+  return `<div class="sf-row">${mark}<span class="sf-lbl">${label}${sub ? `<small>${sub}</small>` : ""}</span>${right}</div>`;
+}
+
+function w2St(cls, text) {
+  return `<span class="sf-st is-${cls}">${escapeHtml(text)}</span>`;
+}
+
+// ----- P: Hộ chiếu trình độ -----
+const passportState = { mine: null, loading: null, at: 0 };
+
+function loadPassport(force = false) {
+  if (passportState.loading) return passportState.loading;
+  if (!force && passportState.mine && Date.now() - passportState.at < 5 * 60000) return Promise.resolve(passportState.mine);
+  passportState.loading = loginApi("/api/profile/passport")
+    .then((p) => {
+      passportState.mine = p;
+      passportState.at = Date.now();
+      return p;
+    })
+    .catch(() => null)
+    .finally(() => (passportState.loading = null));
+  return passportState.loading;
+}
+
+function passportSubText(p) {
+  if (!p || !p.label) return "Chưa đủ số liệu — cần trận đã lưu hoặc phiếu nhóm khác chấm";
+  if (p.sure) return `Chắc chắn · ${p.agree} nguồn cùng nói ${p.level}`;
+  if (!p.level) return `Các nguồn nói khác nhau: ${p.low} – ${p.high}`;
+  return "1 nguồn · thêm 1 nguồn nữa là chắc chắn";
+}
+
+function pfPassportRowHtml() {
+  const p = passportState.mine;
+  if (!p) {
+    loadPassport().then((got) => got && renderProfilePage());
+    return "";
+  }
+  return `<button type="button" class="pf-passport" data-pf="passport"><span class="pp-lv${p.label ? "" : " is-empty"}">${escapeHtml(p.label || "?")}</span>
+    <span class="pp-text"><b>Hộ chiếu trình độ</b><small>${escapeHtml(passportSubText(p))}</small></span><span class="pf-chev" aria-hidden="true">›</span></button>`;
+}
+
+async function openPassport() {
+  openModal("modal-passport");
+  const body = document.getElementById("passport-body");
+  if (!passportState.mine && body) body.innerHTML = `<p class="muted small">Đang tính trình độ…</p>`;
+  await loadPassport(true);
+  renderPassport();
+  trackMonetizationEvent("passport", "open");
+}
+
+function renderPassport() {
+  const body = document.getElementById("passport-body");
+  const p = passportState.mine;
+  if (!body) return;
+  if (!p) {
+    body.innerHTML = `<p class="warning-banner">Đăng nhập rồi mới có hộ chiếu trình độ.</p>`;
+    return;
+  }
+  const lv = p.label || "?";
+  const elo = p.elo;
+  const crowd = p.crowd || { votes: 0, groups: 0, level: "" };
+  const eloRow = elo
+    ? w2Row("pairs", "sf-mint", "Trận đã lưu", `${elo.matches} trận ở 1 nhóm · Elo ${Number(elo.rating).toLocaleString("vi-VN")} ≈ ${escapeHtml(elo.level)}`, elo.level === p.level ? w2St("ok", "Khớp") : w2St("wait", elo.level))
+    : w2Row("pairs", "sf-mint", "Trận đã lưu", `Cần ${p.min_matches} trận đã lưu ở nhóm bạn giữ tên`, w2St("no", "Chưa đủ"));
+  const crowdRow = crowd.level
+    ? w2Row("scorecard", "sf-lilac", "Nhóm khác chấm", `${crowd.votes} phiếu của ${crowd.groups} nhóm sau buổi bạn đi khách`, crowd.level === p.level ? w2St("ok", "Khớp") : w2St("wait", crowd.level))
+    : w2Row(
+        "scorecard",
+        "sf-lilac",
+        "Nhóm khác chấm",
+        crowd.votes ? `${crowd.votes}/${p.min_votes} phiếu — thêm phiếu là tính` : "Chưa có phiếu — đi khách nhóm khác và gửi kèm hộ chiếu",
+        w2St("no", "Chưa đủ")
+      );
+  body.innerHTML = `
+    <div class="sf-group"><div class="w2-hero"><span class="pp-lv pp-lg${p.label ? "" : " is-empty"}">${escapeHtml(lv)}</span>
+      <div><b>Hộ chiếu trình độ</b><small>${escapeHtml(passportSubText(p))}</small></div></div></div>
+    <div class="sf-h">${p.label ? `Vì sao là ${escapeHtml(p.label)}` : "Lấy từ đâu"}</div>
+    <div class="sf-group">${eloRow}${crowdRow}
+      ${w2Row("foryou", "sf-sky", "Bạn tự chọn", "Trong hồ sơ của bạn", `<span class="sf-val">${escapeHtml(p.self || "—")}</span>`)}</div>
+    <div class="sf-h">Mang theo</div>
+    <div class="sf-group">
+      <label class="sf-row"><span class="sf-ic sf-mint">${iconImg("send")}</span><span class="sf-lbl">Gửi kèm khi ghi tên nhóm khác<small>Host nhóm đó thấy trình, số trận, số phiếu — không thấy tên nhóm bạn chơi</small></span>
+        <input type="checkbox" class="sf-switch" data-passport-share ${p.share ? "checked" : ""} ${p.label ? "" : "disabled"} aria-label="Gửi kèm khi ghi tên nhóm khác" /></label>
+      ${p.label ? w2Row("shield", "sf-sky", "Host sẽ thấy gì", "", "", "data-passport-preview") : ""}
+    </div>
+    <p class="sf-note">Trình do app tính từ trận đã lưu và phiếu chấm sau buổi, bạn không sửa tay được. Các nguồn nói khác nhau thì host thấy một khoảng, ví dụ TB – TB+. Phiếu của các nhóm dùng chung máy chỉ tính như một nhóm.</p>`;
+}
+
+async function setPassportShare(on, input) {
+  try {
+    passportState.mine = await loginApi("/api/profile/passport", { method: "PUT", body: JSON.stringify({ share: Boolean(on) }) });
+    passportState.at = Date.now();
+    renderPassport();
+    renderProfilePage();
+    showToast(on ? "Đã bật gửi kèm\nMỗi lần ghi tên nhóm khác bạn vẫn tắt được" : "Đã tắt gửi kèm\nHost nhóm khác không còn thấy trình của bạn");
+  } catch (err) {
+    if (input) input.checked = !on;
+    showToast(err.message);
+  }
+}
+
+function signupPassportHtml() {
+  const p = passportState.mine;
+  if (!p || !p.share || !p.label) return "";
+  const bits = [p.elo ? `${p.elo.matches} trận` : "", p.crowd && p.crowd.votes ? `${p.crowd.votes} phiếu chấm` : ""].filter(Boolean).join(" · ");
+  return `<label class="w2-pass"><span class="pp-lv pp-sm">${escapeHtml(p.label)}</span>
+      <span class="w2-pass-text"><b>Gửi kèm trình ${escapeHtml(p.label)} (hộ chiếu)</b><small>${escapeHtml(bits ? `${bits} · ` : "")}chỉ host nhóm này thấy</small></span>
+      <input type="checkbox" class="sf-switch" data-passport-attach checked aria-label="Gửi kèm trình độ" /></label>
+    <small class="muted" data-passport-note>Tắt thì tự chọn trình như người chưa đăng nhập.</small>`;
+}
+
+function passportHostHtml(d, preview = false) {
+  const name = preview ? "Bạn" : d.name;
+  const level = d.level || d.low;
+  const votesOk = d.votes >= 3 && d.vote_groups > 0;
+  return `
+    <div class="sf-group"><div class="w2-hero"><span class="w2-av" style="${getAvatarStyle(name, 0)}">${escapeHtml(getInitials(name))}</span>
+      <div><b>${escapeHtml(preview ? "Bạn · khách" : `${name} · khách`)}</b><small>${
+        preview ? "Host nhóm bạn ghi tên thấy đúng như này" : `Ghi tên ${escapeHtml(sdShortDay(d.for_date || d.signed_at))} · gửi kèm hộ chiếu`
+      }</small></div><span class="pp-lv pp-sm w2-right">${escapeHtml(d.label)}</span></div></div>
+    <div class="sf-h">Bằng chứng</div>
+    <div class="sf-group">
+      ${d.matches ? w2Mark(W2_TICK, `${d.matches} trận đã lưu`, `ở 1 nhóm khác · Elo tương đương ${escapeHtml(level)}`) : ""}
+      ${votesOk ? w2Mark(W2_TICK, `${d.votes} phiếu chấm`, `của ${d.vote_groups} nhóm khác sau buổi ${escapeHtml(name === "Bạn" ? "bạn" : name)} đi khách · ${d.vote_agree}/${d.votes} phiếu nói ${escapeHtml(level)}`) : ""}
+      ${d.self ? w2Mark(W2_DOT, `${escapeHtml(name)} tự chọn`, escapeHtml(d.self)) : ""}
+      ${!d.sure && d.low !== d.high ? w2Mark(W2_WARN, `Các nguồn nói khác nhau`, `${escapeHtml(d.low)} – ${escapeHtml(d.high)}`) : ""}
+    </div>
+    <div class="sf-h">Tối nay</div>
+    <div class="sf-group">
+      ${w2Row(
+        "pairs",
+        "sf-lilac",
+        preview ? "Chia cặp tính bạn theo trình này" : `Chia cặp tính ${escapeHtml(name)} như ${Number(d.seed).toLocaleString("vi-VN")} điểm`,
+        preview ? "Tới khi bạn đánh đủ 5 trận ở nhóm đó" : `Bằng ${escapeHtml(d.seed_level)} ở thang của nhóm bạn, tới khi ${escapeHtml(name)} đánh đủ 5 trận ở đây`
+      )}
+      ${w2Row("scorecard", "sf-mint", preview ? "Sau buổi, nhóm đó chấm lại trình bạn" : `Sau buổi, nhóm chấm lại trình ${escapeHtml(name)}`, `Phiếu của nhóm ${preview ? "đó" : "bạn"} được cộng vào hộ chiếu${preview ? " của bạn" : ` của ${escapeHtml(name)}`}`)}
+    </div>
+    <p class="sf-note">${preview ? "Host chỉ thấy khi bạn bật “Gửi kèm” lúc ghi tên. App không cho biết bạn chơi ở nhóm nào." : `Bạn thấy vì ${escapeHtml(name)} bật “Gửi kèm”. App không cho biết ${escapeHtml(name)} chơi ở nhóm nào.`}</p>`;
+}
+
+function sdShortDay(text) {
+  const iso = String(text || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
+  const d = new Date(`${iso}T00:00:00`);
+  return `${["CN", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"][d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`;
+}
+
+async function openPassportHost(sid, eid) {
+  const body = document.getElementById("passport-host-body");
+  openModal("modal-passport-host");
+  if (body) body.innerHTML = `<p class="muted small">Đang mở…</p>`;
+  try {
+    const d = await api(`/api/signups/${sid}/entries/${eid}/passport`);
+    document.getElementById("passport-host-title").textContent = `Trình độ của ${d.name}`;
+    if (body) body.innerHTML = passportHostHtml(d);
+  } catch (err) {
+    if (body) body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function openPassportPreview() {
+  const p = passportState.mine;
+  if (!p || !p.label) return;
+  document.getElementById("passport-host-title").textContent = "Host sẽ thấy";
+  document.getElementById("passport-host-body").innerHTML = passportHostHtml(
+    { label: p.label, level: p.level, low: p.low, high: p.high, sure: p.sure, matches: p.elo ? p.elo.matches : 0, votes: p.crowd.votes, vote_groups: p.crowd.groups, vote_agree: p.crowd.agree, self: p.self },
+    true
+  );
+  openModal("modal-passport-host");
+}
+
+// ----- C: Thử thách tháng có nhà tài trợ -----
+const challengeState = { data: null, at: 0, loading: null };
+
+function loadChallenge(force = false) {
+  if (challengeState.loading) return challengeState.loading;
+  if (!force && challengeState.data && Date.now() - challengeState.at < 5 * 60000) return Promise.resolve(challengeState.data);
+  challengeState.loading = loginApi("/api/challenge")
+    .then((d) => {
+      challengeState.data = d;
+      challengeState.at = Date.now();
+      return d;
+    })
+    .catch(() => null)
+    .finally(() => (challengeState.loading = null));
+  return challengeState.loading;
+}
+
+function renderChallengeRow() {
+  const box = document.getElementById("stats-challenge-row");
+  if (!box) return;
+  const d = challengeState.data;
+  if (!d || Date.now() - challengeState.at > 5 * 60000) loadChallenge().then((got) => got && renderChallengeRow());
+  const ch = d && d.challenge;
+  const code = d && (d.codes || [])[0];
+  if (!ch && !code) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  if (!ch) {
+    box.innerHTML = `<button type="button" class="points-row w2-ch-row" data-ch-open><span class="points-row-ico">${iconImg("ticket")}</span>
+      <span class="points-row-text"><b>Mã quà của bạn</b><small>${escapeHtml(code.prize || "Quà thử thách")} · ${escapeHtml(code.sponsor)}</small><span class="ad-label">Tài trợ</span></span>
+      <span class="ios-chev" aria-hidden="true">›</span></button>`;
+    return;
+  }
+  const e = d.entry;
+  let sub;
+  let right = `<span class="ios-chev" aria-hidden="true">›</span>`;
+  let bar = "";
+  if (!e) {
+    sub = `Quà của ${ch.sponsor}: ${lcFirst(ch.prize)} · còn ${ch.codes_left}/${ch.codes} suất`;
+    right = `<span class="w2-pill">Tham gia</span>`;
+  } else if (e.status === "given") {
+    sub = "Bạn đã đạt · xem mã quà";
+  } else if (e.status === "review" || e.status === "declined" || e.status === "no_codes") {
+    sub = `Đủ ${e.goal} buổi · ${e.status === "review" ? "SmashPay đang xem lại" : "SmashPay sẽ liên hệ"}`;
+  } else {
+    sub = `${e.count}/${e.goal} buổi · còn ${ch.days_left} ngày`;
+    bar = `<i class="points-row-bar"><i style="width:${Math.min(100, Math.round((e.count / Math.max(1, e.goal)) * 100))}%"></i></i>`;
+  }
+  box.innerHTML = `<button type="button" class="points-row w2-ch-row" data-ch-open><span class="points-row-ico">${iconImg("cup")}</span>
+    <span class="points-row-text"><b>Thử thách tháng ${ch.month_no} · ${escapeHtml(ch.title)}</b><small>${escapeHtml(sub)}</small>${bar}<span class="ad-label">Tài trợ</span></span>${right}</button>`;
+}
+
+async function openChallenge() {
+  openModal("modal-challenge");
+  renderChallenge();
+  await loadChallenge(true);
+  renderChallenge();
+  renderChallengeRow();
+  trackMonetizationEvent("challenge", "open");
+}
+
+const CH_STATUS = {
+  counted: ["ok", "Đã tính"],
+  no_checkin: ["no", "Chưa tính"],
+  need_checkins: ["no", "Chưa tính"],
+  same_day: ["no", "Không tính"],
+  other_group: ["no", "Không tính"],
+};
+
+function challengeSessionRow(s, ch) {
+  const [cls, text] = CH_STATUS[s.status] || ["no", "Không tính"];
+  const sub =
+    s.status === "counted"
+      ? `${s.group ? `${s.group} · ` : ""}${s.devices} người điểm danh QR`
+      : s.status === "no_checkin"
+      ? `${s.group ? `${s.group} · ` : ""}bạn chưa tự quét mã Điểm danh QR`
+      : s.status === "need_checkins"
+      ? `Mới ${s.devices} người điểm danh QR — cần ${ch.min_checkins}`
+      : s.status === "same_day"
+      ? "Hôm đó đã tính 1 buổi ở nhóm khác"
+      : `Chỉ tính buổi ở ${ch.max_groups} nhóm`;
+  const mark = s.status === "counted" ? W2_TICK : s.status === "need_checkins" || s.status === "no_checkin" ? W2_WARN : W2_DOT;
+  const day = sdShortDay(s.date);
+  const cut = day.lastIndexOf(" ");
+  return w2Mark(mark, escapeHtml(cut > 0 ? `${day.slice(0, cut)} · ${day.slice(cut + 1)}` : day), escapeHtml(sub), w2St(cls, text));
+}
+
+function challengeRing(count, goal) {
+  const c = 97.4;
+  const on = Math.min(1, count / Math.max(1, goal)) * c;
+  return `<span class="w2-ring"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.5" fill="none" class="w2-ring-bg" stroke-width="4"/>
+    <circle cx="18" cy="18" r="15.5" fill="none" class="w2-ring-on" stroke-width="4" stroke-linecap="round" stroke-dasharray="${on.toFixed(1)} ${c}"/></svg><b>${count}/${goal}</b></span>`;
+}
+
+function challengeCodeHtml(code, entry) {
+  const mn = String(code.month).slice(5, 7).replace(/^0/, "");
+  return `<div class="sf-group"><div class="w2-hero"><span class="sf-ic sf-warn w2-big-ic">${iconImg("cup")}</span>
+      <div><b>Bạn đã đạt!</b><small>${entry ? `${entry.count}/${entry.goal} buổi trong tháng ${mn}` : `Thử thách tháng ${mn} · ${escapeHtml(code.sponsor)}`}</small></div></div>
+      <div class="w2-code"><small>${escapeHtml(code.prize || "Mã quà")}</small><b>${escapeHtml(code.code)}</b>
+      <button type="button" class="btn btn-primary btn-sm" data-ch-copy="${escapeHtml(code.code)}">Chép mã</button></div></div>
+    ${
+      code.sponsor_url || code.use_at
+        ? `<div class="sf-group w2-gap">${
+            code.sponsor_url
+              ? `<a class="sf-row" href="${escapeHtml(code.sponsor_url)}" target="_blank" rel="noopener noreferrer sponsored"><span class="sf-ic sf-pink">${iconImg("ticket")}</span><span class="sf-lbl">${escapeHtml(
+                  `Dùng ở ${code.use_at || code.sponsor}`
+                )}<small>${code.valid_until ? `Hạn tới ${escapeHtml(dmyText(code.valid_until))} · ` : ""}Tài trợ</small></span><span class="sf-chev" aria-hidden="true">›</span></a>`
+              : w2Row("ticket", "sf-pink", escapeHtml(`Dùng ở ${code.use_at}`), code.valid_until ? `Hạn tới ${escapeHtml(dmyText(code.valid_until))} · Tài trợ` : "Tài trợ")
+          }</div>`
+        : ""
+    }
+    <p class="sf-note">Mã do ${escapeHtml(code.sponsor)} cấp, SmashPay chỉ chuyển tới bạn. Hỏi về quà thì liên hệ ${escapeHtml(code.sponsor)}.</p>`;
+}
+
+function lcFirst(text) {
+  const t = String(text || "");
+  return t ? t[0].toLocaleLowerCase("vi") + t.slice(1) : t;
+}
+
+// "Nhận mã giảm 100.000đ ở cửa hàng cầu lông Phượng Hoàng" (mockup C2)
+function w2Gift(ch) {
+  return `Nhận ${lcFirst(ch.prize)}${ch.use_at ? ` ở ${lcFirst(ch.use_at)}` : ""}`;
+}
+
+function dmyText(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+  return m ? `${Number(m[3])}/${Number(m[2])}/${m[1]}` : String(iso || "");
+}
+
+function renderChallenge() {
+  const body = document.getElementById("challenge-body");
+  if (!body) return;
+  const d = challengeState.data;
+  if (!d) {
+    body.innerHTML = `<p class="muted small">Đang mở…</p>`;
+    return;
+  }
+  const ch = d.challenge;
+  const title = document.getElementById("challenge-title");
+  if (title) title.textContent = ch ? `Thử thách tháng ${ch.month_no}` : "Mã quà của bạn";
+  if (!ch) {
+    body.innerHTML = (d.codes || []).map(challengeCodeHtml).join("") || `<p class="muted small">Tháng này chưa có thử thách.</p>`;
+    return;
+  }
+  const e = d.entry;
+  const spon = `<span class="ad-label">Tài trợ · ${escapeHtml(ch.sponsor)}</span>`;
+  if (e && e.status === "given") {
+    const code = (d.codes || []).find((c) => Number(c.challenge_id) === Number(ch.id));
+    body.innerHTML = code ? challengeCodeHtml(code, e) : `<p class="muted small">Mã đang được chuyển tới bạn…</p>`;
+    return;
+  }
+  if (e && e.status !== "joined") {
+    const msg =
+      e.status === "review"
+        ? "Bạn đã đủ buổi. SmashPay xem lại các buổi rồi phát mã trong vài ngày."
+        : e.status === "no_codes"
+        ? `Bạn đã đủ buổi nhưng quà của ${ch.sponsor} vừa hết suất. SmashPay sẽ liên hệ.`
+        : "Chưa phát được mã lần này, SmashPay sẽ liên hệ.";
+    body.innerHTML = `<div class="sf-group"><div class="w2-hero">${challengeRing(e.count, e.goal)}<div><b>Đủ ${e.goal} buổi</b><small>${escapeHtml(msg)}</small>${spon}</div></div></div>`;
+    return;
+  }
+  if (e) {
+    const left = Math.max(0, e.goal - e.count);
+    body.innerHTML = `
+      <div class="sf-group"><div class="w2-hero">${challengeRing(e.count, e.goal)}
+        <div><b>${left ? `Còn ${left} buổi nữa` : "Đủ buổi rồi!"}</b><small>Còn ${ch.days_left} ngày · mã quà phát ngay khi đủ ${e.goal} buổi</small>${spon}</div></div></div>
+      <div class="sf-h">Buổi của bạn</div>
+      <div class="sf-group">${(e.sessions || []).map((s) => challengeSessionRow(s, ch)).join("") || `<p class="sf-pad muted small">Tháng này chưa có buổi nào có tên bạn.</p>`}</div>
+      <div class="sf-group w2-gap">${w2Row("scan", "sf-sky", "Buổi tới: nhớ quét mã Điểm danh QR", "Host mở mã trong buổi, mỗi người tự quét", "", 'data-ch-scan="1"')}</div>
+      <p class="sf-note"><button type="button" class="w2-link" data-ch-leave>Rời thử thách</button> · các buổi đã đếm sẽ bị xoá khỏi thử thách.</p>`;
+    return;
+  }
+  const el = d.eligible || {};
+  let foot;
+  if (!d.logged_in) foot = `<button type="button" class="btn btn-primary sf-submit" data-ch-login>Đăng nhập để tham gia</button>`;
+  else if (!ch.codes_left) foot = `<button type="button" class="btn btn-primary sf-submit" disabled>Đã hết suất</button>`;
+  else if (!el.ok) foot = `<button type="button" class="btn btn-primary sf-submit" disabled>Chưa tham gia được</button>`;
+  else foot = `<button type="button" class="btn btn-primary sf-submit" data-ch-join>Tham gia</button>`;
+  const why =
+    d.logged_in && !el.ok
+      ? `<p class="sf-note w2-warn">${
+          !el.names ? "Cần nhận tên của bạn trong nhóm trước (Nhóm → Thành viên), để app biết buổi nào là của bạn." : `Cần đã đi ít nhất ${ch.min_prior} buổi trước tháng này (bạn có ${el.prior}). Tháng sau thử lại nhé.`
+        }</p>`
+      : "";
+  body.innerHTML = `
+    <div class="sf-group"><div class="w2-spon"><span class="w2-logo">${escapeHtml(getInitials(ch.sponsor || "?"))}</span>
+      <div><b>${escapeHtml(ch.title)} trong tháng ${ch.month_no}</b><small>${escapeHtml(w2Gift(ch))}</small>${spon}</div></div></div>
+    <div class="sf-h">Luật</div>
+    <div class="sf-group">
+      ${w2Mark(W2_TICK, "Buổi được tính", `Bạn tự điểm danh QR bằng máy mình, cùng ít nhất ${ch.min_checkins - 1} người khác`)}
+      ${w2Mark(W2_TICK, "Mỗi ngày 1 buổi", `Chơi 2 nhóm cùng ngày vẫn tính 1 · tính buổi ở tối đa ${ch.max_groups} nhóm`)}
+      ${w2Mark(W2_TICK, "Ai đạt cũng nhận", `Không bốc thăm, không cần mua gì · tới khi hết ${ch.codes} suất`)}
+      ${w2Mark(W2_TICK, "Ai tham gia được", `Đã đăng nhập, đã đi ít nhất ${ch.min_prior} buổi trước 1/${ch.month_no}`)}
+    </div>
+    ${why}
+    <p class="sf-note">Bấm Tham gia là đồng ý cho SmashPay đếm các lần điểm danh của bạn trong tháng ${ch.month_no} cho thử thách này. ${escapeHtml(
+      ch.sponsor
+    )} không nhận tên, số điện thoại hay nhóm của bạn — chỉ biết đã phát bao nhiêu mã.</p>
+    <p class="sf-note">Chương trình khuyến mại của ${escapeHtml(ch.sponsor)}${ch.notice_no ? `, đã thông báo Sở Công Thương số ${escapeHtml(ch.notice_no)}` : ""}${
+      ch.terms_url ? ` · <a class="w2-link" href="${escapeHtml(ch.terms_url)}" target="_blank" rel="noopener noreferrer">Thể lệ đầy đủ</a>` : ""
+    }</p>
+    <div class="modal-footer sf-foot">${foot}</div>`;
+}
+
+async function challengeAct(kind) {
+  const ch = challengeState.data && challengeState.data.challenge;
+  if (!ch) return;
+  if (kind === "leave" && !window.confirm("Rời thử thách? Các buổi đã đếm sẽ bị xoá khỏi thử thách.")) return;
+  try {
+    challengeState.data = await loginApi(`/api/challenge/${ch.id}/${kind}`, { method: "POST", body: "{}" });
+    challengeState.at = Date.now();
+    renderChallenge();
+    renderChallengeRow();
+    if (kind === "join") showToast(challengeState.data.entry && challengeState.data.entry.status === "given" ? "Bạn đã đủ buổi — mã quà ở đây!" : "Đã tham gia\nNhớ tự quét mã Điểm danh QR mỗi buổi");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// ----- O: Mua chung cầu theo thùng -----
+const buyState = { data: null, groupId: null, at: 0, loading: null, draft: null };
+
+function loadGroupBuy(force = false) {
+  if (!state.group) return Promise.resolve(null);
+  if (buyState.loading) return buyState.loading;
+  if (!force && buyState.groupId === state.group.id && Date.now() - buyState.at < 2 * 60000) return Promise.resolve(buyState.data);
+  const gid = state.group.id;
+  buyState.loading = api("/api/group-buy")
+    .then((d) => {
+      if (state.group?.id !== gid) return null;
+      buyState.data = d;
+      buyState.groupId = gid;
+      buyState.at = Date.now();
+      renderGroupBuyOrder();
+      return d;
+    })
+    .catch(() => null)
+    .finally(() => (buyState.loading = null));
+  return buyState.loading;
+}
+
+function groupBuyData() {
+  return buyState.groupId === state.group?.id && buyState.data && buyState.data.enabled ? buyState.data : null;
+}
+
+function groupBuyLastPrice(brand) {
+  const d = shuttleData();
+  if (!d) return null;
+  return shuttleLastByKind(d).find((b) => shuttleBrandKey(b.brand) === shuttleBrandKey(brand)) || null;
+}
+
+function groupBuyLowHtml() {
+  const g = groupBuyData();
+  const r = g && g.round;
+  if (!r || !(r.items || []).length) return "";
+  const o = r.order;
+  if (o && o.status !== "short") {
+    return `<div class="sf-h">Mua chung theo thùng <span class="w2-tag">Đối tác</span></div>
+      <div class="sf-group">${w2Row("tube", "sf-mint", `Nhóm đã đặt ${o.tubes} ống ${escapeHtml(o.brand)}`, escapeHtml(groupBuyStatusText(o, r)), "", "data-gb-open")}</div>`;
+  }
+  if (r.status !== "open") return "";
+  const item = [...r.items].sort((a, b) => b.tubes - a.tubes)[0];
+  const last = groupBuyLastPrice(item.brand);
+  return `<div class="sf-h">Mua chung theo thùng <span class="w2-tag">Đối tác</span></div>
+    <div class="sf-group">
+      ${w2Row("tube", "sf-mint", `Mua chung · ${vnd(item.price_per_tube)}/ống`, `${escapeHtml(item.brand)} · chốt ${escapeHtml(sdShortDay(r.close_at))}${r.deliver_from ? ` · giao tận sân ${escapeHtml(sdShortDay(r.deliver_from))}` : ""}`, "", "data-gb-open")}
+      ${last ? w2Row("ticket", "sf-warn", `Lần trước nhóm mua ${vnd(last.price_per_tube)}/ống`, `${escapeHtml(last.brand)} · ${escapeHtml(dmText(last.bought_on))}`) : ""}
+    </div>
+    <p class="sf-note">Đối tác: SmashPay nhận phí giới thiệu từ nhà phân phối. Giá do nhà phân phối đặt.</p>`;
+}
+
+function groupBuyCloseText(r) {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/.exec(r.close_at || "");
+  return m ? `${m[2]} ${sdShortDay(m[1])}` : r.close_at || "";
+}
+
+// "20:00 Thứ 6" (mockup O2: when an unfilled box cancels itself)
+function groupBuyCloseShort(r) {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/.exec(r.close_at || "");
+  if (!m) return "giờ chốt";
+  const day = sdShortDay(m[1]);
+  return `${m[2]} ${day.slice(0, day.lastIndexOf(" "))}`;
+}
+
+function groupBuyStatusText(o, r) {
+  if (o.status === "ordered") {
+    const it = (r.items || []).find((i) => i.id === o.item_id);
+    return it ? `Chờ đủ thùng (${it.tubes}/${it.box_tubes} ống) · chốt ${groupBuyCloseText(r)}` : "Chờ đủ thùng";
+  }
+  if (o.status === "confirmed") return `Đủ thùng · ${r.seller} sẽ giao${o.deliver_on ? ` ${sdShortDay(o.deliver_on)}` : ""}`;
+  if (o.status === "delivered") return "Đã giao · bấm “Đã nhận” để ghi vào kho";
+  if (o.status === "short") return "Không đủ thùng — đơn đã tự huỷ, không mất gì";
+  return "Đã nhận";
+}
+
+function renderGroupBuyOrder() {
+  const box = document.getElementById("group-buy-order");
+  if (!box) return;
+  const g = groupBuyData();
+  const r = g && g.round;
+  const o = r && r.order;
+  if (!o || o.status === "received" || o.status === "cancelled") {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const steps = ["Đã đặt", "Đủ thùng", "Đang giao", "Đã nhận"];
+  const at = { ordered: 1, confirmed: 2, delivered: 3, short: 0 }[o.status] ?? 0;
+  box.classList.remove("hidden");
+  box.innerHTML = `<div class="sf-h">Đơn mua chung <span class="w2-tag">Đối tác</span></div>
+    <div class="sf-group">
+      ${
+        o.status === "short"
+          ? w2Row("tube", "sf-warn", `${o.tubes} ống ${escapeHtml(o.brand)}`, "Không đủ thùng tới giờ chốt — đơn đã tự huỷ, không mất gì.")
+          : `<div class="w2-steps">${steps.map((s, i) => `<span class="${i < at ? "done" : i === at ? "now" : ""}">${s}</span>`).join("")}</div>
+             ${w2Row("tube", "sf-mint", `${o.tubes} ống ${escapeHtml(o.brand)} · ${vnd(o.total)}`, `Giao ${escapeHtml(o.venue || "tận sân")}${o.deliver_on ? ` · ${escapeHtml(sdShortDay(o.deliver_on))}` : ""} · ${escapeHtml(r.seller)} gọi ${escapeHtml(o.recipient)} trước khi tới`)}
+             ${
+               o.status === "confirmed" || o.status === "delivered"
+                 ? `<div class="w2-pad"><button type="button" class="btn btn-primary btn-sm w2-full" data-gb-received="${o.id}">Đã nhận cầu — ghi vào kho</button></div>`
+                 : `<div class="w2-pad"><button type="button" class="btn btn-secondary btn-sm w2-full" data-gb-open>Xem / sửa đơn</button></div>`
+             }`
+      }
+    </div>
+    ${o.status === "short" ? "" : `<p class="sf-note">Bấm “Đã nhận” thì app điền sẵn lần mua: ${o.tubes} ống × ${o.per_tube} quả, ${vnd(o.price_per_tube)}/ống, người bỏ tiền là người đã trả ${escapeHtml(r.seller)}.</p>`}`;
+}
+
+async function openGroupBuy() {
+  await loadGroupBuy(true);
+  const g = groupBuyData();
+  if (!g || !g.round) {
+    showToast("Hiện chưa có đợt mua chung.");
+    return;
+  }
+  const r = g.round;
+  const o = r.order;
+  const me = getMe();
+  const meName = me ? (state.members || []).find((m) => Number(m.id) === Number(me))?.name || "" : "";
+  const need = shuttleData()?.need || 0;
+  const saved = (() => {
+    try {
+      return JSON.parse(localStorage.getItem("smashpay.groupBuy") || "{}");
+    } catch (_) {
+      return {};
+    }
+  })();
+  buyState.draft = {
+    item_id: o && o.status === "ordered" ? o.item_id : ([...r.items].sort((a, b) => b.tubes - a.tubes)[0] || {}).id,
+    tubes: o && o.status === "ordered" ? o.tubes : Math.max(1, need ? Math.ceil((need * 4) / 12) : 2),
+    venue: (o && o.venue) || saved.venue || "",
+    deliver_on: (o && o.deliver_on) || r.deliver_from || "",
+    recipient: (o && o.recipient) || saved.recipient || meName,
+    phone: saved.phone || "",
+    consent: false,
+  };
+  openModal("modal-group-buy");
+  renderGroupBuy();
+  trackMonetizationEvent("group_buy", "open");
+}
+
+function renderGroupBuy() {
+  const body = document.getElementById("group-buy-body");
+  const g = groupBuyData();
+  if (!body || !g || !g.round) return;
+  const r = g.round;
+  const dr = buyState.draft;
+  const item = r.items.find((i) => i.id === dr.item_id) || r.items[0];
+  const o = r.order;
+  const locked = r.status !== "open" || (o && o.status !== "ordered");
+  const can = g.can_order && !locked;
+  const pct = Math.min(100, Math.round((item.tubes / Math.max(1, item.box_tubes)) * 100));
+  const need = shuttleData()?.need || 0;
+  const evenings = need ? Math.floor((dr.tubes * item.per_tube) / need) : 0;
+  body.innerHTML = `
+    <div class="sf-group"><div class="w2-hero"><span class="w2-grow"><b>Thùng chung đợt này</b><small>${r.groups} nhóm · chốt ${escapeHtml(groupBuyCloseText(r))}</small>
+      <i class="sf-bar"><i style="width:${pct}%"></i></i></span><span class="w2-total">${item.tubes}<small>/${item.box_tubes} ống</small></span></div></div>
+    <div class="sf-h">Loại cầu</div>
+    <div class="sf-group">${r.items
+      .map(
+        (i) => `<button type="button" class="sf-row" data-gb-item="${i.id}" ${can ? "" : "disabled"}><span class="sf-ic ${i.id === item.id ? "sf-mint" : "sf-sky"}">${iconImg("tube")}</span>
+          <span class="sf-lbl">${escapeHtml(i.brand)}<small>${vnd(i.price_per_tube)}/ống · ${i.id === item.id ? `thùng ${i.box_tubes} ống` : `${i.tubes}/${i.box_tubes} ống`}</small></span>
+          <span class="w2-radio${i.id === item.id ? " on" : ""}" aria-hidden="true"></span></button>`
+      )
+      .join("")}</div>
+    <div class="sf-h">Nhóm bạn đặt</div>
+    <div class="sf-group">
+      <div class="sf-row"><span class="sf-ic sf-mint">${iconImg("tube")}</span><span class="sf-lbl">Số ống<small>${need ? `~${need} quả/buổi · ${dr.tubes} ống ≈ ${evenings} buổi` : `${item.per_tube} quả/ống`}</small></span>
+        <span class="w2-step"><button type="button" data-gb-step="-1" ${can ? "" : "disabled"} aria-label="Bớt 1 ống">−</button><b>${dr.tubes}</b><button type="button" data-gb-step="1" ${can ? "" : "disabled"} aria-label="Thêm 1 ống">+</button></span></div>
+      ${w2Row("calendar", "sf-sky", "Giao tới", escapeHtml([dr.venue || "Chọn sân", dr.deliver_on ? sdShortDay(dr.deliver_on) : ""].filter(Boolean).join(" · ")), "", can ? 'data-gb-edit="where"' : "")}
+      ${w2Row(
+        "phone",
+        "sf-pink",
+        "Người nhận",
+        escapeHtml(dr.recipient || dr.phone ? [dr.recipient, dr.phone ? groupBuyMask(dr.phone) : o && o.status === "ordered" ? o.phone : ""].filter(Boolean).join(" · ") : "Thêm tên và số điện thoại"),
+        "",
+        can ? 'data-gb-edit="who"' : ""
+      )}
+      <label class="sf-row"><span class="sf-ic sf-lilac">${iconImg("shield")}</span><span class="sf-lbl">Gửi tên + số điện thoại người nhận cho ${escapeHtml(r.seller)}<small>Chỉ để giao cầu, không dùng việc khác</small></span>
+        <input type="checkbox" class="sf-switch" data-gb-field="consent" ${dr.consent ? "checked" : ""} ${can ? "" : "disabled"} aria-label="Đồng ý gửi tên và số điện thoại" /></label>
+    </div>
+    <div class="w2-pay"><b>Trả thẳng cho ${escapeHtml(r.seller)} khi nhận cầu</b> (chuyển khoản hoặc tiền mặt). SmashPay không thu tiền, không giữ tiền. Không đủ thùng tới ${escapeHtml(groupBuyCloseShort(r))} thì đơn tự huỷ, không mất gì.</div>
+    <p class="w2-seller">Bên bán: ${escapeHtml(r.seller_legal || r.seller)}${r.seller_tax ? ` · MST ${escapeHtml(r.seller_tax)}` : ""}${
+      r.seller_policy_url ? ` · <a class="w2-link" href="${escapeHtml(r.seller_policy_url)}" target="_blank" rel="noopener noreferrer">Đổi trả theo chính sách của bên bán</a>` : ""
+    } · <span class="ad-label">Đối tác</span></p>
+    ${!g.can_order ? `<p class="sf-note">Trưởng nhóm, Phó nhóm hoặc thủ quỹ đặt được.</p>` : ""}
+    ${o && o.status === "ordered" && g.can_order ? `<p class="sf-note"><button type="button" class="w2-link" data-gb-cancel="${o.id}">Huỷ đơn</button> · huỷ được tới lúc chốt.</p>` : ""}
+    <div class="modal-footer sf-foot"><button type="button" class="btn btn-primary sf-submit" data-gb-submit ${can ? "" : "disabled"}>${
+      locked ? escapeHtml(groupBuyStatusText(o || {}, r)) : `${o && o.status === "ordered" ? "Lưu đơn" : "Đặt"} ${dr.tubes} ống · ${vnd(dr.tubes * item.price_per_tube)}`
+    }</button></div>`;
+}
+
+function groupBuyMask(phone) {
+  const d = String(phone || "").replace(/\D/g, "");
+  return d.length >= 9 ? `${d.slice(0, 2)}•• ••• ${d.slice(-3)}` : d;
+}
+
+// O2: "Giao tới" / "Người nhận" open a small sheet (› = another screen).
+function openGroupBuyEdit(what) {
+  const dr = buyState.draft;
+  const r = groupBuyData()?.round;
+  if (!dr || !r) return;
+  const body = document.getElementById("gb-edit-body");
+  document.getElementById("gb-edit-title").textContent = what === "where" ? "Giao tới" : "Người nhận";
+  body.innerHTML =
+    what === "where"
+      ? `<div class="sf-group">
+          <label class="sf-row"><span class="sf-ic sf-sky">${iconImg("calendar")}</span><span class="sf-lbl">Sân<small><input class="w2-in" data-gbe="venue" maxlength="80" placeholder="VD: Sân Cầu Giấy" value="${escapeHtml(dr.venue)}" /></small></span></label>
+          <label class="sf-row"><span class="sf-ic sf-mint">${iconImg("clock")}</span><span class="sf-lbl">Ngày giao<small>${r.deliver_from || r.deliver_to ? `Nhà phân phối giao ${r.deliver_from ? `từ ${escapeHtml(sdShortDay(r.deliver_from))}` : ""}${r.deliver_to ? ` tới ${escapeHtml(sdShortDay(r.deliver_to))}` : ""}` : "Ngày nhóm có mặt ở sân"}</small></span>
+            <input class="w2-in w2-date" type="date" data-gbe="deliver_on" value="${escapeHtml(dr.deliver_on)}" ${r.deliver_from ? `min="${r.deliver_from}"` : ""} ${r.deliver_to ? `max="${r.deliver_to}"` : ""} aria-label="Ngày giao" /></label>
+        </div><p class="sf-note">Nhà phân phối mang cầu tới sân vào buổi nhóm đánh ngày đó.</p>`
+      : `<div class="sf-group">
+          <label class="sf-row"><span class="sf-ic sf-pink">${iconImg("phone")}</span><span class="sf-lbl">Tên người nhận<small><input class="w2-in" data-gbe="recipient" maxlength="40" value="${escapeHtml(dr.recipient)}" /></small></span></label>
+          <label class="sf-row"><span class="sf-ic sf-lilac">${iconImg("phone")}</span><span class="sf-lbl">Số điện thoại<small><input class="w2-in" data-gbe="phone" inputmode="tel" maxlength="20" placeholder="09…" value="${escapeHtml(dr.phone)}" /></small></span></label>
+        </div><p class="sf-note">Chỉ gửi cho ${escapeHtml(r.seller)} khi bạn bật “Gửi tên + số điện thoại”, để gọi trước khi giao. Số tự xoá 30 ngày sau khi giao.</p>`;
+  openModal("modal-gb-edit");
+}
+
+function saveGroupBuyEdit() {
+  const dr = buyState.draft;
+  if (dr) document.querySelectorAll("#gb-edit-body [data-gbe]").forEach((el) => (dr[el.dataset.gbe] = el.value.trim()));
+  closeModal("modal-gb-edit");
+  renderGroupBuy();
+}
+
+async function submitGroupBuy() {
+  const g = groupBuyData();
+  const dr = buyState.draft;
+  if (!g || !g.round || !dr) return;
+  if (!dr.consent) return showToast("Bật “Gửi tên + số điện thoại” để nhà phân phối giao được cầu.");
+  if (!dr.phone.trim()) return showToast("Nhập số điện thoại người nhận.");
+  try {
+    buyState.data = await api("/api/group-buy/orders", {
+      method: "POST",
+      body: JSON.stringify({ round_id: g.round.id, item_id: dr.item_id, tubes: dr.tubes, venue: dr.venue, deliver_on: dr.deliver_on, recipient: dr.recipient, phone: dr.phone, consent: true }),
+    });
+    buyState.at = Date.now();
+    localStorage.setItem("smashpay.groupBuy", JSON.stringify({ venue: dr.venue, recipient: dr.recipient }));
+    closeModal("modal-group-buy");
+    renderGroupBuyOrder();
+    if (!document.getElementById("modal-shuttle-low")?.classList.contains("hidden")) renderShuttleLowModal();
+    showToast(`Đã đặt ${dr.tubes} ống\nĐủ thùng thì ${g.round.seller} gọi người nhận trước khi giao`);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function groupBuyCancel(id) {
+  if (!window.confirm("Huỷ đơn mua chung này?")) return;
+  try {
+    buyState.data = await api(`/api/group-buy/orders/${id}/cancel`, { method: "POST", body: "{}" });
+    buyState.at = Date.now();
+    closeModal("modal-group-buy");
+    renderGroupBuyOrder();
+    showToast("Đã huỷ đơn");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function groupBuyReceived(id) {
+  try {
+    const res = await api(`/api/group-buy/orders/${id}/received`, { method: "POST", body: "{}" });
+    await loadGroupBuy(true);
+    renderGroupBuyOrder();
+    const p = res.prefill;
+    openShuttleBatchModal();
+    document.getElementById("input-shuttle-brand").value = p.brand;
+    document.getElementById("input-shuttle-tubes").value = String(p.tubes);
+    document.getElementById("input-shuttle-per-tube").value = String(p.per_tube);
+    const price = document.getElementById("input-shuttle-price");
+    price.value = String(p.price_per_tube);
+    formatMoneyField(price);
+    updateShuttleBatchHint();
+    showToast("Đã điền sẵn lần mua\nChọn người đã trả tiền rồi Lưu");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// ----- I: Góp số liệu ẩn danh -----
+const SHARE_SEEN_KEY = "smashpay.shareDataSeen";
+
+function shareDataSeen() {
+  return localStorage.getItem(SHARE_SEEN_KEY) === "1";
+}
+
+function markShareDataSeen() {
+  if (!shareDataSeen() && sdIsOwner()) {
+    localStorage.setItem(SHARE_SEEN_KEY, "1");
+    renderBellBadge();
+  }
+}
+
+function shareDataMoreHtml() {
+  return `<a class="ios-row" href="/quyen-rieng-tu#bao-cao-thi-truong" target="_blank" rel="noopener"><span class="ios-ico is-mint">${iconImg("shield")}</span>
+    <span class="ios-text"><b>SmashPay làm gì với số liệu này</b><small>Báo cáo giá cầu chung cho các hãng · đọc đủ ở Quyền riêng tư</small></span><span class="ios-chev" aria-hidden="true">›</span></a>`;
+}
+
+function shareDataBellItems() {
+  if (!state.group || !sdIsOwner() || shareDataSeen()) return [];
+  return [
+    {
+      section: "news",
+      counts: false,
+      icon: "chart",
+      tone: "sky",
+      label: "Mới: Góp số liệu ẩn danh",
+      sub: "Nhóm đang góp giá và loại cầu (ẩn danh) cho báo cáo chung · tắt được",
+      run: () => {
+        markShareDataSeen();
+        switchTab("members");
+        setGroupSub("setup");
+        openGroupSubpage("features");
+      },
+    },
+  ];
+}
+
+// ----- One listener for the new screens -----
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (!(t instanceof Element)) return;
+  const pass = t.closest("[data-signup-passport]");
+  if (pass) {
+    const [sid, eid] = pass.dataset.signupPassport.split(":").map(Number);
+    return openPassportHost(sid, eid);
+  }
+  if (t.closest("[data-passport-preview]")) return openPassportPreview();
+  if (t.closest("[data-ch-open]")) return openChallenge();
+  if (t.closest("[data-ch-join]")) return challengeAct("join");
+  if (t.closest("[data-ch-leave]")) return challengeAct("leave");
+  if (t.closest("[data-ch-login]")) {
+    closeModal("modal-challenge");
+    return openLogin("stats");
+  }
+  if (t.closest("[data-ch-scan]")) {
+    closeModal("modal-challenge");
+    return openScanner("challenge");
+  }
+  const copy = t.closest("[data-ch-copy]");
+  if (copy) {
+    copySilently(copy.dataset.chCopy);
+    trackMonetizationEvent("challenge", "copy_code");
+    return showToast("Đã chép mã quà");
+  }
+  if (t.closest("[data-gb-open]")) {
+    closeModal("modal-shuttle-low");
+    return openGroupBuy();
+  }
+  const item = t.closest("[data-gb-item]");
+  if (item && buyState.draft) {
+    buyState.draft.item_id = Number(item.dataset.gbItem);
+    return renderGroupBuy();
+  }
+  const step = t.closest("[data-gb-step]");
+  if (step && buyState.draft) {
+    buyState.draft.tubes = Math.max(1, Math.min(60, buyState.draft.tubes + Number(step.dataset.gbStep)));
+    return renderGroupBuy();
+  }
+  if (t.closest("[data-gb-submit]")) return submitGroupBuy();
+  const edit = t.closest("[data-gb-edit]");
+  if (edit) return openGroupBuyEdit(edit.dataset.gbEdit);
+  if (t.closest("[data-gbe-save]")) return saveGroupBuyEdit();
+  const cancel = t.closest("[data-gb-cancel]");
+  if (cancel) return groupBuyCancel(Number(cancel.dataset.gbCancel));
+  const got = t.closest("[data-gb-received]");
+  if (got) return groupBuyReceived(Number(got.dataset.gbReceived));
+});
+
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (!(t instanceof Element)) return;
+  if (t.matches("[data-passport-share]")) return setPassportShare(t.checked, t);
+  if (t.matches("[data-passport-attach]")) {
+    const form = t.closest("form");
+    form?.querySelector("[data-profile-level]")?.classList.toggle("hidden", t.checked);
+    form?.querySelector("[data-profile-level-note]")?.classList.toggle("hidden", t.checked);
+    form?.querySelector("[data-passport-note]")?.classList.toggle("hidden", !t.checked);
+    return;
+  }
+  if (t.matches("[data-gb-field]") && buyState.draft) {
+    const key = t.dataset.gbField;
+    buyState.draft[key] = key === "consent" ? t.checked : t.value;
+  }
+});
+
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (t instanceof Element && t.matches("[data-gb-field]") && buyState.draft && t.dataset.gbField !== "consent") buyState.draft[t.dataset.gbField] = t.value;
 });

@@ -428,3 +428,26 @@ html[data-theme="dark"] #admin-shell .ag-checks li.w::before { background: var(-
 #admin-shell .ag-num .dn { color: var(--money-red); }
 #admin-shell .ag-usage-entry { margin-bottom: 14px; }
 #admin-shell.ag-on-page .ag-heading .ag-lock { display: none; }
+
+/* Đợt 2 (19/12/2026, mẫu C5, O4, I2): Thử thách tháng, Mua chung cầu, Báo cáo thị trường */
+#admin-shell .ag-w2-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
+#admin-shell .ag-w2-checks { padding: 12px 14px 10px 20px; }
+#admin-shell .ag-w2-act { padding: 0 14px 14px 14px; }
+#admin-shell .ag-w2-gap { margin-top: 14px; }
+#admin-shell .ag-w2-pad { padding: 12px 14px 14px; }
+#admin-shell .ag-w2-btns { display: flex; gap: 8px; margin: 12px 0 0; }
+#admin-shell .ag-w2-btns .ag-pill { flex: 1; justify-content: center; }
+#admin-shell .ag-w2-btns .ag-pill:disabled, #admin-shell .ag-check-act .ag-pill:disabled { opacity: .45; }
+#admin-shell .ag-w2-more > summary { list-style: none; cursor: pointer; }
+#admin-shell .ag-w2-more > summary::-webkit-details-marker { display: none; }
+#admin-shell .ag-w2-more[open] > summary .ag-job-chev { transform: rotate(90deg); }
+#admin-shell .ag-w2-form { display: grid; gap: 10px; }
+#admin-shell .ag-w2-form .admin-field { display: grid; gap: 4px; font-size: 12.5px; font-weight: 650; color: var(--text-2); }
+#admin-shell .ag-w2-form input, #admin-shell .ag-w2-pad textarea { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 12px; font-size: 15px; box-sizing: border-box; }
+#admin-shell .ag-w2-pad textarea { min-height: 96px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 4px 0 10px; }
+#admin-shell .ag-w2-pad .admin-field { display: block; font-size: 12.5px; font-weight: 650; color: var(--text-2); }
+#admin-shell .ag-w2-form .ag-note { margin: 4px 2px 0; }
+#admin-shell .ag-w2-item { display: grid; grid-template-columns: 1.6fr 1fr .7fr .6fr; gap: 6px; }
+#admin-shell .ag-w2-item input { min-width: 0; }
+#admin-shell .ag-subpage .ag-chips { display: flex; gap: 6px; overflow-x: auto; margin: 4px 0 2px; scrollbar-width: none; }
+#admin-shell .ag-w2-more > summary::before, #admin-shell .ag-w2-more > summary::after { content: none !important; display: none !important; }

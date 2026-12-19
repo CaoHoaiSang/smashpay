@@ -226,6 +226,7 @@ def init_db() -> None:
         _ensure_advisor_image_tables(cur)
         _ensure_advisor_tiktok_tables(cur)
         _ensure_evidence_columns(cur)
+        _ensure_wave2_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -382,6 +383,114 @@ def _ensure_evidence_columns(cur) -> None:
         cur.execute("ALTER TABLE league_awards ADD COLUMN approved_at TEXT DEFAULT NULL")
         cur.execute("UPDATE league_awards SET approved_at = created_at")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_checkins_device_hash ON session_checkins(device_hash)")
+
+
+def _ensure_wave2_tables(cur) -> None:
+    """Đợt 2 (19/12/2026, owner approved mockups P, C, O, I).
+
+    Hộ chiếu trình độ: an account chooses to send its level along when it signs up with
+    another group (account_profiles.passport_share, off by default); the sign-up entry and the
+    guest member created from it remember the account (never returned by any API) so that
+    group's votes count toward it, and the member keeps the level seen that night for the
+    pairing seed. Thử thách tháng: one sponsored challenge per month, its entries and gift codes
+    (no group_id: never in a group backup). Mua chung cầu: rounds with a distributor, their
+    shuttle types and each group's order (the recipient's phone is wiped after delivery).
+    """
+    for table, cols in (
+        ("account_profiles", (("passport_share", "INTEGER NOT NULL DEFAULT 0"),)),
+        ("signup_entries", (("passport_account", "INTEGER DEFAULT NULL"),)),
+        ("members", (("passport_account", "INTEGER DEFAULT NULL"), ("passport_level", "TEXT NOT NULL DEFAULT ''"))),
+    ):
+        cur.execute(f"PRAGMA table_info({table})")
+        have = {r[1] for r in cur.fetchall()}
+        if not have:
+            continue
+        for name, ddl in cols:
+            if name not in have:
+                cur.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+    cur.executescript(
+        """
+        CREATE INDEX IF NOT EXISTS idx_members_passport ON members(passport_account) WHERE passport_account IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS challenges (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            month TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL DEFAULT '',
+            goal INTEGER NOT NULL DEFAULT 8,
+            sponsor TEXT NOT NULL DEFAULT '',
+            prize TEXT NOT NULL DEFAULT '',
+            use_at TEXT NOT NULL DEFAULT '',
+            valid_until TEXT NOT NULL DEFAULT '',
+            sponsor_url TEXT NOT NULL DEFAULT '',
+            terms_url TEXT NOT NULL DEFAULT '',
+            notice_no TEXT NOT NULL DEFAULT '',
+            contract_on TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'draft',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS challenge_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            challenge_id INTEGER NOT NULL REFERENCES challenges(id) ON DELETE CASCADE,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            status TEXT NOT NULL DEFAULT 'joined',
+            joined_at TEXT NOT NULL,
+            reached_at TEXT DEFAULT NULL,
+            decided_at TEXT DEFAULT NULL,
+            devices TEXT NOT NULL DEFAULT '',
+            UNIQUE (challenge_id, account_id)
+        );
+        CREATE TABLE IF NOT EXISTS challenge_codes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            challenge_id INTEGER NOT NULL REFERENCES challenges(id) ON DELETE CASCADE,
+            code TEXT NOT NULL,
+            entry_id INTEGER DEFAULT NULL REFERENCES challenge_entries(id) ON DELETE SET NULL,
+            given_at TEXT DEFAULT NULL,
+            UNIQUE (challenge_id, code)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_challenge_codes_entry ON challenge_codes(entry_id) WHERE entry_id IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS group_buy_rounds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            seller TEXT NOT NULL DEFAULT '',
+            seller_legal TEXT NOT NULL DEFAULT '',
+            seller_tax TEXT NOT NULL DEFAULT '',
+            seller_policy_url TEXT NOT NULL DEFAULT '',
+            fee_pct REAL NOT NULL DEFAULT 0,
+            close_at TEXT NOT NULL,
+            deliver_from TEXT NOT NULL DEFAULT '',
+            deliver_to TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'draft',
+            created_at TEXT NOT NULL,
+            closed_at TEXT DEFAULT NULL
+        );
+        CREATE TABLE IF NOT EXISTS group_buy_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            round_id INTEGER NOT NULL REFERENCES group_buy_rounds(id) ON DELETE CASCADE,
+            brand TEXT NOT NULL,
+            price_per_tube INTEGER NOT NULL,
+            box_tubes INTEGER NOT NULL DEFAULT 50,
+            per_tube INTEGER NOT NULL DEFAULT 12
+        );
+        CREATE TABLE IF NOT EXISTS group_buy_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            round_id INTEGER NOT NULL REFERENCES group_buy_rounds(id) ON DELETE CASCADE,
+            item_id INTEGER NOT NULL REFERENCES group_buy_items(id) ON DELETE CASCADE,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            tubes INTEGER NOT NULL,
+            venue TEXT NOT NULL DEFAULT '',
+            deliver_on TEXT NOT NULL DEFAULT '',
+            recipient TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            consent_at TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'ordered',
+            actor TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            delivered_at TEXT DEFAULT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_group_buy_one_order ON group_buy_orders(round_id, group_id) WHERE status IN ('ordered', 'confirmed', 'delivered');
+        CREATE INDEX IF NOT EXISTS idx_group_buy_orders_group ON group_buy_orders(group_id, round_id);
+        """
+    )
 
 
 def _ensure_advisor_tiktok_tables(cur) -> None:

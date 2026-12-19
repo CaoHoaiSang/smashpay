@@ -43,7 +43,8 @@ from court_rates import clean_plan, clean_rates, court_cost, plan_price
 from price_book import MAX_COURTS
 
 import api.cost_lock as cost_lock
-from api.deps import _client_ip, _signup_entry_limiter, ensure_leader, require_access, require_owner
+from api import routes_passport
+from api.deps import _client_ip, _signup_entry_limiter, ensure_leader, login_account_id, require_access, require_owner
 from api.ledger import _load_session_full
 from api.paycodes import deposit_codes
 from api.routes_pro import _selling
@@ -100,7 +101,8 @@ def _new_token(cur) -> str:
 def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     cur.execute(
         """
-        SELECT id, name, name_key, device_key, created_at, promoted_at, paid_amount, gender, level, confirmed_at, with_entry_id
+        SELECT id, name, name_key, device_key, created_at, promoted_at, paid_amount, gender, level, confirmed_at, with_entry_id,
+               passport_account
         FROM signup_entries WHERE signup_id = ? ORDER BY created_at ASC, id ASC
         """,
         (signup["id"],),
@@ -119,6 +121,7 @@ def _entries(cur, signup: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
             # Internal only: the views below copy the fields they show, never these two.
             "name_key": r["name_key"] or name_key(r["name"]),
             "device_key": r["device_key"] or "",
+            "passport_account": int(r["passport_account"]) if r["passport_account"] else None,
         }
         for r in cur.fetchall()
     ]
@@ -451,6 +454,13 @@ def _group_view(cur, signup, owner: bool = False) -> Dict[str, Any]:
             entry["needs_deposit"] = _needs_deposit(signup, trust)
             entry["no_show"] = entry["id"] in absent
             entry["checked_in"] = bool(checked and key in checked)
+            # Đợt 2: Hộ chiếu trình độ — only when the player ticked it and still shares it.
+            summary = routes_passport.shared_summary(cur, extra.get(entry["id"], {}).get("passport_account"))
+            entry["passport"] = summary
+            if summary and entry["level_from"] != "crowd":
+                entry["level"] = summary["level"] or summary["low"]
+                entry["level_from"] = "passport"
+                entry["off_level"] = off_level(entry["level"], low, high)
         view["marks"] = _marks_for(cur, group_id, keys)
     view["off_level"] = sum(1 for e in view["going"] + view["waitlist"] if e["off_level"])
     view["id"] = int(signup["id"])
@@ -1068,7 +1078,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
         going = _entries(cur, signup)["going"]
         if not going:
             raise HTTPException(status_code=400, detail="Chưa có ai đăng ký.")
-        cur.execute("SELECT id, name, is_active FROM members WHERE group_id = ?", (group_id,))
+        cur.execute("SELECT id, name, is_active, is_regular FROM members WHERE group_id = ?", (group_id,))
         members = [dict(r) for r in cur.fetchall()]
         by_key: Dict[str, Dict[str, Any]] = {}
         # Active members win over hidden ones with the same name.
@@ -1086,7 +1096,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
                     "INSERT INTO members (name, is_regular, group_id, gender) VALUES (?, 0, ?, ?)",
                     (entry["name"], group_id, entry["gender"]),
                 )
-                member = {"id": int(cur.lastrowid), "name": entry["name"], "is_active": 1}
+                member = {"id": int(cur.lastrowid), "name": entry["name"], "is_active": 1, "is_regular": 0}
                 by_key[name_key(entry["name"])] = member
                 added.append(entry["name"])
             elif not int(member["is_active"]):
@@ -1100,6 +1110,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             if member["id"] not in participant_ids:
                 participant_ids.append(int(member["id"]))
             member_of[entry["id"]] = int(member["id"])
+            routes_passport.attach_to_guest(cur, int(member["id"]), bool(int(member.get("is_regular") or 0)), entry.get("passport_account"))
         covered: Dict[int, int] = {}  # friend's member id -> registrant's member id
         for entry in going:
             host_member = member_of.get(entry["with_id"]) if entry["with_id"] else None
@@ -1201,6 +1212,11 @@ def public_add_entry(token: str, payload: SignupEntryIn, request: Request):
         if not _signup_entry_limiter.hit(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Máy này đã đăng ký nhiều tên trong 1 giờ. Thử lại sau.")
         result = _add_entry(cur, row, payload.name, payload.device_key, payload.gender, payload.level)
+        if payload.passport and not result["duplicate"]:
+            account_id = login_account_id(request)
+            if account_id and routes_passport.shared_summary(cur, account_id):
+                cur.execute("UPDATE signup_entries SET passport_account = ? WHERE id = ?", (int(account_id), result["entry_id"]))
+                record_monetization_event(cur, "passport", "signup", int(row["group_id"]))
         friends: List[int] = []
         if payload.companions and not result["duplicate"]:
             friends = _add_companions(cur, row, result["entry_id"], payload.companions, payload.device_key)

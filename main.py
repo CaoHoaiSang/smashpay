@@ -23,6 +23,10 @@ from api import (
     routes_profile,
     routes_stories,
     routes_usage,
+    routes_passport,
+    routes_challenge,
+    routes_group_buy,
+    routes_market,
     routes_admin_session,
     routes_auth,
     routes_items,
@@ -178,6 +182,10 @@ for module in (
     routes_stories,
     routes_leave,
     routes_usage,
+    routes_passport,
+    routes_challenge,
+    routes_group_buy,
+    routes_market,
 ):
     app.include_router(module.router)
 

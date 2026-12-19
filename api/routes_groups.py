@@ -785,6 +785,7 @@ def rotate_owner_code(access: Dict[str, Any] = Depends(require_leader)):
 # A profile (Hồ sơ của tôi) belongs to a login, not to a group: never in a group's backup.
 _BACKUP_EMPTY_TABLES = (
     "access_tokens",
+    "group_buy_orders",  # recipient names and phone numbers given to a distributor
     "push_subscriptions",
     "account_links",
     "name_claims",
@@ -811,6 +812,7 @@ _BACKUP_SECRET_COLUMNS = (
     "p256dh",
     "auth",
     "checkin_secret",  # makes the 30-second check-in codes
+    "passport_account",  # which logged-in account a guest is (Hộ chiếu trình độ)
 )
 
 
