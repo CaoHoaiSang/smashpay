@@ -11,7 +11,8 @@ POST /api/shuttle-points/redemptions/{id}/cancel   owner, while pending
 GET  /api/admin/redemptions                site owner: requests to deliver, each with the evidence
                                            checks (evidence.py) and `ready` when all pass
 POST /api/admin/redemptions/{id}/deliver   site owner: delivered -> contact wiped, tube in Kho cầu
-POST /api/admin/redemptions/{id}/cancel    site owner: cancelled -> contact wiped, points back
+POST /api/admin/redemptions/{id}/cancel    site owner ("Không giao"): declined -> contact wiped, points back
+POST /api/admin/redemptions/{id}/approve   site owner ("Vẫn giao"): looked at the checks, will ship
 """
 
 import secrets
@@ -302,6 +303,13 @@ def _points_state(cur, group_id: int, owner: bool) -> Dict[str, Any]:
     recent = sp.statuses(sessions, counted, today, start)
     for item in recent:
         item["double"] = item["session_id"] in doubles
+        if item["status"] == "unpaid":
+            # "Còn 2 bạn chưa trả tiền": a count only, never who.
+            cur.execute(
+                "SELECT COUNT(DISTINCT from_member_id) AS n FROM settlements WHERE session_id = ? AND COALESCE(is_paid, 0) = 0",
+                (item["session_id"],),
+            )
+            item["owing"] = int(cur.fetchone()["n"] or 0)
     return {
         "total": total["total"],
         "earned": total["earned"],
@@ -509,6 +517,7 @@ def admin_redemptions(_: str = Depends(require_admin)):
                 "note": r["note"],
                 "created_at": r["created_at"],
                 "closed_at": r["closed_at"],
+                "approved": bool(r["approved_at"]) if "approved_at" in r.keys() else False,
                 **(_review(cur, r) if r["status"] == "pending" else {}),
             }
             for r in cur.fetchall()
@@ -516,8 +525,22 @@ def admin_redemptions(_: str = Depends(require_admin)):
 
 
 @router.post("/api/admin/redemptions/{redemption_id}/{action}")
-def admin_close_redemption(redemption_id: int, action: Literal["deliver", "cancel"], _: str = Depends(require_admin_write)):
+def admin_close_redemption(
+    redemption_id: int, action: Literal["deliver", "cancel", "approve"], _: str = Depends(require_admin_write)
+):
+    """deliver: shipped. approve ("Vẫn giao"): the owner looked at the checks and will ship it.
+    cancel ("Không giao"): shuttles back to the group, which sees only "SmashPay sẽ liên hệ"."""
     with db_cursor() as cur:
-        row = _close(cur, redemption_id, "delivered" if action == "deliver" else "cancelled")
-        record_monetization_event(cur, "shuttle_points", action, group_id=int(row["group_id"]))
+        if action == "approve":
+            cur.execute(
+                "UPDATE shuttle_redemptions SET approved_at = ? WHERE id = ? AND status = 'pending'",
+                (_now(), redemption_id),
+            )
+            if not cur.rowcount:
+                raise HTTPException(status_code=404, detail="Không có yêu cầu đang chờ này.")
+            cur.execute("SELECT group_id FROM shuttle_redemptions WHERE id = ?", (redemption_id,))
+            group_id = int(cur.fetchone()["group_id"])
+        else:
+            group_id = int(_close(cur, redemption_id, "delivered" if action == "deliver" else "declined")["group_id"])
+        record_monetization_event(cur, "shuttle_points", action, group_id=group_id)
         return {"ok": True}

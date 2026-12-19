@@ -395,3 +395,36 @@ html[data-theme="dark"] #admin-shell .ag-job-ico.is-amber { background: rgba(251
 .ag-ttq-title { margin: 0 0 2px; font-size: 13.5px; font-weight: 700; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .ag-ttq .admin-check { display: block; margin: 4px 0 8px; font-size: 13px; }
 .ag-tt-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Trang con Đổi ống cầu / Tính năng đang dùng (19/12/2026, mẫu D1, D4) */
+#admin-shell .ag-pageback { display: inline-flex; align-items: center; gap: 4px; font-size: 16px; font-weight: 650; color: var(--accent-text); margin: 2px 2px 0; background: none; border: 0; padding: 0; min-height: 0; }
+#admin-shell .ag-pageback.hidden { display: none; }
+#admin-shell .ag-subpage .ag-job-text small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#admin-shell .ag-sqav { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; flex: none; font-weight: 800; font-size: 13px; color: #0b4a3c; background: linear-gradient(160deg, #c9f5e6, #9fe3cf); }
+#admin-shell .ag-sqav.ag-sq1 { background: linear-gradient(160deg, #dbeafe, #bcd7fb); color: #1d4f91; }
+#admin-shell .ag-sqav.ag-sq2 { background: linear-gradient(160deg, #fde2ef, #f8c6dc); color: #8a2952; }
+#admin-shell .ag-sqav.ag-sq3 { background: linear-gradient(160deg, #fff1cf, #fde3a1); color: #7a5200; }
+#admin-shell .ag-sqav.ag-sq4 { background: linear-gradient(160deg, #ece7ff, #d8cffd); color: #4b3aa6; }
+#admin-shell .ag-tag { flex: none; display: inline-block; font-size: 11px; font-weight: 750; border-radius: 999px; padding: 2px 8px; margin-left: 6px; }
+#admin-shell .ag-tag.is-ok { background: var(--mint-bg); color: var(--mint-text); }
+#admin-shell .ag-tag.is-wait { background: #fff1cf; color: #7a5200; }
+html[data-theme="dark"] #admin-shell .ag-tag.is-wait { background: var(--warn-bg); color: var(--warn-text); }
+#admin-shell .ag-checks { list-style: none; margin: 0; padding: 4px 14px 12px 62px; }
+#admin-shell .ag-checks li { font-size: 13.5px; line-height: 1.4; padding: 4px 0 4px 24px; position: relative; }
+#admin-shell .ag-checks li::before { content: "✓"; position: absolute; left: 0; top: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--mint-bg); color: var(--mint-text); font-size: 11px; font-weight: 900; display: grid; place-items: center; }
+#admin-shell .ag-checks li.x::before { content: "✗"; background: #ffe1dc; color: #b3261e; }
+#admin-shell .ag-checks li.w::before { content: "!"; background: #fff1cf; color: #7a5200; }
+html[data-theme="dark"] #admin-shell .ag-checks li.x::before { background: rgba(255, 110, 120, .16); color: #ffb3b3; }
+html[data-theme="dark"] #admin-shell .ag-checks li.w::before { background: var(--warn-bg); color: var(--warn-text); }
+#admin-shell .ag-check-act { display: flex; gap: 8px; padding: 0 14px 14px 62px; }
+#admin-shell .ag-check-act .ag-pill { flex: 1; }
+#admin-shell .ag-pill.ag-go { background: var(--accent); color: #053d31; }
+#admin-shell .ag-tube-detail p { margin: 0; padding: 2px 14px 10px 62px; font-size: 13.5px; line-height: 1.45; }
+#admin-shell .ag-use { display: block; height: 6px; border-radius: 9px; background: var(--chip, rgba(15,40,35,.08)); margin-top: 6px; overflow: hidden; }
+#admin-shell .ag-use > i { display: block; height: 100%; background: linear-gradient(90deg, #19d6ae, #5aa9ff); }
+#admin-shell .ag-num { margin-left: auto; text-align: right; flex: none; font-size: 15px; font-weight: 800; }
+#admin-shell .ag-num small { display: block; font-size: 11.5px; font-weight: 650; color: var(--text-2); }
+#admin-shell .ag-num .up { color: var(--accent-text); }
+#admin-shell .ag-num .dn { color: var(--money-red); }
+#admin-shell .ag-usage-entry { margin-bottom: 14px; }
+#admin-shell.ag-on-page .ag-heading .ag-lock { display: none; }

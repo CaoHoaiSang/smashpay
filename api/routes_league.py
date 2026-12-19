@@ -354,11 +354,18 @@ def admin_league_awards(_: str = Depends(require_admin)):
             """
         )
         rows = [dict(r) for r in cur.fetchall()]
-    months: Dict[str, Dict[str, Any]] = {}
-    for r in rows:
-        m = months.setdefault(r["month"], {"month": r["month"], "pending": False, "awards": []})
-        m["pending"] = m["pending"] or r["approved_at"] is None
-        m["awards"].append({k: r[k] for k in ("group_id", "rank", "points", "score", "name", "approved_at")})
+        months: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            m = months.setdefault(r["month"], {"month": r["month"], "pending": False, "awards": []})
+            m["pending"] = m["pending"] or r["approved_at"] is None
+            m["awards"].append({k: r[k] for k in ("group_id", "rank", "points", "score", "name", "approved_at")})
+        today = today_vn()
+        for m in months.values():
+            if m["pending"]:
+                # How many separate clusters stood on that month's board (the 5-cluster threshold).
+                _, last = league.month_bounds(m["month"])
+                ranked = board(cur, m["month"], today, joined_by=last)
+                m["clusters"] = len({e.get("cluster", e["group_id"]) for e in ranked})
     return {"months": list(months.values())}
 
 

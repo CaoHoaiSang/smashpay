@@ -184,3 +184,22 @@ def test_a_group_split_off_from_the_referrer_is_not_a_new_group(fresh):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_owner_can_ship_anyway_or_decline_and_the_group_only_hears_it_will_be_contacted(fresh):
+    admin = {"X-Admin-Key": ADMIN_KEY}
+    with TestClient(app) as client:
+        token, gid, acc = _group_with_points(client, "CLB Duyệt", "rev")
+        fresh.setattr(season_routes, "login_account_id", lambda request: acc)
+        body = {"tube": 6, "recipient": "Chị Năm", "phone": "0944555666", "address": "9 Lý Tự Trọng"}
+        assert client.post("/api/shuttle-points/redeem", headers=_auth(token), json=body).status_code == 201
+        rid = next(r["id"] for r in client.get("/api/admin/redemptions", headers=admin).json() if r["group_id"] == gid)
+        assert client.post(f"/api/admin/redemptions/{rid}/approve", headers=admin).status_code == 200
+        mine = next(r for r in client.get("/api/admin/redemptions", headers=admin).json() if r["id"] == rid)
+        assert mine["approved"] is True and mine["status"] == "pending"
+        before = client.get("/api/shuttle-points", headers=_auth(token)).json()["available"]
+        assert client.post(f"/api/admin/redemptions/{rid}/cancel", headers=admin).status_code == 200
+        after = client.get("/api/shuttle-points", headers=_auth(token)).json()
+        assert after["available"] == before + 6
+        assert after["redemptions"][0]["status"] == "declined"
+        assert client.post(f"/api/admin/redemptions/{rid}/approve", headers=admin).status_code == 404

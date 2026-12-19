@@ -370,6 +370,7 @@ def _ensure_evidence_columns(cur) -> None:
             ("phone_hash", "TEXT NOT NULL DEFAULT ''"),
             ("address_hash", "TEXT NOT NULL DEFAULT ''"),
             ("account_id", "INTEGER DEFAULT NULL"),
+            ("approved_at", "TEXT DEFAULT NULL"),
         ):
             if name not in cols:
                 cur.execute(f"ALTER TABLE shuttle_redemptions ADD COLUMN {name} {ddl}")

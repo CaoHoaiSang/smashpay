@@ -2139,6 +2139,7 @@ function renderSessionHome() {
   renderSignupsCard();
   renderHistory(false);
   renderNavDot();
+  renderBodyAndGear();
 }
 
 function getMe() {
@@ -2473,6 +2474,7 @@ function bellItems() {
   }
   items.push(...leaderBellItems());
   items.push(...fundBellItems());
+  items.push(...gearBellItems(), ...bodyBellItems());
   (noticeState.list || []).forEach((n) => {
     const section = bellSectionOf(n);
     const unread = !(log[n.id] || {}).seen;
@@ -2849,6 +2851,11 @@ function renderDiscoverAdvisor() {
       ${card("racket", "racket", "Chọn vợt", "Theo trình độ, lối đánh, sức tay và ngân sách", "mint")}
       ${card("shoe", "gear", "Giày · Cước · Cầu", "Giày hợp bàn chân, cước và độ căng, loại cầu", "peach")}
       ${card("coach", "practice", "Đồ tập", "Đồ tập nhỏ cho đúng phần bạn đang tập, kèm bài tập", "sky")}
+      <button type="button" class="advice-card advice-mint" data-gear-open>
+        <span class="advice-bubble">${iconImg("racket", "ico-lg")}</span>
+        <span class="advice-text"><strong>Tủ đồ của tôi</strong><small>Nhắc đan cước, thay quấn cán, xem lại giày theo số buổi bạn chơi</small></span>
+        <span class="advice-go" aria-hidden="true">›</span>
+      </button>
       ${card("rulebook", "rules", "Luật cầu lông", "Giao cầu, sân và vạch, lỗi hay gặp, luật 3×15", "lilac")}
     </div>`;
   renderTasteCard();
@@ -28441,6 +28448,38 @@ function quaText(milli) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ",");
 }
 
+// Tích cầu (19/12/2026, mẫu D1): a session counts only with 4+ people checking in with the QR
+// on their own phone and everyone paid; shuttles wait 14 days. The list says why each recent
+// session does or does not count (a count only, never who).
+const PT_WEEKDAYS = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
+
+function ptDay(iso) {
+  const [y, m, d] = String(iso || "").slice(0, 10).split("-").map(Number);
+  if (!y) return "";
+  return `${PT_WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} · ${d}/${m}`;
+}
+
+function ptShort(iso) {
+  const [, m, d] = String(iso || "").slice(0, 10).split("-").map(Number);
+  return m ? `${d}/${m}` : "";
+}
+
+function ptRowHtml(r, d) {
+  const plus = `${r.devices} người điểm danh QR · +${r.points} quả${r.double ? " (Khai xuân ×2)" : ""}`;
+  const kinds = {
+    counted: ["ok", "✓", plus, "Đã cộng"],
+    waiting: ["ok", "✓", plus, `Chờ tới ${ptShort(r.available_on)}`, "wait"],
+    need_checkins: ["warn", "!", r.devices ? `Mới ${r.devices} người điểm danh QR — cần ${d.min_checkins}` : `Chưa ai điểm danh QR — cần ${d.min_checkins}`, "Chưa tính"],
+    unpaid: ["warn", "!", r.owing ? `Còn ${r.owing} bạn chưa trả tiền` : "Chưa trả đủ tiền", "Chưa tính"],
+    week_full: ["grey", "·", `Tuần đó đã đủ ${d.week_cap} buổi`, "Không tính"],
+  };
+  const [tone, mark, sub, label, pill] = kinds[r.status] || kinds.need_checkins;
+  const pillTone = pill || (r.status === "counted" ? "ok" : "no");
+  return `<div class="sf-row"><span class="sf-ic pt-ic is-${tone}" aria-hidden="true">${mark}</span>
+    <span class="sf-lbl">${escapeHtml(ptDay(r.date))}<small>${escapeHtml(sub)}</small></span>
+    <span class="sf-st is-${pillTone}">${escapeHtml(label)}</span></div>`;
+}
+
 function renderShuttlePointsCard() {
   renderStatsRings();
   const card = document.getElementById("shuttle-points-card");
@@ -28452,53 +28491,48 @@ function renderShuttlePointsCard() {
     return;
   }
   const owner = state.group?.role === "owner";
-  const pct = Math.min(100, Math.round((d.available / Math.max(1, d.next_cost)) * 100));
-  const me = getMe();
-  const mine = d.contributors.find((c) => c.member_id === me);
-  const top = d.contributors[0];
   const pending = (d.redemptions || []).find((r) => r.status === "pending");
-  const people = d.contributors
-    .slice(0, 6)
-    .map(
-      (c, i) => `
-        <li${c.member_id === me ? ' class="is-me"' : ""}>
-          <span>${escapeHtml(c.name)}${i === 0 && d.contributors.length > 1 && c.milli > d.contributors[1].milli ? ' <span class="sp-top">Góp nhiều nhất</span>' : ""}</span>
-          <strong>góp ${quaText(c.milli)} quả</strong>
-        </li>`
-    )
-    .join("");
+  const last = (d.redemptions || [])[0];
+  const declined = last && last.status === "declined" && String(last.closed_at || "").slice(0, 10) >= sdVnDate(-30);
+  const total = Number(d.available || 0) + Number(d.waiting || 0);
   const tubes = Object.entries(d.tubes || {})
+    .sort((a, b) => Number(b[0]) - Number(a[0]))
     .map(([size, cost]) => {
       const ok = d.redeem_open && owner && d.available >= cost && !pending;
       return `<button type="button" class="btn ${ok ? "btn-primary" : "btn-secondary"} btn-sm" data-sp-redeem="${size}" ${ok ? "" : "disabled"}>Đổi ống ${size} · ${cost} quả</button>`;
     })
     .join("");
-  const leftLine =
-    d.available >= d.next_cost
-      ? `Đủ đổi ống ${d.next_tube} quả rồi! 🎉`
-      : `Còn <strong>${d.left} quả</strong> nữa là đổi được ống ${d.next_tube}`;
+  const leftLine = d.left > 0 ? `Còn ${d.left} quả nữa đổi được ống ${d.next_tube}` : `Đủ đổi ống ${d.next_tube} rồi`;
+  const recent = d.recent || [];
+  const qr = owner
+    ? `<button type="button" class="sf-row" data-pt-qr="host"><span class="sf-ic sf-sky">${iconImg("qrcheck")}</span><span class="sf-lbl">Buổi tới: mở Điểm danh QR<small>Mỗi người tự quét bằng máy mình là đủ</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+    : `<button type="button" class="sf-row" data-pt-qr="scan"><span class="sf-ic sf-sky">${iconImg("qrcheck")}</span><span class="sf-lbl">Buổi tới: quét mã Điểm danh QR<small>Mỗi người tự quét bằng máy mình là đủ</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`;
   card.innerHTML = `
-    <div class="sp-head">
+    <div class="sf-group"><div class="pt-head">
       <img class="sp-ico" src="/static/img/icons/tube.svg" alt="" aria-hidden="true" />
-      <div><strong>Tích cầu cho cả nhóm</strong><small>Buổi từ ${d.min_players} người, cả nhóm trả đủ tiền = +1 quả</small></div>
-      <span class="sp-total">${d.available}<small>quả</small></span>
-    </div>
-    <div class="sp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${d.next_cost}" aria-valuenow="${Math.min(d.available, d.next_cost)}"><i style="width:${pct}%"></i></div>
-    <p class="sp-left">${leftLine}</p>
-    <p class="muted small">Tính các buổi từ ${formatDateVi(d.counted_from)} · tối đa ${d.week_cap} buổi/tuần (tuần này ${d.this_week}) · Buổi Khai xuân ×2 · mỗi nhóm bạn giới thiệu chơi buổi đầu +2 quả</p>
-    ${mine ? `<p class="sp-mine">Bạn đã góp <strong>${quaText(mine.milli)} quả</strong> cho nhóm 💪</p>` : ""}
-    <ul class="sp-people">${people}
-      ${d.gift ? `<li class="sp-gift"><span>Quà SmashPay${d.referrals ? ` (nhóm mới + ${d.referrals} nhóm giới thiệu)` : " (nhóm mới)"}</span><strong>${d.gift} quả</strong></li>` : ""}
-      ${d.league ? `<li class="sp-gift"><span>Thưởng thi đua giữa các nhóm</span><strong>${d.league} quả</strong></li>` : ""}
-    </ul>
-    ${top && d.contributors.length > 6 ? `<p class="muted small">… và ${d.contributors.length - 6} người khác</p>` : ""}
-    ${
-      pending
-        ? `<p class="sp-pending">⏳ Đang chờ giao ống ${pending.tube} quả${owner ? ` · <button type="button" class="link-btn" data-sp-cancel="${pending.id}">Hủy yêu cầu</button>` : ""}</p>`
-        : ""
-    }
-    <div class="kx-actions">${tubes}</div>
-    ${d.redeem_open ? (owner ? "" : `<p class="muted small">Chủ nhóm bấm đổi khi đủ quả.</p>`) : `<p class="muted small">Đổi ống cầu sắp mở — quả đã tích vẫn giữ nguyên.</p>`}`;
+      <div><b>Tích cầu cho cả nhóm</b><small>${escapeHtml(leftLine)}</small></div>
+      <div class="pt-total">${total}<small>quả</small></div></div>
+      <div class="pt-split"><span><b>${Number(d.available || 0)} quả</b>đổi được ngay</span><span><b>${Number(d.waiting || 0)} quả</b>chờ ${d.vest_days} ngày</span></div></div>
+    ${recent.length ? `<div class="sf-h">Buổi gần đây</div><div class="sf-group">${recent.map((r) => ptRowHtml(r, d)).join("")}</div>` : ""}
+    <p class="sf-note">Buổi được tính khi có ít nhất <b>${d.min_checkins} người tự điểm danh QR bằng máy của mình</b> và cả nhóm trả đủ tiền · tối đa ${d.week_cap} buổi/tuần. Quả mới chờ ${d.vest_days} ngày rồi mới đổi được.</p>
+    <div class="sf-group">${qr}</div>
+    ${pending ? `<p class="sf-note pt-pending">Đang chờ giao ống ${pending.tube} quả${owner ? ` · <button type="button" class="link-btn" data-sp-cancel="${pending.id}">Huỷ yêu cầu</button>` : ""}</p>` : ""}
+    ${declined && !pending ? `<p class="sf-note pt-pending">Chưa đổi được ống ${last.tube} quả lần này, SmashPay sẽ liên hệ. Quả đã trả lại cho nhóm.</p>` : ""}
+    <div class="pt-btns">${tubes}</div>
+    <p class="sf-note">${
+      !d.redeem_open
+        ? "Đổi ống cầu sắp mở — quả đã tích vẫn giữ nguyên."
+        : `Người nhận ống phải đăng nhập và đã nhận tên trong nhóm. Mỗi số điện thoại, mỗi địa chỉ nhận 1 ống / ${d.repeat_days} ngày.${owner ? "" : " Trưởng nhóm, Phó nhóm bấm đổi khi đủ quả."}`
+    }</p>`;
+}
+
+function ptOpenQr(kind) {
+  closeModal("modal-points");
+  if (kind === "scan") return openScanner("points");
+  const t = sdTonight();
+  if (t && t.kind === "session") return sdCheckinFor(t.s.id);
+  switchTab("sessions");
+  showToast("Hôm có buổi, bấm Điểm danh trên thẻ Tối nay để mở mã QR cho mọi người quét.");
 }
 
 function openShuttleRedeem(size) {
@@ -28522,6 +28556,8 @@ document.addEventListener("click", (e) => {
   if (!(t instanceof Element)) return;
   const redeem = t.closest("[data-sp-redeem]");
   if (redeem) return openShuttleRedeem(redeem.dataset.spRedeem);
+  const ptQr = t.closest("[data-pt-qr]");
+  if (ptQr) return ptOpenQr(ptQr.dataset.ptQr);
   const tube = t.closest("[data-redeem-tube]");
   if (tube) {
     pointsState.tube = Number(tube.dataset.redeemTube);
@@ -35629,3 +35665,652 @@ function bindScanner() {
   });
   document.getElementById("scan-file")?.addEventListener("change", (e) => scanFromFile(e.target.files && e.target.files[0]));
 }
+
+// ---------- Tủ đồ của tôi + theo dõi cơ thể (19/12/2026, chủ web duyệt mẫu D2, D3) ----------
+// Both live only on this phone (localStorage). The server only answers "how many sessions did
+// this name play since a day" (GET /api/me/play) in each group saved on this phone, so a
+// reminder comes after N sessions, not after N days. Reminders show in the bell only: no push,
+// no shop link (Tư vấn is one tap away and carries its own "Link tiếp thị" label). Nothing
+// about the body ever leaves the phone (health data, Luật 91/2025): the player turns it on,
+// and turns it off (wiping the log) in one tap.
+
+const GEAR_KEY = "smashpay.gear";
+const BODY_KEY = "smashpay.body";
+const GEAR_KINDS = {
+  racket: {
+    label: "Vợt", icon: "racket", tone: "sf-mint", every: 30, choices: [20, 25, 30, 40, 50],
+    ask: "Đan lại cước?", due: "Nên đan lại", rule: "Đan lại cước", done: "Đã đan lại hôm nay",
+    name: "Tên vợt", hint: "VD: Yonex Astrox 88D Game", since: "Ngày đan cước",
+    why: "Cước dùng lâu thì chùng dần: cầu bay kém đầm, mất cảm giác, dễ đứt giữa buổi.",
+  },
+  grip: {
+    label: "Quấn cán", icon: "gear-overgrip", tone: "sf-pink", every: 10, choices: [6, 8, 10, 15, 20],
+    ask: "Thay quấn cán?", due: "Nên thay", rule: "Thay quấn cán", done: "Đã thay hôm nay",
+    name: "Tên (không bắt buộc)", hint: "VD: Quấn cán", since: "Ngày thay",
+    why: "Quấn cán dùng lâu thì trơn và xẹp: phải siết vợt chặt hơn, đánh lâu mỏi cổ tay.",
+  },
+  shoe: {
+    label: "Giày", icon: "shoe", tone: "sf-sky", every: 150, choices: [100, 150, 200, 250],
+    ask: "Xem lại giày?", due: "Nên xem lại", rule: "Xem lại giày", done: "Đã thay giày mới",
+    name: "Tên giày", hint: "VD: Giày Victor A970", since: "Ngày mua",
+    why: "Đế giày mòn thì bám sân kém, dễ trượt và đau gối, cổ chân.",
+  },
+};
+const PLAY_CACHE_MS = 10 * 60 * 1000;
+const playState = { cache: {}, loading: {} };
+const gearState = { editing: "", open: "", refreshed: 0 };
+
+function readLocal(key, fallback) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) || "null");
+    return v && typeof v === "object" ? v : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function writeLocal(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (_) {
+    showToast("Máy này không cho lưu dữ liệu.");
+  }
+}
+
+function gearData() {
+  const d = readLocal(GEAR_KEY, {});
+  return { items: Array.isArray(d.items) ? d.items : [], every: d.every && typeof d.every === "object" ? d.every : {} };
+}
+
+function gearEvery(kind) {
+  return Number(gearData().every[kind]) || GEAR_KINDS[kind].every;
+}
+
+function dmText(iso) {
+  const [y, m, d] = String(iso || "").slice(0, 10).split("-").map(Number);
+  return y ? `${d}/${m}` : "";
+}
+
+function daysSinceIso(iso) {
+  const [y, m, d] = String(iso || "").slice(0, 10).split("-").map(Number);
+  if (!y) return 0;
+  const [ty, tm, td] = sdVnDate(0).split("-").map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(y, m - 1, d)) / 86400000);
+}
+
+// Every group saved on this phone where "Bạn là ai" is picked: the sessions with that name.
+function playGroups() {
+  return getSavedGroups()
+    .filter((g) => g && g.token && Number(g.id) > 0 && otherGroupMe(g.id) > 0)
+    .slice(0, 6);
+}
+
+function playSince(since) {
+  const hit = playState.cache[since];
+  if (hit && Date.now() - hit.at < PLAY_CACHE_MS) return Promise.resolve(hit);
+  if (playState.loading[since]) return playState.loading[since];
+  const groups = playGroups();
+  playState.loading[since] = Promise.all(
+    groups.map((g) =>
+      fetch(`/api/me/play?member_id=${otherGroupMe(g.id)}&since=${since}`, { headers: otherGroupHeaders(g.token) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => (d ? { ...d, group: g } : null))
+        .catch(() => null)
+    )
+  )
+    .then((rows) => {
+      const ok = rows.filter(Boolean);
+      const last = ok.filter((r) => r.last).sort((a, b) => String(b.last).localeCompare(String(a.last)))[0];
+      const out = {
+        at: Date.now(),
+        groups: groups.length,
+        sessions: ok.reduce((n, r) => n + Number(r.sessions || 0), 0),
+        last: last ? last.last : null,
+        lastGroup: last ? last.group.name || "" : "",
+      };
+      playState.cache[since] = out;
+      return out;
+    })
+    .finally(() => {
+      delete playState.loading[since];
+    });
+  return playState.loading[since];
+}
+
+function playKnown(since) {
+  return playState.cache[since] || null;
+}
+
+function gearStatus(item) {
+  const kind = GEAR_KINDS[item.kind] || GEAR_KINDS.racket;
+  const limit = Math.max(1, gearEvery(item.kind) + Number(item.snooze || 0));
+  const known = playKnown(item.since);
+  const n = known ? known.sessions : null;
+  const due = Boolean(item.broken) || (n !== null && n >= limit);
+  const ratio = n === null ? 0 : Math.min(1, n / limit);
+  return { kind, limit, n, due, ratio, warn: due || ratio >= 0.8 };
+}
+
+function gearSub(item) {
+  if (item.kind === "racket") {
+    const parts = [item.strings ? `Cước ${item.strings}` : "", item.tension ? `${String(item.tension).replace(".", ",")} kg` : "", item.since ? `đan ${dmText(item.since)}` : ""];
+    return parts.filter(Boolean).join(" · ");
+  }
+  if (item.kind === "grip") return item.since ? `Thay ${dmText(item.since)}` : "";
+  const [y, m] = String(item.since || "").split("-").map(Number);
+  return y ? `Mua ${m}/${y}` : "";
+}
+
+function gearRowHtml(item) {
+  const st = gearStatus(item);
+  const pill = item.broken
+    ? `<span class="sf-st is-bad">Vừa đứt cước</span>`
+    : st.n === null
+      ? `<span class="sf-st is-no">…</span>`
+      : st.due
+        ? `<span class="sf-st is-bad">${st.kind.due}</span>`
+        : `<span class="sf-st is-${st.ratio >= 0.8 ? "wait" : "no"}">${st.n}/${st.limit} buổi</span>`;
+  return `<button type="button" class="sf-row" data-gear-item="${escapeHtml(item.id)}"><span class="sf-ic ${st.kind.tone}">${iconImg(st.kind.icon)}</span>
+    <span class="sf-lbl">${escapeHtml(item.name || st.kind.label)}<small>${escapeHtml(gearSub(item))}<i class="sf-bar${st.warn ? " is-warn" : ""}"><i style="width:${Math.round((item.broken ? 1 : st.ratio) * 100)}%"></i></i></small></span>
+    ${pill}<span class="sf-chev" aria-hidden="true">›</span></button>`;
+}
+
+function renderGear() {
+  const box = document.getElementById("gear-body");
+  if (!box) return;
+  const { items } = gearData();
+  const body = bodyData();
+  box.innerHTML = `
+    <p class="pb-intro">Chỉ lưu trên máy này. App đếm số buổi có tên bạn ở các nhóm trên máy để nhắc đúng lúc.</p>
+    ${playGroups().length ? "" : `<p class="sf-note gr-warn">Chưa đếm được buổi: mở nhóm của bạn, chọn “Bạn là ai” trước.</p>`}
+    <div class="sf-group">
+      ${items.map(gearRowHtml).join("")}
+      <div class="pb-add-wrap"><button type="button" class="pb-add" data-gear-add>+ Thêm vợt, giày, quấn cán</button></div>
+    </div>
+    <div class="sf-h">Nhắc khi nào</div>
+    <div class="sf-group">${Object.entries(GEAR_KINDS)
+      .map(
+        ([key, k]) => `<button type="button" class="sf-row" data-gear-every="${key}"><span class="sf-ic ${k.tone}">${iconImg(k.icon)}</span>
+          <span class="sf-lbl">${k.rule}</span><span class="sf-val">${gearEvery(key)} buổi</span><span class="sf-chev" aria-hidden="true">›</span></button>`
+      )
+      .join("")}</div>
+    <p class="sf-note">Số mặc định, đổi được. Đứt cước thì bấm vào vợt → “Vừa đứt cước”.</p>
+    <div class="sf-group"><button type="button" class="sf-row" data-body-toggle role="switch" aria-checked="${body.on === true}">
+      <span class="sf-ic sf-warn">${iconImg("shield")}</span>
+      <span class="sf-lbl">Theo dõi cơ thể sau mỗi buổi<small>Hỏi 1 câu sau buổi · chỉ lưu trên máy này</small></span>
+      <span class="sd-tg${body.on === true ? " is-on" : ""}" aria-hidden="true"></span></button></div>`;
+}
+
+function openGear() {
+  renderGear();
+  openModal("modal-gear");
+  trackMonetizationEvent("gear", "open");
+  Promise.all(gearData().items.map((it) => playSince(it.since))).then(() => {
+    renderGear();
+    renderBellBadge();
+  });
+}
+
+// "Lần này đan gì?": the string of the saved Hồ sơ cầu lông when there is one, else a way in.
+function gearStringRow() {
+  const rec = tasteState.rec;
+  const s = rec && !rec.failed ? (rec.strings || [])[0] : null;
+  const t = rec && !rec.failed ? (rec.profile || {}).tension : null;
+  const kg = s && Array.isArray(t) ? Math.round(((t[0] + t[1]) / 2) * 0.4536 * 2) / 2 : 0;
+  const title = s ? `${s.brand} ${s.model}` : "Chọn cước theo lối đánh";
+  const why = s ? "hồ sơ cầu lông bạn đã lưu" : "mỗi lối đánh, mỗi sức tay hợp một loại cước và độ căng khác";
+  return `<div class="taste-row"><button type="button" class="taste-row-open" data-gear-go="strings"><span class="taste-row-ico">${iconImg("racket")}</span>
+    <span class="taste-row-main"><small>Cước hợp với bạn${kg ? `<i> · ${String(kg).replace(".", ",")} kg</i>` : ""}</small><strong>${escapeHtml(title)}</strong><em>Vì ${escapeHtml(why)}</em></span>
+    <span class="ios-chev" aria-hidden="true">›</span></button></div>`;
+}
+
+function gearShoeRow() {
+  return `<div class="taste-row"><button type="button" class="taste-row-open" data-gear-go="shoes"><span class="taste-row-ico">${iconImg("shoe")}</span>
+    <span class="taste-row-main"><small>Giày hợp với bạn</small><strong>Chọn giày theo bàn chân</strong><em>Vì bàn chân bè, mu cao hay thường hợp mỗi dáng giày khác</em></span>
+    <span class="ios-chev" aria-hidden="true">›</span></button></div>`;
+}
+
+function openGearItem(id) {
+  const item = gearData().items.find((it) => it.id === id);
+  if (!item) return;
+  gearState.open = id;
+  const draw = () => {
+    const st = gearStatus(item);
+    const k = st.kind;
+    document.getElementById("gear-item-ico").src = `/static/img/icons/${k.icon}.svg`;
+    document.getElementById("gear-item-title").textContent = st.due ? k.ask : item.name || k.label;
+    const days = Math.max(0, daysSinceIso(item.since));
+    const span = days >= 7 ? `${Math.floor(days / 7)} tuần` : `${days} ngày`;
+    const pre = item.kind === "racket" ? [item.strings ? `Cước ${item.strings}` : "", item.tension ? `${String(item.tension).replace(".", ",")} kg` : ""].filter(Boolean).join(" · ") : "";
+    const played = st.n === null ? "đang đếm số buổi…" : `đã chơi <b>${st.n} buổi</b> từ ${dmText(item.since)} (${span})`;
+    const rec = item.kind === "racket" ? gearStringRow() : item.kind === "shoe" ? gearShoeRow() : "";
+    const showRec = st.due && rec;
+    document.getElementById("gear-item-body").innerHTML = `
+      <div class="sf-group"><div class="gr-big"><span class="sf-ic ${k.tone}">${iconImg(k.icon)}</span>
+        <div><b>${escapeHtml(item.name || k.label)}</b><small>${escapeHtml(pre)}${pre ? " " : ""}${played}</small></div></div>
+        <p class="gr-why">${k.why}</p></div>
+      <div class="sf-group gr-acts">
+        <button type="button" class="sf-row" data-gear-act="done"><span class="sf-ic sf-mint gr-tick">✓</span><span class="sf-lbl">${k.done}<small>Đếm lại từ 0 buổi</small></span><span class="sf-chev" aria-hidden="true">›</span></button>
+        ${st.due && !item.broken ? `<button type="button" class="sf-row" data-gear-act="snooze"><span class="sf-ic sf-sky">${iconImg("clock")}</span><span class="sf-lbl">Nhắc lại sau 5 buổi</span><span class="sf-chev" aria-hidden="true">›</span></button>` : ""}
+        ${item.kind === "racket" && !item.broken && !st.due ? `<button type="button" class="sf-row" data-gear-act="broken"><span class="sf-ic sf-warn gr-tick">!</span><span class="sf-lbl">Vừa đứt cước<small>Nhắc đan lại ngay</small></span><span class="sf-chev" aria-hidden="true">›</span></button>` : ""}
+      </div>
+      ${showRec ? `<div class="sf-h">${item.kind === "racket" ? "Lần này đan gì?" : "Lần này mua gì?"}</div><div class="taste-rows">${rec}</div>` : ""}
+      <p class="sf-note">${showRec ? `Mở Tư vấn → ${item.kind === "racket" ? "Cước" : "Giày"} để xem giá (Link tiếp thị). ` : ""}Nhắc này chỉ hiện trong chuông của app, không gửi thông báo đẩy.
+        · <button type="button" class="link-btn" data-gear-act="edit">Sửa</button> · <button type="button" class="link-btn" data-gear-act="delete">Xoá khỏi tủ đồ</button></p>`;
+  };
+  draw();
+  openModal("modal-gear-item");
+  playSince(item.since).then(() => {
+    if (gearState.open === id) draw();
+  });
+}
+
+function saveGearItems(items) {
+  writeLocal(GEAR_KEY, { ...gearData(), items });
+}
+
+function gearAct(act) {
+  const items = gearData().items;
+  const item = items.find((it) => it.id === gearState.open);
+  if (!item) return;
+  const st = gearStatus(item);
+  if (act === "edit") {
+    closeModal("modal-gear-item");
+    return openGearEdit(item.id);
+  }
+  if (act === "delete") {
+    if (!confirm(`Xoá “${item.name || st.kind.label}” khỏi tủ đồ?`)) return;
+    saveGearItems(items.filter((it) => it.id !== item.id));
+    closeModal("modal-gear-item");
+  } else if (act === "done") {
+    Object.assign(item, { since: sdVnDate(0), snooze: 0, broken: false });
+    saveGearItems(items);
+    closeModal("modal-gear-item");
+    showToast("Đã ghi · đếm lại từ 0 buổi");
+  } else if (act === "snooze") {
+    item.snooze = Math.max(0, (st.n || 0) + 5 - gearEvery(item.kind));
+    saveGearItems(items);
+    closeModal("modal-gear-item");
+    showToast("Sẽ nhắc lại sau 5 buổi nữa");
+  } else if (act === "broken") {
+    item.broken = true;
+    saveGearItems(items);
+    trackMonetizationEvent("gear", act);
+    renderGear();
+    renderBellBadge();
+    return openGearItem(item.id);
+  }
+  trackMonetizationEvent("gear", act);
+  renderGear();
+  renderBellBadge();
+}
+
+function gearKindPicked() {
+  return document.querySelector('#form-gear-edit input[name="gear-kind"]:checked')?.value || "racket";
+}
+
+function syncGearEditForm() {
+  const kind = gearKindPicked();
+  const k = GEAR_KINDS[kind];
+  document.getElementById("gear-name-label").textContent = k.name;
+  document.getElementById("input-gear-name").placeholder = k.hint;
+  document.getElementById("gear-since-label").textContent = k.since;
+  document.querySelectorAll("#form-gear-edit .gear-racket-only").forEach((el) => el.classList.toggle("hidden", kind !== "racket"));
+}
+
+function openGearEdit(id = "") {
+  gearState.editing = id;
+  const item = gearData().items.find((it) => it.id === id) || { kind: "racket", since: sdVnDate(0) };
+  const form = document.getElementById("form-gear-edit");
+  form.querySelectorAll('input[name="gear-kind"]').forEach((r) => (r.checked = r.value === item.kind));
+  document.getElementById("input-gear-name").value = id ? item.name || "" : "";
+  document.getElementById("input-gear-strings").value = item.strings || "";
+  document.getElementById("input-gear-tension").value = item.tension ? String(item.tension).replace(".", ",") : "";
+  const since = document.getElementById("input-gear-since");
+  since.value = item.since || sdVnDate(0);
+  since.max = sdVnDate(0);
+  document.getElementById("gear-edit-title").textContent = id ? "Sửa đồ" : "Thêm vào tủ đồ";
+  document.getElementById("btn-gear-save").textContent = id ? "Lưu" : "Lưu vào tủ đồ";
+  syncGearEditForm();
+  openModal("modal-gear-edit");
+}
+
+function submitGearEdit(e) {
+  e.preventDefault();
+  const kind = gearKindPicked();
+  const since = document.getElementById("input-gear-since").value || sdVnDate(0);
+  if (since > sdVnDate(0)) return showToast("Ngày này chưa tới.");
+  const tension = Number(String(document.getElementById("input-gear-tension").value || "").replace(",", ".")) || 0;
+  if (kind === "racket" && tension && (tension < 6 || tension > 16)) return showToast("Độ căng thường 8–14 kg, xem lại số này nhé.");
+  const name = document.getElementById("input-gear-name").value.trim().slice(0, 60);
+  if (!name && kind !== "grip") return showToast(`Gõ ${GEAR_KINDS[kind].name.toLowerCase()} nhé.`);
+  const items = gearData().items;
+  const old = items.find((it) => it.id === gearState.editing);
+  const keep = old && old.since === since;
+  const next = {
+    id: old ? old.id : Math.random().toString(36).slice(2, 10),
+    kind,
+    name: name || GEAR_KINDS[kind].label,
+    strings: kind === "racket" ? document.getElementById("input-gear-strings").value.trim().slice(0, 40) : "",
+    tension: kind === "racket" ? tension : 0,
+    since,
+    snooze: keep ? Number(old.snooze || 0) : 0,
+    broken: keep ? Boolean(old.broken) : false,
+  };
+  if (old) Object.assign(old, next);
+  else {
+    if (items.length >= 12) return showToast("Tủ đồ giữ tối đa 12 món.");
+    items.push(next);
+  }
+  saveGearItems(items);
+  closeModal("modal-gear-edit");
+  trackMonetizationEvent("gear", old ? "edit" : "add");
+  renderGear();
+  playSince(since).then(() => {
+    renderGear();
+    renderBellBadge();
+  });
+}
+
+function pickGearEvery(kind) {
+  const k = GEAR_KINDS[kind];
+  const cur = gearEvery(kind);
+  openGroupedSheet(`Nhắc ${k.rule.toLowerCase()} sau`, [
+    k.choices.map((n) => ({
+      label: `${n} buổi${n === k.every ? " (mặc định)" : ""}`,
+      toggle: n === cur,
+      run: () => {
+        const d = gearData();
+        writeLocal(GEAR_KEY, { ...d, every: { ...d.every, [kind]: n } });
+        renderGear();
+        renderBellBadge();
+      },
+    })),
+  ]);
+}
+
+function gearBellItems() {
+  return gearData()
+    .items.map((item) => ({ item, st: gearStatus(item) }))
+    .filter(({ st }) => st.due)
+    .map(({ item, st }) => ({
+      section: "todo",
+      counts: true,
+      icon: st.kind.icon,
+      tone: item.kind === "grip" ? "rose" : item.kind === "shoe" ? "sky" : "mint",
+      label: st.kind.ask,
+      sub: item.broken ? `${item.name} · vừa đứt cước` : `${item.name} · đã chơi ${st.n} buổi từ ${dmText(item.since)}`,
+      run: () => openGearItem(item.id),
+    }));
+}
+
+// The counts behind the bell: once a page load (and again after 10 minutes).
+function gearRefresh() {
+  const items = gearData().items;
+  if (!items.length) return;
+  Promise.all([...new Set(items.map((it) => it.since))].map((d) => playSince(d))).then(() => renderBellBadge());
+}
+
+// ----- Theo dõi cơ thể -----
+const BODY_AREAS = {
+  shoulder: { chip: "Vai", word: "vai", title: "Vai hay đau" },
+  elbow: { chip: "Khuỷu", word: "khuỷu", title: "Khuỷu tay hay đau" },
+  wrist: { chip: "Cổ tay", word: "cổ tay", title: "Cổ tay hay đau" },
+  back: { chip: "Lưng", word: "lưng", title: "Lưng hay đau" },
+  knee: { chip: "Gối", word: "gối", title: "Gối hay đau" },
+  ankle: { chip: "Cổ chân", word: "cổ chân", title: "Cổ chân hay đau" },
+};
+const BODY_FEELS = [
+  ["ok", "Ổn"],
+  ["tired", "Hơi mỏi"],
+  ["pain", "Đau"],
+];
+const bodyTt = (q) => ({ tiktok: q });
+const bodyAdv = (tab, opts = null) => ({ advisor: tab, opts });
+const BODY_TIPS = {
+  elbow: [
+    { icon: "racket", kicker: "Cước", tension: true, title: "Hạ độ căng 0,5–1 kg", why: "cước căng dồn nhiều lực lên khuỷu hơn", go: bodyAdv("gear", { gearKind: "strings" }) },
+    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động vai – khuỷu 5 phút", why: "cơ ấm thì khớp đỡ chịu lực", go: bodyTt("khởi động khuỷu tay vai cầu lông") },
+    { icon: "gear-elbow", kicker: "Đồ tập", side: "50–150k", title: "Đai khuỷu tay", why: "đỡ bớt lực dội lên khuỷu khi đánh", go: bodyAdv("practice", { practiceProblem: "pain" }) },
+    { icon: "racket", kicker: "Khi đổi vợt", title: "Vợt nhẹ đầu, thân dẻo hơn", why: "vợt nặng đầu, thân cứng làm khuỷu chịu nhiều", go: bodyAdv("racket") },
+  ],
+  wrist: [
+    { icon: "racket", kicker: "Cước", tension: true, title: "Hạ độ căng 0,5–1 kg", why: "cước căng làm cổ tay chịu lực dội nhiều hơn", go: bodyAdv("gear", { gearKind: "strings" }) },
+    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động cổ tay 5 phút", why: "cổ tay ấm thì đỡ bị căng, bị lật", go: bodyTt("khởi động cổ tay cầu lông") },
+    { icon: "gear-overgrip", kicker: "Đồ tập", side: "10–25k", title: "Quấn cán dày hơn nếu cán nhỏ", why: "cán nhỏ phải bóp chặt, cổ tay mỏi nhanh", go: bodyAdv("practice", { practiceProblem: "thin" }) },
+    { icon: "coach", kicker: "Kỹ thuật", side: "tìm sẵn trên TikTok", title: "Cầm vợt lỏng tay, siết lúc chạm cầu", why: "bóp chặt cán cả buổi dồn lực lên cổ tay", go: bodyTt("cách cầm vợt cầu lông thả lỏng") },
+  ],
+  shoulder: [
+    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động vai 5 phút", why: "vai lạnh mà đập mạnh dễ bị căng", go: bodyTt("khởi động vai cầu lông") },
+    { icon: "coach", kicker: "Kỹ thuật", side: "tìm sẵn trên TikTok", title: "Đập cầu bằng cả thân người", why: "xoay hông, vai cùng lúc thì vai không phải gánh hết lực", go: bodyTt("kỹ thuật đập cầu xoay người cầu lông") },
+    { icon: "gear-band", kicker: "Đồ tập", side: "40–120k", title: "Dây kháng lực tập vai", why: "vai khoẻ thì chịu được nhiều cú đánh cao", go: bodyAdv("practice") },
+    { icon: "racket", kicker: "Khi đổi vợt", title: "Vợt nhẹ đầu, thân dẻo hơn", why: "vợt nặng đầu làm vai chịu nhiều mỗi cú đánh", go: bodyAdv("racket") },
+  ],
+  back: [
+    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động lưng – hông 5 phút", why: "lưng, hông ấm thì đỡ bị căng khi cúi cứu cầu", go: bodyTt("khởi động lưng hông trước khi chơi cầu lông") },
+    { icon: "coach", kicker: "Ngoài sân", side: "tìm sẵn trên TikTok", title: "Tập cơ bụng, cơ lưng (plank)", why: "cơ giữa thân khoẻ thì lưng đỡ phải gánh", go: bodyTt("bài tập plank cho người chơi cầu lông") },
+    { icon: "gear-roller", kicker: "Đồ tập", side: "80–250k", title: "Con lăn giãn cơ", why: "giãn lưng, đùi sau buổi đỡ mỏi hôm sau", go: bodyAdv("practice") },
+  ],
+  knee: [
+    { icon: "shoe", kicker: "Giày", title: "Giày đế êm, còn bám sân", why: "đế mòn hoặc cứng làm gối chịu lực dội nhiều hơn", go: bodyAdv("gear", { gearKind: "shoes" }) },
+    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động gối – đùi 5 phút", why: "cơ đùi ấm thì đỡ cho gối khi bật, khi lao lên lưới", go: bodyTt("khởi động đầu gối cầu lông") },
+    { icon: "coach", kicker: "Kỹ thuật", side: "tìm sẵn trên TikTok", title: "Lên lưới: hạ trọng tâm, gối không vượt mũi chân", why: "lao lên bằng gối thẳng dễ đau", go: bodyTt("bước chân lên lưới cầu lông đúng cách") },
+    { icon: "gear-insole", kicker: "Đồ tập", side: "80–200k", title: "Lót giày êm", why: "đỡ bớt lực dội lên gối khi bật nhảy", go: bodyAdv("practice") },
+  ],
+  ankle: [
+    { icon: "shoe", kicker: "Giày", title: "Giày ôm cổ chân, đế còn bám", why: "giày trơn, lỏng dễ làm lật cổ chân", go: bodyAdv("gear", { gearKind: "shoes" }) },
+    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động cổ chân 5 phút", why: "cổ chân ấm thì đỡ bị lật khi đổi hướng", go: bodyTt("khởi động cổ chân cầu lông") },
+    { icon: "coach", kicker: "Ngoài sân", side: "tìm sẵn trên TikTok", title: "Tập thăng bằng một chân", why: "cổ chân vững thì ít bị lật khi dừng gấp", go: bodyTt("bài tập thăng bằng cổ chân") },
+  ],
+};
+const bodyDraft = { day: "", feel: "", areas: [] };
+let bodyTips = [];
+
+function bodyData() {
+  const d = readLocal(BODY_KEY, {});
+  return {
+    on: d.on === true ? true : d.on === false ? false : null,
+    entries: Array.isArray(d.entries) ? d.entries : [],
+    shown: d.shown && typeof d.shown === "object" ? d.shown : {},
+  };
+}
+
+function saveBody(d) {
+  writeLocal(BODY_KEY, d);
+}
+
+// The area hurting after 3 of the last 4 answers (newest first), with those days.
+function bodyPattern(entries = bodyData().entries) {
+  const last = [...entries].sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 4);
+  for (const key of Object.keys(BODY_AREAS)) {
+    const days = last.filter((e) => e.feel === "pain" && (e.areas || []).includes(key)).map((e) => e.day);
+    if (days.length >= 3) return { area: key, days: days.slice().reverse(), of: last.length };
+  }
+  return null;
+}
+
+// Which session to ask about: the last one this phone's names played, 1–2 days ago.
+function bodyAsk() {
+  const d = bodyData();
+  if (d.on === false || !state.group) return null;
+  const known = playKnown(sdVnDate(-2));
+  if (!known || !known.last) return null;
+  const day = String(known.last).slice(0, 10);
+  if (day >= sdVnDate(0) || day < sdVnDate(-2)) return null;
+  if (d.entries.some((e) => e.day === day)) return null;
+  return { day, group: known.lastGroup };
+}
+
+function renderBodyCard() {
+  const box = document.getElementById("body-card");
+  if (!box) return;
+  const ask = bodyAsk();
+  const d = bodyData();
+  if (!ask) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  if (d.on === null) {
+    box.innerHTML = `<div class="bd-q"><img src="/static/img/icons/shield.svg" alt="" aria-hidden="true" /><div>
+      <b>Theo dõi cơ thể sau mỗi buổi?</b><small>Sau buổi app hỏi 1 câu: tay, gối thế nào. Đau lặp lại thì gợi ý cách giảm. <b class="bd-inline">Chỉ lưu trên máy này</b>, không gửi đi đâu.</small></div></div>
+      <div class="pt-btns"><button type="button" class="btn btn-secondary btn-sm" data-body-consent="no">Không, cảm ơn</button><button type="button" class="btn btn-primary btn-sm" data-body-consent="yes">Bật</button></div>`;
+    return;
+  }
+  if (bodyDraft.day !== ask.day) Object.assign(bodyDraft, { day: ask.day, feel: "", areas: [] });
+  const title = ask.day === sdVnDate(-1) ? "Sau buổi hôm qua, cơ thể bạn thế nào?" : `Sau buổi ${ptDay(ask.day).split(" · ")[0]}, cơ thể bạn thế nào?`;
+  const sub = [ask.group, ptDay(ask.day).replace(" · ", " ")].filter(Boolean).join(" · ");
+  const feels = BODY_FEELS.map(
+    ([key, label]) => `<button type="button" class="${key === "pain" ? "is-red" : ""}${bodyDraft.feel === key ? " is-on" : ""}" data-body-feel="${key}" aria-pressed="${bodyDraft.feel === key}">${label}</button>`
+  ).join("");
+  const areas = Object.entries(BODY_AREAS)
+    .map(([key, a]) => `<button type="button" class="${bodyDraft.areas.includes(key) ? "is-on" : ""}" data-body-area="${key}" aria-pressed="${bodyDraft.areas.includes(key)}">${a.chip}</button>`)
+    .join("");
+  box.innerHTML = `<div class="bd-q"><img src="/static/img/icons/shield.svg" alt="" aria-hidden="true" /><div><b>${escapeHtml(title)}</b><small>${escapeHtml(sub)}</small></div></div>
+    <div class="bd-chips">${feels}</div>
+    ${bodyDraft.feel === "pain" ? `<p class="bd-lbl">Đau ở đâu? (chọn nhiều được)</p><div class="bd-chips">${areas}</div>` : ""}
+    <div class="bd-foot"><span>Chỉ lưu trên máy này</span>${bodyDraft.feel === "pain" ? `<button type="button" class="link-btn" data-body-done>Xong</button>` : ""}</div>`;
+}
+
+function saveBodyAnswer() {
+  const d = bodyData();
+  if (!bodyDraft.day || !bodyDraft.feel) return;
+  const entries = d.entries.filter((e) => e.day !== bodyDraft.day);
+  entries.push({ day: bodyDraft.day, feel: bodyDraft.feel, areas: bodyDraft.feel === "pain" ? bodyDraft.areas.slice() : [] });
+  entries.sort((a, b) => String(a.day).localeCompare(String(b.day)));
+  let next = { ...d, entries: entries.slice(-40) };
+  saveBody(next);
+  showToast("Đã ghi vào nhật ký trên máy này");
+  renderBodyCard();
+  renderBellBadge();
+  const hit = bodyPattern(next.entries);
+  // Opens by itself once per area in 14 days; the bell keeps it in reach meanwhile.
+  if (hit && bodyDraft.feel === "pain" && (next.shown[hit.area] || "") < sdVnDate(-14)) {
+    next = { ...next, shown: { ...next.shown, [hit.area]: sdVnDate(0) } };
+    saveBody(next);
+    openBodyTips(hit.area);
+  }
+}
+
+function openBodyTips(area) {
+  const a = BODY_AREAS[area];
+  if (!a) return;
+  const hit = bodyPattern();
+  const racket = gearData().items.find((it) => it.kind === "racket" && it.tension);
+  bodyTips = BODY_TIPS[area] || [];
+  const days = hit && hit.area === area ? hit.days : [];
+  document.getElementById("body-tips-title").textContent = a.title;
+  const rows = bodyTips
+    .map((t, i) => {
+      const side = t.tension ? (racket ? `đang ${String(racket.tension).replace(".", ",")} kg` : "") : t.side || "";
+      return `<div class="taste-row"><button type="button" class="taste-row-open" data-body-tip="${i}"><span class="taste-row-ico">${iconImg(t.icon)}</span>
+        <span class="taste-row-main"><small>${escapeHtml(t.kicker)}${side ? `<i> · ${escapeHtml(side)}</i>` : ""}</small><strong>${escapeHtml(t.title)}</strong><em>Vì ${escapeHtml(t.why)}</em></span>
+        <span class="ios-chev" aria-hidden="true">›</span></button></div>`;
+    })
+    .join("");
+  document.getElementById("body-tips-body").innerHTML = `
+    <p class="pb-intro">${days.length ? `Vì bạn ghi <b>đau ${a.word}</b> sau ${days.length} trong ${hit.of} buổi gần nhất (${days.map(dmText).join(", ")}). ` : ""}Mấy cách người chơi hay được khuyên:</p>
+    <div class="taste-rows">${rows}</div>
+    <div class="bd-warn"><b>Đau kéo dài hơn 2 tuần, sưng hoặc tê</b> thì nên đi khám. App chỉ gợi ý chung, không thay được bác sĩ.</div>
+    <p class="sf-note">Gợi ý dựa trên nhật ký chỉ lưu trên máy này · <button type="button" class="link-btn" data-body-wipe>Xoá nhật ký</button> · <button type="button" class="link-btn" data-body-off>Tắt</button></p>`;
+  openModal("modal-body-tips");
+}
+
+function bodyBellItems() {
+  const d = bodyData();
+  const hit = d.on ? bodyPattern(d.entries) : null;
+  if (!hit) return [];
+  const a = BODY_AREAS[hit.area];
+  return [{ section: "todo", counts: false, icon: "shield", tone: "amber", label: a.title, sub: "Mấy cách giảm, và khi nào nên đi khám", run: () => openBodyTips(hit.area) }];
+}
+
+function setBodyOn(on, wipe = false) {
+  const d = bodyData();
+  saveBody({ ...d, on, entries: wipe ? [] : d.entries, shown: wipe ? {} : d.shown });
+  trackMonetizationEvent("body", on ? "on" : "off");
+  renderBodyCard();
+  renderGear();
+  renderBellBadge();
+}
+
+// Session home: ask about the last session (needs how this phone's names played lately).
+function renderBodyAndGear() {
+  renderBodyCard();
+  if (!state.group) return;
+  const since = sdVnDate(-2);
+  if (bodyData().on !== false && !playKnown(since)) playSince(since).then(renderBodyCard);
+  if (Date.now() - gearState.refreshed > PLAY_CACHE_MS) {
+    gearState.refreshed = Date.now();
+    gearRefresh();
+  }
+}
+
+function onGearBodyClick(e) {
+  const t = e.target;
+  if (!(t instanceof Element)) return;
+  if (t.closest("[data-gear-open]")) return openGear();
+  if (t.closest("[data-gear-add]")) return openGearEdit("");
+  const item = t.closest("[data-gear-item]");
+  if (item) return openGearItem(item.dataset.gearItem);
+  const every = t.closest("[data-gear-every]");
+  if (every) return pickGearEvery(every.dataset.gearEvery);
+  const act = t.closest("[data-gear-act]");
+  if (act) return gearAct(act.dataset.gearAct);
+  const go = t.closest("[data-gear-go]");
+  if (go) {
+    closeModal("modal-gear-item");
+    return openAdvisor("gear", "gear", { gearKind: go.dataset.gearGo });
+  }
+  if (t.closest("[data-body-toggle]")) {
+    const on = bodyData().on === true;
+    if (on && !confirm("Tắt theo dõi cơ thể? Nhật ký trên máy này sẽ bị xoá.")) return;
+    return setBodyOn(!on, on);
+  }
+  const consent = t.closest("[data-body-consent]");
+  if (consent) return setBodyOn(consent.dataset.bodyConsent === "yes");
+  const feel = t.closest("[data-body-feel]");
+  if (feel) {
+    bodyDraft.feel = feel.dataset.bodyFeel;
+    if (bodyDraft.feel !== "pain") return saveBodyAnswer();
+    return renderBodyCard();
+  }
+  const area = t.closest("[data-body-area]");
+  if (area) {
+    const k = area.dataset.bodyArea;
+    bodyDraft.areas = bodyDraft.areas.includes(k) ? bodyDraft.areas.filter((x) => x !== k) : [...bodyDraft.areas, k];
+    return renderBodyCard();
+  }
+  if (t.closest("[data-body-done]")) {
+    if (!bodyDraft.areas.length) return showToast("Chọn chỗ đau trước nhé.");
+    return saveBodyAnswer();
+  }
+  const tip = t.closest("[data-body-tip]");
+  if (tip) {
+    const it = bodyTips[Number(tip.dataset.bodyTip)];
+    if (!it) return;
+    if (it.go.tiktok) return void window.open(`https://www.tiktok.com/search?q=${encodeURIComponent(it.go.tiktok)}`, "_blank", "noopener");
+    closeModal("modal-body-tips");
+    return openAdvisor("body", it.go.advisor, it.go.opts);
+  }
+  if (t.closest("[data-body-wipe]")) {
+    if (!confirm("Xoá nhật ký cơ thể trên máy này?")) return;
+    saveBody({ ...bodyData(), entries: [], shown: {} });
+    closeModal("modal-body-tips");
+    renderBellBadge();
+    return showToast("Đã xoá nhật ký");
+  }
+  if (t.closest("[data-body-off]")) {
+    if (!confirm("Tắt theo dõi cơ thể? Nhật ký trên máy này sẽ bị xoá.")) return;
+    closeModal("modal-body-tips");
+    return setBodyOn(false, true);
+  }
+}
+
+document.addEventListener("click", onGearBodyClick);
+document.addEventListener("change", (e) => {
+  if (e.target?.name === "gear-kind") syncGearEditForm();
+});
+document.addEventListener("submit", (e) => {
+  if (e.target?.id === "form-gear-edit") submitGearEdit(e);
+});

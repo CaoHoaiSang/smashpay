@@ -36,6 +36,27 @@
   const MAX_ADMIN_AD_PACKAGES = 4;
   // Đợt 6: Việc cần làm · Đơn và tiền · Nội dung · Cài đặt · Số liệu.
   const ADMIN_TABS = ["todo", "groups", "orders", "stats", "settings"];
+
+  // Trang con (19/12/2026, mẫu D1, D4): "‹ Hôm nay" → Đổi ống cầu (each request with the
+  // evidence checks; Thi đua awards wait here for approval), "‹ Số liệu" → Tính năng đang dùng.
+  const ADMIN_PAGES = {
+    tubes: {
+      back: "Hôm nay",
+      title: "Đổi ống cầu",
+      sub: () => {
+        const n = (adminState.redemptions || []).filter((r) => r.status === "pending").length;
+        return n ? `${n} yêu cầu · máy đã kiểm từng phép, bạn chỉ xem chỗ có dấu ✗ hoặc !` : "Không có yêu cầu nào đang chờ";
+      },
+    },
+    usage: {
+      back: "Số liệu",
+      title: "Tính năng đang dùng",
+      sub: () => (adminState.usage ? `Số nhóm dùng trong 30 ngày qua · ${adminState.usage.active_groups} nhóm có hoạt động` : "Số nhóm dùng trong 30 ngày qua"),
+    },
+  };
+  const RANK_WORDS = ["nhất", "nhì", "ba"];
+  const USAGE_NOTES = { voice: "Đang dùng cổng không chính thức của Google" };
+
   const adminState = {
     unlocked: false,
     remember: false,
@@ -246,7 +267,7 @@
       </nav>
       <div class="ag-topband" aria-hidden="true"><b id="admin-title-mini"></b></div>
       <main class="ag-main">
-        <header id="admin-heading" class="ag-heading"><div><h1 id="admin-title">Hôm nay</h1><p id="admin-subtitle" class="ag-sub"></p></div>
+        <header id="admin-heading" class="ag-heading"><div><button type="button" id="admin-page-back" class="ag-pageback hidden" data-admin-page-back></button><h1 id="admin-title">Hôm nay</h1><p id="admin-subtitle" class="ag-sub"></p></div>
           <button type="button" class="ag-lock ag-glass" data-admin-lock-now aria-label="Khóa trang">${iconImg("key")}</button>
           <label class="ag-search" id="admin-search-wrap"><span class="ag-search-icon" aria-hidden="true">⌕</span><input type="search" id="admin-group-search" autocomplete="off" placeholder="Tìm nhóm, nội dung chuyển khoản…" aria-label="Tìm nhóm theo tên hoặc số nhóm" /><kbd>Ctrl K</kbd></label>
         </header>
@@ -293,6 +314,20 @@
 
   function updateAdminHeading() {
     const tab = adminState.tab;
+    const page = ADMIN_PAGES[adminState.page];
+    const back = document.getElementById("admin-page-back");
+    if (back) {
+      back.classList.toggle("hidden", !page);
+      back.textContent = page ? `‹ ${page.back}` : "";
+    }
+    document.getElementById("admin-shell").classList.toggle("ag-on-page", Boolean(page));
+    if (page) {
+      document.getElementById("admin-title").textContent = page.title;
+      document.getElementById("admin-subtitle").textContent = page.sub();
+      document.getElementById("admin-search-wrap").classList.add("hidden");
+      document.getElementById("admin-shell").dataset.tab = tab;
+      return;
+    }
     document.getElementById("admin-title").textContent = ADMIN_NAV.find((n) => n[0] === tab)?.[1] || "Cài đặt";
     const day = new Date(`${adminState.today || vnToday()}T12:00:00+07:00`);
     const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Ho_Chi_Minh", weekday: "short" }).format(day);
@@ -327,6 +362,7 @@
     const next = ADMIN_TABS.includes(tab) ? tab : "todo";
     if (adminState.section && !leaveSectionOk()) return false;
     adminState.section = null;
+    adminState.page = null;
     adminState.tab = next;
     document.getElementById("admin-shell").classList.remove("ag-detail-open");
     showAdminPanels();
@@ -468,15 +504,16 @@
   async function loadAdminInbox() {
     const seq = (adminState.inboxSeq = (adminState.inboxSeq || 0) + 1);
     try {
-      const [pro, ads, redemptions, keo, payReports] = await Promise.all([
+      const [pro, ads, redemptions, keo, payReports, league] = await Promise.all([
         adminFetch("/api/admin/pro"),
         adminFetch("/api/admin/ad-requests"),
         adminFetch("/api/admin/redemptions").catch(() => []),
         adminFetch("/api/admin/keo-reports").catch(() => ({ items: [] })),
         adminFetch("/api/admin/pay-reports").catch(() => ({ items: [] })),
+        adminFetch("/api/admin/league-awards").catch(() => ({ months: [] })),
       ]);
       if (seq !== adminState.inboxSeq) return; // a newer load is on its way
-      Object.assign(adminState, { pro, adRequests: ads, redemptions: Array.isArray(redemptions) ? redemptions : [], keo, payReports });
+      Object.assign(adminState, { pro, adRequests: ads, redemptions: Array.isArray(redemptions) ? redemptions : [], keo, payReports, league });
       renderInbox();
     } catch (err) {
       if (err.status !== 401) showAdminError(err.message);
@@ -550,7 +587,7 @@
   }
 
   function redemptionCardsHtml(rows) {
-    const label = { pending: "⏳ Chờ giao", delivered: "✅ Đã giao", cancelled: "Đã hủy" };
+    const label = { pending: "⏳ Chờ giao", delivered: "✅ Đã giao", cancelled: "Đã hủy", declined: "Không giao" };
     return `<div class="admin-ads-list">${
       rows
         .map(
@@ -677,17 +714,19 @@
     const setup = adminState.config ? adminSetupTodos(adminState.config) : [];
     const orders = adminOrders().filter(isOpenOrder);
     const tubes = (adminState.redemptions || []).filter((r) => r.status === "pending");
+    const leagueMonths = (adminState.league?.months || []).filter((m) => m.pending);
     const reports = adminState.keo?.items || [];
     const payReports = adminState.payReports?.items || [];
     const urgent = setup.filter((t) => t.urgent);
     return {
       orders,
       tubes,
+      leagueMonths,
       reports,
       payReports,
       urgent,
       later: setup.filter((t) => !t.urgent),
-      count: orders.length + tubes.length + reports.length + payReports.length + urgent.length,
+      count: orders.length + tubes.length + leagueMonths.length + reports.length + payReports.length + urgent.length,
     };
   }
 
@@ -719,15 +758,177 @@
       <span class="ag-job-chev" aria-hidden="true">›</span></summary>${items.map(todoRowHtml).join("")}</details>`;
   }
 
+  function openAdminPage(id) {
+    if (!ADMIN_PAGES[id]) return;
+    adminState.page = id;
+    adminState.tubeOpen = 0;
+    if (id === "usage") loadFeatureUsage();
+    renderAdminPage();
+    document.getElementById("modal-admin-stats").scrollTop = 0;
+  }
+
+  function closeAdminPage() {
+    adminState.page = null;
+    renderAdminPage();
+    document.getElementById("modal-admin-stats").scrollTop = 0;
+  }
+
+  function renderAdminPage() {
+    if (adminState.tab === "todo") renderTodoPanel();
+    else if (adminState.tab === "stats" && adminState.stats) renderAdminStats(adminState.stats);
+    updateAdminHeading();
+  }
+
+  async function loadFeatureUsage() {
+    try {
+      adminState.usage = await adminFetch("/api/admin/feature-usage");
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    if (adminState.page === "usage") renderAdminPage();
+  }
+
+  function giftsRowHtml(tubes, leagueMonths) {
+    const need = tubes.filter((r) => !r.ready && !r.approved).length;
+    const parts = [
+      need ? `${need} cần bạn xem` : "",
+      tubes.length - need ? `${tubes.length - need} sẵn sàng giao` : "",
+      ...leagueMonths.map((m) => `Thi đua tháng ${Number(m.month.slice(5))} chờ duyệt thưởng`),
+    ].filter(Boolean);
+    return `<h3 class="ag-section-title">Quà cho nhóm · ${tubes.length + leagueMonths.length}</h3>
+      <div class="ag-jobs"><button type="button" class="ag-job ag-job-main" data-admin-page="tubes">
+        <span class="ag-job-ico is-amber">${iconImg("tube")}</span>
+        <span class="ag-job-text"><b>${tubes.length ? `${tubes.length} yêu cầu đổi ống cầu` : "Đổi ống cầu"}</b><small>${escapeHtml(parts.join(" · "))}</small></span>
+        <span class="ag-job-chev" aria-hidden="true">›</span></button></div>`;
+  }
+
+  function tubeRowHtml(r, tag, tone, sub) {
+    const name = r.group_name || `Nhóm #${r.group_id}`;
+    const initials = name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toLocaleUpperCase("vi");
+    return `<button type="button" class="ag-job" data-tube-open="${Number(r.id)}">
+      <span class="ag-sqav ag-sq${Number(r.group_id) % 5}" aria-hidden="true">${escapeHtml(initials)}</span>
+      <span class="ag-job-text"><b>${escapeHtml(name)} · #${Number(r.group_id)}</b><small>${escapeHtml(sub)}</small></span>
+      <span class="ag-tag is-${tone}">${tag}</span></button>`;
+  }
+
+  function tubeContactHtml(r) {
+    return `<div class="ag-tube-detail"><p><b>${escapeHtml(r.recipient || "")}</b> · ${escapeHtml(r.phone || "")}${contactLinks(r.phone)}<br>${escapeHtml(r.address || "")}${r.note ? `<br><em>${escapeHtml(r.note)}</em>` : ""}</p>
+      <div class="ag-check-act"><button type="button" class="ag-pill" data-tube-act="cancel" data-tube-id="${Number(r.id)}">Không giao</button><button type="button" class="ag-pill ag-go" data-tube-act="deliver" data-tube-id="${Number(r.id)}">✓ Đã giao</button></div></div>`;
+  }
+
+  function tubesPageHtml() {
+    const pending = (adminState.redemptions || []).filter((r) => r.status === "pending");
+    const need = pending.filter((r) => !r.ready && !r.approved);
+    const ready = pending.filter((r) => r.ready || r.approved);
+    const sent = (r) => `Ống ${Number(r.tube)} quả · ${Number(r.cost)} quả · gửi ${dateShort(r.created_at)}`;
+    const needHtml = need
+      .map((r) => `<div class="ag-jobs">${tubeRowHtml(r, "Cần xem", "wait", sent(r))}
+        <ul class="ag-checks">${(r.checks || []).map((c) => `<li class="${c.ok === false ? "x" : c.ok === null ? "w" : ""}">${escapeHtml(c.text)}</li>`).join("")}</ul>
+        <div class="ag-check-act"><button type="button" class="ag-pill" data-tube-act="cancel" data-tube-id="${Number(r.id)}">Không giao</button><button type="button" class="ag-pill ag-go" data-tube-act="approve" data-tube-id="${Number(r.id)}">Vẫn giao</button></div></div>`)
+      .join("");
+    const readyHtml = ready.length
+      ? `<div class="ag-jobs">${ready
+          .map((r) => {
+            const sub = r.ready ? `Ống ${Number(r.tube)} quả · ${Number(r.cost)} quả · qua cả ${(r.checks || []).length} phép kiểm` : `${sent(r)} · bạn đã cho giao`;
+            return tubeRowHtml(r, r.ready ? "Sẵn sàng giao" : "Bạn cho giao", "ok", sub) + (adminState.tubeOpen === Number(r.id) ? tubeContactHtml(r) : "");
+          })
+          .join("")}</div>`
+      : "";
+    const months = (adminState.league?.months || []).filter((m) => m.pending);
+    const leagueHtml = months
+      .map((m) => {
+        const mm = Number(m.month.slice(5));
+        const wins = (m.awards || []).filter((a) => !a.approved_at).sort((a, b) => a.rank - b.rank)
+          .map((a, i) => `${RANK_WORDS[a.rank - 1] || `hạng ${a.rank}`} #${Number(a.group_id)} (${Number(a.points)}${i ? "" : " quả"})`);
+        return `<h3 class="ag-section-title">Thi đua tháng ${mm}</h3>
+          <div class="ag-jobs"><div class="ag-job"><span class="ag-job-ico is-amber">${iconImg("cup")}</span>
+          <span class="ag-job-text"><b>Duyệt thưởng tháng ${mm}</b><small>${m.clusters != null ? `${Number(m.clusters)} cụm trên bảng · ` : ""}${escapeHtml(wins.join(", "))}</small></span>
+          <button type="button" class="ag-job-pill" data-league-approve="${escapeHtml(m.month)}">Duyệt</button></div></div>`;
+      })
+      .join("");
+    return `<div class="ag-subpage">
+      ${need.length ? `<h3 class="ag-section-title">Cần bạn xem · ${need.length}</h3>${needHtml}
+        <p class="ag-job-foot">Không giao: quả trả lại cho nhóm, nhóm thấy “Chưa đổi được lần này, SmashPay sẽ liên hệ”. Không nêu lý do nghi ngờ.</p>` : ""}
+      ${ready.length ? `<h3 class="ag-section-title">Qua hết phép kiểm · ${ready.length}</h3>${readyHtml}
+        <p class="ag-job-foot">Bấm một nhóm để xem người nhận, địa chỉ. Giao xong bấm Đã giao: app xoá tên, số điện thoại, địa chỉ và thêm 1 ống vào Kho cầu của nhóm.</p>` : ""}
+      ${leagueHtml ? `${leagueHtml}<p class="ag-job-foot">Quà Thi đua chỉ cộng vào Tích cầu sau khi bạn duyệt. Hai nhóm chung quá nửa số máy tính là một cụm.</p>` : ""}
+      ${!pending.length && !months.length ? '<p class="ag-note">Không có yêu cầu đổi ống hay thưởng Thi đua nào đang chờ.</p>' : ""}
+    </div>`;
+  }
+
+  function usagePageHtml() {
+    const d = adminState.usage;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const maxOf = (unit) => Math.max(1, ...d.features.filter((f) => f.unit === unit).map((f) => f.now));
+    const unitWord = (f) => (f.unit === "opens" ? "lượt mở" : "nhóm");
+    const rows = d.features
+      .map((f) => {
+        const delta = f.now - (f.before || 0);
+        return `<div class="ag-job"><span class="ag-job-text"><b>${escapeHtml(f.label)}</b><i class="ag-use"><i style="width:${Math.round((f.now / maxOf(f.unit)) * 100)}%"></i></i></span>
+          <span class="ag-num">${f.now} ${unitWord(f)}<small class="${delta >= 0 ? "up" : "dn"}">${delta >= 0 ? "+" : ""}${delta} so 30 ngày trước</small></span></div>`;
+      })
+      .join("");
+    const quiet = d.quiet
+      .map((f) => {
+        const note = USAGE_NOTES[f.key] || f.note || "";
+        return `<div class="ag-job"><span class="ag-job-ico">${iconImg("chart")}</span><span class="ag-job-text"><b>${escapeHtml(f.label)}</b><small>0 ${unitWord(f)} · ${d.quiet_days} ngày${note ? ` · ${escapeHtml(note)}` : ""}</small></span></div>`;
+      })
+      .join("");
+    return `<div class="ag-subpage">
+      ${rows ? `<div class="ag-jobs">${rows}</div>` : '<p class="ag-note">Chưa có tính năng nào được dùng trong 60 ngày.</p>'}
+      ${quiet ? `<h3 class="ag-section-title">Không nhóm nào dùng ${d.quiet_days} ngày · ${d.quiet.length}</h3><div class="ag-jobs">${quiet}</div>
+        <p class="ag-job-foot">Gợi ý ẩn hoặc gỡ — bạn quyết. Gỡ hẳn thì nhờ AI làm thành một PR riêng.</p>` : ""}
+    </div>`;
+  }
+
+  async function tubeAct(btn) {
+    const act = btn.dataset.tubeAct;
+    const id = Number(btn.dataset.tubeId);
+    const ask = {
+      cancel: "Không giao ống này? Quả trả lại cho nhóm. Nhóm chỉ thấy “Chưa đổi được lần này, SmashPay sẽ liên hệ”, không thấy lý do.",
+      deliver: "Đã giao ống cầu này? Tên, số điện thoại, địa chỉ sẽ bị xoá và nhóm có thêm 1 ống trong Kho cầu.",
+    }[act];
+    if (ask && !confirm(ask)) return;
+    btn.disabled = true;
+    try {
+      await adminFetch(`/api/admin/redemptions/${id}/${act}`, { method: "POST" });
+      if (act === "approve") adminState.tubeOpen = id;
+      showToast(act === "approve" ? "Đã chuyển sang Sẵn sàng giao" : act === "deliver" ? "Đã ghi giao ống cầu ✓" : "Đã không giao, quả trả lại cho nhóm");
+      await loadAdminInbox();
+    } catch (err) {
+      btn.disabled = false;
+      showAdminError(err.message);
+    }
+  }
+
+  async function approveLeague(btn) {
+    const month = btn.dataset.leagueApprove;
+    if (!confirm(`Duyệt thưởng Thi đua tháng ${Number(month.slice(5))}? Quả sẽ cộng vào Tích cầu của các nhóm được thưởng.`)) return;
+    btn.disabled = true;
+    try {
+      await adminFetch(`/api/admin/league-awards/${encodeURIComponent(month)}/approve`, { method: "POST" });
+      showToast("Đã duyệt thưởng Thi đua ✓");
+      await loadAdminInbox();
+    } catch (err) {
+      btn.disabled = false;
+      showAdminError(err.message);
+    }
+  }
+
   function renderTodoPanel() {
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
-    const { orders, tubes, reports, payReports, urgent, later, count } = adminTodoParts();
+    if (adminState.page === "tubes") {
+      panel.innerHTML = tubesPageHtml();
+      updateAdminHeading();
+      return;
+    }
+    const { orders, tubes, leagueMonths, reports, payReports, urgent, later, count } = adminTodoParts();
     // "Chờ bạn" heads the orders; with none, each kind of job below carries its own count.
     panel.innerHTML = `${orders.length ? `<h3 class="ag-section-title">Chờ bạn · ${orders.length}</h3>` : ""}
       ${orders.map((o) => orderCardHtml(o, true)).join("")}
       ${!count ? '<p class="ag-note">Không còn việc nào đang chờ. Đơn mới và báo cáo sẽ hiện ở đây.</p>' : ""}
-      ${tubes.length ? `<h3 class="ag-section-title">Ống cầu chờ giao · ${tubes.length}</h3>${plainAdminText(redemptionCardsHtml(tubes))}` : ""}
+      ${tubes.length || leagueMonths.length ? giftsRowHtml(tubes, leagueMonths) : ""}
       ${payReports.length ? `<h3 class="ag-section-title">Trang trả tiền bị báo cáo · ${payReports.length}</h3>${plainAdminText(payReportCardsHtml(payReports))}` : ""}
       ${reports.length ? `<h3 class="ag-section-title">Tin Tìm kèo bị báo cáo · ${reports.length}</h3>${plainAdminText(keoReportCardsHtml(reports))}` : ""}
       ${urgent.length ? `<h3 class="ag-section-title">Cần xử lý · ${urgent.length}</h3>${todoListHtml(urgent)}` : ""}
@@ -1119,6 +1320,10 @@
   function renderAdminStats(data) {
     const contentEl = document.getElementById("admin-stats-content");
     if (!contentEl) return;
+    if (adminState.page === "usage") {
+      contentEl.innerHTML = usagePageHtml();
+      return;
+    }
     {
       const u = data.usage || {};
       const byType = data.monetization?.by_type || {};
@@ -1245,6 +1450,10 @@
         : `<p class="muted small">Chưa có dữ liệu chi tiết theo mục.</p>`;
 
       contentEl.innerHTML = `
+        <div class="ag-jobs ag-usage-entry"><button type="button" class="ag-job ag-job-main" data-admin-page="usage">
+          <span class="ag-job-ico">${iconImg("chart")}</span>
+          <span class="ag-job-text"><b>Tính năng đang dùng</b><small>Mỗi tính năng có bao nhiêu nhóm dùng trong 30 ngày</small></span>
+          <span class="ag-job-chev" aria-hidden="true">›</span></button></div>
         <p class="muted small" style="margin:0 0 10px;">
           Trạng thái cấu hình:
           <strong>${cfg.tip_active ? "☕ Mời cà phê đang bật" : "☕ Mời cà phê chưa điền"}</strong> ·
@@ -3397,6 +3606,19 @@
     let searchTimer;
     shell.addEventListener("click", (e) => {
       if (e.target.closest("[data-admin-lock-now]")) return adminLogout();
+      const page = e.target.closest("[data-admin-page]");
+      if (page) return openAdminPage(page.dataset.adminPage);
+      if (e.target.closest("[data-admin-page-back]")) return closeAdminPage();
+      const tubeBtn = e.target.closest("[data-tube-act]");
+      if (tubeBtn) return tubeAct(tubeBtn);
+      const tubeRow = e.target.closest("[data-tube-open]");
+      if (tubeRow && adminState.page === "tubes") {
+        const id = Number(tubeRow.dataset.tubeOpen);
+        adminState.tubeOpen = adminState.tubeOpen === id ? 0 : id;
+        return renderTodoPanel();
+      }
+      const leagueBtn = e.target.closest("[data-league-approve]");
+      if (leagueBtn) return approveLeague(leagueBtn);
       if (e.target.closest("[data-admin-revoke-all]") && !e.target.closest("#form-admin-config")) return revokeAllAdmin();
       const filter = e.target.closest("[data-group-filter]");
       if (filter) { adminState.groupFilter = filter.dataset.groupFilter; return loadAdminGroups(); }

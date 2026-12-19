@@ -253,6 +253,14 @@
       practice.openItem = "";
       if (adv.rendered.practice) renderPracticeBody();
     }
+    if (opts && opts.practiceProblem) {
+      // Opened from the body log tips ("Đau khuỷu / cổ tay"): the problem chip picked.
+      practice.problem = String(opts.practiceProblem);
+      practice.problemsOpen = true;
+      practice.asked = true;
+      practice.openItem = "";
+      if (adv.rendered.practice) renderPracticeBody();
+    }
     switchTab(tab || adv.tab);
     if (opts && opts.practiceFocus) {
       // Opened from "Đồ tập hỗ trợ phần này": start at the top, the chosen part showing.
