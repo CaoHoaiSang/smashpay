@@ -8038,3 +8038,49 @@ html[data-theme="dark"] .pfm-login-ico { background: rgba(255, 255, 255, 0.1); }
   .adv-thumb { width: 52px; height: 52px; }
   .adv-row.has-photo .adv-detail { padding-left: 14px; }
 }
+
+/* ============================================================
+   37. Đồ tập (Tư vấn) + Tái chế (Khám phá) — 19/12/2026, mẫu B1–B4, T1–T2
+   Đồ tập dùng chung chip, bài tập và nút TikTok với Góc tập luyện.
+   ============================================================ */
+.acc-ico{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none;background:rgba(15,40,35,.05)}
+.acc-ico img{width:30px;height:30px}
+.acc-list-head{font-size:12.5px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--text-2);margin:16px 6px 7px}
+.acc-list{padding:0;overflow:hidden}
+.acc-detail p{margin:0 0 8px;font-size:14px;line-height:1.5}
+.acc-detail p b{font-weight:700}
+.acc-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 4px}
+.acc-actions .btn{text-decoration:none}
+.acc-note{font-size:12.5px;color:var(--text-2);margin:10px 6px 0;line-height:1.45}
+.acc-focus{padding:14px 14px 12px}
+.acc-focus .coach-label{margin:0 0 8px}
+.acc-focus .coach-why{margin:10px 0 0}
+.acc-fold{display:flex;align-items:center;gap:12px;width:100%;margin:10px 0 2px;padding:10px 12px;border:1px solid var(--hair);border-radius:16px;background:var(--glass-strong,#fff);font:inherit;text-align:left;color:var(--text);cursor:pointer}
+.acc-fold span b{display:block;font-size:14.5px}
+.acc-fold span small{display:block;font-size:12.5px;color:var(--text-2);margin-top:1px}
+.acc-fold .sf-chev{margin-left:auto;flex:none}
+.acc-fold.is-problems{margin:12px 0 0}
+.acc-problem-chips{margin-top:10px}
+.acc-drills{margin-top:8px}
+.acc-drills .coach-drill{margin:0 0 10px}
+.gear-row{display:flex;align-items:center;gap:12px;width:100%;margin:12px 0 2px;padding:11px 13px;border:0;border-radius:18px;background:var(--mint-bg);font:inherit;text-align:left;color:var(--text);cursor:pointer}
+.gear-row .acc-ico{background:#fff}
+.gear-row span b{display:block;font-size:14.5px}
+.gear-row span small{display:block;font-size:12.5px;color:var(--text-2);margin-top:1px}
+.gear-row .sf-chev{margin-left:auto;flex:none}
+.advice-sky{background:linear-gradient(135deg,#eff6ff,#ecfeff);border-color:#bfdbfe}
+.rc-intro{font-size:14px;color:var(--text-2);margin:4px 4px 10px;line-height:1.45}
+.rc-chips{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;margin:0 0 12px;padding:2px 2px 4px}
+.rc-chips::-webkit-scrollbar{display:none}
+.rc-chips .advisor-chip{flex:none;white-space:nowrap;width:auto;min-height:36px;padding:0 14px}
+#discover-pane-taiche .taste-row-ico img.ico{width:30px;height:30px}
+.rc-season .taste-row-open{background:linear-gradient(120deg,rgba(255,241,207,.9),rgba(201,245,230,.9))}
+.rc-steps{margin:2px 0 10px;padding-left:20px;font-size:14px;line-height:1.5}
+.rc-steps li{margin:3px 0}
+.rc-safe{display:flex;gap:8px;font-size:13px;line-height:1.45;background:#fff1cf;color:#5e4300;border-radius:14px;padding:9px 11px;margin:0 0 10px}
+.rc-body{padding:0 14px 14px 58px}
+html[data-theme="dark"] .acc-ico{background:rgba(255,255,255,.08)}
+html[data-theme="dark"] .gear-row .acc-ico{background:rgba(255,255,255,.9)}
+html[data-theme="dark"] .advice-sky{background:linear-gradient(135deg,rgba(96,165,250,.16),rgba(34,211,238,.12));border-color:rgba(147,197,253,.28)}
+html[data-theme="dark"] .rc-season .taste-row-open{background:linear-gradient(120deg,rgba(250,204,21,.16),rgba(52,211,153,.14))}
+html[data-theme="dark"] .rc-safe{background:rgba(250,204,21,.14);color:#fde68a}

@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter
 
 import notices
+import recycle
 
 router = APIRouter()
 
@@ -78,3 +79,10 @@ def news_for(today: str, rows: Optional[List[Dict[str, Any]]] = None) -> List[Di
 @router.get("/api/news")
 def get_news() -> Dict[str, Any]:
     return {"items": news_for(notices.vn_today().isoformat())}
+
+
+@router.get("/api/recycle")
+def recycle_ideas():
+    """Khám phá → Tái chế: ideas for broken rackets, old shuttles, tubes and strings, with
+    ready TikTok / YouTube searches. Public; nothing is sold here."""
+    return {"materials": recycle.materials(), "ideas": recycle.ideas(notices.vn_today())}

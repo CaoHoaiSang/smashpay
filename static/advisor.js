@@ -84,6 +84,7 @@
   const TABS = [
     { id: "racket", label: "Vợt", icon: "racket", render: renderRacketPanel },
     { id: "gear", label: "Giày · Cước · Cầu", icon: "shoe", render: renderGearPanel },
+    { id: "practice", label: "Đồ tập", icon: "coach", render: renderPracticePanel },
     { id: "rules", label: "Luật", icon: "rulebook", render: renderRulesPanel },
   ];
 
@@ -245,7 +246,20 @@
     renderShell();
     if (opts && opts.profile) applyProfile(opts.profile);
     if (opts && opts.gearKind && GEAR_FORMS[opts.gearKind]) gear.kind = opts.gearKind;
+    if (opts && opts.practiceFocus) {
+      practice.focus = String(opts.practiceFocus);
+      practice.problem = "";
+      practice.asked = true; // the row it came from already chose the part
+      practice.openItem = "";
+      if (adv.rendered.practice) renderPracticeBody();
+    }
     switchTab(tab || adv.tab);
+    if (opts && opts.practiceFocus) {
+      // Opened from "Đồ tập hỗ trợ phần này": start at the top, the chosen part showing.
+      let el = body();
+      while (el && el !== document.body && el.scrollHeight <= el.clientHeight + 2) el = el.parentElement;
+      if (el && el !== document.body) el.scrollTop = 0;
+    }
   }
 
   // ---------- shared pieces (19/12/2026 redesign: compact rows, "Vì …", Mới, any brand) ----------
@@ -1485,6 +1499,276 @@
     return true;
   }
 
+  // ---------- Đồ tập (19/12/2026, mẫu B1–B2) ----------
+  // Small training gear for the part of the game the player works on: the same parts, the same
+  // chips and the same drills as Góc tập luyện (app.js coachDrillCardHtml), so the two read as
+  // one. No brand, no photo: a price range SmashPay wrote itself and a shop search (link
+  // labelled "Link tiếp thị"). GET /api/advisor/practice (practice_gear.py).
+
+  const practice = {
+    data: null,
+    busy: false,
+    error: "",
+    focus: loadPracticeFocus(),
+    problem: "",
+    problemsOpen: false,
+    openItem: "",
+    drillsOpen: false,
+    hint: null,
+    asked: false,
+  };
+
+  function loadPracticeFocus() {
+    try {
+      return String(JSON.parse(localStorage.getItem(STORE_KEY) || "{}").practice || "");
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function savePracticeFocus() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "{}") || {};
+      saved.practice = practice.focus;
+      localStorage.setItem(STORE_KEY, JSON.stringify(saved));
+    } catch (_) {}
+  }
+
+  // "60–150k" (mẫu B1): one unit at the end when both ends are under a million.
+  function practicePrice(range) {
+    if (!hasPrice(range)) return "Xem giá";
+    const [lo, hi] = range.map(Number);
+    if (hi < 1_000_000) return lo === hi ? shortVnd(lo) : `${Math.round(lo / 1000)}–${Math.round(hi / 1000)}k`;
+    return priceShort(range);
+  }
+
+  function practiceIcon(name) {
+    if (name === "socks") return "/static/img/aff/socks.svg";
+    return `/static/img/icons/${name}.svg`;
+  }
+
+  function renderPracticePanel(panel) {
+    if (!panel) return;
+    panel.innerHTML = `<div id="practice-body"><p class="muted small">Đang tải…</p></div>`;
+    loadPractice();
+  }
+
+  async function loadPractice() {
+    if (practice.busy) return;
+    practice.busy = true;
+    try {
+      const [res, hint] = await Promise.all([
+        fetch("/api/advisor/practice"),
+        !practice.asked && typeof window.practiceHint === "function" ? window.practiceHint().catch(() => null) : Promise.resolve(null),
+      ]);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Chưa tải được đồ tập, thử lại sau.");
+      practice.data = data;
+      practice.error = "";
+      if (hint) {
+        practice.hint = hint;
+        // The part chosen last in Góc tập luyện, else the first one the matches point to.
+        if (!practice.asked) {
+          const ids = data.focus.map((f) => f.id);
+          const pick = [hint.last, ...(hint.suggested || [])].find((id) => ids.includes(id));
+          if (pick) practice.focus = pick;
+        }
+      }
+      practice.asked = true;
+    } catch (err) {
+      practice.error = err.message || "Mất kết nối, thử lại nhé.";
+    } finally {
+      practice.busy = false;
+    }
+    renderPracticeBody();
+  }
+
+  function practiceFocusList() {
+    return (practice.data && practice.data.focus) || [];
+  }
+
+  function currentFocus() {
+    const list = practiceFocusList();
+    return list.find((f) => f.id === practice.focus) || list.find((f) => f.id === "smash") || list[0] || null;
+  }
+
+  function practiceRow(entry, item, focus) {
+    const open = practice.openItem === item.id;
+    const drills = focus && focus.drills && focus.drills.length ? focus.drills : [];
+    const unit = item.unit ? `<small class="adv-row-extra">${escapeHtml(item.unit.replace("/", "mỗi "))}</small>` : "";
+    const detail = open
+      ? `<div class="adv-detail acc-detail">
+          <p><b>Cách dùng:</b> ${escapeHtml(item.how)}</p>
+          <p><b>Chọn:</b> ${escapeHtml(item.choose)}</p>
+          <p><b>Lưu ý:</b> ${escapeHtml(item.note)}</p>
+          <div class="acc-actions">
+            <a class="btn btn-primary btn-sm" href="${escapeHtml(item.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-practice-buy="${escapeHtml(item.id)}">Xem giá trên Shopee</a>
+            <span class="ad-label">Link tiếp thị</span>
+          </div>
+          ${
+            drills.length
+              ? `<button type="button" class="acc-fold" aria-expanded="${practice.drillsOpen ? "true" : "false"}" data-practice-drills>
+                  <span class="acc-ico"><img class="ico" src="/static/img/icons/coach.svg" alt="" aria-hidden="true" /></span>
+                  <span class="acc-fold-text"><b>${drills.length} bài tập ${escapeHtml(focus.name)}</b><small>Giống Góc tập luyện · tìm sẵn trên TikTok</small></span>
+                  <span class="sf-chev" aria-hidden="true"></span>
+                </button>
+                ${
+                  practice.drillsOpen && typeof window.coachDrillCardHtml === "function"
+                    ? `<div class="acc-drills">${drills.map((dr, i) => window.coachDrillCardHtml(dr, i)).join("")}</div>`
+                    : ""
+                }`
+              : ""
+          }
+        </div>`
+      : "";
+    return `
+      <div class="adv-row${open ? " is-open" : ""}" data-row="${escapeHtml(item.id)}">
+        <button type="button" class="adv-row-main" data-practice-item="${escapeHtml(item.id)}" aria-expanded="${open ? "true" : "false"}">
+          <span class="acc-ico"><img src="${escapeHtml(practiceIcon(item.icon))}" alt="" aria-hidden="true" /></span>
+          <span class="adv-row-text">
+            <span class="adv-row-top"><small>${escapeHtml(entry.kicker)}</small></span>
+            <strong>${escapeHtml(item.name)}</strong>
+            <span class="adv-why">Vì ${escapeHtml(entry.why)}</span>
+          </span>
+          <span class="adv-row-side"><span class="adv-price">${escapeHtml(practicePrice(item.price_vnd))}</span>${unit}</span>
+          <span class="sf-chev" aria-hidden="true"></span>
+        </button>
+        ${detail}
+      </div>`;
+  }
+
+  function renderPracticeBody() {
+    const box = document.getElementById("practice-body");
+    if (!box) return;
+    if (practice.error && !practice.data) {
+      box.innerHTML = `<div class="advisor-load-error"><p>${escapeHtml(practice.error)}</p><button type="button" class="btn btn-primary btn-sm" data-practice-retry>Thử lại</button></div>`;
+      return;
+    }
+    if (!practice.data) {
+      box.innerHTML = `<p class="muted small">Đang tải…</p>`;
+      return;
+    }
+    const focusList = practiceFocusList();
+    const problems = practice.data.problems || [];
+    const problem = practice.problem ? problems.find((p) => p.id === practice.problem) : null;
+    const focus = problem ? null : currentFocus();
+    const hint = practice.hint;
+    const suggested = (hint && hint.suggested) || [];
+    const dotLabel = suggested.some((id) => focusList.some((f) => f.id === id))
+      ? ` <small><i class="coach-chip-dot" aria-hidden="true"></i>gợi ý từ các trận${hint.name ? ` của ${escapeHtml(hint.name)}` : ""}</small>`
+      : "";
+    const chips = focusList
+      .map((f) => {
+        const on = !problem && focus && f.id === focus.id;
+        const dot = suggested.includes(f.id);
+        return `<button type="button" class="coach-chip${on ? " is-active" : ""}${dot ? " is-suggested" : ""}" data-practice-focus="${escapeHtml(f.id)}" aria-pressed="${on}">${
+          dot ? `<i class="coach-chip-dot" aria-hidden="true"></i>` : ""
+        }${escapeHtml(f.name)}${dot ? `<span class="sr-only"> (gợi ý)</span>` : ""}</button>`;
+      })
+      .join("");
+    const problemChips = problems
+      .map(
+        (p) =>
+          `<button type="button" class="coach-chip${problem && problem.id === p.id ? " is-active" : ""}" data-practice-problem="${escapeHtml(p.id)}" aria-pressed="${
+            problem && problem.id === p.id ? "true" : "false"
+          }">${escapeHtml(p.name)}</button>`
+      )
+      .join("");
+    const target = problem || focus;
+    const entries = target ? target.gear || [] : [];
+    const items = practice.data.items || {};
+    const head = problem ? `Đồ cho “${problem.name}”` : focus ? `Đồ hỗ trợ phần ${focus.name}` : "";
+    const problemsOpen = practice.problemsOpen || !!problem;
+    box.innerHTML = `
+      <p class="adv-lead"><img src="/static/img/aff/grip.svg" alt="" aria-hidden="true" /><span><strong>Đồ tập đúng phần bạn đang tập</strong><small>Cùng các phần của Góc tập luyện · không cần chính hãng</small></span></p>
+      <section class="adv-block">
+        <div class="adv-group acc-focus">
+          <p class="coach-label">Bạn muốn cải thiện phần nào?${dotLabel}</p>
+          <div class="coach-chips">${chips}</div>
+          ${target ? `<p class="coach-why"><strong>${escapeHtml(target.name)}:</strong> ${escapeHtml(target.why)}</p>` : ""}
+          <button type="button" class="acc-fold is-problems" aria-expanded="${problemsOpen ? "true" : "false"}" data-practice-problems>
+            <span class="acc-fold-text"><b>Hoặc đồ đang làm khó bạn</b><small>${escapeHtml(problems.map((p) => p.name).join(" · "))}</small></span>
+            <span class="sf-chev" aria-hidden="true"></span>
+          </button>
+          ${problemsOpen ? `<div class="coach-chips acc-problem-chips">${problemChips}</div>` : ""}
+        </div>
+      </section>
+      ${entries.length ? `<div class="acc-list-head">${escapeHtml(head)} · ${entries.length} món</div>` : ""}
+      ${
+        entries.length
+          ? `<section class="adv-block acc-list">${entries
+              .filter((e) => items[e.id])
+              .map((e) => practiceRow(e, items[e.id], focus))
+              .join("")}</section>`
+          : ""
+      }
+      <p class="acc-note">Giá là khoảng tham khảo SmashPay tự ghi, không lấy từ sàn. SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua link — giá bạn trả không đổi. Đau kéo dài thì đi khám, đừng chỉ dựa vào băng hay đai.</p>`;
+  }
+
+  function onPracticeClick(e) {
+    if (adv.tab !== "practice") return false;
+    if (e.target.closest("[data-practice-retry]")) {
+      practice.error = "";
+      renderPracticeBody();
+      loadPractice();
+      return true;
+    }
+    const chip = e.target.closest("[data-practice-focus]");
+    if (chip) {
+      practice.focus = chip.dataset.practiceFocus;
+      practice.problem = "";
+      practice.openItem = "";
+      practice.drillsOpen = false;
+      savePracticeFocus();
+      trackMonetizationEvent("practice_gear", `focus_${practice.focus}`.slice(0, 40));
+      renderPracticeBody();
+      return true;
+    }
+    if (e.target.closest("[data-practice-problems]")) {
+      practice.problemsOpen = !(practice.problemsOpen || !!practice.problem);
+      if (!practice.problemsOpen) practice.problem = "";
+      renderPracticeBody();
+      return true;
+    }
+    const prob = e.target.closest("[data-practice-problem]");
+    if (prob) {
+      practice.problem = practice.problem === prob.dataset.practiceProblem ? "" : prob.dataset.practiceProblem;
+      practice.problemsOpen = true;
+      practice.openItem = "";
+      practice.drillsOpen = false;
+      if (practice.problem) trackMonetizationEvent("practice_gear", `problem_${practice.problem}`.slice(0, 40));
+      renderPracticeBody();
+      return true;
+    }
+    const row = e.target.closest("[data-practice-item]");
+    if (row) {
+      const id = row.dataset.practiceItem;
+      practice.openItem = practice.openItem === id ? "" : id;
+      practice.drillsOpen = false;
+      if (practice.openItem) trackMonetizationEvent("practice_gear", `item_${id}`.slice(0, 40));
+      renderPracticeBody();
+      if (practice.openItem) document.querySelector(`#practice-body .adv-row[data-row="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return true;
+    }
+    if (e.target.closest("[data-practice-drills]")) {
+      practice.drillsOpen = !practice.drillsOpen;
+      if (practice.drillsOpen) trackMonetizationEvent("practice_gear", "drills");
+      renderPracticeBody();
+      return true;
+    }
+    const buy = e.target.closest("[data-practice-buy]");
+    if (buy) {
+      trackMonetizationEvent("advisor_click", `gear_${buy.dataset.practiceBuy}`.slice(0, 40));
+      return true;
+    }
+    const video = e.target.closest("[data-train-video]");
+    if (video) {
+      trackMonetizationEvent("training_video", /^(youtube|tiktok_pin|tiktok_[0-2])$/.test(video.dataset.trainVideo) ? video.dataset.trainVideo : "tiktok");
+      return true;
+    }
+    return false;
+  }
+
   // ---------- events ----------
 
   function onClick(e) {
@@ -1493,7 +1777,7 @@
       switchTab(tabBtn.dataset.advisorTab);
       return;
     }
-    if (onRulesClick(e) || onGearClick(e)) return;
+    if (onRulesClick(e) || onGearClick(e) || onPracticeClick(e)) return;
     const chip = e.target.closest(".advisor-chip[data-q]");
     if (chip) {
       const { q, v } = chip.dataset;

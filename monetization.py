@@ -51,6 +51,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "player_profile_open",
         "training_open",
         "training_video",
+        "practice_gear",  # Tư vấn → Đồ tập: open / focus / problem / item / drills / buy, and the row in Góc tập luyện
+        "recycle",  # Khám phá → Tái chế: open / material / idea / video
         "autopay_open",
         "autopay_copy",
         "recap_open",
