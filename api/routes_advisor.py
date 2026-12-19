@@ -9,6 +9,8 @@ import practice_gear
 from advisor import recommend, recommend_gear, shop_search_url, wrap_link
 from api import advisor_images as images
 from api import advisor_products as products
+from api import tiktok_feed
+from api import tiktok_links as tiktok
 from api.deps import _advisor_limiter, _client_ip, require_admin, require_admin_write
 from api.schemas import (
     AdvisorFeedSettingsIn,
@@ -17,6 +19,9 @@ from api.schemas import (
     AdvisorImageRemoveIn,
     AdvisorProductReviewIn,
     AdvisorRacketIn,
+    AdvisorTikTokDecisionIn,
+    AdvisorTikTokLinkIn,
+    AdvisorTikTokSettingsIn,
 )
 from database import db_cursor
 from monetization import advisor_settings, training_settings
@@ -37,7 +42,9 @@ def _advisor_gate(request: Request) -> dict:
 @router.post("/api/advisor/racket")
 def advise_racket(payload: AdvisorRacketIn, request: Request):
     settings = _advisor_gate(request)
-    return images.attach(recommend(payload.model_dump(), products.catalog(), link_template=settings["link_template"]))
+    result = images.attach(recommend(payload.model_dump(), products.catalog(), link_template=settings["link_template"]))
+    with db_cursor() as cur:
+        return tiktok.attach(cur, result)
 
 
 @router.post("/api/advisor/gear")
@@ -45,7 +52,9 @@ def advise_gear(payload: AdvisorGearIn, request: Request):
     settings = _advisor_gate(request)
     answers = payload.model_dump()
     kind = answers.pop("kind")
-    return images.attach(recommend_gear(kind, answers, products.catalog(), link_template=settings["link_template"]))
+    result = images.attach(recommend_gear(kind, answers, products.catalog(), link_template=settings["link_template"]))
+    with db_cursor() as cur:
+        return tiktok.attach(cur, result)
 
 
 @router.get("/api/advisor/images/{name}")
@@ -133,6 +142,72 @@ def admin_feed_settings(payload: AdvisorFeedSettingsIn, _: str = Depends(require
         return products.overview(cur)
 
 
+# ---------- /quan-tri → Tư vấn → Link TikTok Shop (api/tiktok_links.py) ----------
+
+def _tiktok_view(catalog_now) -> dict:
+    with db_cursor() as cur:
+        tiktok_feed.ensure_tables(cur)
+        out = tiktok.overview(cur, catalog_now)
+        names = {p["pkey"]: p for p in tiktok.products(catalog_now)}
+        q = []
+        for c in tiktok_feed.queue(cur):
+            p = names.get(c["pkey"])
+            if p:
+                q.append({**c, "kind_label": p["kind_label"], "name": f"{p['brand']} {p['name']}".strip()})
+        out["queue"] = q
+        out["auto"] = tiktok_feed.overview(cur)
+        return out
+
+
+@router.get("/api/admin/advisor-tiktok")
+def admin_advisor_tiktok(_: str = Depends(require_admin)):
+    return _tiktok_view(products.catalog())
+
+
+@router.put("/api/admin/advisor-tiktok")
+def admin_save_tiktok(payload: AdvisorTikTokLinkIn, _: str = Depends(require_admin_write)):
+    """A link pasted by hand. A TikTok product page (not an affiliate link) with an ACCESSTRADE
+    key: the app makes the affiliate link itself and renews it every 90 days."""
+    catalog_now = products.catalog()
+    try:
+        url = tiktok.clean_url(payload.url)
+        if not any(p["pkey"] == payload.pkey for p in tiktok.products(catalog_now)):
+            raise tiktok.LinkError("Không tìm thấy sản phẩm này trong Tư vấn.")
+        if not (url and tiktok.is_product_page(url) and tiktok_feed.from_product_link(payload.pkey, url)):
+            with db_cursor() as cur:
+                tiktok.save(cur, catalog_now, payload.pkey, payload.url, payload.made_on)
+    except tiktok.LinkError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _tiktok_view(catalog_now)
+
+
+@router.post("/api/admin/advisor-tiktok/candidates/{cand_id}")
+def admin_decide_tiktok(cand_id: int, payload: AdvisorTikTokDecisionIn, _: str = Depends(require_admin_write)):
+    try:
+        more = tiktok_feed.decide(cand_id, payload.action, payload.trust_shop)
+    except tiktok_feed.FeedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**_tiktok_view(products.catalog()), "trusted_added": more}
+
+
+@router.put("/api/admin/advisor-tiktok/settings")
+def admin_tiktok_settings(payload: AdvisorTikTokSettingsIn, _: str = Depends(require_admin_write)):
+    with db_cursor() as cur:
+        tiktok_feed.save_settings(cur, payload.auto_approve, payload.trusted_shops)
+    return _tiktok_view(products.catalog())
+
+
+@router.post("/api/admin/advisor-tiktok/run")
+def admin_run_tiktok(_: str = Depends(require_admin_write)):
+    """Look for TikTok Shop products / renew links now, in the background."""
+    if not tiktok_feed.api_key():
+        raise HTTPException(status_code=400, detail="Chưa có khoá API ACCESSTRADE (SMASHPAY_ACCESSTRADE_API_KEY).")
+    started = not tiktok_feed._lock.locked()
+    if started:
+        threading.Thread(target=tiktok_feed.run_once, daemon=True).start()
+    return {"started": started}
+
+
 # ---------- /quan-tri → Tư vấn → Ảnh sản phẩm ----------
 
 @router.get("/api/admin/advisor-images")
@@ -202,9 +277,11 @@ def advise_practice(request: Request):
     few problems with the gear itself. Shop links go through the owner's affiliate template."""
     settings = _advisor_gate(request)
     training = training_settings()
-    return practice_gear.catalog(
+    data = practice_gear.catalog(
         catalog(training["videos"]),
         shop_search_url,
         lambda url: wrap_link(url, settings["link_template"]),
         drills=bool(training["enabled"]),
     )
+    with db_cursor() as cur:
+        return tiktok.attach_gear(cur, data)

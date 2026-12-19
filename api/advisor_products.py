@@ -793,6 +793,11 @@ def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
         from api import advisor_images
 
         summary["photos"] = advisor_images.run_once()
+        # TikTok Shop links: find, check, renew (api/tiktok_feed.py) — only with an ACCESSTRADE key.
+        from api import tiktok_feed
+
+        if tiktok_feed.api_key():
+            summary["tiktok"] = tiktok_feed.run_once()
     except Exception as exc:  # the job must never take the app down
         summary["errors"].append(f"lỗi: {type(exc).__name__}")
     finally:

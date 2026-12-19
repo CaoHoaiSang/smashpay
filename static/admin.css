@@ -363,3 +363,35 @@ html[data-theme="dark"] #admin-shell .ag-job-ico.is-amber { background: rgba(251
 .ag-img figcaption strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-img figcaption a { color: var(--text-2, #555); }
 .ag-img-removed { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--hair, rgba(0,0,0,.08)); font-size: 13px; }
+
+/* Tư vấn → Link TikTok Shop (19/12/2026): one link per product, 100 days each */
+.ag-tt-list { display: flex; flex-direction: column; border-radius: 16px; background: var(--group, #fff); box-shadow: inset 0 0 0 1px var(--hair, rgba(0,0,0,.08)); overflow: hidden; }
+.ag-tt-row + .ag-tt-row { border-top: 1px solid var(--hair, rgba(0,0,0,.08)); }
+.ag-tt-main { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 12px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ag-tt-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ag-tt-text small { font-size: 11.5px; color: var(--text-3, #8b9994); }
+.ag-tt-text b { font-size: 14px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-tt-state { flex: none; padding: 3px 9px; border-radius: 999px; background: var(--chip, rgba(0,0,0,.05)); font-size: 12px; font-weight: 750; color: var(--text-2, #55665f); white-space: nowrap; }
+.ag-tt-row.is-ok .ag-tt-state { background: var(--mint-bg); color: var(--mint-text); }
+.ag-tt-row.is-soon .ag-tt-state { background: var(--warn-bg, #fff4d6); color: #92600a; }
+.ag-tt-row.is-expired .ag-tt-state { background: var(--pink-bg, #ffe4ea); color: var(--money-red, #d6335b); }
+.ag-tt-edit { padding: 2px 12px 12px; }
+.ag-tt-edit .form-group { margin: 0 0 8px; }
+.ag-tt-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 12px; background: var(--warn-bg, #fff4d6); color: #92600a; font-size: 12.5px; line-height: 1.4; }
+.ag-tt-auto { gap: 6px; }
+.ag-tt-auto code { font-size: 11.5px; }
+.ag-tt-trust summary { cursor: pointer; font-weight: 750; }
+.ag-tt-trust textarea { width: 100%; min-height: 84px; border-radius: 12px; }
+.ag-tt-text small + b + small { margin-top: 1px; }
+.ag-ttq-list { display: flex; flex-direction: column; gap: 10px; margin: 0 0 14px; }
+.ag-ttq { padding: 12px 14px; border-radius: 18px; background: var(--group, #fff); box-shadow: inset 0 0 0 1px var(--hair, rgba(0,0,0,.08)); }
+.ag-ttq-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-ttq-head strong { flex: 1; min-width: 0; font-size: 15px; font-weight: 800; }
+.ag-ttq-badge { padding: 2px 8px; border-radius: 999px; background: var(--mint-bg); color: var(--mint-text); font-size: 11.5px; font-weight: 800; }
+.ag-ttq-body { display: flex; gap: 10px; margin: 8px 0 0; }
+.ag-ttq-img { flex: none; width: 72px; height: 72px; border-radius: 12px; overflow: hidden; background: #fff; }
+.ag-ttq-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ag-ttq-text { flex: 1; min-width: 0; }
+.ag-ttq-title { margin: 0 0 2px; font-size: 13.5px; font-weight: 700; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ag-ttq .admin-check { display: block; margin: 4px 0 8px; font-size: 13px; }
+.ag-tt-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

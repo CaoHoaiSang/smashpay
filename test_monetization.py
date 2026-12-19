@@ -504,7 +504,12 @@ def test_affiliate_platforms_social_links_and_section_validation(monkeypatch):
         saved = client.put("/api/admin/monetization", headers=ADMIN, json=cfg)
         assert saved.status_code == 200, saved.text
         public = saved.json()["public"]
-        assert [a["platform"] for a in public["affiliates"]] == ["tiktok", "shopee", "lazada", "other"]
+        # A TikTok Shop card waits for the "Nút TikTok Shop" switch (off by default).
+        assert [a["platform"] for a in public["affiliates"]] == ["shopee", "lazada", "other"]
+        cfg_on = {**cfg, "features": {"tiktok_shop": True}}
+        on = client.put("/api/admin/monetization", headers=ADMIN, json=cfg_on).json()["public"]
+        assert [a["platform"] for a in on["affiliates"]] == ["tiktok", "shopee", "lazada", "other"]
+        public = client.put("/api/admin/monetization", headers=ADMIN, json=cfg).json()["public"]
         assert public["social"] == {"tiktok_url": "https://www.tiktok.com/@smashpay"}
         ad = public["advertise"]
         assert ad["contact_url"] == "https://zalo.me/0900000000"
@@ -1011,6 +1016,7 @@ def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
             "open_discovery": False,
             "host_login": False,
             "autopay": False,
+            "tiktok_shop": False,
         }
         assert not any(monetization.feature_on(k) for k in monetization.FEATURE_SWITCHES)
 
