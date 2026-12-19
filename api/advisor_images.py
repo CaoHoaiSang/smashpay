@@ -7,7 +7,8 @@ there would be sellers' listing photos. So the photo is the brand's own, from it
 
 - run_once(): part of the daily advisor job. For each product of the advisor (hand-checked
   catalog + approved products) of a brand that has a readable site: find the product in the
-  brand's sitemap (kept a week), take its photo — a 480 px copy where the brand's image server
+  brand's sitemap (kept a week; read again the same day when a product is not in it — a model
+  the feed approved today), take its photo — a 480 px copy where the brand's image server
   makes one — check what the bytes really are (JPEG / PNG / WebP only), drop EXIF and text
   chunks, keep it in DATA_DIR/advisor_images. robots.txt and the 3 s gap per site of the feed
   apply here too. A photo is looked at again after 30 days; a product without one after 7.
@@ -36,6 +37,7 @@ MAX_IMAGE_BYTES = 900_000
 MAX_SITEMAP_BYTES = 12_000_000
 MAX_SUB_SITEMAPS = 6
 SITEMAP_DAYS = 7
+FRESH_SECONDS = 86400  # a product missing from the saved list: read the list again if older than this
 OK_RECHECK_DAYS = 30
 NONE_RECHECK_DAYS = 7
 PER_RUN = 150
@@ -166,8 +168,9 @@ def _fetch(url: str, accept: str, limit: int) -> Tuple[int, bytes, str]:
     return status, body, charset
 
 
-def _site_entries(brand: str) -> List[Dict[str, str]]:
-    """The products of a brand's own sitemap(s), kept a week in DATA_DIR."""
+def _site_entries(brand: str, max_age: float = SITEMAP_DAYS * 86400) -> List[Dict[str, str]]:
+    """The products of a brand's own sitemap(s), kept a week in DATA_DIR (a shorter max_age
+    reads it again sooner: a model the feed just added may be newer than the saved list)."""
     roots = pi.IMAGE_SITES.get(brand) or ()
     if not roots:
         return []
@@ -175,7 +178,7 @@ def _site_entries(brand: str) -> List[Dict[str, str]]:
     cache = SITEMAP_DIR / (hashlib.sha1(brand.encode()).hexdigest()[:16] + ".json")
     try:
         saved = json.loads(cache.read_text(encoding="utf-8"))
-        if time.time() - float(saved.get("at") or 0) < SITEMAP_DAYS * 86400:
+        if time.time() - float(saved.get("at") or 0) < max_age:
             return saved.get("entries") or []
     except (OSError, ValueError):
         saved = {}
@@ -237,11 +240,18 @@ def _download(src: str) -> Tuple[bytes, str, int, int]:
     return data, EXT[kind], w, h
 
 
-def _find(item: Dict[str, Any]) -> Tuple[str, str, str]:
-    """(page, photo address, title) of this product on its brand's own site, or ('', '', '')."""
+def _find(item: Dict[str, Any], refreshed: Optional[set] = None) -> Tuple[str, str, str]:
+    """(page, photo address, title) of this product on its brand's own site, or ('', '', '').
+    A product not in the saved list makes the job read the brand's list again (once a run, and
+    not if it was read in the last day), so a model the feed approved today gets its photo today."""
     brand = item["brand_name"]
+    aliases = feed.BRANDS.get(brand, ())
     entries = _site_entries(brand)
-    hit = pi.match(brand, item["model"], item["kind"], entries, feed.BRANDS.get(brand, ())) if entries else None
+    hit = pi.match(brand, item["model"], item["kind"], entries, aliases) if entries else None
+    if hit is None and brand in pi.IMAGE_SITES and refreshed is not None and brand not in refreshed:
+        refreshed.add(brand)
+        entries = _site_entries(brand, max_age=FRESH_SECONDS)
+        hit = pi.match(brand, item["model"], item["kind"], entries, aliases) if entries else None
     page = hit["page"] if hit else _official_page(item)
     src = (hit or {}).get("image") or ""
     title = (hit or {}).get("title") or ""
@@ -284,11 +294,12 @@ def run_once(limit: int = PER_RUN) -> Dict[str, Any]:
         if _due(rows.get(key), today):
             todo.append((key, item))
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+    refreshed: set = set()
     for key, item in todo[:limit]:
         page, src, title, note = "", "", "", ""
         data, ext, w, h = b"", "", 0, 0
         try:
-            page, src, title = _find(item)
+            page, src, title = _find(item, refreshed)
             if src:
                 data, ext, w, h = _download(src)
             else:

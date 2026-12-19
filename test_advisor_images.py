@@ -1,6 +1,7 @@
 """Ảnh thật của sản phẩm trong Tư vấn (19/12/2026, phương án B): the brand's own photo, matched
 strictly, cleaned, kept on our server, taken down on request."""
 
+import json
 import os
 import struct
 import tempfile
@@ -219,3 +220,26 @@ def test_a_photo_on_a_marketplace_or_a_fake_picture_is_refused(client, monkeypat
         rows = cur.fetchall()
     assert rows and all(r["status"] == "none" for r in rows)
     assert images.image_map() == {}
+
+
+def test_a_model_approved_today_gets_its_photo_today(client, monkeypatch):
+    images.run_once()  # the brand's list is now saved
+    newer = PRODUCTS.replace("</urlset>", '<url><loc>https://www.yonex.com/products/nanoflare-1000-tour</loc><image:image><image:loc>https://cdn.shopify.com/s/files/1/nf.png?v=1</image:loc><image:title>NANOFLARE 1000 TOUR</image:title></image:image></url></urlset>')
+    real = images._fetch
+
+    def fetch(url, accept, limit):
+        if url.startswith("https://www.yonex.com/sitemap_products_1.xml"):
+            return 200, newer.encode(), "utf-8"
+        return real(url, accept, limit)
+
+    monkeypatch.setattr(images, "_fetch", fetch)
+    item = {"brand": "Yonex", "brand_name": "Yonex", "model": "Nanoflare 1000 Tour", "kind": "racket"}
+    # Saved an hour ago: not read again for the new model (once a day at most)…
+    assert images._find(item, set()) == ("", "", "")
+    # …saved two days ago: read again, the new model is there.
+    for f in images.SITEMAP_DIR.glob("*.json"):
+        data = json.loads(f.read_text(encoding="utf-8"))
+        data["at"] -= 2 * 86400
+        f.write_text(json.dumps(data), encoding="utf-8")
+    page, src, _ = images._find(item, set())
+    assert page.endswith("/nanoflare-1000-tour") and "width=480" in src
