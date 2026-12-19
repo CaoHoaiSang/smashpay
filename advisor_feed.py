@@ -19,10 +19,11 @@ fine (the app shows "Xem giá").
 """
 
 import html as html_lib
+import json
 import re
 import unicodedata
 from typing import Any, Dict, Iterable, List, Optional, Tuple
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 KINDS = {"racket": "rackets", "string": "strings", "shoe": "shoes", "shuttle": "shuttles"}
 
@@ -59,6 +60,52 @@ BRANDS: Dict[str, Tuple[str, ...]] = {
     "Lê Quang": ("lequang",),
     "Vina Star": ("vinastar",),
     "VBCS": ("vbcs",),
+    # 19/12/2026: every brand Vietnamese badminton shops sell (advisor_sources.json).
+    "Ashaway": ("ashaway", "ashawayusa"),
+    "Proace": ("proace",),
+    "Kason": ("kason",),
+    "Pro Kennex": ("prokennex",),
+    "Adidas": ("adidas",),
+    "Hundred": ("hundred",),
+    "Flypower": ("flypower",),
+    "Sunbatta": ("sunbatta", "sunbata"),
+    "Taro": ("taro",),
+    "Kamito": ("kamito",),
+    "Tenway": ("tenway",),
+    "Protech": ("protech",),
+    "Vicleo": ("vicleo",),
+    "Adonex": ("adonex",),
+    "The 3rd Game": ("the3rdgame", "3rdgame"),
+    "Maxta": ("maxta",),
+    "Fukymi": ("fukymi",),
+    "Lotus": ("lotus",),
+    "Redson": ("redson",),
+    "Kaiwin": ("kaiwin",),
+    "Gamicy": ("gamicy",),
+    "Victec": ("victec",),
+    "Jogarbola": ("jogarbola",),
+    "IXE": ("ixe",),
+    "Paramount": ("paramount",),
+    "PJB": ("pjb",),
+    "Lefus": ("lefus",),
+    "Promax": ("promax",),
+    "VNB": ("vnb",),
+    "Cầu 88": ("cau88",),
+    "Lạc Việt": ("lacviet",),
+    "Tiến Bộ": ("tienbo",),
+    "Tiền Phong": ("tienphong",),
+    "Sao Mai": ("saomai",),
+    "Vinawin": ("vinawin",),
+    "Hải Anh": ("haianh",),
+    "Hùng Phát": ("hungphat",),
+    "Phương Hương": ("phuonghuong",),
+    "C30": ("c30",),
+    "Virex": ("virex",),
+    "Yasu": ("yasu",),
+    "Xsmash": ("xsmash",),
+    "Bubadu": ("bubadu",),
+    "Baboli": ("baboli",),
+    "Newstar": ("newstar",),
 }
 
 MARKETPLACES = ("shopee", "lazada", "tiki.vn", "sendo", "tiktok", "shp.ee", "s.lazada")
@@ -206,6 +253,16 @@ def clean_candidate(raw: Any) -> Tuple[Optional[Dict[str, Any]], List[str]]:
         "released": _short(raw.get("released"), 7) if re.fullmatch(r"\d{4}(-\d{2})?", str(raw.get("released") or "").strip()) else "",
         "uncertain": [str(u)[:30] for u in (raw.get("uncertain") or []) if isinstance(u, str)][:12],
     }
+    # Bookkeeping of the daily job (which brand list it came from, when it was last listed,
+    # how many full reads of that list missed it, what the server derived) survives a re-clean.
+    for key in ("list", "listed_at"):
+        if isinstance(raw.get(key), str) and raw[key].strip():
+            item[key] = raw[key].strip()[:300]
+    if isinstance(raw.get("missing"), int) and raw["missing"] > 0:
+        item["missing"] = min(raw["missing"], 99)
+    derived = [d for d in raw.get("derived") or [] if d in ("levels", "styles")]
+    if derived:
+        item["derived"] = derived
     for url in raw.get("sources") or []:
         url = str(url or "").strip()[:300]
         if url.startswith("https://") and url not in item["sources"]:
@@ -476,7 +533,7 @@ def _same_site(a: str, b: str) -> bool:
     return bool(a and b) and (a == b or a.endswith("." + b) or b.endswith("." + a))
 
 
-def page_links(html: str, base: str, limit: int = 400) -> List[Tuple[str, str]]:
+def page_links(html: str, base: str, limit: int = 2000) -> List[Tuple[str, str]]:
     """(text, absolute https url) of the links on a list page that stay on the same site —
     the model picks each product's own page from these, and only from these."""
     host = domain(base)
@@ -588,3 +645,90 @@ def visible_text(html: str) -> str:
     html = re.sub(r"(?i)<(br|/p|/div|/li|/h\d|/tr)[^>]*>", "\n", html)
     text = html_lib.unescape(re.sub(r"(?s)<[^>]+>", " ", html))
     return re.sub(r"[ \t\r\f\v]+", " ", re.sub(r"\n\s*\n+", "\n", text)).strip()
+
+
+
+def with_param(url: str, name: str, value: int) -> str:
+    """url with ?name=value set (shopvnb renders ?page=N itself; its pager is JavaScript)."""
+    parts = urlparse(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != name] + [(name, str(value))]
+    return urlunparse(parts._replace(query=urlencode(query)))
+
+
+# Who a racket suits, from its stated balance and stiffness, when the page gives no more (the
+# same reading a shop assistant gives: head heavy = attack, stiff = a fast, trained swing).
+STYLE_BY_BALANCE = {
+    "head_heavy": ["attack"],
+    "slightly_head_heavy": ["attack", "allround"],
+    "even": ["allround", "control"],
+    "head_light": ["defense", "control"],
+}
+LEVEL_BY_FLEX = {
+    "extra_stiff": ["advanced"],
+    "stiff": ["intermediate", "advanced"],
+    "medium": ["casual", "intermediate"],
+    "flexible": ["new", "casual"],
+}
+
+
+def derive_fit(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Fill a racket's levels / styles from its balance / flex when nobody stated them; marked
+    as derived so the owner sees it. No model call needed for thousands of rackets."""
+    if item.get("kind") != "racket":
+        return item
+    derived = list(item.get("derived") or [])
+    if not item.get("styles") and item.get("balance") in STYLE_BY_BALANCE:
+        item["styles"] = list(STYLE_BY_BALANCE[item["balance"]])
+        derived.append("styles")
+    if not item.get("levels") and item.get("flex") in LEVEL_BY_FLEX:
+        item["levels"] = list(LEVEL_BY_FLEX[item["flex"]])
+        derived.append("levels")
+    if derived:
+        item["derived"] = sorted(set(derived))
+    return item
+
+
+def product_links(links: List[Tuple[str, str]], brand: str, limit: int = 400) -> List[Tuple[str, str]]:
+    """The links worth showing the model: a shop's page has hundreds of menu links, so keep the
+    ones that name the brand (in the text or the path). Few or none name it (a brand's own site,
+    names in Japanese): all links."""
+    key = fold(brand_name(brand) or brand)
+    keys = {key} | set(BRANDS.get(brand_name(brand) or "", ())) if key else set()
+    named = []
+    for text, url in links:
+        parts = urlparse(url)
+        where = fold(text) + " " + fold(parts.path + " " + parts.query)
+        if any(k and k in where for k in keys):
+            named.append((text, url))
+    return (named if len(named) >= 3 else links)[:limit]
+
+
+def shopify_page(raw_json: str, base: str, vnd: bool = False) -> str:
+    """A Shopify shop's /products.json (its own product feed; the shop page itself draws the
+    products with JavaScript) as a simple list page: one link per product, its price in VND
+    when the shop sells in VND."""
+    try:
+        products = json.loads(raw_json).get("products") or []
+    except (ValueError, AttributeError):
+        return ""
+    root = "https://" + urlparse(base).netloc
+    rows = []
+    for p in products if isinstance(products, list) else []:
+        if not isinstance(p, dict) or not p.get("handle") or not p.get("title"):
+            continue
+        line = f'<li><a href="{root}/products/{html_lib.escape(str(p["handle"]))}">{html_lib.escape(str(p["title"]))}</a>'
+        price = ""
+        for v in p.get("variants") or []:
+            try:
+                value = int(float(v.get("price")))
+            except (TypeError, ValueError, AttributeError):
+                continue
+            price = f"{value:,}".replace(",", ".") + "đ"
+            break
+        if vnd and price:
+            line += f" <span>{price}</span>"
+        kind = str(p.get("product_type") or "")
+        if kind:
+            line += f" <small>{html_lib.escape(kind)}</small>"
+        rows.append(line + "</li>")
+    return "<html><ul>" + "\n".join(rows) + "</ul></html>" if rows else ""

@@ -21,6 +21,7 @@ advisor_feed.py (pure). Here:
 - catalog(): advisor_catalog.json + approved products, for the recommend code.
 """
 
+import hashlib
 import ipaddress
 import json
 import os
@@ -41,6 +42,10 @@ import advisor_feed as feed
 from database import db_cursor
 
 RESEARCH_PATH = Path(__file__).resolve().parent.parent / "advisor_candidates.json"
+# Every brand's product lists (19/12/2026: 66 brands, researched page by page) — the shop's
+# list where shopvnb.com has the brand, else the brand's own site.
+SOURCES_PATH = Path(__file__).resolve().parent.parent / "advisor_sources.json"
+LISTS_KEY = "advisor_feed_lists"
 SETTINGS_KEY = "advisor_feed"
 STATE_KEY = "advisor_feed_state"
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -50,8 +55,9 @@ DEFAULT_MODELS = ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite
 # a 429 from Gemini stops the day early.
 DAILY_CALLS = 100
 CALL_GAP_SECONDS = 8
-MAX_LIST_PAGES = 6  # pages followed in one product list ("Sau ›") per day
-HOST_GAP_SECONDS = 1.5
+MAX_LIST_PAGES = 40  # pages followed in one product list per day (Yonex rackets at shopvnb: ~26)
+HOST_GAP_SECONDS = 3.0  # one read of the same site every 3 s at most
+BUSY_PAUSE_SECONDS = 6 * 3600  # a site that answers 429 / 503 is left alone for 6 hours
 ROBOTS_AGENT = "SmashPayAdvisor"
 MAX_PAGE_BYTES = 1_500_000
 PAGE_TIMEOUT = 12
@@ -60,8 +66,10 @@ MAX_PAGES = 200
 # What a model may not set by itself: prices shown as "Giá tham khảo" and the pick for
 # players with arm pain (19/12/2026 review). The research file and the owner still can.
 MODEL_ONLY_SKIP = ("price_vnd", "price_vnd_per_set", "price_vnd_per_tube", "arm_friendly")
-CHECKS_PER_RUN = 150
-RECHECK_DAYS = 6  # the brand of the day: anything checked more than 6 days ago is read again
+CHECKS_PER_RUN = 600
+# The lists are read every week (new models, prices, what is no longer sold); a product's own
+# page (specs) again every 4 weeks, on its brand's day.
+RECHECK_DAYS = 27
 STALE_DAYS = 30  # a brand with no list page (research file only)
 PRICE_KEYS = ("price_vnd", "price_vnd_per_set", "price_vnd_per_tube")
 USER_AGENT = "Mozilla/5.0 (compatible; SmashPayAdvisor/1.0; +https://smashpay.bot-keep.xyz)"
@@ -71,14 +79,16 @@ USER_AGENT = "Mozilla/5.0 (compatible; SmashPayAdvisor/1.0; +https://smashpay.bo
 # not a marketplace.
 DEFAULT_TRUSTED = ["shopvnb.com"]
 
-# Brand pages that list products. The owner edits the list in /quan-tri.
-DEFAULT_PAGES = [
-    {"kind": "racket", "url": "https://www.yonex.com/badminton/racquets"},
-    {"kind": "string", "url": "https://www.yonex.com/badminton/strings"},
-    {"kind": "shoe", "url": "https://www.yonex.com/badminton/shoes"},
-    {"kind": "shuttle", "url": "https://www.yonex.com/badminton/shuttlecocks"},
-    {"kind": "racket", "url": "https://www.victorsport.com/product-category/racket"},
-]
+# Product lists to read (the owner can change the list through the settings API).
+def _default_pages() -> List[Dict[str, Any]]:
+    try:
+        rows = json.loads(SOURCES_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rows = []
+    return rows if isinstance(rows, list) else []
+
+
+DEFAULT_PAGES = _default_pages()
 
 _lock = threading.Lock()
 _cache: Dict[str, Any] = {"key": None, "data": None, "at": 0.0}
@@ -145,17 +155,34 @@ def settings(cur) -> Dict[str, Any]:
     for p in raw.get("pages") if isinstance(raw.get("pages"), list) else DEFAULT_PAGES:
         if isinstance(p, dict) and p.get("kind") in feed.KINDS and str(p.get("url") or "").startswith("https://"):
             brand = feed.brand_name(p.get("brand")) or feed.brand_name(feed.domain(p["url"]).split(".")[0]) or ""
-            pages.append({"brand": brand, "kind": p["kind"], "url": str(p["url"])[:300]})
+            pages.append({"brand": brand, "kind": p["kind"], "url": str(p["url"])[:300], **_paging(p)})
     trusted = [d for d in (raw.get("trusted") if isinstance(raw.get("trusted"), list) else DEFAULT_TRUSTED) if isinstance(d, str) and re.fullmatch(r"[a-z0-9.\-]{3,80}", d)]
     return {"auto": raw.get("auto", True) is not False, "pages": pages[:MAX_PAGES], "trusted": trusted[:40]}
 
 
+def _paging(p: Dict[str, Any]) -> Dict[str, Any]:
+    """How a list goes on to its next page when it has no "Sau ›" link: ?page=N or &offset=N,
+    and about how many pages it has (est) — the week is balanced on that."""
+    out: Dict[str, Any] = {}
+    if p.get("paged") in ("page", "offset", "shopify"):
+        out["paged"] = p["paged"]
+        if p["paged"] == "shopify" and p.get("vnd"):
+            out["vnd"] = True
+        if p["paged"] == "offset":
+            out["step"] = max(1, min(int(p.get("step") or 12), 100))
+    try:
+        out["est"] = max(1, min(int(p.get("est") or 1), MAX_LIST_PAGES))
+    except (TypeError, ValueError):
+        out["est"] = 1
+    return out
+
+
 def schedule(conf: Dict[str, Any]) -> Dict[str, int]:
-    """Brand → weekday it is read on (0 = Monday)."""
+    """Brand → weekday it is read on (0 = Monday), balanced on the lists' sizes."""
     per_brand: Dict[str, int] = {}
     for p in conf["pages"]:
         key = p.get("brand") or feed.domain(p["url"])
-        per_brand[key] = per_brand.get(key, 0) + 1
+        per_brand[key] = per_brand.get(key, 0) + int(p.get("est") or 1)
     return feed.assign_days(per_brand)
 
 
@@ -175,7 +202,7 @@ def save_settings(cur, auto: Optional[bool], pages: Optional[List[Dict[str, Any]
             kind = str((p or {}).get("kind") or "")
             brand = feed.brand_name((p or {}).get("brand")) or ""
             if kind in feed.KINDS and url.startswith("https://") and not feed.is_marketplace(url):
-                clean.append({"brand": brand, "kind": kind, "url": url[:300]})
+                clean.append({"brand": brand, "kind": kind, "url": url[:300], **_paging(p or {})})
         current["pages"] = clean[:MAX_PAGES]
     if trusted is not None:
         current["trusted"] = [d.strip().lower().removeprefix("www.") for d in trusted if re.fullmatch(r"[a-z0-9.\-]{3,80}", d.strip().lower())][:40]
@@ -257,11 +284,25 @@ def _polite(url: str) -> None:
     _last_hit[host] = time.monotonic()
 
 
+class SiteBusy(FeedError):
+    """The site asked us to slow down: nothing about the product is wrong."""
+
+
+_busy: Dict[str, float] = {}
+
+
 def read_html(url: str) -> Tuple[int, str]:
     """(HTTP status, raw html) of a page the server may read."""
     _check_url(url)  # refuse before even asking the site for its robots.txt
+    host = urlparse(url).hostname or ""
+    if _busy.get(host, 0.0) > time.monotonic():
+        raise SiteBusy("trang đang bận, đọc lại sau")
     _polite(url)
-    return _get(url)
+    status, html = _get(url)
+    if status in (429, 503):
+        _busy[host] = time.monotonic() + BUSY_PAUSE_SECONDS
+        raise SiteBusy("trang đang bận, đọc lại sau")
+    return status, html
 
 
 def read_page(url: str) -> Tuple[int, str]:
@@ -461,12 +502,15 @@ def check_one(cur, row, use_gemini: bool) -> Dict[str, Any]:
             status, text = read_page(official)
             page_ok = status == 200 and bool(text.strip())
             note = "" if page_ok else f"trang hãng trả {status}"
+        except SiteBusy:
+            raise  # nothing learnt: the product waits for the next run, unchanged
         except FeedError as exc:
             note = str(exc)
         if page_ok:
             stated = {k: v for k, v in feed.page_specs(item.get("kind"), text).items() if item.get(k) in (None, "", [])}
-            if stated:
-                cleaned, again = feed.clean_candidate({**item, **stated})
+            derived = feed.derive_fit({**item, **stated})
+            if stated or derived.get("derived") != item.get("derived"):
+                cleaned, again = feed.clean_candidate(derived)
                 if cleaned:
                     item, problems = cleaned, again
             evidence = feed.page_evidence(item, text)
@@ -526,47 +570,161 @@ def _dict(value: Any) -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _lists() -> Dict[str, Any]:
+    with db_cursor() as cur:
+        return _read(cur, LISTS_KEY)
+
+
+def _save_lists(data: Dict[str, Any]) -> None:
+    with db_cursor() as cur:
+        _write(cur, LISTS_KEY, data)
+
+
+def _read_list_page(page: Dict[str, Any], url: str, html: str, links: List[Tuple[str, str]], summary: Dict[str, Any]) -> List[str]:
+    """One Gemini call: the models on this page. Prices count only when the page shows them; a
+    product link only when it is one of the page's own links. Returns the products' keys."""
+    allowed = {u for _, u in links}
+    prices = feed.page_prices(html)
+    today = now_vn().strftime("%Y-%m-%d")
+    keys: List[str] = []
+    with db_cursor() as cur:
+        shown = feed.product_links(links, page.get("brand") or "")
+        found = gemini(cur, discovery_prompt(page["kind"], url, feed.visible_text(html), shown))
+        for raw in found if isinstance(found, list) else []:
+            if not isinstance(raw, dict):
+                continue
+            raw["kind"] = page["kind"]
+            raw.pop("arm_friendly", None)
+            for key in PRICE_KEYS:
+                if raw.get(key) not in (None, "", []) and not feed.price_confirmed(raw.get(key), prices):
+                    raw.pop(key, None)
+            if str(raw.get("official_url") or "") not in allowed:
+                raw["official_url"] = ""
+            raw["sources"] = [url]
+            if not raw.get("brand") and page.get("brand"):
+                raw["brand"] = page["brand"]
+            raw["list"], raw["listed_at"] = page["url"], today
+            item, _ = feed.clean_candidate(raw)
+            if not item:
+                continue
+            keys.append(feed.product_key(item["brand"], item["model"]))
+            if add_candidate(cur, raw, "gemini"):
+                summary["added"] += 1
+            else:
+                _refresh_known(cur, item, today)
+    return keys
+
+
+def _refresh_known(cur, item: Dict[str, Any], today: str) -> None:
+    """A product already known shows up in its list again: still sold; its price as the page
+    shows it now."""
+    cur.execute("SELECT id, data FROM advisor_products WHERE pkey = ? AND status IN ('candidate', 'approved')", (feed.product_key(item["brand"], item["model"]),))
+    row = cur.fetchone()
+    if not row:
+        return
+    data = json.loads(row["data"])
+    field = PRICE_FIELD.get(data.get("kind"), "")
+    if field and item.get(field):
+        data[field] = item[field]
+    data["listed_at"] = today
+    data.setdefault("list", item.get("list") or "")
+    data.pop("missing", None)
+    cur.execute("UPDATE advisor_products SET data = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), row["id"]))
+    _bump()
+
+
+def _mark_listed(list_url: str, keys: set) -> None:
+    """After a whole list was read: what is no longer in it gets one more miss; two misses in a
+    row and it leaves the recommendations (shown to the owner as "không còn trên trang")."""
+    today = now_vn().strftime("%Y-%m-%d")
+    with db_cursor() as cur:
+        cur.execute("SELECT id, pkey, data FROM advisor_products WHERE status IN ('candidate', 'approved')")
+        for row in cur.fetchall():
+            data = json.loads(row["data"])
+            if data.get("list") != list_url:
+                continue
+            if row["pkey"] in keys:
+                data["listed_at"] = today
+                data.pop("missing", None)
+            else:
+                data["missing"] = int(data.get("missing") or 0) + 1
+            cur.execute("UPDATE advisor_products SET data = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), row["id"]))
+    _bump()
+
+
 def _discover_page(page: Dict[str, Any], summary: Dict[str, Any], seen: Dict[str, Any]) -> None:
-    """Read one product list of a brand, following "Sau ›" up to MAX_LIST_PAGES pages; each page
-    is one Gemini call. Prices count only when the page shows them; a product link only when it
-    is one of the page's own links."""
-    url, visited, found_here = page["url"], set(), 0
-    for _ in range(MAX_LIST_PAGES):
-        if not url or url in visited:
-            break
-        visited.add(url)
-        status, html = read_html(url)
-        if status != 200 or not html.strip():
-            raise FeedError(f"trang trả {status}")
-        links = feed.page_links(html, url)
-        allowed = {u for _, u in links}
-        prices = feed.page_prices(html)
-        with db_cursor() as cur:
-            found = gemini(cur, discovery_prompt(page["kind"], url, feed.visible_text(html), links))
-            for raw in found if isinstance(found, list) else []:
-                if not isinstance(raw, dict):
-                    continue
-                raw["kind"] = page["kind"]
-                raw.pop("arm_friendly", None)
-                for key in PRICE_KEYS:
-                    if raw.get(key) not in (None, "", []) and not feed.price_confirmed(raw.get(key), prices):
-                        raw.pop(key, None)
-                if str(raw.get("official_url") or "") not in allowed:
-                    raw["official_url"] = ""
-                raw["sources"] = [url]
-                if not raw.get("brand") and page.get("brand"):
-                    raw["brand"] = page["brand"]
-                found_here += 1
-                if add_candidate(cur, raw, "gemini"):
-                    summary["added"] += 1
-        time.sleep(CALL_GAP_SECONDS)
-        url = feed.next_page_url(html, url)
-    seen[page["url"]] = {"at": now_text(), "found": found_here, "pages": len(visited), "error": ""}
+    """Read a whole product list: its "Sau ›" links, or ?page=N / &offset=N when the list pages
+    with JavaScript, until a page brings no new product. A page that did not change since last
+    week costs no model call. One Gemini call per changed page."""
+    lists = _lists()
+    first = page["url"]
+    url, visited, all_links, keys = first, [], set(), set()
+    number, offset, calls, complete = 1, 0, 0, False
+    try:
+        for _ in range(MAX_LIST_PAGES):
+            if not url or url in visited:
+                complete = True
+                break
+            visited.append(url)
+            if page.get("paged") == "shopify":
+                status, raw = read_html(first.split("?")[0].rstrip("/") + f"/products.json?limit=250&page={number}")
+                html = feed.shopify_page(raw, url, bool(page.get("vnd"))) if status == 200 else ""
+                if status == 200 and not html:
+                    complete = True  # an empty page: past the last product
+                    break
+            else:
+                status, html = read_html(url)
+            if status != 200 or not html.strip():
+                if len(visited) > 1 and status in (404, 410):
+                    complete = True  # paged past the end
+                    break
+                raise FeedError(f"trang trả {status}")
+            links = feed.page_links(html, url)
+            fresh = [u for _, u in links if u not in all_links]
+            if len(visited) > 1 and not fresh:
+                complete = True  # the same products again: the list has ended
+                break
+            all_links.update(u for _, u in links)
+            sig = hashlib.sha1(json.dumps([links, feed.page_prices(html)], ensure_ascii=False).encode("utf-8")).hexdigest()
+            before = lists.get(url) if isinstance(lists.get(url), dict) else {}
+            if before.get("sig") == sig:
+                keys.update(before.get("keys") or [])
+            else:
+                page_keys = _read_list_page(page, url, html, links, summary)
+                lists[url] = {"sig": sig, "keys": page_keys, "at": now_text()}
+                keys.update(page_keys)
+                calls += 1
+                time.sleep(CALL_GAP_SECONDS)
+            nxt = "" if page.get("paged") == "shopify" else feed.next_page_url(html, url)
+            if page.get("paged") == "shopify":
+                number += 1
+                nxt = feed.with_param(first, "page", number)
+            elif not nxt and page.get("paged") == "page":
+                number += 1
+                nxt = feed.with_param(first, "page", number)
+            elif not nxt and page.get("paged") == "offset":
+                offset += int(page.get("step") or 12)
+                nxt = feed.with_param(first, "offset", offset)
+            if not nxt:
+                complete = True
+                break
+            url = nxt
+    finally:
+        _save_lists(lists)
+    if complete:
+        _mark_listed(first, keys)
+    seen[first] = {
+        "at": now_text(),
+        "found": len(keys),
+        "pages": len(visited),
+        "calls": calls,
+        "error": "" if complete else f"danh sách dài hơn {MAX_LIST_PAGES} trang, chưa đọc hết",
+    }
 
 
 def _rows_to_check(day_brands: set, scheduled: set) -> List[Any]:
-    """New candidates first (any brand), then the brand of the day (checked > RECHECK_DAYS ago),
-    then brands with no list page once a month."""
+    """New candidates first (any brand), then the brand of the day whose own page was read more
+    than RECHECK_DAYS ago, then brands with no list once a month."""
     week_cut = (now_vn() - timedelta(days=RECHECK_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
     stale_cut = (now_vn() - timedelta(days=STALE_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
     with db_cursor() as cur:
@@ -616,8 +774,11 @@ def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
                     summary["errors"].append(f"{page['url']}: {exc}")
                     seen[page["url"]] = {"at": now_text(), "found": 0, "pages": 0, "error": str(exc)}
         for row in _rows_to_check(day_brands, set(days)):
-            with db_cursor() as cur:
-                result = check_one(cur, row, use_gemini=bool(api_key()))
+            try:
+                with db_cursor() as cur:
+                    result = check_one(cur, row, use_gemini=bool(api_key()))
+            except SiteBusy:
+                continue
             summary["checked"] += 1
             summary["approved"] += 1 if result["status"] == "approved" and row["status"] == "candidate" else 0
     except Exception as exc:  # the job must never take the app down
@@ -653,6 +814,8 @@ def approved_items(cur) -> List[Dict[str, Any]]:
             item = json.loads(row["data"])
         except ValueError:
             continue
+        if int(item.get("missing") or 0) >= 2:
+            continue  # two full reads of its list without it: no longer sold
         item["added_at"] = (row["reviewed_at"] or row["checked_at"] or "")[:10]
         out.append(item)
     return out

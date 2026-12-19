@@ -377,3 +377,88 @@ def test_robots_txt_is_honoured(client, monkeypatch):
     with pytest.raises(products.FeedError):
         products.read_html("https://robots-test.example/private/a")
     products._robots.clear()
+
+
+def test_shop_menus_are_left_out_and_shopify_feeds_read():
+    links = [("Giỏ hàng", "https://shopvnb.com/gio-hang"), ("Vợt Yonex Astrox 99", "https://shopvnb.com/vot-yonex-astrox-99.html"),
+             ("Vợt Yonex Nanoflare 800", "https://shopvnb.com/vot-yonex-nanoflare-800.html"), ("Vợt Yonex Arcsaber 11", "https://shopvnb.com/x.html?yonex=1"),
+             ("Vợt Lining Axforce 80", "https://shopvnb.com/vot-lining-axforce-80.html")]
+    assert [t for t, _ in feed.product_links(links, "Yonex")] == ["Vợt Yonex Astrox 99", "Vợt Yonex Nanoflare 800", "Vợt Yonex Arcsaber 11"]
+    assert feed.product_links(links, "Kizuna") == links  # nothing names it: show everything
+    assert feed.with_param("https://shopvnb.com/qua-cau-long.html?thuong_hieu=8", "page", 3) == "https://shopvnb.com/qua-cau-long.html?thuong_hieu=8&page=3"
+    raw = json.dumps({"products": [{"title": "RSL Classic Tourney", "handle": "rsl-classic", "product_type": "Shuttlecock", "variants": [{"price": "39.00"}]}]})
+    html = feed.shopify_page(raw, "https://rslbadminton.com/collections/all")
+    assert feed.page_links(html, "https://rslbadminton.com/collections/all") == [("RSL Classic Tourney", "https://rslbadminton.com/products/rsl-classic")]
+    assert feed.page_prices(html) == []  # a shop selling in dollars: no VND price
+    assert feed.page_prices(feed.shopify_page(raw.replace("39.00", "1890000.00"), "https://lining.com.vn/collections/x", vnd=True)) == [1_890_000]
+    assert feed.shopify_page('{"products": []}', "https://rslbadminton.com/collections/all") == ""
+
+
+def test_who_a_racket_suits_from_its_specs():
+    item = feed.derive_fit({"kind": "racket", "balance": "head_light", "flex": "flexible"})
+    assert item["styles"] == ["defense", "control"] and item["levels"] == ["new", "casual"] and item["derived"] == ["levels", "styles"]
+    stated = feed.derive_fit({"kind": "racket", "balance": "head_heavy", "flex": "stiff", "styles": ["allround"], "levels": ["advanced"]})
+    assert stated["styles"] == ["allround"] and "derived" not in stated  # what the page says wins
+    assert "derived" not in feed.derive_fit({"kind": "shoe", "balance": "head_heavy"})
+
+
+def test_every_brand_has_a_list_and_the_week_is_balanced():
+    pages = products.DEFAULT_PAGES
+    brands = {p["brand"] for p in pages}
+    assert len(brands) >= 60 and all(feed.brand_name(b) == b for b in brands)
+    for name in ("Yonex", "Victor", "Li-Ning", "Mizuno", "Kumpoo", "Apacs", "Felet", "Venson (VS)", "Kawasaki", "Hải Yến", "Thành Công", "RSL"):
+        assert name in brands, name
+    assert all(p["url"].startswith("https://") and not feed.is_marketplace(p["url"]) for p in pages)
+    conf = {"pages": [{**p, **products._paging(p)} for p in pages]}
+    days = products.schedule(conf)
+    load = [0] * 7
+    for p in conf["pages"]:
+        load[days[p["brand"]]] += p["est"]
+    assert max(load) <= products.daily_calls() * 0.8, load  # room left for checking products
+
+
+def test_an_unchanged_page_costs_no_call_and_gone_products_leave(client, monkeypatch):
+    monkeypatch.setattr(products, "now_vn", lambda: products.datetime(2026, 12, 21, 9, 0))
+    monkeypatch.setattr(products, "RESEARCH_PATH", products.RESEARCH_PATH.with_name("nope.json"))
+    monkeypatch.setattr(products, "CALL_GAP_SECONDS", 0)
+    monkeypatch.setenv("SMASHPAY_GEMINI_API_KEY", "test-key-not-real")
+    page = {"brand": "Mizuno", "kind": "racket", "url": "https://shopvnb.com/vot-cau-long-mizuno.html"}
+    html = {"now": LIST_2}
+    monkeypatch.setattr(products, "read_html", lambda url: (200, html["now"]) if "page" not in url else (404, ""))
+    calls = []
+
+    def fake_gemini(cur, prompt):
+        calls.append(1)
+        return [{"brand": "Mizuno", "model": "JPX Limited", "official_url": "https://shopvnb.com/vot-mizuno-jpx-limited.html"}]
+
+    monkeypatch.setattr(products, "gemini", fake_gemini)
+    summary = {"added": 0}
+    products._discover_page(page, summary, {})
+    products._discover_page(page, summary, {})
+    assert summary["added"] == 1 and len(calls) == 1  # the second read found the same page
+    with db_cursor() as cur:
+        cur.execute("UPDATE advisor_products SET status = 'approved'")
+        assert [x["model"] for x in products.approved_items(cur)] == ["JPX Limited"]
+    html["now"] = "<html><a href='/vot-mizuno-other.html'>Vợt Mizuno Other</a></html>"
+    monkeypatch.setattr(products, "gemini", lambda cur, prompt: [])
+    products._discover_page(page, summary, {})
+    with db_cursor() as cur:
+        assert [x["model"] for x in products.approved_items(cur)] == ["JPX Limited"]  # one miss: maybe a glitch
+    html["now"] = "<html><a href='/vot-mizuno-other2.html'>Vợt Mizuno Other 2</a></html>"
+    products._discover_page(page, summary, {})
+    with db_cursor() as cur:
+        assert products.approved_items(cur) == []  # two full reads without it: no longer sold
+
+
+def test_a_busy_site_is_left_alone(client, monkeypatch):
+    products._busy.clear()
+    hits = []
+    monkeypatch.setattr(products, "_check_url", lambda url: None)
+    monkeypatch.setattr(products, "_polite", lambda url: None)
+    monkeypatch.setattr(products, "_get", lambda url: (hits.append(url), (429, ""))[1])
+    with pytest.raises(products.SiteBusy):
+        products.read_html("https://busy.example/a")
+    with pytest.raises(products.SiteBusy):
+        products.read_html("https://busy.example/b")
+    assert hits == ["https://busy.example/a"]  # the second read never went out
+    products._busy.clear()
