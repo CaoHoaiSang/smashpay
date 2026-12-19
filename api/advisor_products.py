@@ -312,9 +312,16 @@ def read_page(url: str) -> Tuple[int, str]:
 
 
 def _get(url: str) -> Tuple[int, str]:
+    status, body, charset = get_bytes(url, "text/html", MAX_PAGE_BYTES)
+    return status, body.decode(charset or "utf-8", errors="replace")
+
+
+def get_bytes(url: str, accept: str, limit: int) -> Tuple[int, bytes, str]:
+    """(HTTP status, at most `limit` bytes, charset) — the one place the feed talks to a site
+    (https only, no private address, no marketplace, a whole-read deadline)."""
     _check_url(url)
     opener = urllib.request.build_opener(_SafeRedirect)
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html", "Accept-Language": "vi,en;q=0.8"})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept, "Accept-Language": "vi,en;q=0.8"})
     try:
         with opener.open(request, timeout=PAGE_TIMEOUT) as res:
             # A whole-page deadline too: the timeout above is per read, so a page sent a few
@@ -322,7 +329,7 @@ def _get(url: str) -> Tuple[int, str]:
             deadline = time.monotonic() + PAGE_DEADLINE
             chunks, size = [], 0
             read = getattr(res, "read1", res.read)
-            while size <= MAX_PAGE_BYTES:
+            while size <= limit:
                 if time.monotonic() > deadline:
                     raise FeedError("trang tải quá lâu")
                 chunk = read(65536)
@@ -330,11 +337,12 @@ def _get(url: str) -> Tuple[int, str]:
                     break
                 chunks.append(chunk)
                 size += len(chunk)
-            body = b"".join(chunks)[:MAX_PAGE_BYTES]
-            charset = res.headers.get_content_charset() or "utf-8"
-            return res.status, body.decode(charset, errors="replace")
+            if size > limit and limit != MAX_PAGE_BYTES:
+                raise FeedError("tệp quá lớn")
+            body = b"".join(chunks)[:limit]
+            return res.status, body, res.headers.get_content_charset() or ""
     except urllib.error.HTTPError as exc:
-        return exc.code, ""
+        return exc.code, b"", ""
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise FeedError("không đọc được trang") from exc
 
@@ -781,6 +789,10 @@ def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
                 continue
             summary["checked"] += 1
             summary["approved"] += 1 if result["status"] == "approved" and row["status"] == "candidate" else 0
+        # The brand's own photo of each product (api/advisor_images.py) — no Gemini call.
+        from api import advisor_images
+
+        summary["photos"] = advisor_images.run_once()
     except Exception as exc:  # the job must never take the app down
         summary["errors"].append(f"lỗi: {type(exc).__name__}")
     finally:

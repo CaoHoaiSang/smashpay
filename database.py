@@ -223,6 +223,7 @@ def init_db() -> None:
         _ensure_pay_mark_tables(cur)
         _ensure_leader_offer_tables(cur)
         _ensure_advisor_product_tables(cur)
+        _ensure_advisor_image_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -353,6 +354,33 @@ def _ensure_advisor_product_tables(cur) -> None:
         """
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_advisor_products_status ON advisor_products(status, kind)")
+
+
+def _ensure_advisor_image_tables(cur) -> None:
+    """19/12/2026: the brand's own photo of each advisor product (api/advisor_images.py). One
+    row per product (pkey = advisor_feed.product_key). The file sits in DATA_DIR/advisor_images.
+    Not tied to any group: never in a group backup."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS advisor_images (
+            pkey TEXT PRIMARY KEY,
+            brand TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'none',
+            page TEXT NOT NULL DEFAULT '',
+            src TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            file TEXT NOT NULL DEFAULT '',
+            bytes INTEGER NOT NULL DEFAULT 0,
+            width INTEGER NOT NULL DEFAULT 0,
+            height INTEGER NOT NULL DEFAULT 0,
+            note TEXT NOT NULL DEFAULT '',
+            checked_at TEXT,
+            removed_at TEXT
+        )
+        """
+    )
 
 
 def _ensure_leader_offer_tables(cur) -> None:

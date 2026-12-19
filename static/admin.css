@@ -352,3 +352,14 @@ html[data-theme="dark"] #admin-shell .ag-job-ico.is-amber { background: rgba(251
 .ag-fix-row { display: flex; gap: 8px; margin: 8px 0; }
 .ag-fix { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .ag-fix select { min-height: 36px; border-radius: 10px; }
+
+/* Tư vấn → Ảnh sản phẩm (19/12/2026): the brand's own photos, one tap to take one down */
+.ag-img-brands { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; }
+.ag-img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+.ag-img { margin: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 16px; background: var(--group, #fff); box-shadow: inset 0 0 0 1px var(--hair, rgba(0,0,0,.08)); }
+.ag-img-frame { display: flex; align-items: center; justify-content: center; height: 120px; border-radius: 12px; background: #fff; overflow: hidden; }
+.ag-img-frame img { display: block; max-width: 100%; max-height: 120px; object-fit: contain; }
+.ag-img figcaption { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12.5px; line-height: 1.3; }
+.ag-img figcaption strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-img figcaption a { color: var(--text-2, #555); }
+.ag-img-removed { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--hair, rgba(0,0,0,.08)); font-size: 13px; }

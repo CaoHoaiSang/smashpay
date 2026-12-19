@@ -1492,7 +1492,10 @@
     if (!def) return false;
     if (adminState.section !== id && !leaveSectionOk()) return false;
     adminState.section = id;
-    if (id === "products") loadAdvisorProducts();
+    if (id === "products") {
+      loadAdvisorProducts();
+      loadAdvisorImages();
+    }
     if (adminState.tab !== "settings") {
       adminState.tab = "settings";
       showAdminPanels();
@@ -1543,7 +1546,113 @@
       <section class="admin-config-section" id="admin-sec-products">
         <div class="admin-section-head"><h4>🆕 Sản phẩm mới cho Tư vấn</h4></div>
         <div id="admin-products-box"><p class="muted small">Đang tải…</p></div>
+        <div class="admin-section-head" style="margin-top:18px;"><h4>🖼️ Ảnh sản phẩm</h4></div>
+        <div id="admin-images-box"><p class="muted small">Đang tải…</p></div>
       </section>`;
+  }
+
+  // ---------- Ảnh sản phẩm (19/12/2026, phương án B): the brand's own photos ----------
+  const imagesState = { data: null };
+
+  async function loadAdvisorImages() {
+    const box = document.getElementById("admin-images-box");
+    if (!box) return;
+    try {
+      imagesState.data = await adminFetch("/api/admin/advisor-images");
+      renderAdvisorImages();
+    } catch (err) {
+      box.innerHTML = `<p class="advisor-error">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  function renderAdvisorImages() {
+    const box = document.getElementById("admin-images-box");
+    const d = imagesState.data;
+    if (!box || !d) return;
+    const items = d.items || [];
+    const off = new Set(d.off_brands || []);
+    const brands = [...new Set([...(d.sites || []), ...items.map((i) => i.brand), ...off])].sort();
+    const per = (b, st) => items.filter((i) => i.brand === b && i.status === st).length;
+    const shown = items.filter((i) => i.status === "ok" && i.src);
+    const removed = items.filter((i) => i.status === "removed");
+    box.innerHTML = `
+      <p class="muted small" style="margin:0 0 8px;">Ảnh của chính hãng, lấy từ trang của hãng (không lấy ảnh shop hay sàn), lưu bản nhỏ trên máy chủ SmashPay và luôn ghi "Ảnh: tên hãng" kèm link về trang hãng. Mẫu không tìm thấy trên trang hãng thì dùng hình vẽ của app. Hãng nào yêu cầu gỡ: tắt hãng đó, mọi ảnh của hãng bị xoá ngay.</p>
+      <div class="ag-products-status"><span>${Number(d.counts?.ok || 0)} mẫu có ảnh · ${Number(d.counts?.none || 0)} chưa tìm thấy · ${Number(d.counts?.removed || 0)} đã gỡ</span></div>
+      <div class="ag-img-brands">${brands
+        .map(
+          (b) => `<label class="admin-check"><input type="checkbox" data-img-brand="${escapeHtml(b)}" ${off.has(b) ? "" : "checked"} /> ${escapeHtml(b)} <small class="muted">· ${per(b, "ok")} ảnh</small></label>`
+        )
+        .join("")}</div>
+      <div class="admin-ads-actions" style="margin:8px 0 10px;"><button type="button" class="btn btn-secondary btn-sm" data-img-run="1">Tìm ảnh ngay</button></div>
+      ${
+        shown.length
+          ? `<div class="ag-img-grid">${shown
+              .map(
+                (i) => `
+          <figure class="ag-img" data-img="${escapeHtml(i.pkey)}">
+            <span class="ag-img-frame"><img src="${escapeHtml(i.src)}" alt="" loading="lazy" /></span>
+            <figcaption><strong>${escapeHtml(`${i.brand} ${i.model}`)}</strong><small>${i.page ? `<a href="${escapeHtml(i.page)}" target="_blank" rel="noopener noreferrer">trang hãng ↗</a>` : ""}</small></figcaption>
+            <button type="button" class="btn btn-ghost-danger btn-xs" data-img-remove="1">Gỡ ảnh</button>
+          </figure>`
+              )
+              .join("")}</div>`
+          : `<p class="muted small">Chưa có ảnh nào — ảnh được tìm trong lần chạy hằng ngày (sau 3 giờ sáng) hoặc khi bấm "Tìm ảnh ngay".</p>`
+      }
+      ${
+        removed.length
+          ? `<p class="muted small" style="margin:10px 0 4px;">Đã gỡ:</p>${removed
+              .map(
+                (i) => `<div class="ag-img-removed" data-img="${escapeHtml(i.pkey)}"><span>${escapeHtml(`${i.brand} ${i.model}`)}</span><button type="button" class="btn btn-secondary btn-xs" data-img-back="1">Đưa lại</button></div>`
+              )
+              .join("")}`
+          : ""
+      }`;
+  }
+
+  async function onImagesClick(e) {
+    if (e.target.closest("[data-img-run]")) {
+      try {
+        const out = await adminFetch("/api/admin/advisor-images/run", { method: "POST" });
+        showToast(out.started ? "Đang tìm ảnh — vài phút sau mở lại mục này." : "Lần kiểm tra hằng ngày đang chạy, ảnh được tìm trong lần đó.");
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+    const row = e.target.closest("[data-img]");
+    const back = e.target.closest("[data-img-back]");
+    if (!row || !(back || e.target.closest("[data-img-remove]"))) return;
+    if (!back && !confirm("Gỡ ảnh này? Mẫu sẽ dùng hình vẽ của app, máy chủ không lấy lại ảnh cho tới khi bạn bấm Đưa lại.")) return;
+    try {
+      imagesState.data = await adminFetch("/api/admin/advisor-images/remove", {
+        method: "POST",
+        body: JSON.stringify({ pkey: row.dataset.img, back: !!back }),
+      });
+      renderAdvisorImages();
+      showToast(back ? "Lần chạy tới sẽ lấy lại ảnh này." : "Đã gỡ ảnh.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function onImagesChange(e) {
+    const input = e.target.closest("[data-img-brand]");
+    if (!input) return;
+    const brand = input.dataset.imgBrand;
+    if (!input.checked && !confirm(`Tắt ảnh của ${brand}? Mọi ảnh của hãng này bị xoá ngay và không lấy lại cho tới khi bạn bật lại.`)) {
+      input.checked = true;
+      return;
+    }
+    try {
+      imagesState.data = await adminFetch("/api/admin/advisor-images/brands", {
+        method: "PUT",
+        body: JSON.stringify({ brand, off: !input.checked }),
+      });
+      renderAdvisorImages();
+    } catch (err) {
+      showToast(err.message);
+      input.checked = !input.checked;
+    }
   }
 
   async function loadAdvisorProducts(status) {
@@ -1664,6 +1773,7 @@
   }
 
   async function onProductsClick(e) {
+    if (e.target.closest("#admin-images-box")) return onImagesClick(e);
     const tab = e.target.closest("[data-product-status]");
     if (tab) return loadAdvisorProducts(tab.dataset.productStatus);
     if (e.target.closest("[data-product-run]")) {
@@ -1711,6 +1821,7 @@
   }
 
   async function onProductsChange(e) {
+    if (e.target.closest("#admin-images-box")) return onImagesChange(e);
     if (!e.target.matches("[data-product-auto]")) return;
     try {
       await adminFetch("/api/admin/advisor-feed/settings", { method: "PUT", body: JSON.stringify({ auto: e.target.checked }) });
@@ -2405,6 +2516,7 @@
     `;
     renderConfigView();
     if (productsState.data) renderAdvisorProducts();
+    if (imagesState.data) renderAdvisorImages();
   }
 
   function setAdminConfigValue(path, value) {

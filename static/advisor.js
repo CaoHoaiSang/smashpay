@@ -149,6 +149,23 @@
     ).join("")}`;
     root.addEventListener("click", onClick);
     root.addEventListener("change", onChange);
+    // A photo that does not load (taken down meanwhile): the drawing in the tile, nothing in
+    // the open row. `error` does not bubble, so listen while it goes down.
+    root.addEventListener(
+      "error",
+      (e) => {
+        const img = e.target;
+        if (!(img instanceof HTMLImageElement)) return;
+        if (img.dataset.advArt) {
+          img.src = img.dataset.advArt;
+          delete img.dataset.advArt;
+          img.closest(".adv-thumb")?.classList.add("is-drawn");
+        } else if (img.closest(".adv-photo")) {
+          img.closest(".adv-photo").remove();
+        }
+      },
+      true
+    );
   }
 
   function switchTab(id) {
@@ -373,27 +390,68 @@
     return reasons.find((t) => !shared(t)) || "";
   }
 
+  // ---------- the brand's own photo (19/12/2026, chủ web: người chơi nhìn dáng vợt mới chọn) ----------
+  // A copy kept on SmashPay's server (api/advisor_images.py): the phone never calls the brand's
+  // site. A list where some product has a photo gives every row a tile, the app's drawing when
+  // there is none, so the rows stay aligned.
+  const KIND_ART = {
+    rackets: "/static/img/icons/racket.svg",
+    racket: "/static/img/icons/racket.svg",
+    shoes: "/static/img/icons/shoe.svg",
+    strings: "/static/img/aff/string.svg",
+    shuttles: "/static/img/icons/tube.svg",
+  };
+
+  function hasPhoto(p) {
+    return !!(p && p.image && typeof p.image.src === "string" && p.image.src.startsWith("/api/advisor/images/"));
+  }
+
+  function anyPhoto(list) {
+    return (list || []).some(hasPhoto);
+  }
+
+  function photoTile(p, kind, small) {
+    const art = KIND_ART[kind] || KIND_ART.rackets;
+    return hasPhoto(p)
+      ? `<span class="adv-thumb${small ? " is-small" : ""}"><img src="${escapeHtml(p.image.src)}" alt="" loading="lazy" decoding="async" data-adv-art="${escapeHtml(art)}" /></span>`
+      : `<span class="adv-thumb is-drawn${small ? " is-small" : ""}"><img src="${escapeHtml(art)}" alt="" aria-hidden="true" /></span>`;
+  }
+
+  // The big photo at the top of an open row, with whose photo it is and a link to its page.
+  function photoHtml(p) {
+    if (!hasPhoto(p)) return "";
+    const page = typeof p.image.page === "string" && p.image.page.startsWith("https://") ? p.image.page : "";
+    return `
+      <figure class="adv-photo">
+        <span class="adv-photo-frame"><img src="${escapeHtml(p.image.src)}" alt="${escapeHtml(`${p.brand || ""} ${p.model || ""}`.trim())}" loading="lazy" decoding="async" /></span>
+        <figcaption>${escapeHtml(p.image.credit || `Ảnh: ${p.brand || "hãng"}`)}${
+          page ? ` · <a href="${escapeHtml(page)}" target="_blank" rel="noopener noreferrer">Xem trên trang hãng ↗</a>` : ""
+        }</figcaption>
+      </figure>`;
+  }
+
   function pickRow(p, i, opts) {
     const id = String(p.id || `${p.brand}-${p.model}`);
     const open = adv.openRow === id;
     const reason = distinctReason(p, opts && opts.all);
     const why = reason ? `Vì ${lowerFirst(reason)}` : p.note || "";
     p._noteShown = !reason; // the detail does not repeat the note
+    const photos = !!(opts && opts.photos);
     return `
-      <div class="adv-row${open ? " is-open" : ""}${i === 0 ? " is-top" : ""}" data-row="${escapeHtml(id)}">
+      <div class="adv-row${open ? " is-open" : ""}${i === 0 ? " is-top" : ""}${photos ? " has-photo" : ""}" data-row="${escapeHtml(id)}">
         <button type="button" class="adv-row-main" data-adv-row="${escapeHtml(id)}" aria-expanded="${open ? "true" : "false"}">
-          ${scoreRing(p.score)}
+          ${photos ? photoTile(p, opts.kind) : scoreRing(p.score)}
           <span class="adv-row-text">
             <span class="adv-row-top"><small>${escapeHtml(p.brand || "")}</small>${p.fresh ? `<i class="adv-new">Mới</i>` : ""}${badgeHtml(p)}</span>
             <strong>${escapeHtml(opts && opts.display ? displayName(p.brand, p.model) : p.model || "")}</strong>
             ${why ? `<span class="adv-why">${escapeHtml(why)}</span>` : ""}
           </span>
-          <span class="adv-row-side"><span class="adv-price">${escapeHtml(priceShort(p.price_vnd))}</span>${
+          <span class="adv-row-side">${photos ? scoreRing(p.score) : ""}<span class="adv-price">${escapeHtml(priceShort(p.price_vnd))}</span>${
             opts && opts.extra ? `<small class="adv-row-extra">${escapeHtml(opts.extra(p))}</small>` : ""
           }</span>
           <span class="sf-chev" aria-hidden="true"></span>
         </button>
-        ${open ? `<div class="adv-detail">${opts && opts.detail ? opts.detail(p) : ""}</div>` : ""}
+        ${open ? `<div class="adv-detail">${photoHtml(p)}${opts && opts.detail ? opts.detail(p) : ""}</div>` : ""}
       </div>`;
   }
 
@@ -543,10 +601,11 @@
       </div>`;
   }
 
-  function stringRow(s) {
+  function stringRow(s, photos) {
     return `
-      <div class="adv-row is-flat">
+      <div class="adv-row is-flat${photos ? " has-photo" : ""}">
         <div class="adv-row-main">
+          ${photos ? photoTile(s, "strings", true) : ""}
           <span class="adv-row-text">
             <span class="adv-row-top"><small>${escapeHtml(s.brand || "")}</small>${s.fresh ? `<i class="adv-new">Mới</i>` : ""}${
               s.gauge_mm ? `<small>· ${escapeHtml(String(s.gauge_mm).replace(".", ","))} mm</small>` : ""
@@ -582,7 +641,9 @@
         ${compareCard(rackets)}
         ${
           rackets.length
-            ? `<div class="adv-list">${rackets.map((r, i) => pickRow(r, i, { detail: racketDetail, all: rackets })).join("")}</div>`
+            ? `<div class="adv-list">${rackets
+                .map((r, i) => pickRow(r, i, { detail: racketDetail, all: rackets, photos: anyPhoto(rackets), kind: "rackets" }))
+                .join("")}</div>`
             : `<p class="adv-empty">Chưa có mẫu nào khớp ngân sách này — thử nới ngân sách hoặc chọn "Tất cả" ở Hãng.</p>`
         }
       </section>
@@ -590,7 +651,7 @@
         (data.strings || []).length
           ? `<section class="adv-block">
               <div class="adv-h-row"><h4 class="adv-h">Cước nên đan</h4><small>căng ${p.tension[0]}–${p.tension[1]} lbs</small></div>
-              <div class="adv-list">${data.strings.map(stringRow).join("")}</div>
+              <div class="adv-list">${data.strings.map((x) => stringRow(x, anyPhoto(data.strings))).join("")}</div>
               <p class="adv-aff"><span class="ad-label">Link tiếp thị</span> Nút giá mở trang tìm kiếm Shopee</p>
             </section>`
           : ""
@@ -613,7 +674,9 @@
             : ""
         }
       </div>
-      <p class="advisor-disclaimer">Giá tham khảo, thay đổi theo shop và thời điểm. Sản phẩm mới được máy kiểm tên và thông số trên trang sản phẩm trước khi vào gợi ý. SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua link — giá bạn trả không đổi.</p>
+      <p class="advisor-disclaimer">Giá tham khảo, thay đổi theo shop và thời điểm. Sản phẩm mới được máy kiểm tên và thông số trên trang sản phẩm trước khi vào gợi ý. ${
+        anyPhoto(rackets) ? "Ảnh sản phẩm là ảnh của hãng, lấy từ trang chính hãng — mở một mẫu để xem nguồn. " : ""
+      }SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua link — giá bạn trả không đổi.</p>
     `;
     const peek = document.getElementById("advisor-peek");
     if (peek) {
@@ -1356,7 +1419,9 @@
         <div class="adv-h-row"><h4 class="adv-h">Gợi ý cho bạn</h4>${unit ? `<small>${escapeHtml(unit)}</small>` : ""}</div>
         ${
           picks.length
-            ? `<div class="adv-list">${picks.map((p, i) => pickRow(p, i, { display: true, detail: gearDetail, extra, all: picks })).join("")}</div>`
+            ? `<div class="adv-list">${picks
+                .map((p, i) => pickRow(p, i, { display: true, detail: gearDetail, extra, all: picks, photos: anyPhoto(picks), kind: gear.kind }))
+                .join("")}</div>`
             : `<p class="adv-empty">Chưa có mẫu nào trong tầm giá này — thử nới ngân sách hoặc chọn "Tất cả" ở Hãng.</p>`
         }
         ${picks.length === 1 ? `<p class="adv-empty">Tầm giá này mới có 1 mẫu — nới ngân sách để xem thêm.</p>` : ""}
@@ -1368,7 +1433,9 @@
               .join("")}</ul></details>`
           : ""
       }
-      <p class="advisor-disclaimer">Giá tham khảo, thay đổi theo shop. SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua link — giá bạn trả không đổi.</p>
+      <p class="advisor-disclaimer">Giá tham khảo, thay đổi theo shop. ${
+        anyPhoto(picks) ? "Ảnh sản phẩm là ảnh của hãng, lấy từ trang chính hãng — mở một mẫu để xem nguồn. " : ""
+      }SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua link — giá bạn trả không đổi.</p>
     `;
   }
 
