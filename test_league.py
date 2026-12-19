@@ -109,6 +109,13 @@ class LeagueMathTests(unittest.TestCase):
         tied = league.rank([entry(1, 90), entry(2, 90), entry(3, 80), entry(4, 70), entry(5, 60)])
         self.assertEqual([(a["group_id"], a["points"]) for a in league.awards(tied)], [(1, 6), (2, 6), (3, 2)])
 
+    def test_a_cluster_counts_once_and_only_its_best_group_wins(self):
+        board = [{"group_id": g, "rank": r} for g, r in ((1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6))]
+        self.assertEqual(len(league.awards(board)), 3)
+        same = {1: 1, 2: 1, 3: 3, 4: 4, 5: 5, 6: 6}
+        self.assertEqual([(a["group_id"], a["rank"]) for a in league.awards(board, same)], [(1, 1), (3, 3)])
+        self.assertEqual(league.awards(board, {1: 1, 2: 1, 3: 1, 4: 4, 5: 5, 6: 6}), [])  # 4 clusters: below 5
+
     def test_months(self):
         today = date(2027, 3, 14)
         self.assertEqual(league.parse_month("", today), "2027-03")
@@ -138,6 +145,9 @@ def fresh(monkeypatch):
     reset_limiters()
 
 
+ADMIN_KEY = "league-test-admin-key"
+
+
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
@@ -146,12 +156,14 @@ def _last_month():
     return league.previous_month(today_vn().strftime("%Y-%m"))
 
 
-def _seed(client, name, evenings, month, people=5, late=False):
-    """A group with `people` regular members who all came to `evenings` evenings of `month`."""
+def _seed(client, name, evenings, month, people=6, late=False):
+    """A group with `people` regular members who all came to `evenings` evenings of `month`,
+    each checking in with the QR on their own phone and confirming their transfers."""
     made = client.post("/api/groups", json={"name": name}).json()
     gid = made["group"]["id"]
     first, _ = league.month_bounds(month)
     with db_cursor() as cur:
+        cur.execute("UPDATE groups SET created_at = '2020-01-01 08:00:00' WHERE id = ?", (gid,))
         ids = []
         for i in range(people):
             cur.execute(
@@ -165,6 +177,10 @@ def _seed(client, name, evenings, month, people=5, late=False):
             sid = cur.lastrowid
             for mid in ids:
                 cur.execute("INSERT INTO session_participants (session_id, member_id) VALUES (?, ?)", (sid, mid))
+                cur.execute(
+                    "INSERT INTO session_checkins (session_id, member_id, device_hash, checked_at, new_name, flag) VALUES (?, ?, ?, ?, 0, '')",
+                    (sid, mid, f"lg-{gid}-{mid}", f"{day.isoformat()} 20:00:00"),
+                )
             cur.execute(
                 "INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount) VALUES (?, 'court', 'Tiền sân', 'equal_split', ?, 250000)",
                 (sid, ids[0]),
@@ -174,6 +190,10 @@ def _seed(client, name, evenings, month, people=5, late=False):
                 cur.execute(
                     "INSERT INTO settlements (session_id, from_member_id, to_member_id, amount, is_paid, paid_at) VALUES (?, ?, ?, 50000, 1, ?)",
                     (sid, mid, ids[0], paid.strftime("%Y-%m-%d %H:%M:%S")),
+                )
+                cur.execute(
+                    "INSERT INTO settlement_claims (group_id, session_id, from_member_id, to_member_id, amount, status, created_at) VALUES (?, ?, ?, ?, 50000, 'done', ?)",
+                    (gid, sid, mid, ids[0], paid.strftime("%Y-%m-%d %H:%M:%S")),
                 )
     return made["token"], gid, made["group"]["invite_code"]
 
@@ -238,6 +258,7 @@ def test_only_groups_that_joined_are_on_the_board_with_totals_and_no_names(fresh
 
 def test_last_months_top_three_get_shuttles_once(fresh):
     fresh.setattr(routes_league, "feature_on", lambda name: name == "open_discovery")
+    fresh.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
     fresh.setenv("SMASHPAY_POINTS_FROM", "2020-01-01")
     month = _last_month()
     first, last = league.month_bounds(month)
@@ -261,19 +282,44 @@ def test_last_months_top_three_get_shuttles_once(fresh):
         ids = [gid for _, gid, _ in groups]
         assert won == [(ids[0], 1, 6), (ids[1], 2, 4), (ids[2], 3, 2)]
 
+        # Nothing reaches Tích cầu before the site owner approves the month.
+        assert client.get("/api/shuttle-points", headers=_auth(groups[0][0])).json()["league"] == 0
+        admin = {"X-Admin-Key": ADMIN_KEY}
+        pending = client.get("/api/admin/league-awards", headers=admin).json()["months"]
+        assert pending[0]["month"] == month and pending[0]["pending"] is True and len(pending[0]["awards"]) == 3
+        assert client.post(f"/api/admin/league-awards/{month}/approve", headers=admin).status_code == 200
+        assert client.post(f"/api/admin/league-awards/{month}/approve", headers=admin).status_code == 404
+
         points = client.get("/api/shuttle-points", headers=_auth(groups[0][0])).json()
         assert points["league"] == 6
         assert points["total"] == points["earned"] + points["gift"] + 6
         assert client.get("/api/shuttle-points", headers=_auth(late_token)).json()["league"] == 0
 
         mine = client.get("/api/league/mine", headers=_auth(groups[0][0])).json()
-        assert mine["awards"] == [{"month": month, "rank": 1, "points": 6}]
+        assert mine["awards"] == [{"month": month, "rank": 1, "points": 6, "approved": True}]
         board = client.get("/api/league", params={"month": month}).json()
         assert [(w["rank"], w["name"], w["points"]) for w in board["winners"]] == [
             (1, "Nhóm Đua 0", 6),
             (2, "Nhóm Đua 1", 4),
             (3, "Nhóm Đua 2", 2),
         ]
+
+
+def test_evenings_need_qr_checkins_and_host_ticks_prove_nothing(fresh):
+    fresh.setattr(routes_league, "feature_on", lambda name: name == "open_discovery")
+    month = _last_month()
+    with TestClient(app) as client:
+        token, gid, _ = _seed(client, "Đội Bằng Chứng", 6, month)
+        assert client.get("/api/league/mine", headers=_auth(token), params={"month": month}).json()["stats"]["ranked"] is True
+        with db_cursor() as cur:
+            cur.execute("DELETE FROM settlement_claims WHERE group_id = ?", (gid,))
+        stats = client.get("/api/league/mine", headers=_auth(token), params={"month": month}).json()["stats"]
+        assert stats["due"] == 0 and "transfers" in stats["missing"]  # ticked by the host only: left out
+        with db_cursor() as cur:
+            cur.execute("DELETE FROM session_checkins WHERE session_id IN (SELECT id FROM sessions WHERE group_id = ?)", (gid,))
+            cur.execute("UPDATE groups SET created_at = datetime('now', 'localtime') WHERE id = ?", (gid,))
+        stats = client.get("/api/league/mine", headers=_auth(token), params={"month": month}).json()["stats"]
+        assert stats["sessions"] == 0 and {"sessions", "age", "devices"} <= set(stats["missing"])
 
 
 if __name__ == "__main__":

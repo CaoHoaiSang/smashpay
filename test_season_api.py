@@ -48,6 +48,16 @@ def _member_token(client, owner_token, invite_code, display_name):
     return client.get("/api/groups/requests/status", params={"claim": sent["claim_code"]}).json()["token"]
 
 
+def _checkins(sid, ids, tag="p"):
+    """Each player checked in with the session's QR on their own phone."""
+    with db_cursor() as cur:
+        for mid in ids:
+            cur.execute(
+                "INSERT INTO session_checkins (session_id, member_id, device_hash, checked_at, new_name, flag) VALUES (?, ?, ?, ?, 0, '')",
+                (sid, mid, f"{tag}-{mid}", "2027-01-01 20:00:00"),
+            )
+
+
 def _session(client, token, day, ids, amount=400000, settled=False):
     res = client.post(
         "/api/sessions",
@@ -128,19 +138,22 @@ def test_lucky_spin_is_owner_only_and_never_changes_money(monkeypatch):
 
 
 def test_shuttle_points_and_a_gated_redemption(monkeypatch):
+    monkeypatch.setattr(season_routes, "today_vn", lambda: date(2027, 4, 30))
     with TestClient(app) as client:
         token, group, ids = _group(client, "CLB Tích cầu")
         member = _member_token(client, token, group["invite_code"], "Máy Chi")
         start = client.get("/api/shuttle-points", headers=_auth(token)).json()
-        assert start["total"] == 2 and start["gift"] == 2 and start["left"] == 4
+        assert start["total"] == 0 and start["gift"] == 0 and start["left"] == 6  # the welcome gift comes with a counted session
         # Week of 1/3/2027: three paid sessions, only two count; one unpaid; one with 3 people.
         for day in ("2027-03-01", "2027-03-02", "2027-03-03"):
-            _session(client, token, day, ids, settled=True)
-        _session(client, token, "2027-03-04", ids, settled=False)
-        _session(client, token, "2027-03-09", ids[:3], settled=True)
+            _checkins(_session(client, token, day, ids, settled=True), ids, day)
+        _checkins(_session(client, token, "2027-03-04", ids, settled=False), ids, "u")
+        _checkins(_session(client, token, "2027-03-09", ids[:3], settled=True), ids[:3], "t")
+        _session(client, token, "2027-03-11", ids, settled=True)  # nobody checked in with the QR: not counted
         for day in ("2027-03-10", "2027-03-17"):
-            _session(client, token, day, ids, settled=True)
+            _checkins(_session(client, token, day, ids, settled=True), ids, day)
         data = client.get("/api/shuttle-points", headers=_auth(member)).json()
+        assert {r["status"] for r in data["recent"]} >= {"counted", "need_checkins", "week_full"}
         assert data["earned"] == 4 and data["total"] == 6 and data["sessions"] == 4
         assert sum(c["milli"] for c in data["contributors"]) + data["gift"] * 1000 == data["total"] * 1000
         assert {c["milli"] for c in data["contributors"]} == {1000}
@@ -150,6 +163,17 @@ def test_shuttle_points_and_a_gated_redemption(monkeypatch):
         assert client.post("/api/shuttle-points/redeem", headers=_auth(token), json=body).status_code == 403
         monkeypatch.setattr(season_routes, "feature_on", lambda name: name == "shuttle_redeem_orders")
         assert client.post("/api/shuttle-points/redeem", headers=_auth(member), json=body).status_code == 403
+        # The host must be logged in and hold a name in the group (approved by the host).
+        refused = client.post("/api/shuttle-points/redeem", headers=_auth(token), json=body)
+        assert refused.status_code == 403 and "đăng nhập" in refused.json()["detail"]
+        with db_cursor() as cur:
+            cur.execute("INSERT INTO accounts (name) VALUES ('Anh An')")
+            account = cur.lastrowid
+            cur.execute(
+                "INSERT INTO name_claims (group_id, account_id, member_id, status, created_at, decided_at) VALUES (?, ?, ?, 'approved', '2027-03-01', '2027-03-02 10:00:00')",
+                (group["id"], account, ids[0]),
+            )
+        monkeypatch.setattr(season_routes, "login_account_id", lambda request: account)
         assert client.post("/api/shuttle-points/redeem", headers=_auth(token), json={**body, "tube": 12}).status_code == 409
         res = client.post("/api/shuttle-points/redeem", headers=_auth(token), json=body)
         assert res.status_code == 201
@@ -161,7 +185,10 @@ def test_shuttle_points_and_a_gated_redemption(monkeypatch):
 
         admin = {"X-Admin-Key": ADMIN_KEY}
         listed = client.get("/api/admin/redemptions", headers=admin).json()
-        rid = next(r["id"] for r in listed if r["group_id"] == group["id"])
+        mine = next(r for r in listed if r["group_id"] == group["id"])
+        rid = mine["id"]
+        assert {c["key"] for c in mine["checks"]} >= {"sessions", "devices", "recipient", "phone", "address"}
+        assert mine["ready"] is True, mine["checks"]
         assert client.post(f"/api/admin/redemptions/{rid}/deliver", headers=admin).status_code == 200
         with db_cursor() as cur:
             cur.execute("SELECT * FROM shuttle_redemptions WHERE id = ?", (rid,))

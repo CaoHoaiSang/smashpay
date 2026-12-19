@@ -3,8 +3,11 @@ the referred group has played pro.referral_gift_sessions real evenings. Checked 
 a phone of the referred group opens the app (GET /api/group) or its owner opens the PRO card.
 """
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any, Dict, Optional
+
+import evidence as ev
+from api import evidence_data as evd
 
 from monetization import extend_pro_until, pro_plans, pro_settings, record_monetization_event, today_vn
 from referral_gift import DEFAULT_GIFT_SESSIONS, MAX_REFERRER_GIFTS_PER_YEAR, progress
@@ -21,16 +24,25 @@ def gift_settings() -> Dict[str, int]:
 
 
 def _sessions(cur, group_id: int):
+    """The group's evenings with `devices` = QR check-in phones never seen in the referring group."""
     cur.execute(
         """
-        SELECT substr(s.created_at, 1, 10) AS created, substr(s.played_at, 1, 10) AS played,
+        SELECT s.id, substr(s.created_at, 1, 10) AS created, substr(s.played_at, 1, 10) AS played,
                (SELECT COUNT(*) FROM session_participants sp WHERE sp.session_id = s.id) AS people,
                COALESCE((SELECT SUM(e.total_amount) FROM expenses e WHERE e.session_id = s.id), 0) AS total
         FROM sessions s WHERE s.group_id = ? AND COALESCE(s.is_template, 0) = 0
         """,
         (group_id,),
     )
-    return [dict(r) for r in cur.fetchall()]
+    rows = [dict(r) for r in cur.fetchall()]
+    cur.execute("SELECT referred_by FROM groups WHERE id = ?", (group_id,))
+    row = cur.fetchone()
+    referrer = int(row["referred_by"]) if row and row["referred_by"] else 0
+    theirs = evd.group_devices(cur, [referrer], date(2000, 1, 1)).get(referrer, set()) if referrer else set()
+    phones = evd.session_devices(cur, [r["id"] for r in rows])
+    for r in rows:
+        r["devices"] = ev.fresh(phones.get(int(r["id"]), set()), theirs)
+    return rows
 
 
 def _gifted(cur, group_id: int) -> bool:

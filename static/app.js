@@ -20731,6 +20731,7 @@ async function toggleVoiceListening() {
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    trackMonetizationEvent("voice", "start");
   } catch (err) {
     alert("Cần cho phép micro thì SmashPay mới nghe được điểm. Hãy bật quyền Micro rồi thử lại.");
     return;

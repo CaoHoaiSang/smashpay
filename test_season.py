@@ -52,8 +52,8 @@ class KhaiXuanTests(unittest.TestCase):
         self.assertIsNone(khai_xuan.lucky_prize(khai_xuan.load_seasons()[0], True))
 
 
-def _s(sid, day, players=4, settled=True):
-    return {"id": sid, "day": day, "settled": settled, "players": list(range(1, players + 1))}
+def _s(sid, day, players=4, settled=True, devices=4):
+    return {"id": sid, "day": day, "settled": settled, "players": list(range(1, players + 1)), "devices": devices}
 
 
 class ShuttlePointsTests(unittest.TestCase):
@@ -63,11 +63,37 @@ class ShuttlePointsTests(unittest.TestCase):
         counted = sp.counted_sessions(week + others)
         self.assertEqual([s["id"] for s in counted], [1, 2, 7])
 
-    def test_khai_xuan_counts_double_and_extras_only_with_a_roll(self):
+    def test_khai_xuan_counts_double_and_there_is_no_random_extra(self):
         counted = sp.counted_sessions([_s(1, date(2027, 2, 8)), _s(2, date(2027, 2, 16))], double_ids=[1])
         self.assertEqual([s["points"] for s in counted], [2, 1])
-        lucky = sp.counted_sessions([_s(3, date(2027, 3, 1))], extra=lambda sid: True)
-        self.assertEqual(lucky[0]["points"], 2)
+        self.assertFalse(hasattr(sp, "extra_roll"))
+
+    def test_a_session_needs_four_qr_checkins_from_different_phones(self):
+        sessions = [_s(1, date(2027, 3, 1), devices=3), _s(2, date(2027, 3, 2), devices=4), _s(3, date(2027, 3, 3), players=6, devices=0)]
+        self.assertEqual([s["id"] for s in sp.counted_sessions(sessions)], [2])
+
+    def test_shuttles_wait_fourteen_days_and_the_welcome_gift_comes_with_the_first_session(self):
+        self.assertEqual(sp.tally([])["gift"], 0)
+        counted = sp.counted_sessions([_s(1, date(2027, 3, 1)), _s(2, date(2027, 3, 20))])
+        total = sp.tally(counted, today=date(2027, 3, 25))
+        self.assertEqual((total["total"], total["waiting"], total["gift"]), (4, 1, sp.WELCOME))
+        p = sp.progress(total["total"], 0, total["waiting"])
+        self.assertEqual((p["available"], p["waiting"]), (3, 1))
+
+    def test_each_recent_session_says_why_it_does_or_does_not_count(self):
+        today = date(2027, 3, 25)
+        sessions = [
+            _s(1, date(2027, 3, 1)),
+            _s(2, date(2027, 3, 2)),
+            _s(3, date(2027, 3, 3)),  # third that week
+            _s(4, date(2027, 3, 16), devices=2),
+            _s(5, date(2027, 3, 17), settled=False),
+            _s(6, date(2027, 3, 20)),
+            _s(7, date(2027, 3, 30)),  # not played yet
+        ]
+        counted = sp.counted_sessions(sessions)
+        got = {r["session_id"]: r["status"] for r in sp.statuses(sessions, counted, today, limit=10)}
+        self.assertEqual(got, {6: "waiting", 5: "unpaid", 4: "need_checkins", 3: "week_full", 2: "counted", 1: "counted"})
 
     def test_people_shares_add_up_to_the_group_total(self):
         sessions = [_s(i, date(2027, 3, 1) + timedelta(days=7 * i), players=3 + i % 4) for i in range(1, 9)]

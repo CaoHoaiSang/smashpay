@@ -40,6 +40,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "pro_open",
         "pro_plan",
         "advisor_open",
+        "voice",
         "advisor_click",
         "pairing_open",
         "signup_share",

@@ -22,6 +22,7 @@ from api import (
     routes_leave,
     routes_profile,
     routes_stories,
+    routes_usage,
     routes_admin_session,
     routes_auth,
     routes_items,
@@ -176,6 +177,7 @@ for module in (
     routes_profile,
     routes_stories,
     routes_leave,
+    routes_usage,
 ):
     app.include_router(module.router)
 
