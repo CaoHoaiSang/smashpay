@@ -1,4 +1,4 @@
-"""Tư vấn tự cập nhật sản phẩm mới (19/12/2026): storage, page reading, Gemini, the weekly job.
+"""Tư vấn tự cập nhật sản phẩm mới (19/12/2026): storage, page reading, Gemini, the daily job.
 
 The rules (what counts as proof, the score, when a product is approved on its own) are in
 advisor_feed.py (pure). Here:
@@ -11,8 +11,13 @@ advisor_feed.py (pure). Here:
   (SMASHPAY_GEMINI_API_KEY); model(s) in SMASHPAY_GEMINI_MODEL (comma list). Without a key
   everything still works: the research file is checked against brand pages, and the owner
   reviews by hand. Only product questions are ever sent — no user, group or player data.
-- run_once(): import the research file, ask Gemini what is new on the brand pages the owner
-  listed (weekly budget), check every new candidate, approve or queue it.
+- run_once(): the day's job (chủ web 19/12/2026: every brand, every product, spread over the
+  week). Brands are shared over the 7 weekdays (feed.assign_days); each day reads that day's
+  brands' product lists in full (following "Sau ›"), asks Gemini to name the models on each
+  page and pick each model's own link from the page's links, checks every new candidate, and
+  reads again every product of those brands checked more than 6 days ago — so nothing is more
+  than a week old. Daily Gemini budget (SMASHPAY_GEMINI_DAILY_CALLS, default 100; a 429 stops
+  the day). robots.txt is honoured and a site is read at most once every 1.5 s.
 - catalog(): advisor_catalog.json + approved products, for the recommend code.
 """
 
@@ -29,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
+from urllib.robotparser import RobotFileParser
 
 import advisor
 import advisor_feed as feed
@@ -39,16 +45,25 @@ SETTINGS_KEY = "advisor_feed"
 STATE_KEY = "advisor_feed_state"
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta/models"
 DEFAULT_MODELS = ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-2.5-flash")
-MAX_CALLS_WEEK = 24  # free tier: a handful of calls a week is plenty
+# Every brand is read once a week, one share of the brands a day (chủ web 19/12/2026: spread
+# the calls over 7 days instead of one big day). The daily budget is the free tier's share;
+# a 429 from Gemini stops the day early.
+DAILY_CALLS = 100
 CALL_GAP_SECONDS = 8
+MAX_LIST_PAGES = 6  # pages followed in one product list ("Sau ›") per day
+HOST_GAP_SECONDS = 1.5
+ROBOTS_AGENT = "SmashPayAdvisor"
 MAX_PAGE_BYTES = 1_500_000
 PAGE_TIMEOUT = 12
 PAGE_DEADLINE = 30
+MAX_PAGES = 200
 # What a model may not set by itself: prices shown as "Giá tham khảo" and the pick for
 # players with arm pain (19/12/2026 review). The research file and the owner still can.
 MODEL_ONLY_SKIP = ("price_vnd", "price_vnd_per_set", "price_vnd_per_tube", "arm_friendly")
-CHECKS_PER_RUN = 40
-RECHECK_DAYS = 30
+CHECKS_PER_RUN = 150
+RECHECK_DAYS = 6  # the brand of the day: anything checked more than 6 days ago is read again
+STALE_DAYS = 30  # a brand with no list page (research file only)
+PRICE_KEYS = ("price_vnd", "price_vnd_per_set", "price_vnd_per_tube")
 USER_AGENT = "Mozilla/5.0 (compatible; SmashPayAdvisor/1.0; +https://smashpay.bot-keep.xyz)"
 
 # Pages besides the brands' own sites that count as proof (owner can edit in /quan-tri).
@@ -90,6 +105,14 @@ def api_key() -> str:
     return (os.environ.get("SMASHPAY_GEMINI_API_KEY") or "").strip()
 
 
+def daily_calls() -> int:
+    try:
+        n = int((os.environ.get("SMASHPAY_GEMINI_DAILY_CALLS") or "").strip() or DAILY_CALLS)
+    except ValueError:
+        n = DAILY_CALLS
+    return max(1, min(n, 1000))
+
+
 def models() -> List[str]:
     raw = (os.environ.get("SMASHPAY_GEMINI_MODEL") or "").strip()
     picked = [m.strip() for m in raw.split(",") if re.fullmatch(r"[a-z0-9.\-]{3,60}", m.strip())]
@@ -121,9 +144,24 @@ def settings(cur) -> Dict[str, Any]:
     pages = []
     for p in raw.get("pages") if isinstance(raw.get("pages"), list) else DEFAULT_PAGES:
         if isinstance(p, dict) and p.get("kind") in feed.KINDS and str(p.get("url") or "").startswith("https://"):
-            pages.append({"kind": p["kind"], "url": str(p["url"])[:300]})
+            brand = feed.brand_name(p.get("brand")) or feed.brand_name(feed.domain(p["url"]).split(".")[0]) or ""
+            pages.append({"brand": brand, "kind": p["kind"], "url": str(p["url"])[:300]})
     trusted = [d for d in (raw.get("trusted") if isinstance(raw.get("trusted"), list) else DEFAULT_TRUSTED) if isinstance(d, str) and re.fullmatch(r"[a-z0-9.\-]{3,80}", d)]
-    return {"auto": raw.get("auto", True) is not False, "pages": pages[:20], "trusted": trusted[:40]}
+    return {"auto": raw.get("auto", True) is not False, "pages": pages[:MAX_PAGES], "trusted": trusted[:40]}
+
+
+def schedule(conf: Dict[str, Any]) -> Dict[str, int]:
+    """Brand → weekday it is read on (0 = Monday)."""
+    per_brand: Dict[str, int] = {}
+    for p in conf["pages"]:
+        key = p.get("brand") or feed.domain(p["url"])
+        per_brand[key] = per_brand.get(key, 0) + 1
+    return feed.assign_days(per_brand)
+
+
+def pages_for_day(conf: Dict[str, Any], weekday: int) -> List[Dict[str, Any]]:
+    days = schedule(conf)
+    return [p for p in conf["pages"] if days.get(p.get("brand") or feed.domain(p["url"])) == weekday]
 
 
 def save_settings(cur, auto: Optional[bool], pages: Optional[List[Dict[str, Any]]], trusted: Optional[List[str]]) -> Dict[str, Any]:
@@ -135,9 +173,10 @@ def save_settings(cur, auto: Optional[bool], pages: Optional[List[Dict[str, Any]
         for p in pages:
             url = str((p or {}).get("url") or "").strip()
             kind = str((p or {}).get("kind") or "")
+            brand = feed.brand_name((p or {}).get("brand")) or ""
             if kind in feed.KINDS and url.startswith("https://") and not feed.is_marketplace(url):
-                clean.append({"kind": kind, "url": url[:300]})
-        current["pages"] = clean[:20]
+                clean.append({"brand": brand, "kind": kind, "url": url[:300]})
+        current["pages"] = clean[:MAX_PAGES]
     if trusted is not None:
         current["trusted"] = [d.strip().lower().removeprefix("www.") for d in trusted if re.fullmatch(r"[a-z0-9.\-]{3,80}", d.strip().lower())][:40]
     _write(cur, SETTINGS_KEY, current)
@@ -146,9 +185,9 @@ def save_settings(cur, auto: Optional[bool], pages: Optional[List[Dict[str, Any]
 
 def state(cur) -> Dict[str, Any]:
     data = _read(cur, STATE_KEY)
-    week = now_vn().strftime("%G-W%V")
-    if data.get("week") != week:
-        data["week"], data["calls"] = week, 0
+    day = now_vn().strftime("%Y-%m-%d")
+    if data.get("day") != day:
+        data["day"], data["calls"] = day, 0
     return data
 
 
@@ -176,8 +215,62 @@ def _check_url(url: str) -> None:
             raise FeedError("địa chỉ không được phép")
 
 
+_robots: Dict[str, Tuple[float, RobotFileParser]] = {}
+_last_hit: Dict[str, float] = {}
+
+
+def _robots_for(host: str) -> RobotFileParser:
+    """The site's robots.txt (kept a day). Unreachable or 5xx = stay away (RFC 9309)."""
+    cached = _robots.get(host)
+    if cached and time.time() - cached[0] < 86400:
+        return cached[1]
+    rp = RobotFileParser()
+    try:
+        status, body = _get(f"https://{host}/robots.txt")
+        if status == 200:
+            rp.parse(body.splitlines())
+        elif 400 <= status < 500:
+            rp.allow_all = True
+        else:
+            rp.disallow_all = True
+    except FeedError:
+        rp.disallow_all = True
+    _robots[host] = (time.time(), rp)
+    return rp
+
+
+def _polite(url: str) -> None:
+    """Honour robots.txt and wait between two reads of the same site (at least
+    HOST_GAP_SECONDS, or the site's Crawl-delay up to 10 s)."""
+    host = urlparse(url).hostname or ""
+    rp = _robots_for(host)
+    if not rp.can_fetch(ROBOTS_AGENT, url):
+        raise FeedError("robots.txt của trang không cho đọc")
+    try:
+        delay = float(rp.crawl_delay(ROBOTS_AGENT) or 0)
+    except (TypeError, ValueError):
+        delay = 0.0
+    gap = max(HOST_GAP_SECONDS, min(delay, 10.0))
+    wait = _last_hit.get(host, 0.0) + gap - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    _last_hit[host] = time.monotonic()
+
+
+def read_html(url: str) -> Tuple[int, str]:
+    """(HTTP status, raw html) of a page the server may read."""
+    _check_url(url)  # refuse before even asking the site for its robots.txt
+    _polite(url)
+    return _get(url)
+
+
 def read_page(url: str) -> Tuple[int, str]:
     """(HTTP status, folded page text). Raises FeedError when the page cannot be read."""
+    status, html = read_html(url)
+    return status, feed.page_text(html)
+
+
+def _get(url: str) -> Tuple[int, str]:
     _check_url(url)
     opener = urllib.request.build_opener(_SafeRedirect)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html", "Accept-Language": "vi,en;q=0.8"})
@@ -198,7 +291,7 @@ def read_page(url: str) -> Tuple[int, str]:
                 size += len(chunk)
             body = b"".join(chunks)[:MAX_PAGE_BYTES]
             charset = res.headers.get_content_charset() or "utf-8"
-            return res.status, feed.page_text(body.decode(charset, errors="replace"))
+            return res.status, body.decode(charset, errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, ""
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
@@ -220,8 +313,8 @@ def gemini(cur, prompt: str) -> Any:
     if not key:
         raise FeedError("chưa có khoá Gemini")
     st = state(cur)
-    if int(st.get("calls") or 0) >= MAX_CALLS_WEEK:
-        raise QuotaError("hết lượt gọi Gemini của tuần")
+    if int(st.get("calls") or 0) >= daily_calls():
+        raise QuotaError("hết lượt gọi Gemini của hôm nay")
     order = [st["model"]] + models() if st.get("model") in models() else models()
     body = json.dumps(
         {
@@ -274,17 +367,23 @@ FIELD_HELP = {
 }
 
 
-def discovery_prompt(kind: str, url: str, text: str) -> str:
+def discovery_prompt(kind: str, url: str, text: str, links: Optional[List[Tuple[str, str]]] = None) -> str:
+    link_lines = "\n".join(f"{t} -> {u}" for t, u in (links or [])[:400])
     return (
-        f"Below is the visible text of the official badminton product page {url}.\n"
-        f"List every {kind} model named on this page. Use ONLY this text; never add models from memory. "
-        "Skip colourways and junior sizes as separate models.\n"
+        f"Below is the visible text of a badminton product list page {url}, then the links on that page.\n"
+        f"List every {kind} model named on this page. Use ONLY this page; never add models from memory. "
+        "Skip colourways, junior sizes, bags, grips and other accessories.\n"
         f"Return a JSON array; each item has: kind (\"{kind}\"), {FIELD_HELP[kind]}, "
-        "note_vi (one short plain Vietnamese sentence about who it suits, no hype), released (\"YYYY\" or \"YYYY-MM\" if the page says, else \"\"), "
-        f"official_url (the product's own link if it appears in the text, else \"{url}\").\n"
-        "Unknown fields = null. Do not guess numbers or specs the text does not state; levels/styles/note_vi may be your judgement from the stated specs.\n\n"
-        f"PAGE TEXT:\n{text[:60000]}"
+        "note_vi (one short plain Vietnamese sentence about who it suits, no hype, no prices, no links), "
+        "released (\"YYYY\" or \"YYYY-MM\" if the page says, else \"\"), "
+        "official_url (copy EXACTLY the link from LINKS that opens this model's own page; \"\" if there is none), "
+        f"{PRICE_FIELD[kind]} (the price in VND this page shows for it, a number; null if none).\n"
+        "Unknown fields = null. Do not guess numbers or specs the page does not state; levels/styles may be your judgement from the stated specs.\n\n"
+        f"LINKS:\n{link_lines or '(none)'}\n\nPAGE TEXT:\n{text[:50000]}"
     )
+
+
+PRICE_FIELD = {"racket": "price_vnd", "string": "price_vnd_per_set", "shoe": "price_vnd", "shuttle": "price_vnd_per_tube"}
 
 
 def enrich_prompt(item: Dict[str, Any], text: str) -> str:
@@ -365,6 +464,11 @@ def check_one(cur, row, use_gemini: bool) -> Dict[str, Any]:
         except FeedError as exc:
             note = str(exc)
         if page_ok:
+            stated = {k: v for k, v in feed.page_specs(item.get("kind"), text).items() if item.get(k) in (None, "", [])}
+            if stated:
+                cleaned, again = feed.clean_candidate({**item, **stated})
+                if cleaned:
+                    item, problems = cleaned, again
             evidence = feed.page_evidence(item, text)
             evidence["where"] = feed.domain(official)
             missing = [p for p in problems if p.startswith("thiếu")]
@@ -422,11 +526,74 @@ def _dict(value: Any) -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _discover_page(page: Dict[str, Any], summary: Dict[str, Any], seen: Dict[str, Any]) -> None:
+    """Read one product list of a brand, following "Sau ›" up to MAX_LIST_PAGES pages; each page
+    is one Gemini call. Prices count only when the page shows them; a product link only when it
+    is one of the page's own links."""
+    url, visited, found_here = page["url"], set(), 0
+    for _ in range(MAX_LIST_PAGES):
+        if not url or url in visited:
+            break
+        visited.add(url)
+        status, html = read_html(url)
+        if status != 200 or not html.strip():
+            raise FeedError(f"trang trả {status}")
+        links = feed.page_links(html, url)
+        allowed = {u for _, u in links}
+        prices = feed.page_prices(html)
+        with db_cursor() as cur:
+            found = gemini(cur, discovery_prompt(page["kind"], url, feed.visible_text(html), links))
+            for raw in found if isinstance(found, list) else []:
+                if not isinstance(raw, dict):
+                    continue
+                raw["kind"] = page["kind"]
+                raw.pop("arm_friendly", None)
+                for key in PRICE_KEYS:
+                    if raw.get(key) not in (None, "", []) and not feed.price_confirmed(raw.get(key), prices):
+                        raw.pop(key, None)
+                if str(raw.get("official_url") or "") not in allowed:
+                    raw["official_url"] = ""
+                raw["sources"] = [url]
+                if not raw.get("brand") and page.get("brand"):
+                    raw["brand"] = page["brand"]
+                found_here += 1
+                if add_candidate(cur, raw, "gemini"):
+                    summary["added"] += 1
+        time.sleep(CALL_GAP_SECONDS)
+        url = feed.next_page_url(html, url)
+    seen[page["url"]] = {"at": now_text(), "found": found_here, "pages": len(visited), "error": ""}
+
+
+def _rows_to_check(day_brands: set, scheduled: set) -> List[Any]:
+    """New candidates first (any brand), then the brand of the day (checked > RECHECK_DAYS ago),
+    then brands with no list page once a month."""
+    week_cut = (now_vn() - timedelta(days=RECHECK_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    stale_cut = (now_vn() - timedelta(days=STALE_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    with db_cursor() as cur:
+        cur.execute(
+            """SELECT * FROM advisor_products WHERE status IN ('candidate', 'approved')
+               ORDER BY checked_at IS NOT NULL, checked_at, id"""
+        )
+        rows = cur.fetchall()
+    out = []
+    for row in rows:
+        item = json.loads(row["data"])
+        brand = feed.brand_name(item.get("brand")) or str(item.get("brand") or "")
+        checked = row["checked_at"]
+        if checked is None or (brand in day_brands and checked < week_cut) or (brand not in scheduled and checked < stale_cut):
+            out.append(row)
+        if len(out) >= CHECKS_PER_RUN:
+            break
+    return out
+
+
 def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
-    """The whole job. One at a time; a second call while it runs returns at once."""
+    """The day's job. One at a time; a second call while it runs returns at once."""
     if not _lock.acquire(blocking=False):
         return {"running": True}
-    summary = {"added": 0, "checked": 0, "approved": 0, "errors": []}
+    weekday = now_vn().weekday()
+    summary: Dict[str, Any] = {"added": 0, "checked": 0, "approved": 0, "errors": [], "brands": []}
+    seen: Dict[str, Any] = {}
     try:
         with db_cursor() as cur:
             st = state(cur)
@@ -434,38 +601,21 @@ def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
             _write(cur, STATE_KEY, st)
             summary["added"] += import_research(cur)
             conf = settings(cur)
+        days = schedule(conf)
+        day_brands = {b for b, d in days.items() if d == weekday}
+        summary["brands"] = sorted(day_brands)
         if discover and api_key():
-            for page in conf["pages"][:6]:
+            for page in pages_for_day(conf, weekday):
                 try:
-                    status, text = read_page(page["url"])
-                    if status != 200 or not text.strip():
-                        summary["errors"].append(f"{page['url']}: trang trả {status}")
-                        continue
-                    with db_cursor() as cur:
-                        found = gemini(cur, discovery_prompt(page["kind"], page["url"], text))
-                        for raw in found if isinstance(found, list) else []:
-                            if isinstance(raw, dict):
-                                for key in MODEL_ONLY_SKIP:
-                                    raw.pop(key, None)
-                                raw["kind"] = page["kind"]
-                                raw.setdefault("sources", [page["url"]])
-                                if add_candidate(cur, raw, "gemini"):
-                                    summary["added"] += 1
-                    time.sleep(CALL_GAP_SECONDS)
+                    _discover_page(page, summary, seen)
                 except QuotaError as exc:
                     summary["errors"].append(str(exc))
+                    seen[page["url"]] = {"at": now_text(), "found": 0, "pages": 0, "error": str(exc)}
                     break
                 except FeedError as exc:
                     summary["errors"].append(f"{page['url']}: {exc}")
-        cutoff = (now_vn() - timedelta(days=RECHECK_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
-        with db_cursor() as cur:
-            cur.execute(
-                """SELECT * FROM advisor_products WHERE status IN ('candidate', 'approved')
-                   AND (checked_at IS NULL OR checked_at < ?) ORDER BY checked_at IS NOT NULL, id LIMIT ?""",
-                (cutoff, CHECKS_PER_RUN),
-            )
-            rows = cur.fetchall()
-        for row in rows:
+                    seen[page["url"]] = {"at": now_text(), "found": 0, "pages": 0, "error": str(exc)}
+        for row in _rows_to_check(day_brands, set(days)):
             with db_cursor() as cur:
                 result = check_one(cur, row, use_gemini=bool(api_key()))
             summary["checked"] += 1
@@ -475,24 +625,22 @@ def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
     finally:
         with db_cursor() as cur:
             st = state(cur)
-            st.update({"running": False, "last_run": now_text(), "last": summary})
+            sources = st.get("sources") if isinstance(st.get("sources"), dict) else {}
+            sources.update(seen)
+            st.update({"running": False, "last_run": now_text(), "last": summary, "sources": sources})
             _write(cur, STATE_KEY, st)
         _lock.release()
     return summary
 
 
 def due(cur) -> bool:
-    """Weekly, Sunday from 03:00 (VN); or when it never ran."""
+    """Once a day from 03:00 (VN); or right away when it never ran."""
     st = state(cur)
-    last = st.get("last_run")
+    last = str(st.get("last_run") or "")
     if not last:
         return True
     now = now_vn()
-    try:
-        then = datetime.strptime(last, "%Y-%m-%d %H:%M:%S")
-    except ValueError:
-        return True
-    return (now - then) > timedelta(days=7) or (now.weekday() == 6 and now.hour >= 3 and (now - then) > timedelta(hours=20))
+    return now.hour >= 3 and last[:10] != now.strftime("%Y-%m-%d")
 
 
 # ---------- the catalog the advisor uses ----------
@@ -586,11 +734,31 @@ def overview(cur) -> Dict[str, Any]:
         "models": models(),
         "model": st.get("model") or "",
         "settings": settings(cur),
-        "state": {k: st.get(k) for k in ("running", "last_run", "last", "calls", "week")},
-        "calls_left": max(0, MAX_CALLS_WEEK - int(st.get("calls") or 0)),
+        "state": {k: st.get(k) for k in ("running", "last_run", "last", "calls", "day")},
+        "daily_calls": daily_calls(),
+        "calls_left": max(0, daily_calls() - int(st.get("calls") or 0)),
+        "schedule": _schedule_view(settings(cur), st),
         "counts": counts,
         "static": {kind: len(advisor.load_catalog().get(kind) or []) for kind in feed.KINDS.values()},
     }
+
+
+WEEKDAYS_VI = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
+
+
+def _schedule_view(conf: Dict[str, Any], st: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The week as the owner sees it: each day, its brands and their pages (last read, found)."""
+    days = schedule(conf)
+    seen = st.get("sources") if isinstance(st.get("sources"), dict) else {}
+    out = [{"day": d, "label": WEEKDAYS_VI[d], "brands": []} for d in range(7)]
+    by_brand: Dict[str, Dict[str, Any]] = {}
+    for p in conf["pages"]:
+        key = p.get("brand") or feed.domain(p["url"])
+        entry = by_brand.setdefault(key, {"brand": key, "pages": []})
+        entry["pages"].append({**p, "site": feed.domain(p["url"]), **(seen.get(p["url"]) or {})})
+    for key, entry in sorted(by_brand.items()):
+        out[days[key]]["brands"].append(entry)
+    return out
 
 
 def public_info() -> Dict[str, Any]:
@@ -616,7 +784,7 @@ def public_info() -> Dict[str, Any]:
 
 async def feed_loop() -> None:
     """Started by main.lifespan (SMASHPAY_ADVISOR_FEED=off stops it). Checks once an hour
-    whether the weekly run is due; the run itself happens in a thread, never in a request."""
+    whether the day's run is due; the run itself happens in a thread, never in a request."""
     import asyncio
     import logging
 

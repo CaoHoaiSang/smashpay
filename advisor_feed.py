@@ -18,10 +18,11 @@ Prices are reference ranges typed by people or read from non-marketplace pages; 
 fine (the app shows "Xem giá").
 """
 
+import html as html_lib
 import re
 import unicodedata
 from typing import Any, Dict, Iterable, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 KINDS = {"racket": "rackets", "string": "strings", "shoe": "shoes", "shuttle": "shuttles"}
 
@@ -455,3 +456,135 @@ def merge(static: Dict[str, Any], approved: List[Dict[str, Any]], today: str) ->
             item["price_unknown"] = True
         out.setdefault(kind, []).append(item)
     return out
+
+
+# ---------- product lists of a whole brand (19/12/2026, chủ web: "đủ các hãng, đủ sản phẩm") ----------
+
+_ANCHOR = re.compile(r"(?is)<a\b([^>]*)>(.*?)</a>")
+_ATTR = r"""\b{name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"""
+_REL_NEXT = re.compile(r"""(?is)<(?:link|a)\b[^>]*\brel\s*=\s*["']?next\b[^>]*>""")
+_NEXT_WORDS = {"next", "sau", "trang sau", "tiep", "tiep theo", "next page"}
+_NEXT_SIGNS = {"›", "»", ">", "→", "»»", ">>"}
+
+
+def _attr(attrs: str, name: str) -> str:
+    m = re.search(_ATTR.format(name=name), attrs or "", re.I)
+    return html_lib.unescape((m.group(1) or m.group(2) or m.group(3) or "").strip()) if m else ""
+
+
+def _same_site(a: str, b: str) -> bool:
+    return bool(a and b) and (a == b or a.endswith("." + b) or b.endswith("." + a))
+
+
+def page_links(html: str, base: str, limit: int = 400) -> List[Tuple[str, str]]:
+    """(text, absolute https url) of the links on a list page that stay on the same site —
+    the model picks each product's own page from these, and only from these."""
+    host = domain(base)
+    out: List[Tuple[str, str]] = []
+    seen = {base.split("#")[0].rstrip("/")}
+    for attrs, inner in _ANCHOR.findall(html or ""):
+        href = _attr(attrs, "href")
+        if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+            continue
+        url = urljoin(base, href).split("#")[0]
+        if not url.startswith("https://") or not _same_site(domain(url), host) or is_marketplace(url):
+            continue
+        text = _short(html_lib.unescape(re.sub(r"(?s)<[^>]+>", " ", inner)), 90)
+        if len(text) < 3:
+            alt = re.search(r"""(?is)<img\b[^>]*\balt\s*=\s*["']([^"']+)""", inner)
+            options = [_attr(attrs, "title"), html_lib.unescape(alt.group(1)) if alt else ""]
+            text = next((_short(o, 90) for o in options if len(_short(o, 90)) >= 3), "")
+        key = url.rstrip("/")
+        if len(text) < 3 or key in seen:
+            continue
+        seen.add(key)
+        out.append((text, url))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def next_page_url(html: str, url: str) -> str:
+    """The next page of a product list (rel="next", or a "Sau" / "›" link), or ''."""
+    host = domain(url)
+    candidates = []
+    m = _REL_NEXT.search(html or "")
+    if m:
+        candidates.append(_attr(m.group(0), "href"))
+    for attrs, inner in _ANCHOR.findall(html or ""):
+        text = html_lib.unescape(re.sub(r"(?s)<[^>]+>", " ", inner)).strip()
+        label = _attr(attrs, "aria-label") or _attr(attrs, "title")
+        if text in _NEXT_SIGNS or fold_spaced(text) in _NEXT_WORDS or fold_spaced(label) in _NEXT_WORDS:
+            candidates.append(_attr(attrs, "href"))
+    for href in candidates:
+        if not href:
+            continue
+        nxt = urljoin(url, href).split("#")[0]
+        if nxt.startswith("https://") and _same_site(domain(nxt), host) and nxt.rstrip("/") != url.rstrip("/"):
+            return nxt
+    return ""
+
+
+_PRICE = re.compile(r"(\d{1,3}(?:[.,]\d{3}){1,3})\s*(?:đ|₫|vnđ|vnd|dong|đồng)", re.I)
+
+
+def page_prices(html: str) -> List[int]:
+    """Prices written on a page ("2.150.000đ", "350,000 ₫")."""
+    text = html_lib.unescape(re.sub(r"(?s)<[^>]+>", " ", html or ""))
+    out = []
+    for raw in _PRICE.findall(text):
+        value = int(re.sub(r"[.,]", "", raw))
+        if 10_000 <= value <= 50_000_000:
+            out.append(value)
+    return out
+
+
+def price_confirmed(price: Any, prices: Iterable[int]) -> bool:
+    """A price from the model counts only when the page itself shows it (rounded to 10.000đ)."""
+    found = list(prices)
+    rng = _range(price)
+    return bool(rng and found) and any(abs(p - v) <= 10_000 for v in rng for p in found)
+
+
+def assign_days(pages_per_brand: Dict[str, int]) -> Dict[str, int]:
+    """Brand → weekday (0 = Monday … 6 = Sunday), so every brand is read once a week and the
+    days carry about the same number of pages (largest first, onto the lightest day)."""
+    load = [0] * 7
+    out: Dict[str, int] = {}
+    for brand, n in sorted(pages_per_brand.items(), key=lambda kv: (-kv[1], kv[0])):
+        day = min(range(7), key=lambda d: (load[d], d))
+        out[brand] = day
+        load[day] += max(1, n)
+    return out
+
+
+def page_specs(kind: str, text: str) -> Dict[str, Any]:
+    """Specs a product page states plainly (one value only) — read by the server itself, so no
+    model call is needed for them."""
+    out: Dict[str, Any] = {}
+    if kind == "racket":
+        said = {BALANCE_VI_MAP[m] for m in BALANCE_VI.findall(text)}
+        if len(said) == 1 and len(next(iter(said))) == 1:
+            out["balance"] = next(iter(said))[0]
+        said = {FLEX_VI_MAP[m] for m in FLEX_VI.findall(text)}
+        if len(said) == 1 and len(next(iter(said))) == 1:
+            out["flex"] = next(iter(said))[0]
+        weights = [w for w in WEIGHTS if _has(text, w)]
+        if weights:
+            out["weights"] = weights
+        tension = {int(n) for n in re.findall(r" (\d\d) ?lbs ", text) if 18 <= int(n) <= 38}
+        if len(tension) == 1:
+            out["max_tension_lbs"] = tension.pop()
+    elif kind == "string":
+        gauges = set(re.findall(r" 0 (\d{2}) ?mm ", text))
+        if len(gauges) == 1:
+            out["gauge_mm"] = float("0." + gauges.pop())
+    return out
+
+
+def visible_text(html: str) -> str:
+    """The page as a reader sees it (case and marks kept) — for the model."""
+    html = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", html or "")
+    html = re.sub(r"(?i)<(br|/p|/div|/li|/h\d|/tr)[^>]*>", "\n", html)
+    text = html_lib.unescape(re.sub(r"(?s)<[^>]+>", " ", html))
+    return re.sub(r"[ \t\r\f\v]+", " ", re.sub(r"\n\s*\n+", "\n", text)).strip()

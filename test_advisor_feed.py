@@ -1,5 +1,6 @@
 """Tư vấn tự cập nhật sản phẩm mới (19/12/2026): checks before a product is recommended."""
 
+import json
 import os
 import tempfile
 
@@ -262,3 +263,117 @@ def test_a_list_page_never_approves_by_itself(client, monkeypatch):
     assert summary["approved"] == 0
     with db_cursor() as cur:
         products.save_settings(cur, None, products.DEFAULT_PAGES, None)
+
+
+# ---------- every brand, every product, one share of the brands a day ----------
+
+LIST_1 = """<html><h1>Vợt cầu lông Mizuno</h1>
+<a href="/vot-mizuno-fortius-99-test.html"><img alt="Vợt Mizuno Fortius 99 Test"></a><span>2.150.000đ</span>
+<a href="/vot-mizuno-altius-01.html">Vợt Mizuno Altius 01</a><span>1.890.000 ₫</span>
+<a href="https://shopee.vn/x">Mua trên sàn</a>
+<a rel="next" href="?page=2">Sau ›</a></html>"""
+LIST_2 = """<html><a href="/vot-mizuno-jpx-limited.html">Vợt Mizuno JPX Limited</a><span>3.050.000đ</span></html>"""
+PRODUCT = """<html><h1>Vợt Mizuno Fortius 99 Test</h1><p>Điểm cân bằng: Hơi nặng đầu</p><p>Độ cứng: Cứng</p>
+<p>Trọng lượng: 4U</p><p>Mức căng tối đa: 30 lbs</p></html>"""
+
+
+def test_brands_are_shared_over_the_week():
+    days = feed.assign_days({b: n for b, n in zip("ABCDEFGHIJKLMN", [4, 4, 4, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1])})
+    assert set(days.values()) == set(range(7)) and len(days) == 14
+    load = [0] * 7
+    for b, n in zip("ABCDEFGHIJKLMN", [4, 4, 4, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1]):
+        load[days[b]] += n
+    assert max(load) - min(load) <= 1  # no day carries the whole week
+
+
+def test_list_page_links_next_page_prices_and_specs():
+    links = feed.page_links(LIST_1, "https://shopvnb.com/vot-cau-long-mizuno.html")
+    assert ("Vợt Mizuno Fortius 99 Test", "https://shopvnb.com/vot-mizuno-fortius-99-test.html") in links
+    assert not any("shopee" in u for _, u in links)
+    assert feed.next_page_url(LIST_1, "https://shopvnb.com/vot-cau-long-mizuno.html") == "https://shopvnb.com/vot-cau-long-mizuno.html?page=2"
+    assert feed.next_page_url(LIST_2, "https://shopvnb.com/vot-cau-long-mizuno.html?page=2") == ""
+    assert feed.page_prices(LIST_1) == [2_150_000, 1_890_000]
+    assert feed.price_confirmed(2_150_000, [2_150_000]) and not feed.price_confirmed(2_900_000, [2_150_000])
+    specs = feed.page_specs("racket", feed.page_text(PRODUCT))
+    assert specs == {"balance": "slightly_head_heavy", "flex": "stiff", "weights": ["4U"], "max_tension_lbs": 30}
+    assert "Vợt Mizuno Fortius 99 Test" in feed.visible_text(PRODUCT)
+
+
+def test_the_day_reads_its_brands_whole_list(client, monkeypatch):
+    monday = products.datetime(2026, 12, 21, 9, 0)
+    monkeypatch.setattr(products, "now_vn", lambda: monday)
+    monkeypatch.setattr(products, "RESEARCH_PATH", products.RESEARCH_PATH.with_name("nope.json"))
+    monkeypatch.setattr(products, "CALL_GAP_SECONDS", 0)
+    monkeypatch.setenv("SMASHPAY_GEMINI_API_KEY", "test-key-not-real")
+    with db_cursor() as cur:
+        products.save_settings(cur, None, [{"brand": "Mizuno", "kind": "racket", "url": "https://shopvnb.com/vot-cau-long-mizuno.html"}], ["shopvnb.com"])
+    pages = {"https://shopvnb.com/vot-cau-long-mizuno.html": LIST_1, "https://shopvnb.com/vot-cau-long-mizuno.html?page=2": LIST_2}
+    read = []
+    monkeypatch.setattr(products, "read_html", lambda url: (read.append(url), (200, pages[url]))[1])
+    monkeypatch.setattr(products, "read_page", _page(PRODUCT))
+    asked = []
+
+    def fake_gemini(cur, prompt):
+        asked.append(prompt)
+        if "?page=2" in prompt.split("\n")[0]:
+            return [{"brand": "Mizuno", "model": "JPX Limited", "official_url": "https://evil.example/jpx", "price_vnd": 3_050_000}]
+        return [
+            {"brand": "Mizuno", "model": "Fortius 99 Test", "official_url": "https://shopvnb.com/vot-mizuno-fortius-99-test.html", "price_vnd": 2_150_000,
+             "levels": ["intermediate"], "styles": ["attack"], "arm_friendly": True},
+            {"brand": "Mizuno", "model": "Altius 01", "official_url": "https://shopvnb.com/vot-mizuno-altius-01.html", "price_vnd": 9_990_000},
+        ]
+
+    monkeypatch.setattr(products, "gemini", fake_gemini)
+    summary = products.run_once("test")
+    assert summary["brands"] == ["Mizuno"] and summary["added"] == 3, summary
+    assert read == list(pages)  # the whole list, page 2 too
+    assert "LINKS:" in asked[0] and "https://shopvnb.com/vot-mizuno-fortius-99-test.html" in asked[0]
+    with db_cursor() as cur:
+        cur.execute("SELECT data FROM advisor_products")
+        items = {json.loads(r["data"])["model"]: json.loads(r["data"]) for r in cur.fetchall()}
+    assert items["Fortius 99 Test"]["price_vnd"] == [2_150_000, 2_150_000]  # shown on the page
+    assert items["Altius 01"]["price_vnd"] is None  # 9.990.000 is not on the page
+    assert items["JPX Limited"]["official_url"] == ""  # not one of the page's links
+    assert "arm_friendly" not in items["Fortius 99 Test"] or not items["Fortius 99 Test"]["arm_friendly"]
+    # Specs the product page states were filled by the server itself.
+    assert items["Fortius 99 Test"]["balance"] == "slightly_head_heavy" and items["Fortius 99 Test"]["flex"] == "stiff"
+    # Tuesday: Mizuno is not read again (its day is Monday), nothing new to check.
+    monkeypatch.setattr(products, "now_vn", lambda: products.datetime(2026, 12, 22, 9, 0))
+    read.clear()
+    assert products.run_once("test")["brands"] == [] and read == []
+
+
+def test_daily_budget_and_daily_run(client, monkeypatch):
+    now = {"t": products.datetime(2026, 12, 21, 2, 0)}
+    monkeypatch.setattr(products, "now_vn", lambda: now["t"])
+    monkeypatch.setenv("SMASHPAY_GEMINI_DAILY_CALLS", "2")
+    monkeypatch.setenv("SMASHPAY_GEMINI_API_KEY", "test-key-not-real")
+    with db_cursor() as cur:
+        assert products.due(cur)  # never ran
+        st = products.state(cur)
+        st.update({"calls": 2, "last_run": "2026-12-21 01:00:00"})
+        products._write(cur, products.STATE_KEY, st)
+        with pytest.raises(products.QuotaError):
+            products.gemini(cur, "x")
+        assert not products.due(cur)  # ran today
+        now["t"] = products.datetime(2026, 12, 22, 2, 30)
+        assert not products.due(cur)  # a new day, but before 03:00
+        now["t"] = products.datetime(2026, 12, 22, 3, 5)
+        assert products.due(cur) and products.state(cur)["calls"] == 0  # new day, fresh budget
+
+
+def test_robots_txt_is_honoured(client, monkeypatch):
+    products._robots.clear()
+
+    def fake_get(url):
+        if url.endswith("/robots.txt"):
+            return 200, "User-agent: *\nDisallow: /private/\n"
+        return 200, "<html>ok</html>"
+
+    monkeypatch.setattr(products, "_get", fake_get)
+    monkeypatch.setattr(products, "_check_url", lambda url: None)
+    monkeypatch.setattr(products, "HOST_GAP_SECONDS", 0)
+    assert products.read_html("https://robots-test.example/list")[0] == 200
+    with pytest.raises(products.FeedError):
+        products.read_html("https://robots-test.example/private/a")
+    products._robots.clear()

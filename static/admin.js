@@ -1644,7 +1644,7 @@
     box.innerHTML = `
       <p class="muted small" style="margin:0 0 8px;">Sản phẩm mới chỉ vào gợi ý khi máy chủ tự đọc được trang sản phẩm (trang hãng hoặc trang tin cậy) có đúng tên mẫu và thông số không mâu thuẫn. Còn lại chờ bạn duyệt ở đây. Không lấy dữ liệu từ Shopee, Lazada, Tiki, TikTok Shop.</p>
       <div class="ag-products-status">
-        <span>${d.has_key ? `Gemini: đã có khoá · còn ${Number(d.calls_left)} lượt tuần này${d.model ? ` · ${escapeHtml(d.model)}` : ""}` : "Chưa có khoá Gemini (SMASHPAY_GEMINI_API_KEY) — vẫn kiểm sản phẩm từ danh sách nghiên cứu"}</span>
+        <span>${d.has_key ? `Gemini: đã có khoá · còn ${Number(d.calls_left)}/${Number(d.daily_calls)} lượt hôm nay${d.model ? ` · ${escapeHtml(d.model)}` : ""}` : "Chưa có khoá Gemini (SMASHPAY_GEMINI_API_KEY) — vẫn kiểm sản phẩm từ danh sách nghiên cứu"}</span>
         <span>${st.last_run ? `Lần chạy gần nhất: ${escapeHtml(st.last_run)} · thêm ${Number(last.added || 0)}, kiểm ${Number(last.checked || 0)}, tự duyệt ${Number(last.approved || 0)}${(last.errors || []).length ? ` · ${last.errors.length} lỗi` : ""}` : "Chưa chạy lần nào"}${st.running ? " · đang chạy…" : ""}</span>
         <span>Danh sách gốc: ${Number(d.static?.rackets || 0)} vợt · ${Number(d.static?.strings || 0)} cước · ${Number(d.static?.shoes || 0)} giày · ${Number(d.static?.shuttles || 0)} cầu</span>
       </div>
