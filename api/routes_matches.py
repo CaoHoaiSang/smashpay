@@ -10,12 +10,14 @@ from pydantic import BaseModel
 
 from api.deps import login_required_error, require_access, require_owner
 from api.ledger import _assert_members_in_group
+from api.routes_levels import group_anchor
 from api.schemas import MatchIn, PairingIn
 from database import db_cursor
 import milestones
 import notices
 from monetization import VN_TZ, pro_is_active, record_monetization_event
 from pairing import plan_round
+from level_passport import pairing_rating
 from training import PROGRESS_DAYS, coach_notes, progress_board
 from rating import (
     BASE_RATING,
@@ -399,17 +401,32 @@ def plan_pairing(payload: PairingIn, access: Dict[str, Any] = Depends(require_ac
         members = _member_names(cur, group_id)
         if payload.seed is None:
             record_monetization_event(cur, "pairing_plan", payload.mode, group_id)
+        # Đợt 2: a guest who brought a Hộ chiếu trình độ starts from it until they have 5 matches here.
+        passports: Dict[int, str] = {}
+        if player_ids:
+            marks = ",".join("?" * len(player_ids))
+            cur.execute(
+                f"SELECT id, passport_level FROM members WHERE group_id = ? AND id IN ({marks}) AND COALESCE(passport_level, '') != ''",
+                (group_id, *player_ids),
+            )
+            passports = {int(r["id"]): r["passport_level"] for r in cur.fetchall()}
+        anchor = group_anchor(cur, group_id)["level"] if passports else ""
     stats = compute_ratings(matches)["players"]
     players = []
     for pid in player_ids:
         info = stats.get(pid)
+        rating = info["rating"] if info else BASE_RATING
+        played = info["matches"] if info else 0
+        if pid in passports:
+            rating = pairing_rating(rating, played, passports[pid], anchor)
         players.append(
             {
                 "id": pid,
                 "name": members.get(pid, {}).get("name", ""),
-                "rating": info["rating"] if info else BASE_RATING,
-                "matches": info["matches"] if info else 0,
-                "provisional": (info["matches"] if info else 0) < PROVISIONAL_MATCHES,
+                "rating": rating,
+                "matches": played,
+                "provisional": played < PROVISIONAL_MATCHES,
+                "passport": passports.get(pid, "") if played < PROVISIONAL_MATCHES else "",
             }
         )
     # Bound the counters to people in this plan so a stale browser state cannot grow the work.

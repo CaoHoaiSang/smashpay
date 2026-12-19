@@ -53,6 +53,36 @@
       title: "Tính năng đang dùng",
       sub: () => (adminState.usage ? `Số nhóm dùng trong 30 ngày qua · ${adminState.usage.active_groups} nhóm có hoạt động` : "Số nhóm dùng trong 30 ngày qua"),
     },
+    // Đợt 2 (mẫu C5, O4, I2)
+    challenge: {
+      back: "Hôm nay",
+      title: () => {
+        const ch = currentChallenge();
+        return ch && !adminState.challengeNew ? `Thử thách tháng ${ch.month_no}` : "Thử thách tháng";
+      },
+      sub: () => {
+        const ch = currentChallenge();
+        return ch && !adminState.challengeNew ? [ch.sponsor, ch.title, `${ch.codes} mã quà`].filter(Boolean).join(" · ") : "Nhà tài trợ tặng mã quà cho người đi đủ buổi";
+      },
+    },
+    groupbuy: {
+      back: "Hôm nay",
+      title: "Mua chung cầu",
+      sub: () => {
+        const r = currentRound();
+        if (!r || adminState.roundNew) return "Gom đơn theo thùng cho nhà phân phối";
+        const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/.exec(r.close_at || "");
+        return `Đợt chốt ${m ? `${m[2]} ${w2Day(m[1])}` : r.close_at} · ${r.seller}`;
+      },
+    },
+    market: {
+      back: "Số liệu",
+      title: "Báo cáo thị trường",
+      sub: () => {
+        const d = adminState.market;
+        return d ? `Tháng ${Number(d.month.slice(5))}/${d.month.slice(0, 4)} · ${d.groups} nhóm góp số liệu · ô dưới ${d.min_groups} nhóm không hiện` : "Số liệu ẩn danh của các nhóm";
+      },
+    },
   };
   const RANK_WORDS = ["nhất", "nhì", "ba"];
   const USAGE_NOTES = { voice: "Đang dùng cổng không chính thức của Google" };
@@ -322,7 +352,7 @@
     }
     document.getElementById("admin-shell").classList.toggle("ag-on-page", Boolean(page));
     if (page) {
-      document.getElementById("admin-title").textContent = page.title;
+      document.getElementById("admin-title").textContent = typeof page.title === "function" ? page.title() : page.title;
       document.getElementById("admin-subtitle").textContent = page.sub();
       document.getElementById("admin-search-wrap").classList.add("hidden");
       document.getElementById("admin-shell").dataset.tab = tab;
@@ -504,6 +534,8 @@
   async function loadAdminInbox() {
     const seq = (adminState.inboxSeq = (adminState.inboxSeq || 0) + 1);
     try {
+      loadChallengesAdmin();
+      loadGroupBuyAdmin();
       const [pro, ads, redemptions, keo, payReports, league] = await Promise.all([
         adminFetch("/api/admin/pro"),
         adminFetch("/api/admin/ad-requests"),
@@ -718,6 +750,7 @@
     const reports = adminState.keo?.items || [];
     const payReports = adminState.payReports?.items || [];
     const urgent = setup.filter((t) => t.urgent);
+    const chReview = (adminState.challenges?.challenges || []).reduce((n, c) => n + (c.review || []).length, 0);
     return {
       orders,
       tubes,
@@ -726,7 +759,7 @@
       payReports,
       urgent,
       later: setup.filter((t) => !t.urgent),
-      count: orders.length + tubes.length + leagueMonths.length + reports.length + payReports.length + urgent.length,
+      count: orders.length + tubes.length + leagueMonths.length + reports.length + payReports.length + urgent.length + chReview,
     };
   }
 
@@ -763,6 +796,17 @@
     adminState.page = id;
     adminState.tubeOpen = 0;
     if (id === "usage") loadFeatureUsage();
+    if (id === "challenge") {
+      adminState.challengeNew = false;
+      loadChallengesAdmin();
+    }
+    if (id === "groupbuy") {
+      adminState.roundNew = false;
+      adminState.roundExtra = false;
+      adminState.gbOpen = 0;
+      loadGroupBuyAdmin();
+    }
+    if (id === "market") loadMarketAdmin();
     renderAdminPage();
     document.getElementById("modal-admin-stats").scrollTop = 0;
   }
@@ -786,6 +830,494 @@
       if (err.status !== 401) showAdminError(err.message);
     }
     if (adminState.page === "usage") renderAdminPage();
+  }
+
+  // ---------- Đợt 2 (19/12/2026, mẫu C5, O4, I2): Thử thách tháng, Mua chung cầu, Báo cáo thị trường ----------
+  function w2Dm(iso) {
+    const p = String(iso || "").slice(0, 10).split("-");
+    return p.length === 3 ? `${Number(p[2])}/${Number(p[1])}` : "";
+  }
+
+  function w2Day(iso) {
+    const d = new Date(`${String(iso).slice(0, 10)}T12:00:00+07:00`);
+    if (Number.isNaN(d.getTime())) return "";
+    return `${["CN", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"][d.getUTCDay()]} ${w2Dm(iso)}`;
+  }
+
+  function w2K(n) {
+    return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+  }
+
+  function w2Initials(name) {
+    return String(name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toLocaleUpperCase("vi");
+  }
+
+  async function loadChallengesAdmin() {
+    try {
+      adminState.challenges = await adminFetch("/api/admin/challenges");
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    if (adminState.page === "challenge" || adminState.tab === "todo") renderTodoPanel();
+    renderAdminBadge();
+  }
+
+  async function loadGroupBuyAdmin() {
+    try {
+      adminState.groupBuy = await adminFetch("/api/admin/group-buy");
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    if (adminState.page === "groupbuy" || adminState.tab === "todo") renderTodoPanel();
+  }
+
+  async function loadMarketAdmin(month) {
+    adminState.marketMonth = month || adminState.marketMonth || "";
+    try {
+      adminState.market = await adminFetch(`/api/admin/market-report${adminState.marketMonth ? `?month=${encodeURIComponent(adminState.marketMonth)}` : ""}`);
+      adminState.marketMonth = adminState.market.month;
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    if (adminState.page === "market") renderAdminPage();
+  }
+
+  function currentChallenge() {
+    const list = adminState.challenges?.challenges || [];
+    return list.find((c) => c.id === adminState.challengeId) || list[0] || null;
+  }
+
+  function currentRound() {
+    const list = adminState.groupBuy?.rounds || [];
+    return list.find((r) => r.id === adminState.roundId) || list[0] || null;
+  }
+
+  function partnersRowsHtml() {
+    const ch = currentChallenge();
+    const rnd = currentRound();
+    const chSub = !ch
+      ? "Chưa có · tạo thử thách cho tháng tới"
+      : ch.status === "open"
+      ? `Đang mở · ${ch.joined} tham gia · ${ch.given} đã đạt · còn ${ch.codes_left} mã`
+      : ch.status === "draft"
+      ? `Nháp · ${ch.open_checks.filter((c) => !c.ok).length ? `còn thiếu ${ch.open_checks.filter((c) => !c.ok).length} việc trước khi mở` : "đủ giấy tờ, mở được"}`
+      : `Đã đóng · ${ch.given} mã đã phát`;
+    const rndSub = !rnd
+      ? `Chưa có đợt nào${adminState.groupBuy && !adminState.groupBuy.enabled ? " · công tắc đang tắt" : ""}`
+      : `${{ draft: "Nháp", open: "Đang mở", closed: "Đã chốt", done: "Đã giao", cancelled: "Đã huỷ" }[rnd.status] || rnd.status} · ${rnd.groups} nhóm · ${escapeHtml(rnd.seller)}`;
+    const review = ch ? ch.review.length : 0;
+    return `<h3 class="ag-section-title">Đối tác & nhà tài trợ</h3>
+      <div class="ag-jobs">
+        <button type="button" class="ag-job ag-job-main" data-admin-page="challenge"><span class="ag-job-ico is-amber">${iconImg("cup")}</span>
+          <span class="ag-job-text"><b>${ch ? `Thử thách tháng ${ch.month_no}` : "Thử thách tháng"}</b><small>${escapeHtml(chSub)}</small></span>
+          ${review ? `<span class="ag-tag is-wait">Cần xem ${review}</span>` : ""}<span class="ag-job-chev" aria-hidden="true">›</span></button>
+        <button type="button" class="ag-job ag-job-main" data-admin-page="groupbuy"><span class="ag-job-ico is-mint">${iconImg("tube")}</span>
+          <span class="ag-job-text"><b>Mua chung cầu</b><small>${rndSub}</small></span><span class="ag-job-chev" aria-hidden="true">›</span></button>
+      </div>`;
+  }
+
+  function challengeFormHtml(ch) {
+    const v = ch || { month: "", goal: 8, title: "", sponsor: "", prize: "", use_at: "", valid_until: "", sponsor_url: "", terms_url: "", notice_no: "", contract_on: "" };
+    const next = (() => {
+      const t = new Date(`${adminState.today || vnToday()}T12:00:00+07:00`);
+      t.setUTCMonth(t.getUTCMonth() + 1);
+      return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}`;
+    })();
+    const f = (name, label, value, type = "text", extra = "") =>
+      `<label class="admin-field"><span>${label}</span><input type="${type}" name="${name}" value="${escapeHtml(value == null ? "" : String(value))}" ${extra} /></label>`;
+    return `<form class="ag-w2-form" data-ch-form="${ch ? ch.id : 0}">
+      ${f("month", "Tháng", v.month || next, "month", "required")}
+      ${f("goal", "Đi đủ mấy buổi", v.goal, "number", 'min="1" max="31" required')}
+      ${f("title", "Tên thử thách (trống = “Đi đủ N buổi”)", v.title)}
+      ${f("sponsor", "Nhà tài trợ", v.sponsor, "text", 'maxlength="60"')}
+      ${f("prize", "Quà", v.prize, "text", 'maxlength="120" placeholder="VD: Mã giảm 100.000đ"')}
+      ${f("use_at", "Dùng ở đâu", v.use_at, "text", 'maxlength="120"')}
+      ${f("valid_until", "Mã dùng tới ngày", v.valid_until, "date")}
+      ${f("sponsor_url", "Link của nhà tài trợ (https)", v.sponsor_url, "url")}
+      ${f("terms_url", "Link thể lệ đầy đủ (https)", v.terms_url, "url")}
+      ${f("notice_no", "Số thông báo khuyến mại của hãng", v.notice_no, "text", 'maxlength="60"')}
+      ${f("contract_on", "Ngày ký hợp đồng với nhà tài trợ", v.contract_on, "date")}
+      <button type="submit" class="ag-pill ag-go">Lưu</button>
+    </form>`;
+  }
+
+  function challengePageHtml() {
+    if (!adminState.challenges) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const ch = currentChallenge();
+    if (!ch || adminState.challengeNew) {
+      return `<div class="ag-subpage"><h3 class="ag-section-title">Thử thách mới</h3><div class="ag-jobs ag-w2-pad">${challengeFormHtml(null)}</div>
+        <p class="ag-job-foot">Nhà tài trợ gửi mã quà và tự làm thông báo khuyến mại với Sở Công Thương. Đủ giấy tờ, mã và thể lệ thì mới mở được.</p></div>`;
+    }
+    const list = adminState.challenges.challenges;
+    const chips = list.length > 1
+      ? `<div class="ag-chips">${list.map((c) => `<button type="button" class="ag-pill${c.id === ch.id ? " is-on" : ""}" data-ch-pick="${c.id}">Tháng ${c.month_no}/${c.month.slice(0, 4)}</button>`).join("")}</div>`
+      : "";
+    const before = ch.status === "draft"
+      ? `<h3 class="ag-section-title">Trước khi mở</h3><div class="ag-jobs"><ul class="ag-checks ag-w2-checks">${ch.open_checks
+          .map((c) => `<li class="${c.ok ? (c.key === "month" ? "w" : "") : "x"}">${escapeHtml(c.text)}</li>`)
+          .join("")}</ul>
+          <div class="ag-check-act ag-w2-act"><button type="button" class="ag-pill ag-go" data-ch-status="open" ${ch.open_checks.every((c) => c.ok) ? "" : "disabled"}>Mở thử thách</button></div></div>`
+      : `<div class="ag-jobs ag-w2-gap"><div class="ag-job"><span class="ag-job-ico is-${ch.status === "open" ? "mint" : "grey"}">${iconImg("calendar")}</span>
+          <span class="ag-job-text"><b>${ch.status === "open" ? "Đang mở" : "Đã đóng"}</b><small>${escapeHtml(ch.starts ? `${w2Dm(ch.starts)} – ${w2Dm(ch.ends)}` : "")} · còn ${ch.codes_left}/${ch.codes} mã</small></span>
+          ${ch.status === "open" ? '<button type="button" class="ag-job-pill" data-ch-status="closed">Đóng</button>' : ""}</div></div>`;
+    const review = ch.review
+      .map(
+        (e) => `<div class="ag-jobs"><div class="ag-job"><span class="ag-sqav ag-sq${e.id % 5}" aria-hidden="true">A${e.id % 10}</span>
+          <span class="ag-job-text"><b>Người chơi ${escapeHtml(e.label)} · ${e.count}/${e.goal} buổi</b><small>${e.status === "no_codes" ? "Đã đạt nhưng hết mã lúc đó" : `Đạt lúc ${escapeHtml(String(e.reached_at || "").slice(11, 16))} ${escapeHtml(w2Day(e.reached_at))}`}</small></span>
+          <span class="ag-tag is-wait">Cần xem</span></div>
+          <ul class="ag-checks">${e.checks.map((c) => `<li class="${c.ok ? "" : "x"}">${escapeHtml(c.text)}</li>`).join("")}</ul>
+          <div class="ag-check-act"><button type="button" class="ag-pill" data-ch-entry="decline" data-ch-entry-id="${e.id}">Không phát</button><button type="button" class="ag-pill ag-go" data-ch-entry="give" data-ch-entry-id="${e.id}">Vẫn phát</button></div></div>`
+      )
+      .join("");
+    const auto = ch.given - 0;
+    return `<div class="ag-subpage">${chips}
+      <div class="ag-kpis ag-w2-kpis"><div class="ag-kpi ag-glass"><small>Tham gia</small><b>${ch.joined}</b><em>người</em></div>
+        <div class="ag-kpi ag-glass"><small>Đã đạt</small><b>${ch.given}</b><em>mã đã phát</em></div></div>
+      ${before}
+      ${review ? `<h3 class="ag-section-title">Cần bạn xem · ${ch.review.length}</h3>${review}` : ""}
+      ${auto ? `<h3 class="ag-section-title">Đã phát · ${auto}</h3><div class="ag-jobs"><div class="ag-job"><span class="ag-job-ico is-amber">${iconImg("cup")}</span>
+        <span class="ag-job-text"><b>${auto} người đã nhận mã</b><small>Mã gửi ngay trong app · còn ${ch.codes_left} mã${ch.declined ? ` · ${ch.declined} không phát` : ""}</small></span></div></div>` : ""}
+      ${review ? '<p class="ag-job-foot">Không phát: người đó thấy “Chưa phát được mã lần này, SmashPay sẽ liên hệ”. Không nêu lý do nghi ngờ.</p>' : ""}
+      <h3 class="ag-section-title">Mã quà</h3>
+      <div class="ag-jobs ag-w2-pad"><label class="admin-field"><span>Dán mã quà (mỗi dòng một mã)</span><textarea rows="4" data-ch-codes></textarea></label>
+        <button type="button" class="ag-pill ag-go" data-ch-add-codes>Thêm mã</button></div>
+      <details class="ag-jobs ag-w2-more"><summary class="ag-job ag-job-main"><span class="ag-job-ico is-amber">${iconImg("ticket")}</span>
+        <span class="ag-job-text"><b>${escapeHtml(ch.sponsor || "Nhà tài trợ")} · ${escapeHtml(ch.title)}</b><small>Sửa thông tin, giấy tờ, thể lệ</small></span><span class="ag-job-chev" aria-hidden="true">›</span></summary>
+        <div class="ag-w2-pad">${challengeFormHtml(ch)}</div></details>
+      <div class="ag-w2-btns"><button type="button" class="ag-pill" data-ch-new>+ Thử thách tháng khác</button></div>
+    </div>`;
+  }
+
+  function roundFormHtml(r) {
+    const v = r || { seller: "", seller_legal: "", seller_tax: "", seller_policy_url: "", fee_pct: 3, close_at: "", deliver_from: "", deliver_to: "", items: [] };
+    const items = (v.items && v.items.length ? v.items : [{ brand: "", price_per_tube: "", box_tubes: 50, per_tube: 12 }]).concat(adminState.roundExtra ? [{ brand: "", price_per_tube: "", box_tubes: 50, per_tube: 12 }] : []);
+    const f = (name, label, value, type = "text", extra = "") =>
+      `<label class="admin-field"><span>${label}</span><input type="${type}" name="${name}" value="${escapeHtml(value == null ? "" : String(value))}" ${extra} /></label>`;
+    return `<form class="ag-w2-form" data-gb-form="${r ? r.id : 0}">
+      ${f("seller", "Tên gọi nhà phân phối (hiện cho người chơi)", v.seller, "text", 'maxlength="60" required')}
+      ${f("seller_legal", "Tên công ty", v.seller_legal, "text", 'maxlength="120"')}
+      ${f("seller_tax", "Mã số thuế", v.seller_tax, "text", 'maxlength="20"')}
+      ${f("seller_policy_url", "Link chính sách đổi trả (https)", v.seller_policy_url, "url")}
+      ${f("fee_pct", "Phí giới thiệu SmashPay nhận (%)", v.fee_pct, "number", 'min="0" max="30" step="0.5"')}
+      ${f("close_at", "Giờ chốt", String(v.close_at || "").replace(" ", "T"), "datetime-local", "required")}
+      ${f("deliver_from", "Giao từ ngày", v.deliver_from, "date")}
+      ${f("deliver_to", "Giao tới ngày", v.deliver_to, "date")}
+      <p class="ag-note">Loại cầu · thùng tối thiểu</p>
+      ${items
+        .map(
+          (it, i) => `<div class="ag-w2-item" data-gb-item-row="${it.id || 0}">
+            <input type="text" name="brand_${i}" value="${escapeHtml(it.brand || "")}" placeholder="Loại cầu" maxlength="60" aria-label="Loại cầu" />
+            <input type="number" name="price_${i}" value="${it.price_per_tube || ""}" placeholder="Giá / ống" min="1000" aria-label="Giá mỗi ống" />
+            <input type="number" name="box_${i}" value="${it.box_tubes || 50}" min="1" max="500" aria-label="Số ống một thùng" />
+            <input type="number" name="per_${i}" value="${it.per_tube || 12}" min="1" max="24" aria-label="Số quả một ống" />
+            <input type="hidden" name="id_${i}" value="${it.id || ""}" /></div>`
+        )
+        .join("")}
+      <div class="ag-w2-btns"><button type="button" class="ag-pill" data-gb-add-item>+ Thêm loại cầu</button><button type="submit" class="ag-pill ag-go">Lưu đợt</button></div>
+    </form>`;
+  }
+
+  function groupBuyPageHtml() {
+    const data = adminState.groupBuy;
+    if (!data) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const r = currentRound();
+    const off = data.enabled ? "" : '<p class="ag-note">Công tắc “Mua chung cầu” đang tắt (Cài đặt → Công tắc tính năng) — người chơi chưa thấy đợt nào.</p>';
+    if (!r || adminState.roundNew) {
+      return `<div class="ag-subpage">${off}<h3 class="ag-section-title">Đợt mua chung mới</h3><div class="ag-jobs ag-w2-pad">${roundFormHtml(null)}</div>
+        <p class="ag-job-foot">Cần hợp đồng với nhà phân phối trước. SmashPay không thu tiền, không giữ tiền: nhóm trả thẳng cho nhà phân phối khi nhận cầu.</p></div>`;
+    }
+    const itemsById = new Map(r.items.map((i) => [i.id, i]));
+    const live = r.orders.filter((o) => o.status !== "cancelled");
+    const tagOf = (o) => {
+      const it = itemsById.get(o.item_id);
+      if (o.status === "ordered") return it && it.tubes >= it.box_tubes ? ["ok", "Đã đồng ý gửi SĐT"] : ["wait", "Chờ đủ thùng"];
+      return { confirmed: ["ok", "Đã đồng ý gửi SĐT"], delivered: ["ok", "Đã giao"], received: ["ok", "Nhóm đã nhận"], short: ["wait", "Không đủ thùng"] }[o.status] || ["wait", o.status];
+    };
+    const rows = live
+      .map((o) => {
+        const [tone, tag] = tagOf(o);
+        const open = adminState.gbOpen === o.id;
+        return `<button type="button" class="ag-job" data-gb-order-open="${o.id}"><span class="ag-sqav ag-sq${o.group_id % 5}" aria-hidden="true">${escapeHtml(w2Initials(o.group))}</span>
+            <span class="ag-job-text"><b>${escapeHtml(o.group || "Nhóm")} · #${o.group_id}</b><small>${o.tubes} ống ${escapeHtml(o.brand)} · ${escapeHtml(o.venue || "chưa ghi sân")}${o.deliver_on ? ` · ${w2Dm(o.deliver_on)}` : ""}</small></span>
+            <span class="ag-tag is-${tone}">${tag}</span></button>${
+          open
+            ? `<div class="ag-tube-detail"><p><b>${escapeHtml(o.recipient || "")}</b> · ${escapeHtml(o.phone || "đã xoá số")}${o.phone ? contactLinks(o.phone) : ""}<br>${vnd(o.total)} · đồng ý gửi SĐT lúc ${escapeHtml(String(o.consent_at || "").slice(11, 16))} ${escapeHtml(w2Dm(o.consent_at))}</p>
+                ${o.status === "confirmed" || o.status === "ordered" ? `<div class="ag-check-act"><button type="button" class="ag-pill" data-gb-order-act="cancel" data-gb-order-id="${o.id}">Huỷ đơn</button>${o.status === "confirmed" ? `<button type="button" class="ag-pill ag-go" data-gb-order-act="delivered" data-gb-order-id="${o.id}">✓ Đã giao</button>` : ""}</div>` : ""}</div>`
+            : ""
+        }`;
+      })
+      .join("");
+    const second =
+      r.status === "draft"
+        ? '<button type="button" class="ag-pill ag-go" data-gb-round="open">Mở đợt</button>'
+        : r.status === "open"
+        ? '<button type="button" class="ag-pill ag-go" data-gb-round="close">Chốt đợt ngay</button>'
+        : r.status === "closed"
+        ? '<button type="button" class="ag-pill ag-go" data-gb-round="delivered">Đã giao hết</button>'
+        : "";
+    return `<div class="ag-subpage">${off}
+      <div class="ag-kpis ag-w2-kpis">${r.items
+        .map((i) => `<div class="ag-kpi ag-glass"><small>${escapeHtml(i.brand)}</small><b>${i.tubes}/${i.box_tubes}</b><em>ống · ${i.groups} nhóm</em></div>`)
+        .join("")}</div>
+      <h3 class="ag-section-title">Đơn · ${live.length} nhóm</h3>
+      ${rows ? `<div class="ag-jobs">${rows}</div>` : '<p class="ag-note">Chưa có nhóm nào đặt.</p>'}
+      <div class="ag-w2-btns"><button type="button" class="ag-pill" data-gb-copy ${live.length ? "" : "disabled"}>Chép danh sách</button>${second}</div>
+      <h3 class="ag-section-title">Đối tác</h3>
+      <details class="ag-jobs ag-w2-more"><summary class="ag-job ag-job-main"><span class="ag-job-ico is-mint">${iconImg("tube")}</span>
+        <span class="ag-job-text"><b>${escapeHtml(r.seller)} · phí giới thiệu ${Number(r.fee_pct)}%</b><small>${escapeHtml([r.seller_tax ? `MST ${r.seller_tax}` : "Chưa có MST", r.fee ? `đợt này ước ~${vnd(r.fee)}` : ""].filter(Boolean).join(" · "))}</small></span><span class="ag-job-chev" aria-hidden="true">›</span></summary>
+        <div class="ag-w2-pad">${roundFormHtml(r)}</div></details>
+      <p class="ag-job-foot">Danh sách gửi nhà phân phối chỉ có tên + số điện thoại người nhận đã đồng ý, sân, ngày, số ống. Tiền nhóm trả thẳng cho nhà phân phối. Số điện thoại tự xoá 30 ngày sau khi giao.</p>
+      <div class="ag-w2-btns">${r.status === "draft" || r.status === "open" ? '<button type="button" class="ag-pill" data-gb-round="cancel">Huỷ đợt</button>' : ""}<button type="button" class="ag-pill" data-gb-new>+ Đợt mới</button></div>
+    </div>`;
+  }
+
+  function marketPageHtml() {
+    const d = adminState.market;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const chips = `<div class="ag-chips">${(d.months || [])
+      .map((m) => `<button type="button" class="ag-pill${m === d.month ? " is-on" : ""}" data-market-month="${m}">Tháng ${Number(m.slice(5))}/${m.slice(0, 4)}</button>`)
+      .join("")}</div>`;
+    const prices = d.prices
+      .map((p) =>
+        p.hidden
+          ? `<div class="ag-job"><span class="ag-job-text"><b>${escapeHtml(p.brand)}</b><small>dưới ${d.min_groups} nhóm</small></span><span class="ag-num">ẩn<small>chưa đủ nhóm</small></span></div>`
+          : `<div class="ag-job"><span class="ag-job-text"><b>${escapeHtml(p.brand)}</b><small>${p.groups} nhóm · ${w2K(p.low)}–${w2K(p.high)}</small></span><span class="ag-num">${w2K(p.median)}<small>trung vị / ống</small></span></div>`
+      )
+      .join("");
+    const top = Math.max(1, ...d.share.brands.map((b) => b.pct));
+    const share = d.share.brands
+      .map((b) => `<div class="ag-job"><span class="ag-job-text"><b>${escapeHtml(b.brand)}</b><i class="ag-use"><i style="width:${Math.round((b.pct / top) * 100)}%"></i></i></span><span class="ag-num">${b.pct}%<small>số nhóm</small></span></div>`)
+      .join("");
+    const cell = (c, label, unit) =>
+      c.hidden
+        ? `<div class="ag-job"><span class="ag-job-text"><b>${label}</b><small>dưới ${d.min_groups} nhóm</small></span><span class="ag-num">ẩn<small>chưa đủ nhóm</small></span></div>`
+        : `<div class="ag-job"><span class="ag-job-text"><b>${label}</b><small>Phần lớn nhóm ${c.low}–${c.high} ${unit}</small></span><span class="ag-num">${c.median}<small>trung vị</small></span></div>`;
+    return `<div class="ag-subpage">${chips}
+      <h3 class="ag-section-title">Giá ống cầu nhóm trả</h3>
+      ${prices ? `<div class="ag-jobs">${prices}</div>` : '<p class="ag-note">Tháng này chưa nhóm nào ghi lần mua cầu có giá.</p>'}
+      <h3 class="ag-section-title">Loại cầu các nhóm dùng</h3>
+      ${d.share.hidden || !share ? `<p class="ag-note">Chưa đủ ${d.min_groups} nhóm dùng cầu trong kho.</p>` : `<div class="ag-jobs">${share}</div>`}
+      <h3 class="ag-section-title">Một buổi</h3>
+      <div class="ag-jobs">${cell(d.shuttles, "Số quả mỗi buổi", "quả")}${cell(d.people, "Người mỗi buổi", "người")}</div>
+      <div class="ag-w2-btns"><button type="button" class="ag-pill" data-market-csv>Tải CSV</button><button type="button" class="ag-pill ag-go" data-market-print>Tải bản gửi hãng (PDF)</button></div>
+      <p class="ag-job-foot">Bản tải chỉ có số tổng hợp theo tháng. Nhóm tắt “Góp số liệu ẩn danh” thì không tính. Hai nhóm chung quá nửa số máy tính là một.</p>
+    </div>`;
+  }
+
+  async function adminRaw(url) {
+    const res = await fetch(url, { credentials: "same-origin", headers: { "X-SmashPay-Admin": "1" } });
+    if (res.status === 401) showAdminLock("Phiên đã hết sau 30 phút không dùng. Mở khóa lại để làm tiếp.");
+    if (!res.ok) throw new Error("Không tải được báo cáo.");
+    return res;
+  }
+
+  async function downloadMarketCsv() {
+    try {
+      const res = await adminRaw(`/api/admin/market-report.csv?month=${encodeURIComponent(adminState.marketMonth || "")}`);
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `smashpay-thi-truong-${adminState.marketMonth || "thang"}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        URL.revokeObjectURL(a.href);
+        a.remove();
+      }, 1000);
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  async function printMarket() {
+    const win = window.open("", "_blank");
+    try {
+      const res = await adminRaw(`/api/admin/market-report/print?month=${encodeURIComponent(adminState.marketMonth || "")}`);
+      const html = await res.text();
+      if (!win) throw new Error("Trình duyệt chặn cửa sổ mới — cho phép cửa sổ bật lên rồi bấm lại.");
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      setTimeout(() => win.print(), 400);
+    } catch (err) {
+      if (win) win.close();
+      showAdminError(err.message);
+    }
+  }
+
+  function readForm(form) {
+    return Object.fromEntries(new FormData(form).entries());
+  }
+
+  async function saveChallengeForm(form) {
+    const v = readForm(form);
+    const body = { ...v, goal: Number(v.goal) || 8 };
+    try {
+      const saved = await adminFetch("/api/admin/challenges", { method: "PUT", body: JSON.stringify(body) });
+      adminState.challengeId = saved.id;
+      adminState.challengeNew = false;
+      showToast("Đã lưu thử thách");
+      await loadChallengesAdmin();
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  async function saveRoundForm(form) {
+    const v = readForm(form);
+    const items = [];
+    for (let i = 0; `brand_${i}` in v; i += 1) {
+      if (!String(v[`brand_${i}`]).trim()) continue;
+      items.push({
+        ...(v[`id_${i}`] ? { id: Number(v[`id_${i}`]) } : {}),
+        brand: v[`brand_${i}`].trim(),
+        price_per_tube: Number(v[`price_${i}`]) || 0,
+        box_tubes: Number(v[`box_${i}`]) || 50,
+        per_tube: Number(v[`per_${i}`]) || 12,
+      });
+    }
+    const id = Number(form.dataset.gbForm) || null;
+    const body = {
+      ...(id ? { id } : {}),
+      seller: v.seller,
+      seller_legal: v.seller_legal,
+      seller_tax: v.seller_tax,
+      seller_policy_url: v.seller_policy_url,
+      fee_pct: Number(v.fee_pct) || 0,
+      close_at: String(v.close_at || "").replace("T", " ").slice(0, 16),
+      deliver_from: v.deliver_from,
+      deliver_to: v.deliver_to,
+      items,
+    };
+    try {
+      const saved = await adminFetch("/api/admin/group-buy/rounds", { method: "PUT", body: JSON.stringify(body) });
+      adminState.roundId = saved.id;
+      adminState.roundNew = false;
+      adminState.roundExtra = false;
+      showToast("Đã lưu đợt mua chung");
+      await loadGroupBuyAdmin();
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  async function challengeAdminAct(url, ask, body) {
+    if (ask && !confirm(ask)) return;
+    try {
+      await adminFetch(url, { method: "POST", body: JSON.stringify(body || {}) });
+      await loadChallengesAdmin();
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  async function groupBuyAdminAct(url, ask) {
+    if (ask && !confirm(ask)) return;
+    try {
+      await adminFetch(url, { method: "POST", body: "{}" });
+      await loadGroupBuyAdmin();
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  function copyGroupBuyList() {
+    const r = currentRound();
+    if (!r) return;
+    const full = new Set(r.items.filter((i) => i.tubes >= i.box_tubes).map((i) => i.id));
+    const lines = r.orders
+      .filter((o) => o.status === "confirmed" || (o.status === "ordered" && full.has(o.item_id)))
+      .map((o) => `${o.recipient} · ${o.phone} · ${o.venue || ""}${o.deliver_on ? ` · ${w2Dm(o.deliver_on)}` : ""} · ${o.tubes} ống ${o.brand} · ${vnd(o.total)}`);
+    if (!lines.length) return showToast("Chưa loại nào đủ thùng");
+    const text = `Mua chung cầu · ${r.seller}\n${lines.join("\n")}`;
+    (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
+      .then(() => showToast(`Đã chép ${lines.length} đơn`))
+      .catch(() => window.prompt("Chép danh sách:", text));
+  }
+
+  function onWave2AdminClick(e) {
+    const t = e.target;
+    const pick = t.closest("[data-ch-pick]");
+    if (pick) {
+      adminState.challengeId = Number(pick.dataset.chPick);
+      return renderTodoPanel();
+    }
+    if (t.closest("[data-ch-new]")) {
+      adminState.challengeNew = true;
+      return renderTodoPanel();
+    }
+    const st = t.closest("[data-ch-status]");
+    if (st) {
+      const ch = currentChallenge();
+      const open = st.dataset.chStatus === "open";
+      return challengeAdminAct(`/api/admin/challenges/${ch.id}/status`, open ? `Mở Thử thách tháng ${ch.month_no}? Người chơi đăng nhập sẽ thấy thẻ thử thách ở tab Thành tích.` : "Đóng thử thách? Người đang tham gia không đếm thêm buổi.", { status: st.dataset.chStatus });
+    }
+    const ent = t.closest("[data-ch-entry]");
+    if (ent) {
+      const give = ent.dataset.chEntry === "give";
+      return challengeAdminAct(`/api/admin/challenges/entries/${ent.dataset.chEntryId}/${give ? "give" : "decline"}`, give ? "Vẫn phát mã cho người này?" : "Không phát mã? Người đó chỉ thấy “Chưa phát được mã lần này, SmashPay sẽ liên hệ”.");
+    }
+    if (t.closest("[data-ch-add-codes]")) {
+      const box = document.querySelector("[data-ch-codes]");
+      const ch = currentChallenge();
+      if (!box || !box.value.trim() || !ch) return;
+      return adminFetch(`/api/admin/challenges/${ch.id}/codes`, { method: "POST", body: JSON.stringify({ codes: box.value }) })
+        .then((res) => {
+          showToast(`Đã thêm ${res.added} mã`);
+          return loadChallengesAdmin();
+        })
+        .catch((err) => showAdminError(err.message));
+    }
+    if (t.closest("[data-gb-new]")) {
+      adminState.roundNew = true;
+      return renderTodoPanel();
+    }
+    if (t.closest("[data-gb-add-item]")) {
+      adminState.roundExtra = true;
+      const form = t.closest("form");
+      const keep = form ? readForm(form) : null;
+      renderTodoPanel();
+      if (keep) {
+        const again = document.querySelector(`[data-gb-form="${form.dataset.gbForm}"]`);
+        if (again) {
+          Object.entries(keep).forEach(([k, val]) => {
+            const input = again.querySelector(`[name="${k}"]`);
+            if (input) input.value = val;
+          });
+          again.closest("details")?.setAttribute("open", "");
+        }
+      }
+      return;
+    }
+    const rnd = t.closest("[data-gb-round]");
+    if (rnd) {
+      const r = currentRound();
+      const act = rnd.dataset.gbRound;
+      const ask = {
+        open: "Mở đợt mua chung? Nhóm có kho cầu sắp hết sẽ thấy gợi ý (khi công tắc bật).",
+        close: "Chốt đợt ngay? Loại nào đủ thùng thì đơn được xác nhận, loại chưa đủ tự huỷ.",
+        delivered: "Nhà phân phối đã giao hết? Các đơn đã xác nhận chuyển sang Đã giao.",
+        cancel: "Huỷ cả đợt? Mọi đơn đang chờ bị huỷ, số điện thoại xoá ngay.",
+      }[act];
+      return groupBuyAdminAct(`/api/admin/group-buy/rounds/${r.id}/${act}`, ask);
+    }
+    const ord = t.closest("[data-gb-order-act]");
+    if (ord) {
+      const act = ord.dataset.gbOrderAct;
+      return groupBuyAdminAct(`/api/admin/group-buy/orders/${ord.dataset.gbOrderId}/${act}`, act === "cancel" ? "Huỷ đơn này?" : "");
+    }
+    const row = t.closest("[data-gb-order-open]");
+    if (row) {
+      const id = Number(row.dataset.gbOrderOpen);
+      adminState.gbOpen = adminState.gbOpen === id ? 0 : id;
+      return renderTodoPanel();
+    }
+    if (t.closest("[data-gb-copy]")) return copyGroupBuyList();
+    const month = t.closest("[data-market-month]");
+    if (month) return loadMarketAdmin(month.dataset.marketMonth);
+    if (t.closest("[data-market-csv]")) return downloadMarketCsv();
+    if (t.closest("[data-market-print]")) return printMarket();
+    return false;
   }
 
   function giftsRowHtml(tubes, leagueMonths) {
@@ -918,8 +1450,8 @@
   function renderTodoPanel() {
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
-    if (adminState.page === "tubes") {
-      panel.innerHTML = tubesPageHtml();
+    if (adminState.page === "tubes" || adminState.page === "challenge" || adminState.page === "groupbuy") {
+      panel.innerHTML = adminState.page === "tubes" ? tubesPageHtml() : adminState.page === "challenge" ? challengePageHtml() : groupBuyPageHtml();
       updateAdminHeading();
       return;
     }
@@ -932,6 +1464,7 @@
       ${payReports.length ? `<h3 class="ag-section-title">Trang trả tiền bị báo cáo · ${payReports.length}</h3>${plainAdminText(payReportCardsHtml(payReports))}` : ""}
       ${reports.length ? `<h3 class="ag-section-title">Tin Tìm kèo bị báo cáo · ${reports.length}</h3>${plainAdminText(keoReportCardsHtml(reports))}` : ""}
       ${urgent.length ? `<h3 class="ag-section-title">Cần xử lý · ${urgent.length}</h3>${todoListHtml(urgent)}` : ""}
+      ${partnersRowsHtml()}
       ${overviewHtml()}
       ${later.length ? laterJobsHtml(later) : ""}`;
   }
@@ -1324,6 +1857,10 @@
       contentEl.innerHTML = usagePageHtml();
       return;
     }
+    if (adminState.page === "market") {
+      contentEl.innerHTML = marketPageHtml();
+      return;
+    }
     {
       const u = data.usage || {};
       const byType = data.monetization?.by_type || {};
@@ -1453,6 +1990,10 @@
         <div class="ag-jobs ag-usage-entry"><button type="button" class="ag-job ag-job-main" data-admin-page="usage">
           <span class="ag-job-ico">${iconImg("chart")}</span>
           <span class="ag-job-text"><b>Tính năng đang dùng</b><small>Mỗi tính năng có bao nhiêu nhóm dùng trong 30 ngày</small></span>
+          <span class="ag-job-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="ag-job ag-job-main" data-admin-page="market">
+          <span class="ag-job-ico is-sky">${iconImg("chart")}</span>
+          <span class="ag-job-text"><b>Báo cáo thị trường</b><small>Giá và loại cầu các nhóm dùng · ẩn danh, gộp từ 10 nhóm</small></span>
           <span class="ag-job-chev" aria-hidden="true">›</span></button></div>
         <p class="muted small" style="margin:0 0 10px;">
           Trạng thái cấu hình:
@@ -1645,7 +2186,7 @@
       case "site":
         return cfg.site?.google_verification ? "Đã có thẻ xác minh" : "Chưa xác minh";
       case "features": {
-        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop"];
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy"];
         const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
         return `${on}/${keys.length} đang bật`;
       }
@@ -2939,6 +3480,7 @@
           ["open_discovery", "Tìm kèo cho người lạ + Thi đua giữa các nhóm", "Người lạ thấy lịch đánh của nhóm và xin vào; mục Thi đua hiện bảng xếp hạng các nhóm (chỉ nhóm có chủ nhóm bấm tham gia, chỉ tên nhóm và số tổng). Cần quy định chặn spam / báo xấu trước khi bật."],
           ["autopay", "Tự đánh dấu đã trả khi tiền về (SePay)", "Nhóm mới kết nối được SePay để tiền về là app tự đánh dấu. Mỗi host tự mở tài khoản SePay, tự liên kết ngân hàng và tự chấp nhận điều khoản của SePay; gói miễn phí của SePay giới hạn số giao dịch mỗi tháng (xem tài liệu bàn giao, Đợt 8.10). Tắt: nhóm đã kết nối vẫn chạy, nhóm khác trả tiền như cũ (bấm Đã trả)."],
           ["tiktok_shop", "Nút “Xem trên TikTok Shop” (Tư vấn, Đồ tập, thẻ Ưu đãi TikTok)", "Chỉ bật khi ACCESSTRADE đã duyệt chiến dịch TikTok Shop CPS cho tài khoản của bạn và đã khai báo chỗ đặt link mới (form “Xác thực cách triển khai” hoặc email support@accesstrade.vn). Bật thì: sản phẩm nào có link TikTok còn hạn (Nội dung → Link TikTok Shop) hiện thêm nút TikTok Shop cạnh nút Shopee, và thẻ Ưu đãi có link TikTok mới hiện. Tắt: chỉ có nút Shopee như cũ, link đã dán vẫn được giữ."],
+          ["group_buy", "Mua chung cầu theo thùng (Kho cầu)", "Chỉ bật khi đã có hợp đồng với nhà phân phối (tên công ty, MST, chính sách đổi trả) và đã hỏi luật sư: gom đơn của nhiều nhóm có thể làm SmashPay thành bên trung gian thương mại điện tử. Bật thì: khi có đợt đang mở (Hôm nay → Mua chung cầu), tấm “Kho cầu sắp hết” có mục Mua chung với nhãn “Đối tác”. Nhóm trả thẳng cho nhà phân phối, SmashPay không thu / giữ tiền. Tắt: không nhóm nào thấy, đơn cũ vẫn giữ."],
           ["host_login", "Bắt host đăng nhập (Zalo / Facebook / Google)", "Chỉ bật sau khi đã đăng ký app với Zalo / Meta / Google và điền khóa ở biến môi trường máy chủ (xem tài liệu bàn giao, Đợt 7). Bật thì: tạo nhóm mới cần đăng nhập; nhóm nào host đã đăng nhập 1 lần thì việc của host (sửa buổi, đánh dấu đã thu, cài đặt) cần đăng nhập — máy chủ nhóm chưa đăng nhập tạm thành máy thành viên. Nhóm cũ chưa ai đăng nhập vẫn chạy như cũ. Người chơi không bao giờ phải đăng nhập để trả tiền."],
         ]
           .map(
@@ -3609,6 +4151,7 @@
       const page = e.target.closest("[data-admin-page]");
       if (page) return openAdminPage(page.dataset.adminPage);
       if (e.target.closest("[data-admin-page-back]")) return closeAdminPage();
+      if (onWave2AdminClick(e) !== false) return;
       const tubeBtn = e.target.closest("[data-tube-act]");
       if (tubeBtn) return tubeAct(tubeBtn);
       const tubeRow = e.target.closest("[data-tube-open]");
@@ -3634,6 +4177,14 @@
       if (del) return deleteAdminGroup(Number(del.dataset.groupDelete));
       if (e.target.closest("#admin-group-detail [data-pro-activate]")) return onProPanelClick(e);
       if (e.target.closest("[data-group-sort-active]")) { adminState.groupSort = "active"; return loadAdminGroups(); }
+    });
+    shell.addEventListener("submit", (e) => {
+      const ch = e.target.closest("[data-ch-form]");
+      const gb = e.target.closest("[data-gb-form]");
+      if (!ch && !gb) return;
+      e.preventDefault();
+      if (ch) saveChallengeForm(ch);
+      else saveRoundForm(gb);
     });
     shell.addEventListener("change", (e) => {
       if (e.target.matches("#admin-group-sort")) { adminState.groupSort = e.target.value; loadAdminGroups(); }

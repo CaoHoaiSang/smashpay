@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.56" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.56" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.56" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.56" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.57" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.57" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.57" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.57" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -346,6 +346,7 @@
            Khai xuân. Coloured ring = something new, grey = seen. Tích cầu is a row with a bar below. -->
       <div id="stats-rings" class="stats-rings hidden" aria-label="Tin của nhóm"></div>
       <div id="stats-points-row" class="stats-points-row hidden"></div>
+      <div id="stats-challenge-row" class="stats-points-row hidden"></div>
       <div class="card ranking-card" id="ranking-card">
         <div class="section-head ranking-head">
           <div>
@@ -1151,7 +1152,7 @@
         <h3 id="modal-stock-title"><img class="ico-title" src="/static/img/icons/tube.svg" alt="" aria-hidden="true" /> Kho cầu</h3>
         <button class="icon-close" data-close-modal="modal-stock" aria-label="Đóng">&times;</button>
       </div>
-      <div class="modal-body"><div id="shuttle-card" class="card shuttle-card hidden" aria-live="polite"></div></div>
+      <div class="modal-body"><div id="group-buy-order" class="gb-order hidden" aria-live="polite"></div><div id="shuttle-card" class="card shuttle-card hidden" aria-live="polite"></div></div>
     </div>
   </div>
   <div id="modal-host-pnl" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-host-pnl-title">
@@ -3477,6 +3478,32 @@
     </div>
   </div>
 
+    <!-- Đợt 2 (19/12/2026, owner approved mockups P, C, O): Hộ chiếu trình độ, Thử thách tháng, Mua chung cầu -->
+  <div id="modal-passport" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="passport-title">
+    <div class="modal-card sheet-form"><div class="modal-head"><img class="sf-head-ico" src="/static/img/icons/chart.svg" alt="" aria-hidden="true" /><h3 id="passport-title">Trình độ của bạn</h3>
+      <button type="button" class="icon-close" data-close-modal="modal-passport" aria-label="Đóng">&times;</button></div>
+      <div class="modal-body" id="passport-body"></div></div>
+  </div>
+  <div id="modal-passport-host" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="passport-host-title">
+    <div class="modal-card sheet-form"><div class="modal-head"><img class="sf-head-ico" src="/static/img/icons/chart.svg" alt="" aria-hidden="true" /><h3 id="passport-host-title">Trình độ</h3>
+      <button type="button" class="icon-close" data-close-modal="modal-passport-host" aria-label="Đóng">&times;</button></div>
+      <div class="modal-body" id="passport-host-body"></div></div>
+  </div>
+  <div id="modal-gb-edit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gb-edit-title">
+    <div class="modal-card sheet-form"><div class="modal-head"><img class="sf-head-ico" src="/static/img/icons/tube.svg" alt="" aria-hidden="true" /><h3 id="gb-edit-title">Giao tới</h3>
+      <button type="button" class="icon-close" data-close-modal="modal-gb-edit" aria-label="Đóng">&times;</button></div>
+      <div class="modal-body"><div id="gb-edit-body"></div><div class="modal-footer sf-foot"><button type="button" class="btn btn-primary sf-submit" data-gbe-save>Xong</button></div></div></div>
+  </div>
+  <div id="modal-challenge" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="challenge-title">
+    <div class="modal-card sheet-form"><div class="modal-head"><img class="sf-head-ico" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" /><h3 id="challenge-title">Thử thách tháng</h3>
+      <button type="button" class="icon-close" data-close-modal="modal-challenge" aria-label="Đóng">&times;</button></div>
+      <div class="modal-body" id="challenge-body"></div></div>
+  </div>
+  <div id="modal-group-buy" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="group-buy-title">
+    <div class="modal-card sheet-form"><div class="modal-head"><img class="sf-head-ico" src="/static/img/icons/tube.svg" alt="" aria-hidden="true" /><h3 id="group-buy-title">Mua chung cầu</h3>
+      <button type="button" class="icon-close" data-close-modal="modal-group-buy" aria-label="Đóng">&times;</button></div>
+      <div class="modal-body" id="group-buy-body"></div></div>
+  </div>
   <div id="modal-action-sheet" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="action-sheet-title">
     <div class="modal-card action-sheet-card">
       <div class="modal-head">
@@ -3622,8 +3649,8 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.56"></script>
-  <script src="/static/taste.js?v=5.56"></script>
-  <script src="/static/app.js?v=5.56"></script>
+  <script src="/static/vietqr.js?v=5.57"></script>
+  <script src="/static/taste.js?v=5.57"></script>
+  <script src="/static/app.js?v=5.57"></script>
 </body>
 </html>

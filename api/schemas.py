@@ -459,6 +459,7 @@ class FeaturesConfigIn(BaseModel):
     host_login: bool = False
     autopay: bool = False
     tiktok_shop: bool = False  # 19/12/2026: "Xem trên TikTok Shop" (api/tiktok_links.py)
+    group_buy: bool = False  # Đợt 2 (19/12/2026): Mua chung cầu theo thùng (api/routes_group_buy.py)
     deeplink_template: str = Field(default="", max_length=300)
 
 
@@ -558,6 +559,8 @@ class SignupEntryIn(BaseModel):
     level: LevelCode = ""
     # Đợt 8.10: friends coming along (names may be blank: "Bạn của <tên>"). One seat each.
     companions: List[str] = Field(default_factory=list, max_length=3)
+    # Đợt 2: send the logged-in player's Hộ chiếu trình độ to this group's host (their choice).
+    passport: bool = False
 
 
 class SignupCancelIn(BaseModel):
