@@ -17,11 +17,20 @@ who could have come, or fewer than 3 transfers due. Nothing is guessed.
 
 The board starts again every month (Vietnam dates). Awards are shuttles for Tích cầu: places
 1, 2 and 3 get 6, 4 and 2 when at least 5 groups are on the month's public board.
+
+Evidence (evidence.py, 19/12/2026): an evening counts only with 4 QR check-ins from different
+phones, "Đi đều" counts a member's own QR check-in, "Trả đúng hạn" only transfers with proof
+(the payer's confirmed report or SePay) — a host's tick is left out. A group joins the board
+after LEAGUE_MIN_AGE_DAYS days with LEAGUE_MIN_DEVICES phones; groups sharing most of their
+phones are one cluster: they count once towards the 5 and only the best of them can win.
+Awards wait for the site owner's approval before they reach Tích cầu.
 """
 
 from datetime import date, timedelta
 from math import ceil
 from typing import Any, Dict, Iterable, List, Optional
+
+import evidence as ev
 
 SESSION_CAP = 12  # evenings that count in a month (3 a week)
 WEEK_CAP = 3
@@ -69,10 +78,17 @@ def closes_on(month: str) -> date:
     return last + timedelta(days=SETTLE_DAYS + 1)
 
 
-def counted_sessions(sessions: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """sessions: {id, day, players: [member ids], spent} -> real evenings, one a day, 3 a week, 12 a month."""
+def counted_sessions(sessions: Iterable[Dict[str, Any]], min_devices: int = 0) -> List[Dict[str, Any]]:
+    """sessions: {id, day, players: [member ids], spent, devices} -> real evenings, one a day, 3 a
+    week, 12 a month. min_devices: QR check-ins from different phones an evening needs."""
     real = sorted(
-        (s for s in sessions if len(set(s.get("players") or [])) >= MIN_PLAYERS and int(s.get("spent") or 0) > 0),
+        (
+            s
+            for s in sessions
+            if len(set(s.get("players") or [])) >= MIN_PLAYERS
+            and int(s.get("spent") or 0) > 0
+            and int(s.get("devices") or 0) >= min_devices
+        ),
         key=lambda s: (s["day"], s["id"]),
     )
     days, weeks, out = set(), {}, []
@@ -91,12 +107,15 @@ def group_month(
     regulars: Iterable[Dict[str, Any]],
     transfers: Iterable[Dict[str, Any]],
     today: date,
+    facts: Optional[Dict[str, int]] = None,
+    min_devices: int = 0,
 ) -> Dict[str, Any]:
     """One group's month.
 
-    regulars: {id, joined: date}; transfers: {session_id, paid_day: date | None}.
+    regulars: {id, joined: date}; transfers: {session_id, paid_day: date | None};
+    facts: {age_days, devices} for the evidence bar (None = not checked).
     """
-    counted = counted_sessions(sessions)
+    counted = counted_sessions(sessions, min_devices)
     days = {s["id"]: s["day"] for s in counted}
     came: Dict[int, int] = {}
     for s in counted:
@@ -133,6 +152,11 @@ def group_month(
         missing.append("regulars")
     if due < MIN_TRANSFERS:
         missing.append("transfers")
+    if facts is not None:
+        if int(facts.get("age_days") or 0) < ev.LEAGUE_MIN_AGE_DAYS:
+            missing.append("age")
+        if int(facts.get("devices") or 0) < ev.LEAGUE_MIN_DEVICES:
+            missing.append("devices")
 
     parts = {
         "sessions": WEIGHTS["sessions"] * min(len(counted), SESSION_CAP) / SESSION_CAP,
@@ -181,10 +205,23 @@ def place_among(board: List[Dict[str, Any]], mine: Dict[str, Any]) -> Optional[i
     return ahead + 1
 
 
-def awards(board: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    if len(board) < MIN_BOARD_FOR_AWARDS:
+def awards(board: List[Dict[str, Any]], cluster_of: Optional[Dict[int, int]] = None) -> List[Dict[str, Any]]:
+    """Places 1–3 when at least MIN_BOARD_FOR_AWARDS clusters are on the board. In a cluster only
+    its best-placed group can win; the places below it are not handed down."""
+    cluster_of = cluster_of or {}
+    root = lambda gid: cluster_of.get(gid, gid)
+    if len({root(e["group_id"]) for e in board}) < MIN_BOARD_FOR_AWARDS:
         return []
-    return [{"group_id": e["group_id"], "rank": e["rank"], "points": AWARDS[e["rank"]]} for e in board if e["rank"] in AWARDS]
+    seen, out = set(), []
+    for e in board:
+        if e["rank"] not in AWARDS:
+            continue
+        r = root(e["group_id"])
+        if r in seen:
+            continue
+        seen.add(r)
+        out.append({"group_id": e["group_id"], "rank": e["rank"], "points": AWARDS[e["rank"]]})
+    return out
 
 
 def clean_name(name: str) -> str:

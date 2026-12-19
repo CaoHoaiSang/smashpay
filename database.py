@@ -225,6 +225,7 @@ def init_db() -> None:
         _ensure_advisor_product_tables(cur)
         _ensure_advisor_image_tables(cur)
         _ensure_advisor_tiktok_tables(cur)
+        _ensure_evidence_columns(cur)
         _attach_legacy_rows(cur)
 
 
@@ -355,6 +356,32 @@ def _ensure_advisor_product_tables(cur) -> None:
         """
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_advisor_products_status ON advisor_products(status, kind)")
+
+
+def _ensure_evidence_columns(cur) -> None:
+    """19/12/2026 (evidence.py): a tube order keeps one-way keys of the phone number and the
+    address after delivery wipes them (one tube per number / address in 30 days) and the
+    account that asked; a Thi đua award counts only once the site owner approved it
+    (awards from before this change were approved by the old rule)."""
+    cur.execute("PRAGMA table_info(shuttle_redemptions)")
+    cols = {r[1] for r in cur.fetchall()}
+    if cols:
+        for name, ddl in (
+            ("phone_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("address_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("account_id", "INTEGER DEFAULT NULL"),
+            ("approved_at", "TEXT DEFAULT NULL"),
+        ):
+            if name not in cols:
+                cur.execute(f"ALTER TABLE shuttle_redemptions ADD COLUMN {name} {ddl}")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_shuttle_redemptions_phone ON shuttle_redemptions(phone_hash)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_shuttle_redemptions_address ON shuttle_redemptions(address_hash)")
+    cur.execute("PRAGMA table_info(league_awards)")
+    cols = {r[1] for r in cur.fetchall()}
+    if cols and "approved_at" not in cols:
+        cur.execute("ALTER TABLE league_awards ADD COLUMN approved_at TEXT DEFAULT NULL")
+        cur.execute("UPDATE league_awards SET approved_at = created_at")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_checkins_device_hash ON session_checkins(device_hash)")
 
 
 def _ensure_advisor_tiktok_tables(cur) -> None:

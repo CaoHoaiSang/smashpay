@@ -5,19 +5,23 @@ never a person's name or an internal id. GET /api/league/mine shows a group its 
 and where it would stand, joined or not. PUT /api/league/join is the host's switch.
 
 Scores are rebuilt from the sessions every time (like Elo). Only the shuttles a finished
-month's top groups won are stored (league_awards); they join the group's Tích cầu.
+month's top groups won are stored (league_awards); they join the group's Tích cầu once the
+site owner approved them (GET /api/admin/league-awards, POST …/{month}/approve,
+POST …/{month}/{group_id}/drop). What counts is in league.py and evidence.py.
 """
 
 import hashlib
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+import evidence as ev
 import league
 import shuttle_points as sp
-from api.deps import require_access, require_owner
+from api import evidence_data as evd
+from api.deps import require_access, require_admin, require_admin_write, require_owner
 from api.schemas import LeagueJoinIn
 from database import db_cursor
 from monetization import VN_TZ, feature_on, record_monetization_event, today_vn
@@ -83,22 +87,30 @@ def group_month(cur, group_id: int, month: str, today: date) -> Dict[str, Any]:
     for r in cur.fetchall():
         day = _day(r["played_at"])
         if day:
-            sessions.append({"id": int(r["id"]), "day": day, "spent": int(r["spent"] or 0), "players": []})
+            sessions.append({"id": int(r["id"]), "day": day, "spent": int(r["spent"] or 0), "players": [], "devices": 0})
     by_id = {s["id"]: s for s in sessions}
     transfers: List[Dict[str, Any]] = []
     if by_id:
+        # Who came = whose own QR check-in counts; how many phones checked in.
+        devices = evd.session_devices(cur, by_id)
+        for sid, members in evd.session_members(cur, by_id).items():
+            by_id[sid]["players"] = sorted(members)
+        for sid, phones in devices.items():
+            by_id[sid]["devices"] = len(phones)
+        proven = evd.proven_transfers(cur, by_id)
         marks = ",".join("?" for _ in by_id)
-        cur.execute(f"SELECT session_id, member_id FROM session_participants WHERE session_id IN ({marks})", tuple(by_id))
-        for r in cur.fetchall():
-            by_id[int(r["session_id"])]["players"].append(int(r["member_id"]))
         cur.execute(
-            f"SELECT session_id, is_paid, paid_at FROM settlements WHERE amount > 0 AND session_id IN ({marks})",
+            f"SELECT session_id, from_member_id, to_member_id, is_paid, paid_at FROM settlements WHERE amount > 0 AND session_id IN ({marks})",
             tuple(by_id),
         )
         for r in cur.fetchall():
             paid = _paid_day(r["paid_at"]) if int(r["is_paid"] or 0) else None
-            if int(r["is_paid"] or 0) and paid is None:
-                paid = today  # marked paid with no time: count it from now on, never as early
+            if int(r["is_paid"] or 0):
+                key = (int(r["session_id"]), int(r["from_member_id"]), int(r["to_member_id"]))
+                if key not in proven:
+                    continue  # ticked by the host only: no proof either way, left out
+                if paid is None:
+                    paid = today  # marked paid with no time: count it from now on, never as early
             transfers.append({"session_id": int(r["session_id"]), "paid_day": paid})
     cur.execute(
         "SELECT id, created_at FROM members WHERE group_id = ? AND is_regular = 1 AND is_active = 1",
@@ -109,7 +121,15 @@ def group_month(cur, group_id: int, month: str, today: date) -> Dict[str, Any]:
         joined = _day(r["created_at"]) or first
         if joined <= last:
             regulars.append({"id": int(r["id"]), "joined": joined})
-    return league.group_month(sessions, regulars, transfers, today)
+    end = min(today, last)
+    cur.execute("SELECT created_at FROM groups WHERE id = ?", (group_id,))
+    row = cur.fetchone()
+    born = _day(row["created_at"]) if row else None
+    facts = {
+        "age_days": (end - born).days if born else 0,
+        "devices": len(evd.group_devices(cur, [group_id], end - timedelta(days=ev.LOOKBACK_DAYS)).get(group_id, ())),
+    }
+    return league.group_month(sessions, regulars, transfers, today, facts=facts, min_devices=ev.MIN_CHECKINS)
 
 
 def board(cur, month: str, today: date, joined_by: Optional[date] = None) -> List[Dict[str, Any]]:
@@ -126,6 +146,12 @@ def board(cur, month: str, today: date, joined_by: Optional[date] = None) -> Lis
         stats = group_month(cur, int(g["id"]), month, today)
         entries.append({**stats, "group_id": int(g["id"]), "name": league.clean_name(g["name"])})
     ranked = league.rank(entries)
+    if ranked:
+        _, last = league.month_bounds(month)
+        end = min(today, last)
+        phones = evd.group_devices(cur, [e["group_id"] for e in ranked], end - timedelta(days=ev.LOOKBACK_DAYS))
+        roots = ev.clusters(phones)
+        ranked = [{**e, "cluster": roots.get(e["group_id"], e["group_id"])} for e in ranked]
     _cache[cache_key] = (time.monotonic(), ranked)
     return ranked
 
@@ -157,7 +183,7 @@ def close_months(cur, today: Optional[date] = None) -> None:
         ranked = board(cur, target, today, joined_by=last)
         names = {e["group_id"]: e for e in ranked}
         now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
-        for a in league.awards(ranked):
+        for a in league.awards(ranked, {e["group_id"]: e.get("cluster", e["group_id"]) for e in ranked}):
             e = names[a["group_id"]]
             cur.execute(
                 """
@@ -178,7 +204,7 @@ def close_months(cur, today: Optional[date] = None) -> None:
 
 def league_points(cur, group_id: int) -> int:
     """Shuttles the group won in the board (for Tích cầu)."""
-    cur.execute("SELECT COALESCE(SUM(points), 0) AS n FROM league_awards WHERE group_id = ?", (group_id,))
+    cur.execute("SELECT COALESCE(SUM(points), 0) AS n FROM league_awards WHERE group_id = ? AND approved_at IS NOT NULL", (group_id,))
     return int(cur.fetchone()["n"] or 0)
 
 
@@ -211,12 +237,18 @@ def _rules() -> Dict[str, Any]:
         "on_time_days": league.ON_TIME_DAYS,
         "awards": {str(k): v for k, v in league.AWARDS.items()},
         "min_board": league.MIN_BOARD_FOR_AWARDS,
+        "min_checkins": ev.MIN_CHECKINS,
+        "min_age_days": ev.LEAGUE_MIN_AGE_DAYS,
+        "min_devices": ev.LEAGUE_MIN_DEVICES,
         "awards_from": sp.count_from().strftime("%Y-%m"),
     }
 
 
 def _winners(cur, month: str) -> List[Dict[str, Any]]:
-    cur.execute("SELECT rank, points, name, group_id FROM league_awards WHERE month = ? ORDER BY rank, name", (month,))
+    cur.execute(
+        "SELECT rank, points, name, group_id FROM league_awards WHERE month = ? AND approved_at IS NOT NULL ORDER BY rank, name",
+        (month,),
+    )
     return [{"rank": int(r["rank"]), "points": int(r["points"]), "name": r["name"], "key": _key(int(r["group_id"]))} for r in cur.fetchall()]
 
 
@@ -236,7 +268,7 @@ def league_board(month: Optional[str] = Query(default=None)):
             "closes_on": league.closes_on(month).isoformat(),
             "groups": len(ranked),
             "rows": [_public_row(e) for e in ranked[:BOARD_ROWS]],
-            "awards_ready": len(ranked) >= league.MIN_BOARD_FOR_AWARDS,
+            "awards_ready": len({e.get("cluster", e["group_id"]) for e in ranked}) >= league.MIN_BOARD_FOR_AWARDS,
             "winners": _winners(cur, month),
             "last_month": last_month,
             "last_winners": _winners(cur, last_month) if month != last_month else [],
@@ -260,10 +292,13 @@ def league_mine(month: Optional[str] = Query(default=None), access: Dict[str, An
         on_board = next((e for e in ranked if e["group_id"] == gid), None)
         others = [e for e in ranked if e["group_id"] != gid]
         cur.execute(
-            "SELECT month, rank, points FROM league_awards WHERE group_id = ? ORDER BY month DESC LIMIT 6",
+            "SELECT month, rank, points, approved_at FROM league_awards WHERE group_id = ? ORDER BY month DESC LIMIT 6",
             (gid,),
         )
-        history = [{"month": r["month"], "rank": int(r["rank"]), "points": int(r["points"])} for r in cur.fetchall()]
+        history = [
+            {"month": r["month"], "rank": int(r["rank"]), "points": int(r["points"]), "approved": r["approved_at"] is not None}
+            for r in cur.fetchall()
+        ]
         return {
             "month": month,
             "name": league.clean_name(g["name"]) if g else "",
@@ -280,7 +315,7 @@ def league_mine(month: Optional[str] = Query(default=None), access: Dict[str, An
             "would_rank": None if on_board else league.place_among(others, mine),
             "board_size": len(ranked) + (0 if on_board or not mine["ranked"] else 1),
             "awards": history,
-            "points_total": sum(h["points"] for h in history),
+            "points_total": sum(h["points"] for h in history if h["approved"]),
             "rules": _rules(),
         }
 
@@ -302,3 +337,57 @@ def league_join(payload: LeagueJoinIn, access: Dict[str, Any] = Depends(require_
             record_monetization_event(cur, "league_join", "on" if payload.on else "off", group_id=gid)
     clear_cache()
     return {"joined": bool(payload.on)}
+
+
+# ---------- Site owner: approve a month's awards before they reach Tích cầu ----------
+
+
+@router.get("/api/admin/league-awards")
+def admin_league_awards(_: str = Depends(require_admin)):
+    with db_cursor() as cur:
+        close_months(cur)
+        cur.execute(
+            """
+            SELECT month, group_id, rank, points, score, name, created_at, approved_at FROM league_awards
+            WHERE approved_at IS NULL OR approved_at >= datetime('now', 'localtime', '-60 days')
+            ORDER BY month DESC, rank, group_id LIMIT 60
+            """
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+        months: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            m = months.setdefault(r["month"], {"month": r["month"], "pending": False, "awards": []})
+            m["pending"] = m["pending"] or r["approved_at"] is None
+            m["awards"].append({k: r[k] for k in ("group_id", "rank", "points", "score", "name", "approved_at")})
+        today = today_vn()
+        for m in months.values():
+            if m["pending"]:
+                # How many separate clusters stood on that month's board (the 5-cluster threshold).
+                _, last = league.month_bounds(m["month"])
+                ranked = board(cur, m["month"], today, joined_by=last)
+                m["clusters"] = len({e.get("cluster", e["group_id"]) for e in ranked})
+    return {"months": list(months.values())}
+
+
+@router.post("/api/admin/league-awards/{month}/approve")
+def admin_approve_league(month: str, _: str = Depends(require_admin_write)):
+    now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    with db_cursor() as cur:
+        cur.execute("UPDATE league_awards SET approved_at = ? WHERE month = ? AND approved_at IS NULL", (now, month))
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Tháng này không có thưởng chờ duyệt.")
+        record_monetization_event(cur, "league_award", "approve")
+    clear_cache()
+    return {"ok": True}
+
+
+@router.post("/api/admin/league-awards/{month}/{group_id}/drop")
+def admin_drop_league(month: str, group_id: int, _: str = Depends(require_admin_write)):
+    """Leave one place out (the place is not handed down). Only before approval."""
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM league_awards WHERE month = ? AND group_id = ? AND approved_at IS NULL", (month, group_id))
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Không có thưởng chờ duyệt này.")
+        record_monetization_event(cur, "league_award", "drop", group_id=group_id)
+    clear_cache()
+    return {"ok": True}

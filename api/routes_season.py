@@ -8,22 +8,26 @@ GET  /api/shuttle-points                   every device: shuttles earned, who co
 POST /api/shuttle-points/redeem            owner: ask for a real tube (behind the owner's switch
                                            features.shuttle_redeem_orders, off by default)
 POST /api/shuttle-points/redemptions/{id}/cancel   owner, while pending
-GET  /api/admin/redemptions                site owner: requests to deliver
+GET  /api/admin/redemptions                site owner: requests to deliver, each with the evidence
+                                           checks (evidence.py) and `ready` when all pass
 POST /api/admin/redemptions/{id}/deliver   site owner: delivered -> contact wiped, tube in Kho cầu
-POST /api/admin/redemptions/{id}/cancel    site owner: cancelled -> contact wiped, points back
+POST /api/admin/redemptions/{id}/cancel    site owner ("Không giao"): declined -> contact wiped, points back
+POST /api/admin/redemptions/{id}/approve   site owner ("Vẫn giao"): looked at the checks, will ship
 """
 
 import secrets
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+import evidence as ev
 import khai_xuan
 import shuttle_points as sp
-from api.deps import require_access, require_admin, require_admin_write, require_owner
+from api import evidence_data as evd
+from api.deps import login_account_id, require_access, require_admin, require_admin_write, require_owner
 from api.routes_league import close_months, league_points
 from database import db_cursor
 from monetization import VN_TZ, feature_on, record_monetization_event, today_vn
@@ -201,6 +205,30 @@ def lucky_spin(session_id: int, access: Dict[str, Any] = Depends(require_owner))
 # ---------- Tích cầu cho cả nhóm ----------
 
 
+def _referrals(cur, group_id: int, start: date) -> int:
+    """Groups this group brought in that played a counted session with FRESH_DEVICES phones never
+    seen in this group (a group split off from this one is not a new group)."""
+    cur.execute("SELECT id FROM groups WHERE referred_by = ? AND id != ?", (group_id, group_id))
+    referred = [int(r["id"]) for r in cur.fetchall()]
+    if not referred:
+        return 0
+    mine = evd.group_devices(cur, [group_id], date(2000, 1, 1)).get(group_id, set())
+    count = 0
+    for gid in referred:
+        cur.execute(
+            """
+            SELECT s.id FROM sessions s WHERE s.group_id = ? AND s.status = 'settled' AND s.is_template = 0
+              AND substr(s.played_at, 1, 10) >= ?
+              AND (SELECT COUNT(*) FROM session_participants p WHERE p.session_id = s.id) >= ?
+            """,
+            (gid, start.isoformat(), sp.MIN_PLAYERS),
+        )
+        devices = evd.session_devices(cur, [int(r["id"]) for r in cur.fetchall()])
+        if any(len(d) >= ev.MIN_CHECKINS and ev.fresh(d, mine) >= ev.FRESH_DEVICES for d in devices.values()):
+            count += 1
+    return count
+
+
 def _points_state(cur, group_id: int, owner: bool) -> Dict[str, Any]:
     cur.execute(
         "SELECT id, played_at, status FROM sessions WHERE group_id = ? AND is_template = 0 ORDER BY id DESC LIMIT ?",
@@ -217,31 +245,31 @@ def _points_state(cur, group_id: int, owner: bool) -> Dict[str, Any]:
     players: Dict[int, List[int]] = {}
     for r in cur.fetchall():
         players.setdefault(int(r["session_id"]), []).append(int(r["member_id"]))
+    start = sp.count_from()
+    today = today_vn()
+    recent_ids = [int(r["id"]) for r in rows if (_day(r["played_at"]) or start) >= start]
+    devices = evd.session_devices(cur, recent_ids)
     sessions = []
     for r in rows:
         day = _day(r["played_at"])
         if day:
-            sessions.append({"id": int(r["id"]), "day": day, "settled": r["status"] == "settled", "players": players.get(int(r["id"]), [])})
+            sid = int(r["id"])
+            sessions.append({
+                "id": sid,
+                "day": day,
+                "settled": r["status"] == "settled",
+                "players": players.get(sid, []),
+                "devices": len(devices.get(sid, ())),
+            })
     doubles = set()
     for season in khai_xuan.load_seasons():
         first = _khai_xuan_session(cur, group_id, season)
         if first:
             doubles.add(int(first["id"]))
-    extra = (lambda sid: sp.extra_roll(group_id, sid)) if feature_on("prize_draw") else None
-    start = sp.count_from()
-    counted = sp.counted_sessions(sessions, doubles, extra, start)
-    cur.execute(
-        """
-        SELECT COUNT(*) AS n FROM groups g WHERE g.referred_by = ? AND EXISTS (
-            SELECT 1 FROM sessions s WHERE s.group_id = g.id AND s.status = 'settled' AND s.is_template = 0
-              AND substr(s.played_at, 1, 10) >= ?
-              AND (SELECT COUNT(*) FROM session_participants p WHERE p.session_id = s.id) >= ?)
-        """,
-        (group_id, start.isoformat(), sp.MIN_PLAYERS),
-    )
-    referrals = int(cur.fetchone()["n"] or 0)
+    counted = sp.counted_sessions(sessions, doubles, start)
+    referrals = _referrals(cur, group_id, start)
     close_months(cur)
-    total = sp.tally(counted, referrals, league=league_points(cur, group_id))
+    total = sp.tally(counted, referrals, league=league_points(cur, group_id), today=today)
     cur.execute(
         "SELECT COALESCE(SUM(cost), 0) AS n FROM shuttle_redemptions WHERE group_id = ? AND status IN ('pending', 'delivered')",
         (group_id,),
@@ -256,7 +284,7 @@ def _points_state(cur, group_id: int, owner: bool) -> Dict[str, Any]:
         ),
         key=lambda c: (-c["milli"], c["name"]),
     )
-    this_week = sp.week_key(today_vn())
+    this_week = sp.week_key(today)
     cur.execute(
         """
         SELECT id, tube, cost, status, created_at, closed_at, recipient, phone, address, note
@@ -272,6 +300,16 @@ def _points_state(cur, group_id: int, owner: bool) -> Dict[str, Any]:
             # Delivery details are for the owner and only until the tube is delivered.
             item.update({"recipient": r["recipient"], "phone": r["phone"], "address": r["address"], "note": r["note"]})
         redemptions.append(item)
+    recent = sp.statuses(sessions, counted, today, start)
+    for item in recent:
+        item["double"] = item["session_id"] in doubles
+        if item["status"] == "unpaid":
+            # "Còn 2 bạn chưa trả tiền": a count only, never who.
+            cur.execute(
+                "SELECT COUNT(DISTINCT from_member_id) AS n FROM settlements WHERE session_id = ? AND COALESCE(is_paid, 0) = 0",
+                (item["session_id"],),
+            )
+            item["owing"] = int(cur.fetchone()["n"] or 0)
     return {
         "total": total["total"],
         "earned": total["earned"],
@@ -279,16 +317,16 @@ def _points_state(cur, group_id: int, owner: bool) -> Dict[str, Any]:
         "league": total["league"],
         "referrals": min(referrals, sp.REFERRAL_CAP),
         "sessions": total["sessions"],
-        **sp.progress(total["total"], spent),
+        **sp.progress(total["total"], spent, total["waiting"]),
         "contributors": contributors,
         "this_week": sum(1 for s in counted if s["week"] == this_week),
         "week_cap": sp.WEEK_CAP,
         "counted_from": start.isoformat(),
         "min_players": sp.MIN_PLAYERS,
-        "recent": [
-            {"session_id": s["id"], "date": s["day"].isoformat(), "points": s["points"], "players": len(s["players"]), "double": s["id"] in doubles}
-            for s in counted[-5:][::-1]
-        ],
+        "min_checkins": ev.MIN_CHECKINS,
+        "vest_days": ev.VEST_DAYS,
+        "repeat_days": ev.REPEAT_DAYS,
+        "recent": recent,
         "tubes": {str(size): cost for size, cost in sp.TUBES.items()},
         "redeem_open": feature_on("shuttle_redeem_orders"),
         "redemptions": redemptions,
@@ -301,32 +339,121 @@ def shuttle_points_state(access: Dict[str, Any] = Depends(require_access)):
         return _points_state(cur, access["group_id"], access.get("role") == "owner")
 
 
+def _claimed_name(cur, group_id: int, account_id: Optional[int]) -> Optional[Dict[str, Any]]:
+    """The name this account holds in the group (approved by the host), or None."""
+    if not account_id:
+        return None
+    cur.execute(
+        """
+        SELECT m.name, c.decided_at FROM name_claims c JOIN members m ON m.id = c.member_id
+        WHERE c.group_id = ? AND c.account_id = ? AND c.status = 'approved' ORDER BY c.id DESC LIMIT 1
+        """,
+        (group_id, account_id),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    day = _day(row["decided_at"])
+    return {"name": row["name"], "since": f"{day.day}/{day.month}" if day else ""}
+
+
+def _repeat(cur, kind: str, key: str, before: str, skip_id: int = 0) -> Optional[Dict[str, Any]]:
+    """An earlier tube (any group) to the same phone number / address within REPEAT_DAYS."""
+    if not key:
+        return None
+    try:
+        since = (date.fromisoformat(str(before)[:10]) - timedelta(days=ev.REPEAT_DAYS)).isoformat()
+    except ValueError:
+        since = (today_vn() - timedelta(days=ev.REPEAT_DAYS)).isoformat()
+    cur.execute(
+        f"""
+        SELECT id, group_id, created_at FROM shuttle_redemptions
+        WHERE {kind}_hash = ? AND id != ? AND status IN ('pending', 'delivered') AND substr(created_at, 1, 10) >= ? AND created_at <= ?
+        ORDER BY id DESC LIMIT 1
+        """,
+        (key, skip_id, since, before),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    day = _day(row["created_at"])
+    return {"group_id": int(row["group_id"]), "day": f"{day.day}/{day.month}" if day else ""}
+
+
 @router.post("/api/shuttle-points/redeem", status_code=201)
-def redeem_points(payload: RedeemIn, access: Dict[str, Any] = Depends(require_owner)):
+def redeem_points(payload: RedeemIn, request: Request, access: Dict[str, Any] = Depends(require_owner)):
     if not feature_on("shuttle_redeem_orders"):
         raise HTTPException(status_code=403, detail="Đổi ống cầu sắp mở — SmashPay đang tìm shop giao cầu. Quả đã tích vẫn giữ nguyên.")
     group_id = access["group_id"]
+    account_id = login_account_id(request)
     with db_cursor() as cur:
+        if not _claimed_name(cur, group_id, account_id):
+            raise HTTPException(
+                status_code=403,
+                detail="Người gửi yêu cầu đổi ống phải đăng nhập và đã nhận tên trong nhóm (Nhóm → Thành viên → “Đây là tôi”).",
+            )
         cur.execute("SELECT 1 FROM shuttle_redemptions WHERE group_id = ? AND status = 'pending'", (group_id,))
         if cur.fetchone():
             raise HTTPException(status_code=409, detail="Nhóm đang có 1 yêu cầu đổi chờ giao. Đợi giao xong rồi đổi tiếp nhé.")
+        phone_key = ev.fingerprint("phone", payload.phone)
+        address_key = ev.fingerprint("address", payload.address)
+        now = _now()
+        for kind, key, label in (("phone", phone_key, "Số điện thoại"), ("address", address_key, "Địa chỉ")):
+            if _repeat(cur, kind, key, now):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{label} này đã nhận 1 ống cầu trong {ev.REPEAT_DAYS} ngày qua. Mỗi số điện thoại, mỗi địa chỉ nhận 1 ống / {ev.REPEAT_DAYS} ngày.",
+                )
         state = _points_state(cur, group_id, True)
         cost = sp.TUBES[payload.tube]
         if state["available"] < cost:
-            raise HTTPException(status_code=409, detail=f"Cần {cost} quả để đổi ống {payload.tube} — nhóm đang có {state['available']} quả.")
+            wait = f" ({state['waiting']} quả đang chờ đủ {ev.VEST_DAYS} ngày)" if state.get("waiting") else ""
+            raise HTTPException(status_code=409, detail=f"Cần {cost} quả để đổi ống {payload.tube} — nhóm đang có {state['available']} quả đổi được{wait}.")
         try:
             cur.execute(
                 """
-                INSERT INTO shuttle_redemptions (group_id, tube, cost, recipient, phone, address, note, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO shuttle_redemptions (group_id, tube, cost, recipient, phone, address, note, created_at, phone_hash, address_hash, account_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (group_id, payload.tube, cost, payload.recipient.strip(), payload.phone.strip(), payload.address.strip(), payload.note.strip(), _now()),
+                (group_id, payload.tube, cost, payload.recipient.strip(), payload.phone.strip(), payload.address.strip(), payload.note.strip(), now,
+                 phone_key, address_key, account_id),
             )
         except sqlite3.IntegrityError:
             # Two orders at the same moment: the unique index lets only one through.
             raise HTTPException(status_code=409, detail="Nhóm đang có 1 yêu cầu đổi chờ giao. Đợi giao xong rồi đổi tiếp nhé.")
         record_monetization_event(cur, "shuttle_points", f"redeem_{payload.tube}", group_id=group_id)
         return _points_state(cur, group_id, True)
+
+
+def _review(cur, row) -> Dict[str, Any]:
+    """Evidence checks for one pending tube order (site owner only; never shown to the group)."""
+    group_id = int(row["group_id"])
+    today = today_vn()
+    since = today - timedelta(weeks=ev.REVIEW_WEEKS)
+    cur.execute(
+        """
+        SELECT s.id, s.played_at, s.status FROM sessions s
+        WHERE s.group_id = ? AND s.is_template = 0 AND substr(s.played_at, 1, 10) >= ?
+        """,
+        (group_id, since.isoformat()),
+    )
+    sessions = [(int(r["id"]), r["status"]) for r in cur.fetchall()]
+    devices = evd.session_devices(cur, [sid for sid, _ in sessions])
+    counted = [len(devices.get(sid, ())) for sid, status in sessions if status == "settled" and len(devices.get(sid, ())) >= ev.MIN_CHECKINS]
+    every = set().union(*devices.values()) if devices else set()
+    info = {
+        "sessions": len(counted),
+        "min_devices": min(counted) if counted else 0,
+        "max_devices": max(counted) if counted else 0,
+        "devices": len(every),
+        "conflicts": evd.conflict_count(cur, group_id, since),
+        "recipient": _claimed_name(cur, group_id, row["account_id"] if "account_id" in row.keys() else None),
+        "repeat_phone": _repeat(cur, "phone", row["phone_hash"] or "", row["created_at"], int(row["id"])),
+        "repeat_address": _repeat(cur, "address", row["address_hash"] or "", row["created_at"], int(row["id"])),
+        "cluster": ev.shared_with(evd.neighbours(cur, group_id, today - timedelta(days=ev.LOOKBACK_DAYS)), group_id),
+    }
+    checks = ev.redemption_checks(info)
+    return {"checks": checks, "ready": ev.ready(checks)}
 
 
 def _close(cur, redemption_id: int, status: str, group_id: Optional[int] = None):
@@ -390,14 +517,30 @@ def admin_redemptions(_: str = Depends(require_admin)):
                 "note": r["note"],
                 "created_at": r["created_at"],
                 "closed_at": r["closed_at"],
+                "approved": bool(r["approved_at"]) if "approved_at" in r.keys() else False,
+                **(_review(cur, r) if r["status"] == "pending" else {}),
             }
             for r in cur.fetchall()
         ]
 
 
 @router.post("/api/admin/redemptions/{redemption_id}/{action}")
-def admin_close_redemption(redemption_id: int, action: Literal["deliver", "cancel"], _: str = Depends(require_admin_write)):
+def admin_close_redemption(
+    redemption_id: int, action: Literal["deliver", "cancel", "approve"], _: str = Depends(require_admin_write)
+):
+    """deliver: shipped. approve ("Vẫn giao"): the owner looked at the checks and will ship it.
+    cancel ("Không giao"): shuttles back to the group, which sees only "SmashPay sẽ liên hệ"."""
     with db_cursor() as cur:
-        row = _close(cur, redemption_id, "delivered" if action == "deliver" else "cancelled")
-        record_monetization_event(cur, "shuttle_points", action, group_id=int(row["group_id"]))
+        if action == "approve":
+            cur.execute(
+                "UPDATE shuttle_redemptions SET approved_at = ? WHERE id = ? AND status = 'pending'",
+                (_now(), redemption_id),
+            )
+            if not cur.rowcount:
+                raise HTTPException(status_code=404, detail="Không có yêu cầu đang chờ này.")
+            cur.execute("SELECT group_id FROM shuttle_redemptions WHERE id = ?", (redemption_id,))
+            group_id = int(cur.fetchone()["group_id"])
+        else:
+            group_id = int(_close(cur, redemption_id, "delivered" if action == "deliver" else "declined")["group_id"])
+        record_monetization_event(cur, "shuttle_points", action, group_id=group_id)
         return {"ok": True}

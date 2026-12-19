@@ -13,8 +13,8 @@ from referral_gift import progress, real_days
 TODAY = date(2027, 3, 10)
 
 
-def _s(created, people=4, total=200000, played=None):
-    return {"created": created, "played": played or created, "people": people, "total": total}
+def _s(created, people=4, total=200000, played=None, devices=4):
+    return {"created": created, "played": played or created, "people": people, "total": total, "devices": devices}
 
 
 class RealEveningsTest(unittest.TestCase):
@@ -26,6 +26,7 @@ class RealEveningsTest(unittest.TestCase):
             _s("2027-03-03", total=0),  # no money spent
             _s("2027-03-04", played="2027-04-01"),  # in the future
             _s("2027-03-05"),
+            _s("2027-03-06", devices=3),  # only 3 new phones checked in
         ]
         self.assertEqual(real_days(sessions, TODAY), 2)
         self.assertEqual(progress(sessions, 3, TODAY), {"done": 2, "need": 3, "ready": False})
@@ -60,8 +61,13 @@ def test_both_groups_get_the_gift_once(monkeypatch):
                 f"/api/sessions/{sid}/expenses", headers=auth(b),
                 json={"category": "court", "title": "Sân", "split_type": "equal_split", "payer_id": people[0], "total_amount": 240000, "participant_ids": people},
             )
-            with db_cursor() as cur:  # entered on that day, not all today
+            with db_cursor() as cur:  # entered on that day, not all today; everyone checked in with the QR
                 cur.execute("UPDATE sessions SET created_at = ? WHERE id = ?", (f"{day} 21:00:00", sid))
+                for mid in people:
+                    cur.execute(
+                        "INSERT INTO session_checkins (session_id, member_id, device_hash, checked_at, new_name, flag) VALUES (?, ?, ?, ?, 0, '')",
+                        (sid, mid, f"rg-{b_id}-{mid}", f"{day} 20:00:00"),
+                    )
 
         evening(6)
         evening(3)
