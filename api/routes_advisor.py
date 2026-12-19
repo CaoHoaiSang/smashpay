@@ -5,7 +5,8 @@ import threading
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
-from advisor import recommend, recommend_gear
+import practice_gear
+from advisor import recommend, recommend_gear, shop_search_url, wrap_link
 from api import advisor_images as images
 from api import advisor_products as products
 from api.deps import _advisor_limiter, _client_ip, require_admin, require_admin_write
@@ -182,11 +183,28 @@ def admin_run_images(_: str = Depends(require_admin_write)):
 
 @router.get("/api/training")
 def training_catalog():
-    """Góc tập luyện: focus areas and drills with short video links (TikTok first)."""
+    """Góc tập luyện: focus areas and drills with short video links (TikTok first).
+    gear: the names of the training gear for each focus (row "Đồ tập hỗ trợ phần này", which
+    opens Tư vấn → Đồ tập; no shop link here), only while Tư vấn is on."""
     settings = training_settings()
     social = settings.get("social") or {}
     return {
         "enabled": settings["enabled"],
         "focus": catalog(settings["videos"]) if settings["enabled"] else [],
         "channel": social.get("tiktok_url") or social.get("youtube_url") or "",
+        "gear": practice_gear.names_by_focus() if advisor_settings()["enabled"] else {},
     }
+
+
+@router.get("/api/advisor/practice")
+def advise_practice(request: Request):
+    """Tư vấn → Đồ tập: gear for the parts of Góc tập luyện, with the same drills, and for a
+    few problems with the gear itself. Shop links go through the owner's affiliate template."""
+    settings = _advisor_gate(request)
+    training = training_settings()
+    return practice_gear.catalog(
+        catalog(training["videos"]),
+        shop_search_url,
+        lambda url: wrap_link(url, settings["link_template"]),
+        drills=bool(training["enabled"]),
+    )

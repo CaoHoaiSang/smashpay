@@ -2764,6 +2764,7 @@ function discoverSubs() {
     { id: "dua", on: Boolean(features.open_discovery) }, // Thi đua giữa các nhóm (Đợt 9), same switch as Tìm kèo
     { id: "tin", on: true },
     { id: "tuvan", on: advisorEnabled() },
+    { id: "taiche", on: true }, // Tái chế (19/12/2026, mẫu T1–T2): ideas + ready TikTok searches, nothing sold
     { id: "uu", on: !groupIsPro() },
   ].filter((s) => s.on).map((s) => s.id);
 }
@@ -2802,6 +2803,7 @@ function setDiscoverSub(sub) {
   if (navState.discoverSub === "dua") renderDiscoverLeague();
   if (navState.discoverSub === "tin") renderDiscoverNews();
   if (navState.discoverSub === "tuvan") renderDiscoverAdvisor();
+  if (navState.discoverSub === "taiche") renderDiscoverRecycle();
   if (navState.discoverSub === "uu") renderDiscoverDeals();
 }
 
@@ -2846,9 +2848,115 @@ function renderDiscoverAdvisor() {
     <div class="advice-list">
       ${card("racket", "racket", "Chọn vợt", "Theo trình độ, lối đánh, sức tay và ngân sách", "mint")}
       ${card("shoe", "gear", "Giày · Cước · Cầu", "Giày hợp bàn chân, cước và độ căng, loại cầu", "peach")}
+      ${card("coach", "practice", "Đồ tập", "Đồ tập nhỏ cho đúng phần bạn đang tập, kèm bài tập", "sky")}
       ${card("rulebook", "rules", "Luật cầu lông", "Giao cầu, sân và vạch, lỗi hay gặp, luật 3×15", "lilac")}
     </div>`;
   renderTasteCard();
+}
+
+// ---------- Khám phá → Tái chế (19/12/2026, chủ web duyệt mẫu T1–T2) ----------
+// A broken racket, old shuttles, empty tubes, snapped strings: ideas with what they need,
+// three steps, a safety line and ready TikTok / YouTube searches (GET /api/recycle,
+// recycle.py). Nothing is sold here: no shop link, no affiliate.
+
+const recycleState = { data: null, busy: false, error: "", material: "all", open: "" };
+
+async function loadRecycle() {
+  if (recycleState.busy) return;
+  recycleState.busy = true;
+  try {
+    const res = await fetch("/api/recycle");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Chưa tải được, thử lại sau.");
+    recycleState.data = data;
+    recycleState.error = "";
+  } catch (err) {
+    recycleState.error = err.message || "Mất kết nối, thử lại nhé.";
+  } finally {
+    recycleState.busy = false;
+  }
+  renderDiscoverRecycle();
+}
+
+function recycleIdeaHtml(idea) {
+  const open = recycleState.open === idea.id;
+  const links = idea.searches && idea.searches.length ? coachDrillLinksHtml({ searches: idea.searches, youtube: idea.searches[0].youtube }) : "";
+  const body = open
+    ? `<div class="rc-body">
+        <ol class="rc-steps">${idea.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol>
+        ${idea.safety ? `<div class="rc-safe"><span aria-hidden="true">⚠</span><span>${escapeHtml(idea.safety)}</span></div>` : ""}
+        ${links}
+      </div>`
+    : "";
+  return `
+    <div class="taste-row is-fold${open ? " is-open" : ""}${idea.season ? " rc-season" : ""}" data-recycle-row="${escapeHtml(idea.id)}">
+      <button type="button" class="taste-row-open" data-recycle-idea="${escapeHtml(idea.id)}" aria-expanded="${open ? "true" : "false"}">
+        <span class="taste-row-ico"><img class="ico" src="/static/img/icons/${escapeHtml(idea.icon)}.svg" alt="" aria-hidden="true" /></span>
+        <span class="taste-row-main">
+          <small>${escapeHtml(idea.kicker)}</small>
+          <strong>${escapeHtml(idea.title)}</strong>
+          ${idea.line ? `<em>${escapeHtml(idea.line)}</em>` : ""}
+        </span>
+        <span class="taste-row-go" aria-hidden="true">›</span>
+      </button>
+      ${body}
+    </div>`;
+}
+
+function renderDiscoverRecycle() {
+  const pane = document.getElementById("discover-pane-taiche");
+  if (!pane) return;
+  if (!pane.dataset.bound) {
+    pane.dataset.bound = "1";
+    pane.addEventListener("click", onRecycleClick);
+  }
+  if (!recycleState.data) {
+    pane.innerHTML = recycleState.error
+      ? `<div class="advisor-load-error"><p>${escapeHtml(recycleState.error)}</p><button type="button" class="btn btn-primary btn-sm" data-recycle-retry>Thử lại</button></div>`
+      : `<p class="muted small">Đang tải…</p>`;
+    if (!recycleState.error) loadRecycle();
+    return;
+  }
+  const { materials = [], ideas = [] } = recycleState.data;
+  const pick = recycleState.material;
+  const shown = ideas.filter((i) => pick === "all" || i.material === pick);
+  pane.innerHTML = `
+    <p class="rc-intro">Vợt gãy, cầu hỏng đừng vội vứt — làm thành đồ kỷ niệm của nhóm. Bấm là TikTok tìm sẵn video hướng dẫn.</p>
+    <div class="rc-chips" role="group" aria-label="Đồ cũ">${materials
+      .map(
+        (m) =>
+          `<button type="button" class="advisor-chip${m.id === pick ? " active" : ""}" data-recycle-material="${escapeHtml(m.id)}" aria-pressed="${m.id === pick}">${escapeHtml(m.name)}</button>`
+      )
+      .join("")}</div>
+    <div class="taste-rows">${shown.map(recycleIdeaHtml).join("")}</div>
+    <p class="acc-note">SmashPay không bán đồ ở mục này — chỉ là ý tưởng và video tìm sẵn.</p>`;
+}
+
+function onRecycleClick(e) {
+  if (e.target.closest("[data-recycle-retry]")) {
+    recycleState.error = "";
+    return renderDiscoverRecycle();
+  }
+  const chip = e.target.closest("[data-recycle-material]");
+  if (chip) {
+    recycleState.material = chip.dataset.recycleMaterial;
+    recycleState.open = "";
+    trackMonetizationEvent("recycle", `material_${recycleState.material}`.slice(0, 40));
+    return renderDiscoverRecycle();
+  }
+  const row = e.target.closest("[data-recycle-idea]");
+  if (row) {
+    const id = row.dataset.recycleIdea;
+    recycleState.open = recycleState.open === id ? "" : id;
+    if (recycleState.open) trackMonetizationEvent("recycle", `idea_${id}`.slice(0, 40));
+    renderDiscoverRecycle();
+    if (recycleState.open) {
+      document.querySelector(`#discover-pane-taiche [data-recycle-row="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    return;
+  }
+  const video = e.target.closest("[data-train-video]");
+  if (video) trackMonetizationEvent("recycle", video.dataset.trainVideo === "youtube" ? "video_youtube" : "video_tiktok");
 }
 
 // ---------- Hồ sơ cầu lông của tôi (static/taste.js) ----------
@@ -3072,9 +3180,57 @@ function tasteExploreFocus(values) {
 
 function tasteDrillsHtml(focus) {
   return `<div class="taste-drills"><p class="taste-drills-lead">${escapeHtml(focus.why)}</p>${focus.drills
-    .map((dr) => `<article class="coach-drill"><h5>${escapeHtml(dr.title)}</h5><p>${escapeHtml(dr.how)}</p>${coachDrillLinksHtml(dr)}</article>`)
-    .join("")}</div>`;
+    .map((dr, i) => coachDrillCardHtml(dr, i))
+    .join("")}${practiceGearRowHtml(focus.id, "taste")}</div>`;
 }
+
+// One drill, the same card in Góc tập luyện, Hợp với bạn and Tư vấn → Đồ tập (mẫu B1–B4):
+// number, title, the technique's name in Vietnamese and English, how, ready TikTok searches.
+function coachDrillCardHtml(dr, i) {
+  return `
+    <article class="coach-drill">
+      <h5><span class="coach-drill-no">${i + 1}</span>${escapeHtml(dr.title)}</h5>
+      ${
+        dr.term
+          ? `<p class="coach-drill-term"><span>Tên kỹ thuật</span> <strong>${escapeHtml(dr.term)}</strong>${
+              dr.term_en ? ` <em lang="en">${escapeHtml(dr.term_en)}</em>` : ""
+            }</p>`
+          : ""
+      }
+      <p>${escapeHtml(dr.how)}</p>
+      ${coachDrillLinksHtml(dr)}
+    </article>`;
+}
+
+// "Đồ tập hỗ trợ phần này ›" under the drills of a focus: opens Tư vấn → Đồ tập on that focus.
+// No shop link here; only while Tư vấn is on (the server leaves gear empty otherwise).
+function practiceGearRowHtml(focusId, source) {
+  const gear = trainingState.data?.gear?.[focusId];
+  if (!gear || !Array.isArray(gear.names) || !gear.names.length || !advisorEnabled()) return "";
+  const icon = gear.icon === "socks" ? "/static/img/aff/socks.svg" : `/static/img/icons/${gear.icon}.svg`;
+  return `
+    <button type="button" class="gear-row" data-practice-open="${escapeHtml(focusId)}" data-practice-src="${escapeHtml(source)}">
+      <span class="acc-ico"><img src="${escapeHtml(icon)}" alt="" aria-hidden="true" /></span>
+      <span class="gear-row-text"><b>Đồ tập hỗ trợ phần này</b><small>${escapeHtml(gear.names.slice(0, 3).join(" · "))}</small></span>
+      <span class="sf-chev" aria-hidden="true"></span>
+    </button>`;
+}
+
+// Tư vấn → Đồ tập asks which part this phone's player works on: the last part chosen in
+// Góc tập luyện and the parts the saved matches point to (yellow dot), when "Bạn là ai" is set.
+async function practiceHint() {
+  const me = getMe();
+  if (!state.group || !me) return null;
+  const last = readTrainFocus(me);
+  try {
+    const d = await api(`/api/matches/players/${me}`);
+    return { name: d.name || "", suggested: (d.coach && d.coach.suggested) || [], last };
+  } catch (_) {
+    return { name: "", suggested: [], last };
+  }
+}
+// practiceHint and coachDrillCardHtml are plain global functions, so advisor.js reaches them
+// as window.practiceHint / window.coachDrillCardHtml (do not reassign them: that would recurse).
 
 function tasteRowHtml({ id, icon, photo = "", kicker, more = "", title, sub = "", why, action, open = null, extra = "" }) {
   if (taste()?.isHidden(`row:${id}`)) return "";
@@ -18742,23 +18898,8 @@ function playerCoachHtml(d) {
   const drills = focus
     ? `<div class="coach-drills" id="coach-drills">
         <p class="coach-why"><strong>${escapeHtml(focus.name)}:</strong> ${escapeHtml(focus.why)}</p>
-        ${focus.drills
-          .map(
-            (dr, i) => `
-            <article class="coach-drill">
-              <h5><span class="coach-drill-no">${i + 1}</span>${escapeHtml(dr.title)}</h5>
-              ${
-                dr.term
-                  ? `<p class="coach-drill-term"><span>Tên kỹ thuật</span> <strong>${escapeHtml(dr.term)}</strong>${
-                      dr.term_en ? ` <em lang="en">${escapeHtml(dr.term_en)}</em>` : ""
-                    }</p>`
-                  : ""
-              }
-              <p>${escapeHtml(dr.how)}</p>
-              ${coachDrillLinksHtml(dr)}
-            </article>`
-          )
-          .join("")}
+        ${focus.drills.map((dr, i) => coachDrillCardHtml(dr, i)).join("")}
+        ${practiceGearRowHtml(focus.id, "coach")}
         <p class="muted small coach-foot">Không cần biết bài đó tên gì: bấm là TikTok tìm sẵn đúng tên kỹ thuật. Xem 2–3 clip ngắn, chọn người hướng dẫn chậm và rõ nhất. Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần.</p>
       </div>`
     : `<p class="muted small coach-pick-hint">Chọn một phần ở trên để xem 2 bài tập ngắn kèm video.</p>`;
@@ -19142,6 +19283,7 @@ function bindRankingEvents() {
     }
   });
   document.getElementById("player-body")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-practice-open]")) return; // handled on the document (Đồ tập)
     const other = e.target.closest("[data-player-open]");
     if (other) return openPlayerProfile(Number(other.dataset.playerOpen));
     const focusBtn = e.target.closest("[data-coach-focus]");
@@ -21665,7 +21807,17 @@ function openAdvisor(source = "", tab = "", opts = null) {
     });
 }
 
-const ADVISOR_HASHES = { "#tu-van": "", "#tu-van-vot": "racket", "#luat": "rules", "#luat-cau-long": "rules" };
+const ADVISOR_HASHES = { "#tu-van": "", "#tu-van-vot": "racket", "#do-tap": "practice", "#luat": "rules", "#luat-cau-long": "rules" };
+
+// "Đồ tập hỗ trợ phần này" in Góc tập luyện and Hợp với bạn (mẫu B3–B4).
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-practice-open]");
+  if (!btn) return;
+  e.preventDefault();
+  const source = btn.dataset.practiceSrc === "taste" ? "taste" : "coach";
+  trackMonetizationEvent("practice_gear", `row_${source}`);
+  openAdvisor(source, "practice", { practiceFocus: btn.dataset.practiceOpen });
+});
 
 function checkAdvisorHash() {
   const hash = window.location.hash;
