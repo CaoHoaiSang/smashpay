@@ -358,18 +358,12 @@ def _ensure_advisor_product_tables(cur) -> None:
 
 
 def _ensure_advisor_tiktok_tables(cur) -> None:
-    """19/12/2026: one TikTok Shop link per advisor product, pasted by the site owner
-    (api/tiktok_links.py; same schema there). Not tied to any group: never in a group backup."""
-    cur.execute(
-        """
-        CREATE TABLE IF NOT EXISTS advisor_tiktok_links (
-            pkey TEXT PRIMARY KEY,
-            url TEXT NOT NULL,
-            made_on TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """
-    )
+    """19/12/2026: one TikTok Shop link per advisor product (api/tiktok_links.py) and the
+    listings the app found for them (api/tiktok_feed.py). Not tied to any group: never in a
+    group backup."""
+    from api import tiktok_feed
+
+    tiktok_feed.ensure_tables(cur)
 
 
 def _ensure_advisor_image_tables(cur) -> None:

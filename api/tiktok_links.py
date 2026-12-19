@@ -43,6 +43,19 @@ class LinkError(ValueError):
     pass
 
 
+# Columns added after the first version (19/12/2026, links that renew themselves —
+# api/tiktok_feed.py): where the link came from, the product page it was made from.
+EXTRA_COLUMNS = {
+    "source": "TEXT NOT NULL DEFAULT 'manual'",  # manual (pasted) / auto (the app) / approved (queue)
+    "product_url": "TEXT NOT NULL DEFAULT ''",
+    "product_id": "TEXT NOT NULL DEFAULT ''",
+    "title": "TEXT NOT NULL DEFAULT ''",
+    "shop": "TEXT NOT NULL DEFAULT ''",
+    "checked_at": "TEXT",
+    "misses": "INTEGER NOT NULL DEFAULT 0",
+}
+
+
 def ensure_table(cur) -> None:
     cur.execute(
         """
@@ -54,6 +67,11 @@ def ensure_table(cur) -> None:
         )
         """
     )
+    cur.execute("PRAGMA table_info(advisor_tiktok_links)")
+    have = {r["name"] for r in cur.fetchall()}
+    for name, spec in EXTRA_COLUMNS.items():
+        if name not in have:
+            cur.execute(f"ALTER TABLE advisor_tiktok_links ADD COLUMN {name} {spec}")
 
 
 def today_vn() -> date:
@@ -66,6 +84,19 @@ def gear_key(item_id: str) -> str:
 
 def catalog_key(item: Dict[str, Any]) -> str:
     return feed.product_key(item.get("brand"), item.get("model"))
+
+
+def age_days(made_on: str, today: Optional[date] = None) -> int:
+    try:
+        made = date.fromisoformat(str(made_on)[:10])
+    except (TypeError, ValueError):
+        return 10_000
+    return ((today or today_vn()) - made).days
+
+
+def click_id(kind: str, item: Dict[str, Any]) -> str:
+    """The target id the app logs for a Shopee click on this product (advisor_click)."""
+    return ("gear_" + str(item.get("id") or ""))[:40] if kind == "gear" else str(item.get("id") or "")
 
 
 def days_left(made_on: str, today: Optional[date] = None) -> int:
@@ -97,6 +128,13 @@ def clean_url(raw: Any) -> str:
     if parts.scheme != "https" or not parts.hostname:
         raise LinkError("Link phải bắt đầu bằng https://")
     return url
+
+
+def is_product_page(url: str) -> bool:
+    """A TikTok product page or share link (not an affiliate link): with an ACCESSTRADE key the
+    app turns it into an affiliate link itself and renews it (api/tiktok_feed.py)."""
+    host = (urlsplit(url).hostname or "").lower()
+    return host == "tiktok.com" or host.endswith(".tiktok.com")
 
 
 def link_note(url: str) -> str:
@@ -163,8 +201,45 @@ def products(catalog: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _rows(cur) -> Dict[str, Dict[str, str]]:
     ensure_table(cur)
-    cur.execute("SELECT pkey, url, made_on FROM advisor_tiktok_links")
-    return {r["pkey"]: {"url": r["url"], "made_on": r["made_on"]} for r in cur.fetchall()}
+    cur.execute("SELECT * FROM advisor_tiktok_links")
+    return {r["pkey"]: dict(r) for r in cur.fetchall()}
+
+
+def all_rows(cur) -> Dict[str, Dict[str, Any]]:
+    return _rows(cur)
+
+
+def store(cur, pkey: str, url: str, made_on: str, source: str = "manual", product_url: str = "",
+          product_id: str = "", title: str = "", shop: str = "") -> None:
+    ensure_table(cur)
+    now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    cur.execute(
+        """
+        INSERT INTO advisor_tiktok_links (pkey, url, made_on, updated_at, source, product_url, product_id, title, shop, checked_at, misses)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        ON CONFLICT(pkey) DO UPDATE SET url = excluded.url, made_on = excluded.made_on, updated_at = excluded.updated_at,
+            source = excluded.source, product_url = excluded.product_url, product_id = excluded.product_id,
+            title = excluded.title, shop = excluded.shop, checked_at = excluded.checked_at, misses = 0
+        """,
+        (pkey, url, made_on, now, source, product_url[:600], product_id[:60], title[:300], shop[:120], now),
+    )
+
+
+def remove(cur, pkey: str) -> None:
+    ensure_table(cur)
+    cur.execute("DELETE FROM advisor_tiktok_links WHERE pkey = ?", (pkey,))
+
+
+def mark_checked(cur, pkey: str, ok: bool) -> int:
+    """After the weekly look-up; returns how many look-ups in a row did not find it."""
+    now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    if ok:
+        cur.execute("UPDATE advisor_tiktok_links SET checked_at = ?, misses = 0 WHERE pkey = ?", (now, pkey))
+        return 0
+    cur.execute("UPDATE advisor_tiktok_links SET checked_at = ?, misses = misses + 1 WHERE pkey = ?", (now, pkey))
+    cur.execute("SELECT misses FROM advisor_tiktok_links WHERE pkey = ?", (pkey,))
+    row = cur.fetchone()
+    return int(row["misses"]) if row else 0
 
 
 def live_links(cur, today: Optional[date] = None) -> Dict[str, str]:
@@ -173,10 +248,24 @@ def live_links(cur, today: Optional[date] = None) -> Dict[str, str]:
 
 
 def counts(cur, today: Optional[date] = None) -> Dict[str, int]:
-    out = {"ok": 0, "soon": 0, "expired": 0}
+    """manual_due: links about to stop that the app cannot renew on its own (no product page
+    kept, or no ACCESSTRADE key) — the only ones the site owner has to redo by hand."""
+    from api.tiktok_feed import api_key
+
+    out = {"ok": 0, "soon": 0, "expired": 0, "manual_due": 0, "auto": 0}
+    renew = bool(api_key())
     for row in _rows(cur).values():
-        out[state_of(row["made_on"], today)] += 1
+        st = state_of(row["made_on"], today)
+        out[st] += 1
+        if row.get("source") in ("auto", "approved"):
+            out["auto"] += 1
+        if st != "ok" and not (renew and row.get("product_url")):
+            out["manual_due"] += 1
     return out
+
+
+def clicks(cur, days: int = 90) -> Dict[str, int]:
+    return _clicks(cur, days)
 
 
 def _clicks(cur, days: int = 90) -> Dict[str, int]:
@@ -203,7 +292,8 @@ def overview(cur, catalog: Dict[str, Any], today: Optional[date] = None) -> Dict
     items = []
     for p in products(catalog):
         row = rows.get(p["pkey"])
-        item = {**p, "clicks": clicks.get(p["click"], 0), "url": "", "made_on": "", "days_left": 0, "state": "none", "note": ""}
+        item = {**p, "clicks": clicks.get(p["click"], 0), "url": "", "made_on": "", "days_left": 0, "state": "none", "note": "",
+                "source": "", "renews": False, "tt_title": "", "tt_shop": ""}
         if row:
             item.update(
                 url=row["url"],
@@ -211,6 +301,10 @@ def overview(cur, catalog: Dict[str, Any], today: Optional[date] = None) -> Dict
                 days_left=max(0, days_left(row["made_on"], today)),
                 state=state_of(row["made_on"], today),
                 note=link_note(row["url"]),
+                source=row.get("source") or "manual",
+                renews=bool(row.get("product_url")),
+                tt_title=row.get("title") or "",
+                tt_shop=row.get("shop") or "",
             )
         items.append(item)
     order = {"expired": 0, "soon": 1}
@@ -233,14 +327,7 @@ def save(cur, catalog: Dict[str, Any], pkey: str, url: Any, made_on: Any = None)
         cur.execute("DELETE FROM advisor_tiktok_links WHERE pkey = ?", (pkey,))
         return
     made = clean_made_on(made_on)
-    now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
-    cur.execute(
-        """
-        INSERT INTO advisor_tiktok_links (pkey, url, made_on, updated_at) VALUES (?, ?, ?, ?)
-        ON CONFLICT(pkey) DO UPDATE SET url = excluded.url, made_on = excluded.made_on, updated_at = excluded.updated_at
-        """,
-        (pkey, clean, made, now),
-    )
+    store(cur, pkey, clean, made, source="manual")
 
 
 def attach(cur, result: Dict[str, Any]) -> Dict[str, Any]:

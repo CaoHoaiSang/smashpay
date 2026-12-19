@@ -190,3 +190,224 @@ def test_the_admin_switch_saves_and_turns_the_buttons_on(client):
     assert client.get("/api/admin/advisor-tiktok", headers=ADMIN).json()["enabled"] is True
     client.put("/api/admin/monetization", headers=ADMIN, json={"features": {"tiktok_shop": False}})
     assert "tiktok_url" not in _first_racket(client)
+
+
+# ---------- the app finds, checks and renews links itself (api/tiktok_feed.py) ----------
+
+import json as _json
+
+import tiktok_match as tm
+from api import tiktok_feed as feedtt
+
+FAKE_KEY = "fake-accesstrade-key-for-tests-only"
+
+
+def _listing(pid, title, shop, price, stock=True, sold=50, rate=1000):
+    return {
+        "id": pid, "title": title, "detail_link": f"https://shop.tiktok.com/view/product/{pid}",
+        "shop": {"name": shop}, "sales_price": {"currency": "VND", "minimum_amount": str(price), "maximum_amount": str(price)},
+        "commission": {"rate": rate, "currency": "VND", "amount": "1000"}, "has_inventory": stock, "units_sold": sold,
+        "main_image_url": f"https://p16.tiktokcdn.com/{pid}.jpg",
+    }
+
+
+class FakeAT:
+    """Stands in for ACCESSTRADE's API: listings per keyword, links per product page."""
+
+    def __init__(self):
+        self.listings = {}
+        self.not_in_campaign = set()
+        self.calls = []
+
+    def __call__(self, method, path, params=None, body=None):
+        self.calls.append((method, path))
+        if path == feedtt.SEARCH_PATH:
+            kw = params["title_keywords"]
+            return {"data": {"products": self.listings.get(kw, []), "total_count": 0}}
+        url = body["product_url"]
+        if url in self.not_in_campaign:
+            return {"data": {}, "message": "The link is not part of the campaign", "status": False}
+        return {"status": True, "data": {"aff_url": "https://go.isclix.com/x?url=" + url, "aff_short_url": "https://shorten.asia/" + url.rsplit("/", 1)[1] + str(len(self.calls))}}
+
+
+@pytest.fixture()
+def at(monkeypatch, client):
+    fake = FakeAT()
+    monkeypatch.setenv("SMASHPAY_ACCESSTRADE_API_KEY", FAKE_KEY)
+    monkeypatch.setattr(feedtt, "_request", fake)
+    with db_cursor() as cur:
+        feedtt.ensure_tables(cur)
+        cur.execute("DELETE FROM advisor_tiktok_candidates")
+        cur.execute("DELETE FROM app_settings WHERE key = ?", (feedtt.STATE_KEY,))
+    return fake
+
+
+def _racket(model):
+    cat = products.catalog()
+    return next(r for r in cat["rackets"] if r["model"] == model)
+
+
+def _keywords(item):
+    return feedtt._catalog_items(products.catalog())[tt.catalog_key(item)]["keywords"]
+
+
+def test_name_rules_tell_the_model_apart():
+    assert tm.name_check("Yonex", "Astrox 88D Pro", "Vợt cầu lông Yonex Astrox 88D Pro 4U G5 chính hãng")[0]
+    assert tm.name_check("Yonex", "Astrox 88D Pro", "Vợt Yonex ASTROX88D PRO tặng quấn cán")[0]
+    assert not tm.name_check("Yonex", "Astrox 88D", "Vợt cầu lông Yonex Astrox 88D Pro")[0]  # another model
+    assert not tm.name_check("Yonex", "BG65", "Cước Yonex BG65 Titanium")[0]
+    assert tm.name_check("Yonex", "BG65", "Cước cầu lông Yonex BG65 0.70mm 10m chính hãng")[0]
+    assert not tm.name_check("Yonex", "Astrox 99", "Vợt Yonex Astrox 99 Pro")[0]
+    assert not tm.name_check("Yonex", "Astrox 88D Pro", "Vợt Lining Astrox 88D Pro")[0]  # no brand
+    assert tm.name_check("Li-Ning", "Axforce 80", "Vợt cầu lông Lining Axforce 80")[0]
+
+
+def test_kind_and_counterfeit_price_rules():
+    assert tm.kind_check("rackets", "Vợt cầu lông Yonex Astrox 88D")[0]
+    assert not tm.kind_check("rackets", "Quấn cán vợt Yonex Astrox")[0]
+    assert not tm.kind_check("rackets", "Áo cầu lông Yonex Astrox 88D")[0]
+    assert tm.kind_check("shuttles", "Ống cầu lông Yonex AS50")[0]
+    assert tm.price_check((900000, 1010000), 350000, False)[0] is False  # far cheaper: looks fake
+    assert tm.price_check((900000, 1010000), 4000000, False)[0] is False
+    assert tm.price_check((900000, 1010000), 950000, False)[0] is True
+    assert tm.price_check(None, 950000, False)[0] is None
+    assert tm.shop_check("Yonex", "Yonex Official Store", [])[0]
+    assert not tm.shop_check("Yonex", "Shop cầu lông giá rẻ", [])[0]
+    assert tm.shop_check("Yonex", "Shop cầu lông giá rẻ", ["shop cau long gia re"])[0]
+
+
+def test_the_app_puts_up_an_official_listing_and_queues_a_doubtful_one(at):
+    good = _racket("Astrox 01 Ability")
+    doubt = _racket("Astrox 77 Play")
+    at.listings[_keywords(good)] = [
+        _listing("111", "Vợt cầu lông Yonex Astrox 01 Ability giá sốc", "Cầu lông Hà Nội", 300000),  # fake price
+        _listing("222", "Vợt cầu lông Yonex Astrox 01 Ability 4U chính hãng", "Yonex Official Store", 950000),
+    ]
+    at.listings[_keywords(doubt)] = [
+        _listing("333", "Vợt cầu lông Yonex Astrox 77 Play chính hãng", "VNB Sports", 1100000),
+    ]
+    summary = feedtt.run_once()
+    assert summary["auto"] == 1, summary
+    with db_cursor() as cur:
+        live = tt.live_links(cur)
+        rows = tt.all_rows(cur)
+        q = feedtt.queue(cur)
+    assert live[tt.catalog_key(good)].startswith("https://shorten.asia/222")
+    assert rows[tt.catalog_key(good)]["source"] == "auto"
+    assert rows[tt.catalog_key(good)]["product_url"].endswith("/222")
+    assert tt.catalog_key(doubt) not in live
+    queued = [c for c in q if c["pkey"] == tt.catalog_key(doubt)]
+    assert queued and queued[0]["product_id"] == "333"
+    shop = next(c for c in queued[0]["checks"] if c["key"] == "shop")
+    assert shop["ok"] is False
+    assert not any(c["product_id"] == "111" for c in q)  # a fake-looking price never reaches the queue
+
+
+def test_one_tap_approve_and_trust_the_shop(at, client):
+    doubt = _racket("Astrox 77 Play")
+    at.listings[_keywords(doubt)] = [_listing("333", "Vợt cầu lông Yonex Astrox 77 Play", "VNB Sports", 1100000)]
+    feedtt.run_once()
+    view = client.get("/api/admin/advisor-tiktok", headers=ADMIN).json()
+    cand = next(c for c in view["queue"] if c["product_id"] == "333")
+    assert cand["name"].endswith("Astrox 77 Play") and view["auto"]["key"] is True
+    out = client.post(f"/api/admin/advisor-tiktok/candidates/{cand['id']}", headers=ADMIN, json={"action": "approve", "trust_shop": True})
+    assert out.status_code == 200, out.text
+    assert "VNB Sports" in out.json()["auto"]["trusted_shops"]
+    with db_cursor() as cur:
+        assert tt.all_rows(cur)[tt.catalog_key(doubt)]["source"] == "approved"
+    assert not any(c["product_id"] == "333" for c in out.json()["queue"])
+
+
+def test_rejected_listings_never_come_back(at, client):
+    doubt = _racket("Astrox 77 Play")
+    key = _keywords(doubt)
+    at.listings[key] = [_listing("333", "Vợt cầu lông Yonex Astrox 77 Play", "VNB Sports", 1100000)]
+    feedtt.run_once()
+    cand = next(c for c in client.get("/api/admin/advisor-tiktok", headers=ADMIN).json()["queue"] if c["product_id"] == "333")
+    client.post(f"/api/admin/advisor-tiktok/candidates/{cand['id']}", headers=ADMIN, json={"action": "reject"})
+    with db_cursor() as cur:
+        st = feedtt._read_state(cur)
+        st["searched"] = {}
+        st["trusted_shops"] = ["VNB Sports"]  # even a shop trusted later does not bring it back
+        feedtt._write_state(cur, st)
+    feedtt.run_once()
+    with db_cursor() as cur:
+        assert tt.catalog_key(doubt) not in tt.live_links(cur)
+        assert not any(c["product_id"] == "333" for c in feedtt.queue(cur))
+
+
+def test_links_renew_before_day_100_and_go_when_the_product_leaves(at):
+    good, other = _racket("Astrox 01 Ability"), _racket("Astrox 77 Play")
+    old = (tt.today_vn() - timedelta(days=91)).isoformat()
+    with db_cursor() as cur:
+        tt.store(cur, tt.catalog_key(good), "https://shorten.asia/old1", old, source="auto", product_url="https://shop.tiktok.com/view/product/222", product_id="222")
+        tt.store(cur, tt.catalog_key(other), "https://shorten.asia/old2", old, source="manual", product_url="https://shop.tiktok.com/view/product/444")
+    at.not_in_campaign.add("https://shop.tiktok.com/view/product/444")
+    summary = feedtt.run_once()
+    assert summary["renewed"] == 1 and summary["removed"] == 1
+    with db_cursor() as cur:
+        rows = tt.all_rows(cur)
+    assert rows[tt.catalog_key(good)]["made_on"] == tt.today_vn().isoformat()
+    assert rows[tt.catalog_key(good)]["url"] != "https://shorten.asia/old1"
+    assert tt.catalog_key(other) not in rows
+
+
+def test_a_pasted_tiktok_product_page_becomes_a_renewing_link(at, client):
+    racket = _racket("Astrox 01 Ability")
+    page = "https://vt.tiktok.com/ZSdemo123/"
+    out = client.put("/api/admin/advisor-tiktok", headers=ADMIN, json={"pkey": tt.catalog_key(racket), "url": page})
+    assert out.status_code == 200, out.text
+    row = next(i for i in out.json()["items"] if i["pkey"] == tt.catalog_key(racket))
+    assert row["url"].startswith("https://shorten.asia/") and row["renews"] is True
+
+
+def test_no_key_no_calls_and_the_key_never_shows(at, monkeypatch, client):
+    monkeypatch.delenv("SMASHPAY_ACCESSTRADE_API_KEY")
+    assert feedtt.run_once()["errors"] == ["chưa có khoá API ACCESSTRADE"]
+    assert at.calls == []
+    monkeypatch.setenv("SMASHPAY_ACCESSTRADE_API_KEY", FAKE_KEY)
+    feedtt.run_once()
+    text = _json.dumps(client.get("/api/admin/advisor-tiktok", headers=ADMIN).json(), ensure_ascii=False)
+    with db_cursor() as cur:
+        cur.execute("SELECT value FROM app_settings WHERE key = ?", (feedtt.STATE_KEY,))
+        text += cur.fetchone()["value"]
+    assert FAKE_KEY not in text
+
+
+def test_a_429_stops_the_day_without_breaking(at, monkeypatch):
+    def busy(*_a, **_k):
+        raise feedtt.StopToday("ACCESSTRADE báo gọi quá nhiều (429)")
+
+    monkeypatch.setattr(feedtt, "_request", busy)
+    summary = feedtt.run_once()
+    assert summary["errors"] == ["ACCESSTRADE báo gọi quá nhiều (429)"]
+    with db_cursor() as cur:
+        assert feedtt._read_state(cur)["last"]["errors"]
+
+
+def test_players_never_get_tiktok_data_other_than_the_link(at, client, monkeypatch):
+    good = _racket(_first_racket(client)["model"])
+    lo = good["price_vnd"][0]
+    at.listings[_keywords(good)] = [_listing("222", f"Vợt cầu lông {good['brand']} {good['model']} chính hãng", f"{good['brand']} Official Store", lo)]
+    assert feedtt.run_once()["auto"] == 1
+    _switch(monkeypatch, True)
+    res = client.post("/api/advisor/racket", json=RACKET).text
+    assert "shorten.asia/222" in res
+    for leak in ("tiktokcdn", "Yonex Official Store", "commission"):
+        assert leak not in res
+
+
+def test_trusting_a_shop_puts_up_its_other_checked_listings(at, client):
+    a, b = _racket("Astrox 77 Play"), _racket("Astrox 01 Ability")
+    at.listings[_keywords(a)] = [_listing("333", "Vợt cầu lông Yonex Astrox 77 Play", "VNB Sports", 1100000)]
+    at.listings[_keywords(b)] = [
+        _listing("555", "Vợt cầu lông Yonex Astrox 01 Ability", "VNB Sports", 950000),
+    ]
+    feedtt.run_once()
+    q = client.get("/api/admin/advisor-tiktok", headers=ADMIN).json()["queue"]
+    first = next(c for c in q if c["product_id"] == "333")
+    out = client.post(f"/api/admin/advisor-tiktok/candidates/{first['id']}", headers=ADMIN, json={"action": "approve", "trust_shop": True}).json()
+    assert out["trusted_added"] == 1
+    with db_cursor() as cur:
+        live = tt.live_links(cur)
+    assert tt.catalog_key(a) in live and tt.catalog_key(b) in live

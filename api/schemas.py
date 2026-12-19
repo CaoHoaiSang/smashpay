@@ -342,6 +342,18 @@ class AdvisorTikTokLinkIn(BaseModel):
     made_on: Optional[str] = Field(default=None, max_length=10)
 
 
+class AdvisorTikTokDecisionIn(BaseModel):
+    """/quan-tri → Link TikTok Shop → hàng chờ: the site owner's one tap on a listing the app found."""
+
+    action: Literal["approve", "reject"]
+    trust_shop: bool = False
+
+
+class AdvisorTikTokSettingsIn(BaseModel):
+    auto_approve: Optional[bool] = None
+    trusted_shops: Optional[List[str]] = Field(default=None, max_length=100)
+
+
 class AdvisorImageBrandIn(BaseModel):
     """A brand asks us to stop using its photos (off) / allows them again."""
 
