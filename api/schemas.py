@@ -333,6 +333,15 @@ class AdvisorImageRemoveIn(BaseModel):
     back: bool = False
 
 
+class AdvisorTikTokLinkIn(BaseModel):
+    """/quan-tri → Tư vấn → Link TikTok Shop: one product's link ('' = remove) and the day it
+    was made in ACCESSTRADE (empty = today; links stop working 100 days later)."""
+
+    pkey: str = Field(min_length=1, max_length=200)
+    url: str = Field(default="", max_length=700)
+    made_on: Optional[str] = Field(default=None, max_length=10)
+
+
 class AdvisorImageBrandIn(BaseModel):
     """A brand asks us to stop using its photos (off) / allows them again."""
 
@@ -437,6 +446,7 @@ class FeaturesConfigIn(BaseModel):
     open_discovery: bool = False
     host_login: bool = False
     autopay: bool = False
+    tiktok_shop: bool = False  # 19/12/2026: "Xem trên TikTok Shop" (api/tiktok_links.py)
     deeplink_template: str = Field(default="", max_length=300)
 
 

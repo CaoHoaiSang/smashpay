@@ -12,6 +12,7 @@ from api.deps import (
     require_admin,
     require_admin_write,
 )
+from api import tiktok_links
 from api.schemas import AdRequestIn, AdRequestStatusIn, MonetizationConfigIn, MonetizationEventIn
 from database import db_cursor
 from monetization import (
@@ -88,6 +89,8 @@ def submit_ad_request(
 def get_admin_stats(request: Request, _: str = Depends(require_admin)):
     with db_cursor() as cur:
         stats = collect_admin_stats(cur)
+        # Hôm nay → "Cần xử lý": TikTok Shop links in Tư vấn that are about to stop working.
+        stats["config_status"]["tiktok_links"] = tiktok_links.counts(cur)
     # So the owner can check, after a deploy, that the per-IP limits see real addresses.
     stats["client_ip"] = _client_ip(request)
     return stats

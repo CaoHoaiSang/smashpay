@@ -681,6 +681,7 @@ FEATURE_SWITCHES = (
     "open_discovery",  # Tìm kèo open to people outside the group
     "host_login",  # Đợt 7: a host who logged in once must be logged in for owner actions
     "autopay",  # Đợt 8.10: new SePay connections (groups already connected keep working)
+    "tiktok_shop",  # 19/12/2026: "Xem trên TikTok Shop" buttons (api/tiktok_links.py); off until ACCESSTRADE approves the campaign
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 # Bank apps the "Mở app ngân hàng" picker offers, most used first. Taken from VietQR's own
@@ -914,10 +915,13 @@ def _public_from_editable(cfg: Dict[str, Any]) -> Dict[str, Any]:
     if sponsor_is_live(sponsor):
         sponsor_config = {key: sponsor[key] for key in sponsor if key not in ("enabled", "active_until")}
 
+    # A TikTok Shop card waits for the same switch as the advisor's TikTok buttons.
+    tiktok_on = bool((cfg.get("features") or {}).get("tiktok_shop"))
     affiliates = [
         {**{key: item[key] for key in item if key != "enabled"}, "platform": affiliate_platform(item["url"])}
         for item in cfg["affiliates"]
         if item["enabled"] and item["title"] and item["url"]
+        and (tiktok_on or affiliate_platform(item["url"]) != "tiktok")
     ]
 
     ad = cfg["advertise"]
@@ -1241,9 +1245,12 @@ def collect_admin_stats(cur) -> Dict[str, Any]:
 
     editable, source, updated_at = _effective_editable()
     cfg = _public_from_editable(editable)
+    # Every card the owner set up, TikTok ones included while their switch is still off.
     platforms: Dict[str, int] = {}
-    for item in cfg["affiliates"]:
-        platforms[item["platform"]] = platforms.get(item["platform"], 0) + 1
+    for item in editable["affiliates"]:
+        if item["enabled"] and item["title"] and item["url"]:
+            name = affiliate_platform(item["url"])
+            platforms[name] = platforms.get(name, 0) + 1
     return {
         "usage": usage,
         "monetization": {

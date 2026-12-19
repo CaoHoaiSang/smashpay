@@ -640,6 +640,17 @@
         title: `${notAffiliate} thẻ sản phẩm chưa có hoa hồng`,
         sub: "Đang là link tìm kiếm thường · đổi sang link tiếp thị của bạn",
       });
+    const tt = adminState.stats?.config_status?.tiktok_links;
+    const ttDue = Number(tt?.soon || 0) + Number(tt?.expired || 0);
+    if (ttDue && cfg.features?.tiktok_shop)
+      items.push({
+        urgent: true,
+        target: "admin-sec-tiktok",
+        icon: "clock",
+        tone: "amber",
+        title: `${ttDue} link TikTok Shop sắp hết / đã hết hạn`,
+        sub: "Link ACCESSTRADE chỉ dùng được 100 ngày · tạo link mới rồi dán đè",
+      });
     if (!(cfg.advisor || {}).link_template)
       items.push({ target: "admin-f-advisor-link_template", icon: "racket", short: "Tư vấn", title: "Tư vấn chưa có mẫu link tiếp thị", sub: "Link mua trong Tư vấn và trang /vot-cau-long chưa có hoa hồng" });
     if (!(cfg.site || {}).google_verification)
@@ -1288,6 +1299,7 @@
     { id: "partners", tab: "content", key: "partners", title: "🤝 Ưu đãi đối tác" },
     { id: "advisor", tab: "content", key: "advisor", title: "🏸 Tư vấn chọn vợt" },
     { id: "products", tab: "content", extra: true, title: "🆕 Sản phẩm mới cho Tư vấn" },
+    { id: "tiktok", tab: "content", extra: true, title: "🎵 Link TikTok Shop" },
     { id: "training", tab: "content", key: "training", title: "🎬 Video bài tập" },
     { id: "social", tab: "content", key: "social", title: "🎵 Kênh mạng xã hội" },
     { id: "bank", tab: "content", key: "bank_offer", title: "🏦 Mở tài khoản ngân hàng" },
@@ -1413,7 +1425,7 @@
       case "site":
         return cfg.site?.google_verification ? "Đã có thẻ xác minh" : "Chưa xác minh";
       case "features": {
-        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay"];
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop"];
         const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
         return `${on}/${keys.length} đang bật`;
       }
@@ -1421,6 +1433,12 @@
         return adminState.remember ? "Nhớ máy này 30 ngày" : "Tự khóa sau 30 phút không dùng";
       case "danger":
         return "Về mặc định · Xoá một nhóm";
+      case "tiktok": {
+        const c = tiktokState.data?.counts || adminState.stats?.config_status?.tiktok_links;
+        if (!c) return "Nút TikTok Shop cạnh nút Shopee · mỗi link 100 ngày";
+        const due = Number(c.soon || 0) + Number(c.expired || 0);
+        return `${Number(c.ok || 0) + Number(c.soon || 0)} link còn hạn${due ? ` · ${due} cần tạo lại` : ""}`;
+      }
       case "products": {
         const c = productsState.data?.counts;
         return c ? `${Number(c.candidate || 0)} chờ duyệt · ${Number(c.approved || 0)} đã vào gợi ý` : "Hàng chờ duyệt, kiểm tra hằng tuần";
@@ -1438,7 +1456,7 @@
     menu.classList.toggle("hidden", Boolean(open));
     document.getElementById("admin-config-status")?.classList.toggle("hidden", Boolean(open) || adminState.tab !== "settings");
     if (!open) {
-      const sectionIcons = { affiliates: "gift", sponsor: "ticket", advertise: "megaphone", partners: "together", advisor: "racket", products: "foryou", training: "coach", social: "send", bank: "bank", pro: "medal", tours: "cup", tip: "coffee", site: "chart", features: "rulebook", session: "key", danger: "shield" };
+      const sectionIcons = { affiliates: "gift", sponsor: "ticket", advertise: "megaphone", partners: "together", advisor: "racket", products: "foryou", tiktok: "clock", training: "coach", social: "send", bank: "bank", pro: "medal", tours: "cup", tip: "coffee", site: "chart", features: "rulebook", session: "key", danger: "shield" };
       menu.innerHTML = ["content", "settings"].map((tab) => `<h3 class="ag-section-title">${tab === "content" ? "Nội dung" : "Cài đặt"}</h3><div class="admin-menu-list">${defs.filter((d) => d.tab === tab).map((d) => {
         const n = sectionChanges(d);
         return `<button type="button" class="admin-menu-row${d.id === "danger" ? " is-danger" : ""}" data-admin-open="${d.id}"><span class="ag-icon-box ag-${d.id === "danger" ? "pink" : "mint"}">${iconImg(sectionIcons[d.id])}</span><span class="admin-menu-text"><strong>${escapeHtml(sectionName(d))}</strong><small>${escapeHtml(sectionSummary(d))}</small>${n ? `<em class="admin-menu-dirty">${n} thay đổi chưa lưu</em>` : ""}</span><b aria-hidden="true">›</b></button>`;
@@ -1496,6 +1514,7 @@
       loadAdvisorProducts();
       loadAdvisorImages();
     }
+    if (id === "tiktok") loadTikTokLinks();
     if (adminState.tab !== "settings") {
       adminState.tab = "settings";
       showAdminPanels();
@@ -1514,12 +1533,14 @@
   }
 
   function adminJump(targetId) {
-    const target = document.getElementById(targetId);
+    let target = document.getElementById(targetId);
     if (!target) return;
     const sec = target.classList.contains("admin-config-section") ? target : target.closest(".admin-config-section");
     if (sec && !openAdminSection(sec.id.replace(/^admin-sec-/, ""))) return;
+    // Opening a section draws it again: find the target in the new page.
+    target = document.getElementById(targetId) || target;
     target.closest("details")?.setAttribute("open", "");
-    const flash = sec || target;
+    const flash = (sec && document.getElementById(sec.id)) || target;
     flash.classList.remove("is-flash");
     void flash.offsetWidth;
     flash.classList.add("is-flash");
@@ -1549,6 +1570,136 @@
         <div class="admin-section-head" style="margin-top:18px;"><h4>🖼️ Ảnh sản phẩm</h4></div>
         <div id="admin-images-box"><p class="muted small">Đang tải…</p></div>
       </section>`;
+  }
+
+  function tiktokSectionHtml() {
+    return `
+      <section class="admin-config-section" id="admin-sec-tiktok">
+        <div class="admin-section-head"><h4>🎵 Link TikTok Shop</h4></div>
+        <div id="admin-tiktok-box"><p class="muted small">Đang tải…</p></div>
+      </section>`;
+  }
+
+  // ---------- Link TikTok Shop (19/12/2026, api/tiktok_links.py) ----------
+  // One link per product, made by hand in ACCESSTRADE (Product Feeds → Tạo link tuỳ chỉnh);
+  // every link stops working 100 days after it was made, so each row counts the days left.
+  const tiktokState = { data: null, kind: "", open: "" };
+  const TT_KINDS = [
+    ["", "Tất cả"],
+    ["rackets", "Vợt"],
+    ["strings", "Cước"],
+    ["shoes", "Giày"],
+    ["shuttles", "Cầu"],
+    ["gear", "Đồ tập"],
+  ];
+
+  async function loadTikTokLinks() {
+    const box = document.getElementById("admin-tiktok-box");
+    if (!box) return;
+    try {
+      tiktokState.data = await adminFetch("/api/admin/advisor-tiktok");
+      renderTikTokLinks();
+    } catch (err) {
+      box.innerHTML = `<p class="advisor-error">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  function ttStateText(i) {
+    if (i.state === "expired") return "Hết hạn · đã ẩn nút";
+    if (i.state === "soon") return `Còn ${i.days_left} ngày`;
+    if (i.state === "ok") return `Còn ${i.days_left} ngày`;
+    return "Chưa có link";
+  }
+
+  function ttRowHtml(i) {
+    const open = tiktokState.open === i.pkey;
+    const label = `${i.brand ? `${i.brand} ` : ""}${i.name}`;
+    return `<div class="ag-tt-row is-${i.state}${open ? " is-open" : ""}" data-tt="${escapeHtml(i.pkey)}">
+      <button type="button" class="ag-tt-main" data-tt-open="1" aria-expanded="${open ? "true" : "false"}">
+        <span class="ag-tt-text"><small>${escapeHtml(i.kind_label)}${i.clicks ? ` · ${i.clicks} lượt bấm Shopee / 90 ngày` : ""}</small><b>${escapeHtml(label)}</b></span>
+        <span class="ag-tt-state">${escapeHtml(ttStateText(i))}</span>
+      </button>
+      ${
+        open
+          ? `<div class="ag-tt-edit">
+          <div class="form-group"><label>Link TikTok Shop (tạo ở ACCESSTRADE)</label>
+            <input type="url" inputmode="url" data-tt-url value="${escapeHtml(i.url || "")}" placeholder="https://…" maxlength="600" autocomplete="off" /></div>
+          <div class="form-group"><label>Ngày tạo link <small class="muted">(dán link mới thì tự lấy hôm nay)</small></label>
+            <input type="date" data-tt-made value="${escapeHtml(i.state === "expired" ? "" : i.made_on || "")}" /></div>
+          ${i.note ? `<p class="ag-tt-note">${escapeHtml(i.note)}</p>` : ""}
+          <div class="admin-ads-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-tt-save="1">Lưu</button>
+            ${i.url ? `<button type="button" class="btn btn-ghost-danger btn-sm" data-tt-remove="1">Bỏ link</button>` : ""}
+          </div>
+        </div>`
+          : ""
+      }
+    </div>`;
+  }
+
+  function renderTikTokLinks() {
+    const box = document.getElementById("admin-tiktok-box");
+    const d = tiktokState.data;
+    if (!box || !d) return;
+    const c = d.counts || {};
+    const items = (d.items || []).filter((i) => !tiktokState.kind || i.kind === tiktokState.kind);
+    const due = Number(c.soon || 0) + Number(c.expired || 0);
+    box.innerHTML = `
+      <p class="muted small" style="margin:0 0 8px;">Nút <strong>“Xem trên TikTok Shop”</strong> cạnh nút Shopee trong Tư vấn và Đồ tập — người chơi tự chọn sàn. TikTok Shop không có link tìm kiếm: mỗi sản phẩm cần một link riêng tạo ở ACCESSTRADE → Công cụ → <strong>Product Feeds → Tạo link tuỳ chỉnh</strong> (link tạo ở tab Product Link không được tính). Link hết hiệu lực sau ${Number(d.link_days || 100)} ngày nên app tự ẩn nút trước hạn 3 ngày và nhắc bạn trước ${Number(d.warn_days || 10)} ngày. Chỉ chọn shop chính hãng / Mall. Đừng tự bấm hay tự mua qua link của mình.</p>
+      <div class="ag-products-status">
+        <span>${
+          d.enabled
+            ? "✅ Công tắc “Nút TikTok Shop” đang bật — người chơi thấy nút ở sản phẩm có link còn hạn."
+            : "⚪ Công tắc “Nút TikTok Shop” đang tắt (Cài đặt → Tính năng chờ kiểm tra) — bạn vẫn dán link trước được, người chơi chưa thấy."
+        }</span>
+        <span>${Number(c.ok || 0)} link còn hạn${c.soon ? ` · ${Number(c.soon)} sắp hết hạn` : ""}${c.expired ? ` · ${Number(c.expired)} đã hết hạn` : ""}</span>
+        ${due ? `<span>Tạo link mới ở ACCESSTRADE cho các dòng “sắp hết / hết hạn” rồi dán đè vào.</span>` : ""}
+      </div>
+      <div class="ag-products-tabs">${TT_KINDS.map(
+        ([k, label]) => `<button type="button" class="advisor-chip${tiktokState.kind === k ? " active" : ""}" data-tt-kind="${k}">${escapeHtml(label)}</button>`
+      ).join("")}</div>
+      <p class="muted small" style="margin:0 0 6px;">Sản phẩm hay được bấm xem giá nhất ở trên — nên tạo link cho chúng trước.</p>
+      <div class="ag-tt-list">${items.map(ttRowHtml).join("") || `<p class="muted small">Không có sản phẩm.</p>`}</div>`;
+  }
+
+  async function onTikTokClick(e) {
+    const kind = e.target.closest("[data-tt-kind]");
+    if (kind) {
+      tiktokState.kind = kind.dataset.ttKind;
+      tiktokState.open = "";
+      renderTikTokLinks();
+      return;
+    }
+    const row = e.target.closest("[data-tt]");
+    if (!row) return;
+    if (e.target.closest("[data-tt-open]")) {
+      tiktokState.open = tiktokState.open === row.dataset.tt ? "" : row.dataset.tt;
+      renderTikTokLinks();
+      return;
+    }
+    const save = e.target.closest("[data-tt-save]");
+    const remove = e.target.closest("[data-tt-remove]");
+    if (!save && !remove) return;
+    if (remove && !confirm("Bỏ link TikTok Shop của sản phẩm này? Nút TikTok Shop sẽ không hiện cho sản phẩm này nữa.")) return;
+    const url = remove ? "" : String(row.querySelector("[data-tt-url]")?.value || "").trim();
+    const old = (tiktokState.data?.items || []).find((i) => i.pkey === row.dataset.tt) || {};
+    let made = remove ? null : row.querySelector("[data-tt-made]")?.value || null;
+    // A new link was made today unless the owner picked another day.
+    if (url && url !== old.url && made === old.made_on) made = null;
+    const btns = row.querySelectorAll("button");
+    btns.forEach((b) => (b.disabled = true));
+    try {
+      tiktokState.data = await adminFetch("/api/admin/advisor-tiktok", {
+        method: "PUT",
+        body: JSON.stringify({ pkey: row.dataset.tt, url, made_on: made }),
+      });
+      tiktokState.open = "";
+      renderTikTokLinks();
+      showToast(url ? "Đã lưu link TikTok Shop." : "Đã bỏ link.");
+    } catch (err) {
+      showToast(err.message);
+      btns.forEach((b) => (b.disabled = false));
+    }
   }
 
   // ---------- Ảnh sản phẩm (19/12/2026, phương án B): the brand's own photos ----------
@@ -2449,6 +2600,7 @@
           ["shuttle_redeem_orders", "Đổi điểm lấy ống cầu thật", "Bật là app gửi đơn đổi quà thật — cần có shop đồng ý giao, giá ống cầu và cách đối soát. Điểm tích vẫn chạy khi tắt."],
           ["open_discovery", "Tìm kèo cho người lạ + Thi đua giữa các nhóm", "Người lạ thấy lịch đánh của nhóm và xin vào; mục Thi đua hiện bảng xếp hạng các nhóm (chỉ nhóm có chủ nhóm bấm tham gia, chỉ tên nhóm và số tổng). Cần quy định chặn spam / báo xấu trước khi bật."],
           ["autopay", "Tự đánh dấu đã trả khi tiền về (SePay)", "Nhóm mới kết nối được SePay để tiền về là app tự đánh dấu. Mỗi host tự mở tài khoản SePay, tự liên kết ngân hàng và tự chấp nhận điều khoản của SePay; gói miễn phí của SePay giới hạn số giao dịch mỗi tháng (xem tài liệu bàn giao, Đợt 8.10). Tắt: nhóm đã kết nối vẫn chạy, nhóm khác trả tiền như cũ (bấm Đã trả)."],
+          ["tiktok_shop", "Nút “Xem trên TikTok Shop” (Tư vấn, Đồ tập, thẻ Ưu đãi TikTok)", "Chỉ bật khi ACCESSTRADE đã duyệt chiến dịch TikTok Shop CPS cho tài khoản của bạn và đã khai báo chỗ đặt link mới (form “Xác thực cách triển khai” hoặc email support@accesstrade.vn). Bật thì: sản phẩm nào có link TikTok còn hạn (Nội dung → Link TikTok Shop) hiện thêm nút TikTok Shop cạnh nút Shopee, và thẻ Ưu đãi có link TikTok mới hiện. Tắt: chỉ có nút Shopee như cũ, link đã dán vẫn được giữ."],
           ["host_login", "Bắt host đăng nhập (Zalo / Facebook / Google)", "Chỉ bật sau khi đã đăng ký app với Zalo / Meta / Google và điền khóa ở biến môi trường máy chủ (xem tài liệu bàn giao, Đợt 7). Bật thì: tạo nhóm mới cần đăng nhập; nhóm nào host đã đăng nhập 1 lần thì việc của host (sửa buổi, đánh dấu đã thu, cài đặt) cần đăng nhập — máy chủ nhóm chưa đăng nhập tạm thành máy thành viên. Nhóm cũ chưa ai đăng nhập vẫn chạy như cũ. Người chơi không bao giờ phải đăng nhập để trả tiền."],
         ]
           .map(
@@ -2511,12 +2663,14 @@
         </div>
       </section>
       ${productsSectionHtml()}
+      ${tiktokSectionHtml()}
       ${sessionSectionHtml()}
       ${dangerSectionHtml()}
     `;
     renderConfigView();
     if (productsState.data) renderAdvisorProducts();
     if (imagesState.data) renderAdvisorImages();
+    if (tiktokState.data) renderTikTokLinks();
   }
 
   function setAdminConfigValue(path, value) {
@@ -2544,6 +2698,7 @@
       if (e.type === "change") onProductsChange(e);
       return;
     }
+    if (e.target.closest && e.target.closest("#admin-sec-tiktok")) return;
     if (e.target.id === "input-admin-reset-confirm") {
       const btn = document.getElementById("btn-admin-config-reset");
       if (btn) btn.disabled = !resetConfirmed();
@@ -2623,6 +2778,10 @@
   function onAdminConfigClick(e) {
     if (e.target.closest("#admin-sec-products")) {
       onProductsClick(e);
+      return;
+    }
+    if (e.target.closest("#admin-sec-tiktok")) {
+      onTikTokClick(e);
       return;
     }
     const cfg = adminState.config;

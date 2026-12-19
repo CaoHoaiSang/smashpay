@@ -224,6 +224,7 @@ def init_db() -> None:
         _ensure_leader_offer_tables(cur)
         _ensure_advisor_product_tables(cur)
         _ensure_advisor_image_tables(cur)
+        _ensure_advisor_tiktok_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -354,6 +355,21 @@ def _ensure_advisor_product_tables(cur) -> None:
         """
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_advisor_products_status ON advisor_products(status, kind)")
+
+
+def _ensure_advisor_tiktok_tables(cur) -> None:
+    """19/12/2026: one TikTok Shop link per advisor product, pasted by the site owner
+    (api/tiktok_links.py; same schema there). Not tied to any group: never in a group backup."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS advisor_tiktok_links (
+            pkey TEXT PRIMARY KEY,
+            url TEXT NOT NULL,
+            made_on TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
 
 
 def _ensure_advisor_image_tables(cur) -> None:

@@ -385,7 +385,25 @@
     return "";
   }
 
+  // "Xem trên TikTok Shop" (api/tiktok_links.py): only when the site owner pasted a link for
+  // this product and the switch is on. The player picks the shop; neither is the "main" one.
+  function ttHref(p) {
+    return p && typeof p.tiktok_url === "string" && /^https:\/\//.test(p.tiktok_url) ? p.tiktok_url : "";
+  }
+
   function buyHtml(p, words) {
+    const tt = ttHref(p);
+    if (tt) {
+      return `
+      <div class="adv-buy">
+        <div class="adv-buy-price"><small>Giá tham khảo</small><strong>${escapeHtml(hasPrice(p.price_vnd) ? priceRange(p.price_vnd) : "Chưa có — xem ở shop")}</strong></div>
+      </div>
+      <div class="adv-buy-shops">
+        <a class="btn btn-primary btn-sm" href="${escapeHtml(p.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(p.id || "")}">Xem trên Shopee</a>
+        <a class="btn btn-primary btn-sm" href="${escapeHtml(tt)}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(`tt_${p.id || ""}`.slice(0, 40))}">Xem trên TikTok Shop</a>
+      </div>
+      <p class="adv-aff"><span class="ad-label">Link tiếp thị</span> Mua ở sàn nào là do bạn chọn · giá bạn trả không đổi</p>`;
+    }
     return `
       <div class="adv-buy">
         <div class="adv-buy-price"><small>Giá tham khảo</small><strong>${escapeHtml(hasPrice(p.price_vnd) ? priceRange(p.price_vnd) : "Chưa có — xem ở shop")}</strong></div>
@@ -626,10 +644,18 @@
             }</span>
             <strong>${escapeHtml(s.model || "")}</strong>
             ${s.note ? `<span class="adv-why">${escapeHtml(s.note)}</span>` : ""}
+            ${ttHref(s) && hasPrice(s.price_vnd) ? `<span class="adv-why">Giá tham khảo ${escapeHtml(priceShort(s.price_vnd))}</span>` : ""}
           </span>
-          <a class="btn btn-secondary btn-xs adv-row-buy" href="${escapeHtml(s.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(
-            s.id || ""
-          )}">${escapeHtml(hasPrice(s.price_vnd) ? priceShort(s.price_vnd) : "Xem giá")}</a>
+          ${
+            ttHref(s)
+              ? `<span class="adv-row-shops">
+              <a class="btn btn-secondary btn-xs adv-row-buy" href="${escapeHtml(s.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(s.id || "")}">Shopee</a>
+              <a class="btn btn-secondary btn-xs adv-row-buy" href="${escapeHtml(ttHref(s))}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(`tt_${s.id || ""}`.slice(0, 40))}">TikTok Shop</a>
+            </span>`
+              : `<a class="btn btn-secondary btn-xs adv-row-buy" href="${escapeHtml(s.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(
+                  s.id || ""
+                )}">${escapeHtml(hasPrice(s.price_vnd) ? priceShort(s.price_vnd) : "Xem giá")}</a>`
+          }
         </div>
       </div>`;
   }
@@ -666,7 +692,9 @@
           ? `<section class="adv-block">
               <div class="adv-h-row"><h4 class="adv-h">Cước nên đan</h4><small>căng ${p.tension[0]}–${p.tension[1]} lbs</small></div>
               <div class="adv-list">${data.strings.map((x) => stringRow(x, anyPhoto(data.strings))).join("")}</div>
-              <p class="adv-aff"><span class="ad-label">Link tiếp thị</span> Nút giá mở trang tìm kiếm Shopee</p>
+              <p class="adv-aff"><span class="ad-label">Link tiếp thị</span> ${
+                data.strings.some(ttHref) ? "Nút Shopee / TikTok Shop mở trang của sàn đó" : "Nút giá mở trang tìm kiếm Shopee"
+              }</p>
             </section>`
           : ""
       }
@@ -1601,10 +1629,18 @@
           <p><b>Cách dùng:</b> ${escapeHtml(item.how)}</p>
           <p><b>Chọn:</b> ${escapeHtml(item.choose)}</p>
           <p><b>Lưu ý:</b> ${escapeHtml(item.note)}</p>
-          <div class="acc-actions">
+          ${
+            ttHref(item)
+              ? `<div class="adv-buy-shops">
+            <a class="btn btn-primary btn-sm" href="${escapeHtml(item.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-practice-buy="${escapeHtml(item.id)}">Xem trên Shopee</a>
+            <a class="btn btn-primary btn-sm" href="${escapeHtml(ttHref(item))}" target="_blank" rel="noopener noreferrer sponsored" data-practice-buy="${escapeHtml(item.id)}" data-practice-tt="1">Xem trên TikTok Shop</a>
+          </div>
+          <p class="adv-aff"><span class="ad-label">Link tiếp thị</span> Mua ở sàn nào là do bạn chọn · giá bạn trả không đổi</p>`
+              : `<div class="acc-actions">
             <a class="btn btn-primary btn-sm" href="${escapeHtml(item.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-practice-buy="${escapeHtml(item.id)}">Xem giá trên Shopee</a>
             <span class="ad-label">Link tiếp thị</span>
-          </div>
+          </div>`
+          }
           ${
             drills.length
               ? `<button type="button" class="acc-fold" aria-expanded="${practice.drillsOpen ? "true" : "false"}" data-practice-drills>
@@ -1758,7 +1794,7 @@
     }
     const buy = e.target.closest("[data-practice-buy]");
     if (buy) {
-      trackMonetizationEvent("advisor_click", `gear_${buy.dataset.practiceBuy}`.slice(0, 40));
+      trackMonetizationEvent("advisor_click", `${buy.dataset.practiceTt ? "tt_" : ""}gear_${buy.dataset.practiceBuy}`.slice(0, 40));
       return true;
     }
     const video = e.target.closest("[data-train-video]");
