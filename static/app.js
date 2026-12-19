@@ -3076,9 +3076,15 @@ function tasteDrillsHtml(focus) {
     .join("")}</div>`;
 }
 
-function tasteRowHtml({ id, icon, kicker, more = "", title, sub = "", why, action, open = null, extra = "" }) {
+function tasteRowHtml({ id, icon, photo = "", kicker, more = "", title, sub = "", why, action, open = null, extra = "" }) {
   if (taste()?.isHidden(`row:${id}`)) return "";
-  const art = icon.includes("/") ? `<img class="ico" src="${icon}" alt="" aria-hidden="true" />` : iconImg(icon);
+  // The brand's own photo when the advisor has one (a copy on SmashPay's server).
+  const usePhoto = typeof photo === "string" && photo.startsWith("/api/advisor/images/");
+  const art = usePhoto
+    ? `<img src="${escapeHtml(photo)}" alt="" loading="lazy" decoding="async" />`
+    : icon.includes("/")
+      ? `<img class="ico" src="${icon}" alt="" aria-hidden="true" />`
+      : iconImg(icon);
   // One list with hairlines (the owner picked this layout, 15/12/2026): the whole row is the
   // button, three one-line texts (label · detail, title, reason), a chevron at the end. No "×"
   // on the rows: "Ẩn bớt gợi ý" under the list turns every row into a "tap to hide" row.
@@ -3091,7 +3097,7 @@ function tasteRowHtml({ id, icon, kicker, more = "", title, sub = "", why, actio
   return `
     <div class="taste-row${open === null ? "" : " is-fold"}${open && !pruning ? " is-open" : ""}${pruning ? " is-pruning" : ""}" data-taste-row-id="${id}">
       <button type="button" class="taste-row-open"${attrs}>
-        <span class="taste-row-ico">${art}</span>
+        <span class="taste-row-ico${usePhoto ? " is-photo" : ""}">${art}</span>
         <span class="taste-row-main">
           <small>${escapeHtml(kicker)}${side ? `<i> · ${escapeHtml(side)}</i>` : ""}</small>
           <strong>${escapeHtml(title)}</strong>
@@ -3120,6 +3126,7 @@ function tasteRowsHtml(values) {
         tasteRowHtml({
           id: "racket",
           icon: "racket",
+          photo: top.image?.src || "",
           kicker: "Vợt hợp nhất",
           more: (rec.rackets || []).length > 1 ? `+${rec.rackets.length - 1} cây khác` : "",
           title: `${top.brand} ${top.model}`,
@@ -3136,6 +3143,7 @@ function tasteRowsHtml(values) {
         tasteRowHtml({
           id: "strings",
           icon: "/static/img/aff/string.svg",
+          photo: string.image?.src || "",
           kicker: "Cước nên đan",
           title: `${string.brand} ${string.model}`,
           sub: `Căng ${p.tension[0]}–${p.tension[1]} lbs`,

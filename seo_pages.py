@@ -286,7 +286,7 @@ def landing_page(base_url: str, links: Dict[str, str], racket_count: int, path: 
     )
 
 
-LEGAL_UPDATED = "16/12/2026"
+LEGAL_UPDATED = "19/12/2026"
 
 
 def _contact_html(contact_email: str) -> str:
@@ -360,6 +360,7 @@ def terms_page(base_url: str, contact_email: str = "", links: Dict[str, str] = S
 <li><strong>Số liệu do nhóm nhập.</strong> App tính theo số tiền và danh sách người mà nhóm nhập. Hãy kiểm tra trước khi chuyển tiền; sai sót thì sửa trong app hoặc nhờ chủ nhóm sửa.</li>
 <li><strong>Không cá cược.</strong> Không dùng Elo, giải đấu hay bất kỳ tính năng nào để cá cược bằng tiền. Giải thưởng giải đấu do ban tổ chức hoặc nhà tài trợ trao.</li>
 <li><strong>Quảng cáo và link tiếp thị</strong> luôn có nhãn "Tài trợ" hoặc "Link tiếp thị". SmashPay có thể nhận hoa hồng khi bạn mua qua link đó.</li>
+<li><strong>Ảnh sản phẩm.</strong> Ảnh sản phẩm trong mục Tư vấn là ảnh của chính hãng, lấy từ trang của hãng, luôn ghi tên hãng kèm link về trang đó; bản quyền ảnh thuộc về hãng. Hãng muốn SmashPay gỡ ảnh thì liên hệ SmashPay, ảnh được gỡ ngay.</li>
 <li><strong>Dùng đúng mục đích.</strong> Không dùng SmashPay để lừa đảo, quấy rối, đăng nội dung trái pháp luật hay dò mã nhóm của người khác. SmashPay có thể gỡ nội dung hoặc chặn truy cập khi có vi phạm.</li>
 <li><strong>Dịch vụ như hiện có.</strong> SmashPay cố gắng chạy ổn định nhưng có lúc gián đoạn. Nên xuất báo cáo hoặc chụp lại khi cần giữ số liệu quan trọng.</li>
 <li><strong>Thay đổi.</strong> Điều khoản có thể được cập nhật; ngày cập nhật ghi ở đầu trang.</li>

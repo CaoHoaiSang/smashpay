@@ -3,11 +3,20 @@
 import threading
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 
 from advisor import recommend, recommend_gear
+from api import advisor_images as images
 from api import advisor_products as products
 from api.deps import _advisor_limiter, _client_ip, require_admin, require_admin_write
-from api.schemas import AdvisorFeedSettingsIn, AdvisorGearIn, AdvisorProductReviewIn, AdvisorRacketIn
+from api.schemas import (
+    AdvisorFeedSettingsIn,
+    AdvisorGearIn,
+    AdvisorImageBrandIn,
+    AdvisorImageRemoveIn,
+    AdvisorProductReviewIn,
+    AdvisorRacketIn,
+)
 from database import db_cursor
 from monetization import advisor_settings, training_settings
 from training import catalog
@@ -27,7 +36,7 @@ def _advisor_gate(request: Request) -> dict:
 @router.post("/api/advisor/racket")
 def advise_racket(payload: AdvisorRacketIn, request: Request):
     settings = _advisor_gate(request)
-    return recommend(payload.model_dump(), products.catalog(), link_template=settings["link_template"])
+    return images.attach(recommend(payload.model_dump(), products.catalog(), link_template=settings["link_template"]))
 
 
 @router.post("/api/advisor/gear")
@@ -35,7 +44,25 @@ def advise_gear(payload: AdvisorGearIn, request: Request):
     settings = _advisor_gate(request)
     answers = payload.model_dump()
     kind = answers.pop("kind")
-    return recommend_gear(kind, answers, products.catalog(), link_template=settings["link_template"])
+    return images.attach(recommend_gear(kind, answers, products.catalog(), link_template=settings["link_template"]))
+
+
+@router.get("/api/advisor/images/{name}")
+def advisor_image(name: str):
+    """The brand's photo of a product, a copy kept on this server (players' phones never call
+    the brand's site). Only files the daily job wrote: <20 hex>.jpg|png|webp."""
+    path = images.file_path(name)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Không có ảnh này.")
+    return FileResponse(
+        path,
+        media_type=images.MIME[name.rsplit(".", 1)[1]],
+        headers={
+            "Cache-Control": "public, max-age=604800",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
 
 
 @router.get("/api/advisor/info")
@@ -103,6 +130,54 @@ def admin_feed_settings(payload: AdvisorFeedSettingsIn, _: str = Depends(require
     with db_cursor() as cur:
         products.save_settings(cur, payload.auto, payload.pages, payload.trusted)
         return products.overview(cur)
+
+
+# ---------- /quan-tri → Tư vấn → Ảnh sản phẩm ----------
+
+@router.get("/api/admin/advisor-images")
+def admin_advisor_images(_: str = Depends(require_admin)):
+    with db_cursor() as cur:
+        return images.overview(cur)
+
+
+@router.post("/api/admin/advisor-images/remove")
+def admin_remove_image(payload: AdvisorImageRemoveIn, _: str = Depends(require_admin_write)):
+    with db_cursor() as cur:
+        try:
+            images.remove(cur, payload.pkey, back=payload.back)
+        except products.FeedError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return images.overview(cur)
+
+
+@router.put("/api/admin/advisor-images/brands")
+def admin_image_brand(payload: AdvisorImageBrandIn, _: str = Depends(require_admin_write)):
+    with db_cursor() as cur:
+        try:
+            images.set_brand(cur, payload.brand, payload.off)
+        except products.FeedError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return images.overview(cur)
+
+
+@router.post("/api/admin/advisor-images/run")
+def admin_run_images(_: str = Depends(require_admin_write)):
+    """Look for photos now, in the background (only when the daily job is not running)."""
+
+    def go():
+        if not products._lock.acquire(blocking=False):
+            return
+        try:
+            images.run_once()
+        except Exception:
+            pass
+        finally:
+            products._lock.release()
+
+    started = not products._lock.locked()
+    if started:
+        threading.Thread(target=go, daemon=True).start()
+    return {"started": started}
 
 
 @router.get("/api/training")

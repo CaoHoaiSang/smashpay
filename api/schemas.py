@@ -326,6 +326,20 @@ class AdvisorFeedSettingsIn(BaseModel):
     trusted: Optional[List[str]] = None
 
 
+class AdvisorImageRemoveIn(BaseModel):
+    """/quan-tri → Tư vấn → Ảnh sản phẩm: take one photo down (back = put it back)."""
+
+    pkey: str = Field(min_length=3, max_length=200)
+    back: bool = False
+
+
+class AdvisorImageBrandIn(BaseModel):
+    """A brand asks us to stop using its photos (off) / allows them again."""
+
+    brand: str = Field(min_length=1, max_length=40)
+    off: bool = True
+
+
 class BankOfferConfigIn(BaseModel):
     enabled: bool = True
     bank_name: str = Field(default="", max_length=40)
