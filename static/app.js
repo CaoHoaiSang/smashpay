@@ -193,7 +193,7 @@ function saveGroupRecord(group, token, role) {
   if (isNewToken && typeof scheduleLoginLink === "function") scheduleLoginLink();
 }
 
-function removeSavedGroup(groupId) {
+async function removeSavedGroup(groupId) {
   const list = getSavedGroups();
   const target = list.find((g) => g.id === groupId);
   if (!target) return;
@@ -202,11 +202,13 @@ function removeSavedGroup(groupId) {
   const isActive = state.group && (state.group.id === groupId || currentToken === target.token);
   const groupName = target.name || "nhóm này";
 
-  const confirmMsg = isActive
-    ? `Bạn đang ở trong nhóm "${groupName}".\n\nBạn có chắc chắn muốn xóa và rời khỏi nhóm này trên thiết bị này không?\n\n(Dữ liệu trên máy chủ vẫn được giữ nguyên, bạn có thể tham gia lại bằng mã mời hoặc mã chủ bất cứ lúc nào).`
-    : `Xóa nhóm "${groupName}" khỏi danh sách lưu trên thiết bị này?\n\n(Bạn có thể vào lại bằng mã mời hoặc link chia sẻ bất kỳ lúc nào).`;
-
+  // V6 (19/12/2026): leaving takes this phone out of the group on the server too. Before, only
+  // the phone forgot the group and the server still counted it — a Trưởng nhóm who left this
+  // way kept the seat and nobody could take it.
+  const confirmMsg = `Rời nhóm "${groupName}"?\n\nMáy này thoát khỏi nhóm. Tiền bạn còn nợ / còn nhận vẫn giữ trong sổ của nhóm. Muốn vào lại thì xin bằng mã mời.`;
   if (!confirm(confirmMsg)) return;
+  const gone = await leaveOnServer(target.token, isActive, groupName);
+  if (!gone) return;
 
   const updatedList = list.filter((g) => g.id !== groupId);
   localStorage.setItem(SAVED_GROUPS_KEY, JSON.stringify(updatedList));
@@ -216,18 +218,18 @@ function removeSavedGroup(groupId) {
     localStorage.removeItem(JOIN_CLAIM_KEY);
     if (updatedList.length > 0) {
       closeModal("modal-switch-group");
-      showToast(`Đã xóa nhóm "${groupName}". Đang chuyển sang "${updatedList[0].name}"...`);
+      showToast(`Đã rời nhóm "${groupName}"\nĐang chuyển sang "${updatedList[0].name}"`);
       switchToGroup(updatedList[0].id);
     } else {
       closeModal("modal-switch-group");
       dropGroupAccess();
-      showToast(`Đã rời và xóa nhóm "${groupName}" trên thiết bị này.`);
+      showToast(`Đã rời nhóm "${groupName}"`);
     }
   } else {
     renderGroupSwitcherBadge();
     renderSavedGroupsModalList();
     renderGateSavedGroups();
-    showToast(`Đã xóa nhóm "${groupName}" khỏi danh sách máy này.`);
+    showToast(`Đã rời nhóm "${groupName}"`);
   }
 }
 
@@ -836,6 +838,7 @@ async function enterGroup() {
   loadShuttles();
   loadAutopay();
   loadNotices();
+  loadLeaderOffer();
   loadKhaiXuan(true);
   const requestedId = Number(new URLSearchParams(window.location.search).get("session"));
   const openRequested = requestedId
@@ -2323,9 +2326,11 @@ function renderSessionActbar() {
     bar.innerHTML = "";
     return;
   }
-  bar.innerHTML = `<button type="button" class="sd-dock-btn" data-act="${dock.act}"${sdState.busy ? " disabled" : ""}>${escapeHtml(dock.text)}${
-    dock.small ? ` <small>${escapeHtml(dock.small)}</small>` : ""
-  }</button>`;
+  bar.innerHTML = dock.info
+    ? `<div class="sd-dock-btn is-info" role="status">${escapeHtml(dock.text)}${dock.small ? ` <small>${escapeHtml(dock.small)}</small>` : ""}</div>`
+    : `<button type="button" class="sd-dock-btn" data-act="${dock.act}"${sdState.busy ? " disabled" : ""}>${escapeHtml(dock.text)}${
+        dock.small ? ` <small>${escapeHtml(dock.small)}</small>` : ""
+      }</button>`;
   bar.classList.remove("hidden");
 }
 
@@ -2356,6 +2361,7 @@ function bindSessionActbarEvents() {
     if (act === "chot") return sdChot();
     if (act === "send") {
       sdState.sendFor = 0;
+      sdMarkResent(state.current);
       copyZaloShort();
       return renderSessionActbar();
     }
@@ -2395,7 +2401,7 @@ function openActionSheet(title, rows) {
     .map(
       (r, i) => `
       <button type="button" class="row-link${r.icon ? " has-ico" : ""}" data-sheet-row="${i}">
-        ${r.icon ? iconImg(r.icon, "sheet-row-ico") : ""}<span><strong>${escapeHtml(r.label)}</strong>${r.sub ? `<small>${escapeHtml(r.sub)}</small>` : ""}</span>
+        ${r.icon ? iconImg(r.icon, "sheet-row-ico") : ""}<span><strong>${escapeHtml(r.label)}${r.badge ? ` <em class="sheet-badge">${escapeHtml(r.badge)}</em>` : ""}</strong>${r.sub ? `<small>${escapeHtml(r.sub)}</small>` : ""}</span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
       </button>`
     )
@@ -2465,6 +2471,7 @@ function bellItems() {
       run: () => openSession(sid).then(scrollToSettlements),
     });
   }
+  items.push(...leaderBellItems());
   items.push(...fundBellItems());
   (noticeState.list || []).forEach((n) => {
     const section = bellSectionOf(n);
@@ -2651,6 +2658,7 @@ function setGroupSub(sub, opts = {}) {
     .querySelectorAll("[data-group-sub]")
     .forEach((b) => b.setAttribute("aria-selected", b.dataset.groupSub === navState.groupSub ? "true" : "false"));
   GROUP_SUBS.forEach((s) => document.getElementById(`group-pane-${s}`)?.classList.toggle("hidden", !all && s !== navState.groupSub));
+  if (navState.groupSub === "setup" && state.group) renderMovedNote();
   if (opts.toTop) {
     // Scrolled down inside one tab: the next one starts at its top, right under the tab bar.
     const pane = document.getElementById(`group-pane-${navState.groupSub}`);
@@ -4108,6 +4116,8 @@ async function initApp() {
   bindLoginEvents();
   bindAvatarEvents();
   bindClaimEvents();
+  bindScanner();
+  document.querySelector("[data-moved-x]")?.addEventListener("click", dismissMovedNote);
   initScoreboard();
   renderTabPlaceholders();
   loadMonetizationConfig();
@@ -5652,7 +5662,7 @@ function copyFundRemind(kind, memberId) {
 // that phone then shows only that member's balance, history and a QR for their amount.
 // A phone keeps one name and a name opens on one phone (server rules, routes_fund_link).
 
-const fundPublic = { token: "", data: null, amount: 0, busy: false };
+const fundPublic = { token: "", data: null, amount: 0, busy: false, qr: null }; // qr = {key, file} for "Lưu mã QR"
 
 function fundLinkUrl(f) {
   return f?.share_token ? `${window.location.origin}/?quy=${encodeURIComponent(f.share_token)}` : "";
@@ -5731,32 +5741,29 @@ function fundPublicFootHtml() {
   </div>`;
 }
 
+// X4 (19/12/2026, mẫu chủ web duyệt): the same card as the pay page — small QR left, the
+// transfer right, then the bank app (2 steps when it does not fill in), then "Mình đã chuyển".
+function fundPayTarget() {
+  const d = fundPublic.data;
+  const h = d?.holder;
+  if (!h || !h.bank_id || !h.account_no) return null;
+  return {
+    bank_id: h.bank_id,
+    account_no: h.account_no,
+    account_name: h.account_name || removeVietnameseTones(h.name).toUpperCase(),
+    amount: Number(fundPublic.amount) || 0,
+    note: d.me.transfer_note,
+    to_name: h.name,
+  };
+}
+
 function fundPublicPayDynHtml() {
   const d = fundPublic.data;
   const me = d.me;
   const h = d.holder;
   const amt = Number(fundPublic.amount) || 0;
-  const bank = h.bank_id && h.account_no;
-  const qr =
-    bank && amt >= 1000
-      ? `<img class="fundpub-qr" alt="Mã VietQR ${vnd(amt)}" src="${escapeHtml(
-          buildVietQrUrl({
-            bankId: h.bank_id,
-            accountNo: h.account_no,
-            accountName: h.account_name || removeVietnameseTones(h.name).toUpperCase(),
-            amount: amt,
-            addInfo: me.transfer_note,
-          })
-        )}" />`
-      : "";
-  const acc = bank
-    ? `<div class="fundpub-acc">
-        <span><strong>${escapeHtml(h.bank_id)} · ${escapeHtml(h.account_no)}</strong>${h.account_name ? ` · ${escapeHtml(h.account_name)}` : ""}
-          <small>Thủ quỹ ${escapeHtml(h.name)} · nội dung: ${escapeHtml(me.transfer_note)}</small>
-          <small class="pay-namecheck">${nameCheckHtml(h.account_name, h.name)}</small></span>
-        <button type="button" class="btn btn-ghost btn-xs" data-fundpub-copy="acc">Copy STK</button>
-      </div>`
-    : `<p class="muted small">Chuyển cho thủ quỹ ${escapeHtml(h.name)} như mọi khi nhé (thủ quỹ chưa có số tài khoản trong app).</p>`;
+  const p = fundPayTarget();
+  const auto = /^SP\d{8}/.test(me.transfer_note || "");
   const claims = [
     ...(me.confirmed || []).map((c) => `<li class="is-done">✅ ${escapeHtml(h.name)} đã nhận <strong>${vnd(c.amount)}</strong></li>`),
     ...(me.pending || []).map(
@@ -5764,22 +5771,60 @@ function fundPublicPayDynHtml() {
         <button type="button" class="btn-link-tip" data-fundpub-cancel="${c.id}">Hủy</button></li>`
     ),
   ];
-  return `${qr}${acc}
-    <button type="button" class="btn btn-primary fundpub-paid" data-fundpub-paid ${amt >= 1000 ? "" : "disabled"}>Mình đã chuyển${amt >= 1000 ? ` ${vnd(amt)}` : ""}</button>
-    <small class="muted fundpub-paid-hint">Bấm sau khi chuyển xong — ${escapeHtml(h.name)} kiểm tra tài khoản rồi xác nhận, số dư của bạn tự cập nhật.</small>
+  const paid = `<button type="button" class="btn pay-paid" data-fundpub-paid ${amt >= 1000 ? "" : "disabled"}>✓ Mình đã chuyển${amt >= 1000 ? ` ${vnd(amt)}` : ""}</button>
+    <small class="muted fundpub-paid-hint">Bấm sau khi chuyển xong — ${escapeHtml(h.name)} kiểm tra tài khoản rồi xác nhận${auto ? " (tiền về là tự ghi)" : ""}, số dư của bạn tự cập nhật.</small>
     ${claims.length ? `<ul class="fundpub-claims">${claims.join("")}</ul>` : ""}`;
+  if (!p) {
+    return `<div class="pay-card fundpub-card">
+      <p class="muted small">Chuyển cho thủ quỹ ${escapeHtml(h.name)} như mọi khi nhé (thủ quỹ chưa có số tài khoản trong app).</p>
+      ${paid}
+    </div>`;
+  }
+  const qr =
+    amt >= 1000
+      ? `<button type="button" class="pay-qr-thumb" data-pay-zoom aria-label="Phóng to mã QR"><img class="pay-qr" alt="Mã VietQR ${vnd(amt)}" src="${escapeHtml(
+          buildVietQrUrl({ bankId: p.bank_id, accountNo: p.account_no, accountName: p.account_name, amount: amt, addInfo: p.note })
+        )}" /><span class="pay-qr-zoom" aria-hidden="true">⤢</span></button>`
+      : "";
+  return `<div class="pay-card fundpub-card">
+    <div class="pay-top">
+      ${qr}
+      <div class="pay-info">
+        <small>Nộp quỹ cho <b>${escapeHtml(h.name)}</b> · thủ quỹ</small>
+        <strong class="pay-amount">${amt >= 1000 ? vnd(amt) : "Chọn số tiền"}</strong>
+        <span class="pay-holder">${escapeHtml(p.account_name)} · ${escapeHtml(p.bank_id)}</span>
+        <span class="pay-accno"><b>${escapeHtml(p.account_no)}</b>${payMiniCopyHtml("acc", "fund", "Chép số tài khoản")}</span>
+        <span class="pay-note">ND: ${escapeHtml(p.note)}${auto ? `<span class="pay-auto-tag">${iconImg("autopay")} tự ghi</span>` : ""}</span>
+      </div>
+    </div>
+    <p class="qr-account-note">${nameCheckHtml(h.account_name, h.name)}</p>
+    ${amt >= 1000 ? payActionsHtml(p, "fund", "data-fundpub-saveqr") : ""}
+    ${paid}
+  </div>`;
+}
+
+// The QR picture for "Lưu / Gửi mã QR", made before the tap (iPhone opens the share sheet
+// only straight from a tap).
+async function prepareFundQrFile() {
+  const p = fundPayTarget();
+  if (!p || p.amount < 1000) return;
+  const key = payStepsKey(p, "fund");
+  if (fundPublic.qr?.key === key) return;
+  try {
+    const file = await buildQrPicture({ ...p, toName: p.to_name }, window.location.origin);
+    if (fundPayTarget() && payStepsKey(fundPayTarget(), "fund") === key) fundPublic.qr = { key, file };
+  } catch (_) {}
 }
 
 function renderPublicFund() {
   const d = fundPublic.data;
   const body = document.getElementById("fund-public-body");
   if (!d || !body) return;
+  const sheetTitle = document.querySelector("#modal-fund-public .modal-head h3");
+  if (sheetTitle) sheetTitle.textContent = `Sổ quỹ · ${d.group_name}`;
   if (!d.me) {
-    body.innerHTML = `
-      <div class="fundpub-hello">
-        ${iconImg("piggy", "ico-lg")}
-        <div><h4>Quỹ cầu lông ${escapeHtml(d.group_name)}</h4><p>Bạn là ai? Chọn tên mình để xem số dư quỹ và mã QR đúng số tiền của bạn.</p></div>
-      </div>
+    body.innerHTML = `<h1 class="large-title pay-title">Bạn là ai?</h1>
+      <p class="pay-me-line">Chọn tên mình để xem số dư quỹ và mã QR đúng số tiền của bạn.</p>
       ${
         d.names.length
           ? `<div class="fundpub-names">${d.names
@@ -5815,8 +5860,7 @@ function renderPublicFund() {
   const custom = fundPublic.amount && !options.some((o) => o[0] === fundPublic.amount) ? fundPublic.amount : "";
   const pay = d.holder
     ? `<section class="fundpub-pay">
-        <h5>${tone === "ok" ? "Nộp thêm quỹ" : "Nộp quỹ"}</h5>
-        <div class="fundpub-amounts">
+        <div class="fundpub-amounts as-chips">
           ${options
             .map(([a, label]) => `<button type="button" class="advisor-chip ${a === fundPublic.amount ? "active" : ""}" data-fundpub-amount="${a}">${label}</button>`)
             .join("")}
@@ -5840,26 +5884,25 @@ function renderPublicFund() {
         })
         .join("")}</ul>`
     : `<p class="muted small">Chưa có khoản nào.</p>`;
-  body.innerHTML = `
-    <div class="fundpub-me">
-      <span class="avatar-sm" style="${getAvatarStyle(me.name, me.member_id)}">${getInitials(me.name)}</span>
-      <div><small>Sổ quỹ ${escapeHtml(d.group_name)}</small><h4>${escapeHtml(me.name)}</h4></div>
-    </div>
-    <div class="fundpub-balance is-${tone}">
-      <small>Số dư quỹ của bạn</small>
-      <strong>${signedVnd(me.balance)}</strong>
-      <span>${msg}</span>
-    </div>
+  // X4: "Quỹ của Minh" in large letters, the balance and what to pay on one line.
+  const sessions = me.suggest && me.avg_cost ? Math.max(1, Math.round(me.suggest / me.avg_cost)) : 0;
+  const line = [`Số dư <b class="${me.balance < 0 ? "is-neg" : ""}">${me.balance < 0 ? "−" : ""}${vnd(Math.abs(me.balance))}</b>`];
+  if (me.suggest) line.push(`nên nộp ${vnd(me.suggest)}${sessions ? ` (~${sessions} buổi)` : ""}`);
+  else if (me.balance > 0 && me.avg_cost > 0) line.push(`đủ khoảng ${Math.floor(me.balance / me.avg_cost)} buổi nữa`);
+  body.innerHTML = `<h1 class="large-title pay-title">Quỹ của ${escapeHtml(me.name)}</h1>
+    <p class="pay-me-line fundpub-line is-${tone}" title="${escapeHtml(msg)}">${line.join(" · ")}</p>
     ${pay}
     <section class="fundpub-hist-wrap"><h5>Các khoản của bạn</h5>${hist}</section>
     ${fundPublicSummaryHtml(d)}
     <p class="fundpub-privacy">🔒 Chỉ máy này xem được sổ quỹ của ${escapeHtml(me.name)}. Không phải bạn? Nhờ thủ quỹ bấm “Mở lại”.</p>
     ${fundPublicFootHtml()}`;
+  prepareFundQrFile();
 }
 
 function refreshFundPublicPay() {
   const dyn = document.getElementById("fundpub-pay-dyn");
   if (dyn && fundPublic.data?.me && fundPublic.data.holder) dyn.innerHTML = fundPublicPayDynHtml();
+  prepareFundQrFile();
 }
 
 function bindPublicFundEvents() {
@@ -5898,12 +5941,30 @@ function bindPublicFundEvents() {
       body.querySelectorAll("[data-fundpub-amount]").forEach((b) => b.classList.toggle("active", b === amount));
       return refreshFundPublicPay();
     }
-    if (e.target.closest("[data-fundpub-copy]") && d?.holder?.account_no) {
-      trackMonetizationEvent("fund_link_copy", "acc");
-      (navigator.clipboard?.writeText ? navigator.clipboard.writeText(d.holder.account_no) : Promise.reject())
-        .then(() => showToast("Đã copy số tài khoản"))
-        .catch(() => window.prompt("Số tài khoản:", d.holder.account_no));
-      return;
+    const fp = d?.me ? fundPayTarget() : null;
+    if (fp) {
+      const copy = e.target.closest("[data-pay-copy]");
+      if (copy) {
+        trackMonetizationEvent("fund_link_copy", copy.dataset.payCopy);
+        return payCopyTap(fp, copy);
+      }
+      if (handleBankAppTap(e, fp, refreshFundPublicPay)) return;
+      const zoom = e.target.closest("[data-pay-zoom]");
+      if (zoom) {
+        zoom.closest(".pay-top")?.classList.toggle("is-zoomed");
+        return;
+      }
+      const save = e.target.closest("[data-fundpub-saveqr]");
+      if (save) {
+        const file = fundPublic.qr?.key === payStepsKey(fp, "fund") ? fundPublic.qr.file : null;
+        if (!file) {
+          prepareFundQrFile();
+          return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
+        }
+        trackMonetizationEvent("fund_link_copy", save.dataset.how === "send" ? "send_qr" : "save_qr");
+        await payQrSave(file, save, fp, "fund", refreshFundPublicPay);
+        return;
+      }
     }
     if (e.target.closest("[data-fundpub-paid]")) {
       const amt = Number(fundPublic.amount) || 0;
@@ -11099,7 +11160,10 @@ function otPayBoxHtml(t, entries, id = "") {
         <small class="pay-namecheck">${nameCheckHtml(r.account_name, r.name)}</small>
       </div>
       <img class="signup-deposit-qr" src="${escapeHtml(qr)}" alt="Mã VietQR đóng lệ phí ${escapeHtml(vnd(amount))}" loading="lazy" />
-    </div>`;
+    </div>${payBoxHtml(
+      { bank_id: r.bank_id, account_no: r.account_no, account_name: r.account_name || removeVietnameseTones(r.name).toUpperCase(), amount, note, to_name: r.name },
+      `lp-${id || t.token}`
+    )}`;
 }
 
 function otMyEntriesHtml(t, mine) {
@@ -12067,7 +12131,17 @@ function renderPublicSignup(highlightId = 0) {
           <small class="pay-namecheck">${nameCheckHtml(to.account_name, to.name)}</small>
         </div>
         <img class="signup-deposit-qr" src="${escapeHtml(signupDepositQr(s, names, amount, "svg", code))}" alt="Mã VietQR chuyển cọc ${escapeHtml(vnd(amount))}" loading="lazy" />
-      </div>`;
+      </div>${payBoxHtml(
+        {
+          bank_id: to.bank_id,
+          account_no: to.account_no,
+          account_name: to.account_name || removeVietnameseTones(to.name || "").toUpperCase(),
+          amount,
+          note: signupDepositNote(s, names, code),
+          to_name: to.name || "",
+        },
+        `dep-${s.token || s.id}`
+      )}`;
   } else if (s.deposit && s.deposit_strikes && s.going.some((e) => mine.has(e.id)) && s.status === "open") {
     deposit = `<p class="muted small signup-deposit-wait">✅ Bạn không cần cọc buổi này — cảm ơn bạn luôn đúng hẹn!</p>`;
   } else if (s.deposit && s.waitlist.some((e) => mine.has(e.id))) {
@@ -12296,7 +12370,7 @@ function renderDebts() {
           <div class="debt-actions">
             <button type="button" class="btn btn-secondary btn-xs" data-debt-remind="${i}">Nhắc Zalo</button>
             <button type="button" class="btn btn-secondary btn-xs" data-debt-qr="${i}">Mã QR</button>
-            <button type="button" class="btn btn-primary btn-xs" data-debt-paid="${i}">✓ Đã trả hết</button>
+            ${canMarkTo(p.to_member_id) ? `<button type="button" class="btn btn-primary btn-xs" data-debt-paid="${i}">✓ Đã trả hết</button>` : ""}
           </div>
         </article>`;
     })
@@ -13230,9 +13304,30 @@ function costSync(c) {
     extraCount: p.shuttle_count || 0,
     parkingOn: saved && p.parking_mode !== "self" && p.parking > 0,
     drinks: {},
+    drinkWho: {},
     stockEdit: false,
     busy: false,
   });
+}
+
+// Đề xuất 3 (19/12/2026): who shares the drinks / the snacks — everybody unless the sheet
+// said otherwise. kind "" (one row for both) is kept on both kinds.
+function costDrinkWho(kind, m) {
+  const ids = m.people.map((p) => Number(p.id));
+  const picked = costState.drinkWho?.[kind === "snack" ? "snack" : "drink"];
+  if (!Array.isArray(picked)) return ids;
+  const keep = ids.filter((id) => picked.includes(id));
+  return keep.length ? keep : ids;
+}
+
+function costToggleDrinkWho(id, m) {
+  const kind = costState.drinkKind;
+  const now = costDrinkWho(kind || "drink", m);
+  const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+  if (!next.length) return showToast("Chọn ít nhất 1 người");
+  costState.drinkWho = costState.drinkWho || {};
+  if (kind !== "drink") costState.drinkWho.snack = next;
+  if (kind !== "snack") costState.drinkWho.drink = next;
 }
 
 function costPayer(kind, people) {
@@ -13464,10 +13559,25 @@ function costDrinksRow(c, m) {
   const kind = costState.drinkKind;
   const shown = m.drinks.lines.filter((l) => !kind || (kind === "snack" ? l.preset.kind === "snack" : l.preset.kind !== "snack"));
   const shownAmount = shown.reduce((a, l) => a + l.amount, 0);
+  const who = costDrinkWho(kind || "drink", m);
+  const all = who.length === m.people.length;
   const note = shownAmount
-    ? `<div class="cc-line cc-sub"><span>Chia đều cho ${m.people.length} người · ai không ${kind === "snack" ? "ăn" : "uống"} thì sửa khoản sau khi ghi</span></div>`
+    ? `<div class="cc-line cc-sub"><span>Chia đều cho ${all ? `cả ${m.people.length} người` : `${who.length}/${m.people.length} người`}</span></div>`
     : !costDrinkPresets().length && state.group?.role === "owner"
     ? `<div class="cc-line cc-sub"><span>Lưu món hay dùng ở Bảng giá nhóm để chạm là thêm</span></div>`
+    : "";
+  // Ai uống / Ai ăn: everybody picked to start with; tap a name to leave them out.
+  const people = m.people.length > 1
+    ? `<div class="cc-dwho"><div class="cc-dwho-head"><span>${kind === "snack" ? "Ai ăn" : kind === "drink" ? "Ai uống" : "Ai dùng"}</span>${
+        all ? "" : `<button type="button" class="btn-link-tip" data-cc-who-all>Chọn hết</button>`
+      }</div><div class="cc-dwho-list">${m.people
+        .map((p) => {
+          const sel = who.includes(Number(p.id));
+          return `<button type="button" class="sf-pp${sel ? "" : " off"}" aria-pressed="${sel}" data-cc-who="${p.id}"><span class="avatar-sm" style="${getAvatarStyle(p.name, p.id)}">${getInitials(
+            p.name
+          )}</span>${escapeHtml(p.name)}${sel ? `<span class="sf-ck" aria-hidden="true">✓</span>` : ""}</button>`;
+        })
+        .join("")}</div></div>`
     : "";
   return `<div class="cc-row">
     <span class="cc-ic sf-sky">${iconImg(kind === "snack" ? "cake" : "coffee", "")}</span>
@@ -13475,6 +13585,7 @@ function costDrinksRow(c, m) {
       <div class="cc-top"><b>${kind === "snack" ? "Bánh" : kind === "drink" ? "Nước" : "Nước &amp; bánh"}</b><strong class="cc-amt">${shownAmount ? vnd(shownAmount) : ""}</strong></div>
       <div class="cc-chips">${chips}<button type="button" class="cc-chip" data-cc-act="drink-other">+ Món khác</button></div>
       ${note}
+      ${people}
     </div>
   </div>`;
 }
@@ -13609,7 +13720,7 @@ async function costWritePending() {
           parking_mode: null,
           unit_fee: 0,
           participant_ids: [],
-          items: lines.map((l) => ({ item_name: `${l.preset.name} × ${l.n}`, amount: l.amount, pricing_mode: "split_total", participant_ids: ids() })),
+          items: lines.map((l) => ({ item_name: `${l.preset.name} × ${l.n}`, amount: l.amount, pricing_mode: "split_total", participant_ids: costDrinkWho(kind, m) })),
         });
         done++;
       }
@@ -13624,7 +13735,7 @@ async function costWritePending() {
       done++;
     }
     saveQuickSplitPrefs({ payer: courtPayer, buyPayer, courts: costState.courts, start: costState.start, end: costState.end });
-    Object.assign(costState, { drinks: {}, extraBuy: false, stockEdit: false });
+    Object.assign(costState, { drinks: {}, drinkWho: {}, extraBuy: false, stockEdit: false });
     trackMonetizationEvent("cost_card", m.pend.join("_"));
   } catch (err) {
     err.done = done;
@@ -13709,6 +13820,18 @@ function bindCostCard() {
       delete costState.drinks[clear.dataset.ccDrinkClear];
       return renderCostCard();
     }
+    const who = e.target.closest("[data-cc-who]");
+    if (who && state.current) {
+      costToggleDrinkWho(Number(who.dataset.ccWho), costModel(state.current));
+      return renderCostCard();
+    }
+    if (e.target.closest("[data-cc-who-all]")) {
+      const k = costState.drinkKind;
+      costState.drinkWho = costState.drinkWho || {};
+      if (k !== "drink") delete costState.drinkWho.snack;
+      if (k !== "snack") delete costState.drinkWho.drink;
+      return renderCostCard();
+    }
     const act = e.target.closest("[data-cc-act]")?.dataset.ccAct;
     if (!act) return;
     if (act === "save") return costSave();
@@ -13752,7 +13875,8 @@ function openPriceSheet(ctx, what) {
     to: opts.to || "",
     mode: opts.mode || "",
     count: opts.count || 0,
-    saveGroup: false,
+    // Đề xuất 5 (19/12/2026): a group with no court price yet keeps the first one it types.
+    saveGroup: Boolean(opts.canSaveGroup && opts.what === "court" && !Number(groupRates().normal || 0)),
   });
   document.getElementById("price-edit-title").textContent = opts.title;
   document.getElementById("price-edit-ico").src = `/static/img/icons/${opts.icon}.svg`;
@@ -15004,6 +15128,11 @@ function syncTemplateHelp() {
 }
 
 async function openNewSessionModal(sourceSessionId) {
+  // A new evening carries people and prices: hosts only when the group keeps costs to them
+  // (the server refuses too — cost_lock.ensure_new_session_writer).
+  if (state.group && !sdIsOwner() && state.group.member_costs === false) {
+    return showToast("Buổi mới do Trưởng nhóm, Phó nhóm tạo. Bạn ghi tên ở lịch buổi tới nhé.", "info");
+  }
   await loadPriceBook(); // "Giá buổi này" and the parking default come from the group's book
   document.getElementById("modal-session-title").textContent = "Buổi đánh mới";
   document.getElementById("session-edit-id").value = "";
@@ -16281,9 +16410,18 @@ function renderQrModal(s, addInfo, subtitle) {
     `;
   }
 
+  // R1–R4: only the receiver (verified), the Trưởng and the Phó nhóm mark it; the person who
+  // pays reports "Mình đã chuyển"; anyone else just shows the code.
   const btnPaid = document.getElementById("btn-qr-mark-paid");
-  btnPaid.textContent = s.is_paid ? `✓ Đã chuyển (${formatPaidTime(s.paid_at)})` : "✓ Đánh dấu đã chuyển";
-  btnPaid.disabled = Boolean(s.is_paid);
+  const canMark = canMarkTo(s.to_member_id);
+  const payer = !s.debtIds && getMe() && Number(getMe()) === Number(s.from_member_id);
+  btnPaid.dataset.qrAct = canMark ? "mark" : payer ? "claim" : "";
+  btnPaid.classList.toggle("hidden", !canMark && !payer);
+  if (s.is_paid) btnPaid.textContent = `✓ Đã chuyển (${formatPaidTime(s.paid_at)})`;
+  else if (canMark) btnPaid.textContent = claimIsMine(s.to_member_id) ? "✓ Đã nhận tiền" : "✓ Đánh dấu đã chuyển";
+  else if (s.claim) btnPaid.textContent = `Đã báo chuyển · chờ ${s.to_name} xác nhận`;
+  else btnPaid.textContent = "✓ Mình đã chuyển";
+  btnPaid.disabled = Boolean(s.is_paid) || (!canMark && Boolean(s.claim));
   renderQrAutopay(s);
   renderQrAccountNote(s.to_bank_id && s.to_account_no ? s.to_member_id : 0, s.to_bank_id && s.to_account_no ? s : null);
   renderQrQuick(s, addInfo);
@@ -16909,8 +17047,17 @@ function bindEvents() {
     });
   }
 
-  document.getElementById("btn-qr-mark-paid").addEventListener("click", async () => {
+  bindUnmark();
+  bindFundDiff();
+  document.getElementById("btn-qr-mark-paid").addEventListener("click", async (e) => {
     if (!state.qrTarget) return;
+    if (e.currentTarget.dataset.qrAct === "claim") {
+      const s = state.qrTarget;
+      closeModal("modal-qr");
+      await sendPayClaim(s);
+      return;
+    }
+    if (e.currentTarget.dataset.qrAct !== "mark") return;
     if (state.qrTarget.debtIds) {
       const t = state.qrTarget;
       closeModal("modal-qr");
@@ -19245,9 +19392,10 @@ function renderPushCard() {
 // it: "Bật báo" (Đến lượt bạn → enablePush) and "Bật nhắc" in Kho cầu (→ enableStockPush).
 // `topic` = what this phone wants to be told; the server keeps what it had already asked for.
 // topic "match" (12/2026): a player of an open tournament; `target` = {url, key} of that page.
-async function pushSubscribe(topic, target = null) {
-  const me = getMe();
-  const serverKey = target ? target.key : pushState.publicKey;
+async function pushSubscribe(topic, target = null, ctx = null) {
+  // ctx (T3): another group on this phone — its own token and the name this phone holds there
+  const me = ctx ? ctx.me : getMe();
+  const serverKey = target ? target.key : (ctx && ctx.key) || pushState.publicKey;
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
     trackMonetizationEvent("push", "denied");
@@ -19269,7 +19417,7 @@ async function pushSubscribe(topic, target = null) {
       })
     : await fetch("/api/push/subscribe", {
         method: "POST",
-        headers: pushHeaders(),
+        headers: ctx ? otherGroupHeaders(ctx.token) : pushHeaders(),
         body: JSON.stringify({ member_id: me, endpoint: json.endpoint, keys: json.keys, topic }),
       });
   const body = await res.json().catch(() => ({}));
@@ -25454,7 +25602,7 @@ function bankDeeplinkUrl(p, appId) {
 // first) and the phone remembers the pick. Only apps marked autofill open on a filled-in
 // transfer; for the others the page copies the details first, to paste in the app.
 const BANK_APP_SHOWN = 11;
-const bankPick = { open: "", all: false }; // which QR's picker is open, and "N app khác" shown
+const bankPick = { open: "", all: false, saved: {} }; // which QR's picker is open, "N app khác" shown, QR pictures saved
 
 function bankApps() {
   return (state.monetization?.features?.deeplink_apps || []).filter((a) => a && a.id);
@@ -25562,7 +25710,13 @@ function handleBankAppTap(e, p, redraw) {
     const app = chosenBankApp();
     copySilently(payTransferText(p));
     trackMonetizationEvent("pay_copy", "bank_app");
-    showToast(app && app.autofill ? `Đang mở ${app.name}…` : "Đã chép thông tin chuyển khoản · trong app, dán vào ô chuyển tiền nhanh");
+    showToast(
+      app && app.autofill
+        ? `Đang mở ${app.name}…`
+        : app
+          ? `Trong ${app.short || app.name}: Quét QR → Ảnh → chọn ảnh vừa lưu`
+          : "Đã chép thông tin chuyển khoản · trong app, dán vào ô chuyển tiền nhanh"
+    );
     return true; // the link itself opens the app
   }
   if (e.target.closest("[data-bankapp-choose], [data-bankapp-change]")) {
@@ -25588,14 +25742,139 @@ function handleBankAppTap(e, p, redraw) {
     localStorage.setItem(BANK_APP_KEY, app.id);
     bankPick.open = "";
     trackMonetizationEvent("pay_copy", "bank_pick");
+    redraw();
+    if (!app.autofill && p.bank_id) {
+      // X1: no jump to the app yet — the QR picture has to be saved first.
+      showToast(`${app.short || app.name}: lưu mã QR vào ảnh trước, rồi mở app`);
+      return true;
+    }
     copySilently(payTransferText(p));
     const url = bankDeeplinkUrl(p, app.id);
-    redraw();
     showToast(app.autofill ? `Đang mở ${app.name}…` : `Đã chép thông tin · đang mở ${app.name}, dán vào ô chuyển tiền nhanh`);
     if (url) window.location.href = url;
     return true;
   }
   return false;
+}
+
+// X1–X4 (19/12/2026, mẫu chủ web duyệt): an app that does not fill the transfer from a link
+// gets 2 steps — save the QR picture, then open the app and pick that picture in its QR
+// scanner (the QR carries bank, account, amount and note, SP… code included).
+function payStepsKey(p, key) {
+  return `${key}|${Math.round(Number(p.amount) || 0)}|${p.account_no || ""}|${p.note || ""}`;
+}
+
+function payTwoStepApp(p, key) {
+  const f = state.monetization?.features || {};
+  const app = chosenBankApp();
+  if (!f.bank_deeplink || !app || app.autofill || bankPick.open === key || !p.bank_id || !p.account_no) return null;
+  // Step 1 saves the QR picture: a bank the app cannot draw a QR for keeps the old layout.
+  if (window.SmashQR && !window.SmashQR.bankBin(p.bank_id)) return null;
+  return app;
+}
+
+function bankStepsHtml(p, key, app, saveAttr) {
+  const k = escapeHtml(key);
+  const name = escapeHtml(app.name);
+  const saved = Boolean(bankPick.saved[payStepsKey(p, key)]);
+  const url = bankDeeplinkUrl(p, app.id);
+  return `<div class="pay-bankapp pay-steps" data-bankapp-box="${k}">
+    <div class="pay-steps-head">${bankAppLogo(app)}<strong>Chuyển bằng ${name}</strong><button type="button" class="btn-link-tip" data-bankapp-change data-key="${k}">Đổi</button></div>
+    <p class="pay-steps-why">${escapeHtml(app.short || app.name)} không tự điền từ link được. Làm 2 bước — app đọc mã QR là có đủ số tiền, nội dung:</p>
+    <div class="pay-step${saved ? " is-done" : ""}">
+      <span class="pay-step-no" aria-hidden="true">${saved ? "✓" : "1"}</span>${
+        saved
+          ? `<button type="button" class="btn pay-pill pay-step-saved" ${saveAttr} data-how="save" data-step="1">Đã lưu vào Ảnh · <u>Lưu lại</u></button>`
+          : `<button type="button" class="btn btn-primary pay-pill" ${saveAttr} data-how="save" data-step="1">${iconImg("picture")} Lưu mã QR vào ảnh</button>`
+      }
+    </div>
+    <div class="pay-step">
+      <span class="pay-step-no" aria-hidden="true">2</span>
+      <a class="btn pay-pill ${saved ? "btn-primary" : "pay-step-open"}" href="${escapeHtml(url)}" rel="noopener" data-bankapp-open data-key="${k}">${bankAppLogo(app)} Mở ${name}</a>
+    </div>
+    <p class="pay-steps-how"><span>Trong app ngân hàng:</span><span class="pay-steps-path"><b>Quét QR</b><i aria-hidden="true">›</i><b>${iconImg("picture")} Ảnh</b><i aria-hidden="true">›</i><b>ảnh vừa lưu</b></span></p>
+  </div>`;
+}
+
+// Everything under a QR: copy, bank app, save / send. `saveAttr` marks the save buttons.
+function payActionsHtml(p, key, saveAttr) {
+  if (!p.account_no) return "";
+  const app = payTwoStepApp(p, key);
+  const inner = app
+    ? `${bankStepsHtml(p, key, app, saveAttr)}
+      <div class="pay-twin">
+        <button type="button" class="btn pay-pill" data-pay-copy="all" data-key="${escapeHtml(key)}">${iconImg("copy")} Chép thông tin</button>
+        <button type="button" class="btn pay-pill" ${saveAttr} data-how="send">${iconImg("send")} Gửi mã QR</button>
+      </div>`
+    : `${payCopyButtonsHtml(p, key)}${bankAppHtml(p, key)}${paySaveQrHtml(p, saveAttr)}`;
+  return `<div class="pay-actions" data-pay-actions="${escapeHtml(key)}">${inner}</div>`;
+}
+
+// The same buttons under the deposit QR and the tournament fee QR (X1–X4: "cùng 2 bước cho cọc
+// giữ chỗ, lệ phí giải"). Each box keeps its transfer and a QR picture made before the tap.
+const payBoxes = {};
+
+function payBoxHtml(p, key) {
+  if (!p || !p.bank_id || !p.account_no || !(Number(p.amount) > 0)) return "";
+  payBoxes[key] = { ...(payBoxes[key] || {}), p };
+  preparePayBoxFile(key);
+  return `<div class="paybox" data-paybox="${escapeHtml(key)}">${payActionsHtml(p, key, `data-paybox-save="${escapeHtml(key)}"`)}</div>`;
+}
+
+async function preparePayBoxFile(key) {
+  const box = payBoxes[key];
+  const sig = payStepsKey(box.p, key);
+  if (box.sig === sig && box.file) return;
+  box.sig = sig;
+  box.file = null;
+  try {
+    const file = await buildQrPicture({ ...box.p, toName: box.p.to_name }, window.location.origin);
+    if (payBoxes[key]?.sig === sig) payBoxes[key].file = file;
+  } catch (_) {}
+}
+
+document.addEventListener("click", async (e) => {
+  const wrap = e.target.closest("[data-paybox]");
+  if (!wrap) return;
+  const key = wrap.dataset.paybox;
+  const box = payBoxes[key];
+  if (!box) return;
+  const redraw = () => {
+    wrap.innerHTML = payActionsHtml(box.p, key, `data-paybox-save="${escapeHtml(key)}"`);
+  };
+  const copy = e.target.closest("[data-pay-copy]");
+  if (copy) {
+    e.stopPropagation();
+    payCopyTap(box.p, copy);
+    return;
+  }
+  if (handleBankAppTap(e, box.p, redraw)) {
+    e.stopPropagation();
+    return;
+  }
+  const save = e.target.closest("[data-paybox-save]");
+  if (save) {
+    e.stopPropagation();
+    if (!box.file) {
+      preparePayBoxFile(key);
+      showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
+      return;
+    }
+    trackMonetizationEvent("pay_copy", save.dataset.how === "send" ? "send_qr" : "save_qr");
+    await payQrSave(box.file, save, box.p, key, redraw);
+  }
+});
+
+// Save / send the QR picture; step 1 of the 2 steps lights up step 2 once the picture is kept.
+async function payQrSave(file, btn, p, key, redraw) {
+  const how = btn.dataset.how;
+  const done = await saveOrSendQr(file, how, Boolean(btn.dataset.step));
+  if (how === "save" && btn.dataset.step && (done === "native" || done === "download")) {
+    bankPick.saved[payStepsKey(p, key)] = true;
+    trackMonetizationEvent("pay_copy", "step_saved");
+    redraw();
+  }
+  return done;
 }
 
 function payCopyButtonsHtml(p, key) {
@@ -25621,11 +25900,11 @@ function paySaveQrHtml(p, saveAttr) {
 
 // iPhone keeps pictures in Photos only through the share sheet ("Lưu hình ảnh"); elsewhere a
 // download lands in the gallery / Downloads.
-async function saveOrSendQr(file, how) {
+async function saveOrSendQr(file, how, step) {
   if (how === "send" || isIosDevice()) {
     const done = await shareOrDownloadFile(file, "Mã VietQR");
-    if (done === "download") showToast("Đã tải mã QR về máy.");
-    else if (done === "native" && how !== "send") showToast("Chọn “Lưu hình ảnh” để cất mã QR vào Ảnh.");
+    if (done === "download") showToast(step ? "Đã lưu mã QR về máy · giờ mở app ngân hàng" : "Đã tải mã QR về máy.");
+    else if (done === "native" && how !== "send") showToast(step ? "Đã lưu mã QR vào Ảnh" : "Chọn “Lưu hình ảnh” để cất mã QR vào Ảnh.", "ok");
     return done;
   }
   const url = URL.createObjectURL(file);
@@ -25636,7 +25915,7 @@ async function saveOrSendQr(file, how) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
-  showToast("Đã lưu mã QR về máy.");
+  showToast(step ? "Đã lưu mã QR về máy · giờ mở app ngân hàng" : "Đã lưu mã QR về máy.", "ok");
   return "download";
 }
 
@@ -25856,7 +26135,12 @@ function renderPublicPay() {
           : `<button type="button" class="btn pay-paid" data-pay-paid="${key}">✓ Mình đã chuyển</button>
              <small class="pay-hint">Bấm sau khi chuyển xong — ${escapeHtml(p.to_name)} kiểm tra tài khoản rồi xác nhận.</small>`;
         const holder = p.account_name || removeVietnameseTones(p.to_name).toUpperCase();
+        // R3: the mark was taken back — who, when, why.
+        const back = p.unmarked
+          ? `<p class="sd-unmark-note">${iconImg("bell")}<span><b>${escapeHtml(p.unmarked.by)} bỏ đánh dấu lúc ${escapeHtml(sdClock(p.unmarked.at))}</b> · ${escapeHtml(p.unmarked.why)}</span></p>`
+          : "";
         return `<div class="pay-card">
+          ${back}
           <div class="pay-top">
             ${
               p.account_no
@@ -25877,9 +26161,7 @@ function renderPublicPay() {
             </div>
           </div>
           ${p.account_no ? payAccountNoteHtml(p) : ""}
-          ${p.account_no ? payCopyButtonsHtml(p, key) : ""}
-          ${bankAppHtml(p, key)}
-          ${paySaveQrHtml(p, `data-pay-saveqr="${key}"`)}
+          ${payActionsHtml(p, key, `data-pay-saveqr="${key}"`)}
           ${claim}
           ${payPromiseHtml(d, p, key)}
         </div>`;
@@ -26192,7 +26474,8 @@ function bindPublicPayEvents() {
       const file = payPublic.qrFiles[save.dataset.paySaveqr];
       if (!file) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
       trackMonetizationEvent("pay_copy", save.dataset.how === "send" ? "send_qr" : "save_qr");
-      await saveOrSendQr(file, save.dataset.how);
+      const p = d.me.pays[Number(save.dataset.paySaveqr)];
+      await payQrSave(file, save, p || {}, save.dataset.paySaveqr, renderPublicPay);
       return;
     }
     if (e.target.closest("[data-self-open]")) {
@@ -26364,13 +26647,13 @@ async function renderQrQuick(s, addInfo) {
   const p = { bank_id: s.to_bank_id, account_no: s.to_account_no, account_name: s.to_account_name, amount: s.amount, note: addInfo, to_name: s.to_name };
   state.qrQuick = p;
   bankPick.open = "";
-  box.innerHTML = `${payCopyButtonsHtml(p, "qr")}
-    ${bankAppHtml(p, "qr")}
-    ${paySaveQrHtml(p, "data-qr-save")}`;
+  box.innerHTML = payActionsHtml(p, "qr", "data-qr-save");
   if (s.to_bank_id && s.to_account_no) {
     try {
       const ref = await loadReferral();
-      qrModalFile = await buildQrPicture({ ...p, toName: s.to_name }, ref?.ref_code ? `${window.location.origin}/?ref=${ref.ref_code}&src=qr` : window.location.origin);
+      const file = await buildQrPicture({ ...p, toName: s.to_name }, ref?.ref_code ? `${window.location.origin}/?ref=${ref.ref_code}&src=qr` : window.location.origin);
+      // The popup may already show another transfer: its picture is never this one.
+      if (state.qrQuick === p) qrModalFile = file;
     } catch (_) {}
   }
 }
@@ -26384,14 +26667,13 @@ function bindQrQuickEvents() {
     const copy = e.target.closest("[data-pay-copy]");
     if (copy) return payCopyTap(p, copy);
     const redraw = () => {
-      const holder = box.querySelector("[data-bankapp-box]");
-      if (holder) holder.outerHTML = bankAppHtml(p, "qr");
+      box.innerHTML = payActionsHtml(p, "qr", "data-qr-save");
     };
     if (handleBankAppTap(e, p, redraw)) return;
     const save = e.target.closest("[data-qr-save]");
     if (save) {
       if (!qrModalFile) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
-      await saveOrSendQr(qrModalFile, save.dataset.how);
+      await payQrSave(qrModalFile, save, p, "qr", redraw);
     }
   });
   // The card above the buttons: tap the small QR to see it big, small copy buttons next to
@@ -27155,7 +27437,16 @@ async function loadStories(force = false) {
 }
 
 // A story photo comes only with the group's key, so it is fetched, not linked.
-async function storyPhotoUrl(id) {
+async function storyPhotoUrl(id, story) {
+  if (story && story.pf) {
+    // L3: a Tin of your profile may be from another group or past its 24 hours (pinned)
+    const key = `pf${id}`;
+    if (tinState.urls[key]) return tinState.urls[key];
+    const r = await fetch(`/api/profile/stories/${id}/photo?v=${encodeURIComponent(story.v || "")}`, { credentials: "same-origin" });
+    if (!r.ok) throw new Error("Ảnh không còn.");
+    tinState.urls[key] = URL.createObjectURL(await r.blob());
+    return tinState.urls[key];
+  }
   if (tinState.urls[id]) return tinState.urls[id];
   const res = await fetch(`/api/stories/${id}/photo`, { headers: authHeaders() });
   if (!res.ok) throw new Error("Ảnh không còn.");
@@ -27393,6 +27684,12 @@ function storyStep(delta) {
 
 function storyHeadHtml(r, page) {
   const close = `<button type="button" class="tin-x" data-story-close aria-label="Đóng">×</button>`;
+  if (r.kind === "person" && r.pf) {
+    const s = page.story;
+    const when = s.alive ? storyAgo(s.minutes_ago) : "đã ghim";
+    return `<div class="tin-head"><span class="tin-av is-face">${faceHtml(ownFace(), r.person.name, 40)}</span>
+      <div class="tin-who"><b>Tin của bạn</b><small>${escapeHtml([s.group_name, when].filter(Boolean).join(" · "))}</small></div>${close}</div>`;
+  }
   if (r.kind === "person") {
     const s = page.story;
     const del = s.can_delete && !s.mine ? `<button type="button" class="tin-remove" data-story-delete="${s.id}">Gỡ tin</button>` : "";
@@ -27407,7 +27704,10 @@ function storyChipsHtml(s) {
   const chips = [];
   if (s.reactions.fire) chips.push(`<span class="tin-chip">${iconImg("flame")}<b>${s.reactions.fire}</b></span>`);
   if (s.reactions.cup) chips.push(`<span class="tin-chip">${iconImg("cup")}<b>${s.reactions.cup}</b></span>`);
-  if (s.viewers.length) chips.push(`<span class="tin-chip is-text">${escapeHtml(s.viewers.slice(0, 3).join(", "))}${s.viewers.length > 3 ? ` +${s.viewers.length - 3}` : ""} đã xem</span>`);
+  // L3: your own Tin — tap "đã xem" to see every name
+  if (s.viewers.length && s.mine && s.viewers.length > 2 && !s.allViewers)
+    chips.push(`<button type="button" class="tin-chip is-text" data-story-viewers>${escapeHtml(s.viewers.slice(0, 2).join(", "))} +${s.viewers.length - 2} đã xem ›</button>`);
+  else if (s.viewers.length) chips.push(`<span class="tin-chip is-text">${escapeHtml((s.allViewers ? s.viewers : s.viewers.slice(0, 3)).join(", "))}${!s.allViewers && s.viewers.length > 3 ? ` +${s.viewers.length - 3}` : ""} đã xem</span>`);
   else if (s.mine) chips.push(`<span class="tin-chip is-text">Chưa ai xem</span>`);
   return chips.length ? `<div class="tin-chips">${chips.join("")}</div>` : "";
 }
@@ -27455,6 +27755,18 @@ function storyFootHtml(r, page) {
           .map((x) => `<p><b>${escapeHtml(x.name)}:</b> ${escapeHtml(x.text)}</p>`)
           .join("")}${s.replies.length > 3 ? `<small>+ ${s.replies.length - 3} trả lời trước</small>` : ""}</div>`
       : `<p class="tin-replies is-empty">Trả lời của mọi người chỉ bạn đọc được.</p>`;
+    if (s.pf) {
+      // L3: from the profile — pin / unpin, delete, post another (in the open group)
+      const pin = s.pinned
+        ? `<button type="button" class="tin-btn" data-story-pin="${s.id}" data-on="0">${TIN_PIN_ICON}Bỏ ghim</button>`
+        : s.alive
+          ? `<button type="button" class="tin-btn" data-story-pin="${s.id}" data-on="1">${TIN_PIN_ICON}Ghim</button>`
+          : "";
+      const old = s.alive ? "" : `<p class="tin-old">Quá 24 giờ — nhóm không còn thấy Tin này, chỉ bạn xem lại trên hồ sơ.</p>`;
+      return `<div class="tin-foot">${old}${replies}
+      <div class="tin-foot-actions"><button type="button" class="tin-btn" data-story-pfdel="${s.id}">Xoá tin</button>${pin}
+      ${pfCanPost() ? `<button type="button" class="tin-btn is-white" data-story-new>${iconImg("picture")}Đăng thêm</button>` : ""}</div></div>`;
+    }
     return `<div class="tin-foot">${replies}
       <div class="tin-foot-actions"><button type="button" class="tin-btn" data-story-delete="${s.id}">Xoá tin</button>
       <button type="button" class="tin-btn is-white" data-story-new>${iconImg("picture")}Đăng thêm</button></div></div>`;
@@ -27484,7 +27796,7 @@ function renderStory() {
   if (page.type === "photo") {
     const s = page.story;
     const imgs = stage.querySelectorAll("[data-story-photo]");
-    storyPhotoUrl(s.id)
+    storyPhotoUrl(s.id, s)
       .then((url) => imgs.forEach((img) => (img.src = url)))
       .catch(() => imgs.forEach((img) => img.classList.add("is-gone")));
     if (!s.mine && !s.seen && !tinState.viewed.has(s.id)) {
@@ -27768,6 +28080,10 @@ async function composePost() {
     showToast("Đã đăng tin cho nhóm\nTự xoá sau 24 giờ.");
     topMe.alive = true;
     renderTopMe();
+    if (loginState.account) {
+      resetPfStories();
+      loadOwnStories();
+    }
     await loadStories(true);
   } catch (err) {
     showToast(err.message || "Chưa đăng được.");
@@ -27850,6 +28166,15 @@ function bindStatsRings() {
     if (react) return storyReact(react.dataset.storyReact);
     const del = t.closest("[data-story-delete]");
     if (del) return storyDelete(Number(del.dataset.storyDelete));
+    const pfdel = t.closest("[data-story-pfdel]");
+    if (pfdel) return storyPfDelete(Number(pfdel.dataset.storyPfdel));
+    const pin = t.closest("[data-story-pin]");
+    if (pin) return storyPin(Number(pin.dataset.storyPin), pin.dataset.on === "1");
+    if (t.closest("[data-story-viewers]")) {
+      const s = tinState.rings[tinState.ri]?.pages?.[tinState.pi]?.story;
+      if (s) s.allViewers = true;
+      return renderStory();
+    }
     if (t.closest("[data-story-new]")) {
       closeModal("modal-story");
       openStoryComposer();
@@ -28097,6 +28422,7 @@ const LOGIN_REASONS = {
   create: "Tạo nhóm mới cần đăng nhập để nhóm không mất khi đổi máy.",
   stats: "Đổi điện thoại vẫn giữ thành tích, điểm và tích cầu của bạn.",
   me: "Đăng nhập để có hồ sơ của bạn (ảnh, trình độ, giờ rảnh) và giữ tên, thành tích khi đổi máy. Trả tiền, ghi tên đi đánh không cần đăng nhập.",
+  mark: "Đăng nhập rồi nhận tên của bạn trong nhóm: Trưởng nhóm duyệt một lần là máy này tự đánh dấu được tiền người khác chuyển cho bạn.",
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
 };
 const loginState = { loaded: false, providers: [], hostLogin: false, account: null, groups: [], reason: "", linkTimer: null };
@@ -29290,7 +29616,8 @@ function memberById(id) {
   return [...(state.members || []), ...(state.hiddenMembers || [])].find((m) => Number(m.id) === Number(id)) || null;
 }
 
-async function openAvatarPicker(target) {
+async function openAvatarPicker(target, opts = {}) {
+  if (!opts.silent) photoSheet.direct = "";
   const pick = avatarPick;
   if (pick.blobUrl) URL.revokeObjectURL(pick.blobUrl);
   Object.assign(pick, { target, tab: "char", blob: null, blobUrl: "", saving: false, hadPhoto: false, hadPhotoUrl: "", lockText: "", allowPhoto: false });
@@ -29328,9 +29655,12 @@ async function openAvatarPicker(target) {
     pick.tab = pick.hadPhoto ? "photo" : "char";
   }
   if (!parseAvatar(pick.code) && pick.use === "char") pick.code = "";
+  if (opts.tab) pick.tab = opts.tab;
+  if (opts.silent) return true;
   renderAvatarPicker();
   openModal("modal-avatar");
   trackMonetizationEvent("profile_view", "avatar_open");
+  return true;
 }
 
 function avatarPickFace() {
@@ -29635,6 +29965,10 @@ async function finishCrop() {
     if (coverPick.blobUrl) URL.revokeObjectURL(coverPick.blobUrl);
     Object.assign(coverPick, { blob, blobUrl: URL.createObjectURL(blob), use: "photo", tab: "photo" });
     closeModal("modal-cover-crop");
+    if (photoSheet.direct === "cover") {
+      photoSheet.direct = "";
+      return saveCoverPicker();
+    }
     renderCoverPicker();
     return;
   }
@@ -29644,6 +29978,10 @@ async function finishCrop() {
   avatarPick.use = "photo";
   avatarPick.tab = "photo";
   closeModal("modal-avatar-crop");
+  if (photoSheet.direct === "avatar") {
+    photoSheet.direct = "";
+    return saveAvatarPicker();
+  }
   renderAvatarPicker();
 }
 
@@ -29823,6 +30161,7 @@ function profileRowHtml() {
 
 function renderProfileViews() {
   renderProfilePage();
+  renderPhotoSheet();
   renderAccountCard();
   renderTopMe();
 }
@@ -29875,9 +30214,40 @@ function renderTopMe() {
   }
 }
 
+// T4 (19/12/2026): Nhóm → Cài đặt keeps only what changes the whole group. A mint line says where
+// Thông báo, Giao diện, Cài app went — for 14 days or until ×.
+const MOVED_NOTE_KEY = "smashpay.movedNote";
+
+function renderMovedNote() {
+  const el = document.getElementById("moved-note");
+  if (!el) return;
+  let first = "";
+  try {
+    first = localStorage.getItem(MOVED_NOTE_KEY) || "";
+  } catch (_) {}
+  if (first === "x") return el.classList.add("hidden");
+  if (!first) {
+    first = localIsoDate();
+    try {
+      localStorage.setItem(MOVED_NOTE_KEY, first);
+    } catch (_) {}
+  }
+  const days = (Date.parse(localIsoDate()) - Date.parse(first)) / 86400000;
+  el.classList.toggle("hidden", !(days >= 0 && days < 14));
+}
+
+function dismissMovedNote() {
+  try {
+    localStorage.setItem(MOVED_NOTE_KEY, "x");
+  } catch (_) {}
+  renderMovedNote();
+}
+
 function openTopMe() {
+  // T1 (19/12/2026): not logged in → "Cài đặt của bạn" (log in + this phone's settings),
+  // not the log-in page straight away: notifications, look and install belong to the phone.
   if (!loginState.account) {
-    openLogin("me");
+    openPfMore();
     return;
   }
   openProfilePage();
@@ -29995,7 +30365,7 @@ function ownStats(facts) {
 
 // The top every profile shares (d1 and d5): cover fading into the page, name + numbers on the
 // left, a big avatar on the right.
-function pfTopHtml({ cover, name, verified, sub, statsHtml, face, avatarAttr, plus, titleId }) {
+function pfTopHtml({ cover, name, verified, sub, statsHtml, face, avatarAttr, plus, titleId, ring }) {
   return `
     <div class="pf-cover">${coverImgHtml(cover)}</div>
     <div class="pf-head">
@@ -30004,7 +30374,7 @@ function pfTopHtml({ cover, name, verified, sub, statsHtml, face, avatarAttr, pl
         ${sub ? `<div class="pf-sub">${sub}</div>` : ""}
         ${statsHtml}
       </div>
-      <${avatarAttr ? "button type=\"button\"" : "span"} class="pf-av" ${avatarAttr || ""}>${faceHtml(face, name, 104)}${plus ? '<span class="pf-plus" aria-hidden="true">+</span>' : ""}</${avatarAttr ? "button" : "span"}>
+      <${avatarAttr ? "button type=\"button\"" : "span"} class="pf-av${ring === "grey" ? " is-grey" : ""}" ${avatarAttr || ""}>${faceHtml(face, name, 104)}${plus ? '<span class="pf-plus" aria-hidden="true">+</span>' : ""}</${avatarAttr ? "button" : "span"}>
     </div>`;
 }
 
@@ -30016,6 +30386,7 @@ async function openProfilePage() {
   }
   pfState.tab = pfState.tab || "tin";
   resetPfStories();
+  loadOwnStories();
   openModal("modal-profile");
   document.getElementById("pf-scroll").scrollTop = 0;
   renderProfilePage();
@@ -30046,14 +30417,15 @@ function renderProfilePage() {
       sub: pr.area ? escapeHtml(pr.area) : `<button type="button" class="pf-add" data-pf="edit">+ Thêm khu vực</button>`,
       statsHtml: pfStatsHtml(ownStats(data.facts)),
       face,
-      avatarAttr: 'data-pf="avatar" aria-label="Đổi ảnh đại diện"',
-      plus: true,
+      // L1 (19/12/2026): no "+" — a colour ring while a Tin is up, tap = look at your Tin
+      avatarAttr: pfAliveStories().length ? 'data-pf="avatar-tap" aria-label="Xem Tin của bạn"' : 'data-pf="avatar-tap" aria-label="Đăng Tin"',
+      ring: pfAliveStories().length ? "" : "grey",
       titleId: "pf-name",
     })}
     <div class="pf-btns">
       <button type="button" class="pf-pri" data-pf="edit">${PF_ICON.pen} Sửa hồ sơ</button>
       <button type="button" class="pf-sec" data-pf="host">${PF_ICON.eye} Host thấy gì</button>
-      <button type="button" class="pf-rnd" data-pf="cover" aria-label="Đổi ảnh bìa">${PF_ICON.img}</button>
+      <button type="button" class="pf-rnd" data-pf="photos" aria-label="Ảnh đại diện và ảnh bìa">${PF_ICON.img}</button>
     </div>
     <p class="pf-bio">${pr.intro ? escapeHtml(pr.intro) : `<button type="button" class="pf-add" data-pf="edit">Viết một câu về lối chơi của bạn</button>`}</p>
     ${
@@ -30078,10 +30450,14 @@ function pfTinHtml() {
     loadOwnStories();
     return `${head}<div class="pf-grid pf-grid-wait">${'<span class="pf-tile"></span>'.repeat(3)}</div>`;
   }
+  const add = pfCanPost()
+    ? `<button type="button" class="pf-tile pf-add-tile" data-pf="add-tin"><span class="pf-add-plus" aria-hidden="true">+</span><b>Thêm tin</b></button>`
+    : "";
   if (!pfState.stories.length) {
+    if (add) return `${head}<div class="pf-grid">${add}</div><p class="pf-grid-note">Tin ở lại trong nhóm 24 giờ. Ghim thì giữ trên hồ sơ.</p>`;
     return `${head}<div class="pf-empty">${iconImg("picture", "ico-lg")}<p>Chưa có Tin nào. Đăng Tin ở tab Thành tích — Tin ở lại 24 giờ, ghim thì giữ trên hồ sơ.</p></div>`;
   }
-  return `${head}<div class="pf-grid">${pfState.stories
+  return `${head}<div class="pf-grid">${add}${pfState.stories
     .map((st) => {
       const url = pfState.photos.get(`${st.id}:${st.v}`);
       return `<button type="button" class="pf-tile" data-pf-story="${st.id}" aria-label="Tin ${escapeHtml(st.caption || st.group_name)}">
@@ -30177,6 +30553,174 @@ function openPfStory(id) {
   openModal("modal-pf-story");
 }
 
+// ----- L1–L3 (19/12/2026): chạm ảnh đại diện = xem Tin, sửa ảnh một chỗ, + Thêm tin -----
+
+const TIN_PIN_ICON =
+  '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/></svg>';
+const photoSheet = { direct: "" };
+
+function pfAliveStories() {
+  return (pfState.stories || []).filter((st) => st.alive);
+}
+
+// A Tin goes to the group open on this phone, under your held name there.
+function pfCanPost() {
+  return Boolean(state.group) && Number(profileState.data?.held) > 0 && claimIsMine(getMe());
+}
+
+function pfAddTin() {
+  if (!pfCanPost()) return showToast("Mở nhóm có tên của bạn (host đã duyệt) để đăng Tin.");
+  openStoryComposer();
+}
+
+async function onPfAvatarTap() {
+  if (pfState.stories === null) await loadOwnStories();
+  const alive = pfAliveStories();
+  if (alive.length) return openPfStoryViewer(alive[0].id);
+  if (pfCanPost()) return openStoryComposer();
+  openPhotoSheet();
+}
+
+function pfStoryItem(st) {
+  const at = Date.parse(String(st.created_at || "").replace(" ", "T") + "+07:00");
+  return {
+    id: st.id,
+    pf: true,
+    v: st.v,
+    caption: st.caption,
+    group_name: st.group_name,
+    minutes_ago: at ? Math.max(0, Math.round((Date.now() - at) / 60000)) : 0,
+    alive: st.alive,
+    pinned: st.pinned,
+    mine: true,
+    seen: true,
+    can_delete: true,
+    viewers: st.viewers || [],
+    viewer_count: st.views || 0,
+    reactions: st.reactions || { fire: 0, cup: 0 },
+    reacted: { fire: false, cup: false },
+    replies: (st.replies || []).map((x) => ({ ...x, mine: false })),
+  };
+}
+
+// L3: the same viewer as Thành tích, one page per Tin of your profile.
+async function openPfStoryViewer(id) {
+  if (pfState.stories === null) await loadOwnStories();
+  const stories = (pfState.stories || []).map(pfStoryItem);
+  if (!stories.length) return;
+  const pi = Math.max(0, stories.findIndex((x) => Number(x.id) === Number(id)));
+  tinState.rings = [{ key: "pf", kind: "person", pf: true, mine: true, label: "Tin của bạn", person: { member_id: getMe() || 0, name: profileName(), stories, mine: true } }];
+  openStoryRing(0, pi);
+}
+
+async function storyPin(id, on) {
+  const cur = tinState.rings[tinState.ri]?.person?.stories?.find((x) => Number(x.id) === Number(id));
+  if (!on && cur && !cur.alive && !confirm("Bỏ ghim Tin này? Tin đã quá 24 giờ nên sẽ bị xoá luôn khỏi hồ sơ.")) return;
+  try {
+    await loginApi(`/api/profile/stories/${id}/pin`, { method: "POST", body: JSON.stringify({ pinned: on }) });
+    const st = tinState.rings[tinState.ri]?.person?.stories?.find((x) => Number(x.id) === Number(id));
+    if (st) st.pinned = on;
+    showToast(on ? "Đã ghim lên hồ sơ\nGiữ trên hồ sơ sau 24 giờ" : "Đã bỏ ghim", "ok");
+    renderStory();
+    resetPfStories();
+    loadOwnStories();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function storyPfDelete(id) {
+  if (!confirm("Xoá Tin này? Nhóm cũng không xem được nữa.")) return;
+  try {
+    await loginApi(`/api/profile/stories/${id}`, { method: "DELETE" });
+    const r = tinState.rings[tinState.ri];
+    if (r?.person) r.person.stories = r.person.stories.filter((x) => Number(x.id) !== Number(id));
+    showToast("Đã xoá Tin");
+    resetPfStories();
+    loadOwnStories();
+    if (state.group) loadStories(true).catch(() => {});
+    if (!r?.person?.stories.length) return closeModal("modal-story");
+    r.pages = r.person.stories.map((x) => ({ type: "photo", story: x }));
+    tinState.pi = Math.min(tinState.pi, r.pages.length - 1);
+    renderStory();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// L2: "Ảnh của bạn" — the photo / character and the cover, in one sheet.
+async function openPhotoSheet() {
+  const data = await loadProfile(true);
+  if (!data) return openLogin("account");
+  renderPhotoSheet(true);
+  openModal("modal-pf-photos");
+  trackMonetizationEvent("profile_view", "photos_open");
+}
+
+function renderPhotoSheet(force) {
+  const el = document.getElementById("modal-pf-photos");
+  const body = document.getElementById("pp-body");
+  if (!el || !body || (!force && el.classList.contains("hidden"))) return;
+  const pr = profileState.data?.profile || {};
+  const name = profileName();
+  const photoCover = Boolean(pr.cover_v && profileState.coverUrl);
+  const row = (what, icon, title, sub) => `<button type="button" class="ios-row pp-row" data-pp="${what}">
+      <span class="ios-ico is-sky">${icon}</span><span class="ios-text"><b>${title}</b><small>${sub}</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+  body.innerHTML = `
+    <div class="pp-prev">
+      <img src="${escapeHtml(ownCoverUrl())}" alt="" draggable="false" />
+      <div class="cv-preview-fade"></div>
+      <div class="pp-prev-name"><b>${escapeHtml(name)}</b><small>${escapeHtml(ownStatsLine())}</small></div>
+      <span class="pp-prev-av">${faceHtml(ownFace(), name, 76)}</span>
+    </div>
+    <div class="ios-sec sd-sec"><span>Ảnh đại diện</span></div>
+    <div class="ios-list">${row("avatar-file", iconImg("picture"), "Chọn ảnh trong máy", "Căn vào khung tròn")}${row(
+      "avatar-char",
+      faceHtml({ avatar: "meo.0" }, "", 26),
+      "Nhân vật vẽ sẵn",
+      "Chọn nhân vật là thay luôn ảnh đang dùng"
+    )}</div>
+    <div class="ios-sec sd-sec"><span>Ảnh bìa</span></div>
+    <div class="ios-list pp-covers-box">
+      <div class="pp-covers">${COVER_KINDS.map((k) => {
+        const on = !photoCover && (pr.cover || "keo") === k;
+        return `<button type="button" class="pp-cover${on ? " on" : ""}" data-pp="cover" data-kind="${k}" aria-pressed="${on}"><span><img src="${coverPresetUrl(k)}" alt="" /></span>${escapeHtml(COVER_LABELS[k])}</button>`;
+      }).join("")}</div>
+      ${row("cover-file", iconImg("picture"), "Chọn ảnh trong máy", "Căn khung 16:9, phần dưới mờ dần")}
+    </div>`;
+}
+
+async function onPhotoSheetTap(b) {
+  const what = b.dataset.pp;
+  const memberId = claimIsMine(getMe()) ? getMe() : 0;
+  if (what === "avatar-file") {
+    // The click happens inside the tap (iPhone opens no file picker after a network wait);
+    // the picker's state is set synchronously at the start of openAvatarPicker.
+    const ready = openAvatarPicker({ type: "profile", memberId }, { silent: true });
+    photoSheet.direct = "avatar";
+    const input = document.getElementById("avp-file");
+    input.removeAttribute("capture");
+    input.value = "";
+    input.click();
+    if (!(await ready)) photoSheet.direct = "";
+  } else if (what === "avatar-char") {
+    openAvatarPicker({ type: "profile", memberId }, { tab: "char" });
+  } else if (what === "cover-file") {
+    openCoverPicker({ silent: true });
+    photoSheet.direct = "cover";
+    const input = document.getElementById("cv-file");
+    input.removeAttribute("capture");
+    input.value = "";
+    input.click();
+  } else if (what === "cover") {
+    // Tapping a cover changes it at once (mockup L2).
+    openCoverPicker({ silent: true });
+    coverPick.kind = b.dataset.kind;
+    coverPick.use = "preset";
+    await saveCoverPicker();
+  }
+}
+
 async function pinPfStory(id, on) {
   try {
     await loginApi(`/api/profile/stories/${id}/pin`, { method: "POST", body: JSON.stringify({ pinned: on }) });
@@ -30234,8 +30778,40 @@ function openPfMore() {
   const seg = [["auto", "Tự động"], ["light", "Sáng"], ["dark", "Tối"]]
     .map(([k, label]) => `<button type="button" role="radio" data-theme-pick="${k}" aria-checked="${pref === k}">${label}</button>`)
     .join("");
+  const machine = `<div class="sf-h">Máy này</div>
+    <div class="sf-group">
+      ${
+        notifyAvailable() && notifyRows().length
+          ? `<button type="button" class="sf-row sf-tap" data-pfm="notify"><span class="sf-ic sf-mint"><img src="/static/img/icons/bell.svg" alt="" /></span>
+              <span class="sf-lbl"><b>Thông báo${notifyIsNew() ? `<span class="nt-new">MỚI</span>` : ""}</b><small>${escapeHtml(notifyStatusLine())}</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+          : ""
+      }
+      <div class="sf-row"><span class="sf-lbl"><b>Giao diện</b></span><span class="pfm-seg" role="radiogroup" aria-label="Giao diện">${seg}</span></div>
+      ${
+        canInstall
+          ? `<button type="button" class="sf-row sf-tap" data-pfm="install" data-how="${platform === "prompt" ? "prompt" : "sheet"}"><span class="sf-ic sf-mint"><img src="/static/img/icons/phone.svg" alt="" /></span>
+              <span class="sf-lbl"><b>Cài SmashPay lên màn hình</b></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+          : ""
+      }
+    </div>
+    <p class="pfm-note">Ba mục này <b>chỉ ở máy này</b>: đổi điện thoại, đổi trình duyệt thì đặt lại. Không theo nhóm, không theo tài khoản.</p>`;
+  const head = `<div class="avp-head"><span></span><h3 id="pfs-title">Cài đặt của bạn</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>`;
+  if (!loginState.account) {
+    // T1: a phone that is not logged in — log in (optional) + this phone's settings
+    document.getElementById("pfs-body").innerHTML = `${head}
+    <div class="pfm-login">
+      <span class="pfm-login-ico" aria-hidden="true">${TOP_ME_GUEST}</span>
+      <div><b>Chưa đăng nhập</b><p>Đăng nhập để có hồ sơ, giữ tên của bạn trong nhóm, mở lại nhóm trên máy khác.</p>
+      <button type="button" class="btn btn-primary btn-sm" data-pfm="login">Đăng nhập</button></div>
+    </div>
+    <p class="pfm-free">Trả tiền, xem nhóm, nhận thông báo <b>không cần đăng nhập</b>.</p>
+    ${machine}`;
+    openModal("modal-pf-story");
+    trackMonetizationEvent("profile_view", "settings_guest");
+    return;
+  }
   document.getElementById("pfs-body").innerHTML = `
-    <div class="avp-head"><span></span><h3 id="pfs-title">Cài đặt của bạn</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>
+    ${head}
     <div class="sf-h">Tài khoản</div>
     <div class="sf-group">
       <div class="sf-row"><span class="sf-ic pfm-mark">${mark}</span><span class="sf-lbl"><b>${escapeHtml(acc.name || profileState.data?.name || "Bạn")}</b>
@@ -30266,22 +30842,7 @@ function openPfMore() {
         <p>Ảnh bìa và Tin đã ghim chỉ hiện trên hồ sơ này. Xoá tài khoản đăng nhập là xoá hết.</p>
       </div>
     </div>
-    <div class="sf-h">Máy này</div>
-    <div class="sf-group">
-      ${
-        notifyAvailable() && notifyRows().length
-          ? `<button type="button" class="sf-row sf-tap" data-pfm="notify"><span class="sf-ic sf-mint"><img src="/static/img/icons/bell.svg" alt="" /></span>
-              <span class="sf-lbl"><b>Thông báo${notifyIsNew() ? `<span class="nt-new">MỚI</span>` : ""}</b><small>${escapeHtml(notifyStatusLine())}</small></span><span class="sf-chev" aria-hidden="true">›</span></button>`
-          : ""
-      }
-      <div class="sf-row"><span class="sf-lbl"><b>Giao diện</b></span><span class="pfm-seg" role="radiogroup" aria-label="Giao diện">${seg}</span></div>
-      ${
-        canInstall
-          ? `<button type="button" class="sf-row sf-tap" data-pfm="install" data-how="${platform === "prompt" ? "prompt" : "sheet"}"><span class="sf-ic sf-mint"><img src="/static/img/icons/phone.svg" alt="" /></span>
-              <span class="sf-lbl"><b>Cài SmashPay lên màn hình</b></span><span class="sf-chev" aria-hidden="true">›</span></button>`
-          : ""
-      }
-    </div>
+    ${machine}
     <div class="pfm-acts">
       <button type="button" class="btn btn-secondary" data-pfm="logout">Đăng xuất</button>
       <button type="button" class="btn btn-secondary pfm-del" data-pfm="delete">Xoá tài khoản</button>
@@ -30302,6 +30863,7 @@ function onPfmClick(el) {
   if (what === "delete") return void deleteLoginAccount();
   closeModal("modal-pf-story");
   if (what === "add-login") openLogin("add");
+  else if (what === "login") openLogin("me");
   else if (what === "install") {
     if (el.dataset.how === "prompt") runInstallPrompt("profile");
     else openInstallSheet("profile");
@@ -30328,7 +30890,8 @@ async function setShareStats(on) {
 // ---------- d3: chọn ảnh bìa ----------
 const coverPick = { tab: "preset", kind: "keo", use: "preset", hadPhoto: false, blob: null, blobUrl: "", saving: false };
 
-function openCoverPicker() {
+function openCoverPicker(opts = {}) {
+  if (!opts.silent) photoSheet.direct = "";
   const pr = profileState.data?.profile;
   if (!pr) return;
   if (coverPick.blobUrl) URL.revokeObjectURL(coverPick.blobUrl);
@@ -30342,6 +30905,7 @@ function openCoverPicker() {
     blobUrl: "",
     saving: false,
   });
+  if (opts.silent) return;
   renderCoverPicker();
   openModal("modal-cover");
   trackMonetizationEvent("profile_view", "cover_open");
@@ -30682,6 +31246,9 @@ function bindAvatarEvents() {
       else if (what === "edit") openProfileEdit();
       else if (what === "host") openHostPreview();
       else if (what === "cover") openCoverPicker();
+      else if (what === "photos") openPhotoSheet();
+      else if (what === "avatar-tap") onPfAvatarTap();
+      else if (what === "add-tin") pfAddTin();
       else if (what === "avatar") openAvatarPicker({ type: "profile", memberId: claimIsMine(getMe()) ? getMe() : 0 });
       else if (what === "story-close") closeModal("modal-pf-story");
       else if (what === "close-sheet") closeModal("modal-keo-profile");
@@ -30700,7 +31267,12 @@ function bindAvatarEvents() {
     }
     const pfStory = t.closest("[data-pf-story]");
     if (pfStory) {
-      openPfStory(Number(pfStory.dataset.pfStory));
+      openPfStoryViewer(Number(pfStory.dataset.pfStory));
+      return;
+    }
+    const pp = t.closest("[data-pp]");
+    if (pp) {
+      onPhotoSheetTap(pp);
       return;
     }
     const pin = t.closest("[data-pf-pin]");
@@ -30809,6 +31381,31 @@ function sdVnClock() {
 
 function sdIsOwner() {
   return state.group?.role === "owner";
+}
+
+// L4–L5 (19/12/2026): may this phone write the costs of this evening? Trưởng / Phó nhóm
+// always; a member phone only before "Chốt" and while the group lets member phones write
+// costs (Quyền trong nhóm → Ghi và sửa chi phí). The server says the same (api/cost_lock).
+function sdCanEditCosts(c) {
+  if (sdIsOwner()) return true;
+  if (!c || sdClosed(c.session, c)) return false;
+  return state.group?.member_costs !== false;
+}
+
+// R1–R4 (19/12/2026): who may mark a transfer paid or take the mark back — the person who
+// receives it (logged in, name approved by the Trưởng nhóm), the Trưởng nhóm, the Phó nhóm.
+// The server checks the same; picking "Bạn là ai" on a phone proves nothing.
+function canMarkTo(memberId) {
+  return sdIsOwner() || claimIsMine(memberId);
+}
+
+// "21:52" today, "21:52 · 18/12" another day (a time written in Việt Nam time).
+function sdClock(text) {
+  const t = String(text || "");
+  const day = t.slice(0, 10);
+  const hm = t.slice(11, 16);
+  if (!hm) return "";
+  return day === vnDayIso() ? hm : `${hm} · ${day.slice(8, 10)}/${day.slice(5, 7)}`;
 }
 
 // Costs done: "Chốt" pressed, or an older evening that already has costs and is past or paid
@@ -30941,7 +31538,7 @@ function sdHeroModel(t) {
       count: `${going.length} người đã ghi tên`,
       steps: [{ k: "people", text: "Ai đi", st: "now" }, { k: "cost", text: "Chi phí" }, { k: "collect", text: "Thu tiền" }],
       main: owner ? (over ? { act: "start-cost", text: "Chốt tiền" } : { act: "start-checkin", text: "Điểm danh" }) : { act: "signup", text: "Xem danh sách ghi tên" },
-      qr: owner && over ? "start-checkin" : "",
+      qr: owner && over ? "start-checkin" : owner ? "" : "scan",
     };
   }
   const s = t.s;
@@ -30970,7 +31567,8 @@ function sdHeroModel(t) {
   } else {
     const planned = c ? sdPlanned(c) : Number(s.total_spent) || 0;
     main = owner || planned ? { act: "open", text: "Chốt tiền", small: planned ? `· dự tính ${vnd(planned)}` : "" } : { act: "open", text: "Xem buổi" };
-    qr = owner ? "checkin" : "";
+    // W2: a member phone scans the code the host shows at the court
+    qr = owner ? "checkin" : "scan";
   }
   return {
     day,
@@ -31008,7 +31606,13 @@ function renderTonight() {
         <b class="sd-hero-title">${escapeHtml(m.title || "Buổi chơi")}</b>
         ${sub ? `<small class="sd-hero-sub">${escapeHtml(sub)}</small>` : ""}
       </button>
-      ${m.qr ? `<button type="button" class="sd-qrbtn" data-sd-hero="${m.qr}" aria-label="Điểm danh QR tại sân">${iconImg("qrcheck", "")}<small>Điểm danh</small></button>` : ""}
+      ${
+        m.qr === "scan"
+          ? `<button type="button" class="sd-qrbtn" data-sd-hero="scan" aria-label="Quét mã điểm danh">${iconImg("scan", "")}<small>Quét</small></button>`
+          : m.qr
+            ? `<button type="button" class="sd-qrbtn" data-sd-hero="${m.qr}" aria-label="Điểm danh QR tại sân">${iconImg("qrcheck", "")}<small>Điểm danh</small></button>`
+            : ""
+      }
     </div>
     <button type="button" class="sd-hero-people" data-sd-hero="${t.kind === "signup" ? "signup" : "open"}">${sdFacesHtml(m.faces, "")}<span>${escapeHtml(m.count)}</span></button>
     <div class="sd-steps sd-steps-hero">${sdStepsHtml(m.steps)}</div>
@@ -31065,6 +31669,7 @@ function sdPayMine(c) {
 }
 
 async function onTonightTap(act) {
+  if (act === "scan") return openScanner("tonight");
   const box = document.getElementById("tonight-card");
   const id = Number(box?.dataset.id || 0);
   if (!id) return;
@@ -31271,8 +31876,12 @@ function renderSdPeople(c) {
     : [checked ? `${checked} đã quét QR` : "", guests ? `${guests} khách` : ""].filter(Boolean).join(" · ");
   const max = closed ? 4 : 5;
   const faces = sdFacesHtml(people.map((p) => ({ name: p.name, id: p.id })), people.length > max ? `+${people.length - max}` : "", max);
+  // After "Chốt" who came is part of the amounts: a member phone only reads it (L5).
+  const view = closed && !sdIsOwner();
   const rows = [
-    `<button type="button" class="ios-row sd-people-row" data-sd-people>
+    view
+      ? `<div class="ios-row sd-people-row is-view"><span class="ios-text"><b>Ai đi · ${people.length} người</b></span>${faces}</div>`
+      : `<button type="button" class="ios-row sd-people-row" data-sd-people>
       <span class="ios-text"><b>Ai đi · ${people.length} người</b>${!closed && sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>${faces}<span class="ios-chev" aria-hidden="true">›</span></button>`,
   ];
   if (closed) {
@@ -31286,12 +31895,14 @@ function renderSdPeople(c) {
 
 const SD_CAT_ICON = { court: ["pricebook", "is-sky"], shuttle: ["tube", "is-mint"], parking: ["ticket", "is-amber"], drink: ["coffee", "is-rose"], snack: ["cake", "is-rose"], other: ["piggy", "is-sky"] };
 
-function sdRowHtml({ icon, tone, title, sub, amount, attrs, mid = "", muted = false }) {
-  return `<button type="button" class="ios-row sd-cost-row" ${attrs}>
+function sdRowHtml({ icon, tone, title, sub, amount, attrs, mid = "", muted = false, view = false }) {
+  // view: a row to read only (L5) — no ›, nothing happens on a tap.
+  const tag = view ? "div" : "button";
+  return `<${tag}${view ? "" : ` type="button"`} class="ios-row sd-cost-row${view ? " is-view" : ""}" ${view ? "" : attrs}>
     <span class="ios-ico ${tone}">${iconImg(icon)}</span>
     <span class="ios-text"><b>${escapeHtml(title)}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${mid}</span>
     <span class="sd-amt${muted ? " is-muted" : ""}">${amount}</span>
-    <span class="ios-chev" aria-hidden="true">›</span></button>`;
+    ${view ? "" : `<span class="ios-chev" aria-hidden="true">›</span>`}</${tag}>`;
 }
 
 function sdExpenseSub(e, c) {
@@ -31355,7 +31966,7 @@ function sdShuttleParts(c, m) {
   return parts;
 }
 
-function sdShuttleRowHtml(c, m, open) {
+function sdShuttleRowHtml(c, m, open, view = false) {
   const parts = sdShuttleParts(c, m);
   const mode = m.p.shuttle_mode;
   if (!parts.length && !open) return "";
@@ -31368,11 +31979,13 @@ function sdShuttleRowHtml(c, m, open) {
     subs = `<span class="sd-subs">${parts.map((p) => `<span><i>${escapeHtml(p.text)}</i><b>${vnd(p.amount)}</b></span>`).join("")}</span>`;
   else if (parts.length === 1) small = parts[0].text;
   else small = mode === "included" ? "Sân đã gồm tiền cầu · chạm để đổi" : "Chạm để chọn cầu";
-  return `<button type="button" class="ios-row sd-cost-row${subs ? " has-subs" : ""}" data-sd-row="shuttle">
+  if (view && !parts.length) return "";
+  const tag = view ? "div" : "button";
+  return `<${tag}${view ? "" : ` type="button" data-sd-row="shuttle"`} class="ios-row sd-cost-row${subs ? " has-subs" : ""}${view ? " is-view" : ""}">
     <span class="ios-ico is-mint">${iconImg("tube")}</span>
     <span class="ios-text"><b>${escapeHtml(title)}</b>${small ? `<small>${escapeHtml(small)}</small>` : ""}</span>
     <span class="sd-amt${amount ? "" : " is-muted"}">${amount ? vnd(amount) : "—"}</span>
-    <span class="ios-chev" aria-hidden="true">›</span>${subs}</button>`;
+    ${view ? "" : `<span class="ios-chev" aria-hidden="true">›</span>`}${subs}</${tag}>`;
 }
 
 function sdDrinkRowHtml(m, kind, written) {
@@ -31393,13 +32006,14 @@ function renderSdCost(c) {
   const s = c.session;
   const closed = sdClosed(s, c);
   const locked = Boolean(s.locked);
-  const open = !closed && !locked;
+  const can = sdCanEditCosts(c);
+  const open = !closed && !locked && can;
   const slots = Object.fromEntries(SD_CAT_ORDER.map((k) => [k, []]));
   for (const e of c.expenses || []) {
     if (e.category === "shuttle") continue; // all of it goes in the one "Tiền cầu" row
     const k = sdCatOf(e);
     const [icon, tone] = SD_CAT_ICON[k] || SD_CAT_ICON.other;
-    slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"` }));
+    slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"`, view: !can }));
   }
   if (open && m.people.length) {
     if (!m.hasCourt) {
@@ -31421,17 +32035,26 @@ function renderSdCost(c) {
       if (row) slots[k].push(row);
     });
   }
-  const shuttleRow = sdShuttleRowHtml(c, m, open && m.people.length > 0);
+  const shuttleRow = sdShuttleRowHtml(c, m, open && m.people.length > 0, !can);
   if (shuttleRow) slots.shuttle.push(shuttleRow);
   const rows = SD_CAT_ORDER.flatMap((k) => slots[k]);
   if (closed && !locked && s.closed_at && sdIsOwner() && Number(s.is_template) !== 1)
     rows.push(`<button type="button" class="ios-row sd-cost-row sd-add-row" data-sd-reopen>
       <span class="ios-ico is-sky">${iconImg("replay")}</span><span class="ios-text"><b>Mở lại chi phí</b><small>Sửa xong thì chốt lại</small></span></button>`);
-  if (!locked)
+  if (!locked && can)
     rows.push(`<button type="button" class="ios-row sd-cost-row sd-add-row" data-sd-add>
       <span class="ios-ico sd-plus" aria-hidden="true">+</span><span class="ios-text"><b>Thêm khoản khác</b></span></button>`);
   if (!m.people.length && open)
     rows.unshift(`<div class="ios-row sd-cost-empty"><span class="ios-text"><small>Chọn người đi buổi này trước (bấm Ai đi), rồi app điền sẵn tiền sân, cầu, gửi xe.</small></span></div>`);
+  // L5: a member phone that only reads the costs is told why, and where its own drink goes.
+  if (!can && Number(s.is_template) !== 1) {
+    if (!(c.expenses || []).length)
+      rows.unshift(`<div class="ios-row sd-cost-empty"><span class="ios-text"><small>Trưởng nhóm, Phó nhóm chưa ghi chi phí buổi này.</small></span></div>`);
+    const why = closed
+      ? `Đã chốt tiền. <span class="sd-em">Trưởng nhóm, Phó nhóm</span> mở lại chi phí khi cần sửa. Thiếu món của bạn? Thêm ở link trả tiền.`
+      : `Chi phí do <span class="sd-em">Trưởng nhóm, Phó nhóm</span> ghi. Thiếu món của bạn? Thêm ở link trả tiền sau khi chốt.`;
+    rows.push(`<div class="ios-row sd-cost-note-row"><span class="sd-lock-ico">${iconImg("shield")}</span><span class="ios-text"><small>${why}</small></span></div>`);
+  }
   list.innerHTML = rows.join("");
   const total = Number(c.summary?.total_spent || 0) + (open ? sdPendingTotal(m) : 0);
   const title = document.getElementById("sd-cost-title");
@@ -31950,6 +32573,8 @@ function renderSdProgress(c) {
       : `Cả nhóm · đã trả ${d.paid}/${d.total}`;
     html.push(`<div class="ios-sec sd-sec"><span>${escapeHtml(head)}</span>${auto}</div>`);
   }
+  const changed = owner ? sdChangedHtml(c) : "";
+  if (changed) html.unshift(changed);
   box.innerHTML = html.join("");
   box.classList.remove("hidden");
   renderSdCollectMore(c);
@@ -31968,9 +32593,9 @@ function renderSdCollectMore(c) {
   box.classList.toggle("hidden", !fund);
 }
 
-function sdPayStatusHtml(s, viaFund, owner = sdIsOwner()) {
+function sdPayStatusHtml(s, viaFund, can = canMarkTo(s.to_member_id)) {
   if (s.is_paid) return `<span class="sd-stt is-paid">${viaFund ? "✓ Trừ quỹ" : "✓ Đã trả"}</span>`;
-  if (s.claim) return owner ? `<span class="sd-chipbtn is-pri" data-sd-claim="${s.claim.id}" role="button" tabindex="0">Xác nhận</span>` : `<span class="sd-stt is-sky">Đã báo</span>`;
+  if (s.claim) return can ? `<span class="sd-chipbtn is-pri" data-sd-claim="${s.claim.id}" role="button" tabindex="0">Xác nhận</span>` : `<span class="sd-stt is-sky">Đã báo</span>`;
   if (s.promise) {
     if (s.promise.late) return `<span class="sd-stt is-warn">Quá hẹn</span>`;
     return `<span class="sd-stt is-sky">Hẹn ${escapeHtml(sdDayText(s.promise))}</span>`;
@@ -32021,17 +32646,53 @@ function sdDetHtml(c, s, o) {
       `<div class="sd-det-tot"><span>${escapeHtml(s.from_name)} chuyển</span><b>${vnd(s.amount)}</b></div>`;
   }
   const acts = [];
+  const after = [];
   const chip = (act, label, pri = false) => `<button type="button" class="sd-chipbtn${pri ? " is-pri" : ""}" data-sd-act="${act}" data-id="${s.id}">${label}</button>`;
-  if (o.owner) {
+  const to = escapeHtml(s.to_name);
+  // R3: a mark taken back says who, when, why — above everything else in the row.
+  const back = !s.is_paid && s.unmarked
+    ? `<p class="sd-unmark-note">${iconImg("bell")}<span><b>${escapeHtml(s.unmarked.by)} bỏ đánh dấu lúc ${escapeHtml(sdClock(s.unmarked.at))}</b> · ${escapeHtml(s.unmarked.why)}</span></p>`
+    : "";
+  if (o.mine) {
+    // R2: the person who pays reports it; the receiver (or Trưởng / Phó nhóm) marks it.
+    if (!s.is_paid) {
+      if (s.claim) {
+        acts.push(chip("qr", "Mã QR"));
+        after.push(`Bạn đã báo chuyển lúc ${escapeHtml(formatPaidTime(s.claim.created_at))} · chờ ${to} xác nhận.`);
+      } else {
+        acts.push(chip("qr", "Mã QR"), chip("claim-send", "Mình đã chuyển", true));
+        after.push(`Bấm <b>Mình đã chuyển</b> → ${to} thấy và bấm Đã nhận. Tiền về qua SePay thì app tự đánh dấu.`);
+      }
+    }
+  } else if (canMarkTo(s.to_member_id)) {
+    // R1: the receiver's phone (and the Trưởng / Phó nhóm on every row).
+    const self = claimIsMine(s.to_member_id);
     if (!s.is_paid && s.claim) acts.push(chip("claim-no", "Chưa thấy tiền"), chip("claim-yes", "Đã nhận tiền", true));
-    else if (!s.is_paid) acts.push(chip("qr", "Mã QR"), chip("paid", "Đánh dấu đã trả", true));
+    else if (!s.is_paid) acts.push(chip("qr", "Mã QR"), chip("paid", self ? "✓ Đã nhận tiền" : "Đánh dấu đã trả", true));
     else acts.push(chip("unpaid", "Bỏ đánh dấu"));
     const f = fundData();
-    if (!s.is_paid && f && f.has_fund && f.holder && Number(f.holder.member_id) === Number(s.to_member_id)) acts.push(chip("fund-diff", "Thủ quỹ nhận số khác…"));
-  } else if (o.mine && !s.is_paid) {
-    acts.push(chip("qr", `Mã QR · ${vnd(s.amount)}`, true));
+    if (!s.is_paid && f && f.has_fund && f.holder && Number(f.holder.member_id) === Number(s.to_member_id)) acts.push(chip("fund-diff", `${s.from_name} chuyển dư / thiếu?`));
+  } else {
+    if (!s.is_paid) acts.push(chip("qr", "Mã QR"));
+    // R4: this phone picked the receiver's name, but nothing says it is theirs.
+    const me = getMe();
+    if (!s.is_paid && me && Number(me) === Number(s.to_member_id)) after.push(sdUnverifiedHtml(s.to_name, me));
+    else if (!s.is_paid) after.push(`<b>${to}</b> đánh dấu khi nhận được tiền · Trưởng nhóm, Phó nhóm đánh dấu hộ được.`);
   }
-  return `<div class="sd-det">${rowsHtml}${total}${diff}${acts.length ? `<div class="sd-det-acts">${acts.join("")}</div>` : ""}</div>`;
+  const tail = after.map((t) => (t.startsWith("<div") ? t : `<p class="sd-det-hint">${t}</p>`)).join("");
+  return `<div class="sd-det">${back}${rowsHtml}${total}${diff}${acts.length ? `<div class="sd-det-acts">${acts.join("")}</div>` : ""}${tail}</div>`;
+}
+
+// R4: "Bạn là Lan? Máy này chưa được xác nhận là của Lan…" and the way to make it so.
+function sdUnverifiedHtml(name, memberId) {
+  const who = escapeHtml(name);
+  const mine = myClaim();
+  let act = `<button type="button" class="sd-chipbtn is-pri" data-sd-verify="login">Đăng nhập để tự đánh dấu</button>`;
+  if (loginState.account && mine && mine.status === "pending" && Number(mine.member_id) === Number(memberId))
+    act = `<small>Đang chờ Trưởng nhóm duyệt tên ${who}.</small>`;
+  else if (loginState.account) act = `<button type="button" class="sd-chipbtn is-pri" data-sd-verify="claim">Nhận tên ${who}</button>`;
+  return `<div class="sd-verify"><p>Bạn là <b>${who}</b>? Máy này chưa được xác nhận là của ${who} nên chưa đánh dấu được.</p>${act}</div>
+    <p class="sd-det-hint">Trưởng nhóm, Phó nhóm đánh dấu hộ được.</p>`;
 }
 
 function sdPayRowHtml(c, s, o) {
@@ -32040,7 +32701,7 @@ function sdPayRowHtml(c, s, o) {
       <span class="avatar-sm sd-pay-face" style="${getAvatarStyle(s.from_name, s.from_member_id)}">${escapeHtml(getInitials(s.from_name))}</span>
       <span class="ios-text"><b>${escapeHtml(s.from_name)}</b></span>
       <strong class="sd-pay-amt">${vnd(s.amount)}</strong>
-      <span class="sd-stbox">${sdPayStatusHtml(s, o.viaFund.has(Number(s.id)), o.owner)}</span>
+      <span class="sd-stbox">${sdPayStatusHtml(s, o.viaFund.has(Number(s.id)))}</span>
       <span class="sd-cbtn" aria-hidden="true"><i class="sf-chev"></i></span>
     </div>${open ? sdDetHtml(c, s, o) : ""}`;
 }
@@ -32048,7 +32709,17 @@ function sdPayRowHtml(c, s, o) {
 function sdMineRowHtml(c, s) {
   const open = sdState.payOpen.has(Number(s.id));
   const viaFund = sessionFundMarkedIds().has(Number(s.id));
-  const status = s.is_paid ? (viaFund ? "✓ trừ quỹ" : "✓ đã trả") : s.claim ? "đã báo chuyển" : s.promise ? `hẹn ${sdDayText(s.promise)}` : "chưa trả";
+  const status = s.is_paid
+    ? viaFund
+      ? "✓ trừ quỹ"
+      : "✓ đã trả"
+    : s.claim
+      ? "đã báo chuyển"
+      : s.unmarked
+        ? "đã bỏ đánh dấu"
+        : s.promise
+          ? `hẹn ${sdDayText(s.promise)}`
+          : "chưa trả";
   const many = (c.settlements || []).filter((x) => Number(x.from_member_id) === Number(s.from_member_id)).length > 1;
   return `<div class="ios-row sd-pay-row sd-mine-row${s.is_paid ? " is-paid" : ""}" role="button" tabindex="0" data-sd-pay="${s.id}" aria-expanded="${open ? "true" : "false"}">
       <span class="avatar-sm sd-mine-face" style="${getAvatarStyle(s.from_name, s.from_member_id)}">${escapeHtml(getInitials(s.from_name))}</span>
@@ -32084,7 +32755,9 @@ function sdPayListHtml(c, settlements) {
         const pct = sum ? Math.round((100 * (sum - left)) / sum) : 100;
         const exactSum = list.reduce((a, s) => a + Number(s.exact ?? s.amount ?? 0), 0);
         const extra = sum - exactSum;
-        head = `<div class="sd-payto"><span>Chuyển cho ${escapeHtml(t.to_name)} · ${escapeHtml(acc)}</span><span>${left ? `còn ${vnd(left)}` : "✓ đã nhận đủ"}</span></div>
+        const fh = fundData();
+        const holder = fh && fh.has_fund && fh.holder && Number(fh.holder.member_id) === Number(t.to_member_id);
+        head = `<div class="sd-payto"><span>Chuyển cho ${escapeHtml(t.to_name)}${holder ? ` <i class="sd-tq">thủ quỹ</i>` : ""} · ${escapeHtml(acc)}</span><span>${left ? `còn ${vnd(left)}` : "✓ đã nhận đủ"}</span></div>
           <div class="sd-payto-bar"><div class="sd-bar"><i style="width:${pct}%"></i></div></div>${
             extra > 0
               ? `<div class="sd-round-note">${iconImg("piggy")}<span>Làm tròn lên nghìn: ${escapeHtml(t.to_name)} nhận <b>${vnd(sum)}</b> thay vì ${vnd(exactSum)} — <b>dư ${vnd(extra)}</b>.</span></div>`
@@ -32099,24 +32772,246 @@ function sdPayListHtml(c, settlements) {
 async function sdPayAct(act, s) {
   if (act === "qr") return window.openQrModal(s.id);
   if (act === "paid") return window.toggleSettlementPaid(s.id, true);
-  if (act === "unpaid") return window.toggleSettlementPaid(s.id, false);
+  if (act === "unpaid") return openUnmark(s);
+  if (act === "claim-send") return sendPayClaim(s);
   if (act === "claim-yes" && s.claim) return window.confirmPayClaim(s.claim.id, true);
   if (act === "claim-no" && s.claim) return window.confirmPayClaim(s.claim.id, false);
   if (act === "fund-diff") return sdPaidDifferent(s);
 }
 
-async function sdPaidDifferent(s) {
-  const raw = window.prompt(`Thủ quỹ đã nhận bao nhiêu từ ${s.from_name}? (phải trả ${vnd(s.amount)})`, String(s.amount));
-  if (raw == null) return;
-  const received = Math.round(Number(String(raw).replace(/[^\d]/g, "")));
-  if (!Number.isFinite(received) || received < 0) return showToast("Nhập số tiền thủ quỹ đã nhận");
+// R2: "Mình đã chuyển" from the app — the receiver sees it and answers Đã nhận / Chưa thấy.
+async function sendPayClaim(s) {
   try {
-    state.current = await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify({ is_paid: true, paid_at: new Date().toISOString(), received }) });
+    state.current = await api(`/api/settlements/${s.id}/claim`, { method: "POST", body: JSON.stringify({ device_key: signupDeviceKey() }) });
     renderCurrentSession();
     loadSessions();
+    showToast(`Đã báo ${s.to_name}\nChờ ${s.to_name} thấy tiền về rồi xác nhận`);
   } catch (err) {
     showToast(err.message);
   }
+}
+
+// R3: taking a mark back says why; the person who paid sees who did it and when.
+const UNMARK_REASONS = [
+  ["not_arrived", "Chưa thấy tiền về"],
+  ["wrong_person", "Đánh dấu nhầm người"],
+  ["other", "Khác…"],
+];
+const unmarkState = { s: null, why: "", note: "", busy: false };
+
+function openUnmark(s) {
+  Object.assign(unmarkState, { s, why: "", note: "", busy: false });
+  renderUnmark();
+  openModal("modal-unmark");
+}
+
+function unmarkBy(s) {
+  if (claimIsMine(s.to_member_id)) return s.to_name;
+  return state.group?.is_leader ? "Trưởng nhóm" : "Phó nhóm";
+}
+
+function renderUnmark() {
+  const box = document.getElementById("unmark-body");
+  const s = unmarkState.s;
+  if (!box || !s) return;
+  const viaFund = sessionFundMarkedIds().has(Number(s.id));
+  const when = s.paid_at ? formatPaidTime(s.paid_at) : "";
+  const why = UNMARK_REASONS.find(([k]) => k === unmarkState.why);
+  const whyText = unmarkState.why === "other" ? unmarkState.note.trim() || "…" : why ? why[1] : "…";
+  const hm = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(11, 16);
+  const ready = unmarkState.why && (unmarkState.why !== "other" || unmarkState.note.trim());
+  box.innerHTML = `<div class="um-card">
+      <span class="avatar-sm" style="${getAvatarStyle(s.from_name, s.from_member_id)}">${escapeHtml(getInitials(s.from_name))}</span>
+      <span class="um-who"><b>${escapeHtml(s.from_name)} → ${escapeHtml(s.to_name)}</b><small>${viaFund ? "Đã trừ quỹ" : `Đánh dấu đã trả${when ? ` lúc ${escapeHtml(when)}` : ""}`}</small></span>
+      <strong>${vnd(s.amount)}</strong>
+    </div>
+    <div class="sf-h"><span>Vì sao?</span></div>
+    <div class="um-why">${UNMARK_REASONS.map(
+      ([k, label]) => `<button type="button" class="um-chip${unmarkState.why === k ? " is-on" : ""}" data-um-why="${k}" aria-pressed="${unmarkState.why === k}">${label}</button>`
+    ).join("")}</div>
+    ${
+      unmarkState.why === "other"
+        ? `<input type="text" class="um-note" data-um-note maxlength="80" placeholder="Ghi ngắn lý do" value="${escapeHtml(unmarkState.note)}" />`
+        : ""
+    }
+    <p class="um-info">${escapeHtml(s.from_name)} thấy ngay trên máy mình: <b>“${escapeHtml(unmarkBy(s))} bỏ đánh dấu lúc ${hm} · ${escapeHtml(whyText)}”</b>. Ghi vào <b>Nhật ký sửa tiền</b> của buổi.</p>
+    <div class="um-foot">
+      <button type="button" class="btn um-keep" data-close-modal="modal-unmark">Giữ nguyên</button>
+      <button type="button" class="btn um-go" data-um-go ${ready && !unmarkState.busy ? "" : "disabled"}>${unmarkState.busy ? "Đang bỏ…" : "Bỏ đánh dấu"}</button>
+    </div>`;
+}
+
+async function doUnmark() {
+  const s = unmarkState.s;
+  if (!s || unmarkState.busy) return;
+  unmarkState.busy = true;
+  renderUnmark();
+  try {
+    state.current = await api(`/api/settlements/${s.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_paid: false, paid_at: null, reason: unmarkState.why, note: unmarkState.note.trim() }),
+    });
+    closeModal("modal-unmark");
+    renderCurrentSession();
+    loadSessions();
+    showToast(`Đã bỏ đánh dấu\n${s.from_name} thấy lý do trên máy mình`);
+  } catch (err) {
+    unmarkState.busy = false;
+    renderUnmark();
+    showToast(err.message);
+  }
+}
+
+function bindUnmark() {
+  const box = document.getElementById("unmark-body");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const why = e.target.closest("[data-um-why]");
+    if (why) {
+      unmarkState.why = why.dataset.umWhy;
+      renderUnmark();
+      if (unmarkState.why === "other") box.querySelector("[data-um-note]")?.focus();
+      return;
+    }
+    if (e.target.closest("[data-um-go]")) doUnmark();
+  });
+  box.addEventListener("input", (e) => {
+    if (!e.target.matches("[data-um-note]")) return;
+    unmarkState.note = e.target.value;
+    const go = box.querySelector("[data-um-go]");
+    if (go) go.disabled = !unmarkState.note.trim();
+    const quote = box.querySelector(".um-info b");
+    if (quote) quote.textContent = `“${unmarkBy(unmarkState.s)} bỏ đánh dấu lúc ${new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(11, 16)} · ${unmarkState.note.trim() || "…"}”`;
+  });
+}
+
+// M1–M3 (19/12/2026): the fund holder got more or less than the transfer. The difference goes
+// on the payer's fund balance (as before); a sheet replaces the browser's prompt box and shows
+// what happens to that balance while typing.
+const fundDiffState = { s: null, value: 0, busy: false };
+
+function fundDiffChips(amount) {
+  const up = (n, step) => Math.ceil(n / step) * step;
+  const out = [amount];
+  for (const step of [10000, 50000, 100000]) {
+    let v = up(amount, step);
+    if (v === amount) v += step;
+    if (!out.includes(v)) out.push(v);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+function sdPaidDifferent(s) {
+  fundDiffState.s = s;
+  fundDiffState.value = Number(s.amount) || 0;
+  fundDiffState.busy = false;
+  document.getElementById("fund-diff-title").textContent = `${s.from_name} chuyển dư / thiếu?`;
+  renderFundDiff();
+  openModal("modal-fund-diff");
+}
+
+function renderFundDiff(keepInput = false) {
+  const s = fundDiffState.s;
+  const box = document.getElementById("fund-diff-body");
+  if (!s || !box) return;
+  const amount = Number(s.amount) || 0;
+  const v = Number(fundDiffState.value) || 0;
+  const diff = v - amount;
+  const f = fundData();
+  const row = f?.members?.find((m) => Number(m.member_id) === Number(s.from_member_id));
+  const before = row ? Number(row.balance) || 0 : null;
+  const fundLine = (after) =>
+    before == null
+      ? ""
+      : `<span class="fd-bal">Quỹ của ${escapeHtml(s.from_name)}: <s>${vnd(before)}</s> → <b>${vnd(after)}</b>${after < 0 ? ` (${escapeHtml(s.from_name)} nợ quỹ)` : ""}</span>`;
+  const effect = !v
+    ? ""
+    : diff > 0
+    ? `<div class="fd-effect is-more">${iconImg("piggy")}<span><b><span class="fd-nb">Dư ${vnd(diff)} → cộng</span> <span class="fd-nb">vào quỹ của ${escapeHtml(s.from_name)}</span></b><small>${escapeHtml(s.from_name)} chuyển dư, phần dư giữ làm quỹ cho buổi sau.</small>${fundLine(before + diff)}</span></div>`
+    : diff < 0
+    ? `<div class="fd-effect is-less">${iconImg("piggy")}<span><b><span class="fd-nb">Thiếu ${vnd(-diff)} → trừ</span> <span class="fd-nb">vào quỹ của ${escapeHtml(s.from_name)}</span></b><small>Lần nhắc nộp quỹ sau tự tính phần thiếu này.</small>${fundLine(before + diff)}</span></div>`
+    : "";
+  const chips = fundDiffChips(amount)
+    .map((c, i) => `<button type="button" class="fd-chip${c === v ? " is-on" : ""}" data-fd-chip="${c}">${i === 0 ? "Đúng " : ""}${vnd(c)}</button>`)
+    .join("");
+  const label = !v ? "Gõ số tiền đã nhận" : diff ? `Lưu · ${s.from_name} đã trả ${vnd(v)}` : "Lưu · đã trả đủ";
+  const html = `<p class="fd-lead">${escapeHtml(s.from_name)} phải trả <b>${vnd(amount)}</b> cho ${escapeHtml(s.to_name)} (thủ quỹ). Nhận số khác thì ghi số thật — phần chênh vào quỹ của ${escapeHtml(
+    s.from_name
+  )}, khỏi trả lại tiền lẻ.</p>
+    <div class="fd-amount"><small>${escapeHtml(s.to_name)} đã nhận của ${escapeHtml(s.from_name)}</small>
+      <span class="fd-num"><input type="text" inputmode="numeric" id="fd-value" class="fd-input" value="${v ? vnd(v).replace("đ", "") : ""}" aria-label="Số tiền đã nhận" autocomplete="off" /><span class="fd-unit">đ</span></span>
+      <div class="fd-chips">${chips}</div></div>
+    <div id="fd-effect">${effect}</div>
+    <button type="button" class="btn btn-primary sf-submit fd-save" data-fd-save ${v && !fundDiffState.busy ? "" : "disabled"}>${escapeHtml(fundDiffState.busy ? "Đang lưu…" : label)}</button>
+    <p class="fd-foot">Lỡ ghi sai thì bấm Bỏ đánh dấu — dòng quỹ này tự xoá.</p>`;
+  if (!keepInput) {
+    box.innerHTML = html;
+    return fitFundDiffInput(box.querySelector("#fd-value"));
+  }
+  // While typing: keep the field (and the caret), redraw the rest.
+  const tmp = document.createElement("div");
+  tmp.innerHTML = html;
+  box.querySelector(".fd-chips").innerHTML = tmp.querySelector(".fd-chips").innerHTML;
+  box.querySelector("#fd-effect").innerHTML = tmp.querySelector("#fd-effect").innerHTML;
+  const btn = box.querySelector("[data-fd-save]");
+  btn.outerHTML = tmp.querySelector("[data-fd-save]").outerHTML;
+}
+
+// The amount field is exactly as wide as its digits, so "100.000đ" sits in the middle (M2).
+function fitFundDiffInput(input) {
+  if (!input) return;
+  const probe = document.createElement("span");
+  const cs = getComputedStyle(input);
+  probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+  probe.textContent = input.value || "0";
+  document.body.appendChild(probe);
+  input.style.width = `${Math.ceil(probe.getBoundingClientRect().width) + 2}px`;
+  probe.remove();
+}
+
+async function saveFundDiff() {
+  const s = fundDiffState.s;
+  const v = Number(fundDiffState.value) || 0;
+  if (!s || !v || fundDiffState.busy) return;
+  fundDiffState.busy = true;
+  renderFundDiff();
+  const body = { is_paid: true, paid_at: new Date().toISOString() };
+  if (v !== Number(s.amount)) body.received = v;
+  try {
+    state.current = await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify(body) });
+    closeModal("modal-fund-diff");
+    const diff = v - Number(s.amount);
+    showToast(diff ? `Đã ghi ${s.from_name} trả ${vnd(v)}\n${diff > 0 ? "Dư" : "Thiếu"} ${vnd(Math.abs(diff))} vào quỹ của ${s.from_name} · chờ ${s.from_name} xác nhận` : `Đã ghi ${s.from_name} trả đủ`);
+    renderCurrentSession();
+    loadSessions();
+    if (typeof loadFund === "function") loadFund(true);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    fundDiffState.busy = false;
+    if (!document.getElementById("modal-fund-diff")?.classList.contains("hidden")) renderFundDiff();
+  }
+}
+
+function bindFundDiff() {
+  const box = document.getElementById("fund-diff-body");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-fd-chip]");
+    if (chip) {
+      fundDiffState.value = Number(chip.dataset.fdChip) || 0;
+      return renderFundDiff();
+    }
+    if (e.target.closest("[data-fd-save]")) saveFundDiff();
+  });
+  box.addEventListener("input", (e) => {
+    if (e.target.id !== "fd-value") return;
+    formatMoneyField(e.target);
+    fundDiffState.value = moneyDigits(e.target.value);
+    fitFundDiffInput(e.target);
+    renderFundDiff(true);
+  });
 }
 
 // ----- the button at the bottom -----
@@ -32127,10 +33022,14 @@ function sdDockModel(c) {
   if (!closed) {
     if (c.session.locked) return null;
     const people = (c.participants || []).length;
-    const total = sdPlanned(c);
+    const can = sdCanEditCosts(c);
+    // L5: a member phone that cannot write costs only reads where the evening stands.
+    const total = can ? sdPlanned(c) : Number(c.summary?.total_spent || 0);
     if (!total || !people) return null;
     const per = Math.round(total / people / 1000) * 1000;
-    return { act: "chot", text: sdState.busy ? "Đang chốt…" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ~${vnd(per)}/người` };
+    if (!can) return { act: "", info: true, text: "Chưa chốt", small: `· dự tính ~${vnd(per)}/người` };
+    const again = c.session.chot_total != null; // "Mở lại chi phí" earlier: the group was told once
+    return { act: "chot", text: sdState.busy ? "Đang chốt…" : again ? "Chốt lại & gửi vào Zalo" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ~${vnd(per)}/người` };
   }
   if (sdState.sendFor === c.session.id) return { act: "send", text: "Gửi vào nhóm Zalo" };
   const unpaid = (c.settlements || []).filter((s) => !s.is_paid);
@@ -32186,8 +33085,16 @@ async function sdChot() {
     ready(shortZaloText(document.getElementById("zalo-greeting-check")?.checked !== false));
     const ok = await copied;
     sdState.sendFor = ok ? 0 : sid;
+    const changed = Boolean(state.current.session.chot_changed) && sdResentMap()[sid] !== state.current.session.chot_changed.at;
+    if (ok) sdMarkResent(state.current);
     trackMonetizationEvent("session_chot", ok ? "copied" : "tap_send");
-    showToast(ok ? "Đã chốt và chép tin\nDán vào nhóm Zalo nhé!" : "Đã chốt tiền\nBấm Gửi vào nhóm Zalo để chép tin");
+    showToast(
+      ok
+        ? changed
+          ? "Đã chốt lại và chép tin mới\nSố tiền đã đổi — dán vào nhóm Zalo nhé!"
+          : "Đã chốt và chép tin\nDán vào nhóm Zalo nhé!"
+        : "Đã chốt tiền\nBấm Gửi vào nhóm Zalo để chép tin"
+    );
   } catch (err) {
     fail(err);
     showToast(err.message);
@@ -32197,6 +33104,36 @@ async function sdChot() {
     loadSessions();
     loadDebts();
   }
+}
+
+// L4: costs changed after the group was told → remind the host to send the new message.
+// Gone once this phone sent it again (localStorage, per "Chốt").
+function sdResentMap() {
+  try {
+    return JSON.parse(localStorage.getItem("smashpay.chotResent") || "{}") || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function sdMarkResent(c) {
+  const ch = c?.session?.chot_changed;
+  if (!ch) return;
+  const map = sdResentMap();
+  map[c.session.id] = ch.at;
+  const keys = Object.keys(map);
+  if (keys.length > 40) delete map[keys[0]];
+  localStorage.setItem("smashpay.chotResent", JSON.stringify(map));
+}
+
+function sdChangedHtml(c) {
+  const ch = c.session.chot_changed;
+  if (!ch || sdResentMap()[c.session.id] === ch.at) return "";
+  const what = Number(ch.from) !== Number(ch.to) ? `Lần chốt trước ${vnd(ch.from)} → giờ ${vnd(ch.to)}.` : "Số tiền từng người đã đổi.";
+  return `<div class="sd-changed" role="status">
+    <span class="sd-changed-ico">${iconImg("send")}</span>
+    <span class="sd-changed-text"><b>Chi phí vừa đổi</b><small>${escapeHtml(what)} Gửi lại để mọi người chuyển đúng số mới.</small></span>
+    <button type="button" class="btn btn-sm btn-primary" data-sd-resend>Gửi lại vào nhóm Zalo</button></div>`;
 }
 
 async function sdReopenCosts() {
@@ -32279,6 +33216,7 @@ function openNewThingSheet() {
   openActionSheet("Tạo mới", [
     { label: "Buổi chơi", sub: "Chọn người đi, app điền sẵn tiền sân, cầu", icon: "pricebook", run: () => openNewSessionModal() },
     { label: "Lịch ghi tên buổi tới", sub: "Gửi link vào nhóm Zalo — ai đánh tự ghi tên giữ chỗ", icon: "calendar", run: openSignupCreate },
+    { label: "Quét mã QR", badge: "Mới", sub: "Điểm danh, vào nhóm, trả tiền, giải đấu", icon: "scan", run: () => openScanner("new") },
   ]);
 }
 
@@ -32814,10 +33752,21 @@ async function renderRolesPage() {
           ${roleBadgeHtml(d)}<span class="ios-chev" aria-hidden="true">›</span></button>`;
       })
       .join("");
+    // L4 (19/12/2026): what member phones may do with the costs of an evening.
+    const costsOn = state.group?.member_costs !== false;
+    const leader = Boolean(state.group?.is_leader);
     box.innerHTML =
       subpageHead("Quyền trong nhóm", "Chỉ Trưởng nhóm đổi được quyền") +
+      leaderPendingHtml() +
       `<div class="ios-list">${rows || `<div class="ios-row"><span class="ios-text"><small>Đang tải…</small></span></div>`}</div>
-       <p class="gs-note">Mỗi dòng là một người. Máy đã đăng nhập cùng một tài khoản gộp làm một và có cùng quyền — Trưởng nhóm đăng nhập thì máy nào của họ cũng là Trưởng nhóm. Máy chưa đăng nhập là một dòng riêng. Gỡ máy ở Cài đặt → Duyệt máy.</p>`;
+       <p class="gs-note">Mỗi dòng là một người. Máy đã đăng nhập cùng một tài khoản gộp làm một và có cùng quyền — Trưởng nhóm đăng nhập thì máy nào của họ cũng là Trưởng nhóm. Máy chưa đăng nhập là một dòng riêng. Gỡ máy ở Cài đặt → Duyệt máy.</p>
+       <div class="ios-sec sd-sec"><span>Máy thành viên được</span></div>
+       <div class="ios-list"><label class="ios-row gs-row has-sub"><span class="ios-ico is-lilac">${iconImg("pricebook")}</span>
+         <span class="ios-text"><b>Ghi và sửa chi phí</b><small>Tắt: chỉ Trưởng nhóm, Phó nhóm ghi tiền sân, cầu, nước…</small></span>
+         <input type="checkbox" class="sf-switch gs-switch" data-member-costs ${costsOn ? "checked" : ""} ${leader ? "" : "disabled"} aria-label="Máy thành viên được ghi và sửa chi phí" /></label></div>
+       <div class="gs-box"><b>Luôn như vậy, không cần bật:</b> sau khi <b>Chốt</b>, chi phí khoá với mọi máy thành viên. Trưởng / Phó nhóm bấm <b>Mở lại chi phí</b> để sửa, sửa xong app nhắc gửi lại tin Zalo vì số tiền đã đổi.</div>
+       <div class="gs-box">Thành viên vẫn <b>thêm món riêng</b> của mình (nước, bánh) ở link trả tiền, vẫn báo “Mình đã chuyển”.</div>
+       ${leader ? "" : `<p class="gs-note">Chỉ Trưởng nhóm đổi được.</p>`}`;
   };
   draw();
   try {
@@ -32826,6 +33775,19 @@ async function renderRolesPage() {
     showToast(err.message);
   }
   if (box.dataset.kind === "roles" && !box.classList.contains("hidden")) draw();
+}
+
+async function saveMemberCosts(on) {
+  try {
+    const d = await api("/api/group/member-costs", { method: "PUT", body: JSON.stringify({ on }) });
+    if (state.group) state.group.member_costs = d.member_costs;
+    showToast(on ? "Máy thành viên được ghi chi phí\nTrước khi chốt" : "Chỉ Trưởng nhóm, Phó nhóm ghi chi phí\nMáy thành viên chỉ xem");
+    if (state.current) renderCurrentSession();
+  } catch (err) {
+    showToast(err.message);
+  }
+  const page = document.getElementById("group-subpage");
+  if (page?.dataset.kind === "roles" && !page.classList.contains("hidden")) renderRolesPage();
 }
 
 function openRoleSheet(i) {
@@ -32852,7 +33814,7 @@ function renderRoleSheet() {
     "thêm người, ghi chi phí, chốt và thu tiền, quỹ, kho cầu, lịch ghi tên"
   )}</div>
     <div class="sd-sumbox"><b>Chỉ Trưởng nhóm:</b> đổi quyền, mã chủ nhóm, ai nhận tiền (thủ quỹ, cọc, lệ phí giải), SePay, PRO, xoá nhóm.</div>
-    <button type="button" class="btn btn-secondary sf-submit gs-transfer" data-role-transfer>Chuyển Trưởng nhóm cho ${escapeHtml(d.label)}…</button>`;
+    <button type="button" class="btn btn-secondary sf-submit gs-transfer" data-role-transfer>Chuyển Trưởng nhóm cho ${escapeHtml(d.label)} ›</button>`;
 }
 
 async function saveRole() {
@@ -32869,21 +33831,265 @@ async function saveRole() {
   renderRolesPage();
 }
 
-async function transferLeader() {
+// K7 → V6 (19/12/2026): handing over Trưởng nhóm is an offer the other phone accepts.
+function transferLeader() {
   const d = roleState.target;
   if (!d) return;
-  if (!confirm(`Chuyển Trưởng nhóm cho ${d.label}?\n\nBạn thành Phó nhóm. Mã chủ nhóm đổi mới — chỉ Trưởng nhóm mới thấy mã mới.`)) return;
   closeModal("modal-role");
+  openLeaderGive(d, "owner");
+}
+
+// ----- V6 (19/12/2026): Rời nhóm + Chuyển Trưởng nhóm, "Nhận" on the other phone -----
+
+const leaderGive = { mode: "give", target: null, after: "owner", people: [], offer: null, shownFor: 0 };
+
+// Take this phone out of a group on the server. true = gone (or already gone): forget it here.
+async function leaveOnServer(token, isActive, groupName) {
+  if (!token) return true;
+  let res;
   try {
-    if (d.role !== "owner") await api(`/api/group/devices/${encodeURIComponent(d.device_key)}/role`, { method: "POST", body: JSON.stringify({ role: "owner" }) });
-    await api("/api/group/leader", { method: "POST", body: JSON.stringify({ device_key: d.device_key }) });
-    state.group = await api("/api/group");
-    renderGroupBar();
-    showToast(`${d.label} là Trưởng nhóm\nBạn là Phó nhóm`);
+    // A phone that leaves is not told about the group any more.
+    await fetch("/api/push/subscribe", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-SmashPay-App": "1", "X-Device-Key": signupDeviceKey() },
+      body: JSON.stringify({ endpoint: "", topic: "all" }),
+    }).catch(() => {});
+    res = await fetch("/api/group/leave", { method: "POST", headers: { Authorization: `Bearer ${token}`, "X-SmashPay-App": "1" } });
+  } catch (_) {
+    showToast("Mất mạng — chưa rời được nhóm\nThử lại khi có mạng");
+    return false;
+  }
+  if (res.ok || res.status === 401) return true;
+  const body = await res.json().catch(() => ({}));
+  const detail = body && body.detail;
+  if (res.status === 409 && detail && detail.code === "leader_last") {
+    if (!isActive) {
+      showToast(`Bạn là Trưởng nhóm của "${groupName}"\nMở nhóm đó, chuyển Trưởng nhóm rồi mới rời`);
+      return false;
+    }
+    closeModal("modal-switch-group");
+    openLeaderPicker();
+    return false;
+  }
+  showToast(typeof detail === "string" ? detail : detail?.message || "Chưa rời được nhóm");
+  return false;
+}
+
+// Pick who takes Trưởng nhóm before leaving: one row per person, Phó nhóm first.
+async function openLeaderPicker() {
+  leaderGive.mode = "pick";
+  leaderGive.people = null;
+  renderLeaderGive();
+  openModal("modal-leader-give");
+  try {
+    const devices = await api("/api/group/devices");
+    const mine = devices.find((d) => d.is_current);
+    const seen = new Set();
+    leaderGive.people = devices
+      .filter((d) => !d.is_current && !(mine && mine.person && d.person === mine.person) && !d.is_leader)
+      .filter((d) => {
+        if (!d.person) return true;
+        if (seen.has(d.person)) return false;
+        seen.add(d.person);
+        return true;
+      })
+      .sort((a, b) => (b.role === "owner") - (a.role === "owner") || Number(b.logged_in) - Number(a.logged_in));
+  } catch (err) {
+    showToast(err.message);
+  }
+  if (leaderGive.mode === "pick") renderLeaderGive();
+}
+
+function openLeaderGive(d, after) {
+  leaderGive.mode = "give";
+  leaderGive.target = d;
+  leaderGive.after = after || "owner";
+  renderLeaderGive();
+  openModal("modal-leader-give");
+}
+
+function renderLeaderGive() {
+  const title = document.getElementById("lg-title");
+  const body = document.getElementById("lg-body");
+  const foot = document.getElementById("lg-foot");
+  if (!title || !body) return;
+  if (leaderGive.mode === "pick") {
+    title.textContent = "Rời nhóm";
+    const rows = (leaderGive.people || [])
+      .map(
+        (d, i) => `<button type="button" class="ios-row gs-who" data-lg-person="${i}">
+          <span class="avatar-sm gs-av" style="${getAvatarStyle(d.label, i + 1)}">${escapeHtml(getInitials(d.label))}</span>
+          <span class="ios-text"><b>${escapeHtml(d.label)}</b><small>${d.logged_in ? "đã đăng nhập" : "chưa đăng nhập"}</small></span>
+          ${roleBadgeHtml(d)}<span class="ios-chev" aria-hidden="true">›</span></button>`
+      )
+      .join("");
+    body.innerHTML = `<p class="lg-lead">Bạn là <b>Trưởng nhóm</b>. Chọn người nhận Trưởng nhóm trước — người đó bấm <b>Nhận</b> thì máy này mới rời nhóm.</p>
+      <div class="ios-sec sd-sec"><span>Chuyển Trưởng nhóm cho</span></div>
+      <div class="ios-list">${rows || `<div class="ios-row"><span class="ios-text"><small>${leaderGive.people === null ? "Đang tải…" : "Nhóm chưa có máy nào khác. Mời một người vào nhóm trước, hoặc xoá hẳn nhóm ở Vùng cẩn thận."}</small></span></div>`}</div>`;
+    foot.classList.add("hidden");
+    return;
+  }
+  const d = leaderGive.target;
+  if (!d) return;
+  const name = d.label;
+  title.textContent = `Chuyển Trưởng nhóm cho ${name}?`;
+  const opt = (v, t, sub) => `<button type="button" class="ios-row gs-radio lg-opt${leaderGive.after === v ? " is-on" : ""}" data-lg-after="${v}" role="radio" aria-checked="${leaderGive.after === v}">
+      <span class="gs-rad${leaderGive.after === v ? " is-on" : ""}" aria-hidden="true"></span><span class="ios-text"><b>${t}</b>${sub ? `<small>${sub}</small>` : ""}</span></button>`;
+  body.innerHTML = `<div class="ios-sec sd-sec"><span>Sau khi ${escapeHtml(name)} nhận, bạn</span></div>
+    <div class="ios-list lg-opts">${opt("owner", "Ở lại làm Phó nhóm", "")}${opt("member", "Làm Thành viên", "")}${opt(
+      "leave",
+      "Rời nhóm",
+      "Máy này thoát nhóm; tiền bạn còn nợ / còn nhận vẫn giữ trong sổ"
+    )}</div>
+    <div class="lg-warn">Mã chủ nhóm <b>đổi mới ngay</b> khi ${escapeHtml(name)} nhận. ${
+      d.logged_in
+        ? `${escapeHtml(name)} đã đăng nhập nên mở được nhóm trên máy khác.`
+        : `${escapeHtml(name)} chưa đăng nhập: nhắc ${escapeHtml(name)} đăng nhập hoặc lưu mã chủ nhóm mới, để đổi máy không mất quyền.`
+    } Chưa nhận thì chưa đổi gì.</div>`;
+  foot.classList.remove("hidden");
+  document.getElementById("btn-lg-send").textContent = `Gửi cho ${name}`;
+}
+
+async function sendLeaderOffer() {
+  const d = leaderGive.target;
+  if (!d) return;
+  const btn = document.getElementById("btn-lg-send");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/group/leader-offer", { method: "POST", body: JSON.stringify({ device_key: d.device_key, after: leaderGive.after }) });
+    leaderGive.offer = res.offer;
+    closeModal("modal-leader-give");
+    showToast(`Đã gửi cho ${d.label}\n${d.label} bấm Nhận thì mới đổi`, "ok");
+    trackMonetizationEvent("leader", `offer_${leaderGive.after}`);
+  } catch (err) {
+    showToast(err.message);
+  }
+  btn.disabled = false;
+  renderBellBadge();
+  const page = document.getElementById("group-subpage");
+  if (page?.dataset.kind === "roles" && !page.classList.contains("hidden")) renderRolesPage();
+}
+
+async function loadLeaderOffer() {
+  if (!state.group) return (leaderGive.offer = null);
+  try {
+    leaderGive.offer = (await api("/api/group/leader-offer")).offer;
+  } catch (_) {
+    leaderGive.offer = null;
+  }
+  renderBellBadge();
+  maybeShowLeaderOffer();
+}
+
+function leaderBellItems() {
+  const o = leaderGive.offer;
+  if (!o || !o.for_me) return [];
+  return [
+    {
+      section: "todo",
+      counts: true,
+      icon: "crown",
+      tone: "amber",
+      label: `${o.from_label} chuyển Trưởng nhóm cho bạn`,
+      sub: "Bấm để xem và nhận",
+      run: () => openLeaderOffer(),
+    },
+  ];
+}
+
+// The taker sees it once by itself (it changes who runs the group), then in the bell.
+function maybeShowLeaderOffer() {
+  const o = leaderGive.offer;
+  if (!o || !o.for_me || leaderGive.shownFor === o.id) return;
+  if (document.querySelector(".modal-backdrop:not(.hidden)")) return;
+  leaderGive.shownFor = o.id;
+  openLeaderOffer();
+}
+
+function openLeaderOffer() {
+  const o = leaderGive.offer;
+  const body = document.getElementById("lo-body");
+  if (!o || !body) return;
+  body.innerHTML = `<div class="lo-card">
+      <span class="lo-ico">${iconImg("crown")}</span>
+      <small>${escapeHtml(state.group?.name || "")}</small>
+      <h3 id="lo-title">${escapeHtml(o.from_label)} chuyển Trưởng nhóm cho bạn</h3>
+    </div>
+    <div class="sd-sumbox"><b>Trưởng nhóm:</b> đổi quyền trong nhóm, giữ mã chủ nhóm, chọn ai nhận tiền (thủ quỹ, cọc, lệ phí giải), SePay, PRO, xoá nhóm.</div>
+    <p class="lg-lead">Nhận xong, mã chủ nhóm đổi mới — app mở mã mới để bạn lưu. ${escapeHtml(o.from_label)} ${
+      o.after === "leave" ? "rời nhóm" : o.after === "member" ? "thành Thành viên" : "ở lại làm Phó nhóm"
+    }.</p>`;
+  openModal("modal-leader-offer");
+}
+
+async function answerLeaderOffer(take) {
+  const o = leaderGive.offer;
+  if (!o) return;
+  const btns = document.querySelectorAll("#modal-leader-offer .sf-foot .btn");
+  btns.forEach((b) => (b.disabled = true));
+  try {
+    await api(`/api/group/leader-offer/${o.id}/${take ? "accept" : "decline"}`, { method: "POST" });
+    leaderGive.offer = null;
+    closeModal("modal-leader-offer");
+    trackMonetizationEvent("leader", take ? "accept" : "decline");
+    if (take) {
+      await refreshGroupRights();
+      showToast("Bạn là Trưởng nhóm", "ok");
+      openOwnerCodeModal("rotated");
+    } else showToast("Đã từ chối");
+  } catch (err) {
+    showToast(err.message);
+    if (/không còn|huỷ/i.test(err.message)) {
+      leaderGive.offer = null;
+      closeModal("modal-leader-offer");
+    }
+  }
+  btns.forEach((b) => (b.disabled = false));
+  renderBellBadge();
+}
+
+async function cancelLeaderOffer() {
+  const o = leaderGive.offer;
+  if (!o) return;
+  try {
+    await api(`/api/group/leader-offer/${o.id}/decline`, { method: "POST" });
+    leaderGive.offer = null;
+    showToast("Đã huỷ lời chuyển Trưởng nhóm");
   } catch (err) {
     showToast(err.message);
   }
   renderRolesPage();
+}
+
+function leaderPendingHtml() {
+  const o = leaderGive.offer;
+  if (!o || o.for_me || !(o.from_me || state.group?.is_leader)) return "";
+  return `<div class="gs-box lg-pending"><span>Đang chờ <b>${escapeHtml(o.to_label)}</b> nhận Trưởng nhóm. Chưa nhận thì chưa đổi gì.</span>
+    <button type="button" class="btn btn-secondary btn-xs" data-lg-cancel>Huỷ</button></div>`;
+}
+
+function bindLeaderGive() {
+  document.getElementById("lg-body")?.addEventListener("click", (e) => {
+    const person = e.target.closest("[data-lg-person]");
+    if (person) {
+      const d = leaderGive.people[Number(person.dataset.lgPerson)];
+      if (d) {
+        leaderGive.mode = "give";
+        leaderGive.target = d;
+        leaderGive.after = "leave";
+        renderLeaderGive();
+      }
+      return;
+    }
+    const after = e.target.closest("[data-lg-after]");
+    if (after) {
+      leaderGive.after = after.dataset.lgAfter;
+      renderLeaderGive();
+    }
+  });
+  document.getElementById("btn-lg-send")?.addEventListener("click", sendLeaderOffer);
+  document.getElementById("btn-lo-take")?.addEventListener("click", () => answerLeaderOffer(true));
+  document.getElementById("btn-lo-no")?.addEventListener("click", () => answerLeaderOffer(false));
 }
 
 function bindGroupSubpages() {
@@ -32896,10 +34102,13 @@ function bindGroupSubpages() {
     if (e.target.closest("[data-gs-back]")) return sub.dataset.kind === "notify" ? notifyBack() : closeGroupSubpage();
     const who = e.target.closest("[data-role-i]");
     if (who) openRoleSheet(Number(who.dataset.roleI));
+    if (e.target.closest("[data-lg-cancel]")) cancelLeaderOffer();
   });
   sub?.addEventListener("change", (e) => {
     const sw = e.target.closest("[data-feature]");
     if (sw) saveGroupFeature(sw.dataset.feature, sw.checked);
+    const mc = e.target.closest("[data-member-costs]");
+    if (mc) saveMemberCosts(mc.checked);
   });
   document.getElementById("role-body")?.addEventListener("click", (e) => {
     const pick = e.target.closest("[data-role-pick]");
@@ -32910,6 +34119,7 @@ function bindGroupSubpages() {
     if (e.target.closest("[data-role-transfer]")) transferLeader();
   });
   document.getElementById("btn-role-save")?.addEventListener("click", saveRole);
+  bindLeaderGive();
   document.getElementById("btn-sd-gf-save")?.addEventListener("click", saveSdGuestFee);
   ["sd-gf-male", "sd-gf-female"].forEach((id) => document.getElementById(id)?.addEventListener("input", (e) => formatMoneyField(e.target)));
 }
@@ -32974,6 +34184,8 @@ function bindSdEvents() {
     if (!c) return;
     const claim = e.target.closest("[data-sd-claim]");
     if (claim) return window.confirmPayClaim(Number(claim.dataset.sdClaim), true);
+    const verify = e.target.closest("[data-sd-verify]");
+    if (verify) return verify.dataset.sdVerify === "claim" ? openClaimSheet() : openLogin("mark");
     const find = (id) => (c.settlements || []).find((x) => Number(x.id) === Number(id));
     const act = e.target.closest("[data-sd-act]");
     if (act) {
@@ -32990,6 +34202,12 @@ function bindSdEvents() {
     renderSdProgress(c);
   };
   document.getElementById("settlements-list")?.addEventListener("click", onPay);
+  document.getElementById("sd-progress")?.addEventListener("click", (e) => {
+    if (!e.target.closest("[data-sd-resend]") || !state.current) return;
+    sdMarkResent(state.current);
+    copyZaloShort();
+    renderSdProgress(state.current);
+  });
   document.getElementById("sd-progress")?.addEventListener("click", onPay);
   document.getElementById("sd-progress")?.addEventListener("change", (e) => {
     if (e.target.matches("[data-sd-me]") && e.target.value) {
@@ -33566,7 +34784,62 @@ function bindFundConfirmEvents() {
 // logged in, from a row in Nhóm → Cài đặt. The scattered "Bật báo / Bật nhắc" rows stay for a
 // phone that has not turned that kind on, and go once it has (N3).
 const NOTIFY_SEEN_KEY = "smashpay.notifySeen";
-const notifyState = { from: "setup", tours: [], toursFor: null, busy: false, isNew: false };
+const notifyState = { from: "setup", tours: [], toursFor: null, busy: false, isNew: false, others: [], othersFor: null };
+
+// T3 (19/12/2026): every other group saved on this phone gets its own block on the page.
+function otherGroupHeaders(token) {
+  return { "Content-Type": "application/json", "X-SmashPay-App": "1", "X-Device-Key": signupDeviceKey(), Authorization: `Bearer ${token}` };
+}
+
+function otherGroupMe(groupId) {
+  try {
+    return Number((JSON.parse(localStorage.getItem(ME_KEY) || "{}") || {})[groupId] || 0);
+  } catch (_) {
+    return 0;
+  }
+}
+
+async function loadNotifyOthers(force = false) {
+  const list = getSavedGroups()
+    .filter((g) => g && g.token && Number.isInteger(Number(g.id)) && Number(g.id) > 0 && Number(g.id) !== Number(state.group?.id))
+    .slice(0, 5);
+  const key = list.map((g) => g.id).join(",");
+  if (!force && notifyState.othersFor === key) return;
+  notifyState.othersFor = key;
+  const rows = await Promise.all(
+    list.map(async (g) => {
+      try {
+        const h = otherGroupHeaders(g.token);
+        const [me, feat, members] = await Promise.all(
+          ["/api/push/me", "/api/group/features", "/api/members"].map((u) => fetch(u, { headers: h }).then((r) => (r.ok ? r.json() : null)))
+        );
+        if (!me || !me.enabled) return null;
+        // The name this phone picked in that group (not an old one on the server's push row).
+        const mine = Number(otherGroupMe(g.id) || 0);
+        const person = (Array.isArray(members) ? members : members?.members || []).find((m) => Number(m.id) === mine);
+        const f = feat?.features || {};
+        const granted = pushSupport() !== "ok" || Notification.permission === "granted";
+        return {
+          id: Number(g.id),
+          name: g.name || "Nhóm",
+          token: g.token,
+          me: person ? mine : 0,
+          meName: person?.name || "",
+          key: me.public_key || "",
+          kinds: { turn: f.ranking !== false, stock: Boolean(f.stock), fund: Boolean(f.fund) },
+          on: { turn: granted && Boolean(me.subscribed), stock: granted && Boolean(me.stock), fund: granted && Boolean(me.fund) },
+        };
+      } catch (_) {
+        return null;
+      }
+    })
+  );
+  notifyState.others = rows.filter(Boolean);
+}
+
+function notifyOtherCount() {
+  return notifyState.others.reduce((n, g) => n + ["turn", "stock", "fund"].filter((k) => g.kinds[k] && g.on[k]).length, 0);
+}
 
 function notifyAvailable() {
   return Boolean(state.group) && pushState.enabled && pushState.groupId === state.group.id && pushSupport() !== "no";
@@ -33588,9 +34861,9 @@ function notifyIsNew() {
 function notifyRows() {
   const rows = [];
   if (groupFeatureOn("ranking")) rows.push({ key: "turn", icon: "pairs", tone: "is-lilac", label: "Đến lượt bạn lên sân", sub: "Khi Chia cặp xếp bạn vào sân", ask: "đến lượt bạn lên sân", on: pushState.subscribed });
-  if (groupFeatureOn("stock")) rows.push({ key: "stock", icon: "tube-low", tone: "is-mint", label: "Kho cầu sắp hết", sub: "Trước buổi tới 2 ngày và 1 ngày, không báo ban đêm", ask: "kho cầu sắp hết", on: pushState.stock });
+  if (groupFeatureOn("stock")) rows.push({ key: "stock", icon: "tube-low", tone: "is-mint", label: "Kho cầu sắp hết", sub: "Trước buổi tới 2 ngày và 1 ngày", ask: "kho cầu sắp hết", on: pushState.stock });
   const f = fundData();
-  if (groupFeatureOn("fund") && f && f.has_fund) rows.push({ key: "fund", icon: "piggy", tone: "is-rose", label: "Quỹ của bạn", sub: "Thủ quỹ ghi khoản cần bạn xác nhận, hoặc sửa theo lời bạn", ask: "có khoản quỹ cần bạn xác nhận", on: pushState.fund, fresh: true });
+  if (groupFeatureOn("fund") && f && f.has_fund) rows.push({ key: "fund", icon: "piggy", tone: "is-rose", label: "Quỹ của bạn", sub: "Khoản cần xác nhận · tiền quỹ về", ask: "có khoản quỹ cần bạn xác nhận", on: pushState.fund, fresh: true });
   const tours = notifyState.tours;
   if (tours.length) rows.push({ key: "tour", icon: "medal", tone: "is-amber", label: "Giải đấu bạn đăng ký", sub: `“Mời bạn vào sân” · ${tours.length} giải`, ask: "tới trận ở giải bạn đăng ký", on: tours.some((t) => t.subscribed) });
   return rows;
@@ -33619,7 +34892,9 @@ async function loadNotifyTours(force = false) {
         const res = await fetch(`/api/public/open-tours/${encodeURIComponent(token)}/push`, { headers: { "X-Device-Key": signupDeviceKey() } });
         if (!res.ok) return null;
         const b = await res.json();
-        return b.enabled && b.can ? { token, subscribed: Boolean(b.subscribed), key: b.public_key || "" } : null;
+        return b.enabled && b.can
+          ? { token, subscribed: Boolean(b.subscribed), key: b.public_key || "", title: b.title || "Giải đấu", date: b.starts_on || "" }
+          : null;
       } catch (_) {
         return null;
       }
@@ -33663,6 +34938,7 @@ function notifyBack() {
   const from = notifyState.from;
   closeGroupSubpage();
   if (from !== "profile") return;
+  if (!loginState.account) return openPfMore(); // not logged in: back to "Cài đặt của bạn"
   openProfilePage()
     .then(() => {
       if (!document.getElementById("modal-profile")?.classList.contains("hidden")) openPfMore();
@@ -33681,7 +34957,13 @@ function drawNotifyPage() {
   const canTour = support === "ok" && !blocked && !notifyState.busy;
   const canGroup = canTour && Boolean(me);
   const groupName = state.group?.name || "nhóm";
-  const sub = me ? `Trên máy này · cho ${pairingMemberName(me)} trong ${groupName}` : `Trên máy này · trong ${groupName}`;
+  const others = notifyState.others;
+  const tours = notifyState.tours;
+  const sub = others.length
+    ? "Trên máy này · bật riêng từng nhóm"
+    : me
+    ? `Trên máy này · cho ${pairingMemberName(me)} trong ${groupName}`
+    : `Trên máy này · trong ${groupName}`;
   let top = "";
   if (support === "ios-install") {
     top = `<div class="nt-ask"><div class="nt-ask-h">${iconImg("bell")}<b>Cài SmashPay ra màn hình chính</b></div>
@@ -33699,21 +34981,94 @@ function drawNotifyPage() {
       <span class="ios-text"><b>${escapeHtml(r.label)}${r.fresh && notifyState.isNew ? `<span class="nt-new">MỚI</span>` : ""}</b><small>${escapeHtml(r.sub)}</small></span>
       <input type="checkbox" class="sf-switch gs-switch" data-notify="${r.key}" ${r.on ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(r.label)}" /></label>`;
   };
-  const masterCan = rows.length > 0 && (on > 0 ? !notifyState.busy : canGroup || (canTour && rows.some((r) => r.key === "tour")));
+  const total = on + notifyOtherCount();
+  const anyRows = rows.length > 0 || others.length > 0;
+  const masterCan = anyRows && (total > 0 ? !notifyState.busy : canGroup || (canTour && (tours.length > 0 || others.some((g) => g.me))));
+  const secHead = (name, who) =>
+    `<div class="ios-sec sd-sec nt-sec"><span>${escapeHtml(name)}</span>${who ? `<em>bạn là ${escapeHtml(who)}</em>` : ""}</div>`;
+  const groupRows = rows.filter((r) => r.key !== "tour");
+  const KIND = {
+    turn: { icon: "pairs", tone: "is-lilac", label: "Đến lượt bạn lên sân", sub: "Khi Chia cặp xếp bạn vào sân" },
+    stock: { icon: "tube-low", tone: "is-mint", label: "Kho cầu sắp hết", sub: "Trước buổi tới 2 ngày và 1 ngày" },
+    fund: { icon: "piggy", tone: "is-rose", label: "Quỹ của bạn", sub: "Khoản cần xác nhận · tiền quỹ về" },
+  };
+  const otherHtml = others
+    .map((g) => {
+      const kinds = ["turn", "stock", "fund"].filter((k) => g.kinds[k]);
+      if (!kinds.length) return "";
+      const can = canTour && Boolean(g.me);
+      const list = kinds
+        .map((k) => {
+          const d = KIND[k];
+          return `<label class="ios-row gs-row has-sub"><span class="ios-ico ${d.tone}">${iconImg(d.icon)}</span>
+            <span class="ios-text"><b>${d.label}</b><small>${d.sub}</small></span>
+            <input type="checkbox" class="sf-switch gs-switch" data-notify="g:${Number(g.id)}:${k}" ${g.on[k] ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(`${d.label} · ${g.name}`)}" /></label>`;
+        })
+        .join("");
+      const note = g.me ? "" : `<p class="gs-note nt-pick">Mở nhóm này, chọn “Bạn là ai” rồi bật ở đây.</p>`;
+      return `${secHead(g.name, g.meName)}<div class="ios-list">${list}</div>${note}`;
+    })
+    .join("");
+  const tourHtml = tours.length
+    ? `${secHead("Giải đấu bạn đăng ký", "")}<div class="ios-list">${tours
+        .map((t) => {
+          const d = t.date ? new Date(`${t.date}T00:00:00Z`) : null;
+          const when = d && !Number.isNaN(d.getTime()) ? `${WEEKDAYS_VI[d.getUTCDay()]}, ${t.date.slice(8, 10)}/${t.date.slice(5, 7)} · ` : "";
+          return `<label class="ios-row gs-row has-sub"><span class="ios-ico is-amber">${iconImg("medal")}</span>
+            <span class="ios-text"><b>${escapeHtml(t.title)}</b><small>${when}“Mời bạn vào sân”</small></span>
+            <input type="checkbox" class="sf-switch gs-switch" data-notify="tour:${escapeHtml(t.token)}" ${t.subscribed ? "checked" : ""} ${canTour ? "" : "disabled"} aria-label="${escapeHtml(t.title)}" /></label>`;
+        })
+        .join("")}</div>`
+    : "";
   box.innerHTML = `<button type="button" class="gs-back" data-gs-back>${notifyState.from === "profile" ? "‹ Cài đặt của bạn" : "‹ Cài đặt"}</button>
     <h2 class="gs-title">Thông báo</h2><p class="gs-sub">${escapeHtml(sub)}</p>
     ${top}
     <div class="ios-list nt-master"><label class="ios-row gs-row"><span class="ios-ico is-mint">${iconImg("bell")}</span>
-      <span class="ios-text"><b>Thông báo trên máy này</b><small>${on ? `Đang bật · ${on} loại` : "Đang tắt"}</small></span>
-      <input type="checkbox" class="sf-switch gs-switch" data-notify="all" ${on ? "checked" : ""} ${masterCan ? "" : "disabled"} aria-label="Thông báo trên máy này" /></label></div>
-    ${rows.length ? `<div class="ios-sec sd-sec"><span>Báo cho bạn khi</span></div><div class="ios-list">${rows.map(rowHtml).join("")}</div>` : ""}
+      <span class="ios-text"><b>Thông báo trên máy này</b><small>${total ? "Đang bật" : "Đang tắt"}</small></span>
+      <input type="checkbox" class="sf-switch gs-switch" data-notify="all" ${total ? "checked" : ""} ${masterCan ? "" : "disabled"} aria-label="Thông báo trên máy này" /></label></div>
+    ${groupRows.length ? `${secHead(groupName, me ? pairingMemberName(me) : "")}<div class="ios-list">${groupRows.map(rowHtml).join("")}</div>` : ""}
+    ${otherHtml}
+    ${tourHtml}
     <p class="gs-note nt-note">Không có quảng cáo trong thông báo. Mỗi máy bật riêng. iPhone cần <b>cài SmashPay ra màn hình chính</b> mới nhận được.</p>`;
 }
 
 async function renderNotifyPage() {
   drawNotifyPage();
-  await loadNotifyTours();
+  await Promise.all([loadNotifyTours(), loadNotifyOthers()]);
   drawNotifyPage();
+}
+
+// T3: one switch of another group on this phone, or of one tournament.
+async function notifyOther(key, on) {
+  if (key.startsWith("tour:")) {
+    const t = notifyState.tours.find((x) => x.token === key.slice(5));
+    if (!t) return;
+    const url = `/api/public/open-tours/${encodeURIComponent(t.token)}/push`;
+    if (on) await pushSubscribe("match", { url, key: t.key || pushState.publicKey });
+    else await fetch(url, { method: "DELETE", headers: { "X-Device-Key": signupDeviceKey() } });
+    t.subscribed = on;
+    trackMonetizationEvent("push", on ? "tour_on" : "tour_off");
+    return;
+  }
+  const [, id, kind] = key.split(":");
+  const g = notifyState.others.find((x) => String(x.id) === id);
+  if (!g) return;
+  await notifyOtherGroup(g, on ? [kind] : [], on ? [] : [kind]);
+}
+
+async function notifyOtherGroup(g, onKinds, offKinds) {
+  for (const kind of onKinds) {
+    if (!g.me) throw new Error(`Mở nhóm ${g.name} chọn tên của bạn trước nhé.`);
+    const body = await pushSubscribe(kind, null, { token: g.token, me: g.me, key: g.key });
+    Object.assign(g.on, { turn: Boolean(body.subscribed), stock: Boolean(body.stock), fund: Boolean(body.fund) });
+    trackMonetizationEvent("push", kind === "turn" ? "other_on" : `other_${kind}_on`);
+  }
+  for (const kind of offKinds) {
+    const res = await fetch("/api/push/subscribe", { method: "DELETE", headers: otherGroupHeaders(g.token), body: JSON.stringify({ endpoint: "", topic: kind }) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Chưa tắt được.");
+    Object.assign(g.on, { turn: Boolean(body.subscribed), stock: Boolean(body.stock), fund: Boolean(body.fund) });
+  }
 }
 
 async function notifyGroupOff(topic) {
@@ -33757,7 +35112,9 @@ async function notifyToggle(key, on) {
   const notes = [];
   let failed = "";
   try {
-    if (on) {
+    if (key.startsWith("tour:") || key.startsWith("g:")) {
+      await notifyOther(key, on);
+    } else if (on) {
       const keys = key === "all" ? rows.filter((r) => !r.on && (r.key === "tour" || getMe())).map((r) => r.key) : [key];
       for (const k of keys) {
         try {
@@ -33767,9 +35124,27 @@ async function notifyToggle(key, on) {
           if (key !== "all" || /cho phép/i.test(failed)) break;
         }
       }
+      if (key === "all" && !/cho phép/i.test(failed)) {
+        for (const g of notifyState.others.filter((x) => x.me)) {
+          const want = ["turn", "stock", "fund"].filter((k) => g.kinds[k] && !g.on[k]);
+          await notifyOtherGroup(g, want, []).catch((err) => (failed = failed || err.message));
+        }
+      }
     } else if (key === "all") {
       if (pushState.subscribed || pushState.stock || pushState.fund) await notifyGroupOff("all");
       await notifyToursOff();
+      for (const g of notifyState.others.filter((x) => x.on.turn || x.on.stock || x.on.fund)) {
+        await notifyOtherGroup(g, [], ["all"]).catch(() => {});
+      }
+      // Groups the page did not load (past the fifth, or offline) share this phone's push
+      // address: dropping it stops them too; their rows go away on the next send (410).
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration?.();
+        const sub = reg && (await reg.pushManager.getSubscription());
+        if (sub) await sub.unsubscribe();
+      } catch (_) {
+        /* nothing more to stop */
+      }
       trackMonetizationEvent("push", "all_off");
     } else if (key === "tour") {
       await notifyToursOff();
@@ -33786,8 +35161,9 @@ async function notifyToggle(key, on) {
   }
   if (failed) return showToast(failed);
   if (notes.length) return showToast(notes[0]);
-  const n = notifyRows().filter((r) => r.on).length;
-  if (key === "all") showToast(on ? `Đã bật thông báo trên máy này\n${n} loại` : "Đã tắt thông báo trên máy này");
+  if (key === "all") showToast(on ? "Đã bật thông báo trên máy này" : "Đã tắt thông báo trên máy này");
+  else if (key.startsWith("tour:")) showToast(`${on ? "Đã bật" : "Đã tắt"} báo trận\n${notifyState.tours.find((t) => `tour:${t.token}` === key)?.title || ""}`);
+  else if (key.startsWith("g:")) showToast(`${on ? "Đã bật" : "Đã tắt"} thông báo\n${notifyState.others.find((g) => key.startsWith(`g:${g.id}:`))?.name || ""}`);
   else showToast(`${on ? "Đã bật" : "Đã tắt"} thông báo\n${label}`);
 }
 
@@ -33831,4 +35207,264 @@ function bindNotifyEvents() {
       drawNotifyPage();
     }
   });
+}
+
+// ===== W1–W5 (19/12/2026): Quét mã QR ngay trong app =====
+// The camera app of an iPhone opens every QR in Safari, never in the installed app — so the app
+// has its own scanner. It opens only codes of SmashPay (and does that job in the app); a bank
+// transfer code says "open your bank app"; anything else is not opened and gets a warning.
+const scanState = { stream: null, timer: 0, busy: false, detector: undefined, torch: false, loading: null, done: false };
+const SCAN_PARAMS = ["diemdanh", "join", "tra", "giai", "quy", "dk", "trongtai", "ref"];
+const SCAN_EXTRA = { diemdanh: ["k"], dk: ["src", "xn"], ref: ["src"] };
+const SCAN_HOSTS = ["smashpay.bot-keep.xyz"];
+
+function loadJsQr() {
+  if (window.jsQR) return Promise.resolve(window.jsQR);
+  if (scanState.loading) return scanState.loading;
+  scanState.loading = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = `/static/vendor/jsQR.js?v=${encodeURIComponent(APP_ASSET_VERSION)}`;
+    s.onload = () => (window.jsQR ? resolve(window.jsQR) : reject(new Error("Chưa tải được bộ đọc mã.")));
+    s.onerror = () => {
+      scanState.loading = null;
+      reject(new Error("Chưa tải được bộ đọc mã — thử lại khi có mạng."));
+    };
+    document.head.appendChild(s);
+  });
+  return scanState.loading;
+}
+
+// The browser's own reader when it has one (Android Chrome); jsQR everywhere else (iPhone).
+async function scanDetector() {
+  if (scanState.detector !== undefined) return scanState.detector;
+  scanState.detector = null;
+  try {
+    if ("BarcodeDetector" in window) {
+      const formats = (await window.BarcodeDetector.getSupportedFormats?.()) || [];
+      if (formats.includes("qr_code")) scanState.detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+    }
+  } catch (_) {
+    scanState.detector = null;
+  }
+  return scanState.detector;
+}
+
+function scanMsg(text) {
+  const el = document.getElementById("scan-msg");
+  if (el) el.textContent = text;
+}
+
+async function openScanner(from = "") {
+  const el = document.getElementById("modal-scan");
+  if (!el) return;
+  scanState.done = false;
+  document.getElementById("scan-odd").classList.add("hidden");
+  el.querySelector(".scan-screen").classList.remove("is-odd");
+  scanMsg("Đưa mã QR vào khung");
+  openModal("modal-scan");
+  whenModalCloses("modal-scan", stopScanCamera);
+  trackMonetizationEvent("scan", `open_${from || "other"}`);
+  loadJsQr().catch(() => {});
+  startScanCamera(); // asked only now: the person just tapped "Quét mã QR"
+}
+
+async function startScanCamera() {
+  stopScanCamera();
+  const video = document.getElementById("scan-video");
+  const torch = document.querySelector('#modal-scan [data-scan="torch"]');
+  torch?.classList.add("hidden");
+  if (!navigator.mediaDevices?.getUserMedia) {
+    scanMsg("Máy này không mở được camera ở đây — bấm Chọn ảnh có mã.");
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false });
+    if (document.getElementById("modal-scan")?.classList.contains("hidden") || scanState.done) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    scanState.stream = stream;
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    const caps = stream.getVideoTracks()[0]?.getCapabilities?.() || {};
+    torch?.classList.toggle("hidden", !caps.torch);
+    scanLoop();
+  } catch (_) {
+    scanMsg("Chưa mở được camera. Cho phép camera cho trang này, hoặc bấm Chọn ảnh có mã.");
+  }
+}
+
+function stopScanCamera() {
+  clearTimeout(scanState.timer);
+  scanState.timer = 0;
+  if (scanState.stream) scanState.stream.getTracks().forEach((t) => t.stop());
+  scanState.stream = null;
+  scanState.torch = false;
+  const video = document.getElementById("scan-video");
+  if (video) video.srcObject = null;
+}
+
+async function scanFrame(source, w, h, both) {
+  const detector = await scanDetector();
+  if (detector) {
+    try {
+      const found = await detector.detect(source);
+      if (found && found[0]?.rawValue) return found[0].rawValue;
+      if (!both) return "";
+    } catch (_) {}
+  }
+  const jsQR = await loadJsQr().catch(() => null);
+  if (!jsQR || !w || !h) return "";
+  const scale = Math.min(1, (both ? 1100 : 720) / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * scale));
+  const ch = Math.max(1, Math.round(h * scale));
+  const canvas = scanState.canvas || (scanState.canvas = document.createElement("canvas"));
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0, cw, ch);
+  const img = ctx.getImageData(0, 0, cw, ch);
+  const code = jsQR(img.data, cw, ch, { inversionAttempts: both ? "attemptBoth" : "dontInvert" });
+  return code?.data || "";
+}
+
+function scanLoop() {
+  clearTimeout(scanState.timer);
+  scanState.timer = setTimeout(async () => {
+    const video = document.getElementById("scan-video");
+    if (!scanState.stream || scanState.done) return;
+    if (!scanState.busy && video && video.readyState >= 2) {
+      scanState.busy = true;
+      try {
+        const text = await scanFrame(video, video.videoWidth, video.videoHeight, false);
+        if (text && !scanState.done) return scanResult(text);
+      } finally {
+        scanState.busy = false;
+      }
+    }
+    scanLoop();
+  }, 180);
+}
+
+async function scanFromFile(file) {
+  if (!file) return;
+  scanMsg("Đang đọc ảnh…");
+  try {
+    const bmp = await createImageBitmap(file);
+    const text = await scanFrame(bmp, bmp.width, bmp.height, true);
+    bmp.close?.();
+    if (text) return scanResult(text);
+    scanMsg("Không thấy mã QR trong ảnh này. Thử ảnh rõ hơn, hoặc quét trực tiếp.");
+  } catch (_) {
+    scanMsg("Không đọc được ảnh này.");
+  }
+}
+
+async function toggleScanTorch(btn) {
+  const track = scanState.stream?.getVideoTracks?.()[0];
+  if (!track) return;
+  try {
+    scanState.torch = !scanState.torch;
+    await track.applyConstraints({ advanced: [{ torch: scanState.torch }] });
+    btn.setAttribute("aria-pressed", String(scanState.torch));
+    btn.classList.toggle("is-on", scanState.torch);
+  } catch (_) {
+    scanState.torch = false;
+  }
+}
+
+// A SmashPay link: same site (or the public address) and one of the pages the app opens.
+function smashpayScanUrl(text) {
+  let url = null;
+  try {
+    url = new URL(String(text || "").trim());
+  } catch (_) {
+    return null;
+  }
+  if (!/^https?:$/.test(url.protocol)) return null;
+  if (url.host !== location.host && !SCAN_HOSTS.includes(url.host)) return null;
+  const key = SCAN_PARAMS.find((k) => url.searchParams.get(k));
+  if (!key) return null;
+  // Only the page's own value and its known companions travel — never anything else a printed
+  // code could carry (e.g. ?mo= would hand this phone someone else's group).
+  const safe = (v) => /^[A-Za-z0-9_-]{1,64}$/.test(v || "");
+  if (!safe(url.searchParams.get(key))) return null;
+  const out = new URLSearchParams();
+  out.set(key, url.searchParams.get(key));
+  for (const extra of SCAN_EXTRA[key] || []) {
+    const v = url.searchParams.get(extra);
+    if (safe(v)) out.set(extra, v);
+  }
+  return { key, search: `?${out.toString()}` };
+}
+
+function scanResult(text) {
+  scanState.done = true;
+  stopScanCamera();
+  if (navigator.vibrate) navigator.vibrate(40);
+  const hit = smashpayScanUrl(text);
+  if (hit) {
+    trackMonetizationEvent("scan", `ok_${hit.key}`);
+    closeModal("modal-scan");
+    // The app opens these pages itself at start (check-in, join, pay…): same tab, same app.
+    location.assign(`${location.origin}/${hit.search}`);
+    return;
+  }
+  const bank = /^000201/.test(String(text).trim());
+  trackMonetizationEvent("scan", bank ? "bank" : "odd");
+  showScanOdd(bank, String(text));
+}
+
+// W5: not ours — never opened, no copy button.
+function showScanOdd(bank, text) {
+  const box = document.getElementById("scan-odd");
+  if (!box) return;
+  let shown = String(text || "").replace(/\s+/g, " ").trim();
+  try {
+    const u = new URL(shown);
+    shown = (u.host + u.pathname + u.search).replace(/\/$/, "");
+  } catch (_) {}
+  if (shown.length > 42) shown = `${shown.slice(0, 40)}…`;
+  box.innerHTML = bank
+    ? `<span class="scan-odd-grip"></span>
+      <h3>Đây là mã chuyển khoản</h3><p class="scan-odd-sub">Mã ngân hàng (VietQR), không phải mã SmashPay</p>
+      <div class="scan-odd-warn">Mở <b>app ngân hàng của bạn</b> rồi quét mã này. Trước khi bấm chuyển, xem kỹ tên người nhận app ngân hàng hiện ra.</div>
+      <button type="button" class="btn btn-primary scan-again" data-scan="again">Quét lại</button>`
+    : `<span class="scan-odd-grip"></span>
+      <h3>Đây không phải mã SmashPay</h3><p class="scan-odd-sub">SmashPay chỉ mở mã của SmashPay</p>
+      <div class="scan-odd-where">Mã này dẫn tới: <b>${escapeHtml(shown || "(trống)")}</b></div>
+      <div class="scan-odd-warn">Mã lạ dán ở sân có thể dẫn tới trang lừa đảo. Không chắc thì hỏi lại trong nhóm Zalo.</div>
+      <button type="button" class="btn btn-primary scan-again" data-scan="again">Quét lại</button>`;
+  box.classList.remove("hidden");
+  document.querySelector("#modal-scan .scan-screen")?.classList.add("is-odd");
+}
+
+function bindScanner() {
+  document.addEventListener("click", (e) => {
+    const open = e.target.closest?.("[data-open-scan]");
+    if (open) {
+      e.preventDefault();
+      openScanner(open.dataset.openScan);
+    }
+  });
+  const el = document.getElementById("modal-scan");
+  el?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-scan]");
+    if (!b) return;
+    const what = b.dataset.scan;
+    if (what === "close") closeModal("modal-scan");
+    else if (what === "torch") toggleScanTorch(b);
+    else if (what === "pick") {
+      const input = document.getElementById("scan-file");
+      input.value = "";
+      input.click();
+    } else if (what === "again") {
+      document.getElementById("scan-odd").classList.add("hidden");
+      el.querySelector(".scan-screen").classList.remove("is-odd");
+      scanState.done = false;
+      scanMsg("Đưa mã QR vào khung");
+      startScanCamera();
+    }
+  });
+  document.getElementById("scan-file")?.addEventListener("change", (e) => scanFromFile(e.target.files && e.target.files[0]));
 }

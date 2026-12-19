@@ -19,6 +19,7 @@ from api import (
     routes_fund_link,
     routes_groups,
     routes_handoff,
+    routes_leave,
     routes_profile,
     routes_stories,
     routes_admin_session,
@@ -59,7 +60,7 @@ from api import (
     routes_voice,
 )
 import push_notify
-from api import shuttle_alerts
+from api import advisor_products, shuttle_alerts
 from api.deps import refresh_login_cookie
 from api.ledger import _prune_all_orphaned_expense_participants
 from database import backup_db_daily, db_cursor, init_db
@@ -82,18 +83,37 @@ async def lifespan(_: FastAPI):
     startup()
     # "Kho cầu sắp hết" reminders (api/shuttle_alerts.py): only when push is switched on.
     reminders = asyncio.create_task(shuttle_alerts.reminder_loop()) if push_notify.enabled() else None
+    # Tư vấn: new products, checked against brand pages, weekly (api/advisor_products.py).
+    feed = asyncio.create_task(advisor_products.feed_loop()) if advisor_products.loop_enabled() else None
     try:
         yield
     finally:
-        if reminders is not None:
-            reminders.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await reminders
+        for task in (reminders, feed):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
 
 app = FastAPI(title="SmashPay - Chia Tiền Cầu Lông", version="1.1.0", lifespan=lifespan)
 
 app.add_middleware(GZipMiddleware, minimum_size=800)
+
+
+@app.middleware("http")
+async def cache_static(request, call_next):
+    """19/12/2026: /static files carry ?v=<version> (bumped on every frontend change), so a phone
+    may keep them a day without asking again; a file without ?v= (icons, fonts) an hour.
+    index.html itself stays no-cache, so a new version is picked up on the next open. Not
+    "immutable" / a year: a file cut off by an upload, or served old during a deploy, would stay
+    on phones that long under that ?v= (review 19/12/2026) — bump ?v= to fix one at once."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static/") and response.status_code in (200, 304) and "cache-control" not in response.headers:
+        if request.query_params.get("v"):
+            response.headers["Cache-Control"] = "public, max-age=86400"
+        else:
+            response.headers["Cache-Control"] = "public, max-age=3600"
+    return response
 
 
 @app.middleware("http")
@@ -155,6 +175,7 @@ for module in (
     routes_handoff,
     routes_profile,
     routes_stories,
+    routes_leave,
 ):
     app.include_router(module.router)
 

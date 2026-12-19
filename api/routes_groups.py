@@ -28,8 +28,10 @@ from api.deps import (
     require_leader,
     require_owner,
 )
+import api.cost_lock as cost_lock
+from api.money_log import actor_of, add_log, now_vn_text
 from api.routes_features import feature_flags
-from api.schemas import DeviceRoleIn, GroupCreate, GroupDeleteIn, GroupJoin, GroupRequestIn, LeaderTransferIn
+from api.schemas import DeviceRoleIn, MemberCostsIn, GroupCreate, GroupDeleteIn, GroupJoin, GroupRequestIn, LeaderTransferIn
 from database import DB_PATH, db_cursor, make_code
 from monetization import feature_on, group_pro_status, record_monetization_event
 from referrals import referral_summary, resolve_referrer
@@ -464,9 +466,32 @@ def get_current_group(access: Dict[str, Any] = Depends(require_access)):
         # Đợt 5.6: an invited group that just became real gives both groups their PRO month.
         gift = maybe_grant(cur, access["group_id"])
         features = feature_flags(cur, access["group_id"])
+        member_costs = cost_lock.member_costs_on(cur, access["group_id"])
     if gift:
         access = {**access, "plan": "pro", "pro_until": gift["pro_until"]}
-    return {**_public_group(access), "features": features}
+    return {**_public_group(access), "features": features, "member_costs": member_costs}
+
+
+@router.put("/api/group/member-costs")
+def set_member_costs(payload: MemberCostsIn, access: Dict[str, Any] = Depends(require_leader)):
+    """L4 (19/12/2026): "Máy thành viên được ghi và sửa chi phí". Trưởng nhóm only. After
+    "Chốt" member phones never edit costs, whatever this says (api/cost_lock)."""
+    with db_cursor() as cur:
+        before = cost_lock.member_costs_on(cur, access["group_id"])
+        on = bool(payload.on)
+        if on != before:
+            cur.execute("UPDATE groups SET member_costs = ? WHERE id = ?", (1 if on else 0, access["group_id"]))
+            add_log(
+                cur,
+                access["group_id"],
+                None,
+                "Quyền trong nhóm",
+                now_vn_text()[:10],
+                actor_of(access),
+                ["Máy thành viên " + ("được ghi và sửa chi phí" if on else "không ghi, không sửa chi phí nữa — chỉ Trưởng nhóm, Phó nhóm")],
+            )
+            record_monetization_event(cur, "member_costs", "on" if on else "off", group_id=access["group_id"])
+    return {"member_costs": on}
 
 
 @router.get("/api/group/referral")
@@ -771,6 +796,8 @@ _BACKUP_EMPTY_TABLES = (
     "app_handoffs",
     "account_profiles",
     "profile_photo_reports",
+    # V6: who offered Trưởng nhóm to whom — the rows name phones by their group token.
+    "leader_offers",
 )
 _BACKUP_SECRET_COLUMNS = (
     "access_token",  # join_requests: the sign-in token handed to an approved phone

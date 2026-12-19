@@ -315,3 +315,54 @@ def test_entry_written_for_themself_is_pushed_to_the_leader_then_the_deputy(monk
         assert client.post(f"/api/fund/entries/{lan_eid}/confirm", headers=_auth(owner, "host-second-phone-key-01")).status_code == 403
         assert [t["id"] for t in client.get("/api/fund", headers=_auth(owner, "host-second-phone-key-01")).json()["todo"]] == []
         assert client.post(f"/api/fund/entries/{lan_eid}/confirm", headers=_auth(tu_tok, tu_key)).status_code == 200
+
+
+def test_money_in_through_sepay_tells_the_treasurer_and_the_payer(monkeypatch):
+    """T5 (19/12/2026): the bank already told the amount — nobody is asked, both are told."""
+    import json
+
+    import api.routes_autopay as autopay
+
+    private, _public = _vapid_tools.make_pair()
+    monkeypatch.setenv("SMASHPAY_VAPID_PRIVATE_KEY", private)
+    monkeypatch.setattr(autopay, "feature_on", lambda name: name == "autopay")
+    sent = []
+
+    def fake(subscription, message, **kwargs):
+        sent.append((subscription["endpoint"].rsplit("/", 1)[1], message))
+        return "ok"
+
+    monkeypatch.setattr(push_notify, "send", fake)
+    with TestClient(app) as client:
+        owner, ids, phones = _setup(client, "CLB Quỹ SePay")
+        bank = {"name": "Hoàng", "bank_id": "VCB", "account_no": "0099887766", "account_name": "LE HOANG"}
+        assert client.put(f"/api/members/{ids['Hoàng']}", headers=_auth(owner), json=bank).status_code == 200
+        for who in ("Hoàng", "Tú", "Minh"):
+            tok, key = phones[who]
+            res = client.post(
+                "/api/push/subscribe",
+                headers=_auth(tok, key),
+                json={"member_id": ids[who], "endpoint": f"https://fcm.googleapis.com/fcm/send/{who}", "keys": KEYS, "topic": "all"},
+            )
+            assert res.status_code == 200, res.text
+        hooks = client.post("/api/autopay/hooks", headers=_auth(owner), json={"member_id": ids["Hoàng"]}).json()["hooks"]
+        hook = next(h for h in hooks if h["member_id"] == ids["Hoàng"])
+        code = client.get("/api/fund", headers=_auth(owner)).json()["pay_codes"][str(ids["Tú"])]
+        body = {"id": 70001, "gateway": "Vietcombank", "accountNumber": "0099887766", "code": None, "content": f"{code} QUY TU",
+                "transferType": "in", "transferAmount": 200000, "referenceCode": "FT70001"}
+        path = "/api/hooks/sepay/" + hook["webhook_url"].rsplit("/", 1)[1]
+        res = client.post(path, content=json.dumps(body), headers={"Authorization": f"Apikey {hook['api_key']}", "Content-Type": "application/json"})
+        assert res.status_code == 200
+        assert sorted(s[0] for s in sent) == ["Hoàng", "Tú"]  # Minh is not told
+        to = dict(sent)
+        assert "Tiền về qua SePay: Tú nộp quỹ 200.000đ" in to["Hoàng"]["body"]
+        assert "Quỹ đã nhận 200.000đ của bạn. Số dư quỹ của bạn: 200.000đ." in to["Tú"]["body"]
+        assert all("http" not in m["url"] and m["url"].startswith("/?quysua=") for m in to.values())  # no outside link
+        # Nobody is asked to confirm money the bank already reported.
+        fund = client.get("/api/fund", headers=_auth(*phones["Tú"])).json()
+        sepay = [h for h in fund["history"] if h.get("source") == "sepay" or "SePay" in (h.get("note") or "")]
+        assert sepay and all(h.get("confirm") in (None, "", "ok", "auto", "confirmed") for h in sepay)
+        # SePay sending the same transfer again tells nobody again.
+        sent.clear()
+        client.post(path, content=json.dumps(body), headers={"Authorization": f"Apikey {hook['api_key']}", "Content-Type": "application/json"})
+        assert sent == []

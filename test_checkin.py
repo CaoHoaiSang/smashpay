@@ -310,3 +310,35 @@ def test_host_sees_a_check_in_made_for_someone_else(monkeypatch):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_after_chot_check_in_only_marks_people_already_in_the_evening(monkeypatch):
+    """19/12/2026 review: a check-in after "Chốt" added a new person to the shares that were
+    already sent. Now it only marks someone already in the evening."""
+    with TestClient(app) as client:
+        host = client.post("/api/groups", json={"name": "CLB Chốt Điểm Danh"}).json()["token"]
+        ids = {n: client.post("/api/members", headers=_auth(host), json={"name": n}).json()["id"] for n in ("An", "Bình", "Chi")}
+        sid = client.post(
+            "/api/sessions",
+            headers=_auth(host),
+            json={"title": "Tối thứ 5", "played_at": "2026-12-17", "start_time": "19:00", "end_time": "21:00", "participant_ids": [ids["An"], ids["Bình"]]},
+        ).json()["session"]["id"]
+        client.post(
+            f"/api/sessions/{sid}/expenses",
+            headers=_auth(host),
+            json={"category": "court", "title": "Sân", "total_amount": 200000, "split_type": "equal_split", "payer_id": ids["An"], "participant_ids": [ids["An"], ids["Bình"]]},
+        )
+        token = client.post(f"/api/sessions/{sid}/checkin", headers=_auth(host), json={}).json()["token"]
+        stamp = client.get(f"/api/sessions/{sid}", headers=_auth(host)).json()["session"]["updated_at"]
+        assert client.post(f"/api/sessions/{sid}/close", headers=_auth(host), json={"closed": True, "base_updated_at": stamp}).status_code == 200
+        _at(monkeypatch, datetime(2026, 12, 17, 20, 0))
+        k = _code(client, host, sid)
+        late = client.post(f"/api/public/checkin/{token}", headers={"X-Device-Key": "phone-chi-777777"}, json={"member_id": ids["Chi"], "k": k})
+        assert late.status_code == 409 and "chốt" in late.json()["detail"]
+        typed = client.post(f"/api/public/checkin/{token}", headers={"X-Device-Key": "phone-new-888888"}, json={"name": "Dũng", "k": k})
+        assert typed.status_code == 409
+        ok = client.post(f"/api/public/checkin/{token}", headers={"X-Device-Key": "phone-binh-999999"}, json={"member_id": ids["Bình"], "k": k})
+        assert ok.status_code == 200
+        full = client.get(f"/api/sessions/{sid}", headers=_auth(host)).json()
+        assert sorted(p["id"] for p in full["participants"]) == sorted([ids["An"], ids["Bình"]])
+        assert not any(m["name"] == "Dũng" for m in client.get("/api/members", headers=_auth(host)).json())

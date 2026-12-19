@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 
+import api.cost_lock as cost_lock
 from api.deps import ensure_host, require_access
 from api.ledger import _guard_fresh, _load_session_full, _session_participant_ids
 from api.schemas import SessionShuttlesIn, ShuttleBatchEditIn, ShuttleBatchIn, ShuttleCloseIn
@@ -344,6 +345,7 @@ def add_batch(payload: ShuttleBatchIn, access: Dict[str, Any] = Depends(require_
         if session_id:
             _session_row(cur, session_id, group_id)
             guard_session(cur, session_id)
+            cost_lock.ensure_cost_writer(cur, access, session_id)
             participants = sorted(_session_participant_ids(cur, session_id))
             if not participants:
                 raise HTTPException(status_code=400, detail="Buổi chưa có người tham gia để chia tiền cầu.")
@@ -825,6 +827,7 @@ def use_session_shuttles(
         row = _session_row(cur, session_id, group_id)
         _guard_fresh(row["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         participants = sorted(_session_participant_ids(cur, session_id))
         if payload.count and not participants:
             raise HTTPException(status_code=400, detail="Buổi chưa có người tham gia để chia tiền cầu.")

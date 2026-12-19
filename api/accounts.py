@@ -43,7 +43,7 @@ def link_token(cur, account_id: int, token_row: Dict[str, Any], member_id: Optio
     )
 
 
-def device_removed(cur, token_row: Dict[str, Any]) -> None:
+def device_removed(cur, token_row: Dict[str, Any], actor: str = "Máy host", why: str = "Host gỡ máy khỏi nhóm") -> None:
     """A host took a device out of the group: its account leaves the group too, unless the
     same account still has another device there."""
     account_id = token_row.get("account_id")
@@ -56,7 +56,7 @@ def device_removed(cur, token_row: Dict[str, Any]) -> None:
     if not cur.fetchone():
         cur.execute("DELETE FROM account_links WHERE account_id = ? AND group_id = ?", (account_id, token_row["group_id"]))
         # Out of the group: the name (and the account money goes to) is no longer theirs to hold.
-        name_claims.close_for_account(cur, int(token_row["group_id"]), int(account_id), "Máy host", "Host gỡ máy khỏi nhóm")
+        name_claims.close_for_account(cur, int(token_row["group_id"]), int(account_id), actor, why)
 
 
 def device_role_changed(cur, token_row: Dict[str, Any], role: str) -> None:

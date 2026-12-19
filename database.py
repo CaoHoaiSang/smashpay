@@ -220,6 +220,9 @@ def init_db() -> None:
         _ensure_member_bank_columns(cur)
         _ensure_one_pending_redemption(cur)
         _ensure_name_claim_tables(cur)
+        _ensure_pay_mark_tables(cur)
+        _ensure_leader_offer_tables(cur)
+        _ensure_advisor_product_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -322,6 +325,78 @@ def _ensure_member_bank_columns(cur) -> None:
             cur.execute(stmt)
         except sqlite3.OperationalError:
             pass
+
+
+def _ensure_advisor_product_tables(cur) -> None:
+    """19/12/2026: products proposed for Tư vấn after the hand-checked catalog (Gemini, the
+    research file, or the owner). Not tied to any group: never in a group backup."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS advisor_products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pkey TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,
+            data TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'candidate',
+            source TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            problems TEXT NOT NULL DEFAULT '[]',
+            checks TEXT NOT NULL DEFAULT '[]',
+            score REAL NOT NULL DEFAULT 0,
+            auto INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            checked_at TEXT,
+            page_ok_at TEXT,
+            reviewed_at TEXT,
+            reviewed_by TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_advisor_products_status ON advisor_products(status, kind)")
+
+
+def _ensure_leader_offer_tables(cur) -> None:
+    """19/12/2026 (mockup V6): a Trưởng nhóm offers the seat to one phone; nothing changes
+    until that phone presses "Nhận". `after` = owner (stay Phó nhóm) / member / leave."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS leader_offers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            from_token TEXT NOT NULL,
+            to_token TEXT NOT NULL,
+            after TEXT NOT NULL DEFAULT 'owner',
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            answered_at TEXT
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_leader_offers_group ON leader_offers(group_id, status)")
+
+
+def _ensure_pay_mark_tables(cur) -> None:
+    """19/12/2026 (mockups R1–R4): a mark taken back always says who, when and why, so the
+    person who paid sees it. One row per transfer (session, from, to): the latest wins.
+    Transfers are keyed like settlement_claims because settlement rows are rebuilt when
+    the amounts change."""
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS settlement_unmarks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            from_member_id INTEGER NOT NULL,
+            to_member_id INTEGER NOT NULL,
+            amount INTEGER NOT NULL DEFAULT 0,
+            by_name TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_settlement_unmarks_session ON settlement_unmarks(session_id)")
 
 
 def _ensure_name_claim_tables(cur) -> None:
@@ -1166,6 +1241,20 @@ def _ensure_level_vote_table(cur) -> None:
     if "round_up" not in session_cols:
         cur.execute("ALTER TABLE sessions ADD COLUMN round_up INTEGER DEFAULT NULL")
         cur.execute("UPDATE sessions SET round_up = 0")
+    # 19/12/2026 (mockups L4–L5): what the last "Chốt" told the group (total, and a short
+    # fingerprint of who sends whom how much — api/cost_lock.money_sig). When a later "Chốt"
+    # tells different amounts, chot_changed = {"from", "to", "at"}: the page asks the host to
+    # send the new message to the group again.
+    if "chot_total" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN chot_total INTEGER DEFAULT NULL")
+    if "chot_sig" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN chot_sig TEXT DEFAULT NULL")
+    if "chot_changed" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN chot_changed TEXT NOT NULL DEFAULT ''")
+    # "Máy thành viên được ghi và sửa chi phí" (Quyền trong nhóm, L4). On for every group, as
+    # before; the Trưởng nhóm turns it off. After "Chốt" member phones never edit costs.
+    if "member_costs" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN member_costs INTEGER NOT NULL DEFAULT 1")
 
 
 def _ensure_pairing_rule_table(cur) -> None:

@@ -432,6 +432,10 @@ def check_in(token: str, payload: CheckinIn, request: Request, x_device_key: str
             raise HTTPException(status_code=403, detail="Mã điểm danh đã đổi — quét lại mã trên máy host nhé.")
         group_id = int(session["group_id"])
         new_name = False
+        # After "Chốt" the shares were already sent: a check-in only counts people already in
+        # the evening; joining it (and its costs) is the host's call (19/12/2026 review).
+        closed = bool(session["closed_at"]) if "closed_at" in session.keys() else False
+        closed_msg = "Buổi đã chốt tiền — nhờ Trưởng nhóm / Phó nhóm thêm bạn vào buổi nhé."
         if payload.member_id:
             cur.execute("SELECT id, name FROM members WHERE id = ? AND group_id = ?", (payload.member_id, group_id))
             member = cur.fetchone()
@@ -443,6 +447,8 @@ def check_in(token: str, payload: CheckinIn, request: Request, x_device_key: str
                 raise HTTPException(status_code=400, detail="Chọn tên của bạn hoặc gõ tên nhé.")
             cur.execute("SELECT id, name FROM members WHERE group_id = ?", (group_id,))
             member = next((m for m in cur.fetchall() if name_key(m["name"]) == name_key(name)), None)
+            if not member and closed:
+                raise HTTPException(status_code=409, detail=closed_msg)
             if not member:
                 cur.execute("SELECT COUNT(*) AS n FROM session_checkins WHERE session_id = ? AND new_name = 1", (session["id"],))
                 if int(cur.fetchone()["n"]) >= MAX_NEW_NAMES:
@@ -453,6 +459,10 @@ def check_in(token: str, payload: CheckinIn, request: Request, x_device_key: str
         cur.execute("SELECT 1 FROM session_checkins WHERE session_id = ? AND member_id = ?", (session["id"], member["id"]))
         if cur.fetchone():
             raise HTTPException(status_code=409, detail=f"{member['name']} đã điểm danh rồi (máy khác). Không phải bạn thì báo host nhé.")
+        if closed:
+            cur.execute("SELECT 1 FROM session_participants WHERE session_id = ? AND member_id = ?", (session["id"], member["id"]))
+            if not cur.fetchone():
+                raise HTTPException(status_code=409, detail=closed_msg)
         flag = _suspect(cur, group_id, int(member["id"]), device, new_name)
         cur.execute(
             """

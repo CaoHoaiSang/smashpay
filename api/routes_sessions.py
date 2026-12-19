@@ -6,10 +6,13 @@ from typing import Any, Dict, Optional
 
 import price_book
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from api.deps import require_access, require_owner
+import api.cost_lock as cost_lock
+import api.pay_marks as pay_marks
+from api import fund_confirm
+from api.deps import ensure_host, login_account_id, require_access, require_owner
 from api.ledger import (
     _assert_members_in_group,
     _compute_stored_total,
@@ -74,6 +77,7 @@ def _plan_text(raw: Dict[str, Any]) -> str:
 @router.post("/api/sessions", status_code=201)
 def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
+        cost_lock.ensure_new_session_writer(cur, access)
         pids = set(payload.participant_ids)
         _assert_members_in_group(cur, list(pids), access["group_id"])
         cur.execute(
@@ -156,6 +160,23 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(row["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        # L4–L5: prices of the evening and who pays for whom are costs; who came is "Ai đi".
+        changes_money = any(
+            new is not None and int(new or 0) != int(row[key] or 0)
+            for new, key in ((payload.parking_fee, "parking_fee"), (payload.guest_fee, "guest_fee"), (payload.guest_fee_female, "guest_fee_female"))
+        )
+        cur.execute("SELECT member_id, payer_member_id FROM session_participants WHERE session_id = ?", (session_id,))
+        now_payers = {int(r["member_id"]): r["payer_member_id"] for r in cur.fetchall()}
+        if payload.participant_payers:
+            changes_money = changes_money or any(
+                now_payers.get(int(mid)) != (payer if payer and payer != mid else None)
+                for mid, payer in payload.participant_payers.items()
+                if int(mid) in now_payers
+            )
+        if changes_money:
+            cost_lock.ensure_cost_writer(cur, access, session_id)
+        if payload.participant_ids is not None and set(now_payers) != {int(m) for m in payload.participant_ids}:
+            cost_lock.ensure_people_writer(cur, access, session_id)
 
         title = payload.title.strip() if payload.title is not None else row["title"]
         played_at = payload.played_at.strip() if payload.played_at is not None else row["played_at"]
@@ -262,6 +283,7 @@ def set_participant_payer(session_id: int, member_id: int, payload: ParticipantP
             raise HTTPException(status_code=404, detail="Thành viên không nằm trong buổi đánh.")
         _guard_fresh(found["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
 
         payer = payload.payer_member_id
         if payer == member_id:
@@ -291,6 +313,7 @@ def set_shuttle_split(session_id: int, payload: ShuttleSplitIn, access: Dict[str
     """Đợt 8.3: share this session's shuttles by matches played (court stays per head)."""
     with db_cursor() as cur:
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         cur.execute(
             "UPDATE sessions SET shuttle_by_matches = ?, updated_at = datetime('now', 'localtime') WHERE id = ? AND group_id = ?",
             (1 if payload.by_matches else 0, session_id, access["group_id"]),
@@ -316,16 +339,27 @@ def close_session(session_id: int, payload: SessionCloseIn, access: Dict[str, An
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(row["updated_at"], payload.base_updated_at)
+        if bool(payload.closed) != bool(row["closed_at"]):
+            # L4–L5: "Mở lại chi phí" is the Trưởng / Phó nhóm's; a member phone "Chốt" only
+            # where it may write the costs itself.
+            if payload.closed:
+                cost_lock.ensure_cost_writer(cur, access, session_id)
+            else:
+                ensure_host(access, "Chỉ Trưởng nhóm, Phó nhóm mở lại chi phí đã chốt.")
         if payload.closed and not row["closed_at"]:
             cur.execute("SELECT COUNT(*) AS n FROM expenses WHERE session_id = ?", (session_id,))
             if not int(cur.fetchone()["n"]):
                 raise HTTPException(status_code=400, detail="Buổi chưa có khoản chi nào để chốt.")
         if bool(payload.closed) != bool(row["closed_at"]):
+            when = now_vn_text()
             cur.execute(
                 "UPDATE sessions SET closed_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
-                (now_vn_text() if payload.closed else None, session_id),
+                (when if payload.closed else None, session_id),
             )
             record_monetization_event(cur, "session_close", "close" if payload.closed else "reopen", group_id=access["group_id"])
+            if payload.closed:
+                full = _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
+                cost_lock.note_chot(cur, session_id, full, when)
         return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
@@ -338,8 +372,15 @@ def delete_session(session_id: int, base_updated_at: Optional[str] = None, acces
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(row["updated_at"], base_updated_at)
         guard_session(cur, session_id)
+        # Deleting an evening takes its paid marks with it: the Trưởng / Phó nhóm only.
+        ensure_host(access, "Chỉ Trưởng nhóm, Phó nhóm xoá buổi.")
         full = _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
         people = len(full["participants"])
+        # The treasurer's surplus / shortfall rows hang on this evening's transfers (no cascade).
+        cur.execute(
+            "DELETE FROM fund_entries WHERE group_id = ? AND settlement_id IN (SELECT id FROM settlements WHERE session_id = ?)",
+            (access["group_id"], session_id),
+        )
         add_log(
             cur,
             access["group_id"],
@@ -367,6 +408,7 @@ def create_expense(session_id: int, payload: ExpenseIn, access: Dict[str, Any] =
             raise HTTPException(status_code=404, detail="Không tìm thấy buổi đánh cầu.")
         _guard_fresh(session_row["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
 
         allowed_pids = _session_participant_ids(cur, session_id)
@@ -414,6 +456,7 @@ def update_expense(expense_id: int, payload: ExpenseIn, access: Dict[str, Any] =
         session_id = row["session_id"]
         _guard_fresh(row["updated_at"], payload.base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         _assert_members_in_group(cur, _expense_member_ids(payload), access["group_id"])
 
         allowed_pids = _session_participant_ids(cur, session_id)
@@ -462,6 +505,7 @@ def delete_expense(expense_id: int, base_updated_at: Optional[str] = None, acces
         session_id = row["session_id"]
         _guard_fresh(row["updated_at"], base_updated_at)
         guard_session(cur, session_id)
+        cost_lock.ensure_cost_writer(cur, access, session_id)
         cur.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
         cur.execute(
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",
@@ -493,24 +537,31 @@ def outstanding_debts(access: Dict[str, Any] = Depends(require_access)):
 
 
 @router.post("/api/settlements/mark-paid")
-def mark_settlements_paid(payload: SettlementsPaidIn, access: Dict[str, Any] = Depends(require_access)):
-    """Mark the given unpaid transfers of this group as paid (stale or foreign ids are skipped)."""
+def mark_settlements_paid(payload: SettlementsPaidIn, request: Request, access: Dict[str, Any] = Depends(require_access)):
+    """Mark the given unpaid transfers of this group as paid (stale or foreign ids are skipped).
+    R1–R4: only the person who receives them, the Trưởng nhóm or the Phó nhóm."""
     group_id = access["group_id"]
     ids = list(dict.fromkeys(int(i) for i in payload.settlement_ids))
     marks = ",".join("?" for _ in ids)
     paid_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         cur.execute(
             f"""
-            SELECT st.id, st.session_id
+            SELECT st.id, st.session_id, st.from_member_id, st.to_member_id, mt.name AS to_name
             FROM settlements st
             JOIN sessions s ON s.id = st.session_id
+            JOIN members mt ON mt.id = st.to_member_id
             WHERE st.id IN ({marks}) AND s.group_id = ? AND st.is_paid = 0
             """,
             (*ids, group_id),
         )
         rows = cur.fetchall()
+        for to_id, to_name in {int(row["to_member_id"]): row["to_name"] for row in rows}.items():
+            pay_marks.ensure_can_mark(cur, access, account_id, to_id, to_name)
         found = [int(row["id"]) for row in rows]
+        for row in rows:
+            pay_marks.clear_unmark(cur, int(row["session_id"]), int(row["from_member_id"]), int(row["to_member_id"]))
         if found:
             cur.execute(
                 f"UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id IN ({','.join('?' for _ in found)})",
@@ -522,21 +573,67 @@ def mark_settlements_paid(payload: SettlementsPaidIn, access: Dict[str, Any] = D
 
 
 @router.patch("/api/settlements/{settlement_id}")
-def toggle_settlement(settlement_id: int, payload: SettlementToggle, access: Dict[str, Any] = Depends(require_access)):
+def toggle_settlement(
+    settlement_id: int,
+    payload: SettlementToggle,
+    request: Request,
+    background: BackgroundTasks,
+    access: Dict[str, Any] = Depends(require_access),
+):
+    group_id = access["group_id"]
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT st.session_id
+            SELECT st.session_id, st.from_member_id, st.to_member_id, st.amount, st.is_paid, st.paid_at,
+                   mf.name AS from_name, mt.name AS to_name, s.title, s.played_at, s.fund_marked_ids
             FROM settlements st
             JOIN sessions s ON s.id = st.session_id
+            JOIN members mf ON mf.id = st.from_member_id
+            JOIN members mt ON mt.id = st.to_member_id
             WHERE st.id = ? AND s.group_id = ?
             """,
-            (settlement_id, access["group_id"]),
+            (settlement_id, group_id),
         )
         row = cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy giao dịch.")
         session_id = row["session_id"]
+        frm, to = int(row["from_member_id"]), int(row["to_member_id"])
+        role = pay_marks.ensure_can_mark(cur, access, account_id, to, row["to_name"])
+        if payload.is_paid and int(row["is_paid"]) and payload.received is None:
+            # Already paid, nothing new: keep the time and the surplus / shortfall row.
+            return _load_session_full(cur, session_id, group_id, actor=actor_of(access))
+        if not payload.is_paid and int(row["is_paid"]):
+            via_fund = {int(i) for i in json.loads(row["fund_marked_ids"] or "[]")}
+            if settlement_id in via_fund:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Lượt này đã trừ quỹ nhóm. Hoàn tác “Trừ quỹ” của buổi trước rồi mới bỏ đánh dấu.",
+                )
+        if payload.is_paid and payload.received is not None:
+            amount = int(row["amount"])
+            if int(payload.received) < 1000:
+                raise HTTPException(status_code=400, detail="Số tiền đã nhận phải từ 1.000đ. Chưa nhận gì thì đừng đánh dấu đã trả.")
+            if int(payload.received) > amount + 5_000_000:
+                raise HTTPException(status_code=400, detail="Số tiền nhận lớn hơn nhiều so với phần phải trả — phần nộp thêm ghi ở Quỹ nhóm.")
+        if payload.is_paid:
+            pay_marks.clear_unmark(cur, session_id, frm, to)
+        elif int(row["is_paid"]):
+            # R3: taking a mark back says why; the payer sees who, when, and the money log keeps it.
+            key, note = pay_marks.clean_reason(payload.reason, payload.note)
+            by = pay_marks.actor_name(cur, group_id, role, account_id)
+            pay_marks.record_unmark(cur, group_id, session_id, frm, to, int(row["amount"]), by, key, note)
+            add_log(
+                cur,
+                group_id,
+                session_id,
+                row["title"],
+                row["played_at"],
+                actor_of(access),
+                [f"{by} bỏ đánh dấu {row['from_name']} → {row['to_name']} {int(row['amount']):,}đ".replace(",", ".")
+                 + f" · {pay_marks.reason_text(key, note)}"],
+            )
         if payload.is_paid:
             paid_at = payload.paid_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         else:
@@ -545,18 +642,32 @@ def toggle_settlement(settlement_id: int, payload: SettlementToggle, access: Dic
             "UPDATE settlements SET is_paid = ?, paid_at = ? WHERE id = ?",
             (1 if payload.is_paid else 0, paid_at, settlement_id),
         )
-        _fund_difference(cur, settlement_id, access["group_id"], payload.received if payload.is_paid else None)
+        entry_id = _fund_difference(cur, settlement_id, access["group_id"], payload.received if payload.is_paid else None)
+        if entry_id:
+            # Typed in by the treasurer (or a host): it waits for the payer like every fund row
+            # written by hand (Q2) and counts at once.
+            by = pay_marks.actor_name(cur, group_id, role, account_id)
+            cur.execute(
+                """
+                UPDATE fund_entries SET confirm = 'pending', confirm_by = 'member', source = 'manual', added_by = ?,
+                    added_role = ?, added_device = ?, asked_at = ?
+                WHERE id = ?
+                """,
+                (by, "holder" if role == "receiver" else "leader" if access.get("is_leader") else "deputy",
+                 fund_confirm.device_hash(request.headers.get("x-device-key") or ""), now_vn_text(), entry_id),
+            )
+            background.add_task(fund_confirm.notify, int(group_id), int(entry_id), "ask")
 
         return _load_session_full(cur, session_id, access["group_id"], actor=actor_of(access))
 
 
-def _fund_difference(cur, settlement_id: int, group_id: int, received: Optional[int]) -> None:
+def _fund_difference(cur, settlement_id: int, group_id: int, received: Optional[int]) -> Optional[int]:
     """8.1: paid more or less than asked to the fund holder → the difference stays on the
     payer's fund balance (credit for next time, or a negative balance) instead of
     sending small change back and forth. Un-marking takes the row away again."""
     cur.execute("DELETE FROM fund_entries WHERE settlement_id = ? AND group_id = ?", (settlement_id, group_id))
     if received is None:
-        return
+        return None
     cur.execute(
         """
         SELECT st.amount, st.from_member_id, st.to_member_id, s.title, s.played_at
@@ -568,7 +679,7 @@ def _fund_difference(cur, settlement_id: int, group_id: int, received: Optional[
     st = cur.fetchone()
     diff = int(received) - int(st["amount"])
     if diff == 0:
-        return
+        return None
     cur.execute("SELECT holder_member_id FROM fund_settings WHERE group_id = ?", (group_id,))
     row = cur.fetchone()
     if not row or row["holder_member_id"] is None or int(row["holder_member_id"]) != int(st["to_member_id"]):
@@ -593,3 +704,4 @@ def _fund_difference(cur, settlement_id: int, group_id: int, received: Optional[
             settlement_id,
         ),
     )
+    return cur.lastrowid

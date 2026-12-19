@@ -1287,6 +1287,7 @@
     { id: "advertise", tab: "content", key: "advertise", title: "📣 Bảng giá quảng cáo" },
     { id: "partners", tab: "content", key: "partners", title: "🤝 Ưu đãi đối tác" },
     { id: "advisor", tab: "content", key: "advisor", title: "🏸 Tư vấn chọn vợt" },
+    { id: "products", tab: "content", extra: true, title: "🆕 Sản phẩm mới cho Tư vấn" },
     { id: "training", tab: "content", key: "training", title: "🎬 Video bài tập" },
     { id: "social", tab: "content", key: "social", title: "🎵 Kênh mạng xã hội" },
     { id: "bank", tab: "content", key: "bank_offer", title: "🏦 Mở tài khoản ngân hàng" },
@@ -1420,6 +1421,10 @@
         return adminState.remember ? "Nhớ máy này 30 ngày" : "Tự khóa sau 30 phút không dùng";
       case "danger":
         return "Về mặc định · Xoá một nhóm";
+      case "products": {
+        const c = productsState.data?.counts;
+        return c ? `${Number(c.candidate || 0)} chờ duyệt · ${Number(c.approved || 0)} đã vào gợi ý` : "Hàng chờ duyệt, kiểm tra hằng tuần";
+      }
       default:
         return "";
     }
@@ -1433,7 +1438,7 @@
     menu.classList.toggle("hidden", Boolean(open));
     document.getElementById("admin-config-status")?.classList.toggle("hidden", Boolean(open) || adminState.tab !== "settings");
     if (!open) {
-      const sectionIcons = { affiliates: "gift", sponsor: "ticket", advertise: "megaphone", partners: "together", advisor: "racket", training: "coach", social: "send", bank: "bank", pro: "medal", tours: "cup", tip: "coffee", site: "chart", features: "rulebook", session: "key", danger: "shield" };
+      const sectionIcons = { affiliates: "gift", sponsor: "ticket", advertise: "megaphone", partners: "together", advisor: "racket", products: "foryou", training: "coach", social: "send", bank: "bank", pro: "medal", tours: "cup", tip: "coffee", site: "chart", features: "rulebook", session: "key", danger: "shield" };
       menu.innerHTML = ["content", "settings"].map((tab) => `<h3 class="ag-section-title">${tab === "content" ? "Nội dung" : "Cài đặt"}</h3><div class="admin-menu-list">${defs.filter((d) => d.tab === tab).map((d) => {
         const n = sectionChanges(d);
         return `<button type="button" class="admin-menu-row${d.id === "danger" ? " is-danger" : ""}" data-admin-open="${d.id}"><span class="ag-icon-box ag-${d.id === "danger" ? "pink" : "mint"}">${iconImg(sectionIcons[d.id])}</span><span class="admin-menu-text"><strong>${escapeHtml(sectionName(d))}</strong><small>${escapeHtml(sectionSummary(d))}</small>${n ? `<em class="admin-menu-dirty">${n} thay đổi chưa lưu</em>` : ""}</span><b aria-hidden="true">›</b></button>`;
@@ -1487,6 +1492,7 @@
     if (!def) return false;
     if (adminState.section !== id && !leaveSectionOk()) return false;
     adminState.section = id;
+    if (id === "products") loadAdvisorProducts();
     if (adminState.tab !== "settings") {
       adminState.tab = "settings";
       showAdminPanels();
@@ -1516,6 +1522,203 @@
     flash.classList.add("is-flash");
     target.scrollIntoView({ behavior: "smooth", block: target.matches("input, textarea") ? "center" : "start" });
     if (target.matches("input, textarea")) setTimeout(() => target.focus({ preventScroll: true }), 350);
+  }
+
+  // ---------- Tư vấn: products proposed after the catalog (19/12/2026) ----------
+
+  const PRODUCT_KIND = { racket: "Vợt", string: "Cước", shoe: "Giày", shuttle: "Cầu" };
+  const PRODUCT_STATUS = [
+    ["candidate", "Chờ duyệt"],
+    ["approved", "Đã vào gợi ý"],
+    ["rejected", "Đã loại"],
+    ["retired", "Đã gỡ"],
+  ];
+  const BALANCE_VI = { head_light: "Nhẹ đầu", even: "Cân bằng", slightly_head_heavy: "Hơi nặng đầu", head_heavy: "Nặng đầu" };
+  const FLEX_VI = { flexible: "Dẻo", medium: "Trung bình", stiff: "Cứng", extra_stiff: "Rất cứng" };
+  const GRADE_VI = { training: "Tập luyện", club: "Phong trào", tournament: "Thi đấu" };
+  const productsState = { status: "candidate", data: null, busy: false };
+
+  function productsSectionHtml() {
+    return `
+      <section class="admin-config-section" id="admin-sec-products">
+        <div class="admin-section-head"><h4>🆕 Sản phẩm mới cho Tư vấn</h4></div>
+        <div id="admin-products-box"><p class="muted small">Đang tải…</p></div>
+      </section>`;
+  }
+
+  async function loadAdvisorProducts(status) {
+    if (status) productsState.status = status;
+    const box = document.getElementById("admin-products-box");
+    if (!box) return;
+    productsState.busy = true;
+    try {
+      productsState.data = await adminFetch(`/api/admin/advisor-products?status=${encodeURIComponent(productsState.status)}`);
+      renderAdvisorProducts();
+    } catch (err) {
+      box.innerHTML = `<p class="advisor-error">${escapeHtml(err.message)}</p>`;
+    } finally {
+      productsState.busy = false;
+    }
+  }
+
+  function productSpecs(item) {
+    const out = [];
+    const price = item.price_vnd || item.price_vnd_per_set || item.price_vnd_per_tube;
+    out.push(Array.isArray(price) && price[1] ? `${vnd(price[0])}–${vnd(price[1])}` : "Chưa có giá");
+    if (item.kind === "racket") {
+      out.push((item.weights || []).join("/") || "—", BALANCE_VI[item.balance] || "thiếu cân bằng", FLEX_VI[item.flex] || "thiếu độ cứng");
+      if (item.max_tension_lbs) out.push(`≤ ${item.max_tension_lbs} lbs`);
+    } else if (item.kind === "string") {
+      out.push(item.gauge_mm ? `${item.gauge_mm} mm` : "thiếu cỡ cước");
+    } else if (item.kind === "shuttle") {
+      out.push(GRADE_VI[item.grade] || "thiếu loại cầu");
+    }
+    return out;
+  }
+
+  function productFixHtml(row) {
+    const item = row.item;
+    const sel = (field, map, value) =>
+      `<label class="ag-fix"><small>${field === "balance" ? "Cân bằng" : field === "flex" ? "Độ cứng" : "Loại cầu"}</small><select data-product-fix="${field}">${[
+        ["", "—"],
+        ...Object.entries(map),
+      ]
+        .map(([k, v]) => `<option value="${k}"${value === k ? " selected" : ""}>${escapeHtml(v)}</option>`)
+        .join("")}</select></label>`;
+    if (item.kind === "racket") return `<div class="ag-fix-row">${sel("balance", BALANCE_VI, item.balance)}${sel("flex", FLEX_VI, item.flex)}</div>`;
+    if (item.kind === "shuttle") return `<div class="ag-fix-row">${sel("grade", GRADE_VI, item.grade)}</div>`;
+    return "";
+  }
+
+  function productCardHtml(row) {
+    const item = row.item;
+    const links = [item.official_url, ...(item.sources || [])].filter((u, i, all) => u && all.indexOf(u) === i).slice(0, 3);
+    const host = (u) => {
+      try {
+        return new URL(u).hostname.replace(/^www\./, "");
+      } catch (_) {
+        return u;
+      }
+    };
+    const actions = {
+      candidate: [["approve", "Duyệt", "btn-primary"], ["reject", "Loại", "btn-ghost-danger"]],
+      approved: [["retire", "Gỡ khỏi gợi ý", "btn-ghost-danger"]],
+      rejected: [["wait", "Xem lại", "btn-secondary"]],
+      retired: [["approve", "Đưa lại", "btn-secondary"]],
+    }[row.status] || [];
+    return `
+      <article class="ag-product" data-product="${Number(row.id)}">
+        <div class="ag-product-head">
+          <span class="ag-product-kind">${escapeHtml(PRODUCT_KIND[row.kind] || row.kind)}</span>
+          <strong>${escapeHtml(`${item.brand} ${item.model}`)}</strong>
+          <span class="ag-product-score">${Math.round((Number(row.score) || 0) * 100)}%</span>
+        </div>
+        <p class="muted small ag-product-specs">${productSpecs(item).map(escapeHtml).join(" · ")}${item.released ? ` · ra mắt ${escapeHtml(item.released)}` : ""}</p>
+        ${item.note_vi ? `<p class="small ag-product-note">${escapeHtml(item.note_vi)}</p>` : ""}
+        ${
+          (row.checks || []).length
+            ? `<ul class="ag-product-checks">${row.checks
+                .map((c) => `<li class="${c.ok === true ? "is-ok" : c.ok === false ? "is-bad" : "is-na"}">${escapeHtml(c.text)}</li>`)
+                .join("")}</ul>`
+            : `<p class="muted small">Chưa kiểm — bấm "Kiểm lại".</p>`
+        }
+        ${row.reason ? `<p class="small ag-product-reason">${escapeHtml(row.reason)}</p>` : ""}
+        <p class="muted small">${links.length ? `Nguồn: ${links.map((u) => `<a href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(host(u))}</a>`).join(" · ")}` : "Không có nguồn"} · ${
+          row.source === "gemini" ? "Gemini tìm" : row.source === "research" ? "danh sách nghiên cứu" : escapeHtml(row.source || "")
+        }${row.auto ? " · tự duyệt" : ""}</p>
+        ${row.status === "candidate" ? productFixHtml(row) : ""}
+        <div class="admin-ads-actions">
+          ${actions.map(([act, label, cls]) => `<button type="button" class="btn ${cls} btn-sm" data-product-act="${act}">${label}</button>`).join("")}
+          <button type="button" class="btn btn-secondary btn-sm" data-product-check="1">Kiểm lại</button>
+        </div>
+      </article>`;
+  }
+
+  function renderAdvisorProducts() {
+    const box = document.getElementById("admin-products-box");
+    const d = productsState.data;
+    if (!box || !d) return;
+    const counts = d.counts || {};
+    const st = d.state || {};
+    const last = st.last || {};
+    box.innerHTML = `
+      <p class="muted small" style="margin:0 0 8px;">Sản phẩm mới chỉ vào gợi ý khi máy chủ tự đọc được trang sản phẩm (trang hãng hoặc trang tin cậy) có đúng tên mẫu và thông số không mâu thuẫn. Còn lại chờ bạn duyệt ở đây. Không lấy dữ liệu từ Shopee, Lazada, Tiki, TikTok Shop.</p>
+      <div class="ag-products-status">
+        <span>${d.has_key ? `Gemini: đã có khoá · còn ${Number(d.calls_left)}/${Number(d.daily_calls)} lượt hôm nay${d.model ? ` · ${escapeHtml(d.model)}` : ""}` : "Chưa có khoá Gemini (SMASHPAY_GEMINI_API_KEY) — vẫn kiểm sản phẩm từ danh sách nghiên cứu"}</span>
+        <span>${st.last_run ? `Lần chạy gần nhất: ${escapeHtml(st.last_run)} · thêm ${Number(last.added || 0)}, kiểm ${Number(last.checked || 0)}, tự duyệt ${Number(last.approved || 0)}${(last.errors || []).length ? ` · ${last.errors.length} lỗi` : ""}` : "Chưa chạy lần nào"}${st.running ? " · đang chạy…" : ""}</span>
+        <span>Danh sách gốc: ${Number(d.static?.rackets || 0)} vợt · ${Number(d.static?.strings || 0)} cước · ${Number(d.static?.shoes || 0)} giày · ${Number(d.static?.shuttles || 0)} cầu</span>
+      </div>
+      <label class="admin-check"><input type="checkbox" data-product-auto ${d.settings?.auto ? "checked" : ""} /> Tự duyệt khi đủ bằng chứng (tắt thì mọi sản phẩm mới chờ bạn)</label>
+      <div class="admin-ads-actions" style="margin:8px 0 10px;">
+        <button type="button" class="btn btn-primary btn-sm" data-product-run="1" ${st.running ? "disabled" : ""}>Chạy kiểm tra ngay</button>
+      </div>
+      <div class="ag-products-tabs">${PRODUCT_STATUS.map(
+        ([key, label]) =>
+          `<button type="button" class="advisor-chip${productsState.status === key ? " active" : ""}" data-product-status="${key}">${label} · ${Number(counts[key] || 0)}</button>`
+      ).join("")}</div>
+      ${
+        (d.items || []).length
+          ? d.items.map(productCardHtml).join("")
+          : `<p class="muted small">Không có sản phẩm nào ở mục này.</p>`
+      }`;
+  }
+
+  async function onProductsClick(e) {
+    const tab = e.target.closest("[data-product-status]");
+    if (tab) return loadAdvisorProducts(tab.dataset.productStatus);
+    if (e.target.closest("[data-product-run]")) {
+      try {
+        await adminFetch("/api/admin/advisor-feed/run", { method: "POST" });
+        showToast("Đã bắt đầu kiểm tra — vài phút sau bấm lại mục này để xem kết quả.");
+        setTimeout(() => loadAdvisorProducts(), 4000);
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+    const card = e.target.closest("[data-product]");
+    if (!card) return;
+    const id = Number(card.dataset.product);
+    const act = e.target.closest("[data-product-act]");
+    const check = e.target.closest("[data-product-check]");
+    if (!act && !check) return;
+    const btns = card.querySelectorAll("button");
+    btns.forEach((b) => (b.disabled = true));
+    try {
+      if (check) {
+        await adminFetch(`/api/admin/advisor-products/${id}/check`, { method: "POST" });
+      } else {
+        const action = act.dataset.productAct;
+        if (action === "retire" && !confirm("Gỡ sản phẩm này khỏi gợi ý Tư vấn?")) {
+          btns.forEach((b) => (b.disabled = false));
+          return;
+        }
+        const edits = {};
+        card.querySelectorAll("[data-product-fix]").forEach((sel) => {
+          if (sel.value) edits[sel.dataset.productFix] = sel.value;
+        });
+        await adminFetch(`/api/admin/advisor-products/${id}`, {
+          method: "POST",
+          body: JSON.stringify({ action, edits: Object.keys(edits).length ? edits : null }),
+        });
+        showToast({ approve: "Đã đưa vào gợi ý.", reject: "Đã loại.", retire: "Đã gỡ khỏi gợi ý.", wait: "Đã đưa về chờ duyệt." }[action] || "Đã lưu.");
+      }
+      await loadAdvisorProducts();
+    } catch (err) {
+      showToast(err.message);
+      btns.forEach((b) => (b.disabled = false));
+    }
+  }
+
+  async function onProductsChange(e) {
+    if (!e.target.matches("[data-product-auto]")) return;
+    try {
+      await adminFetch("/api/admin/advisor-feed/settings", { method: "PUT", body: JSON.stringify({ auto: e.target.checked }) });
+      showToast(e.target.checked ? "Sẽ tự duyệt khi đủ bằng chứng." : "Mọi sản phẩm mới sẽ chờ bạn duyệt.");
+    } catch (err) {
+      showToast(err.message);
+      e.target.checked = !e.target.checked;
+    }
   }
 
   function sessionSectionHtml() {
@@ -2196,10 +2399,12 @@
           ${adminInput("tip.note_prefix", tip.note_prefix, { label: "Nội dung chuyển khoản", maxlength: 50 })}
         </div>
       </section>
+      ${productsSectionHtml()}
       ${sessionSectionHtml()}
       ${dangerSectionHtml()}
     `;
     renderConfigView();
+    if (productsState.data) renderAdvisorProducts();
   }
 
   function setAdminConfigValue(path, value) {
@@ -2223,6 +2428,10 @@
   }
 
   function onAdminConfigInput(e) {
+    if (e.target.closest && e.target.closest("#admin-sec-products")) {
+      if (e.type === "change") onProductsChange(e);
+      return;
+    }
     if (e.target.id === "input-admin-reset-confirm") {
       const btn = document.getElementById("btn-admin-config-reset");
       if (btn) btn.disabled = !resetConfirmed();
@@ -2300,6 +2509,10 @@
   }
 
   function onAdminConfigClick(e) {
+    if (e.target.closest("#admin-sec-products")) {
+      onProductsClick(e);
+      return;
+    }
     const cfg = adminState.config;
     if (!cfg) return;
     const jump = e.target.closest("[data-admin-jump]");

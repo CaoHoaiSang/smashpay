@@ -382,3 +382,49 @@ def notify(group_id: int, entry_id: int, event: str) -> int:
         "url": f"/?{'quyxn' if event == 'ask' else 'quysua'}={entry_id}&g={group_id}",
     }
     return _send_all(subs, message)
+
+
+def notify_sepay(group_id: int, entry_id: int) -> int:
+    """T5 (19/12/2026): money for the fund came in through SePay. The bank already told the
+    amount, so nobody is asked to confirm — the treasurer and the payer are just told (only the
+    phones that turned on "Quỹ của bạn"). No link but the app's own page, no ad."""
+    if not push_notify.enabled():
+        return 0
+    with db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT f.*, m.name AS member_name FROM fund_entries f LEFT JOIN members m ON m.id = f.member_id
+            WHERE f.id = ? AND f.group_id = ? AND f.source = 'sepay'
+            """,
+            (entry_id, group_id),
+        )
+        e = cur.fetchone()
+        if not e or e["member_id"] is None:
+            return 0
+
+        def subs_for(member_id: Optional[int]) -> List[Dict[str, Any]]:
+            if member_id is None:
+                return []
+            cur.execute("SELECT device_key FROM fund_viewers WHERE group_id = ? AND member_id = ?", (group_id, member_id))
+            hashes = sorted({device_hash(r["device_key"]) for r in cur.fetchall()} - {""})
+            if not hashes:
+                return []
+            marks = ",".join("?" for _ in hashes)
+            cur.execute(f"SELECT * FROM push_subscriptions WHERE group_id = ? AND fund = 1 AND device_hash IN ({marks})", (group_id, *hashes))
+            return [dict(r) for r in cur.fetchall()]
+
+        holder = holder_id(cur, group_id)
+        payer = subs_for(int(e["member_id"]))
+        to_holder = subs_for(holder) if holder is not None and int(holder) != int(e["member_id"]) else []
+        cur.execute("SELECT COALESCE(SUM(amount), 0) AS n FROM fund_entries WHERE group_id = ? AND member_id = ?", (group_id, e["member_id"]))
+        balance = int(cur.fetchone()["n"] or 0)
+    name = e["member_name"] or "Một bạn"
+    amount = _vnd(abs(int(e["amount"] or 0)))
+    url = f"/?quysua={entry_id}&g={group_id}"
+    sent = 0
+    if to_holder:
+        sent += _send_all(to_holder, {"title": "Quỹ nhóm", "body": f"Tiền về qua SePay: {name} nộp quỹ {amount}. App đã tự ghi vào quỹ.", "tag": f"fund-sepay-{entry_id}", "url": url})
+    if payer:
+        left = f"Số dư quỹ của bạn: {_vnd(balance)}." if balance >= 0 else f"Bạn còn thiếu quỹ {_vnd(-balance)}."
+        sent += _send_all(payer, {"title": "Quỹ nhóm", "body": f"Quỹ đã nhận {amount} của bạn. {left}", "tag": f"fund-sepay-{entry_id}", "url": url})
+    return sent

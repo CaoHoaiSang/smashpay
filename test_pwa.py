@@ -82,7 +82,18 @@ def test_notification_permission_is_asked_only_from_the_push_buttons():
 
     # 12/2026: a third button, "Bật báo trận" on an open tournament's page (data-ot-push="on").
     # 18/12/2026: two more, both inside notifyTurnOn (a group topic, a tournament).
-    assert len(callers("pushSubscribe")) == 5
+    # 19/12/2026 (mẫu T3): two more for the other groups on this phone and one tournament,
+    # inside notifyOther / notifyOtherGroup — reached only from notifyToggle (a switch tap).
+    assert len(callers("pushSubscribe")) == 7
+
+    def inside(pos):
+        head = max(app_js.rfind("\nasync function ", 0, pos), app_js.rfind("\nfunction ", 0, pos))
+        return re.match(r"\n(?:async )?function (\w+)", app_js[head:]).group(1)
+
+    where = sorted({inside(pos) for pos in callers("pushSubscribe")})
+    assert where == ["enablePush", "enableStockPush", "notifyOther", "notifyOtherGroup", "notifyTurnOn", "otEnablePush"], where
+    assert {inside(pos) for pos in callers("notifyOther")} == {"notifyToggle"}
+    assert {inside(pos) for pos in callers("notifyOtherGroup")} <= {"notifyOther", "notifyToggle"}
     start = app_js.index("async function notifyTurnOn(")
     end = app_js.index("\nasync function ", start + 1)
     assert app_js.count("pushSubscribe(", start, end) == 2
@@ -134,3 +145,19 @@ def test_admin_page_installs_as_its_own_app():
         assert Image.open(path).size == (size, size)
     for name in ("apple-touch-icon-admin-180.png", "icon-admin-maskable-512.png"):
         assert Image.open(ROOT / "static" / name).mode == "RGB"  # iPhone / Android mask: no transparency
+
+
+def test_static_files_are_cached_by_version():
+    """19/12/2026: versioned files are kept a year, others an hour; the page itself is never cached."""
+    from fastapi.testclient import TestClient
+
+    from main import app
+
+    with TestClient(app) as client:
+        versioned = client.get("/static/vietqr.js?v=5.52")
+        assert versioned.status_code == 200
+        assert versioned.headers["cache-control"] == "public, max-age=86400"
+        plain = client.get("/static/img/icons/scan.svg")
+        assert plain.status_code == 200 and plain.headers["cache-control"] == "public, max-age=3600"
+        assert "no-cache" in client.get("/").headers.get("cache-control", "")
+        assert "immutable" not in client.get("/sw.js").headers.get("cache-control", "")
