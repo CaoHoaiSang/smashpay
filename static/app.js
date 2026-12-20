@@ -37534,13 +37534,24 @@ function vpFold(text) {
 }
 
 // The words of `name` that match what was typed, bold (one bold run for neighbours).
+// Typed words that run together in the name ("cau gi" → "Cầu Giấy") are marked there
+// only; otherwise each typed word marks its first match, not every word it starts.
 function vpMark(name, q) {
   const want = vpFold(q).split(/\s+/).map((w) => w.replace(/[^a-z0-9]/g, "")).filter(Boolean);
   const parts = String(name || "").split(/(\s+)/);
-  const hits = parts.map((w) => {
-    const f = vpFold(w).replace(/[^a-z0-9]/g, "");
-    return Boolean(f) && want.some((x) => f === x || f.startsWith(x));
-  });
+  const words = parts.map((w, i) => ({ i, f: vpFold(w).replace(/[^a-z0-9]/g, "") })).filter((w) => w.f);
+  const fits = (f, x) => f === x || f.startsWith(x);
+  const marked = new Set();
+  for (let s = 0; want.length && s + want.length <= words.length && !marked.size; s += 1) {
+    if (want.every((x, k) => fits(words[s + k].f, x))) want.forEach((_, k) => marked.add(words[s + k].i));
+  }
+  if (!marked.size) {
+    want.forEach((x) => {
+      const w = words.find((v) => !marked.has(v.i) && fits(v.f, x));
+      if (w) marked.add(w.i);
+    });
+  }
+  const hits = parts.map((_, i) => marked.has(i));
   let out = "";
   let open = false;
   parts.forEach((w, i) => {
