@@ -5,6 +5,7 @@ whole price; S2 "Mình đã chuyển" never expires by itself; S3 the court's li
 nothing; S4 one waiting request, two upcoming holds; S5 the struck price is the approved board;
 S6 the rules are copied onto the hold."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -201,6 +202,9 @@ def test_hold_flow_with_deposit_and_seats_for_the_people_waiting(env):
         assert mine["bank"]["account_no"] == "0011223344" and mine["pay_left"] > 0
         paid = client.post(f"/api/courts/holds/{hold['id']}/paid", headers=APP).json()
         assert paid["status"] == "paid_claimed" and "54.000đ" in paid["message"]
+        # Not held yet (the court has not seen the money): no seats open.
+        res = client.post(f"/api/signups/{sheet['id']}/court-add", headers=_auth(token), json={"hold_id": hold["id"]})
+        assert res.status_code == 409
         # S2: long after the deposit window, the claim is still there.
         with db_cursor() as cur:
             cur.execute("UPDATE court_holds SET pay_deadline = '2000-01-01 00:00:00', claimed_at = '2000-01-01 00:00:00' WHERE id = ?", (hold["id"],))
@@ -255,3 +259,34 @@ def test_a_price_above_the_board_is_never_posted(env):
                 "price_board": [{"from": "05:00", "to": "23:00", "price": 70000, "days": "all"}]}
         client.put(f"/api/admin/courts/{pid}", headers=_admin(), json=body)
         assert client.get(f"/api/court/{ctoken}").json()["slots"] == []
+
+
+def test_a_court_that_falls_through_leaves_the_sheet_price(env):
+    with TestClient(app) as client:
+        token, gid, sheet, day = _group_with_waiting(client)
+        pid, ctoken = _court(client, env, account=910)
+        posted = client.post(f"/api/court/{ctoken}/slots", headers=APP, json={"day": day, "cells": [["Sân 2", 19]]}).json()
+        slot = posted["slots"][0]
+        offer = client.get(f"/api/courts/offers?signup_id={sheet['id']}", headers=_auth(token)).json()["offers"][0]
+        # ST2b: what the court asks is known before anything is sent.
+        assert offer["pay"]["mode"] == "venue" and offer["pay"]["deposit"] == 0
+        env["account"] = 711
+        hold = client.post("/api/courts/holds", headers=_auth(token), json={"slot_id": slot["id"], "signup_id": sheet["id"], "name": "Lan", "phone": "0903456789", "share_ok": True}).json()
+        env["account"] = 910
+        client.post(f"/api/court/{ctoken}/holds/{hold['id']}/confirm", headers=APP, json={})
+        env["account"] = 711
+        assert client.get("/api/courts/holds/mine").json()["holds"][0]["status"] == "held"  # pays at the court
+        client.post(f"/api/signups/{sheet['id']}/court-add", headers=_auth(token), json={"hold_id": hold["id"]})
+        with db_cursor() as cur:
+            cur.execute("SELECT price_plan, courts FROM signups WHERE id = ?", (sheet["id"],))
+            row = cur.fetchone()
+        assert len(json.loads(row["price_plan"])["extra_courts"]) == 1
+        env["account"] = 910
+        client.post(f"/api/court/{ctoken}/holds/{hold['id']}/cancel", headers=APP, json={"reason": "Sân hỏng đèn"})
+        with db_cursor() as cur:
+            cur.execute("SELECT price_plan, courts FROM signups WHERE id = ?", (sheet["id"],))
+            after = cur.fetchone()
+        assert json.loads(after["price_plan"])["extra_courts"] == [] and after["courts"] == row["courts"]
+        env["account"] = 711
+        mine = client.get("/api/courts/holds/mine").json()["holds"][0]
+        assert mine["status"] == "cancelled" and "Sân hỏng đèn" in mine["close_reason"]

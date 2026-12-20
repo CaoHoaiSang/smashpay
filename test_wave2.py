@@ -310,7 +310,8 @@ def test_monthly_challenge_counts_qr_evenings_and_gives_codes_or_asks_the_owner(
         fresh.setattr(challenge_routes, "login_account_id", lambda request: acc2)
         held = client.post(f"/api/challenge/{cid}/join", headers=APP).json()
         assert held["entry"]["status"] == "review" and held["codes"] == []
-        listed = client.get("/api/admin/challenges", headers=admin).json()["challenges"][0]
+        listed = client.get("/api/admin/challenges", headers=admin).json()["challenges"]
+        listed = next(c for c in listed if c["id"] == cid)
         review = listed["review"][0]
         assert [c["key"] for c in review["checks"] if not c["ok"]] == ["same_phones"]
         assert "Người Hai" not in str(listed)

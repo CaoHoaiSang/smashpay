@@ -59,6 +59,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "training_video",
         "practice_gear",  # Tư vấn → Đồ tập: open / focus / problem / item / drills / buy, and the row in Góc tập luyện
         "recycle",  # Khám phá → Tái chế: open / material / idea / video
+        "court_view",  # Đợt 3: the host opened a partner court's hold sheet (server records the holds as court_hold)
         "autopay_open",
         "autopay_copy",
         "recap_open",

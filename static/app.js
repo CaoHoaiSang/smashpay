@@ -1751,6 +1751,7 @@ const NO_HISTORY_MODALS = new Set([
   "modal-open-tour-ref",
   "modal-checkin-public",
   "modal-fund-public",
+  "modal-court-page",
 ]);
 {
   // Other code rewrites the address with replaceState({}): keep this entry's depth.
@@ -4313,6 +4314,8 @@ async function initApp() {
   if (payToken) openPublicPay(payToken);
   const checkinToken = new URLSearchParams(window.location.search).get("diemdanh");
   if (checkinToken) openPublicCheckin(checkinToken);
+  const courtToken = new URLSearchParams(window.location.search).get("san");
+  if (courtToken) openCourtPage(courtToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -9476,6 +9479,7 @@ function renderSignupManage() {
         ? `<p class="signup-off-note">${s.off_level} người ghi trình ngoài khoảng ${escapeHtml(recruitLevelText(s))} — xem trước khi chốt danh sách.</p>`
         : ""
     }
+    ${courtOffersHtml(s)}
     <div class="sf-h">Việc với lịch này</div>
     <div class="sf-group">
       ${
@@ -28730,6 +28734,8 @@ const LOGIN_REASONS = {
   me: "Đăng nhập để có hồ sơ của bạn (ảnh, trình độ, giờ rảnh) và giữ tên, thành tích khi đổi máy. Trả tiền, ghi tên đi đánh không cần đăng nhập.",
   mark: "Đăng nhập rồi nhận tên của bạn trong nhóm: Trưởng nhóm duyệt một lần là máy này tự đánh dấu được tiền người khác chuyển cho bạn.",
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
+  court: "Giữ sân cần đăng nhập: sân biết ai đang giữ, và chỉ bạn huỷ hay báo đã chuyển được.",
+  courtOwner: "Trang của sân chỉ mở bằng tài khoản của chủ sân. Đăng nhập một lần, SmashPay xác nhận là xong.",
 };
 const loginState = { loaded: false, providers: [], hostLogin: false, account: null, groups: [], reason: "", linkTimer: null };
 
@@ -37264,4 +37270,1083 @@ document.addEventListener("change", (e) => {
 document.addEventListener("input", (e) => {
   const t = e.target;
   if (t instanceof Element && t.matches("[data-gb-field]") && buyState.draft && t.dataset.gbField !== "consent") buyState.draft[t.dataset.gbField] = t.value;
+});
+
+// ================= Đợt 3 — Sân trống giờ chót (mẫu ST1–ST9, ST2b–ST5b; 20/12/2026) =================
+// Behind features.court_partners (off). The group's host sees empty courts near the sheet's time
+// when people are waiting (ST1), asks to hold one (ST2b), pays the court straight if it asks for
+// money up front (ST3b) and opens more seats (ST3). The court's own page is /?san=<token> and needs
+// the court owner's login (ST4b, ST5b, ST9). SmashPay never holds the money.
+const COURT_LIVE = ["requested", "confirmed", "paid_claimed", "held"];
+const courtState = {
+  offers: {},
+  holds: {},
+  at: {},
+  loading: {},
+  holdSlot: null,
+  holdSignup: 0,
+  payHold: null,
+  timer: null,
+  page: null,
+  token: "",
+  post: null,
+  booking: null,
+  qrFile: null,
+};
+
+function courtOn() {
+  return Boolean(state.monetization?.features?.court_partners);
+}
+
+function ctShortName(name) {
+  return String(name || "").replace(/^(sân|clb|nhà thi đấu)(\s+cầu lông)?\s+/i, "").trim() || String(name || "");
+}
+
+function ctHoursText(start, end) {
+  const toMin = (t) => Number(String(t).slice(0, 2)) * 60 + Number(String(t).slice(3, 5));
+  const h = (toMin(end) - toMin(start)) / 60;
+  return `${String(h).replace(".", ",")} giờ`;
+}
+
+function ctPlus(clock, minutes) {
+  const total = Number(String(clock).slice(0, 2)) * 60 + Number(String(clock).slice(3, 5)) + minutes;
+  return `${String(Math.floor(total / 60) % 24).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function ctWhen(day, start, end) {
+  return `${sdShortDay(day)} · ${start}–${end}`;
+}
+
+function ctPhone(phone) {
+  const d = String(phone || "");
+  return /^\d{10}$/.test(d) ? `${d.slice(0, 4)} ${d.slice(4, 7)} ${d.slice(7)}` : d;
+}
+
+function ctPrice(now, was) {
+  return `<span class="ct-price"><b>${escapeHtml(now)}</b>${was ? `<s>${escapeHtml(was)}</s>` : ""}</span>`;
+}
+
+function ctVal(text, strong = false) {
+  return `<span class="ct-val${strong ? " is-strong" : ""}">${escapeHtml(text)}</span>`;
+}
+
+function ctMoneyK(n) {
+  return vnd(n).replace(".000đ", ".000đ");
+}
+
+function loadCourtsFor(s) {
+  const id = s.id;
+  if (courtState.loading[id] || Date.now() - (courtState.at[id] || 0) < 30000) return;
+  courtState.loading[id] = true;
+  const mine = loginState.account ? api(`/api/courts/holds/mine?signup_id=${id}`).catch(() => ({ holds: [] })) : Promise.resolve({ holds: [] });
+  Promise.all([api(`/api/courts/offers?signup_id=${id}`).catch(() => ({ offers: [] })), mine])
+    .then(([o, h]) => {
+      courtState.offers[id] = o.offers || [];
+      courtState.holds[id] = h.holds || [];
+    })
+    .finally(() => {
+      courtState.at[id] = Date.now();
+      courtState.loading[id] = false;
+      if (signupState.manageId === id && !document.getElementById("modal-signup-manage")?.classList.contains("hidden")) renderSignupManage();
+    });
+}
+
+function refreshCourtsFor(id) {
+  courtState.at[id] = 0;
+  const s = signupState.list?.find?.((x) => x.id === id) || currentSignup();
+  if (s) loadCourtsFor(s);
+}
+
+// ST1 / ST3: the part of "Việc với lịch này" sheet about a partner court.
+function courtOffersHtml(s) {
+  if (!courtOn() || !s || s.session_id || !s.is_owner) return "";
+  loadCourtsFor(s);
+  const mine = courtState.holds[s.id] || [];
+  const live = mine.find((h) => COURT_LIVE.includes(h.status));
+  if (live) return courtHoldSectionHtml(s, live);
+  const fell = mine.find((h) => h.added && h.status === "cancelled");
+  const fellNote = fell
+    ? `<div class="ct-warn"><b>${escapeHtml(fell.court)} · ${escapeHtml(ctShortName(fell.court_name || ""))} không còn giữ:</b> ${escapeHtml(courtCloseReason(fell))}. Giá sân này đã bỏ khỏi lịch; số chỗ đã mở vẫn giữ — báo nhóm nếu cần bớt người.</div>`
+    : "";
+  const offers = courtState.offers[s.id] || [];
+  if (!s.waitlist.length || !offers.length) return fellNote;
+  const rows = offers
+    .map((o, i) =>
+      w2Row(
+        "court-clock",
+        i % 2 ? "sf-sky" : "sf-mint",
+        `${escapeHtml(o.court)} · ${escapeHtml(ctShortName(o.partner.name))}`,
+        `${escapeHtml(o.start)}–${escapeHtml(o.end)} · ${o.same_venue ? "cùng sân nhóm" : escapeHtml(o.partner.area || o.partner.address || "")}`,
+        ctPrice(`${vnd(o.price)}/giờ`, o.list_price > o.price ? vnd(o.list_price) : "") + `<span class="sf-chev" aria-hidden="true">›</span>`,
+        `data-court-offer="${s.id}:${o.id}"`
+      )
+    )
+    .join("");
+  return `<div class="sf-h">Thêm sân cho người chờ <span class="w2-tag">Quảng cáo</span></div>
+    <div class="sf-group">${rows}</div>
+    <p class="sf-note">Sân trả phí để đăng giờ trống ở SmashPay. Xếp theo giờ bắt đầu. Giá gạch là giá sân niêm yết, SmashPay kiểm lúc sân đăng ký.</p>${fellNote}`;
+}
+
+function courtSteps(h) {
+  const money = h.deposit > 0;
+  const st = h.status;
+  const done = (cond) => (cond ? "done" : "");
+  const parts = [`<span class="done">Đã xin</span>`, `<span class="${st === "requested" ? "now" : "done"}">Sân xác nhận</span>`];
+  if (money) parts.push(`<span class="${st === "held" ? "done" : st === "requested" ? "" : "now"}">Chuyển cọc</span>`);
+  parts.push(`<span class="${h.added ? "done" : st === "held" ? "now" : done(false)}">${money ? "Đã giữ" : "Thêm chỗ"}</span>`);
+  return `<div class="w2-steps">${parts.join("")}</div>`;
+}
+
+function courtHoldSectionHtml(s, h) {
+  const short = ctShortName(h.court_name);
+  let row;
+  if (h.status === "requested") {
+    const left = Math.max(1, Math.ceil((h.reply_left || 0) / 60));
+    row = w2Row("court-clock", "sf-sky", `Đã xin ${escapeHtml(h.court)} · ${escapeHtml(short)}`, `Chờ sân trả lời · còn ${left}′`, w2St("wait", "Chờ sân"));
+  } else if (h.status === "confirmed") {
+    const left = Math.max(1, Math.ceil((h.pay_left || 0) / 60));
+    row = w2Row("court-clock", "sf-warn", `${escapeHtml(h.court)} còn sân · chuyển ${h.pay_mode === "full" ? "tiền sân" : "cọc"} ${vnd(h.deposit)}`, `Trong ${left}′ — quá giờ thì sân nhường người khác`, "", `data-court-pay="${h.id}"`);
+  } else if (h.status === "paid_claimed") {
+    row = w2Row("court-clock", "sf-sky", "Đã báo chuyển tiền cho sân", "Chờ sân xác nhận tiền về", "", `data-court-pay="${h.id}"`);
+  } else {
+    row = w2Row("court-clock", "sf-mint", `${escapeHtml(h.court)} đã giữ cho nhóm`, `${escapeHtml(h.start)}–${escapeHtml(h.end)} · ${vnd(h.price)}/giờ · tới trước ${ctPlus(h.start, 15)}`, "", `data-court-pay="${h.id}"`);
+  }
+  const waiting = s.waitlist.slice(0, 4).map((e) => e.name);
+  const courtsNow = Number(s.courts || 0);
+  const slotsNow = Number(s.slots || 0);
+  const addBtn =
+    h.status === "held" && !h.added
+      ? `<div class="w2-pad"><button type="button" class="btn btn-primary btn-sm w2-full" data-court-add="${s.id}:${h.id}">Mở thêm 4 chỗ cho người đang chờ</button></div>`
+      : h.status === "requested"
+      ? `<div class="w2-pad"><button type="button" class="btn btn-secondary btn-sm w2-full" data-court-cancel="${h.id}">Huỷ xin giữ</button></div>`
+      : "";
+  const note =
+    h.status === "held" && !h.added
+      ? `<p class="sf-note">Bấm thì ${waiting.length ? `${waiting.length} người đầu hàng chờ có chỗ (${escapeHtml(waiting.join(", "))})` : "lịch có thêm 4 chỗ"} và lịch thành ${courtsNow + 1} sân${
+          slotsNow ? ` · ${slotsNow + 4} chỗ` : ""
+        }. Giá sân buổi này tự ghi: ${courtsNow ? `${courtsNow} sân giá nhóm + ` : ""}${escapeHtml(h.court)} giá ${vnd(h.price)}/giờ.</p>`
+      : "";
+  const tell = h.added
+    ? `<div class="sf-h">Báo cho nhóm</div><div class="sf-group">${w2Row(
+        "send",
+        "sf-sky",
+        "Gửi vào nhóm Zalo",
+        `“${escapeHtml(courtTellText(s, h))}”`,
+        "",
+        `data-court-tell="${s.id}:${h.id}"`
+      )}</div>`
+    : "";
+  return `<div class="sf-h">Sân thêm tối nay</div>
+    <div class="sf-group">${courtSteps(h)}${row}${addBtn}</div>${note}${tell}`;
+}
+
+// Counts, not names (group messages never list people).
+function courtTellText(s, h) {
+  return h.moved ? `Nhóm thêm 1 sân lúc ${h.start} — ${h.moved} bạn đang chờ đã có chỗ.` : `Nhóm thêm 1 sân lúc ${h.start} — các bạn đang chờ đã có chỗ.`;
+}
+
+function courtCloseReason(h) {
+  const r = String(h.close_reason || "");
+  if (r === "player") return "bạn đã huỷ";
+  if (r.startsWith("court_no_money: ")) return `sân báo chưa thấy tiền — ${r.slice(16)}`;
+  if (r.startsWith("court: ")) return `sân huỷ — ${r.slice(7)}`;
+  return "đã huỷ";
+}
+
+// ----- ST2b: ask to hold -----
+function openCourtHold(signupId, slotId) {
+  const offer = (courtState.offers[signupId] || []).find((o) => o.id === slotId);
+  if (!offer) return;
+  courtState.holdSlot = offer;
+  courtState.holdSignup = signupId;
+  renderCourtHold();
+  openModal("modal-court-hold");
+  trackMonetizationEvent("court_view", "open");
+}
+
+function courtPayRowsHtml(o) {
+  const pay = o.pay || { mode: "venue", deposit: 0, at_venue: o.amount };
+  const rows = [];
+  if (pay.mode === "venue") {
+    rows.push(w2Row("court-clock", "sf-mint", `Trả ${vnd(o.amount)} khi tới sân`, "Không cần chuyển trước", ctVal("Tại sân")));
+  } else if (pay.mode === "full") {
+    rows.push(w2Row("bank", "sf-sky", `Chuyển đủ ${vnd(pay.deposit)}`, "Sau khi sân xác nhận còn sân", ctVal("Chuyển trước", true)));
+  } else {
+    const pct = o.amount ? Math.round((pay.deposit * 100) / o.amount) : 0;
+    rows.push(w2Row("piggy", "sf-warn", `Cọc ${pct}% · ${vnd(pay.deposit)}`, "Chuyển sau khi sân xác nhận còn sân", ctVal("Chuyển trước", true)));
+    rows.push(w2Row("court-clock", "sf-mint", `Còn ${vnd(pay.at_venue)}`, "Trả khi tới sân", ctVal("Tại sân")));
+  }
+  if (pay.deposit > 0) {
+    const what = pay.mode === "full" ? "tiền" : "cọc";
+    rows.push(
+      o.refund
+        ? w2Row("calendar", "sf-sky", `Huỷ trước ${o.cancel_hours} giờ: sân hoàn ${what}`, `Muộn hơn: không hoàn ${what}`)
+        : w2Row("calendar", "sf-sky", `Huỷ: sân không hoàn ${what}`, "Chắc đi rồi hãy giữ")
+    );
+  }
+  return rows.join("");
+}
+
+function courtSavedPhone() {
+  try {
+    return localStorage.getItem("smashpay.courtPhone") || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function courtDefaultName() {
+  const me = getMe();
+  const m = me ? state.members.find((x) => Number(x.id) === Number(me)) : null;
+  return (m && m.name) || loginState.account?.name || "";
+}
+
+function renderCourtHold() {
+  const o = courtState.holdSlot;
+  const body = document.getElementById("court-hold-body");
+  const foot = document.getElementById("court-hold-foot");
+  if (!o || !body || !foot) return;
+  const p = o.partner;
+  const pay = o.pay || { mode: "venue", deposit: 0 };
+  const maps = p.maps_url
+    ? w2Row("pin", "sf-pink", escapeHtml(p.address || p.name), "Mở Google Maps", `<a class="ct-pill" href="${escapeHtml(p.maps_url)}" target="_blank" rel="noopener">Chỉ đường</a>`)
+    : p.address
+    ? w2Row("pin", "sf-pink", escapeHtml(p.address), o.same_venue ? "Cùng sân với lịch của nhóm" : "")
+    : "";
+  body.innerHTML = `
+    <div class="sf-group"><div class="w2-hero"><span class="w2-logo ct-logo">${iconImg("court-clock")}</span>
+      <div><b>${escapeHtml(o.court)} · ${escapeHtml(p.name)}</b><small>${escapeHtml(ctWhen(o.day, o.start, o.end))} (${ctHoursText(o.start, o.end)})</small><span class="ct-ad">Quảng cáo · sân trả phí đăng tin</span></div></div>
+      ${maps}
+    </div>
+    <div class="sf-group w2-gap"><div class="ct-big"><b>${vnd(o.amount)}</b><small>${vnd(o.price)}/giờ${o.list_price > o.price ? ` · giá niêm yết ${vnd(o.list_price)}/giờ` : ""}</small></div></div>
+    <div class="sf-h">Sân này nhận tiền</div>
+    <div class="sf-group">${courtPayRowsHtml(o)}</div>
+    <div class="sf-h">Người giữ</div>
+    <div class="sf-group">
+      <div class="sf-row"><span class="sf-ic sf-pink">${iconImg("phone")}</span><span class="sf-lbl">Tên và số điện thoại<small>Sân gọi số này nếu cần</small></span></div>
+      <div class="ct-field"><input class="w2-in" id="court-hold-name" maxlength="40" placeholder="Tên" value="${escapeHtml(courtDefaultName())}" aria-label="Tên người giữ" />
+        <input class="w2-in" id="court-hold-phone" inputmode="tel" maxlength="16" placeholder="Số điện thoại" value="${escapeHtml(courtSavedPhone())}" aria-label="Số điện thoại" /></div>
+      <label class="sf-row sf-switch-row"><span class="sf-ic sf-lilac">${iconImg("shield")}</span><span class="sf-lbl">Gửi tên + số điện thoại cho sân<small>Chỉ để giữ sân tối nay</small></span>
+        <input type="checkbox" class="sf-switch" id="court-hold-share" aria-label="Đồng ý gửi tên và số điện thoại cho sân" /></label>
+    </div>
+    <div class="w2-pay">${
+      pay.deposit > 0
+        ? "<b>Chưa cần chuyển tiền.</b> Sân xác nhận còn sân thì app hiện mã QR tài khoản của sân. Tiền vào thẳng tài khoản của sân — SmashPay không giữ tiền."
+        : "<b>Trả tiền sân thẳng cho sân khi tới.</b> SmashPay không thu tiền, không giữ tiền. Sân không trả lời trong 15 phút thì yêu cầu tự huỷ."
+    }</div>
+    <p class="w2-seller">Bên bán: ${escapeHtml(p.legal_name || p.name)}${p.tax_code ? ` · MST ${escapeHtml(p.tax_code)}` : ""}. SmashPay chỉ đăng tin của sân.</p>`;
+  foot.innerHTML = loginState.account
+    ? `<button type="button" class="btn btn-primary sf-submit" data-court-ask>Xin giữ ${escapeHtml(o.court)}</button>`
+    : `<button type="button" class="btn btn-primary sf-submit" data-court-login>Đăng nhập để giữ sân</button>`;
+}
+
+async function submitCourtHold(btn) {
+  const o = courtState.holdSlot;
+  if (!o) return;
+  const name = document.getElementById("court-hold-name")?.value.trim() || "";
+  const phone = document.getElementById("court-hold-phone")?.value.trim() || "";
+  const share = Boolean(document.getElementById("court-hold-share")?.checked);
+  if (!name || !phone) return showToast("Ghi tên và số điện thoại để sân gọi được.");
+  if (!share) return showToast("Bật “Gửi tên + số điện thoại cho sân” để sân giữ chỗ cho bạn.");
+  btn.disabled = true;
+  try {
+    const hold = await api("/api/courts/holds", {
+      method: "POST",
+      body: JSON.stringify({ slot_id: o.id, signup_id: courtState.holdSignup, name, phone, share_ok: true }),
+    });
+    try {
+      localStorage.setItem("smashpay.courtPhone", phone);
+    } catch (_) {}
+    courtState.holds[courtState.holdSignup] = [hold, ...(courtState.holds[courtState.holdSignup] || [])];
+    closeModal("modal-court-hold");
+    renderSignupManage();
+    showToast(`Đã xin giữ ${o.court}\nSân trả lời trong 15 phút`, "ok");
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+// ----- ST3b: pay the court, message it -----
+function courtHoldById(id) {
+  for (const list of Object.values(courtState.holds)) {
+    const h = (list || []).find((x) => x.id === id);
+    if (h) return h;
+  }
+  return null;
+}
+
+function openCourtPay(holdId) {
+  const h = courtHoldById(holdId);
+  if (!h) return;
+  courtState.payHold = h;
+  courtState.qrFile = null;
+  renderCourtPay();
+  openModal("modal-court-pay");
+  clearInterval(courtState.timer);
+  courtState.timer = setInterval(() => {
+    const modal = document.getElementById("modal-court-pay");
+    if (!modal || modal.classList.contains("hidden")) return clearInterval(courtState.timer);
+    const t = document.getElementById("court-pay-timer");
+    if (t && courtState.payHold?.pay_left > 0) {
+      courtState.payHold.pay_left -= 1;
+      t.textContent = ctClock(courtState.payHold.pay_left);
+    }
+  }, 1000);
+  if (h.bank && h.deposit) {
+    buildQrPicture({ bank_id: h.bank.bank_id, account_no: h.bank.account_no, amount: h.deposit, note: h.pay_note, toName: h.court_name }, window.location.origin)
+      .then((f) => (courtState.qrFile = f))
+      .catch(() => {});
+  }
+}
+
+function ctClock(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function courtMessengerUrl(link, text) {
+  const url = String(link || "");
+  if (/^https:\/\/m\.me\//i.test(url)) return `${url}${url.includes("?") ? "&" : "?"}text=${encodeURIComponent(text)}`;
+  return url;
+}
+
+function renderCourtPay() {
+  const h = courtState.payHold;
+  const body = document.getElementById("court-pay-body");
+  const foot = document.getElementById("court-pay-foot");
+  if (!h || !body || !foot) return;
+  document.getElementById("modal-court-pay-title").textContent = `${h.court} · ${ctShortName(h.court_name)}`;
+  const money = h.deposit > 0 && h.bank && ["confirmed", "paid_claimed"].includes(h.status);
+  const what = h.pay_mode === "full" ? "tiền sân" : "cọc";
+  const qr = money
+    ? `<div class="sf-group">
+        <div class="ct-qrpay"><img class="ct-qr" src="${escapeHtml(buildVietQrUrl({ bankId: h.bank.bank_id, accountNo: h.bank.account_no, amount: h.deposit, addInfo: h.pay_note }))}" alt="Mã VietQR chuyển ${what}" />
+          <div><small>Chuyển cho ${escapeHtml(h.court_name)}</small><b class="ct-amt">${vnd(h.deposit)}</b>
+          <span class="ct-ln"><em>${escapeHtml(bankDisplayName(h.bank.bank_id))}</em> ••${escapeHtml(String(h.bank.account_no).slice(-4))}</span>
+          <span class="ct-ln"><em>ND</em> ${escapeHtml(h.pay_note)}</span></div></div>
+        <p class="ct-namecheck">${nameCheckHtml(h.bank.account_name, h.court_name)}</p>
+        <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-court-saveqr>Lưu mã QR</button><button type="button" class="btn btn-secondary btn-sm" data-court-copyinfo>Chép thông tin</button></div>
+      </div>`
+    : "";
+  const timer =
+    h.status === "confirmed" && h.deposit > 0
+      ? `<div class="ct-timer"><span>Chuyển ${what} trong</span><b id="court-pay-timer">${ctClock(h.pay_left)}</b></div>`
+      : h.status === "requested"
+      ? `<div class="ct-timer"><span>Chờ sân trả lời</span><b>${ctClock(h.reply_left)}</b></div>`
+      : "";
+  const c = h.contact || {};
+  const contact = [
+    c.zalo ? w2Row("chat-blue", "sf-sky", "Zalo", "Chép tin rồi mở Zalo — chạm ô chat, chọn Dán", `<button type="button" class="ct-pill is-deep" data-court-zalo>Chép & mở</button>`) : "",
+    c.messenger ? w2Row("chat-lilac", "sf-lilac", "Messenger", "Mở với tin điền sẵn", `<a class="ct-pill" href="${escapeHtml(courtMessengerUrl(c.messenger, h.message))}" target="_blank" rel="noopener">Mở</a>`) : "",
+    c.phone ? w2Row("phone", "sf-pink", "Gọi sân", escapeHtml(c.phone), `<a class="ct-pill" href="tel:${escapeHtml(c.phone)}">Gọi</a>`) : "",
+  ].join("");
+  const message =
+    h.status === "requested"
+      ? ""
+      : `<div class="sf-h">Nhắn sân</div>
+        <div class="sf-group"><div class="ct-msg">${escapeHtml(h.message)}</div><div class="ct-msg-cap">App soạn sẵn từ đơn giữ sân của bạn.</div>${contact}</div>
+        ${c.zalo ? `<p class="sf-note">Zalo chưa cho app khác điền sẵn tin nên app chép giúp bạn. Nhắn để sân biết bạn là ai.</p>` : ""}`;
+  const maps = h.maps_url
+    ? `<div class="sf-group w2-gap">${w2Row("pin", "sf-pink", escapeHtml(h.address || h.court_name), `Tới trước ${ctPlus(h.start, 15)}`, `<a class="ct-pill" href="${escapeHtml(h.maps_url)}" target="_blank" rel="noopener">Chỉ đường</a>`)}</div>`
+    : "";
+  const stale = h.status === "paid_claimed" && h.stale;
+  body.innerHTML = `
+    <div class="sf-group">${courtSteps(h)}<div style="height:10px"></div></div>
+    ${timer}${qr}${message}${maps}
+    ${stale ? `<div class="ct-warn">Sân chưa xác nhận tiền sau 30 phút. Gọi hoặc nhắn sân trước; vẫn không được thì bấm “Báo sân không trả lời” — SmashPay sẽ liên hệ sân. Lượt giữ của bạn không tự huỷ.</div>` : ""}
+    <p class="w2-seller">Bên bán: ${escapeHtml(h.seller?.legal_name || h.court_name)}${h.seller?.tax_code ? ` · MST ${escapeHtml(h.seller.tax_code)}` : ""}. Tiền vào thẳng tài khoản của sân — SmashPay không giữ tiền.</p>`;
+  if (h.status === "confirmed" && h.deposit > 0) {
+    foot.innerHTML = `<button type="button" class="btn btn-primary sf-submit" data-court-paid="${h.id}">Mình đã chuyển ${what}</button>`;
+  } else if (h.status === "paid_claimed") {
+    foot.innerHTML = stale
+      ? `<button type="button" class="btn btn-secondary sf-submit" data-court-report="${h.id}">Báo sân không trả lời</button>`
+      : `<button type="button" class="btn btn-secondary sf-submit" disabled>Đã báo chuyển · chờ sân xác nhận</button>`;
+  } else if (h.status === "requested") {
+    foot.innerHTML = `<button type="button" class="btn btn-secondary sf-submit" data-court-cancel="${h.id}">Huỷ xin giữ</button>`;
+  } else {
+    foot.innerHTML = `<button type="button" class="btn btn-primary sf-submit" data-close-modal="modal-court-pay">Xong</button>`;
+  }
+}
+
+async function courtHoldAct(id, action, btn) {
+  if (action === "cancel") {
+    const h = courtHoldById(id);
+    const lose = h && h.deposit && ["paid_claimed", "held"].includes(h.status) && !h.refund_now;
+    if (!confirm(lose ? "Huỷ giữ sân? Đã quá hạn hoàn tiền của sân này nên sân có thể không trả lại tiền." : "Huỷ xin giữ sân này?")) return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    const out = await api(`/api/courts/holds/${id}/${action}`, { method: "POST", body: "{}" });
+    for (const [sid, list] of Object.entries(courtState.holds)) {
+      courtState.holds[sid] = (list || []).map((x) => (x.id === id ? out : x));
+    }
+    courtState.payHold = out;
+    if (action === "cancel") closeModal("modal-court-pay");
+    else renderCourtPay();
+    renderSignupManage();
+    showToast(action === "paid" ? "Đã báo sân\nSân xác nhận khi thấy tiền về" : action === "report" ? "Đã báo SmashPay\nSmashPay sẽ liên hệ sân" : "Đã huỷ", "ok");
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+async function courtAddToSignup(signupId, holdId, btn) {
+  btn.disabled = true;
+  try {
+    const out = await api(`/api/signups/${signupId}/court-add`, { method: "POST", body: JSON.stringify({ hold_id: holdId }) });
+    (courtState.holds[signupId] || []).forEach((h) => {
+      if (h.id === holdId) {
+        h.added = true;
+        h.moved = (out.moved || []).length;
+      }
+    });
+    await loadSignups();
+    renderSignupManage();
+    showToast(out.moved?.length ? `Đã mở thêm ${out.seats} chỗ\n${out.moved.join(", ")} đã có chỗ` : `Đã mở thêm ${out.seats} chỗ`, "ok");
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+// ----- ST4b: the court's own page (/?san=<token>) -----
+async function openCourtPage(token) {
+  courtState.token = String(token || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (!courtState.token) return;
+  openModal("modal-court-page");
+  const body = document.getElementById("court-page-body");
+  body.innerHTML = `<p class="muted small">Đang mở…</p>`;
+  await loadCourtPage();
+}
+
+async function loadCourtPage() {
+  const body = document.getElementById("court-page-body");
+  try {
+    if (!loginState.loaded) await loadLoginState().catch(() => null);
+    courtState.page = await loginApi(`/api/court/${courtState.token}`);
+    renderCourtPage();
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function courtHoldRowsHtml(list, kind) {
+  return list
+    .map((h) => {
+      const sub = [`${escapeHtml(h.court)} · ${escapeHtml(h.start)}–${escapeHtml(h.end)}`, `mã ${escapeHtml(h.code)}`];
+      let right = "";
+      let btns = "";
+      if (h.status === "requested") {
+        sub.push(`xin lúc ${escapeHtml(String(h.requested_at).slice(11, 16))}`);
+        right = w2St("wait", "Mới");
+        btns = `<div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-cp-act="${h.id}:decline">Sân đã kín</button><button type="button" class="btn btn-primary btn-sm" data-cp-act="${h.id}:confirm">Còn sân · xác nhận</button></div>`;
+      } else if (h.status === "confirmed") {
+        sub.push(`chờ ${h.pay_mode === "full" ? "tiền" : "cọc"} ${vnd(h.deposit)}`);
+        right = w2St("wait", `còn ${Math.max(1, Math.ceil((h.pay_left || 0) / 60))}′`);
+        btns = `<div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-cp-act="${h.id}:cancel">Huỷ giữ</button><button type="button" class="btn btn-secondary btn-sm" data-cp-act="${h.id}:received">Đã nhận tiền</button></div>`;
+      } else if (h.status === "paid_claimed") {
+        sub.push(`báo đã chuyển ${vnd(h.deposit)} lúc ${escapeHtml(String(h.claimed_at).slice(11, 16))}`);
+        right = w2St("wait", "Xem tiền về");
+        btns = `<div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-cp-act="${h.id}:not_received">Chưa thấy tiền</button><button type="button" class="btn btn-primary btn-sm" data-cp-act="${h.id}:received">Đã nhận tiền</button></div>`;
+      } else if (h.status === "held") {
+        if (h.deposit) sub.push(`${h.pay_mode === "full" ? "đã trả" : "cọc"} ${vnd(h.deposit)}`);
+        right = w2St("ok", h.deposit ? "Đã cọc" : "Đã giữ");
+        btns = `<div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-cp-act="${h.id}:cancel">Huỷ giữ</button><button type="button" class="btn btn-secondary btn-sm" data-cp-act="${h.id}:no_show">Không tới</button></div>`;
+      }
+      if (h.no_shows) sub.push(`đã vắng ${h.no_shows} lần`);
+      return `${w2Row("phone", kind === "held" ? "sf-mint" : "sf-pink", `${escapeHtml(h.name)} · ${escapeHtml(ctPhone(h.phone))}`, `${h.group ? `Nhóm ${escapeHtml(h.group)} · ` : ""}${sub.join(" · ")}`, right)}${btns}`;
+    })
+    .join("");
+}
+
+function renderCourtPage() {
+  const d = courtState.page;
+  const body = document.getElementById("court-page-body");
+  if (!d || !body) return;
+  document.getElementById("modal-court-page-title").textContent = d.name || "Trang của sân";
+  if (!d.owner) {
+    body.innerHTML = !d.logged_in
+      ? `<p class="sf-note" style="margin-top:0">Trang này mở bằng tài khoản của chủ sân. Đăng nhập một lần, SmashPay xác nhận là xong.</p>
+         <button type="button" class="btn btn-primary w2-full" data-cp-login>Đăng nhập</button>`
+      : d.asked
+      ? `<div class="w2-pay"><b>Đã gửi.</b> SmashPay sẽ xác nhận đây là sân của bạn rồi trang mở ra. Thường trong ngày làm việc.</div>`
+      : `<p class="sf-note" style="margin-top:0">Bạn là chủ ${escapeHtml(d.name)}? Bấm để SmashPay xác nhận tài khoản này là của sân. Chưa xác nhận thì trang chưa mở.</p>
+         <button type="button" class="btn btn-primary w2-full" data-cp-claim>Đây là sân của tôi</button>`;
+    return;
+  }
+  const waiting = (d.holds || []).filter((h) => h.status !== "held");
+  const held = (d.holds || []).filter((h) => h.status === "held" && h.day === d.today);
+  const later = (d.holds || []).filter((h) => h.status === "held" && h.day !== d.today);
+  const hidden = !d.visible
+    ? `<div class="ct-warn"><b>Giờ trống của sân đang ẩn.</b> ${
+        d.status !== "active"
+          ? "SmashPay chưa bật sân."
+          : d.missing?.length
+          ? `Còn thiếu: ${escapeHtml(d.missing.join(", "))}.`
+          : d.bank?.status !== "ok" && d.booking?.pay_mode !== "venue"
+          ? "Tài khoản nhận tiền vừa đổi — SmashPay kiểm xong là hiện lại."
+          : "Gói của sân đã hết hạn."
+      }</div>`
+    : "";
+  const slots = (d.slots || [])
+    .map((s) =>
+      w2Row(
+        "court-clock",
+        s.status === "held" ? "sf-warn" : "sf-mint",
+        `${escapeHtml(s.court)} · ${escapeHtml(s.start)}–${escapeHtml(s.end)}${s.day !== d.today ? ` · ${escapeHtml(sdShortDay(s.day))}` : ""}`,
+        `${vnd(s.price)}/giờ${s.views ? ` · ${s.views} lượt nhóm xem` : ""}${s.status === "open" && s.hide_at ? ` · tự ẩn lúc ${escapeHtml(String(s.hide_at).slice(11, 16))}` : ""}`,
+        s.status === "held" ? w2St("wait", "Có người giữ") : `<button type="button" class="ct-pill" data-cp-full="${s.id}">Sân đã kín</button>`
+      )
+    )
+    .join("");
+  const b = d.booking || {};
+  const bookingSub = [
+    b.pay_mode === "venue" ? "Trả tại sân" : b.pay_mode === "full" ? "Chuyển đủ trước" : `Cọc ${b.deposit_fixed ? vnd(b.deposit_fixed) : `${b.deposit_pct}%`}`,
+    [b.zalo && d.contact?.zalo ? "Zalo" : "", b.messenger && d.contact?.messenger ? "Messenger" : ""].filter(Boolean).join(", "),
+    d.contact?.maps_url ? "có Google Maps" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const m = d.month || {};
+  body.innerHTML = `
+    <p class="sf-note" style="margin-top:0">Trang của sân · link riêng, đừng gửi cho khách.</p>
+    ${hidden}
+    ${waiting.length ? `<div class="sf-h">Xin giữ chỗ · ${waiting.length}</div><div class="sf-group">${courtHoldRowsHtml(waiting, "wait")}</div>
+      <p class="sf-note">Khách báo đã chuyển thì xem tài khoản rồi bấm “Đã nhận tiền”. Đã báo chuyển thì lượt giữ không tự huỷ — không thấy tiền thì bấm “Chưa thấy tiền” và ghi lý do.</p>` : ""}
+    ${held.length ? `<div class="sf-h">Đã giữ hôm nay · ${held.length}</div><div class="sf-group">${courtHoldRowsHtml(held, "held")}</div>` : ""}
+    ${later.length ? `<div class="sf-h">Đã giữ ngày khác · ${later.length}</div><div class="sf-group">${courtHoldRowsHtml(later, "held")}</div>` : ""}
+    ${slots ? `<div class="sf-h">Giờ trống đang hiện</div><div class="sf-group">${slots}</div>` : ""}
+    <div class="w2-gap"><button type="button" class="btn btn-primary w2-full" data-cp-post ${d.status === "active" ? "" : "disabled"}>+ Đăng giờ trống</button></div>
+    <div class="sf-group w2-gap">${w2Row("pricebook", "sf-lilac", "Nhận đặt sân", escapeHtml(bookingSub), "", "data-cp-booking")}</div>
+    <div class="sf-h">Tháng này</div>
+    <div class="sf-group">
+      ${w2Row("chart", "sf-lilac", `${m.asked || 0} lượt xin giữ · ${m.held || 0} đã giữ`, `≈ ${String(m.hours || 0).replace(".", ",")} giờ sân lấp được giờ chót`)}
+      ${d.plan?.plan === "month" ? w2Row("ticket", "sf-warn", `Gói tháng · tới ${escapeHtml(sdShortDay(d.plan.until) || d.plan.until || "")}`, "Gia hạn: liên hệ SmashPay") : ""}
+    </div>`;
+}
+
+async function courtPageAct(holdId, action, btn) {
+  let reason = "";
+  if (action === "not_received" || action === "cancel") {
+    reason = (window.prompt(action === "cancel" ? "Lý do huỷ (người giữ sẽ thấy):" : "Lý do (ví dụ: chưa thấy tiền về tài khoản):", action === "cancel" ? "" : "Chưa thấy tiền về tài khoản") || "").trim();
+    if (!reason) return;
+  }
+  if (action === "no_show" && !confirm("Ghi người này không tới? Vắng 2 lần trong 60 ngày thì lần sau phải cọc.")) return;
+  if (btn) btn.disabled = true;
+  try {
+    courtState.page = await loginApi(`/api/court/${courtState.token}/holds/${holdId}/${action}`, { method: "POST", body: JSON.stringify({ reason }) });
+    renderCourtPage();
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+// ----- ST5b: post empty court-hours: everything chosen, tap to leave out -----
+const COURT_PARTS = { sang: [6, 10, "Sáng"], trua: [10, 14, "Trưa"], chieu: [14, 18, "Chiều"], toi: [18, 22, "Tối"] };
+
+function courtDayIso(offset) {
+  const d = new Date(Date.now() + 7 * 3600 * 1000);
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+}
+
+function openCourtPost() {
+  const d = courtState.page;
+  if (!d) return;
+  const hour = new Date(Date.now() + 7 * 3600 * 1000).getUTCHours();
+  const part = hour < 9 ? "sang" : hour < 13 ? "trua" : hour < 17 ? "chieu" : "toi";
+  courtState.post = { day: courtDayIso(hour >= 21 ? 1 : 0), part, from: COURT_PARTS[part][0], to: COURT_PARTS[part][1], out: new Set(), disc: 30, hide: 30, other: false };
+  renderCourtPost();
+  openModal("modal-court-post");
+}
+
+function courtPostCourts() {
+  const n = Math.max(1, Math.min(16, Number(courtState.page?.courts || 4)));
+  return Array.from({ length: n }, (_, i) => `Sân ${i + 1}`);
+}
+
+function courtBoardPrice(board, dayIso, hour) {
+  const weekend = [0, 6].includes(new Date(`${dayIso}T00:00:00`).getDay());
+  let best = 0;
+  for (const r of board || []) {
+    if ((r.days === "weekday" && weekend) || (r.days === "weekend" && !weekend)) continue;
+    const a = Number(r.from.slice(0, 2)) * 60 + Number(r.from.slice(3, 5));
+    const b = Number(r.to.slice(0, 2)) * 60 + Number(r.to.slice(3, 5));
+    if (a <= hour * 60 && hour * 60 < b) best = Math.max(best, r.price);
+  }
+  return best;
+}
+
+function courtPostCells() {
+  const p = courtState.post;
+  const nowHour = new Date(Date.now() + 7 * 3600 * 1000).getUTCHours();
+  const today = courtDayIso(0);
+  const out = [];
+  for (const c of courtPostCourts()) {
+    for (let h = p.from; h < p.to; h += 1) {
+      const past = p.day === today && h <= nowHour;
+      out.push({ court: c, hour: h, past, on: !past && !p.out.has(`${c}|${h}`) });
+    }
+  }
+  return out;
+}
+
+function renderCourtPost() {
+  const p = courtState.post;
+  const d = courtState.page;
+  const body = document.getElementById("court-post-body");
+  const foot = document.getElementById("court-post-foot");
+  if (!p || !d || !body || !foot) return;
+  const hours = [];
+  for (let h = p.from; h < p.to; h += 1) hours.push(h);
+  const courts = courtPostCourts();
+  const cells = courtPostCells();
+  const on = cells.filter((c) => c.on);
+  const offCount = cells.filter((c) => !c.on && !c.past).length;
+  const courtsOn = new Set(on.map((c) => c.court)).size;
+  let grid = `<div class="ct-grid" data-cpp-grid style="grid-template-columns:52px repeat(${hours.length},1fr)"><b></b>${hours.map((h) => `<b>${h}h</b>`).join("")}`;
+  for (const c of courts) {
+    const rowOff = cells.filter((x) => x.court === c && !x.past).every((x) => !x.on);
+    grid += `<button type="button" class="ct-court${rowOff ? " is-x" : ""}" data-cpp-court="${escapeHtml(c)}">${escapeHtml(c)}</button>`;
+    for (const h of hours) {
+      const cell = cells.find((x) => x.court === c && x.hour === h);
+      grid += `<button type="button" class="ct-cell${cell.past ? " is-past" : cell.on ? "" : " is-x"}" data-cpp-cell="${escapeHtml(c)}|${h}" ${cell.past ? "disabled" : ""} aria-label="${escapeHtml(c)} ${h} giờ"></button>`;
+    }
+  }
+  grid += `</div><div class="ct-legend"><span><i></i>Đăng</span><span><i class="is-x"></i>Trừ ra</span></div>`;
+  const listPrice = courtBoardPrice(d.board, p.day, p.from);
+  const price = Math.round((listPrice * (100 - p.disc)) / 100 / 1000) * 1000;
+  const dayLabel = sdShortDay(p.day);
+  const partBtns = Object.entries(COURT_PARTS)
+    .map(([k, v]) => `<button type="button" class="${p.part === k ? "is-on" : ""}" data-cpp-part="${k}">${v[2]}</button>`)
+    .join("");
+  const hourOpts = (sel, from, to) =>
+    Array.from({ length: to - from + 1 }, (_, i) => from + i)
+      .map((h) => `<option value="${h}" ${h === sel ? "selected" : ""}>${h}:00</option>`)
+      .join("");
+  body.innerHTML = `
+    <div class="sf-h">Ngày · ${escapeHtml(dayLabel)}</div>
+    <div class="ct-chips">
+      <button type="button" class="${p.day === courtDayIso(0) ? "is-on" : ""}" data-cpp-day="0">Hôm nay</button>
+      <button type="button" class="${p.day === courtDayIso(1) ? "is-on" : ""}" data-cpp-day="1">Mai</button>
+      <button type="button" class="${p.other ? "is-on" : ""}" data-cpp-day="other">Ngày khác</button>
+      ${p.other ? `<input type="date" class="w2-in w2-date" data-cpp-date min="${courtDayIso(0)}" max="${courtDayIso(7)}" value="${p.day}" aria-label="Ngày" />` : ""}
+    </div>
+    <div class="sf-h">Giờ · ${p.from}:00–${p.to}:00</div>
+    <div class="ct-chips">${partBtns}<button type="button" class="${p.part === "custom" ? "is-on" : ""}" data-cpp-part="custom">Tự chọn</button></div>
+    ${
+      p.part === "custom"
+        ? `<div class="ct-field"><select class="w2-in" data-cpp-from aria-label="Từ">${hourOpts(p.from, 5, 22)}</select><select class="w2-in" data-cpp-to aria-label="Đến">${hourOpts(p.to, 6, 23)}</select></div>`
+        : ""
+    }
+    <div class="sf-h">Sân trống · ${offCount ? `trừ ${offCount} giờ` : "đang chọn hết"}</div>
+    <div class="sf-group" style="padding-top:6px">${grid}
+      <div class="ct-sum">Chạm ô để trừ ra, vuốt qua nhiều ô để trừ một lượt, chạm tên sân để trừ cả sân.<br><b>Đăng ${on.length} giờ · ${courtsOn} sân${offCount ? ` · trừ ${offCount} giờ` : ""}</b> — giờ liền nhau gộp thành một tin.</div>
+    </div>
+    <div class="sf-h">Giá</div>
+    <div class="sf-group">
+      ${w2Row("pricebook", "sf-lilac", "Theo bảng giá sân", listPrice ? `Khung ${p.from}:00 · ${vnd(listPrice)}/giờ` : "Chưa có giá cho khung này — gửi ảnh bảng giá cho SmashPay", ctVal(listPrice ? vnd(listPrice) : "—"))}
+      <div class="sf-row"><span class="sf-ic sf-pink">${iconImg("ticket")}</span><span class="sf-lbl">Giảm khi còn trống<small>${listPrice ? `Còn ${vnd(price)}/giờ` : ""}</small></span></div>
+      <div class="ct-chips" style="padding:0 14px 12px">${[0, 10, 20, 30, 40, 50]
+        .map((v) => `<button type="button" class="${p.disc === v ? "is-on" : ""}" data-cpp-disc="${v}">${v ? `−${v}%` : "Không giảm"}</button>`)
+        .join("")}</div>
+      <div class="sf-row"><span class="sf-ic sf-sky">${iconImg("clock")}</span><span class="sf-lbl">Tự ẩn trước giờ chơi</span></div>
+      <div class="ct-chips" style="padding:0 14px 12px">${[15, 30, 60, 120]
+        .map((v) => `<button type="button" class="${p.hide === v ? "is-on" : ""}" data-cpp-hide="${v}">${v < 60 ? `${v} phút` : `${v / 60} giờ`}</button>`)
+        .join("")}</div>
+    </div>
+    <p class="sf-note">Giá gạch là giá niêm yết SmashPay đã duyệt từ ảnh bảng giá — sân không gõ tay. Có khách gọi thì bấm “Sân đã kín”, tin tự ẩn.</p>`;
+  foot.innerHTML = `<button type="button" class="btn btn-primary sf-submit" data-cpp-submit ${on.length && listPrice ? "" : "disabled"}>Đăng ${on.length} giờ trống</button>`;
+}
+
+function courtPostToggle(key, value) {
+  const p = courtState.post;
+  if (value === undefined) value = !p.out.has(key);
+  if (value) p.out.add(key);
+  else p.out.delete(key);
+}
+
+function bindCourtGridDrag() {
+  const body = document.getElementById("court-post-body");
+  if (!body || body.dataset.dragBound) return;
+  body.dataset.dragBound = "1";
+  let drag = null;
+  body.addEventListener("pointerdown", (e) => {
+    const cell = e.target.closest("[data-cpp-cell]");
+    if (!cell || cell.disabled) return;
+    drag = { out: !courtState.post.out.has(cell.dataset.cppCell), seen: new Set([cell.dataset.cppCell]) };
+    courtPostToggle(cell.dataset.cppCell, drag.out);
+    cell.classList.toggle("is-x", drag.out);
+    e.preventDefault();
+  });
+  body.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("[data-cpp-cell]");
+    if (!el || el.disabled || drag.seen.has(el.dataset.cppCell)) return;
+    drag.seen.add(el.dataset.cppCell);
+    courtPostToggle(el.dataset.cppCell, drag.out);
+    el.classList.toggle("is-x", drag.out);
+  });
+  const end = () => {
+    if (drag) {
+      drag = null;
+      renderCourtPost();
+    }
+  };
+  body.addEventListener("pointerup", end);
+  body.addEventListener("pointercancel", end);
+}
+
+async function submitCourtPost(btn) {
+  const p = courtState.post;
+  const cells = courtPostCells()
+    .filter((c) => c.on)
+    .map((c) => [c.court, c.hour]);
+  if (!cells.length) return;
+  btn.disabled = true;
+  try {
+    const out = await loginApi(`/api/court/${courtState.token}/slots`, {
+      method: "POST",
+      body: JSON.stringify({ day: p.day, cells, discount_pct: p.disc, hide_minutes: p.hide }),
+    });
+    courtState.page = out;
+    closeModal("modal-court-post");
+    renderCourtPage();
+    showToast(
+      out.skipped?.length ? `Đã đăng ${out.posted} tin\n${out.skipped.length} giờ không đăng (đã qua, trùng hoặc chưa có giá)` : `Đã đăng ${out.posted} tin giờ trống`,
+      out.posted ? "ok" : undefined
+    );
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+// ----- ST9: how the court takes holds -----
+function openCourtBooking() {
+  const d = courtState.page;
+  if (!d) return;
+  const b = d.booking || {};
+  courtState.booking = {
+    pay_mode: b.pay_mode || "venue",
+    deposit_pct: b.deposit_pct || (b.deposit_fixed ? 0 : 50),
+    deposit_fixed: b.deposit_fixed || 0,
+    pay_minutes: b.pay_minutes || 15,
+    cancel_hours: b.cancel_hours ?? 24,
+    refund: b.refund !== false,
+    zalo_on: b.zalo !== false,
+    messenger_on: Boolean(b.messenger),
+    sms_on: Boolean(b.sms),
+    zalo: d.contact?.zalo || "",
+    messenger: d.contact?.messenger || "",
+    phone: d.contact?.phone || "",
+    maps_url: d.contact?.maps_url || "",
+    bank_id: d.bank?.bank_id || "",
+    account_no: d.bank?.account_no || "",
+    account_name: d.bank?.account_name || "",
+  };
+  renderCourtBooking();
+  openModal("modal-court-booking");
+}
+
+function renderCourtBooking() {
+  const b = courtState.booking;
+  const d = courtState.page;
+  const body = document.getElementById("court-booking-body");
+  const foot = document.getElementById("court-booking-foot");
+  if (!b || !body || !foot) return;
+  const radio = (on) => `<span class="w2-radio${on ? " on" : ""}"></span>`;
+  const mode = (key, icon, tone, label, sub, extra = "") =>
+    `<button type="button" class="sf-row" data-cb-mode="${key}"><span class="sf-ic ${tone}">${iconImg(icon)}</span><span class="sf-lbl">${label}<small>${sub}</small></span>${extra}${radio(b.pay_mode === key)}</button>`;
+  const depLabel = b.deposit_fixed ? vnd(b.deposit_fixed) : `${b.deposit_pct}%`;
+  const bankOpts = BANKS.map((x) => `<option value="${x.code}" ${x.code === b.bank_id ? "selected" : ""}>${escapeHtml(x.label)}</option>`).join("");
+  const sw = (key, on) => `<input type="checkbox" class="sf-switch" data-cb-switch="${key}" ${on ? "checked" : ""} />`;
+  body.innerHTML = `
+    ${d?.new_court ? `<p class="sf-note" style="margin-top:0">Sân mới dùng SmashPay (dưới 30 ngày hoặc dưới 10 lượt giữ): khách chỉ phải chuyển trước tối đa 30% — chọn “Chuyển đủ trước” cũng tính như cọc 30%.</p>` : ""}
+    <div class="sf-h">Khách giữ sân thì</div>
+    <div class="sf-group">
+      ${mode("venue", "court-clock", "sf-mint", "Trả tại sân", "Không cần chuyển trước")}
+      ${mode("deposit", "piggy", "sf-warn", "Cọc trước", "Phần còn lại trả tại sân", b.pay_mode === "deposit" ? `<span class="ct-val is-strong" style="margin-right:8px">${escapeHtml(depLabel)}</span>` : "")}
+      ${mode("full", "bank", "sf-sky", "Chuyển đủ trước", "Trả hết tiền sân khi giữ")}
+    </div>
+    ${
+      b.pay_mode === "deposit"
+        ? `<div class="ct-chips" style="padding:10px 2px 0">${[30, 50]
+            .map((v) => `<button type="button" class="${!b.deposit_fixed && b.deposit_pct === v ? "is-on" : ""}" data-cb-dep="${v}">${v}%</button>`)
+            .join("")}<button type="button" class="${b.deposit_fixed === 100000 ? "is-on" : ""}" data-cb-fixed="100000">100.000đ/sân</button>
+            <input class="w2-in w2-date" type="number" min="0" step="10000" inputmode="numeric" placeholder="Số khác (đ)" data-cb-other value="${b.deposit_fixed && b.deposit_fixed !== 100000 ? b.deposit_fixed : ""}" aria-label="Số tiền cọc khác" /></div>`
+        : ""
+    }
+    ${
+      b.pay_mode !== "venue"
+        ? `<div class="sf-h">Nhận tiền</div>
+      <div class="sf-group">
+        <div class="sf-row"><span class="sf-ic sf-sky">${iconImg("bank")}</span><span class="sf-lbl">Tài khoản của sân<small>${
+          d?.bank?.status === "ok" ? "SmashPay đã kiểm" : d?.bank?.account_no ? "Chờ SmashPay kiểm — giờ trống tạm ẩn tới khi kiểm xong" : "Khách quét mã QR chuyển thẳng vào đây"
+        }</small></span></div>
+        <div class="ct-field"><select class="w2-in" data-cb-field="bank_id" aria-label="Ngân hàng">${bankOpts}</select></div>
+        <div class="ct-field"><input class="w2-in" data-cb-field="account_no" inputmode="numeric" maxlength="30" placeholder="Số tài khoản" value="${escapeHtml(b.account_no)}" aria-label="Số tài khoản" />
+          <input class="w2-in" data-cb-field="account_name" maxlength="80" placeholder="Tên chủ tài khoản" value="${escapeHtml(b.account_name)}" aria-label="Tên chủ tài khoản" /></div>
+        <div class="sf-row"><span class="sf-ic sf-lilac">${iconImg("clock")}</span><span class="sf-lbl">Hạn chuyển<small>Sau khi sân xác nhận còn sân</small></span></div>
+        <div class="ct-chips" style="padding:0 14px 12px">${[10, 15, 30]
+          .map((v) => `<button type="button" class="${b.pay_minutes === v ? "is-on" : ""}" data-cb-min="${v}">${v} phút</button>`)
+          .join("")}</div>
+      </div>
+      <div class="sf-h">Khách huỷ</div>
+      <div class="sf-group">
+        <div class="sf-row"><span class="sf-ic sf-sky">${iconImg("calendar")}</span><span class="sf-lbl">Báo trước ${b.cancel_hours} giờ<small>Sân chuyển lại tiền ${b.pay_mode === "full" ? "" : "cọc"}</small></span>${ctVal(b.refund ? "Hoàn" : "Không hoàn")}</div>
+        <div class="ct-chips" style="padding:0 14px 12px">${[6, 12, 24, 48]
+          .map((v) => `<button type="button" class="${b.cancel_hours === v ? "is-on" : ""}" data-cb-cancel="${v}">${v} giờ</button>`)
+          .join("")}</div>
+        <label class="sf-row sf-switch-row"><span class="sf-ic sf-pink">${iconImg("calendar")}</span><span class="sf-lbl">Hoàn tiền khi báo sớm<small>Báo muộn hơn: không hoàn</small></span>${sw("refund", b.refund)}</label>
+      </div>
+      <p class="sf-note">Khách đọc hai dòng này trước khi chuyển. Tiền vào thẳng tài khoản của sân, hoàn tiền cũng do sân tự chuyển — SmashPay không giữ tiền. Đổi luật chỉ áp dụng cho lượt giữ mới.</p>`
+        : ""
+    }
+    <div class="sf-h">Khách nhắn sân qua</div>
+    <div class="sf-group">
+      <label class="sf-row sf-switch-row"><span class="sf-ic sf-sky">${iconImg("chat-blue")}</span><span class="sf-lbl">Zalo<small>${escapeHtml(b.zalo || "Số Zalo của sân")}</small></span>${sw("zalo_on", b.zalo_on)}</label>
+      ${b.zalo_on ? `<div class="ct-field"><input class="w2-in" data-cb-field="zalo" inputmode="tel" maxlength="20" placeholder="Số Zalo" value="${escapeHtml(b.zalo)}" aria-label="Số Zalo" /></div>` : ""}
+      <label class="sf-row sf-switch-row"><span class="sf-ic sf-lilac">${iconImg("chat-lilac")}</span><span class="sf-lbl">Messenger<small>${escapeHtml(b.messenger || "Link m.me của trang")}</small></span>${sw("messenger_on", b.messenger_on)}</label>
+      ${b.messenger_on ? `<div class="ct-field"><input class="w2-in" data-cb-field="messenger" maxlength="120" placeholder="https://m.me/…" value="${escapeHtml(b.messenger)}" aria-label="Link Messenger" /></div>` : ""}
+      <label class="sf-row sf-switch-row"><span class="sf-ic sf-pink">${iconImg("phone")}</span><span class="sf-lbl">Gọi, tin nhắn SMS<small>${escapeHtml(b.phone || "Số điện thoại quầy")}</small></span>${sw("sms_on", b.sms_on)}</label>
+      ${b.sms_on ? `<div class="ct-field"><input class="w2-in" data-cb-field="phone" inputmode="tel" maxlength="20" placeholder="Số điện thoại" value="${escapeHtml(b.phone)}" aria-label="Số điện thoại" /></div>` : ""}
+    </div>
+    <div class="sf-h">Vị trí</div>
+    <div class="sf-group">
+      <div class="sf-row"><span class="sf-ic sf-pink">${iconImg("pin")}</span><span class="sf-lbl">Ghim Google Maps<small>${b.maps_url ? "Đã dán link" : "Dán link chia sẻ vị trí của sân"}</small></span></div>
+      <div class="ct-field"><input class="w2-in" data-cb-field="maps_url" maxlength="400" placeholder="https://maps.app.goo.gl/…" value="${escapeHtml(b.maps_url)}" aria-label="Link Google Maps" /></div>
+    </div>
+    <p class="sf-note">Khách bấm “Chỉ đường” là mở Google Maps tới đúng ghim này.</p>`;
+  foot.innerHTML = `<button type="button" class="btn btn-primary sf-submit" data-cb-save>Lưu</button>`;
+}
+
+function readCourtBookingFields() {
+  const b = courtState.booking;
+  document.querySelectorAll("#court-booking-body [data-cb-field]").forEach((el) => {
+    b[el.dataset.cbField] = el.value.trim();
+  });
+  const other = document.querySelector("#court-booking-body [data-cb-other]");
+  if (other && other.value) {
+    b.deposit_fixed = Math.max(0, Number(other.value) || 0);
+    b.deposit_pct = 0;
+  }
+}
+
+async function saveCourtBooking(btn) {
+  readCourtBookingFields();
+  const b = courtState.booking;
+  if (b.pay_mode !== "venue" && !(b.bank_id && b.account_no && b.account_name)) return showToast("Chọn ngân hàng, ghi số tài khoản và tên chủ tài khoản để khách chuyển được.");
+  btn.disabled = true;
+  try {
+    courtState.page = await loginApi(`/api/court/${courtState.token}/booking`, {
+      method: "PUT",
+      body: JSON.stringify({ ...b, account_no: String(b.account_no).replace(/\D/g, "") }),
+    });
+    closeModal("modal-court-booking");
+    renderCourtPage();
+    showToast(courtState.page.bank?.status === "pending" ? "Đã lưu\nTài khoản mới chờ SmashPay kiểm — giờ trống tạm ẩn" : "Đã lưu", "ok");
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+async function onCourtClick(e) {
+  const t = e.target;
+  const offer = t.closest("[data-court-offer]");
+  if (offer) {
+    const [sid, slot] = offer.dataset.courtOffer.split(":").map(Number);
+    return openCourtHold(sid, slot);
+  }
+  if (t.closest("[data-court-login]")) {
+    closeModal("modal-court-hold");
+    return openLogin("court");
+  }
+  const ask = t.closest("[data-court-ask]");
+  if (ask) return submitCourtHold(ask);
+  const pay = t.closest("[data-court-pay]");
+  if (pay) return openCourtPay(Number(pay.dataset.courtPay));
+  const paid = t.closest("[data-court-paid]");
+  if (paid) return courtHoldAct(Number(paid.dataset.courtPaid), "paid", paid);
+  const cancel = t.closest("[data-court-cancel]");
+  if (cancel) return courtHoldAct(Number(cancel.dataset.courtCancel), "cancel", cancel);
+  const report = t.closest("[data-court-report]");
+  if (report) return courtHoldAct(Number(report.dataset.courtReport), "report", report);
+  const add = t.closest("[data-court-add]");
+  if (add) {
+    const [sid, hid] = add.dataset.courtAdd.split(":").map(Number);
+    return courtAddToSignup(sid, hid, add);
+  }
+  const tell = t.closest("[data-court-tell]");
+  if (tell) {
+    const [sid, hid] = tell.dataset.courtTell.split(":").map(Number);
+    const s = currentSignup();
+    const h = courtHoldById(hid);
+    if (s && h) {
+      copySilently(courtTellText(s, h));
+      showToast("Đã chép tin\nDán vào nhóm Zalo", "ok");
+    }
+    return;
+  }
+  if (t.closest("[data-court-zalo]")) {
+    const h = courtState.payHold;
+    if (!h) return;
+    copySilently(h.message);
+    const zalo = String(h.contact?.zalo || "").replace(/\D/g, "");
+    showToast("Đã chép tin\nChạm ô chat Zalo, chọn Dán", "ok");
+    if (zalo) window.open(`https://zalo.me/${zalo}`, "_blank", "noopener");
+    return;
+  }
+  if (t.closest("[data-court-copyinfo]")) {
+    const h = courtState.payHold;
+    if (!h?.bank) return;
+    copySilently(`Ngân hàng: ${bankDisplayName(h.bank.bank_id)}\nSố tài khoản: ${h.bank.account_no}\nChủ tài khoản: ${h.bank.account_name}\nSố tiền: ${h.deposit}\nNội dung: ${h.pay_note}`);
+    return showToast("Đã chép thông tin chuyển khoản", "ok");
+  }
+  const saveQr = t.closest("[data-court-saveqr]");
+  if (saveQr) {
+    if (!courtState.qrFile) return showToast("Mã QR đang tải, thử lại sau 1 giây nhé.");
+    return saveOrSendQr(courtState.qrFile, "save", true);
+  }
+  // the court's page
+  if (t.closest("[data-cp-login]")) return openLogin("courtOwner");
+  const claim = t.closest("[data-cp-claim]");
+  if (claim) {
+    claim.disabled = true;
+    try {
+      courtState.page = await loginApi(`/api/court/${courtState.token}/claim`, { method: "POST", body: "{}" });
+      renderCourtPage();
+    } catch (err) {
+      claim.disabled = false;
+      showToast(err.message);
+    }
+    return;
+  }
+  const act = t.closest("[data-cp-act]");
+  if (act) {
+    const [hid, action] = act.dataset.cpAct.split(":");
+    return courtPageAct(Number(hid), action, act);
+  }
+  const full = t.closest("[data-cp-full]");
+  if (full) {
+    full.disabled = true;
+    try {
+      courtState.page = await loginApi(`/api/court/${courtState.token}/slots/${full.dataset.cpFull}/full`, { method: "POST", body: "{}" });
+      renderCourtPage();
+    } catch (err) {
+      full.disabled = false;
+      showToast(err.message);
+    }
+    return;
+  }
+  if (t.closest("[data-cp-post]")) {
+    openCourtPost();
+    return bindCourtGridDrag();
+  }
+  if (t.closest("[data-cp-booking]")) return openCourtBooking();
+  // ST5b
+  const p = courtState.post;
+  const day = t.closest("[data-cpp-day]");
+  if (day && p) {
+    const v = day.dataset.cppDay;
+    p.other = v === "other";
+    if (!p.other) p.day = courtDayIso(Number(v));
+    p.out.clear();
+    return renderCourtPost();
+  }
+  const part = t.closest("[data-cpp-part]");
+  if (part && p) {
+    p.part = part.dataset.cppPart;
+    if (COURT_PARTS[p.part]) [p.from, p.to] = COURT_PARTS[p.part];
+    p.out.clear();
+    return renderCourtPost();
+  }
+  const court = t.closest("[data-cpp-court]");
+  if (court && p) {
+    const c = court.dataset.cppCourt;
+    const cells = courtPostCells().filter((x) => x.court === c && !x.past);
+    const turnOff = cells.some((x) => x.on);
+    cells.forEach((x) => courtPostToggle(`${c}|${x.hour}`, turnOff));
+    return renderCourtPost();
+  }
+  const disc = t.closest("[data-cpp-disc]");
+  if (disc && p) {
+    p.disc = Number(disc.dataset.cppDisc);
+    return renderCourtPost();
+  }
+  const hide = t.closest("[data-cpp-hide]");
+  if (hide && p) {
+    p.hide = Number(hide.dataset.cppHide);
+    return renderCourtPost();
+  }
+  const post = t.closest("[data-cpp-submit]");
+  if (post) return submitCourtPost(post);
+  // ST9
+  const b = courtState.booking;
+  const mode = t.closest("[data-cb-mode]");
+  if (mode && b) {
+    readCourtBookingFields();
+    b.pay_mode = mode.dataset.cbMode;
+    return renderCourtBooking();
+  }
+  const dep = t.closest("[data-cb-dep]");
+  if (dep && b) {
+    readCourtBookingFields();
+    b.deposit_pct = Number(dep.dataset.cbDep);
+    b.deposit_fixed = 0;
+    return renderCourtBooking();
+  }
+  const fixed = t.closest("[data-cb-fixed]");
+  if (fixed && b) {
+    readCourtBookingFields();
+    b.deposit_fixed = Number(fixed.dataset.cbFixed);
+    b.deposit_pct = 0;
+    return renderCourtBooking();
+  }
+  const mins = t.closest("[data-cb-min]");
+  if (mins && b) {
+    readCourtBookingFields();
+    b.pay_minutes = Number(mins.dataset.cbMin);
+    return renderCourtBooking();
+  }
+  const hours = t.closest("[data-cb-cancel]");
+  if (hours && b) {
+    readCourtBookingFields();
+    b.cancel_hours = Number(hours.dataset.cbCancel);
+    return renderCourtBooking();
+  }
+  const save = t.closest("[data-cb-save]");
+  if (save) return saveCourtBooking(save);
+}
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest || !e.target.closest("#modal-signup-manage, #modal-court-hold, #modal-court-pay, #modal-court-page, #modal-court-post, #modal-court-booking")) return;
+  onCourtClick(e);
+});
+document.addEventListener("change", (e) => {
+  const sw = e.target.closest?.("[data-cb-switch]");
+  if (sw && courtState.booking) {
+    readCourtBookingFields();
+    courtState.booking[sw.dataset.cbSwitch] = sw.checked;
+    return renderCourtBooking();
+  }
+  const date = e.target.closest?.("[data-cpp-date]");
+  if (date && courtState.post) {
+    courtState.post.day = date.value || courtDayIso(0);
+    courtState.post.out.clear();
+    return renderCourtPost();
+  }
+  const from = e.target.closest?.("[data-cpp-from], [data-cpp-to]");
+  if (from && courtState.post) {
+    const a = Number(document.querySelector("[data-cpp-from]")?.value || courtState.post.from);
+    const z = Number(document.querySelector("[data-cpp-to]")?.value || courtState.post.to);
+    courtState.post.from = Math.min(a, z - 1);
+    courtState.post.to = Math.max(z, a + 1);
+    courtState.post.out.clear();
+    return renderCourtPost();
+  }
 });

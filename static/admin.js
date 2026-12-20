@@ -48,6 +48,11 @@
         return n ? `${n} yêu cầu · máy đã kiểm từng phép, bạn chỉ xem chỗ có dấu ✗ hoặc !` : "Không có yêu cầu nào đang chờ";
       },
     },
+    courts: {
+      back: "Hôm nay",
+      title: "Sân đối tác",
+      sub: () => `Sân trống giờ chót · tháng ${Number((adminState.today || vnToday()).slice(5, 7))}${adminState.courts && !adminState.courts.enabled ? " · công tắc đang tắt" : ""}`,
+    },
     usage: {
       back: "Số liệu",
       title: "Tính năng đang dùng",
@@ -536,6 +541,7 @@
     try {
       loadChallengesAdmin();
       loadGroupBuyAdmin();
+      loadCourtsAdmin();
       const [pro, ads, redemptions, keo, payReports, league] = await Promise.all([
         adminFetch("/api/admin/pro"),
         adminFetch("/api/admin/ad-requests"),
@@ -807,6 +813,12 @@
       loadGroupBuyAdmin();
     }
     if (id === "market") loadMarketAdmin();
+    if (id === "courts") {
+      adminState.courtNew = false;
+      adminState.courtEdit = 0;
+      adminState.courtOpen = 0;
+      loadCourtsAdmin();
+    }
     renderAdminPage();
     document.getElementById("modal-admin-stats").scrollTop = 0;
   }
@@ -913,7 +925,262 @@
           ${review ? `<span class="ag-tag is-wait">Cần xem ${review}</span>` : ""}<span class="ag-job-chev" aria-hidden="true">›</span></button>
         <button type="button" class="ag-job ag-job-main" data-admin-page="groupbuy"><span class="ag-job-ico is-mint">${iconImg("tube")}</span>
           <span class="ag-job-text"><b>Mua chung cầu</b><small>${rndSub}</small></span><span class="ag-job-chev" aria-hidden="true">›</span></button>
+        ${courtsJobRowHtml()}
       </div>`;
+  }
+
+  function courtsJobRowHtml() {
+    const d = adminState.courts;
+    if (!d) return "";
+    const active = d.courts.filter((c) => c.status === "active").length;
+    const need = d.courts.filter((c) => c.status !== "active" || c.pending_owner || (c.bank.account_no && c.bank.status !== "ok")).length + (d.stale || []).length;
+    const sub = !d.courts.length
+      ? `Chưa có sân nào${d.enabled ? "" : " · công tắc đang tắt"}`
+      : `${active} sân đang chạy${d.enabled ? "" : " · công tắc đang tắt"}`;
+    return `<button type="button" class="ag-job ag-job-main" data-admin-page="courts"><span class="ag-job-ico is-mint">${iconImg("court-clock")}</span>
+      <span class="ag-job-text"><b>Sân đối tác</b><small>${escapeHtml(sub)}</small></span>${need ? `<span class="ag-tag is-wait">Cần xem ${need}</span>` : ""}<span class="ag-job-chev" aria-hidden="true">›</span></button>`;
+  }
+
+  // ----- Đợt 3: Sân đối tác (mẫu ST6) — behind features.court_partners -----
+  async function loadCourtsAdmin() {
+    try {
+      adminState.courts = await adminFetch("/api/admin/courts");
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    if (adminState.page === "courts" || adminState.tab === "todo") renderTodoPanel();
+  }
+
+  function courtPlanText(c) {
+    if (c.plan === "month") {
+      if (!c.plan_until) return `Gói tháng ${vnd(c.plan_price)} · chưa ghi hạn`;
+      const left = Math.round((new Date(`${c.plan_until}T12:00:00+07:00`) - new Date(`${adminState.today || vnToday()}T12:00:00+07:00`)) / 86400000);
+      return left >= 0 ? `Gói tháng ${vnd(c.plan_price)} · còn ${left} ngày` : `Gói tháng · hết hạn ${w2Dm(c.plan_until)}`;
+    }
+    if (c.plan === "per_use") return `Theo lượt · ${vnd(c.plan_price)} mỗi lượt sân xác nhận`;
+    return "Chưa chọn gói";
+  }
+
+  function courtChecks(c) {
+    const takes = c.booking && c.booking.pay_mode !== "venue";
+    const out = [
+      c.contract_on ? ["ok", `Hợp đồng ký ${w2Dm(c.contract_on)} · ${courtPlanText(c)}`] : ["w", "Chưa có ngày ký hợp đồng"],
+      c.plan ? null : ["w", "Chưa chọn gói (tháng hoặc theo lượt)"],
+      c.legal_name && c.tax_code ? ["ok", `Bên bán: ${c.legal_name} · MST ${c.tax_code}`] : ["w", "Thiếu tên pháp lý hoặc mã số thuế / số đăng ký hộ kinh doanh"],
+      c.price_board.length ? ["ok", `Bảng giá niêm yết · ${c.price_board.length} khung · duyệt ${w2Dm(c.price_board_at)}`] : ["w", "Bảng giá niêm yết: chưa có ảnh chụp bảng giá ở sân"],
+      c.owner
+        ? ["ok", `Chủ sân đăng nhập: ${c.owner.name || ""}${c.owner.hint ? ` (${c.owner.hint})` : ""}`]
+        : c.pending_owner
+        ? ["w", `${c.pending_owner.name || "Một người"}${c.pending_owner.hint ? ` (${c.pending_owner.hint})` : ""} xin làm chủ trang — gọi sân hỏi đúng người chưa`]
+        : ["w", "Chủ sân chưa đăng nhập — gửi link trang sân cho chủ sân"],
+      takes
+        ? c.bank.status === "ok"
+          ? ["ok", `Tài khoản nhận tiền đã kiểm: ${c.bank.bank_id} ••${String(c.bank.account_no).slice(-4)}`]
+          : c.bank.account_no
+          ? ["w", `Tài khoản nhận tiền vừa đổi: ${c.bank.bank_id} ••${String(c.bank.account_no).slice(-4)} · ${c.bank.account_name} — gọi sân hỏi lại trước khi bấm “Đã kiểm”`]
+          : ["w", "Sân nhận tiền trước nhưng chưa nhập tài khoản"]
+        : null,
+    ].filter(Boolean);
+    return `<ul class="ag-ct-checks">${out.map(([k, t]) => `<li class="${k === "w" ? "is-w" : ""}">${escapeHtml(t)}</li>`).join("")}</ul>`;
+  }
+
+  function courtActsHtml(c) {
+    const btns = [];
+    if (c.pending_owner) {
+      btns.push(`<button type="button" class="ag-pill" data-ct-act="owner_no" data-ct-id="${c.id}">Không phải chủ sân</button>`);
+      btns.push(`<button type="button" class="ag-pill ag-go" data-ct-act="owner_ok" data-ct-id="${c.id}">Đúng chủ sân</button>`);
+    }
+    if (c.bank.account_no && c.bank.status !== "ok") btns.push(`<button type="button" class="ag-pill" data-ct-act="bank_ok" data-ct-id="${c.id}">Đã kiểm tài khoản</button>`);
+    btns.push(`<button type="button" class="ag-pill" data-ct-copy="${c.id}">Chép link trang sân</button>`);
+    btns.push(`<button type="button" class="ag-pill" data-ct-edit="${c.id}">Sửa</button>`);
+    if (c.status === "active") {
+      btns.push(`<button type="button" class="ag-pill" data-ct-act="rotate" data-ct-id="${c.id}">Đổi link</button>`);
+      btns.push(`<button type="button" class="ag-pill" data-ct-act="pause" data-ct-id="${c.id}">Tạm dừng</button>`);
+    } else {
+      btns.push(`<button type="button" class="ag-pill ag-go" data-ct-act="approve" data-ct-id="${c.id}" ${c.missing.length || !adminState.courts.enabled ? "disabled" : ""}>Bật sân</button>`);
+    }
+    return `<div class="ag-check-act ag-ct-act">${btns.join("")}</div>`;
+  }
+
+  function courtRowHtml(c, right) {
+    return `<button type="button" class="ag-job" data-ct-open="${c.id}"><span class="ag-sqav ag-sq${c.id % 5}" aria-hidden="true">${escapeHtml(w2Initials(c.name))}</span>
+      <span class="ag-job-text"><b>${escapeHtml(c.name)}</b><small>${escapeHtml(
+        c.status === "active" ? `${courtPlanText(c)}${c.visible ? "" : " · đang ẩn"}` : [c.legal_name ? "Đã có giấy tờ" : "", `${c.courts || "?"} sân`, c.area].filter(Boolean).join(" · ")
+      )}</small></span>${right}</button>`;
+  }
+
+  function courtFormHtml(c) {
+    const v = c || { name: "", legal_name: "", tax_code: "", address: "", area: "", maps_url: "", phone: "", courts: 4, plan: "per_use", plan_price: 15000, plan_until: "", contract_on: "", price_board: [] };
+    const f = (name, label, value, type = "text", extra = "") =>
+      `<label class="admin-field"><span>${label}</span><input type="${type}" name="${name}" value="${escapeHtml(value == null ? "" : String(value))}" ${extra} /></label>`;
+    const rows = (v.price_board.length ? v.price_board : [{ from: "05:00", to: "17:00", price: "", days: "all" }]).concat(adminState.courtExtra ? [{ from: "17:00", to: "22:00", price: "", days: "all" }] : []);
+    const dayOpt = (sel) => [["all", "Mọi ngày"], ["weekday", "T2–T6"], ["weekend", "T7, CN"]].map(([k, t]) => `<option value="${k}" ${sel === k ? "selected" : ""}>${t}</option>`).join("");
+    return `<form class="ag-w2-form" data-ct-form="${c ? c.id : 0}">
+      ${f("name", "Tên sân (hiện cho nhóm)", v.name, "text", 'maxlength="80" required')}
+      ${f("legal_name", "Tên pháp lý / tên chủ hộ kinh doanh (bên bán)", v.legal_name, "text", 'maxlength="120"')}
+      ${f("tax_code", "Mã số thuế / số đăng ký hộ kinh doanh", v.tax_code, "text", 'maxlength="20"')}
+      ${f("address", "Địa chỉ", v.address, "text", 'maxlength="160"')}
+      ${f("area", "Khu vực (quận / phường)", v.area, "text", 'maxlength="60"')}
+      ${f("maps_url", "Link Google Maps", v.maps_url, "url")}
+      ${f("phone", "Số điện thoại quầy", v.phone, "tel", 'maxlength="20"')}
+      ${f("courts", "Số sân", v.courts, "number", 'min="1" max="60"')}
+      <label class="admin-field"><span>Gói</span><select name="plan"><option value="per_use" ${v.plan === "per_use" ? "selected" : ""}>Theo lượt sân xác nhận</option><option value="month" ${v.plan === "month" ? "selected" : ""}>Gói tháng</option><option value="" ${!v.plan ? "selected" : ""}>Chưa chọn</option></select></label>
+      ${f("plan_price", "Giá gói (đ / lượt hoặc đ / tháng)", v.plan_price, "number", 'min="0" step="1000"')}
+      ${f("plan_until", "Gói tháng trả tới ngày", v.plan_until, "date")}
+      ${f("contract_on", "Ngày ký hợp đồng", v.contract_on, "date")}
+      <p class="ag-note">Bảng giá niêm yết — gõ đúng theo ảnh chụp bảng giá ở sân (đ / giờ)</p>
+      ${rows
+        .map(
+          (r, i) => `<div class="ag-w2-item">
+            <input type="time" name="from_${i}" value="${escapeHtml(r.from || "")}" aria-label="Từ giờ" />
+            <input type="time" name="to_${i}" value="${escapeHtml(r.to || "")}" aria-label="Đến giờ" />
+            <input type="number" name="price_${i}" value="${r.price || ""}" placeholder="đ / giờ" min="10000" step="1000" aria-label="Giá mỗi giờ" />
+            <select name="days_${i}" aria-label="Ngày">${dayOpt(r.days)}</select></div>`
+        )
+        .join("")}
+      <div class="ag-w2-btns"><button type="button" class="ag-pill" data-ct-add-row>+ Thêm khung giờ</button><button type="button" class="ag-pill" data-ct-cancel>Huỷ</button><button type="submit" class="ag-pill ag-go">Lưu sân</button></div>
+    </form>`;
+  }
+
+  function courtsPageHtml() {
+    const d = adminState.courts;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const off = d.enabled ? "" : '<p class="ag-note">Công tắc “Sân đối tác” đang tắt (Cài đặt → Công tắc tính năng) — nhóm chưa thấy giờ trống nào, sân chưa bật được.</p>';
+    if (adminState.courtNew || adminState.courtEdit) {
+      const c = adminState.courtEdit ? d.courts.find((x) => x.id === adminState.courtEdit) : null;
+      return `<div class="ag-subpage">${off}<h3 class="ag-section-title">${c ? `Sửa · ${escapeHtml(c.name)}` : "Sân mới"}</h3><div class="ag-jobs ag-w2-pad">${courtFormHtml(c)}</div>
+        <p class="ag-job-foot">Ký hợp đồng với sân trước (bên bán là sân: tên pháp lý, mã số thuế hiện cho người giữ sân). Bảng giá gõ theo ảnh chụp ở sân — giờ trống đăng cao hơn bảng này không bao giờ hiện.</p></div>`;
+    }
+    const active = d.courts.filter((c) => c.status === "active");
+    const review = d.courts.filter((c) => c.status !== "active" || c.pending_owner || (c.bank.account_no && c.bank.status !== "ok"));
+    const areas = [...new Set(active.map((c) => c.area).filter(Boolean))].slice(0, 3).join(", ");
+    const held = active.reduce((n, c) => n + (c.month.held || 0), 0);
+    const open = (c) =>
+      adminState.courtOpen === c.id ? `<div class="ag-tube-detail">${courtChecks(c)}${courtActsHtml(c)}</div>` : "";
+    const stale = (d.stale || [])
+      .map(
+        (h) => `<div class="ag-job"><span class="ag-job-ico is-amber">${iconImg("court-clock")}</span>
+        <span class="ag-job-text"><b>${escapeHtml(h.court_name)} · mã ${escapeHtml(h.code)}</b><small>${escapeHtml(h.name)} · ${escapeHtml(h.phone)} · báo đã chuyển ${vnd(h.deposit)} lúc ${escapeHtml(String(h.claimed_at).slice(11, 16))} ${escapeHtml(w2Dm(h.claimed_at))}</small></span>
+        <span class="ag-tag is-wait">${h.reported_at ? "Người giữ báo" : "Quá 30′"}</span></div>`
+      )
+      .join("");
+    return `<div class="ag-subpage">${off}
+      <div class="ag-kpis ag-w2-kpis"><div class="ag-kpi ag-glass"><small>Sân đang chạy</small><b>${active.length}</b><em>${escapeHtml(areas || "—")}</em></div>
+        <div class="ag-kpi ag-glass"><small>Sân xác nhận</small><b>${held}</b><em>lượt giữ chỗ tháng này</em></div></div>
+      ${stale ? `<h3 class="ag-section-title">Báo chuyển chưa được xác nhận · ${d.stale.length}</h3><div class="ag-jobs">${stale}</div>
+        <p class="ag-job-foot">Người giữ đã báo chuyển mà sân chưa bấm “Đã nhận tiền”. Lượt này không tự huỷ — gọi sân xem tiền đã về chưa.</p>` : ""}
+      ${review.length ? `<h3 class="ag-section-title">Cần bạn xem · ${review.length}</h3><div class="ag-jobs">${review
+        .map((c) => `${courtRowHtml(c, `<span class="ag-tag is-wait">${c.status === "active" ? "Cần xem" : c.status === "paused" ? "Tạm dừng" : "Chưa bật"}</span>`)}<div class="ag-tube-detail">${courtChecks(c)}${courtActsHtml(c)}</div>`)
+        .join("")}</div>` : ""}
+      ${active.length ? `<h3 class="ag-section-title">Đang chạy · ${active.length}</h3><div class="ag-jobs">${active
+        .filter((c) => !review.includes(c))
+        .map((c) => `${courtRowHtml(c, `<span class="ag-ct-num">${c.month.held}<small>xác nhận</small></span>`)}${open(c)}`)
+        .join("")}</div>` : ""}
+      <div class="ag-w2-btns ag-ct-btns"><button type="button" class="ag-pill ag-go" data-ct-new>+ Sân mới</button></div>
+      <p class="ag-job-foot">Giá gạch phải là giá niêm yết. Sân đăng giá cao hơn ảnh bảng giá thì app không hiện tin. Sân không thấy tên nhóm nào xem tin, chỉ thấy người đã xin giữ và số điện thoại người đó đồng ý gửi. Tiền giữ sân vào thẳng tài khoản của sân — SmashPay không giữ tiền.</p>
+    </div>`;
+  }
+
+  async function saveCourtForm(form) {
+    const fd = new FormData(form);
+    const board = [];
+    for (let i = 0; i < 8; i += 1) {
+      if (!fd.has(`from_${i}`)) break;
+      const price = Number(fd.get(`price_${i}`)) || 0;
+      if (price) board.push({ from: fd.get(`from_${i}`), to: fd.get(`to_${i}`), price, days: fd.get(`days_${i}`) || "all" });
+    }
+    const body = {
+      name: String(fd.get("name") || "").trim(),
+      legal_name: String(fd.get("legal_name") || "").trim(),
+      tax_code: String(fd.get("tax_code") || "").trim(),
+      address: String(fd.get("address") || "").trim(),
+      area: String(fd.get("area") || "").trim(),
+      maps_url: String(fd.get("maps_url") || "").trim(),
+      phone: String(fd.get("phone") || "").trim(),
+      courts: Number(fd.get("courts")) || 0,
+      plan: String(fd.get("plan") || ""),
+      plan_price: Number(fd.get("plan_price")) || 0,
+      plan_until: String(fd.get("plan_until") || ""),
+      contract_on: String(fd.get("contract_on") || ""),
+      price_board: board,
+    };
+    const id = Number(form.dataset.ctForm);
+    try {
+      const saved = await adminFetch(id ? `/api/admin/courts/${id}` : "/api/admin/courts", { method: id ? "PUT" : "POST", body: JSON.stringify(body) });
+      adminState.courtNew = false;
+      adminState.courtEdit = 0;
+      adminState.courtExtra = false;
+      adminState.courtOpen = saved.id;
+      showToast("Đã lưu sân");
+      await loadCourtsAdmin();
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  const COURT_ASK = {
+    approve: "Bật sân này? Giờ trống sân đăng sẽ hiện cho nhóm có người đang chờ.",
+    pause: "Tạm dừng sân? Giờ trống của sân ẩn ngay; lượt đã giữ vẫn giữ.",
+    rotate: "Đổi link trang sân? Link cũ hết dùng ngay — gửi link mới cho chủ sân.",
+    owner_ok: "Đúng là chủ sân? Từ giờ tài khoản này mở được trang sân (thấy số điện thoại người giữ).",
+    owner_no: "Không phải chủ sân? Yêu cầu bị bỏ.",
+    bank_ok: "Đã gọi sân hỏi lại số tài khoản này? Khách sẽ chuyển tiền thẳng vào đây.",
+  };
+
+  function onCourtsAdminClick(e) {
+    if (adminState.page !== "courts") return false;
+    const t = e.target;
+    if (t.closest("[data-ct-new]")) {
+      adminState.courtNew = true;
+      adminState.courtEdit = 0;
+      adminState.courtExtra = false;
+      return renderTodoPanel();
+    }
+    if (t.closest("[data-ct-cancel]")) {
+      adminState.courtNew = false;
+      adminState.courtEdit = 0;
+      return renderTodoPanel();
+    }
+    if (t.closest("[data-ct-add-row]")) {
+      adminState.courtExtra = true;
+      return renderTodoPanel();
+    }
+    const edit = t.closest("[data-ct-edit]");
+    if (edit) {
+      adminState.courtEdit = Number(edit.dataset.ctEdit);
+      adminState.courtExtra = false;
+      return renderTodoPanel();
+    }
+    const copy = t.closest("[data-ct-copy]");
+    if (copy) {
+      const c = adminState.courts.courts.find((x) => x.id === Number(copy.dataset.ctCopy));
+      if (!c) return;
+      const link = `${location.origin}/?san=${c.token}`;
+      (navigator.clipboard?.writeText ? navigator.clipboard.writeText(link) : Promise.reject())
+        .then(() => showToast("Đã chép link trang sân — chỉ gửi cho chủ sân"))
+        .catch(() => window.prompt("Link trang sân (chỉ gửi cho chủ sân):", link));
+      return;
+    }
+    const act = t.closest("[data-ct-act]");
+    if (act) {
+      const action = act.dataset.ctAct;
+      if (COURT_ASK[action] && !confirm(COURT_ASK[action])) return;
+      act.disabled = true;
+      adminFetch(`/api/admin/courts/${act.dataset.ctId}/${action}`, { method: "POST", body: "{}" })
+        .then(() => loadCourtsAdmin())
+        .catch((err) => {
+          act.disabled = false;
+          showAdminError(err.message);
+        });
+      return;
+    }
+    const row = t.closest("[data-ct-open]");
+    if (row) {
+      const id = Number(row.dataset.ctOpen);
+      adminState.courtOpen = adminState.courtOpen === id ? 0 : id;
+      return renderTodoPanel();
+    }
+    return false;
   }
 
   function challengeFormHtml(ch) {
@@ -1451,8 +1718,9 @@
   function renderTodoPanel() {
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
-    if (adminState.page === "tubes" || adminState.page === "challenge" || adminState.page === "groupbuy") {
-      panel.innerHTML = adminState.page === "tubes" ? tubesPageHtml() : adminState.page === "challenge" ? challengePageHtml() : groupBuyPageHtml();
+    if (["tubes", "challenge", "groupbuy", "courts"].includes(adminState.page)) {
+      panel.innerHTML =
+        adminState.page === "tubes" ? tubesPageHtml() : adminState.page === "challenge" ? challengePageHtml() : adminState.page === "courts" ? courtsPageHtml() : groupBuyPageHtml();
       updateAdminHeading();
       return;
     }
@@ -4163,6 +4431,7 @@
       const page = e.target.closest("[data-admin-page]");
       if (page) return openAdminPage(page.dataset.adminPage);
       if (e.target.closest("[data-admin-page-back]")) return closeAdminPage();
+      if (onCourtsAdminClick(e) !== false) return;
       if (onWave2AdminClick(e) !== false) return;
       const tubeBtn = e.target.closest("[data-tube-act]");
       if (tubeBtn) return tubeAct(tubeBtn);
@@ -4193,6 +4462,11 @@
     shell.addEventListener("submit", (e) => {
       const ch = e.target.closest("[data-ch-form]");
       const gb = e.target.closest("[data-gb-form]");
+      const ct = e.target.closest("[data-ct-form]");
+      if (ct) {
+        e.preventDefault();
+        return saveCourtForm(ct);
+      }
       if (!ch && !gb) return;
       e.preventDefault();
       if (ch) saveChallengeForm(ch);

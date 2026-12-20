@@ -113,6 +113,8 @@ def _missing(partner) -> List[str]:
         out.append("mã số thuế hoặc số đăng ký hộ kinh doanh")
     if not partner["contract_on"]:
         out.append("ngày ký hợp đồng")
+    if partner["plan"] not in ("month", "per_use"):
+        out.append("gói của sân (tháng hoặc theo lượt)")
     if not co.clean_board(_json(partner["price_board"], [])):
         out.append("bảng giá niêm yết (ảnh chụp ở sân)")
     if not partner["account_id"]:
@@ -266,6 +268,7 @@ def _slot_view(s, partner=None) -> Dict[str, Any]:
             "address": partner["address"],
             "area": partner["area"],
             "maps_url": partner["maps_url"],
+            "zalo": bool(partner["zalo"]),
             "legal_name": partner["legal_name"],
             "tax_code": partner["tax_code"],
         }
@@ -730,6 +733,7 @@ def court_hold_action(
                 (_now_text(), "court_no_money: " + reason, hold_id),
             )
             _free_slot(cur, h["slot_id"])
+            _unlink_from_signup(cur, h)
         elif action == "no_show":
             if status != "held":
                 raise HTTPException(status_code=409, detail="Chỉ ghi vắng cho sân đã giữ.")
@@ -747,6 +751,7 @@ def court_hold_action(
                 (_now_text(), "court: " + reason, hold_id),
             )
             _free_slot(cur, h["slot_id"])
+            _unlink_from_signup(cur, h)
         record_monetization_event(cur, "court_hold", "court_" + action, h["group_id"])
     return court_page(token, request)
 
@@ -789,6 +794,12 @@ def court_offers(signup_id: int = Query(...), access: Dict[str, Any] = Depends(r
             p = partners[int(slot["partner_id"])]
             view = _slot_view(slot, p)
             view["same_venue"] = co.same_place(s["venue"], p["name"], p["address"])
+            booking = co.clean_booking(_json(p["booking"], {}))
+            # What the court asks before the player sends anything (ST2b); the server works it out
+            # again when asked, with the player's own record (S4).
+            view["pay"] = co.payment(booking, view["amount"], _is_new(cur, p))
+            view["cancel_hours"] = booking["cancel_hours"]
+            view["refund"] = booking["refund"]
             out.append(view)
         if out:
             marks = ",".join("?" * len(out))
@@ -885,6 +896,24 @@ def _my_hold(cur, hold_id: int, account_id: int):
     return h
 
 
+def _unlink_from_signup(cur, h) -> None:
+    """A court that was added to a sheet and then fell through: its price leaves the sheet's
+    plan (no "Sân thêm" cost on the session). The seats stay — the host decides who goes."""
+    if not h["added_to_signup"] or not h["signup_id"]:
+        return
+    cur.execute("SELECT price_plan FROM signups WHERE id = ?", (h["signup_id"],))
+    row = cur.fetchone()
+    if not row:
+        return
+    plan = _json(row["price_plan"], {})
+    extra = plan.get("extra_courts") if isinstance(plan.get("extra_courts"), list) else []
+    kept = [x for x in extra if not (isinstance(x, dict) and int(x.get("hold_id") or 0) == int(h["id"]))]
+    if len(kept) == len(extra):
+        return
+    plan["extra_courts"] = kept
+    cur.execute("UPDATE signups SET price_plan = ? WHERE id = ?", (json.dumps(plan, ensure_ascii=False), h["signup_id"]))
+
+
 @router.post("/api/courts/holds/{hold_id}/{action}")
 def hold_player_action(hold_id: int, action: Literal["paid", "cancel", "report"], request: Request):
     _gate()
@@ -901,6 +930,7 @@ def hold_player_action(hold_id: int, action: Literal["paid", "cancel", "report"]
                 raise HTTPException(status_code=409, detail="Lượt này đã xong.")
             cur.execute("UPDATE court_holds SET status = 'cancelled', closed_at = ?, close_reason = 'player' WHERE id = ?", (_now_text(), hold_id))
             _free_slot(cur, h["slot_id"])
+            _unlink_from_signup(cur, h)
         elif action == "report":
             # "Sân không trả lời": the site owner sees it on the court list (S2).
             if h["status"] != "paid_claimed":
@@ -927,8 +957,10 @@ def signup_court_add(signup_id: int, body: CourtAddIn, request: Request, access:
     with db_cursor() as cur:
         s = _signup_of(cur, signup_id, access["group_id"])
         h = _my_hold(cur, body.hold_id, account_id)
-        if int(h["signup_id"] or 0) != signup_id or h["status"] not in ("held", "paid_claimed", "confirmed"):
-            raise HTTPException(status_code=409, detail="Sân này chưa được giữ cho lịch này.")
+        if int(h["signup_id"] or 0) != signup_id or h["status"] != "held":
+            # Seats open only once the court is really held: a court not yet paid for or not yet
+            # confirmed can still fall through, and people moved up would have nowhere to play.
+            raise HTTPException(status_code=409, detail="Sân này chưa được giữ cho lịch này — chờ sân xác nhận đã giữ.")
         if h["added_to_signup"]:
             raise HTTPException(status_code=409, detail="Sân này đã được thêm vào lịch rồi.")
         waiting_before = {e["id"] for e in routes_signups._entries(cur, dict(s))["waitlist"]}

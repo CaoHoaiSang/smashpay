@@ -451,3 +451,17 @@ html[data-theme="dark"] #admin-shell .ag-checks li.w::before { background: var(-
 #admin-shell .ag-w2-item input { min-width: 0; }
 #admin-shell .ag-subpage .ag-chips { display: flex; gap: 6px; overflow-x: auto; margin: 4px 0 2px; scrollbar-width: none; }
 #admin-shell .ag-w2-more > summary::before, #admin-shell .ag-w2-more > summary::after { content: none !important; display: none !important; }
+
+/* Đợt 3 — Sân đối tác (mẫu ST6, 20/12/2026) */
+#admin-shell .ag-ct-checks { list-style: none; margin: 0; padding: 4px 14px 12px 62px; }
+.ag-ct-checks li { position: relative; padding: 4px 0 4px 26px; font-size: 13.5px; line-height: 1.4; }
+.ag-ct-checks li::before { content: "✓"; position: absolute; left: 0; top: 4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 900; background: var(--mint-bg); color: var(--mint-text); }
+.ag-ct-checks li.is-w::before { content: "!"; background: #fff1cf; color: #7a5200; }
+#admin-shell .ag-ct-act { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 14px 14px 62px; }
+#admin-shell .ag-ct-act .ag-pill { justify-content: center; }
+#admin-shell .ag-ct-act .ag-pill:disabled { opacity: 0.45; cursor: default; }
+.ag-ct-num { margin-left: auto; flex: none; text-align: right; font-size: 15px; font-weight: 800; }
+.ag-ct-num small { display: block; font-size: 11.5px; font-weight: 650; color: var(--text-2); }
+.ag-ct-btns { margin: 12px 0 0; }
+.ag-ct-btns .ag-pill { flex: 1; justify-content: center; }
+html[data-theme="dark"] .ag-ct-checks li.is-w::before { background: rgba(255, 196, 70, 0.18); color: #ffd98a; }
