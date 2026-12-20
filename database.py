@@ -235,6 +235,7 @@ def init_db() -> None:
         _ensure_court_photo_tables(cur)
         _ensure_court_place_tables(cur)
         _ensure_potential_tables(cur)
+        _ensure_anonymous_events(cur)
         _attach_legacy_rows(cur)
 
 
@@ -485,6 +486,18 @@ def _ensure_court_photo_tables(cur) -> None:
     cols = {r[1] for r in cur.fetchall()}
     if cols and "amenities" not in cols:
         cur.execute("ALTER TABLE partners ADD COLUMN amenities TEXT NOT NULL DEFAULT ''")
+
+
+def _ensure_anonymous_events(cur) -> None:
+    """20/12/2026: usage events keep no group (monetization.GROUP_LINKED_EVENTS are the only
+    exceptions). Older rows lose their group too; cheap and idempotent."""
+    from monetization import GROUP_LINKED_EVENTS
+
+    marks = ",".join("?" for _ in GROUP_LINKED_EVENTS)
+    cur.execute(
+        f"UPDATE monetization_events SET group_id = NULL WHERE group_id IS NOT NULL AND event_type NOT IN ({marks})",
+        tuple(sorted(GROUP_LINKED_EVENTS)),
+    )
 
 
 def _ensure_potential_tables(cur) -> None:

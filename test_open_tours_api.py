@@ -635,8 +635,12 @@ def test_referee_scores_and_may_fix_only_their_own_recent_score(monkeypatch):
         assert _ref_score(client, ref, men, final["no"], 21, 15).status_code == 409
         assert _ref_call(client, ref, men, final["no"], 1).status_code == 409
         with db_cursor() as cur:
+            # Usage events are plain counts (20/12/2026), never tied to the group.
             cur.execute(
-                "SELECT target_id, COUNT(*) AS n FROM monetization_events WHERE event_type = 'open_tour_ref' AND group_id = ? GROUP BY target_id",
+                "SELECT COUNT(*) AS n FROM monetization_events WHERE event_type = 'open_tour_ref' AND group_id = ?",
                 (tour_group(cur, tour["token"]),),
             )
-            assert {r["target_id"]: r["n"] for r in cur.fetchall()} == {"link": 1, "score": 2}
+            assert cur.fetchone()["n"] == 0
+            cur.execute("SELECT target_id, COUNT(*) AS n FROM monetization_events WHERE event_type = 'open_tour_ref' GROUP BY target_id")
+            got = {r["target_id"]: r["n"] for r in cur.fetchall()}
+            assert got.get("link", 0) >= 1 and got.get("score", 0) >= 2

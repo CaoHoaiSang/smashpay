@@ -56,6 +56,7 @@ REJECT_REASONS = (
     ("wrong", "Không phải sân này"),
     ("text", "Có chữ"),
     ("wc_inside", "Chụp trong buồng vệ sinh"),
+    ("plate", "Có biển số xe"),  # 20/12/2026: a licence plate is someone's personal data
 )
 REJECT_REASON_KEYS = tuple(k for k, _ in REJECT_REASONS)
 
