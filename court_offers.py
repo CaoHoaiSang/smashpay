@@ -35,6 +35,8 @@ PHONE_KEEP_DAYS = 30
 SEATS_PER_COURT = 4
 MAX_BOARD_ROWS = 8
 MAX_SLOT_HOURS = 6
+BOOK_MINUTES = 120  # a group's evening when the form has no end time
+MIN_SHOW_MINUTES = 60  # a leftover piece shorter than this is not shown to players
 HIDE_BEFORE_MINUTES = (0, 15, 30, 60, 120)
 
 PAY_MODES = ("venue", "deposit", "full")
@@ -357,33 +359,95 @@ def place_matches(query: str, name: str, address: str, area: str = "") -> int:
 PARTS = {"morning": (5 * 60, 12 * 60), "afternoon": (12 * 60, 17 * 60), "evening": (17 * 60, 24 * 60)}
 
 
+def book_window(slot_start: str, slot_end: str, want_start: str, want_end: str = "") -> Tuple[str, str]:
+    """Cách A (chủ web chọn 20/12/2026): a group books its own hours inside a longer free window,
+    not the whole window — the rest stays open for other groups. The hours keep their length and
+    move inside the window as little as possible (19:00–21:00 in 19:30–21:30 → 19:30–21:30); a
+    window no longer than the group's evening is booked whole."""
+    a, b = _hm(slot_start), _hm(slot_end)
+    if a is None or b is None or b <= a:
+        return slot_start, slot_end  # past midnight: never split
+    g0 = _hm(want_start)
+    if g0 is None:
+        return slot_start, slot_end
+    g1 = _hm(want_end) if want_end else None
+    if g1 is None:
+        g1 = g0 + BOOK_MINUTES
+    elif g1 <= g0:
+        g1 += 24 * 60
+    length = g1 - g0
+    if length >= b - a:
+        return slot_start, slot_end
+    start = min(max(g0, a), b - length)
+    return hm_text(start), hm_text(start + length)
+
+
+def split_rest(slot_start: str, slot_end: str, part_start: str, part_end: str) -> List[Tuple[str, str]]:
+    """The pieces of a free window left open around the booked part (before, after)."""
+    a, b, p0, p1 = _hm(slot_start), _hm(slot_end), _hm(part_start), _hm(part_end)
+    if None in (a, b, p0, p1) or b <= a or not (a <= p0 < p1 <= b):
+        return []
+    out = []
+    if p0 > a:
+        out.append((slot_start, part_start))
+    if p1 < b:
+        out.append((part_end, slot_end))
+    return out
+
+
+def inside(start: str, end: str, outer_start: str, outer_end: str) -> bool:
+    a, b, o0, o1 = _hm(start), _hm(end), _hm(outer_start), _hm(outer_end)
+    return None not in (a, b, o0, o1) and o0 <= a and b <= o1
+
+
+def moved_hide_at(hide_at: str, day: str, old_start: str, new_start: str) -> str:
+    """A piece of a window hides the same time before its own start as the window did."""
+    hide, old, new = _at(hide_at) if hide_at else None, starts_at(day, old_start), starts_at(day, new_start)
+    if not hide or not old or not new:
+        return hide_at or ""
+    return (new - (old - hide)).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _bookable(s: Dict[str, Any], now: datetime) -> bool:
     if s.get("status") != "open":
+        return False
+    a, b = _hm(s.get("start")), _hm(s.get("end"))
+    if a is not None and b is not None and b > a and b - a < MIN_SHOW_MINUTES:
         return False
     begin = starts_at(s["day"], s["start"])
     hide_at = _at(s.get("hide_at")) if s.get("hide_at") else None
     return bool(begin) and begin > now and not (hide_at and now >= hide_at)
 
 
-def search_slots(slots: List[Dict[str, Any]], day: str, now: datetime, part: str = "", at: str = "", window_minutes: int = 90) -> List[Dict[str, Any]]:
-    """SS3 Sân trống: open slots on `day` that start in the chosen part of the day, or within
-    `window_minutes` of `at` ("Tự chọn"); nothing past or already hidden. Earliest first."""
+def search_slots(
+    slots: List[Dict[str, Any]], day: str, now: datetime, part: str = "", at: str = "", window_minutes: int = 90, until: str = ""
+) -> List[Dict[str, Any]]:
+    """SS3 Sân trống: open slots on `day` that start in the chosen part of the day (or reach an
+    hour into it), or within `window_minutes` of `at` ("Tự chọn") or around it; nothing past or
+    already hidden. Each carries the hours a group would book (Cách A: `book_start`–`book_end`,
+    `until` = the group's end when known, else two hours). Earliest first."""
     want = _hm(at) if at else None
     lo, hi = PARTS.get(part, (0, 24 * 60))
     out = []
     for s in slots:
         if s.get("day") != day or not _bookable(s, now):
             continue
-        begin = _hm(s["start"])
-        if begin is None:
+        begin, finish = _hm(s["start"]), _hm(s["end"])
+        if begin is None or finish is None:
             continue
+        if finish <= begin:
+            finish += 24 * 60
         if want is not None:
-            if abs(begin - want) > window_minutes:
+            if abs(begin - want) > window_minutes and not begin <= want < finish:
                 continue
-        elif not lo <= begin < hi:
-            continue
-        out.append(s)
-    out.sort(key=lambda s: (s["start"], int(s.get("price") or 0)))
+            from_ = at
+        else:
+            if min(finish, hi) - max(begin, lo) < min(60, finish - begin):
+                continue
+            from_ = hm_text(max(begin, lo))
+        w0, w1 = book_window(s["start"], s["end"], from_, until)
+        out.append(dict(s, book_start=w0, book_end=w1))
+    out.sort(key=lambda s: (s["book_start"], int(s.get("price") or 0)))
     return out
 
 
@@ -409,7 +473,8 @@ def overlap_offers(slots: List[Dict[str, Any]], day: str, start: str, end: str, 
             b += 24 * 60
         if min(b, g1) - max(a, g0) < need:
             continue
-        out.append(dict(s, shift=a - g0))
+        w0, w1 = book_window(s["start"], s["end"], start, end)
+        out.append(dict(s, shift=(_hm(w0) or 0) - g0, book_start=w0, book_end=w1))
     out.sort(key=lambda s: (abs(s["shift"]), s["start"], int(s.get("price") or 0)))
     return out
 

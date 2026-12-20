@@ -153,6 +153,71 @@ def _free_slot(cur, slot_id: int) -> None:
     )
     if int(cur.fetchone()["n"] or 0) == 0:
         cur.execute("UPDATE court_slots SET status = 'open' WHERE id = ? AND status = 'held'", (int(slot_id),))
+        _merge_slot(cur, int(slot_id))
+
+
+# ---------- Cách A: a group books its own hours inside a longer free window ----------
+
+def _split_slot(cur, slot_id: int, start: str, end: str, status: str) -> None:
+    """The court said yes (held) or no (full) to `start`–`end` inside a longer window: that part
+    keeps the slot's id and takes `status`, the rest is posted again as open pieces. Requests for
+    other hours of the window move to the piece they are in."""
+    cur.execute("SELECT * FROM court_slots WHERE id = ?", (int(slot_id),))
+    s = dict(cur.fetchone())
+    rest = co.split_rest(s["start"], s["end"], start, end)
+    if rest:
+        cur.execute(
+            "UPDATE court_slots SET start = ?, end = ?, hide_at = ? WHERE id = ?",
+            (start, end, co.moved_hide_at(s["hide_at"], s["day"], s["start"], start), s["id"]),
+        )
+        cur.execute("SELECT id, start, end FROM court_holds WHERE slot_id = ? AND status = 'requested'", (s["id"],))
+        asks = [dict(r) for r in cur.fetchall()]
+        for a, b in rest:
+            cur.execute(
+                """INSERT INTO court_slots (partner_id, day, court, start, end, list_price, price, hide_at, status, views,
+                    created_at, auto, split_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, ?, ?, ?)""",
+                (
+                    s["partner_id"], s["day"], s["court"], a, b, s["list_price"], s["price"],
+                    co.moved_hide_at(s["hide_at"], s["day"], s["start"], a), _now_text(), int(s.get("auto") or 0), s["id"],
+                ),
+            )
+            piece = cur.lastrowid
+            for h in asks:
+                if co.inside(h["start"], h["end"], a, b):
+                    cur.execute("UPDATE court_holds SET slot_id = ? WHERE id = ?", (piece, h["id"]))
+    cur.execute("UPDATE court_slots SET status = ? WHERE id = ?", (status, s["id"]))
+
+
+def _merge_slot(cur, slot_id: int) -> None:
+    """A part that is open again joins the open pieces it was cut from (never two posts the
+    court made apart). Live requests on a joined piece follow it."""
+    while True:
+        cur.execute("SELECT * FROM court_slots WHERE id = ?", (int(slot_id),))
+        s = cur.fetchone()
+        if not s or s["status"] != "open" or "split_of" not in s.keys():
+            return
+        cur.execute(
+            """SELECT * FROM court_slots WHERE partner_id = ? AND day = ? AND court = ? AND status = 'open' AND id != ?
+                 AND price = ? AND list_price = ? AND (end = ? OR start = ?)
+                 AND (split_of = ? OR id = ? OR (split_of = ? AND split_of != 0)) ORDER BY id LIMIT 1""",
+            (s["partner_id"], s["day"], s["court"], s["id"], s["price"], s["list_price"], s["start"], s["end"], s["id"], s["split_of"], s["split_of"]),
+        )
+        n = cur.fetchone()
+        if not n:
+            return
+        keep, drop = (s, n) if s["id"] < n["id"] else (n, s)
+        start, end = min(s["start"], n["start"]), max(s["end"], n["end"])
+        cur.execute(
+            "UPDATE court_slots SET start = ?, end = ?, hide_at = ? WHERE id = ?",
+            (start, end, co.moved_hide_at(keep["hide_at"], keep["day"], keep["start"], start), keep["id"]),
+        )
+        cur.execute(
+            f"UPDATE court_holds SET slot_id = ? WHERE slot_id = ? AND status IN ({','.join('?' * len(co.LIVE))})",
+            (keep["id"], drop["id"], *co.LIVE),
+        )
+        cur.execute("UPDATE court_slots SET split_of = ? WHERE split_of = ?", (keep["id"], drop["id"]))
+        cur.execute("UPDATE court_slots SET status = 'gone' WHERE id = ?", (drop["id"],))
+        slot_id = keep["id"]
 
 
 def _sweep(cur) -> None:
@@ -759,8 +824,9 @@ def court_hold_action(
                 cur.execute("UPDATE court_holds SET status = 'confirmed', confirmed_at = ?, pay_deadline = ? WHERE id = ?", (_now_text(), due, hold_id))
             else:
                 cur.execute("UPDATE court_holds SET status = 'held', confirmed_at = ?, held_at = ? WHERE id = ?", (_now_text(), _now_text(), hold_id))
-            cur.execute("UPDATE court_slots SET status = 'held' WHERE id = ?", (h["slot_id"],))
-            # One court-hour, one player: the other requests for it are answered at once.
+            _split_slot(cur, h["slot_id"], h["start"], h["end"], "held")
+            # One court-hour, one player: the other requests for it are answered at once
+            # (requests for the rest of a longer window moved to their own piece above).
             cur.execute(
                 "UPDATE court_holds SET status = 'declined', closed_at = ?, close_reason = 'taken' WHERE slot_id = ? AND status = 'requested' AND id != ?",
                 (_now_text(), h["slot_id"], hold_id),
@@ -769,7 +835,14 @@ def court_hold_action(
             if status != "requested":
                 raise HTTPException(status_code=409, detail="Lượt này không còn chờ sân trả lời.")
             cur.execute("UPDATE court_holds SET status = 'declined', closed_at = ?, close_reason = 'full' WHERE id = ?", (_now_text(), hold_id))
-            cur.execute("UPDATE court_slots SET status = 'full' WHERE id = ? AND status = 'open'", (h["slot_id"],))
+            cur.execute("SELECT status FROM court_slots WHERE id = ?", (h["slot_id"],))
+            if (cur.fetchone() or {"status": ""})["status"] == "open":
+                # Only these hours are taken; the rest of a longer window stays open (Cách A).
+                _split_slot(cur, h["slot_id"], h["start"], h["end"], "full")
+                cur.execute(
+                    "UPDATE court_holds SET status = 'declined', closed_at = ?, close_reason = 'full' WHERE slot_id = ? AND status = 'requested'",
+                    (_now_text(), h["slot_id"]),
+                )
         elif action == "received":
             if status not in ("confirmed", "paid_claimed"):
                 raise HTTPException(status_code=409, detail="Lượt này không chờ tiền.")
@@ -828,6 +901,12 @@ def _offer_view(cur, slot: Dict[str, Any], p) -> Dict[str, Any]:
     from api.routes_court_photos import offer_photos  # imported late: it imports this module
 
     view = _slot_view(slot, p)
+    if slot.get("book_start") and (slot["book_start"], slot["book_end"]) != (slot["start"], slot["end"]):
+        # Cách A: the group pays for its own hours; start / end stay the court's free window.
+        view["book_start"], view["book_end"] = slot["book_start"], slot["book_end"]
+        view["amount"] = co.amount_for(slot["price"], slot["book_start"], slot["book_end"])
+        view["list_amount"] = co.amount_for(slot["list_price"], slot["book_start"], slot["book_end"])
+        view["hours"] = co.hours_of(slot["book_start"], slot["book_end"])
     booking = co.clean_booking(_json(p["booking"], {}))
     # What the court asks before the player sends anything (ST2b); the server works it out
     # again when asked, with the player's own record (S4).
@@ -899,6 +978,7 @@ def court_search(
     day: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$"),
     part: Literal["", "morning", "afternoon", "evening"] = "",
     at: str = Query("", pattern=r"^(\d{2}:\d{2})?$"),
+    until: str = Query("", pattern=r"^(\d{2}:\d{2})?$"),
 ):
     """SS3 Khám phá → Sân trống: empty court-hours of every court players can see, on one day
     (today to 7 days ahead), for one part of the day or near a time. The phone sorts them (giờ,
@@ -926,7 +1006,7 @@ def court_search(
             f"SELECT * FROM court_slots WHERE day = ? AND status = 'open' AND partner_id IN ({','.join('?' * len(partners))})",
             (when.isoformat(), *partners),
         )
-        slots = co.search_slots([dict(r) for r in cur.fetchall()], when.isoformat(), now_vn(), part, at)[:60]
+        slots = co.search_slots([dict(r) for r in cur.fetchall()], when.isoformat(), now_vn(), part, at, until=until)[:60]
         out = [_offer_view(cur, s, partners[int(s["partner_id"])]) for s in slots]
         _count_views(cur, out)
         return {"enabled": True, "day": when.isoformat(), "slots": out, "areas": areas}
@@ -1015,7 +1095,10 @@ def ask_hold(body: CourtHoldIn, request: Request, background: BackgroundTasks, a
         why = co.limits(mine, now_vn())
         if why:
             raise HTTPException(status_code=409, detail=why)
-        amount = co.amount_for(slot["price"], slot["start"], slot["end"])
+        # Cách A: only the sheet's own hours of a longer free window are asked for.
+        _, _, want = str(sheet["starts_at"] or "").partition(" ")
+        start, end = co.book_window(slot["start"], slot["end"], want, (sheet["end_time"] if "end_time" in sheet.keys() else "") or "")
+        amount = co.amount_for(slot["price"], start, end)
         booking = co.clean_booking(_json(p["booking"], {}))
         pay = co.payment(booking, amount, _is_new(cur, p), co.strikes(mine, today_vn()))
         policy = {**booking, "mode": pay["mode"], "note": pay["note"]}
@@ -1034,7 +1117,7 @@ def ask_hold(body: CourtHoldIn, request: Request, background: BackgroundTasks, a
             """,
             (
                 code, slot["id"], p["id"], access["group_id"], body.signup_id, account_id, " ".join(body.name.split())[:40], phone,
-                slot["day"], slot["court"], slot["start"], slot["end"], slot["price"], amount, pay["deposit"],
+                slot["day"], slot["court"], start, end, slot["price"], amount, pay["deposit"],
                 json.dumps(policy, ensure_ascii=False), pay_note, _now_text(),
             ),
         )
@@ -1045,7 +1128,7 @@ def ask_hold(body: CourtHoldIn, request: Request, background: BackgroundTasks, a
         from api.routes_court_schedule import notify_new_hold
 
         # ST9: the court's phones hear of it at once (it has REPLY_MINUTES to answer).
-        background.add_task(notify_new_hold, int(p["id"]), slot["court"], slot["start"], slot["end"], slot["day"])
+        background.add_task(notify_new_hold, int(p["id"]), slot["court"], start, end, slot["day"])
         cur.execute("SELECT * FROM court_holds WHERE id = ?", (hid,))
         return _hold_view(cur, cur.fetchone(), "player")
 

@@ -37393,6 +37393,36 @@ function ctWhen(day, start, end) {
   return `${sdShortDay(day)} · ${start}–${end}`;
 }
 
+// Cách A (chủ web chọn 20/12/2026): a group books its own hours inside a longer free window —
+// same rule as court_offers.book_window on the server (keep the two in step).
+function courtBookWindow(slotStart, slotEnd, wantStart, wantEnd) {
+  const m = (t) => {
+    const x = /^(\d{2}):(\d{2})$/.exec(String(t || ""));
+    return x ? Number(x[1]) * 60 + Number(x[2]) : null;
+  };
+  const txt = (v) => `${String(Math.floor(v / 60)).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}`;
+  const a = m(slotStart);
+  const b = m(slotEnd);
+  const g0 = m(wantStart);
+  if (a === null || b === null || b <= a || g0 === null) return [slotStart, slotEnd];
+  let g1 = m(wantEnd);
+  if (g1 === null) g1 = g0 + 120;
+  else if (g1 <= g0) g1 += 24 * 60;
+  const len = g1 - g0;
+  if (len >= b - a) return [slotStart, slotEnd];
+  const s = Math.min(Math.max(g0, a), b - len);
+  return [txt(s), txt(s + len)];
+}
+
+// The hours an offer books, and the court's whole free window when it is longer.
+function courtBookTimes(o) {
+  return `${o.book_start || o.start}–${o.book_end || o.end}`;
+}
+
+function courtFreeNote(o) {
+  return o.book_start && (o.book_start !== o.start || o.book_end !== o.end) ? ` · sân trống ${o.start}–${o.end}` : "";
+}
+
 function ctPhone(phone) {
   const d = String(phone || "");
   return /^\d{10}$/.test(d) ? `${d.slice(0, 4)} ${d.slice(4, 7)} ${d.slice(7)}` : d;
@@ -37474,7 +37504,7 @@ function courtOffersHtml(s) {
     .map((o) => {
       const shift = Number(o.shift || 0);
       const late = shift > 0 ? ` · muộn ${shift} phút` : shift < 0 ? ` · sớm ${-shift} phút` : "";
-      return `<button type="button" class="sf-row" data-court-offer="${s.id}:${o.id}">${cphThumb(o.photos?.main)}<span class="sf-lbl">${escapeHtml(o.court)}<small>${escapeHtml(o.start)}–${escapeHtml(o.end)}${escapeHtml(late)} · ${escapeHtml(
+      return `<button type="button" class="sf-row" data-court-offer="${s.id}:${o.id}">${cphThumb(o.photos?.main)}<span class="sf-lbl">${escapeHtml(o.court)}<small>${escapeHtml(courtBookTimes(o))}${escapeHtml(late)}${escapeHtml(courtFreeNote(o))} · ${escapeHtml(
         courtOfferPhotoSub(o)
       )}</small></span>${ctPrice(`${vndShort(o.price)}/giờ`, o.list_price > o.price ? vndShort(o.list_price) : "")}<span class="sf-chev" aria-hidden="true">›</span></button>`;
     })
@@ -37634,8 +37664,9 @@ function renderVenuePick() {
   }
   pick.innerHTML = rows;
   const s = p ? venueState.slot : null;
+  const [bs, be] = s ? courtBookWindow(s.start, s.end, vpWhen().at, document.getElementById("input-signup-end")?.value || "") : ["", ""];
   after.innerHTML = s
-    ? `<div class="ss-box"><b>Đã chọn ${escapeHtml(s.court)} · ${escapeHtml(s.start)}–${escapeHtml(s.end)}</b> · ${vnd(s.price)}/giờ. Bấm tạo lịch thì app gửi luôn yêu cầu đặt sân; sân xác nhận thì lịch ghi “Đã đặt”.</div>`
+    ? `<div class="ss-box"><b>Đã chọn ${escapeHtml(s.court)} · ${escapeHtml(bs)}–${escapeHtml(be)}</b> · ${vnd(s.price)}/giờ. Bấm tạo lịch thì app gửi luôn yêu cầu đặt sân; sân xác nhận thì lịch ghi “Đã đặt”.</div>`
     : note;
   const btn = document.getElementById("btn-signup-create");
   if (btn) btn.textContent = s ? `Tạo lịch · gửi yêu cầu đặt ${s.court}` : "Tạo & gửi link";
@@ -37670,7 +37701,8 @@ function vpWhenChanged() {
   const s = venueState.slot;
   if (s) {
     const w = vpWhen();
-    if (w.day !== s.day || w.at !== s.start) {
+    const inWindow = w.at && w.at >= s.start && w.at < s.end;
+    if (w.day !== s.day || !inWindow) {
       venueState.slot = null;
       venueState.hold = null;
     }
@@ -37685,8 +37717,8 @@ function vpApplySlot(o, hold) {
     if (el) el.value = v;
   };
   set("input-signup-date", o.day);
-  set("input-signup-time", o.start);
-  set("input-signup-end", o.end);
+  set("input-signup-time", o.book_start || o.start);
+  set("input-signup-end", o.book_end || o.end);
   set("input-signup-venue", o.partner.name);
   if (!Number(document.getElementById("input-signup-courts")?.value || 0)) set("input-signup-courts", 1);
   venueState.partner = { id: o.partner.id, name: o.partner.name, address: o.partner.address || "" };
@@ -37751,7 +37783,7 @@ function onVenueClick(e) {
   }
   if (t.closest("[data-vp-find]")) {
     const w = vpWhen();
-    return openCourtFind({ mode: "form", day: w.day, at: w.at });
+    return openCourtFind({ mode: "form", day: w.day, at: w.at, until: document.getElementById("input-signup-end")?.value || "" });
   }
 }
 
@@ -37858,7 +37890,8 @@ function findRows() {
   const f = findState;
   let rows = (f.data?.slots || []).map((o) => ({ o, km: findKm(o), rank: o.photos?.rank ?? 2 }));
   if (f.sort === "near" && f.near && f.near !== "me") rows = rows.filter((r) => String(r.o.partner?.area || "") === f.near);
-  const byTime = (a, b) => (a.o.start < b.o.start ? -1 : a.o.start > b.o.start ? 1 : 0);
+  const at = (o) => o.book_start || o.start;
+  const byTime = (a, b) => (at(a.o) < at(b.o) ? -1 : at(a.o) > at(b.o) ? 1 : 0);
   rows.sort((a, b) => {
     if (f.sort === "price") return a.o.price - b.o.price || a.rank - b.rank || byTime(a, b);
     if (f.sort === "near" && f.near === "me") {
@@ -37926,8 +37959,8 @@ function courtFindHtml() {
       .map(({ o, km }) => {
         const dist = km == null ? "" : ` · ${km.toLocaleString("vi-VN", { maximumFractionDigits: 1, minimumFractionDigits: 1 })} km`;
         return `<button type="button" class="sf-row" data-sf-slot="${o.id}">${cphThumb(o.photos?.main)}<span class="sf-lbl">${escapeHtml(o.court)} · ${escapeHtml(ctShortName(o.partner.name))}<small>${escapeHtml(
-          o.start
-        )}–${escapeHtml(o.end)}${escapeHtml(dist)} · ${escapeHtml(courtOfferPhotoSub(o))}</small></span>${ctPrice(`${vndShort(o.price)}/giờ`, o.list_price > o.price ? vndShort(o.list_price) : "")}<span class="sf-chev" aria-hidden="true">›</span></button>`;
+          courtBookTimes(o)
+        )}${escapeHtml(dist)}${escapeHtml(courtFreeNote(o))} · ${escapeHtml(courtOfferPhotoSub(o))}</small></span>${ctPrice(`${vndShort(o.price)}/giờ`, o.list_price > o.price ? vndShort(o.list_price) : "")}<span class="sf-chev" aria-hidden="true">›</span></button>`;
       })
       .join("")}</div>`;
   const tie = { time: "Cùng giờ", price: "Cùng giá", near: "Cùng khoảng cách" }[f.sort] || "Cùng giờ";
@@ -37954,7 +37987,10 @@ function renderCourtFind() {
 async function loadCourtFind(force = false) {
   const f = findState;
   const params = new URLSearchParams({ day: findIso() });
-  if (f.part === "at" && f.at) params.set("at", f.at);
+  if (f.part === "at" && f.at) {
+    params.set("at", f.at);
+    if (f.until && f.at === f.ctx?.at) params.set("until", f.until);
+  }
   else if (f.part && f.part !== "at") params.set("part", f.part);
   const key = params.toString();
   if (!force && f.key === key && f.data && Date.now() - (f.at_ms || 0) < 60000) return renderCourtFind();
@@ -37985,9 +38021,10 @@ function renderDiscoverSan() {
 }
 
 // From the form (mode "form") or from the people waiting (mode "newsheet"): the same list in a sheet.
-function openCourtFind({ mode, day, at }) {
+function openCourtFind({ mode, day, at, until = "" }) {
   findState.mode = mode;
   findState.ctx = { day, at };
+  findState.until = until;
   const today = localIsoDate();
   const tomorrow = (() => {
     const d = new Date();
@@ -38007,6 +38044,7 @@ function openCourtFind({ mode, day, at }) {
   openModal("modal-court-find");
   whenModalCloses("modal-court-find", () => {
     findState.mode = "browse";
+    findState.until = "";
   });
   trackMonetizationEvent("court_find", `open_${mode}`);
   loadCourtFind(true);
@@ -38122,7 +38160,7 @@ document.addEventListener("click", (e) => {
   if (elsewhere) {
     const s = signupState.list?.find?.((x) => x.id === Number(elsewhere.dataset.ssElsewhere));
     const [day, at] = String(s?.starts_at || "").split(" ");
-    return openCourtFind({ mode: "newsheet", day, at });
+    return openCourtFind({ mode: "newsheet", day, at, until: s?.end_time || "" });
   }
   const link = e.target.closest("[data-ss-link]");
   if (link) return openCourtLink(Number(link.dataset.ssLink));
@@ -38136,7 +38174,7 @@ document.addEventListener("input", (e) => {
   if (e.target?.id === "court-link-q") courtLinkTyped();
 });
 document.addEventListener("change", (e) => {
-  if (e.target?.id === "input-signup-date" || e.target?.id === "input-signup-time") vpWhenChanged();
+  if (e.target?.id === "input-signup-date" || e.target?.id === "input-signup-time" || e.target?.id === "input-signup-end") vpWhenChanged();
   if (e.target.closest?.("#discover-pane-san, #modal-court-find")) onCourtFindChange(e);
 });
 
@@ -38269,10 +38307,16 @@ function renderCourtHold() {
     ? w2Row("pin", "sf-pink", escapeHtml(p.address), courtState.holdMode === "ask" ? "Cùng sân với lịch của nhóm" : "")
     : "";
   const pick = courtState.holdMode === "pick";
+  const bs = o.book_start || o.start;
+  const be = o.book_end || o.end;
+  const part =
+    bs !== o.start || be !== o.end
+      ? w2Row("court-clock", "sf-mint", `Sân trống ${escapeHtml(o.start)}–${escapeHtml(o.end)}`, `Nhóm chỉ đặt ${escapeHtml(bs)}–${escapeHtml(be)} · giờ còn lại để nhóm khác đặt${pick ? " — đổi giờ chơi trong lịch nếu cần" : ""}`)
+      : "";
   body.innerHTML = `
     ${courtHoldPhotosHtml(o)}
-    <div class="sf-group w2-gap"><div class="ct-big"><b>${vnd(o.amount)}</b><small>${escapeHtml(ctWhen(o.day, o.start, o.end))} (${ctHoursText(o.start, o.end)}) · ${vnd(o.price)}/giờ${o.list_price > o.price ? ` · giá niêm yết ${vnd(o.list_price)}/giờ` : ""}</small></div>
-      ${maps}
+    <div class="sf-group w2-gap"><div class="ct-big"><b>${vnd(o.amount)}</b><small>${escapeHtml(ctWhen(o.day, bs, be))} (${ctHoursText(bs, be)}) · ${vnd(o.price)}/giờ${o.list_price > o.price ? ` · giá niêm yết ${vnd(o.list_price)}/giờ` : ""}</small></div>
+      ${part}${maps}
     </div>
     <div class="sf-h">Sân này nhận tiền</div>
     <div class="sf-group">${courtPayRowsHtml(o)}</div>

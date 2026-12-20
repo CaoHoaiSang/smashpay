@@ -506,6 +506,8 @@ def _ensure_court_place_tables(cur) -> None:
         ("court_slots", "auto", "ALTER TABLE court_slots ADD COLUMN auto INTEGER NOT NULL DEFAULT 0"),
         ("court_slots", "full_by", "ALTER TABLE court_slots ADD COLUMN full_by TEXT NOT NULL DEFAULT ''"),
         ("court_slots", "full_at", "ALTER TABLE court_slots ADD COLUMN full_at TEXT NOT NULL DEFAULT ''"),
+        # Cách A (20/12/2026): a piece cut off a free window when a group booked part of it.
+        ("court_slots", "split_of", "ALTER TABLE court_slots ADD COLUMN split_of INTEGER NOT NULL DEFAULT 0"),
     ):
         cur.execute(f"PRAGMA table_info({table})")
         have = {r[1] for r in cur.fetchall()}
