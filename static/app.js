@@ -5402,7 +5402,13 @@ function fundPrivateHtml(f) {
         <small>Quỹ đang giữ</small>
         <strong class="${f.cash < 0 ? "is-neg" : ""}">${f.cash < 0 ? "−" : ""}${vnd(Math.abs(f.cash))}</strong>
       </div>
-    </div>`;
+    </div>${
+      f.holder_unverified
+        ? `<p class="muted small fund-holder-note">Bạn là thủ quỹ: nhờ Trưởng nhóm hoặc Phó nhóm xác nhận máy này (Quỹ → Nhắc nộp quỹ → “Đúng máy của ${escapeHtml(
+            f.holder?.name || "bạn"
+          )}”), hoặc đăng nhập và nhận tên trong nhóm, rồi mới ghi quỹ được.</p>`
+        : ""
+    }`;
   if (!mine) {
     const options = (f.names || [])
       .map((n) => `<option value="${Number(n.member_id)}" ${n.taken ? "disabled" : ""}>${escapeHtml(n.name)}${n.taken ? " (đã có máy mở)" : ""}</option>`)
@@ -5733,6 +5739,11 @@ function renderFundRemind() {
             (m) => `<li class="ios-row ${m.viewed_at ? "is-open" : ""}">
               <span class="ios-text">${m.viewed_at ? "✓ " : ""}${escapeHtml(m.name)}</span>
               ${
+                m.viewed_at && Number(m.member_id) === holderId && !m.vouched && sdIsOwner()
+                  ? `<button type="button" class="btn btn-mint btn-xs" data-fund-vouch="${m.member_id}" title="Máy này mới ghi được quỹ">Đúng máy của ${escapeHtml(m.name)}</button>`
+                  : ""
+              }
+              ${
                 m.viewed_at
                   ? `<button type="button" class="btn btn-ghost btn-xs" data-fund-reopen="${m.member_id}" title="Chọn nhầm tên hoặc đổi điện thoại">Mở lại</button>`
                   : `<small>chưa mở</small>`
@@ -5740,7 +5751,9 @@ function renderFundRemind() {
             </li>`
           )
           .join("")}</ul>
-        <small class="muted">Mỗi máy chỉ giữ 1 tên. Ai chọn nhầm tên hoặc đổi điện thoại thì bấm “Mở lại” cho người đó.</small>
+        <small class="muted">Mỗi máy chỉ giữ 1 tên. Ai chọn nhầm tên hoặc đổi điện thoại thì bấm “Mở lại” cho người đó.${
+          f.holder ? ` Máy mở tên thủ quỹ chỉ ghi được quỹ sau khi Trưởng nhóm, Phó nhóm bấm “Đúng máy của ${escapeHtml(f.holder.name)}” (hoặc thủ quỹ đăng nhập và nhận tên).` : ""
+        }</small>
       </div>`
     : `<p class="muted small">Đang tạo link sổ quỹ…</p>`;
   body.innerHTML = `
@@ -7004,18 +7017,33 @@ function openShuttleBatchModal() {
     showToast("Thêm thành viên trước khi ghi kho cầu.");
     return;
   }
+  // Soát tiền 20/12/2026 (A49): a member phone only writes a purchase it paid itself (the name
+  // its login holds); the Trưởng nhóm and Phó nhóm write any buyer. The server checks the same.
+  const host = sdIsOwner();
+  const mine = myClaim();
+  const myId = mine && mine.status === "approved" ? Number(mine.member_id) : 0;
+  if (!host && state.group?.member_costs === false) {
+    showToast("Lần mua cầu do Trưởng nhóm, Phó nhóm ghi.");
+    return;
+  }
+  if (!host && !members.some((m) => Number(m.id) === myId)) {
+    showToast("Đăng nhập và nhận tên trong nhóm để ghi lần mua của bạn, hoặc nhờ Trưởng nhóm, Phó nhóm ghi.");
+    return;
+  }
   let saved = null;
   try {
     saved = JSON.parse(localStorage.getItem(SHUTTLE_PAYER_KEY) || "null");
   } catch (_) {}
   const lastBatch = shuttleData()?.batches?.[0];
-  const preferred =
-    (saved && saved.groupId === state.group.id && saved.payerId) ||
-    lastBatch?.payer_id ||
-    fundData()?.holder?.member_id ||
-    members[0].id;
+  const preferred = host
+    ? (saved && saved.groupId === state.group.id && saved.payerId) ||
+      lastBatch?.payer_id ||
+      fundData()?.holder?.member_id ||
+      members[0].id
+    : myId;
   const select = document.getElementById("input-shuttle-payer");
   select.innerHTML = members
+    .filter((m) => host || Number(m.id) === myId)
     .map((m) => `<option value="${m.id}"${Number(m.id) === Number(preferred) ? " selected" : ""}>${escapeHtml(m.name)}</option>`)
     .join("");
   document.getElementById("input-shuttle-brand").value = lastBatch?.brand || "";
@@ -7775,6 +7803,25 @@ function bindFundEvents() {
         .catch(() => window.prompt("Link sổ quỹ:", link));
       return;
     }
+    const vouch = e.target.closest("[data-fund-vouch]");
+    if (vouch) {
+      const m = (fundData()?.members || []).find((x) => Number(x.member_id) === Number(vouch.dataset.fundVouch));
+      if (!m) return;
+      if (!confirm(`Máy đã mở sổ quỹ của ${m.name} đúng là máy của ${m.name}?\nTừ giờ máy đó ghi được quỹ (nộp, rút, trừ quỹ). Không chắc thì hỏi ${m.name} trước, hoặc bấm “Mở lại” để ${m.name} chọn tên lại.`)) return;
+      vouch.disabled = true;
+      api(`/api/fund/viewers/${m.member_id}/vouch`, { method: "POST" })
+        .then((data) => {
+          fundState.data = data;
+          renderFundCard();
+          renderFundRemind();
+          showToast(`Đã xác nhận máy của ${m.name}.`);
+        })
+        .catch((err) => {
+          vouch.disabled = false;
+          showToast(err.message);
+        });
+      return;
+    }
     const reopen = e.target.closest("[data-fund-reopen]");
     if (reopen) {
       const m = (fundData()?.members || []).find((x) => Number(x.member_id) === Number(reopen.dataset.fundReopen));
@@ -8006,7 +8053,11 @@ function renderSessionDeposits() {
         ${list
           .map(
             (p) => `<li><span>${escapeHtml(p.from_name)} → ${escapeHtml(p.to_name)}: <b>${vnd(p.amount)}</b></span>
-              <button type="button" class="btn btn-ghost btn-xs" data-prepayment-remove="${p.id}" aria-label="Bỏ khoản cọc của ${escapeHtml(p.from_name)}">Bỏ</button></li>`
+              ${
+                canMarkTo(p.to_member_id)
+                  ? `<button type="button" class="btn btn-ghost btn-xs" data-prepayment-remove="${p.id}" aria-label="Bỏ khoản cọc của ${escapeHtml(p.from_name)}">Bỏ</button>`
+                  : ""
+              }</li>`
           )
           .join("")}
       </ul>
@@ -9303,9 +9354,13 @@ function renderSignupManage() {
     body.innerHTML = `<p class="muted small">Lịch này không còn nữa.</p>`;
     return;
   }
+  // Soát tiền 20/12/2026 (B39): only the receiver, the Trưởng nhóm, the Phó nhóm mark a deposit.
+  const canMarkDeposit = canMarkTo(s.deposit_to?.member_id);
   const paidBtn = (e) =>
     s.deposit && signupIsDepositReceiver(s, e)
       ? `<span class="signup-paid-pill is-receiver">nhận cọc</span>`
+      : s.deposit && !canMarkDeposit
+      ? `<span class="signup-paid-pill${e.paid ? " is-paid" : ""}">${e.paid ? "✓ Đã cọc" : "Chưa cọc"}</span>`
       : s.deposit
       ? `<button type="button" class="signup-paid-btn ${e.paid ? "is-paid" : ""}" data-signup-paid="${e.id}" data-paid="${e.paid ? 1 : 0}" ${
           s.session_id ? "disabled" : ""
@@ -9338,7 +9393,11 @@ function renderSignupManage() {
             }">${e.no_show ? "✗ Vắng" : "Vắng?"}</button>`
           : ""
       }
-      <button type="button" class="btn btn-ghost btn-xs" data-signup-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">Xóa</button>
+      ${
+        e.paid && !s.session_id
+          ? "" // B40: a name with a deposit stays until the deposit is refunded and unticked
+          : `<button type="button" class="btn btn-ghost btn-xs" data-signup-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">Xóa</button>`
+      }
     </li>`;
   const payers = s.deposit
     ? s.going.filter((e) => !signupIsDepositReceiver(s, e) && (!s.deposit_strikes || e.needs_deposit || e.paid))
@@ -9368,7 +9427,11 @@ function renderSignupManage() {
     depositBox = `<div class="signup-deposit-head">
         ${iconImg("piggy", "signup-deposit-ico")}
         <span><strong>Cọc ${vnd(s.deposit)}/chỗ${s.deposit_strikes ? ` · chỉ người hủy muộn / vắng từ ${s.deposit_strikes} lần` : ""}</strong> → ${escapeHtml(s.deposit_to?.name || "")}<br /><small>Đã cọc ${payers.filter((e) => e.paid).length}/${payers.length}${
-          s.session_id ? " · đã chuyển vào buổi chơi" : " · bấm \"Chưa cọc\" khi thấy tiền về"
+          s.session_id
+            ? " · đã chuyển vào buổi chơi"
+            : canMarkTo(s.deposit_to?.member_id)
+            ? " · bấm \"Chưa cọc\" khi thấy tiền về"
+            : ` · ${escapeHtml(s.deposit_to?.name || "người nhận cọc")}, Trưởng nhóm, Phó nhóm đánh dấu`
         }</small></span>
         <span class="signup-deposit-actions">
           ${unpaid && !s.session_id ? `<button type="button" class="btn btn-secondary btn-xs" data-signup-deposit-remind>Nhắc cọc (${unpaid})</button>` : ""}
@@ -9914,7 +9977,14 @@ function renderOpenToursCard() {
 
 // ----- Create / edit form -----
 
+// Soát tiền 20/12/2026 (D17): fees through the app wait for a lawyer (features.open_tour_fees).
+// An event that already has a fee keeps it (and may lower it); nothing new gets a fee.
+function otFeesOn() {
+  return Boolean(state.monetization?.features?.open_tour_fees);
+}
+
 function otEventRowHtml(ev = {}) {
+  const feeLocked = !otFeesOn() && !Number(ev.fee);
   return `<div class="ot-event-row sf-group" data-ot-event-row${ev.id ? ` data-id="${ev.id}"` : ""}>
       <div class="sf-row">
         <input type="text" class="ot-ev-name" maxlength="40" placeholder="Tên nội dung" value="${escapeHtml(ev.name || "")}" aria-label="Tên nội dung" />
@@ -9925,7 +9995,7 @@ function otEventRowHtml(ev = {}) {
         <button type="button" class="ot-x" data-ot-event-remove aria-label="Bỏ nội dung này">&times;</button>
       </div>
       <div class="sf-pad sf-pair">
-        <label class="ot-ev-cell ot-ev-fee-cell"><span class="ot-ev-lbl">Lệ phí (đ)</span><input type="number" class="ot-ev-fee" min="0" max="10000000" step="10000" inputmode="numeric" placeholder="0" value="${ev.fee || ""}" aria-label="Lệ phí (đồng)" /></label>
+        <label class="ot-ev-cell ot-ev-fee-cell"><span class="ot-ev-lbl">Lệ phí (đ)</span><input type="number" class="ot-ev-fee" min="0" max="${feeLocked ? 0 : Number(ev.fee) && !otFeesOn() ? Number(ev.fee) : 10000000}" step="10000" inputmode="numeric" placeholder="${feeLocked ? "Tạm dừng" : "0"}" value="${ev.fee || ""}" aria-label="Lệ phí (đồng)"${feeLocked ? " disabled" : ""} /></label>
         <label class="ot-ev-cell ot-ev-max-cell"><span class="ot-ev-lbl">Suất</span><input type="number" class="ot-ev-max" min="0" max="64" inputmode="numeric" placeholder="∞" value="${ev.max_entries || ""}" aria-label="Số suất tối đa" /></label>
       </div>
     </div>`;
@@ -9934,6 +10004,15 @@ function otEventRowHtml(ev = {}) {
 function renderOtEventRows(events) {
   const box = document.getElementById("ot-events");
   box.innerHTML = events.map(otEventRowHtml).join("");
+  let note = document.getElementById("ot-fees-paused");
+  if (!note) {
+    note = document.createElement("p");
+    note.id = "ot-fees-paused";
+    note.className = "muted small";
+    note.textContent = "Thu lệ phí qua app đang tạm dừng (SmashPay đang hỏi luật sư). Giải không lệ phí vẫn tạo được — lệ phí nếu có thì ban tổ chức tự thu ngoài app.";
+    box.after(note);
+  }
+  note.classList.toggle("hidden", otFeesOn());
 }
 
 function otAddEventRow(name, kind) {
@@ -9941,7 +10020,7 @@ function otAddEventRow(name, kind) {
   const rows = box.querySelectorAll("[data-ot-event-row]");
   if (rows.length >= 8) return showToast("Mỗi giải tối đa 8 nội dung.");
   const last = rows[rows.length - 1];
-  const fee = Number(last?.querySelector(".ot-ev-fee").value) || 0;
+  const fee = otFeesOn() ? Number(last?.querySelector(".ot-ev-fee").value) || 0 : 0;
   const max = Number(last?.querySelector(".ot-ev-max").value) || 0;
   box.insertAdjacentHTML("beforeend", otEventRowHtml({ name, kind, fee, max_entries: max }));
   const added = box.lastElementChild.querySelector(".ot-ev-name");
@@ -9972,7 +10051,7 @@ function openOpenTourForm(t = null) {
   otReceiver.disabled = !state.group?.is_leader;
   const otReceiverLabel = otReceiver.closest("label")?.querySelector("small");
   if (otReceiverLabel) otReceiverLabel.textContent = state.group?.is_leader ? "Người nhận lệ phí" : "Người nhận lệ phí · Trưởng nhóm chọn";
-  renderOtEventRows(t ? t.events : [{ name: "Đôi nam", kind: "doubles", fee: 200000, max_entries: 32 }]);
+  renderOtEventRows(t ? t.events : [{ name: "Đôi nam", kind: "doubles", fee: otFeesOn() ? 200000 : 0, max_entries: 32 }]);
   document.getElementById("input-ot-courts").value = t?.courts ? String(t.courts) : "";
   document.getElementById("input-ot-minutes").value = String(t?.match_minutes || 20);
   renderOtSponsorRows(t?.sponsors || [], otSponsorLimit(t));
@@ -10338,13 +10417,15 @@ function otEntryRowHtml(t, ev, e, index) {
             }" data-ot-seed="${e.id}" aria-label="Hạt giống của ${escapeHtml(e.name)}"${locked ? " disabled" : ""} /></label>`
       }
       ${
-        ev.fee
+        ev.fee && !canMarkTo(t.receiver_member_id)
+          ? `<span class="ot-paid-btn${e.paid ? " is-on" : ""}">${e.paid ? "✓ Đã đóng" : "Chưa đóng"}</span>`
+          : ev.fee
           ? `<button type="button" class="ot-paid-btn${e.paid ? " is-on" : ""}" data-ot-paid="${e.id}" data-paid="${e.paid ? 1 : 0}"${locked ? " disabled" : ""}>${
               e.paid ? "✓ Đã đóng" : "Chưa đóng"
             }</button>`
           : ""
       }
-      ${locked ? "" : `<button type="button" class="ot-x" data-ot-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">&times;</button>`}
+      ${locked || e.paid ? "" : `<button type="button" class="ot-x" data-ot-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">&times;</button>`}
     </li>`;
 }
 
@@ -34210,10 +34291,43 @@ async function loadLeaderOffer() {
   maybeShowLeaderOffer();
 }
 
+// Soát tiền 20/12/2026 (M02): a Phó nhóm changed someone's receiving account — the Trưởng
+// nhóm sees it for 7 days (or until they open that member once), so a swapped account number
+// does not go unnoticed until money lands in the wrong place.
+const BANK_SEEN_KEY = "smashpay.bankSeen";
+function bankChangeBellItems() {
+  if (!state.group?.is_leader) return [];
+  let seen = {};
+  try {
+    seen = JSON.parse(localStorage.getItem(BANK_SEEN_KEY) || "{}") || {};
+  } catch (_) {}
+  const weekAgo = Date.now() - 7 * 86400000;
+  return (state.members || [])
+    .filter((m) => Number(m.bank_changed_deputy) === 1 && m.bank_changed_at)
+    .filter((m) => new Date(String(m.bank_changed_at).replace(" ", "T") + "+07:00").getTime() > weekAgo)
+    .filter((m) => seen[m.id] !== m.bank_changed_at)
+    .map((m) => ({
+      section: "todo",
+      counts: true,
+      icon: "bank",
+      tone: "amber",
+      label: `Phó nhóm đổi tài khoản nhận tiền của ${m.name}`,
+      sub: `${shortDateVi(String(m.bank_changed_at).slice(0, 10))} · ${m.account_no ? `giờ là …${String(m.account_no).slice(-4)}` : "đã xoá số tài khoản"} · xem đúng chưa`,
+      run: () => {
+        try {
+          localStorage.setItem(BANK_SEEN_KEY, JSON.stringify({ ...seen, [m.id]: m.bank_changed_at }));
+        } catch (_) {}
+        window.openEditMember(m.id);
+      },
+    }));
+}
+
 function leaderBellItems() {
+  const items = bankChangeBellItems();
   const o = leaderGive.offer;
-  if (!o || !o.for_me) return [];
+  if (!o || !o.for_me) return items;
   return [
+    ...items,
     {
       section: "todo",
       counts: true,

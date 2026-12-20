@@ -1,6 +1,7 @@
 """Session/expense helpers shared by the routers: loading, scoring, copying, pruning."""
 
 import json
+from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
@@ -301,7 +302,53 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
         for tr in summary["transfers"]
     ]
 
-    if sorted(existing_map.keys()) != sorted(desired_keys):
+    # 20/12/2026 (soát tiền, A13): money already paid is never forgotten. When the costs change
+    # after someone paid (a paid transfer is no longer one of the transfers), every paid
+    # transfer stays as it is and counts as money already handed over; only what is still owed
+    # (or owed back) becomes new transfers. Before, the paid row was dropped and the payer was
+    # asked for the whole new amount again.
+    left = Counter(desired_keys)
+    paid_rows = [row for row in existing_rows if int(row["is_paid"] or 0)]
+    orphaned = False
+    for row in paid_rows:
+        key = (row["from_member_id"], row["to_member_id"], row["amount"])
+        if left[key] > 0:
+            left[key] -= 1
+        else:
+            orphaned = True
+    if orphaned:
+        already = [
+            {"from_member_id": int(row["from_member_id"]), "to_member_id": int(row["to_member_id"]), "amount": int(row["amount"])}
+            for row in paid_rows
+        ]
+        rest = calculate_session_summary(
+            participants,
+            expenses,
+            guest_fee=session.get("guest_fee") or 0,
+            prepayments=list(prepayments) + already,
+            guest_fee_female=session.get("guest_fee_female") or 0,
+            guest_exact=bool(session.get("guest_exact")),
+            pass_uses=passes_here,
+            shuttle_matches=shuttle_counts,
+        )
+        exact_amounts = round_transfers(rest["transfers"], rounds)
+        want = Counter((tr["from_member_id"], tr["to_member_id"], tr["amount"]) for tr in rest["transfers"])
+        for row in existing_rows:
+            if int(row["is_paid"] or 0):
+                continue
+            key = (row["from_member_id"], row["to_member_id"], row["amount"])
+            if want[key] > 0:
+                want[key] -= 1
+                continue
+            cur.execute("DELETE FROM fund_entries WHERE settlement_id = ? AND group_id = ?", (row["id"], group_id))
+            cur.execute("DELETE FROM settlements WHERE id = ?", (row["id"],))
+        for (src, dst, amount), count in want.items():
+            for _ in range(count):
+                cur.execute(
+                    "INSERT INTO settlements (session_id, from_member_id, to_member_id, amount, is_paid, paid_at) VALUES (?, ?, ?, ?, 0, NULL)",
+                    (session_id, src, dst, amount),
+                )
+    elif sorted(existing_map.keys()) != sorted(desired_keys):
         # 19/12/2026: a transfer that did not change keeps its row (and id), so what hangs on
         # the id stays right — the treasurer's surplus / shortfall fund row (8.1, M1–M3), the
         # ids "Trừ quỹ" marked. A transfer that went away takes its fund row with it.
@@ -365,7 +412,8 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
         st["claim"] = None if int(st["is_paid"]) else reports.get(key)
         st["unmarked"] = None if int(st["is_paid"]) else taken_back.get(key)
         # Làm tròn tiền chuyển: the amount before rounding up (None when it was not rounded).
-        st["exact"] = exact_amounts.get(key)
+        # A paid transfer kept after the costs changed (A13) was rounded back then, not now.
+        st["exact"] = None if orphaned and int(st["is_paid"]) else exact_amounts.get(key)
         st["promise"] = None if int(st["is_paid"]) or key not in promised else promises.describe(promised[key], today)
 
     # Attach computed total to each expense for UI convenience
@@ -614,6 +662,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
         ids,
     )
     paid_by_session: Dict[int, Dict[tuple, int]] = {}
+    paid_rows_by_session: Dict[int, List[Dict[str, int]]] = {}
     moved = set()
     for row in cur.fetchall():
         paid_by_session.setdefault(row["session_id"], {})[
@@ -621,6 +670,9 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
         ] = row["is_paid"]
         if int(row["is_paid"]):
             moved.add(int(row["session_id"]))
+            paid_rows_by_session.setdefault(int(row["session_id"]), []).append(
+                {"from_member_id": int(row["from_member_id"]), "to_member_id": int(row["to_member_id"]), "amount": int(row["amount"])}
+            )
     cur.execute(f"SELECT DISTINCT session_id FROM settlement_claims WHERE status = 'pending' AND session_id IN ({placeholders})", ids)
     moved.update(int(row["session_id"]) for row in cur.fetchall())
     group_round = group_rounds(cur, group_id)
@@ -653,21 +705,51 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
         round_transfers(summary["transfers"], rounds)
         session["rounds"] = rounds
         paid_map = paid_by_session.get(session_id, {})
+        transfers = summary["transfers"]
         settlement_view = [
             {"is_paid": paid_map.get((tr["from_member_id"], tr["to_member_id"], tr["amount"]), 0)}
-            for tr in summary["transfers"]
+            for tr in transfers
         ]
+        # Same rule as _load_session_full (A13): a paid transfer the new costs no longer
+        # contain stays paid, and only what is left becomes new transfers.
+        paid_rows = paid_rows_by_session.get(session_id, [])
+        left = Counter((tr["from_member_id"], tr["to_member_id"], tr["amount"]) for tr in transfers)
+        orphaned = False
+        for row in paid_rows:
+            key = (row["from_member_id"], row["to_member_id"], row["amount"])
+            if left[key] > 0:
+                left[key] -= 1
+            else:
+                orphaned = True
+        if orphaned:
+            rest = calculate_session_summary(
+                participants.get(session_id, []),
+                session_expenses,
+                guest_fee=session.get("guest_fee") or 0,
+                prepayments=list(prepaid.get(session_id, [])) + paid_rows,
+                guest_fee_female=session.get("guest_fee_female") or 0,
+                guest_exact=bool(session.get("guest_exact")),
+                pass_uses=frozen_by_session[session_id].get("pass_uses") or []
+                if session_id in frozen_by_session
+                else passes_by_session.get(session_id, []),
+                shuttle_matches=frozen_matches(frozen_by_session[session_id])
+                if session_id in frozen_by_session
+                else shuttle_counts.get(session_id),
+            )
+            round_transfers(rest["transfers"], rounds)
+            transfers = paid_rows + rest["transfers"]
+            settlement_view = [{"is_paid": 1} for _ in paid_rows] + [{"is_paid": 0} for _ in rest["transfers"]]
         status = "settled" if session_is_settled(summary["member_summaries"], settlement_view) else "open"
         if session.get("status") != status:
             cur.execute("UPDATE sessions SET status = ? WHERE id = ?", (status, session_id))
             session["status"] = status
         session["participant_count"] = len(participants.get(session_id, []))
         session["total_spent"] = summary["total_spent"]
-        session["total_transfers"] = len(summary["transfers"])
+        session["total_transfers"] = len(transfers)
         session["paid_transfers"] = sum(1 for item in settlement_view if item["is_paid"])
         # People rather than transfers for the ring on the list (one person may owe two).
         owing: Dict[int, bool] = {}
-        for tr, item in zip(summary["transfers"], settlement_view):
+        for tr, item in zip(transfers, settlement_view):
             who = int(tr["from_member_id"])
             owing[who] = owing.get(who, True) and bool(item["is_paid"])
         session["debtors"] = len(owing)

@@ -150,7 +150,8 @@ def test_old_sessions_lock_and_a_host_unlocks_with_a_reason():
         lines = [line for _, line in _lines(client, member, sid)]
         assert "🔓 Mở khóa 24 giờ để sửa — lý do: Nhập nhầm tiền sân" in lines
         assert "“Tiền sân”: 300.000đ → 360.000đ" in lines
-        assert "Bình → An đã trả 100.000đ, nay số tiền thành 120.000đ — cần đánh dấu lại" in lines
+        # Soát tiền 20/12/2026 (A13): what Bình paid stays paid; only the 20.000đ more is asked.
+        assert "Bình → An đã trả 100.000đ, chi phí đổi nên còn 20.000đ chưa trả" in lines
         # A recent session is not locked, so "unlock" is refused.
         fresh = client.post("/api/sessions", headers=_auth(host), json={"title": "Mới", "played_at": today_vn().isoformat(), "participant_ids": [ids["An"]]}).json()
         assert client.post(f"/api/sessions/{fresh['session']['id']}/unlock", headers=_auth(host), json={"reason": "thử thôi"}).status_code == 409

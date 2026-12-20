@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import HTTPException
 
 import push_notify
+import api.pay_marks as pay_marks
 from api.deps import login_required_error
 from database import db_cursor
 from monetization import VN_TZ
@@ -59,13 +60,38 @@ def holder_id(cur, group_id: int) -> Optional[int]:
     return int(row["holder_member_id"]) if row and row["holder_member_id"] is not None else None
 
 
+def holder_trusted(cur, group_id: int, device_key: Optional[str], account_id: Optional[int], holder: Optional[int]) -> bool:
+    """Soát tiền 20/12/2026 (B02): this phone is the treasurer's — its login holds the
+    treasurer's name (approved), or the Trưởng / Phó nhóm vouched that the phone which picked
+    the treasurer's name on the Sổ quỹ link is really theirs. Picking the name alone proves
+    nothing: anyone could pick it before the treasurer did."""
+    if holder is None:
+        return False
+    if account_id is not None and pay_marks.verified_member(cur, group_id, account_id) == int(holder):
+        return True
+    key = str(device_key or "")
+    if len(key) < 16:
+        return False
+    cur.execute(
+        "SELECT vouched_at FROM fund_viewers WHERE group_id = ? AND member_id = ? AND device_key = ?",
+        (group_id, int(holder), key[:64]),
+    )
+    row = cur.fetchone()
+    return bool(row and row["vouched_at"])
+
+
 def writer(cur, access: Dict[str, Any]) -> Dict[str, Any]:
     """Who this phone is for the fund, and whether it may write it."""
     group_id = access["group_id"]
     device = str(access.get("fund_device") or "")
     me = fund_member_of(cur, group_id, device)
     holder = holder_id(cur, group_id)
-    is_holder = me is not None and holder is not None and me == holder
+    account_id = access.get("fund_account")
+    if account_id is not None and holder is not None and me is None:
+        # A treasurer whose login holds the name writes from any of their phones.
+        if pay_marks.verified_member(cur, group_id, account_id) == holder:
+            me = holder
+    is_holder = me is not None and holder is not None and me == holder and holder_trusted(cur, group_id, device, account_id, holder)
     leader = bool(access.get("is_leader"))
     owner = access.get("role") == "owner"
     label = "holder" if is_holder else "leader" if leader else "deputy" if owner else ""
@@ -81,6 +107,8 @@ def writer(cur, access: Dict[str, Any]) -> Dict[str, Any]:
         "leader": leader,
         "owner": owner,
         "can_write": bool(label),
+        # The phone picked the treasurer's name but nobody vouched for it yet.
+        "holder_unverified": me is not None and holder is not None and me == holder and not is_holder,
         "device": device_hash(device),
     }
 

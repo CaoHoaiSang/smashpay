@@ -66,6 +66,8 @@ def _setup(client, name="CLB Xác Nhận Quỹ"):
         tok = _member_token(client, owner, invite, f"Máy {who}")
         assert client.post("/api/fund/me", headers=_auth(tok, key), json={"member_id": ids[who], "device_key": key}).status_code == 200
         phones[who] = (tok, key)
+    # Soát tiền 20/12/2026 (B02): the Trưởng nhóm vouches that this phone is the treasurer's.
+    assert client.post(f"/api/fund/viewers/{ids['Hoàng']}/vouch", headers=_auth(owner)).status_code == 200
     return owner, ids, phones
 
 

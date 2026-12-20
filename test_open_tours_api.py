@@ -18,6 +18,17 @@ from database import db_cursor, init_db
 from main import app
 from monetization import today_vn
 
+
+@pytest.fixture(autouse=True)
+def _open_tour_fees_on(monkeypatch):
+    # Soát tiền 20/12/2026 (D17): paid open tournaments sit behind features.open_tour_fees
+    # (off by default); these tests are about the fee flow itself.
+    import monetization
+
+    real = monetization.feature_on
+    monkeypatch.setattr(routes, "feature_on", lambda name: True if name == "open_tour_fees" else real(name))
+
+
 ADMIN_KEY = "open-tour-admin-key-2026"
 DAY = (today_vn() + timedelta(days=14)).isoformat()
 SEPAY_ID = [70000]

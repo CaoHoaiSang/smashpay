@@ -12,10 +12,11 @@ from collections import OrderedDict
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 
 import api.cost_lock as cost_lock
-from api.deps import ensure_host, require_access
+import api.pay_marks as pay_marks
+from api.deps import ensure_host, login_account_id, require_access
 from api.ledger import _guard_fresh, _load_session_full, _session_participant_ids
 from api.schemas import SessionShuttlesIn, ShuttleBatchEditIn, ShuttleBatchIn, ShuttleCloseIn
 from api.money_log import _vnd, actor_of, add_log, guard_session, is_locked
@@ -323,13 +324,34 @@ def get_shuttles(access: Dict[str, Any] = Depends(require_access)):
         return _overview(cur, access["group_id"])
 
 
+def _ensure_batch_writer(cur, access: Dict[str, Any], account_id: Optional[int], payer_id: int) -> None:
+    """Soát tiền 20/12/2026 (A49): whoever is written as the buyer is paid back by the whole group
+    for every shuttle used, over many evenings. The Trưởng nhóm and Phó nhóm write any buyer;
+    a member phone only writes a purchase it paid itself — the name its login holds (approved
+    by the Trưởng nhóm), and only while member phones may write costs (Quyền trong nhóm).
+    Picking "Bạn là ai" on a phone proves nothing (R1–R4)."""
+    if access.get("role") == "owner":
+        return
+    if not cost_lock.member_costs_on(cur, access["group_id"]):
+        raise HTTPException(status_code=403, detail="Lần mua cầu do Trưởng nhóm, Phó nhóm ghi.")
+    if pay_marks.verified_member(cur, access["group_id"], account_id) != int(payer_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Máy thành viên chỉ ghi được lần mua do chính mình bỏ tiền: đăng nhập và nhận tên trong nhóm trước, "
+            "hoặc nhờ Trưởng nhóm, Phó nhóm ghi.",
+        )
+
+
 @router.post("/api/shuttles/batches", status_code=201)
-def add_batch(payload: ShuttleBatchIn, access: Dict[str, Any] = Depends(require_access)):
+def add_batch(payload: ShuttleBatchIn, request: Request, access: Dict[str, Any] = Depends(require_access)):
     group_id = access["group_id"]
+    account_id = login_account_id(request)
     with db_cursor() as cur:
-        cur.execute("SELECT 1 FROM members WHERE id = ? AND group_id = ?", (payload.payer_id, group_id))
-        if not cur.fetchone():
+        cur.execute("SELECT name FROM members WHERE id = ? AND group_id = ?", (payload.payer_id, group_id))
+        payer = cur.fetchone()
+        if not payer:
             raise HTTPException(status_code=400, detail="Người mua cầu phải là thành viên của nhóm.")
+        _ensure_batch_writer(cur, access, account_id, payload.payer_id)
         cur.execute("SELECT COUNT(*) AS n FROM shuttle_batches WHERE group_id = ? AND closed_at IS NULL", (group_id,))
         if int(cur.fetchone()["n"]) >= MAX_OPEN_BATCHES:
             raise HTTPException(status_code=400, detail="Kho đang có quá nhiều lần mua chưa dùng hết. Bấm \"Đã hết\" ở các lần cũ trước.")
@@ -385,6 +407,15 @@ def add_batch(payload: ShuttleBatchIn, access: Dict[str, Any] = Depends(require_
             _write_usage(cur, group_id, session_id, participants, lines, by_batch)
             _touch_session(cur, session_id)
         record_monetization_event(cur, "shuttle_batch", str(payload.tubes), group_id=group_id)
+        add_log(
+            cur,
+            group_id,
+            None,
+            "Kho cầu",
+            "",
+            actor_of(access),
+            [f"Ghi lần mua: {payload.tubes} ống {brand or 'cầu'} × {_vnd(payload.price_per_tube)}, người bỏ tiền {payer['name']}"],
+        )
         if not stock_info(cur, group_id)["alert"]:
             # Bought: the "sắp hết" spell is over, its reminders stop and a later one starts afresh.
             cur.execute("DELETE FROM shuttle_alerts WHERE group_id = ?", (group_id,))

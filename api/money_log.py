@@ -300,6 +300,18 @@ def describe(old: Dict[str, Any], new: Dict[str, Any]) -> List[str]:
         elif op_[key] != amount:
             lines.append(f"Khoản đã trả {who(a)} → {who(b)}: {_vnd(op_[key])} → {_vnd(amount)}")
     owed_now = new.get("owed") or {}
+    owed_before = old.get("owed") or {}
+    for key, amount in np2.items():
+        # Soát tiền 20/12/2026 (A13): a paid transfer stays paid when the costs change; what is
+        # left (or comes back) is a new transfer — say so next to what was already paid.
+        if key not in op_:
+            continue
+        a, b = key.split(">")
+        rest, back = owed_now.get(key), owed_now.get(f"{b}>{a}")
+        if rest and owed_before.get(key) != rest:
+            lines.append(f"{who(a)} → {who(b)} đã trả {_vnd(amount)}, chi phí đổi nên còn {_vnd(rest)} chưa trả")
+        if back and owed_before.get(f"{b}>{a}") != back:
+            lines.append(f"{who(a)} → {who(b)} đã trả {_vnd(amount)}, chi phí giảm nên {who(b)} chuyển lại {_vnd(back)}")
     for key, amount in op_.items():
         if key not in np2:
             a, b = key.split(">")

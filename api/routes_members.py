@@ -98,6 +98,16 @@ def _bank_change(
         )
     else:
         ensure_host(access, "Chỉ chủ nhóm (host) được thêm hoặc đổi số tài khoản nhận tiền. Nhờ host sửa giúp nhé.")
+        if member_id and not access.get("is_leader"):
+            # M02: a Phó nhóm does not move the account of someone who receives the group's
+            # money for the group — that is the Trưởng nhóm's call (or the person's own).
+            role = _money_role(cur, group_id, member_id)
+            if role:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"{name} đang là {role}: chỉ Trưởng nhóm đổi được số tài khoản nhận tiền của {name} "
+                    f"(hoặc chính {name} sau khi đăng nhập và nhận tên).",
+                )
         actor = actor_of(access)
     if not old[1]:
         line = f"Thêm tài khoản nhận tiền cho {name}: {_bank_text(new)}"
@@ -109,10 +119,31 @@ def _bank_change(
     return actor
 
 
-def _stamp_bank_change(cur, member_id: int, actor: str) -> None:
+def _money_role(cur, group_id: int, member_id: int) -> str:
+    """What this name receives for the group (M02): thủ quỹ, người nhận cọc of a sheet that
+    still takes deposits, người nhận lệ phí of a tournament that is not over. '' = none."""
+    cur.execute("SELECT 1 FROM fund_settings WHERE group_id = ? AND holder_member_id = ?", (group_id, member_id))
+    if cur.fetchone():
+        return "thủ quỹ"
     cur.execute(
-        "UPDATE members SET bank_changed_at = ?, bank_changed_by = ? WHERE id = ?",
-        (now_vn_text(), actor, member_id),
+        "SELECT 1 FROM signups WHERE group_id = ? AND deposit_member_id = ? AND COALESCE(deposit, 0) > 0 AND session_id IS NULL LIMIT 1",
+        (group_id, member_id),
+    )
+    if cur.fetchone():
+        return "người nhận cọc giữ chỗ"
+    cur.execute(
+        "SELECT 1 FROM open_tours WHERE group_id = ? AND receiver_member_id = ? AND status != 'finished' LIMIT 1",
+        (group_id, member_id),
+    )
+    if cur.fetchone():
+        return "người nhận lệ phí giải"
+    return ""
+
+
+def _stamp_bank_change(cur, member_id: int, actor: str, deputy: bool = False) -> None:
+    cur.execute(
+        "UPDATE members SET bank_changed_at = ?, bank_changed_by = ?, bank_changed_deputy = ? WHERE id = ?",
+        (now_vn_text(), actor, 1 if deputy else 0, member_id),
     )
 
 
@@ -142,7 +173,7 @@ def create_member(payload: MemberIn, access: Dict[str, Any] = Depends(require_ac
         )
         member_id = cur.lastrowid
         if bank_changed:
-            _stamp_bank_change(cur, member_id, bank_changed)
+            _stamp_bank_change(cur, member_id, bank_changed, access.get("role") == "owner" and not access.get("is_leader") and "(chính chủ)" not in bank_changed)
         if payload.gender:
             cur.execute("UPDATE members SET gender = ? WHERE id = ?", (payload.gender, member_id))
         return _member_row(cur, member_id)
@@ -189,7 +220,7 @@ def update_member(member_id: int, payload: MemberIn, request: Request, access: D
             ),
         )
         if bank_changed:
-            _stamp_bank_change(cur, member_id, bank_changed)
+            _stamp_bank_change(cur, member_id, bank_changed, access.get("role") == "owner" and not access.get("is_leader") and "(chính chủ)" not in bank_changed)
         if payload.gender is not None:
             cur.execute("UPDATE members SET gender = ? WHERE id = ?", (payload.gender, member_id))
         return _member_row(cur, member_id)

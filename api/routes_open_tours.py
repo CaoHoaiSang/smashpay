@@ -40,9 +40,11 @@ from api.deps import (
     _pro_request_limiter,
     ensure_host,
     ensure_leader,
+    login_account_id,
     require_access,
     require_admin_write,
 )
+import api.pay_marks as pay_marks
 from api.money_log import actor_of, add_log
 from api.paycodes import entry_fee_codes
 from api.routes_tournaments import _match_view
@@ -62,7 +64,7 @@ from api.schemas import (
     TournamentScoreIn,
 )
 from database import db_cursor
-from monetization import VN_TZ, _safe_http_url, ascii_note, load_monetization_config, pro_settings, record_monetization_event, today_vn
+from monetization import VN_TZ, _safe_http_url, ascii_note, feature_on, load_monetization_config, pro_settings, record_monetization_event, today_vn
 from open_tour import (
     GROUPS_FORMAT,
     MAX_ENTRIES,
@@ -547,6 +549,21 @@ def _check_events(payload: OpenTourIn) -> None:
 
 
 FEE_HOST_ONLY = "Chỉ Trưởng nhóm đặt hoặc đổi người nhận lệ phí của giải."
+FEES_PAUSED = (
+    "Giải thu lệ phí qua app đang tạm dừng: SmashPay đang hỏi luật sư về luật thương mại điện tử. "
+    "Giải không lệ phí vẫn tạo được — lệ phí (nếu có) ban tổ chức tự thu ngoài app."
+)
+
+
+def _ensure_fees_allowed(payload: OpenTourIn, current: Optional[Dict[int, Dict[str, Any]]] = None) -> None:
+    """D17: while features.open_tour_fees is off, no new fee: a new tour or a new event with a
+    fee, or a higher fee on an event. A tour that already took fees keeps its fee (people paid)."""
+    if feature_on("open_tour_fees"):
+        return
+    for ev in payload.events:
+        before = int((current or {}).get(int(ev.id), {}).get("fee") or 0) if ev.id else 0
+        if int(ev.fee or 0) > before:
+            raise HTTPException(status_code=403, detail=FEES_PAUSED)
 
 
 def _paid_fees(cur, tour_id: int) -> int:
@@ -672,6 +689,7 @@ def create_open_tour(payload: OpenTourIn, access: Dict[str, Any] = Depends(requi
     if payload.reg_deadline and payload.reg_deadline > payload.date:
         raise HTTPException(status_code=400, detail="Hạn đăng ký phải trước hoặc đúng ngày thi đấu.")
     _check_events(payload)
+    _ensure_fees_allowed(payload)
     with db_cursor() as cur:
         cur.execute("SELECT COUNT(*) AS n FROM open_tours WHERE group_id = ? AND status != 'finished'", (group_id,))
         if int(cur.fetchone()["n"]) >= MAX_ACTIVE:
@@ -811,6 +829,7 @@ def edit_open_tour(tour_id: int, payload: OpenTourIn, access: Dict[str, Any] = D
                 )
         sponsors = _clean_sponsors(payload, _sponsor_limit(tour, _cap(cur, tour)))
         current ={int(ev["id"]): ev for ev in _events(cur, tour_id)}
+        _ensure_fees_allowed(payload, current)
         cur.execute("SELECT event_id, COUNT(*) AS n FROM open_tour_entries WHERE tour_id = ? GROUP BY event_id", (tour_id,))
         counts = {int(r["event_id"]): int(r["n"]) for r in cur.fetchall()}
         kept = {int(ev.id) for ev in payload.events if ev.id}
@@ -953,6 +972,18 @@ def edit_open_tour_entry(tour_id: int, entry_id: int, payload: OpenTourEntryEdit
         return _view(cur, tour, private=True)
 
 
+def _ensure_fee_marker(cur, access: Dict[str, Any], account_id, tour: Dict[str, Any]) -> None:
+    """Soát tiền 20/12/2026 (B48): who may say a fee arrived, or take that back — the same people
+    as for a transfer of a session (R1–R4): the receiver of the fees, the Trưởng nhóm, the Phó nhóm."""
+    to_id = int(tour["receiver_member_id"] or 0)
+    name = ""
+    if to_id:
+        cur.execute("SELECT name FROM members WHERE id = ?", (to_id,))
+        row = cur.fetchone()
+        name = row["name"] if row else ""
+    pay_marks.ensure_can_mark(cur, access, account_id, to_id, name)
+
+
 @router.delete("/api/open-tours/{tour_id}/entries/{entry_id}")
 def delete_open_tour_entry(tour_id: int, entry_id: int, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
@@ -960,16 +991,26 @@ def delete_open_tour_entry(tour_id: int, entry_id: int, access: Dict[str, Any] =
         entry = _entry(cur, tour, entry_id)
         if _bracket(_event(cur, tour, int(entry["event_id"]))):
             raise HTTPException(status_code=409, detail="Nội dung này đã bốc thăm — hủy nhánh đấu trước rồi mới xóa đăng ký.")
+        if int(entry.get("paid_amount") or 0) > 0:
+            # B49: the fee is in the receiver's account; the entry is the only trace of it.
+            raise HTTPException(
+                status_code=409,
+                detail="Đăng ký này đã đóng lệ phí. Hoàn lệ phí cho người đó rồi bỏ đánh dấu “Đã đóng” trước khi xoá.",
+            )
         cur.execute("DELETE FROM open_tour_entries WHERE id = ?", (entry_id,))
         _touch(cur, tour)
         return _view(cur, tour, private=True)
 
 
 @router.post("/api/open-tours/{tour_id}/entries/{entry_id}/paid")
-def mark_open_tour_paid(tour_id: int, entry_id: int, payload: SignupPaidIn, access: Dict[str, Any] = Depends(require_access)):
+def mark_open_tour_paid(
+    tour_id: int, entry_id: int, payload: SignupPaidIn, request: Request, access: Dict[str, Any] = Depends(require_access)
+):
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         tour = _tour(cur, tour_id, access["group_id"])
         entry = _entry(cur, tour, entry_id)
+        _ensure_fee_marker(cur, access, account_id, tour)
         if payload.paid:
             event = _event(cur, tour, int(entry["event_id"]))
             amount = int(entry["fee"] or 0) or int(event["fee"] or 0)
