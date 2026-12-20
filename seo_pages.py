@@ -62,7 +62,7 @@ border-radius:14px;font-weight:700;text-decoration:none}.btn-main{background:#05
 .table-wrap{overflow-x:auto;border:1px solid #e2e8f0;border-radius:14px;background:#fff}
 table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #f1f5f9;vertical-align:top}
 th{background:#f8fafc;color:#475569;font-size:.8rem}td small{color:#64748b}.price{white-space:nowrap;font-weight:700;color:#be185d}
-.buy{white-space:nowrap;font-size:.82rem}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.buy{white-space:nowrap;font-size:.82rem}.ad-tag{display:block;font-size:.7rem;color:#6b7280;margin-top:2px}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
 .card{padding:12px 14px;border-radius:16px;background:#fff;border:1px solid #e2e8f0}.card strong{color:#065f46}
 .faq dt{font-weight:700;margin-top:12px}.faq dd{margin:4px 0 0}footer{padding:28px 16px 40px;color:#64748b;font-size:.85rem}
 .compare td:first-child{font-weight:700}.new{color:#be185d;font-weight:800}
@@ -118,7 +118,11 @@ def _shop_link(words: Sequence[str], link_template: str, shop: bool = True) -> s
     if not shop:
         return ""
     url = wrap_link(shop_search_url(*words), link_template)
-    return f'<a class="buy" href="{escape(url)}" rel="sponsored nofollow noopener" target="_blank">Xem giá shop</a>'
+    # Rà 20/12/2026 (E4, Luật Quảng cáo 75/2025): the label sits next to every money link.
+    return (
+        f'<a class="buy" href="{escape(url)}" rel="sponsored nofollow noopener" target="_blank">Xem giá shop</a>'
+        '<small class="ad-tag">Link tiếp thị</small>'
+    )
 
 
 def racket_guide(
@@ -319,9 +323,9 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 </ul>
 <p>SmashPay không giữ tiền, không hỏi mật khẩu ngân hàng, không lấy vị trí GPS. Camera chỉ mở khi bạn bấm dấu + để đăng tin, và tắt ngay khi chụp xong.</p>
 <h2>Dùng để làm gì</h2>
-<p>Chỉ để chạy các tính năng bạn thấy trong app: tính tiền, hiện số phải trả, tạo mã VietQR, nhắc trả, xếp lịch, xếp hạng. SmashPay <strong>không bán</strong> và <strong>không chuyển</strong> dữ liệu của bạn cho sân, shop hay nhà quảng cáo.</p>
+<p>Chỉ để chạy các tính năng bạn thấy trong app: tính tiền, hiện số phải trả, tạo mã VietQR, nhắc trả, xếp lịch, xếp hạng. SmashPay <strong>không bán</strong> và <strong>không chuyển</strong> dữ liệu của bạn cho sân, shop hay nhà quảng cáo. Báo cáo thị trường ở mục dưới chỉ có số tổng hợp của nhiều nhóm, không có dữ liệu của riêng ai.</p>
 <h2 id="bao-cao-thi-truong">Số liệu ẩn danh cho báo cáo thị trường</h2>
-<p>Nhóm bật “Góp số liệu ẩn danh” (bật sẵn; Trưởng nhóm, Phó nhóm tắt ở <strong>Nhóm → Cài đặt → Nhóm dùng những gì</strong>) thì SmashPay dùng giá và loại cầu nhóm mua, số quả và số người mỗi buổi để làm báo cáo thị trường theo tháng, có thể gửi hoặc bán cho hãng cầu, nhà phân phối. Báo cáo chỉ có số tổng hợp: mỗi ô cộng gộp từ ít nhất 10 nhóm (các nhóm dùng chung máy tính là một), ô ít hơn không hiện; không có tên nhóm, tên người, khu vực hay số tài khoản. Tắt thì từ tháng đó nhóm không vào báo cáo.</p>
+<p>Chỉ nhóm tự bật “Góp số liệu ẩn danh” (tắt sẵn; Trưởng nhóm, Phó nhóm bật hoặc tắt ở <strong>Nhóm → Cài đặt → Nhóm dùng những gì</strong>) thì SmashPay dùng giá và loại cầu nhóm mua, số quả và số người mỗi buổi để làm báo cáo thị trường theo tháng, có thể gửi hoặc bán cho hãng cầu, nhà phân phối. Báo cáo chỉ có số tổng hợp: mỗi ô cộng gộp từ ít nhất 10 nhóm (các nhóm dùng chung máy tính là một), ô ít hơn không hiện; không có tên nhóm, tên người, khu vực hay số tài khoản. Tắt thì từ tháng đó nhóm không vào báo cáo.</p>
 <h2>Ai xem được</h2>
 <ul>
 <li>Máy đã vào nhóm (có mã mời) xem được dữ liệu của nhóm đó. Một số thông tin chỉ chủ nhóm thấy, như số điện thoại khách và sổ hủy muộn.</li>

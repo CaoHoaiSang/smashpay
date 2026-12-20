@@ -75,8 +75,9 @@ def reset_limiters() -> None:
         _login_start_limiter,
     ):
         limiter.clear()
-    from api import routes_handoff, routes_profile, routes_stories  # their own limiters (imported late: they import this module)
+    from api import routes_courts, routes_handoff, routes_profile, routes_stories  # their own limiters (imported late: they import this module)
 
+    routes_courts.reset_limiters()
     routes_handoff.reset_limiters()
     routes_profile.reset_limiters()
     routes_stories.reset_limiters()

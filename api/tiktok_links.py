@@ -127,6 +127,12 @@ def clean_url(raw: Any) -> str:
         raise LinkError("Link không hợp lệ.") from exc
     if parts.scheme != "https" or not parts.hostname:
         raise LinkError("Link phải bắt đầu bằng https://")
+    # Rà 20/12/2026 (E15): players only ever open an ACCESSTRADE link or a TikTok page — never
+    # a site pasted by mistake (or by someone holding the admin key).
+    host = parts.hostname.lower()
+    allowed = TRACKING_HOSTS + ("tiktok.com",)
+    if not any(host == h or host.endswith("." + h) for h in allowed):
+        raise LinkError("Chỉ nhận link của ACCESSTRADE (hoặc trang sản phẩm TikTok để app tự tạo link).")
     return url
 
 

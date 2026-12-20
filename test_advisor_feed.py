@@ -17,6 +17,18 @@ from api.deps import reset_limiters
 from database import db_cursor, init_db
 from main import app
 
+
+@pytest.fixture(autouse=True)
+def _switches_on(monkeypatch):
+    """Rà 20/12/2026: these parts are off until the owner turns them on; the tests turn them on."""
+    import monetization
+    from api import advisor_images as _img, advisor_products as _prod, routes_advisor as _ra, tiktok_feed as _tf
+
+    real = monetization.feature_on
+    on = {"advisor_images", "advisor_feed"}
+    for mod in (_img, _prod, _ra, _tf):
+        monkeypatch.setattr(mod, "feature_on", lambda name, _r=real: name in on or _r(name))
+
 ADMIN = {"X-Admin-Key": "advisor-feed-test-only-2026"}
 
 RACKET = {

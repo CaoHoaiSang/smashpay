@@ -79,7 +79,7 @@ def fresh(monkeypatch):
     reset_limiters()
     monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
     monkeypatch.setattr(season_routes, "today_vn", lambda: date(2027, 4, 30))
-    monkeypatch.setattr(season_routes, "feature_on", lambda name: name == "shuttle_redeem_orders")
+    monkeypatch.setattr(season_routes, "feature_on", lambda name: name in ("shuttle_redeem_orders", "shuttle_points", "khai_xuan_pro"))
     yield monkeypatch
     reset_limiters()
 

@@ -1074,6 +1074,7 @@
   function marketPageHtml() {
     const d = adminState.market;
     if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    if (d.off) return '<div class="ag-subpage"><p class="ag-note">Báo cáo thị trường đang tắt. Bật công tắc “Báo cáo thị trường” ở Cài đặt khi luật sư đã đọc báo cáo và câu xin đồng ý.</p></div>';
     const chips = `<div class="ag-chips">${(d.months || [])
       .map((m) => `<button type="button" class="ag-pill${m === d.month ? " is-on" : ""}" data-market-month="${m}">Tháng ${Number(m.slice(5))}/${m.slice(0, 4)}</button>`)
       .join("")}</div>`;
@@ -2186,7 +2187,7 @@
       case "site":
         return cfg.site?.google_verification ? "Đã có thẻ xác minh" : "Chưa xác minh";
       case "features": {
-        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees"];
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees", "advisor_feed", "advisor_images", "market_report", "passport", "challenge", "referral_gift", "shuttle_points", "khai_xuan_pro", "court_partners"];
         const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
         return `${on}/${keys.length} đang bật`;
       }
@@ -3483,6 +3484,15 @@
           ["tiktok_shop", "Nút “Xem trên TikTok Shop” (Tư vấn, Đồ tập, thẻ Ưu đãi TikTok)", "Chỉ bật khi ACCESSTRADE đã duyệt chiến dịch TikTok Shop CPS cho tài khoản của bạn và đã khai báo chỗ đặt link mới (form “Xác thực cách triển khai” hoặc email support@accesstrade.vn). Bật thì: sản phẩm nào có link TikTok còn hạn (Nội dung → Link TikTok Shop) hiện thêm nút TikTok Shop cạnh nút Shopee, và thẻ Ưu đãi có link TikTok mới hiện. Tắt: chỉ có nút Shopee như cũ, link đã dán vẫn được giữ."],
           ["group_buy", "Mua chung cầu theo thùng (Kho cầu)", "Chỉ bật khi đã có hợp đồng với nhà phân phối (tên công ty, MST, chính sách đổi trả) và đã hỏi luật sư: gom đơn của nhiều nhóm có thể làm SmashPay thành bên trung gian thương mại điện tử. Bật thì: khi có đợt đang mở (Hôm nay → Mua chung cầu), tấm “Kho cầu sắp hết” có mục Mua chung với nhãn “Đối tác”. Nhóm trả thẳng cho nhà phân phối, SmashPay không thu / giữ tiền. Tắt: không nhóm nào thấy, đơn cũ vẫn giữ."],
           ["open_tour_fees", "Giải mở thu lệ phí qua app", "Người lạ đóng lệ phí cho ban tổ chức qua trang của SmashPay có thể làm SmashPay thành sàn trung gian thương mại điện tử (Luật 122/2025, cần pháp nhân và đăng ký với Bộ Công Thương). Chỉ bật khi luật sư trả lời bằng văn bản là không phải. Tắt: giải mới không đặt được lệ phí, nội dung cũ không tăng lệ phí được; giải đang thu lệ phí vẫn chạy (người đã đóng không bị ảnh hưởng); giải không lệ phí vẫn tạo bình thường."],
+          ["advisor_feed", "Tư vấn tự cập nhật", "Mỗi ngày máy chủ đọc danh sách sản phẩm ở trang shop / hãng và hỏi Gemini, rồi đưa mẫu mới vào Tư vấn. Chưa chạy thật lần nào. Tắt: không đọc trang nào, không gọi Gemini, nút Chạy ngay / Kiểm lại bị chặn; sản phẩm đã duyệt vẫn hiện."],
+          ["advisor_images", "Ảnh sản phẩm của hãng", "Chép ảnh sản phẩm từ trang của hãng về máy chủ để hiện trong Tư vấn. Ảnh thuộc bản quyền của hãng. Tắt: không chép thêm ảnh, Tư vấn hiện hình vẽ của app, ảnh đã chép không phát ra ngoài."],
+          ["market_report", "Báo cáo thị trường", "Báo cáo ẩn danh (giá ống cầu, loại cầu, số người mỗi buổi theo khu vực) từ các nhóm bật “Góp số liệu ẩn danh”, để bán cho hãng. Chỉ bật khi luật sư đã đọc báo cáo và câu xin đồng ý. Tắt: trang báo cáo, Excel, bản in đều không mở."],
+          ["passport", "Hộ chiếu trình độ", "Người chơi mang trình độ (từ trận đã lưu và phiếu chấm) sang nhóm khác khi ghi tên. Tắt: không hiện trong hồ sơ, không gửi kèm khi ghi tên, Chia cặp không dùng; người chơi tự bật “Gửi kèm” từng người khi công tắc bật."],
+          ["challenge", "Thử thách tháng", "Khuyến mại có thưởng với nhà tài trợ: đi đủ buổi có điểm danh QR thì nhận mã quà. Cần hợp đồng, số thông báo khuyến mại, thể lệ. Tắt: người chơi không thấy, không mở được thử thách; bạn vẫn soạn nháp được. Đang mở mà xoá giấy tờ thì thử thách tự ẩn."],
+          ["referral_gift", "Quà PRO khi mời nhóm khác", "Nhóm được mời chơi đủ buổi thật thì cả hai nhóm được ngày PRO miễn phí. Một người với vài trình duyệt vẫn có thể giả 4 máy. Tắt: không tặng, không hiện lời hứa quà; thưởng khi nhóm được mời trả tiền PRO vẫn chạy."],
+          ["shuttle_points", "Tích cầu", "Thẻ Tích cầu (đếm quả theo buổi có điểm danh QR). Một người với 4 trình duyệt vẫn qua được luật điểm danh. Tắt: thẻ ẩn; quả không mất, bật lại là đếm lại từ các buổi. Đổi ống có công tắc riêng."],
+          ["khai_xuan_pro", "Tháng PRO mùa Khai xuân", "Nhóm có buổi Khai xuân thì được 1 tháng PRO. Hiện chỉ cần 2 người và một khoản chi. Tắt: không tặng thêm; nhóm đã được tặng giữ nguyên."],
+          ["court_partners", "Sân đối tác (giờ trống)", "Sân đăng giờ trống, nhóm có người chờ xin giữ sân, người chơi trả tiền thẳng cho sân. Người chơi đặt dịch vụ của người bán qua SmashPay nên nhiều khả năng SmashPay là sàn trung gian thương mại điện tử (Luật 122/2025): cần công ty và đăng ký với Bộ Công Thương trước khi bật. Tắt: nhóm không thấy sân, sân không mở được trang, việc giữ sân đang chờ vẫn xem được ở trang quản trị."],
           ["host_login", "Bắt host đăng nhập (Zalo / Facebook / Google)", "Chỉ bật sau khi đã đăng ký app với Zalo / Meta / Google và điền khóa ở biến môi trường máy chủ (xem tài liệu bàn giao, Đợt 7). Bật thì: tạo nhóm mới cần đăng nhập; nhóm nào host đã đăng nhập 1 lần thì việc của host (sửa buổi, đánh dấu đã thu, cài đặt) cần đăng nhập — máy chủ nhóm chưa đăng nhập tạm thành máy thành viên. Nhóm cũ chưa ai đăng nhập vẫn chạy như cũ. Người chơi không bao giờ phải đăng nhập để trả tiền."],
         ]
           .map(

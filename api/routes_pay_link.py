@@ -468,11 +468,14 @@ def _group_claim(cur, claim_id: int, group_id: int):
     return row
 
 
-def _answerer(cur, access: Dict[str, Any], request: Request, claim) -> None:
-    """R1–R4: the person the money went to (logged in, name approved), the Trưởng or Phó nhóm."""
+def _answerer(cur, access: Dict[str, Any], request: Request, claim) -> bool:
+    """R1–R4: the person the money went to (logged in, name approved), the Trưởng or Phó nhóm.
+    True when it is the receiver's own login (rà 20/12/2026, F12: only that is proof for prizes)."""
     cur.execute("SELECT name FROM members WHERE id = ?", (claim["to_member_id"],))
     row = cur.fetchone()
-    pay_marks.ensure_can_mark(cur, access, login_account_id(request), int(claim["to_member_id"]), row["name"] if row else "")
+    account_id = login_account_id(request)
+    pay_marks.ensure_can_mark(cur, access, account_id, int(claim["to_member_id"]), row["name"] if row else "")
+    return bool(account_id) and pay_marks.verified_member(cur, int(access["group_id"]), account_id) == int(claim["to_member_id"])
 
 
 @router.post("/api/settlements/{settlement_id}/claim", status_code=201)
@@ -521,7 +524,7 @@ def confirm_report(claim_id: int, request: Request, access: Dict[str, Any] = Dep
     group_id = access["group_id"]
     with db_cursor() as cur:
         claim = _group_claim(cur, claim_id, group_id)
-        _answerer(cur, access, request, claim)
+        by_receiver = _answerer(cur, access, request, claim)
         session_id = int(claim["session_id"])
         _load_session_full(cur, session_id, group_id)
         # The costs may have grown since the report: confirming would mark the bigger amount
@@ -543,8 +546,8 @@ def confirm_report(claim_id: int, request: Request, access: Dict[str, Any] = Dep
         )
         pay_marks.clear_unmark(cur, session_id, int(claim["from_member_id"]), int(claim["to_member_id"]))
         cur.execute(
-            "UPDATE settlement_claims SET status = 'done', resolved_at = ? WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND status = 'pending'",
-            (_utc_now(), session_id, claim["from_member_id"], claim["to_member_id"]),
+            "UPDATE settlement_claims SET status = 'done', resolved_at = ?, by_receiver = ? WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND status = 'pending'",
+            (_utc_now(), 1 if by_receiver else 0, session_id, claim["from_member_id"], claim["to_member_id"]),
         )
         cur.execute(
             "UPDATE sessions SET updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime') WHERE id = ?",

@@ -22,9 +22,11 @@ from api import evidence_data
 from api.deps import require_admin
 from api.routes_features import shares_data
 from database import db_cursor
-from monetization import record_monetization_event, today_vn
+from monetization import feature_on, record_monetization_event, today_vn
 
 router = APIRouter()
+SWITCH = "market_report"  # off until a lawyer has read the report and the consent wording
+OFF_DETAIL = "Báo cáo thị trường đang tắt — bật ở Cài đặt → Công tắc."
 
 
 def _month(month: Optional[str]) -> str:
@@ -87,8 +89,11 @@ def report(cur, month: str) -> Dict[str, Any]:
 @router.get("/api/admin/market-report")
 def admin_market_report(month: Optional[str] = Query(None), _key: str = Depends(require_admin)):
     m = _month(month)
-    with db_cursor() as cur:
-        out = report(cur, m)
+    if not feature_on(SWITCH):
+        out = {"off": True, "month": m}
+    else:
+        with db_cursor() as cur:
+            out = report(cur, m)
     first = today_vn().replace(day=1)
     months = []
     for _ in range(7):
@@ -100,6 +105,8 @@ def admin_market_report(month: Optional[str] = Query(None), _key: str = Depends(
 
 @router.get("/api/admin/market-report.csv")
 def admin_market_report_csv(month: Optional[str] = Query(None), _key: str = Depends(require_admin)):
+    if not feature_on(SWITCH):
+        raise HTTPException(status_code=409, detail=OFF_DETAIL)
     m = _month(month)
     with db_cursor() as cur:
         text = mr.to_csv(report(cur, m))
@@ -117,6 +124,8 @@ def _vnd(n: int) -> str:
 
 @router.get("/api/admin/market-report/print", response_class=HTMLResponse)
 def admin_market_report_print(month: Optional[str] = Query(None), _key: str = Depends(require_admin)):
+    if not feature_on(SWITCH):
+        raise HTTPException(status_code=409, detail=OFF_DETAIL)
     m = _month(month)
     with db_cursor() as cur:
         rep = report(cur, m)

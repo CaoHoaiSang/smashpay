@@ -29,7 +29,10 @@ from api import evidence_data
 from api.deps import login_account_id, require_admin, require_admin_write
 from api.money_log import now_vn_text
 from database import db_cursor
-from monetization import _safe_http_url, record_monetization_event, today_vn
+from monetization import _safe_http_url, feature_on, record_monetization_event, today_vn
+
+SWITCH = "challenge"  # rà 20/12/2026: a prize promotion; off until the owner has a real sponsor
+PAPERS = ("contract", "notice", "terms")
 
 router = APIRouter()
 
@@ -123,10 +126,12 @@ def _prior(cur, member_ids: List[int], before: date) -> int:
     if not member_ids:
         return 0
     marks = ",".join("?" * len(member_ids))
+    # Rà 20/12/2026 (F06): a name added by hand proves nothing — only the player's own QR check-in.
     cur.execute(
         f"""
-        SELECT COUNT(DISTINCT s.id) AS n FROM session_participants sp JOIN sessions s ON s.id = sp.session_id
-        WHERE sp.member_id IN ({marks}) AND COALESCE(s.is_template, 0) = 0 AND substr(s.played_at, 1, 10) < ?
+        SELECT COUNT(DISTINCT s.id) AS n FROM session_checkins ck JOIN sessions s ON s.id = ck.session_id
+        WHERE ck.member_id IN ({marks}) AND COALESCE(s.is_template, 0) = 0 AND substr(s.played_at, 1, 10) < ?
+          AND COALESCE(ck.flag, '') = ''
         """,
         (*member_ids, before.isoformat()),
     )
@@ -261,8 +266,16 @@ def _my_codes(cur, account_id: int) -> List[Dict[str, Any]]:
 
 
 def _current(cur):
+    """The open challenge of this month — only while the switch is on and its papers are still
+    filled in (F07: deleting the notice number after opening must not keep it running)."""
+    if not feature_on(SWITCH):
+        return None
     cur.execute("SELECT * FROM challenges WHERE month = ? AND status = 'open'", (today_vn().strftime("%Y-%m"),))
-    return cur.fetchone()
+    ch = cur.fetchone()
+    if not ch:
+        return None
+    checks = {c["key"]: c["ok"] for c in chl.open_checks(dict(ch), 1, today_vn())}
+    return ch if all(checks.get(k) for k in PAPERS) else None
 
 
 @router.get("/api/challenge")
@@ -436,6 +449,8 @@ def admin_challenge_status(challenge_id: int, body: StatusIn, _key: str = Depend
         if not ch:
             raise HTTPException(status_code=404, detail="Không thấy thử thách.")
         if body.status == "open":
+            if not feature_on(SWITCH):
+                raise HTTPException(status_code=409, detail="Công tắc “Thử thách tháng” đang tắt — bật ở Cài đặt → Công tắc trước.")
             missing = [c["text"] for c in chl.open_checks(dict(ch), _codes_left(cur, challenge_id)["left"], today_vn()) if not c["ok"]]
             if missing:
                 raise HTTPException(status_code=409, detail="Chưa mở được: " + "; ".join(missing))

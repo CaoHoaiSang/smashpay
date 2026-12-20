@@ -84,8 +84,9 @@ def _guess_stored(cur, group_id: int) -> Dict[str, bool]:
         "tournaments": tournaments,
         # Làm tròn tiền chuyển (18/12/2026): off until a leader turns it on.
         "round": False,
-        # Góp số liệu ẩn danh (đợt 2): on unless the group turns it off (owner approved).
-        "share_data": True,
+        # Góp số liệu ẩn danh (đợt 2): rà 20/12/2026 (E5, Luật 91/2025 — agreement first, never
+        # on by default): off until the Trưởng / Phó nhóm turns it on.
+        "share_data": False,
     }
 
 
@@ -95,7 +96,7 @@ def shares_data(features_text: Any) -> bool:
         parsed = json.loads(features_text or "{}")
     except ValueError:
         parsed = {}
-    return not (isinstance(parsed, dict) and parsed.get("share_data") is False)
+    return isinstance(parsed, dict) and parsed.get("share_data") is True
 
 
 def _price_flags(book: Dict[str, Any]) -> Dict[str, bool]:

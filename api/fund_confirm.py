@@ -80,6 +80,25 @@ def holder_trusted(cur, group_id: int, device_key: Optional[str], account_id: Op
     return bool(row and row["vouched_at"])
 
 
+def member_device_trusted(cur, group_id: int, device_key: Optional[str], account_id: Optional[int], member_id: int) -> bool:
+    """Rà 20/12/2026 (F11): the phone that picked a name on the Sổ quỹ is that person's only
+    when something else says so — a QR check-in under that name (the code changes every 30 s,
+    so it was at the court), the login holding the name, or the Trưởng / Phó nhóm's word."""
+    if holder_trusted(cur, group_id, device_key, account_id, member_id):
+        return True
+    dev = device_hash(device_key)
+    if not dev:
+        return False
+    cur.execute(
+        """
+        SELECT 1 FROM session_checkins c JOIN sessions s ON s.id = c.session_id
+        WHERE s.group_id = ? AND c.member_id = ? AND c.device_hash = ? AND COALESCE(c.flag, '') = '' LIMIT 1
+        """,
+        (group_id, int(member_id), dev),
+    )
+    return cur.fetchone() is not None
+
+
 def writer(cur, access: Dict[str, Any]) -> Dict[str, Any]:
     """Who this phone is for the fund, and whether it may write it."""
     group_id = access["group_id"]
@@ -201,8 +220,17 @@ def load_entry(cur, group_id: int, entry_id: int):
     return row
 
 
-def check_answerer(cur, group_id: int, entry, device_key: Optional[str], access: Optional[Dict[str, Any]] = None) -> None:
-    """403 unless this phone is the one that should answer this entry."""
+def check_answerer(
+    cur,
+    group_id: int,
+    entry,
+    device_key: Optional[str],
+    access: Optional[Dict[str, Any]] = None,
+    agree: bool = False,
+    account_id: Optional[int] = None,
+) -> None:
+    """403 unless this phone is the one that should answer this entry. "Đúng" (agree) needs a
+    phone known to be the person's; "Không đúng" only needs the phone holding the name."""
     if entry["confirm"] not in ("pending", "disputed"):
         raise HTTPException(status_code=409, detail="Khoản này đã được xác nhận rồi.")
     dev = device_hash(device_key)
@@ -215,6 +243,18 @@ def check_answerer(cur, group_id: int, entry, device_key: Optional[str], access:
                 status_code=403,
                 detail=f"Chỉ máy của {entry['member_name'] or 'người này'} xác nhận được khoản này (máy đã chọn tên đó trong Sổ quỹ).",
             )
+        if agree:
+            acc = account_id if account_id is not None else (access or {}).get("fund_account")
+            if not member_device_trusted(cur, group_id, device_key, acc, int(entry["member_id"])):
+                name = entry["member_name"] or "người này"
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        f"App chưa chắc máy này là của {name}: cần một lần điểm danh QR dưới tên {name}, "
+                        f"đăng nhập và nhận tên, hoặc Trưởng nhóm bấm “Đúng máy của {name}”. "
+                        "Thấy khoản này sai thì vẫn bấm “Không đúng” được."
+                    ),
+                )
         return
     if not access:
         raise HTTPException(status_code=403, detail="Khoản này do Trưởng nhóm xác nhận trong app.")

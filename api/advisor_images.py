@@ -26,6 +26,50 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import advisor_feed as feed
 import product_images as pi
+from monetization import feature_on
+
+SWITCH = "advisor_images"
+# Rà 20/12/2026 (E7–E8): the job reads only the brand's own site. A sitemap that points to
+# another site, or a photo on another site, is not followed — except image servers brands use.
+IMAGE_CDNS = ("cdn.shopify.com",)
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlparse
+
+    try:
+        return (urlparse(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _site_of(url: str) -> str:
+    host = _host(url)
+    return host[4:] if host.startswith("www.") else host
+
+
+def _on_site(url: str, roots) -> bool:
+    host = _host(url)
+    if not host:
+        return False
+    for root in roots:
+        base = _site_of(root)
+        if base and (host == base or host.endswith("." + base)):
+            return True
+    return False
+
+
+def _advisor_on() -> bool:
+    """E2/E6: the owner turning Tư vấn off also stops the photos (job and files)."""
+    from monetization import advisor_settings
+
+    return bool(advisor_settings().get("enabled"))
+
+
+def photo_host_ok(src: str, brand: str) -> bool:
+    if not str(src or "").lower().startswith("https://"):
+        return False
+    return _host(src) in IMAGE_CDNS or _on_site(src, pi.IMAGE_SITES.get(brand, ())) or feed.is_official(src, brand)
 from api import advisor_products as products
 from api.routes_stories import clean_jpeg
 from database import DATA_DIR, db_cursor
@@ -132,6 +176,8 @@ def image_map() -> Dict[str, Dict[str, str]]:
 
 def attach(result: Dict[str, Any]) -> Dict[str, Any]:
     """Put `image` on every product of an advisor answer that has a photo."""
+    if not feature_on(SWITCH) or not _advisor_on():
+        return result
     photos = image_map()
     if not photos:
         return result
@@ -145,7 +191,7 @@ def attach(result: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def file_path(name: str) -> Optional[Path]:
-    if not FILE_NAME.match(name or ""):
+    if not feature_on(SWITCH) or not _advisor_on() or not FILE_NAME.match(name or ""):
         return None
     path = IMAGES_DIR / name
     return path if path.is_file() else None
@@ -189,7 +235,7 @@ def _site_entries(brand: str, max_age: float = SITEMAP_DAYS * 86400) -> List[Dic
             continue
         subs, found = pi.parse_sitemap(body.decode("utf-8", "replace"))
         entries.extend(found)
-        for sub in pi.product_sitemaps(subs)[:MAX_SUB_SITEMAPS]:
+        for sub in [u for u in pi.product_sitemaps(subs) if _on_site(u, (root,))][:MAX_SUB_SITEMAPS]:
             status, body, _ = _fetch(sub, "application/xml,text/xml", MAX_SITEMAP_BYTES)
             if status == 200:
                 entries.extend(pi.parse_sitemap(body.decode("utf-8", "replace"))[1])
@@ -261,7 +307,7 @@ def _find(item: Dict[str, Any], refreshed: Optional[set] = None) -> Tuple[str, s
             html = body.decode(charset or "utf-8", "replace")
             src = pi.page_image(html, page)
             title = title or pi.page_title(html)
-    if src and not feed.is_marketplace(src):
+    if src and not feed.is_marketplace(src) and photo_host_ok(src, brand):
         return page, pi.small_url(src), title
     return "", "", ""
 
@@ -278,6 +324,8 @@ def _due(row, today) -> bool:
 
 def run_once(limit: int = PER_RUN) -> Dict[str, Any]:
     """Look for photos of the products that need one. Called by the advisor's daily job."""
+    if not feature_on(SWITCH) or not _advisor_on():
+        return {"off": True}
     summary = {"found": 0, "none": 0, "errors": 0}
     today = products.now_vn()
     with db_cursor() as cur:

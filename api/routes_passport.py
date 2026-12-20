@@ -24,7 +24,9 @@ from api import evidence_data
 from api.deps import login_account_id, require_owner
 from database import db_cursor
 from guest_levels import CROWD_DAYS, LEVEL_SCALE, level_from_elo
-from monetization import record_monetization_event, today_vn
+from monetization import feature_on, record_monetization_event, today_vn
+
+SWITCH = "passport"  # rà 20/12/2026: off until the owner has watched it once
 from rating import compute_ratings
 
 router = APIRouter()
@@ -134,8 +136,8 @@ def passport(cur, account_id: int) -> Dict[str, Any]:
 
 
 def shared_summary(cur, account_id: Optional[int]) -> Optional[Dict[str, Any]]:
-    """What a host may see, or None (no account, sharing off, or nothing recorded yet)."""
-    if not account_id:
+    """What a host may see, or None (no account, sharing off, switch off, or nothing recorded yet)."""
+    if not account_id or not feature_on(SWITCH):
         return None
     p = passport(cur, int(account_id))
     if not p["share"] or not p["label"]:
@@ -156,19 +158,23 @@ def shared_summary(cur, account_id: Optional[int]) -> Optional[Dict[str, Any]]:
 
 @router.get("/api/profile/passport")
 def my_passport(request: Request):
+    if not feature_on(SWITCH):
+        return {"enabled": False}
     account_id = _login(request, write=False)
     with db_cursor() as cur:
-        return passport(cur, account_id)
+        return {**passport(cur, account_id), "enabled": True}
 
 
 @router.put("/api/profile/passport")
 def set_passport_share(body: PassportShareIn, request: Request):
+    if not feature_on(SWITCH):
+        raise HTTPException(status_code=403, detail="Hộ chiếu trình độ đang tắt.")
     account_id = _login(request, write=True)
     with db_cursor() as cur:
         cur.execute("INSERT OR IGNORE INTO account_profiles (account_id) VALUES (?)", (account_id,))
         cur.execute("UPDATE account_profiles SET passport_share = ? WHERE account_id = ?", (1 if body.share else 0, account_id))
         record_monetization_event(cur, "passport", "share_on" if body.share else "share_off", None)
-        return passport(cur, account_id)
+        return {**passport(cur, account_id), "enabled": True}
 
 
 @router.get("/api/signups/{signup_id}/entries/{entry_id}/passport")

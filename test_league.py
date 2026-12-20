@@ -192,7 +192,7 @@ def _seed(client, name, evenings, month, people=6, late=False):
                     (sid, mid, ids[0], paid.strftime("%Y-%m-%d %H:%M:%S")),
                 )
                 cur.execute(
-                    "INSERT INTO settlement_claims (group_id, session_id, from_member_id, to_member_id, amount, status, created_at) VALUES (?, ?, ?, ?, 50000, 'done', ?)",
+                    "INSERT INTO settlement_claims (group_id, session_id, from_member_id, to_member_id, amount, status, created_at, by_receiver) VALUES (?, ?, ?, ?, 50000, 'done', ?, 1)",
                     (gid, sid, mid, ids[0], paid.strftime("%Y-%m-%d %H:%M:%S")),
                 )
     return made["token"], gid, made["group"]["invite_code"]

@@ -21,7 +21,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 
 from api import fund_confirm
-from api.deps import _client_ip, _fund_link_limiter
+from api.deps import _client_ip, _fund_link_limiter, login_account_id
 from api.money_log import actor_of, add_log, fund_line
 from api.routes_fund import _full_overview, _overview, _require_edit, claim_name, fund_access
 from api.schemas import FundClaimConfirmIn, FundDeviceIn, FundPaidIn, FundPickIn, FundPublicDisputeIn, FundShareIn
@@ -364,19 +364,20 @@ def cancel_paid(token: str, claim_id: int, payload: FundDeviceIn):
 # ---------- Khoản quỹ chờ xác nhận, trên trang Sổ quỹ (18/12/2026, mẫu Q2–Q3) ----------
 
 
-def _public_entry(cur, token: str, entry_id: int, device_key: str):
+def _public_entry(cur, token: str, entry_id: int, device_key: str, agree: bool = False, account_id=None):
     group = _group_by_token(cur, token)
     group_id = int(group["id"])
     fund_confirm.sweep(cur, group_id)
     entry = fund_confirm.load_entry(cur, group_id, entry_id)
-    fund_confirm.check_answerer(cur, group_id, entry, device_key, None)
+    fund_confirm.check_answerer(cur, group_id, entry, device_key, None, agree=agree, account_id=account_id)
     return group, group_id, entry
 
 
 @router.post("/api/public/fund/{token}/me/entries/{entry_id}/confirm")
-def public_confirm_entry(token: str, entry_id: int, payload: FundDeviceIn):
+def public_confirm_entry(token: str, entry_id: int, payload: FundDeviceIn, request: Request):
+    account_id = login_account_id(request)
     with db_cursor() as cur:
-        group, group_id, entry = _public_entry(cur, token, entry_id, payload.device_key)
+        group, group_id, entry = _public_entry(cur, token, entry_id, payload.device_key, agree=True, account_id=account_id)
         fund_confirm.confirm_entry(cur, group_id, entry)
         add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], f"{entry['member_name'] or '?'} (link sổ quỹ)",
                 [fund_line("Xác nhận đúng", entry["kind"], entry["member_name"] or "?", abs(int(entry["amount"])), entry["note"])])

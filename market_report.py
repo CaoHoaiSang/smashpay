@@ -109,10 +109,25 @@ def build(month: str, prices: List[Dict[str, Any]], uses: List[Dict[str, Any]], 
     }
 
 
+def _cell(value: Any) -> Any:
+    """E9: a shuttle name typed by a group must never run as a formula when Excel opens the file."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+class _SafeWriter:
+    def __init__(self, buf):
+        self._w = csv.writer(buf)
+
+    def writerow(self, row):
+        self._w.writerow([_cell(v) for v in row])
+
+
 def to_csv(report: Dict[str, Any]) -> str:
     """Only cells that are shown on screen: hidden ones are not in the file either."""
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = _SafeWriter(buf)
     w.writerow(["Báo cáo thị trường SmashPay", report["month"], f"{report['groups']} nhóm góp số liệu", f"ô dưới {report['min_groups']} nhóm không có"])
     w.writerow([])
     w.writerow(["Giá ống cầu nhóm trả", "Số nhóm", "Trung vị (đ/ống)", "Phần lớn nhóm từ", "đến"])

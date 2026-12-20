@@ -227,6 +227,7 @@ def init_db() -> None:
         _ensure_advisor_tiktok_tables(cur)
         _ensure_evidence_columns(cur)
         _ensure_wave2_tables(cur)
+        _ensure_court_partner_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -277,6 +278,11 @@ def _ensure_pay_link_tables(cur) -> None:
         """
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_settlement_claims_session ON settlement_claims(session_id, status)")
+    # Rà 20/12/2026 (F12): "Đã nhận" said by the receiver's own login (not the Trưởng / Phó nhóm
+    # on their behalf). Only these count as proof of money for prizes (evidence_data.proven_transfers).
+    cur.execute("PRAGMA table_info(settlement_claims)")
+    if "by_receiver" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE settlement_claims ADD COLUMN by_receiver INTEGER NOT NULL DEFAULT 0")
     # "Báo cáo trang này" on the public pay page (12/2026): one row per phone network per
     # evening. Only a hash of the IP, never the IP itself; the site owner reads them.
     cur.execute(
@@ -386,6 +392,107 @@ def _ensure_evidence_columns(cur) -> None:
         cur.execute("ALTER TABLE league_awards ADD COLUMN approved_at TEXT DEFAULT NULL")
         cur.execute("UPDATE league_awards SET approved_at = created_at")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_checkins_device_hash ON session_checkins(device_hash)")
+
+
+def _ensure_court_partner_tables(cur) -> None:
+    """Đợt 3 (mẫu ST1–ST9, rà 20/12/2026): partner courts that post empty court-hours, behind
+    features.court_partners (off). Not group data: none of it goes into a group's backup.
+
+    partners: one court business. It shows nothing until the site owner switches it on with a
+    contract, its legal name and tax / household-business number and an approved price board
+    (price_board, JSON). token = the link to its page; the page also needs the court owner's
+    login (account_id), which the site owner approves (pending_account_id). Its bank account
+    for deposits is checked by the site owner after every change (bank_status 'ok').
+    court_slots: empty court-hours it posted. court_holds: a player's request to keep one;
+    policy = the payment / refund rules copied when asked; phone is wiped PHONE_KEEP_DAYS after."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS partners (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL DEFAULT 'court',
+            name TEXT NOT NULL,
+            legal_name TEXT NOT NULL DEFAULT '',
+            tax_code TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '',
+            area TEXT NOT NULL DEFAULT '',
+            maps_url TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            zalo TEXT NOT NULL DEFAULT '',
+            messenger TEXT NOT NULL DEFAULT '',
+            courts INTEGER NOT NULL DEFAULT 0,
+            plan TEXT NOT NULL DEFAULT '',
+            plan_price INTEGER NOT NULL DEFAULT 0,
+            plan_until TEXT NOT NULL DEFAULT '',
+            contract_on TEXT NOT NULL DEFAULT '',
+            price_board TEXT NOT NULL DEFAULT '',
+            price_board_at TEXT NOT NULL DEFAULT '',
+            booking TEXT NOT NULL DEFAULT '',
+            bank_id TEXT NOT NULL DEFAULT '',
+            account_no TEXT NOT NULL DEFAULT '',
+            account_name TEXT NOT NULL DEFAULT '',
+            bank_status TEXT NOT NULL DEFAULT '',
+            bank_changed_at TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending',
+            account_id INTEGER DEFAULT NULL,
+            pending_account_id INTEGER DEFAULT NULL,
+            token TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL,
+            approved_at TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS court_slots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            partner_id INTEGER NOT NULL,
+            day TEXT NOT NULL,
+            court TEXT NOT NULL,
+            start TEXT NOT NULL,
+            end TEXT NOT NULL,
+            list_price INTEGER NOT NULL,
+            price INTEGER NOT NULL,
+            hide_at TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'open',
+            views INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_court_slots_day ON court_slots(day, status);
+        CREATE TABLE IF NOT EXISTS court_holds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT NOT NULL UNIQUE,
+            slot_id INTEGER NOT NULL,
+            partner_id INTEGER NOT NULL,
+            group_id INTEGER DEFAULT NULL,
+            signup_id INTEGER DEFAULT NULL,
+            account_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            phone TEXT NOT NULL DEFAULT '',
+            day TEXT NOT NULL,
+            court TEXT NOT NULL,
+            start TEXT NOT NULL,
+            end TEXT NOT NULL,
+            price INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            deposit INTEGER NOT NULL DEFAULT 0,
+            policy TEXT NOT NULL DEFAULT '',
+            pay_note TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'requested',
+            requested_at TEXT NOT NULL,
+            confirmed_at TEXT NOT NULL DEFAULT '',
+            pay_deadline TEXT NOT NULL DEFAULT '',
+            claimed_at TEXT NOT NULL DEFAULT '',
+            held_at TEXT NOT NULL DEFAULT '',
+            closed_at TEXT NOT NULL DEFAULT '',
+            close_reason TEXT NOT NULL DEFAULT '',
+            reported_at TEXT NOT NULL DEFAULT '',
+            added_to_signup INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (slot_id) REFERENCES court_slots(id) ON DELETE CASCADE,
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_court_holds_partner ON court_holds(partner_id, status);
+        CREATE INDEX IF NOT EXISTS idx_court_holds_account ON court_holds(account_id, status);
+        CREATE INDEX IF NOT EXISTS idx_court_holds_signup ON court_holds(signup_id);
+        """
+    )
 
 
 def _ensure_wave2_tables(cur) -> None:

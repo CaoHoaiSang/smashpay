@@ -5739,8 +5739,8 @@ function renderFundRemind() {
             (m) => `<li class="ios-row ${m.viewed_at ? "is-open" : ""}">
               <span class="ios-text">${m.viewed_at ? "✓ " : ""}${escapeHtml(m.name)}</span>
               ${
-                m.viewed_at && Number(m.member_id) === holderId && !m.vouched && sdIsOwner()
-                  ? `<button type="button" class="btn btn-mint btn-xs" data-fund-vouch="${m.member_id}" title="Máy này mới ghi được quỹ">Đúng máy của ${escapeHtml(m.name)}</button>`
+                m.viewed_at && !m.vouched && sdIsOwner()
+                  ? `<button type="button" class="btn btn-mint btn-xs" data-fund-vouch="${m.member_id}" title="${Number(m.member_id) === holderId ? "Máy này mới ghi được quỹ" : "Máy này mới bấm “Đúng” được cho khoản quỹ của mình"}">Đúng máy của ${escapeHtml(m.name)}</button>`
                   : ""
               }
               ${
@@ -5753,7 +5753,7 @@ function renderFundRemind() {
           .join("")}</ul>
         <small class="muted">Mỗi máy chỉ giữ 1 tên. Ai chọn nhầm tên hoặc đổi điện thoại thì bấm “Mở lại” cho người đó.${
           f.holder ? ` Máy mở tên thủ quỹ chỉ ghi được quỹ sau khi Trưởng nhóm, Phó nhóm bấm “Đúng máy của ${escapeHtml(f.holder.name)}” (hoặc thủ quỹ đăng nhập và nhận tên).` : ""
-        }</small>
+        } Một người bấm “Đúng” cho khoản quỹ của mình khi máy đó đã điểm danh QR dưới tên họ, đã đăng nhập và nhận tên, hoặc bạn bấm “Đúng máy của …”.</small>
       </div>`
     : `<p class="muted small">Đang tạo link sổ quỹ…</p>`;
   body.innerHTML = `
@@ -7807,7 +7807,9 @@ function bindFundEvents() {
     if (vouch) {
       const m = (fundData()?.members || []).find((x) => Number(x.member_id) === Number(vouch.dataset.fundVouch));
       if (!m) return;
-      if (!confirm(`Máy đã mở sổ quỹ của ${m.name} đúng là máy của ${m.name}?\nTừ giờ máy đó ghi được quỹ (nộp, rút, trừ quỹ). Không chắc thì hỏi ${m.name} trước, hoặc bấm “Mở lại” để ${m.name} chọn tên lại.`)) return;
+      const isHolder = Number(m.member_id) === Number(fundData()?.holder?.member_id || 0);
+      const power = isHolder ? "ghi được quỹ (nộp, rút, trừ quỹ)" : `bấm “Đúng” cho các khoản quỹ của ${m.name}`;
+      if (!confirm(`Máy đã mở sổ quỹ của ${m.name} đúng là máy của ${m.name}?\nTừ giờ máy đó ${power}. Không chắc thì hỏi ${m.name} trước, hoặc bấm “Mở lại” để ${m.name} chọn tên lại.`)) return;
       vouch.disabled = true;
       api(`/api/fund/viewers/${m.member_id}/vouch`, { method: "POST" })
         .then((data) => {
@@ -13641,7 +13643,8 @@ function costModel(c) {
   const people = c.participants || [];
   const p = eveningPrices(c.session);
   const day = String(c.session.played_at || "").slice(0, 10);
-  const hasCourt = ex.some((e) => e.category === "court");
+  // A partner court added for the people waiting (đợt 3) is its own expense: the group's courts still prefill.
+  const hasCourt = ex.some((e) => e.category === "court" && !/^Sân thêm · /.test(e.title || ""));
   const hasParking = ex.some((e) => e.category === "parking");
   const hasBuy = ex.some((e) => e.category === "shuttle" && !/^Cầu trong kho/.test(e.title || ""));
   const court = eveningCourt(day, costState.start, costState.end, costState.courts, p);
@@ -27806,8 +27809,9 @@ function renderPointsRow() {
   const box = document.getElementById("stats-points-row");
   if (!box) return;
   const d = state.group && pointsState.groupId === state.group.id ? pointsState.data : null;
-  box.classList.toggle("hidden", !d);
-  if (!d) {
+  const off = d && d.enabled === false;
+  box.classList.toggle("hidden", !d || off);
+  if (!d || off) {
     box.innerHTML = "";
     return;
   }
@@ -28589,8 +28593,9 @@ function renderShuttlePointsCard() {
   const card = document.getElementById("shuttle-points-card");
   if (!card) return;
   const d = state.group ? pointsState.data : null;
-  card.classList.toggle("hidden", !d);
-  if (!d) {
+  const off = d && d.enabled === false;
+  card.classList.toggle("hidden", !d || off);
+  if (!d || off) {
     card.innerHTML = "";
     return;
   }
@@ -36513,6 +36518,7 @@ function pfPassportRowHtml() {
     loadPassport().then((got) => got && renderProfilePage());
     return "";
   }
+  if (p.enabled === false) return "";
   return `<button type="button" class="pf-passport" data-pf="passport"><span class="pp-lv${p.label ? "" : " is-empty"}">${escapeHtml(p.label || "?")}</span>
     <span class="pp-text"><b>Hộ chiếu trình độ</b><small>${escapeHtml(passportSubText(p))}</small></span><span class="pf-chev" aria-hidden="true">›</span></button>`;
 }
@@ -36579,7 +36585,7 @@ async function setPassportShare(on, input) {
 
 function signupPassportHtml() {
   const p = passportState.mine;
-  if (!p || !p.share || !p.label) return "";
+  if (!p || p.enabled === false || !p.share || !p.label) return "";
   const bits = [p.elo ? `${p.elo.matches} trận` : "", p.crowd && p.crowd.votes ? `${p.crowd.votes} phiếu chấm` : ""].filter(Boolean).join(" · ");
   return `<label class="w2-pass"><span class="pp-lv pp-sm">${escapeHtml(p.label)}</span>
       <span class="w2-pass-text"><b>Gửi kèm trình ${escapeHtml(p.label)} (hộ chiếu)</b><small>${escapeHtml(bits ? `${bits} · ` : "")}chỉ host nhóm này thấy</small></span>

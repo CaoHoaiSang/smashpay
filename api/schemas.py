@@ -461,6 +461,15 @@ class FeaturesConfigIn(BaseModel):
     tiktok_shop: bool = False  # 19/12/2026: "Xem trên TikTok Shop" (api/tiktok_links.py)
     group_buy: bool = False  # Đợt 2 (19/12/2026): Mua chung cầu theo thùng (api/routes_group_buy.py)
     open_tour_fees: bool = False  # Soát tiền 20/12/2026 (D17): giải mở thu lệ phí qua app, chờ luật sư
+    advisor_feed: bool = False  # rà 20/12/2026: Tư vấn tự cập nhật (đọc trang, Gemini) chưa chạy thật
+    advisor_images: bool = False  # ảnh sản phẩm chép từ trang hãng (bản quyền của hãng)
+    market_report: bool = False  # báo cáo thị trường ẩn danh, chờ luật sư
+    passport: bool = False  # Hộ chiếu trình độ
+    challenge: bool = False  # Thử thách tháng (khuyến mại có thưởng)
+    referral_gift: bool = False  # quà PRO khi mời nhóm khác
+    shuttle_points: bool = False  # thẻ Tích cầu
+    khai_xuan_pro: bool = False  # tháng PRO tặng mùa Khai xuân
+    court_partners: bool = False  # đợt 3: sân đối tác đăng giờ trống, chờ đăng ký sàn TMĐT
     deeplink_template: str = Field(default="", max_length=300)
 
 
