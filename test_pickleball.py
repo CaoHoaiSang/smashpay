@@ -148,3 +148,42 @@ def test_badminton_group_cannot_save_pickleball(switch):
         res = client.post("/api/matches", headers=_auth(tok), json={"side_a": [ids[0]], "side_b": [ids[1]], "set_scores": [[11, 7]], "points": 11, "sport": "pickleball"})
         assert res.status_code == 403
         assert client.post("/api/balls/batches", headers=_auth(tok), json={"boxes": 1, "per_box": 3, "price_per_box": 0}).status_code == 403
+
+
+def test_turning_the_switch_off_hides_the_second_sport_and_on_brings_it_back(switch):
+    """20/12/2026 (chủ web): tắt Pickleball thì nhóm đang chơi hai môn chỉ còn cầu lông (không còn nút
+    chuyển môn nào), dữ liệu giữ nguyên; bật lại là hiện lại."""
+    with TestClient(app) as client:
+        tok, ids = _group(client, "badminton")
+        assert client.put("/api/group/sports", headers=_auth(tok), json={"sports": ["badminton", "pickleball"]}).status_code == 200
+        assert client.get("/api/group", headers=_auth(tok)).json()["sports"] == ["badminton", "pickleball"]
+        switch["on"] = False
+        assert client.get("/api/group", headers=_auth(tok)).json()["sports"] == ["badminton"]
+        switch["on"] = True
+        assert client.get("/api/group", headers=_auth(tok)).json()["sports"] == ["badminton", "pickleball"]
+
+
+
+
+def test_admin_has_its_own_pickleball_row_and_one_switch():
+    js = (ROOT / "static" / "admin.js").read_text(encoding="utf-8")
+    assert '{ id: "sports", tab: "settings", key: "features", fields: ["multi_sport"]' in js
+    assert 'key: "features", omit: ["multi_sport"]' in js  # not twice in "Tính năng chờ kiểm tra"
+    assert js.count('adminSwitch("features.multi_sport"') == 1
+    assert '["multi_sport",' not in js
+
+
+def test_every_sport_switch_in_the_app_goes_through_the_switch():
+    """Mọi nút chuyển Cầu lông · Pickleball chỉ hiện khi nhóm có hơn một môn, mà groupSports() chỉ trả
+    hơn một môn khi công tắc bật; app đọc lại công tắc khi mở lại."""
+    app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    assert "return multiSportOn() && list.length ? list : [\"badminton\"];" in app_js
+    assert 'chips.classList.toggle("hidden", sports.length < 2);' in app_js  # Trên sân
+    assert "if (sports.length < 2) {\n    row?.remove();" in app_js.replace("\r\n", "\n")  # Xếp hạng
+    assert 'box.classList.toggle("hidden", !multiSportOn());' in app_js  # tạo nhóm
+    assert "if (!multiSportOn()) return \"\";" in app_js  # Nhóm dùng những gì
+    assert 'if (!groupSports().includes("pickleball")) return "";' in app_js  # bóng nứt, mất
+    assert "monetizationLoadedAt && Date.now() - monetizationLoadedAt > 60000" in app_js
+    adv = (ROOT / "static" / "advisor.js").read_text(encoding="utf-8")
+    assert adv.count("window.smashMultiSport()") >= 2  # Tư vấn → Luật
+

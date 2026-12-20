@@ -244,6 +244,9 @@
 
   function open(tab, opts) {
     renderShell();
+    // 20/12/2026: the Pickleball switch was turned on / off since Luật was drawn: draw it again so
+    // the Cầu lông · Pickleball chips come and go with the switch.
+    if (adv.rendered.rules && adv.rulesSportOn !== multiSportNow()) adv.rendered.rules = false;
     if (opts && opts.profile) applyProfile(opts.profile);
     if (opts && opts.gearKind && GEAR_FORMS[opts.gearKind]) gear.kind = opts.gearKind;
     if (opts && opts.practiceFocus) {
@@ -1166,9 +1169,12 @@
     );
   }
 
+  const multiSportNow = () => typeof window.smashMultiSport === "function" && Boolean(window.smashMultiSport());
+
   function renderRulesPanel(panel) {
     if (!panel) return;
-    if (!(typeof window.smashMultiSport === "function" && window.smashMultiSport())) rulesSport = "badminton";
+    adv.rulesSportOn = multiSportNow();
+    if (!adv.rulesSportOn) rulesSport = "badminton";
     if (rulesSport === "pickleball") return renderPickleballRules(panel);
     renderBadmintonRules(panel);
     const chips = rulesSportChips();

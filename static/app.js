@@ -824,6 +824,9 @@ async function enterGroup() {
     saveGroupRecord(state.group, token, state.group.role);
   }
   renderGroupBar();
+  // The group's sports are known only now (the switches may have loaded first): Trên sân shows the
+  // Cầu lông · Pickleball chips only when the switch is on and the group plays both.
+  applySportUi(false);
   renderGroupSwitcherBadge();
   renderTabPlaceholders();
   if (typeof renderLoginUi === "function") renderLoginUi();
@@ -20963,16 +20966,33 @@ function trackMonetizationEvent(eventType, targetId = "") {
   } catch (_) {}
 }
 
+let monetizationLoadedAt = 0;
+
 async function loadMonetizationConfig() {
   try {
     const res = await fetch("/api/monetization/config");
     if (!res.ok) return;
-    state.monetization = await res.json();
+    const fresh = await res.json();
+    monetizationLoadedAt = Date.now();
+    const first = !state.monetization;
+    if (!first && JSON.stringify(fresh) === JSON.stringify(state.monetization)) return; // nothing changed: leave the page as it is
+    const sportsBefore = multiSportOn();
+    state.monetization = fresh;
     renderMonetizationUi();
     renderCreateSportPick();
-    if (state.group) applySportUi(false);
+    // 20/12/2026 (chủ web): turning Pickleball off hides every Cầu lông · Pickleball switch, also on a
+    // phone that kept the app open; a pickleball game on the board ends there (the sport is gone).
+    const sportsChanged = !first && sportsBefore !== multiSportOn();
+    if (state.group) applySportUi(sportsChanged);
+    if (sportsChanged && state.current) renderCurrentSession(); // the "Bóng nứt, mất" row of an open evening
   } catch (_) {}
 }
+
+// The site owner may turn a switch (Pickleball…) while the app sits in the background for days:
+// read the switches again when it comes back, at most once a minute.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && monetizationLoadedAt && Date.now() - monetizationLoadedAt > 60000) loadMonetizationConfig();
+});
 
 const AFFILIATE_PLATFORM_LABELS = { shopee: "Shopee", tiktok: "TikTok Shop", lazada: "Lazada", tiki: "Tiki" };
 const SOCIAL_LINKS = [
