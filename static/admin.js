@@ -78,6 +78,11 @@
       title: "Shop đối tác",
       sub: () => `Shop gần sân + KiotViet${adminState.shops && !adminState.shops.enabled ? " · công tắc đang tắt" : ""}`,
     },
+    potential: {
+      back: "Số liệu",
+      title: "Tiềm năng",
+      sub: () => "Đếm theo nhóm, không theo người",
+    },
     usage: {
       back: "Số liệu",
       title: "Tính năng đang dùng",
@@ -490,6 +495,20 @@
       <aside id="admin-group-detail" class="ag-detail ag-glass" aria-label="Chi tiết nhóm">${adminState.selectedGroup ? groupDetailHtml(adminState.selectedGroup) : '<p class="ag-note">Chọn một nhóm để xem.</p>'}</aside></div>`;
   }
 
+  // Mẫu TN5: where the group came from + the owner's switch "Nhóm bạn mời" (Tiềm năng counts it apart).
+  function groupSourceHtml(g) {
+    const from = g.came_from === "owner" ? "Link mời của bạn"
+      : g.came_from === "ref" || g.referred_by ? (g.referred_by ? `Link giới thiệu của nhóm “${escapeHtml(g.referred_by.name)}”` : "Link giới thiệu của nhóm khác")
+      : g.came_from === "page" ? "Trang của một nhóm khác" : "Không rõ · tự tìm đến";
+    const on = !!g.owner_invited;
+    return `<h3 class="ag-section-title">Nguồn</h3><div class="ag-jobs">
+      <div class="ag-job"><span class="ag-job-ico">${iconImg("send")}</span><span class="ag-job-text"><b>Nhóm bạn mời</b><small>${g.came_from === "owner" ? "Tạo từ link mời của bạn · app tự bật" : "Bật nếu bạn rủ nhóm này dùng"}</small></span>
+        <button type="button" class="ag-switch${on ? " is-on" : ""}" role="switch" aria-checked="${on}" aria-label="Nhóm bạn mời" data-group-invited="${g.id}"></button></div>
+      <div class="ag-job"><span class="ag-job-ico">${iconImg("pairs")}</span><span class="ag-job-text"><b>Đến từ</b><small>${from} · ${dateShort(g.created_at)}${g.referrals ? ` · đã giới thiệu ${g.referrals} nhóm` : ""}</small></span></div>
+    </div>
+    <p class="ag-job-foot">Nhóm bạn mời vẫn tính vào số nhóm đang dùng, nhưng không tính là nhóm tự đến. Bật cho nhóm bạn bè mà bạn rủ dùng, kể cả khi họ không dùng link mời.</p>`;
+  }
+
   function groupDetailHtml(g) {
     const facts = [["Chơi gần nhất", relativeDay(g.last_played), "phone"], ["Buổi chơi", g.sessions, "sessions"], ["Thành viên", g.members, "members"], ["Tạo ngày", dateShort(g.created_at), "phone"], ["Máy đang dùng", g.devices, "devices"], ["Đăng nhập", g.logins, "logins"]];
     const eventText = (e) => e.kind === "pro_trial" ? `Dùng thử ${Number(e.value) || 14} ngày`
@@ -501,9 +520,10 @@
     return `<button type="button" class="ag-back" data-group-back>‹ Nhóm</button>
       <div class="ag-detail-head">${groupAvatar(g)}<div><h2>${escapeHtml(g.name)} <small class="ag-desktop-id">#${g.id}</small></h2><span class="ag-phone-meta ag-detail-id">Nhóm #${g.id} · </span>${groupTag(g, true)}</div></div>
       <div class="ag-facts">${facts.map(([label, value, type]) => `<div class="ag-fact ag-fact-${type}"><small>${label}</small><b>${value}</b></div>`).join("")}</div>
+      ${groupSourceHtml(g)}
       <h3 class="ag-section-title">Gói PRO</h3><div class="ag-pro-group"><div class="ag-button-grid">${[[30, "+ 1 tháng"], [365, "+ 1 năm"], [14, "Tặng 14 ngày"], [0, "Tắt PRO"]].filter(([n]) => n || ["pro", "trial"].includes(g.plan.state)).map(([n, label]) => `<button type="button" class="ag-pill ${n >= 30 ? "ag-primary" : n === 0 ? "ag-danger" : "ag-ghost"}" data-pro-activate="${n}" data-group-id="${g.id}" data-group-name="${escapeHtml(g.name)}">${label}</button>`).join("")}</div>
       <h3 class="ag-section-title ag-history-title">Lịch sử</h3><div class="ag-history">${history}${g.trial_until ? `<div class="ag-history-row"><span>Dùng thử đến ${viDate(g.trial_until)}</span></div>` : ""}${!history && !g.trial_until ? '<p class="ag-note">Chưa có lịch sử PRO.</p>' : ""}</div>
-      <div class="ag-history-row ag-referral"><span>Đến từ<small>${g.referred_by ? `Link giới thiệu của nhóm “${escapeHtml(g.referred_by.name)}”` : "Nhóm tự tạo"}${g.referrals ? ` · Đã giới thiệu ${g.referrals} nhóm` : ""}</small></span></div></div>
+</div>
       <h3 class="ag-section-title">Vùng cẩn thận</h3><div class="ag-danger-group"><button type="button" class="ag-pill ag-danger" data-group-delete="${g.id}">Xoá nhóm này…<span class="ag-chevron">›</span></button></div>`;
   }
 
@@ -830,6 +850,10 @@
     adminState.page = id;
     adminState.tubeOpen = 0;
     if (id === "usage") loadFeatureUsage();
+    if (id === "potential") {
+      try { localStorage.setItem(PT_SEEN, "1"); } catch (_) {}
+      if (!adminState.potential) loadPotential();
+    }
     if (id === "challenge") {
       adminState.challengeNew = false;
       loadChallengesAdmin();
@@ -884,6 +908,209 @@
     if (adminState.tab === "todo") renderTodoPanel();
     else if (adminState.tab === "stats" && adminState.stats) renderAdminStats(adminState.stats);
     updateAdminHeading();
+  }
+
+  // ---------- Tiềm năng (20/12/2026, mẫu TN1–TN3 bản 2): standard early-product numbers, per group ----------
+  const PT_SOURCES = [
+    ["owner", "Bạn mời", "Link mời của bạn, hoặc bạn đánh dấu", "s-moi"],
+    ["ref", "Nhóm khác giới thiệu", "Link giới thiệu, ảnh tổng kết buổi", "s-gt"],
+    ["page", "Thấy ở trang nhóm khác", "Trang trả tiền, ghi tên, giải đấu", "s-tr"],
+    ["direct", "Tự tìm đến", "Google, TikTok, người quen kể", "s-tu"],
+  ];
+  const PT_BENEFITS = { split: "Chia tiền nhanh", ask: "Đỡ ngại đòi tiền", signup: "Ghi tên, chống bùng kèo", fund: "Quỹ nhóm", stock: "Kho cầu", rank: "Xếp hạng, chia cặp", other: "Phần khác" };
+  const PT_STATE = { early: "Chưa đủ để kết luận", good: "Có dấu hiệu tiềm năng", notyet: "Chưa đạt mốc" };
+  const PT_SEEN = "smashpay.potentialSeen";
+
+  async function loadPotential() {
+    adminState.potentialLoading = true;
+    try {
+      adminState.potential = await adminFetch(`/api/admin/potential?mine=${adminState.potentialMine ? 1 : 0}`);
+      adminState.potentialFailed = false;
+    } catch (err) {
+      adminState.potentialFailed = true;
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    adminState.potentialLoading = false;
+    if (adminState.tab === "stats") renderAdminPage();
+  }
+
+  // The row's line in Số liệu: the verdict of the page, from the "all groups" numbers.
+  function potentialLine() {
+    const d = adminState.potential;
+    if (!d || adminState.potentialMine) return "Nhóm còn dùng, nhóm tự đến, câu hỏi cho trưởng nhóm";
+    return `${d.verdict.active}/${d.verdict.goal} nhóm · ${PT_STATE[d.verdict.state].toLocaleLowerCase("vi")}`;
+  }
+
+  function ptPct(cell) {
+    return cell && cell.pct != null ? `${cell.pct}%` : "–";
+  }
+
+  function ptDm(iso) {
+    const p = String(iso || "").slice(0, 10).split("-");
+    return p.length === 3 ? `${Number(p[2])}/${Number(p[1])}` : "";
+  }
+
+  function ptChecksHtml(d) {
+    const v = d.verdict;
+    const r = d.cohorts.avg[d.goals.retain_week];
+    const s = d.sources;
+    const g = d.growth;
+    const p = d.survey;
+    const cls = { ok: "", bad: "x", warn: "w", none: "g", off: "g" };
+    const li = (key, text, note) => `<li class="${cls[v.checks[key]]}">${text}<small>${note}</small></li>`;
+    return [
+      v.checks.retain === "none"
+        ? li("retain", `Giữ chân tuần ${d.goals.retain_week}: chưa có nhóm nào đủ ${d.goals.retain_week} tuần`, `mốc ${d.goals.retain}%`)
+        : li("retain", `Giữ chân tuần ${d.goals.retain_week}: ${r.pct}% nhóm còn chơi`, `mốc ${d.goals.retain}% · ${r.eligible} nhóm đủ ${d.goals.retain_week} tuần`),
+      v.checks.organic === "none"
+        ? li("organic", "Không do bạn mời: chưa có nhóm mới trong 30 ngày", "mốc 1/3")
+        : li("organic", `Không do bạn mời: ${s.not_invited_pct}% nhóm mới`, "mốc 1/3 · 30 ngày qua"),
+      v.checks.growth === "none"
+        ? li("growth", "Tăng đều: chưa đủ 4 tuần số liệu", "mốc 4/4 tuần")
+        : li("growth", `Tăng đều: ${g.rises} trong 4 tuần gần nhất`, "mốc 4/4 tuần"),
+      v.checks.pmf === "none"
+        ? li("pmf", "“Rất thất vọng” nếu mất app: chưa ai trả lời", `mốc ${d.goals.pmf}% · cần ${d.goals.pmf_min} câu trả lời`)
+        : li("pmf", `“Rất thất vọng” nếu mất app: ${p.very_pct}%`, `mốc ${d.goals.pmf}% · ${p.counted < d.goals.pmf_min ? `mới ${p.counted}/${d.goals.pmf_min} câu trả lời` : `${p.counted} câu trả lời`}`),
+      li("pay", "Có trả tiền không", "đo sau khi đăng ký hộ kinh doanh và bật dùng thử PRO"),
+    ].join("");
+  }
+
+  function ptChartHtml(rows) {
+    const top = Math.max(4, ...rows.map((r) => r.total)) * 1.16;
+    const cols = rows
+      .map((r, i) => {
+        const segs = PT_SOURCES.filter(([k]) => r[k])
+          .map(([k, , , c]) => `<i class="${c}" style="height:${((r[k] / top) * 100).toFixed(1)}%"></i>`)
+          .join("");
+        return `<div class="ag-pt-col${i === rows.length - 1 ? " is-now" : ""}">${segs}<b style="bottom:calc(${((r.total / top) * 100).toFixed(1)}% + 3px)">${r.total}</b></div>`;
+      })
+      .join("");
+    const x = rows.map((r) => `<span><b>${ptDm(r.start)}</b></span>`).join("");
+    const leg = PT_SOURCES.map(([, label, , c]) => `<span><i class="${c}"></i>${label}</span>`).join("");
+    return `<div class="ag-pt-chart">${cols}</div><div class="ag-pt-x">${x}</div><div class="ag-pt-legend">${leg}</div>`;
+  }
+
+  function ptCurveHtml(avg) {
+    const X = (w) => 40 + w * 34;
+    const Y = (pct) => 18 + (100 - pct) * 1.06;
+    const pts = avg.map((c, w) => (c ? [X(w), Y(c.pct), c.pct, w] : null)).filter(Boolean);
+    if (!pts.length) return "";
+    const line = pts.map(([x, y]) => `${x},${y.toFixed(1)}`).join(" ");
+    const area = `M${pts[0][0]},${Y(0).toFixed(1)} L${pts.map(([x, y]) => `${x},${y.toFixed(1)}`).join(" L")} L${pts[pts.length - 1][0]},${Y(0).toFixed(1)} Z`;
+    const grid = [0, 50, 100].map((v) => `<line x1="40" x2="312" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" class="g"/><text x="32" y="${(Y(v) + 4).toFixed(1)}" class="yl">${v}%</text>`).join("");
+    const goal = `<line x1="40" x2="312" y1="${Y(40).toFixed(1)}" y2="${Y(40).toFixed(1)}" class="goal"/><text x="44" y="${(Y(40) + 13).toFixed(1)}" class="gl">mốc 40%</text>`;
+    const big = (w) => w === 0 || w === 4 || w === 8;
+    const dots = pts.map(([x, y, , w]) => `<circle cx="${x}" cy="${y.toFixed(1)}" r="${big(w) ? 4.2 : 3}" class="${big(w) ? "big" : "d"}"/>`).join("");
+    const labels = pts.filter(([, , , w]) => w === 4 || w === 8).map(([x, y, pct]) => `<text x="${x}" y="${(y - 10).toFixed(1)}" class="vl">${pct}%</text>`).join("");
+    const xl = Array.from({ length: 9 }, (_, w) => `<text x="${X(w)}" y="146" class="xl">${w}</text>`).join("");
+    return `<svg class="ag-pt-curve" viewBox="0 0 330 156" role="img" aria-label="Phần trăm nhóm còn chơi theo tuần">${grid}<path d="${area}" class="a"/>${goal}<polyline points="${line}" class="l"/>${dots}${labels}${xl}</svg>
+      <p class="ag-pt-xcap">Tuần thứ mấy sau tuần có buổi đầu</p>`;
+  }
+
+  function ptCellHtml(c) {
+    if (!c) return "<i></i>";
+    const a = 0.12 + (0.78 * c.pct) / 100;
+    return `<i style="background:rgba(25,214,174,${a.toFixed(2)})" title="${c.active}/${c.eligible} nhóm">${c.pct}</i>`;
+  }
+
+  function ptCohortHtml(coh) {
+    const head = `<div class="ag-pt-row h"><span>Bắt đầu</span><span>Nhóm</span>${Array.from({ length: 9 }, (_, k) => `<span>${k}</span>`).join("")}</div>`;
+    const avg = `<div class="ag-pt-row avg"><span>Tất cả</span><span class="n">${coh.groups}</span>${coh.avg.map(ptCellHtml).join("")}</div>`;
+    const rows = coh.rows.map((r) => `<div class="ag-pt-row"><span>${ptDm(r.start)}</span><span class="n">${r.groups}</span>${r.cells.map(ptCellHtml).join("")}</div>`).join("");
+    return `<div class="ag-pt-coh"><div class="ag-pt-cap">Tuần thứ mấy sau tuần có buổi đầu →</div>${head}${avg}${rows}</div>`;
+  }
+
+  function ptAnswerHtml(label, pct, n, mark) {
+    return `<div class="ag-pt-ans"><span>${label}</span><span class="ag-pt-bar${mark ? "" : " dim"}"><i style="width:${pct || 0}%"></i>${mark ? '<span class="ag-pt-mark" style="left:40%"><small>mốc 40%</small></span>' : ""}</span><em>${pct == null ? "–" : `${pct}%`} · ${n}</em></div>`;
+  }
+
+  function potentialPageHtml() {
+    const d = adminState.potential;
+    const chips = `<div class="ag-chips"><button type="button" class="ag-pill${adminState.potentialMine ? "" : " is-on"}" data-pt-mine="0">Tất cả nhóm</button><button type="button" class="ag-pill${adminState.potentialMine ? " is-on" : ""}" data-pt-mine="1">Bỏ nhóm bạn mời</button></div>`;
+    if (!d) return `<div class="ag-subpage">${chips}<p class="ag-note">${adminState.potentialFailed ? "Chưa tải được số liệu." : "Đang tải…"}</p></div>`;
+    const v = d.verdict;
+    const g = d.growth;
+    const coh = d.cohorts;
+    const s = d.sources;
+    const a = d.activation;
+    const e = d.engagement;
+    const p = d.survey;
+    const sub = v.state === "early" ? `${v.active} nhóm đang dùng · cần khoảng ${v.goal} nhóm để tin con số`
+      : v.state === "good" ? `${v.active} nhóm đang dùng · đạt mọi mốc bạn đặt` : `${v.active} nhóm đang dùng · còn mốc chưa đạt`;
+    const delta = g.delta > 0 ? `+${g.delta} so 7 ngày trước` : g.delta < 0 ? `−${-g.delta} so 7 ngày trước` : "bằng 7 ngày trước";
+    const srcRows = PT_SOURCES.map(([k, label, note, c]) => {
+      const n = s.counts[k];
+      return `<div class="ag-job"><span class="ag-pt-src ${c}"></span><span class="ag-job-text"><b>${label}</b><small>${note}</small></span><span class="ag-num">${n}<small>${s.total ? `${Math.round((n * 100) / s.total)}%` : "–"}</small></span></div>`;
+    }).join("");
+    const benefits = p.benefits.map((b, i) => (i ? `${PT_BENEFITS[b.key]} (${b.n})` : `<b>${PT_BENEFITS[b.key]}</b> (${b.n})`)).join(" · ");
+    return `<div class="ag-subpage ag-pt">
+      ${chips}
+      <div class="ag-jobs">
+        <div class="ag-pt-head"><span class="ag-job-ico ag-pt-${v.state}">${iconImg("sprout")}</span><span><b>${PT_STATE[v.state]}</b><small>${sub}</small></span></div>
+        <div class="ag-pt-prog"><i class="ag-use"><i style="width:${Math.min(100, Math.round((v.active * 100) / v.goal))}%"></i></i><span><em>${v.active} nhóm</em><em>mốc ${v.goal}</em></span></div>
+        <ul class="ag-checks">${ptChecksHtml(d)}</ul>
+      </div>
+      <h3 class="ag-section-title">Nhóm đang dùng mỗi tuần</h3>
+      <div class="ag-jobs">
+        <div class="ag-pt-big"><b>${g.last}</b><span>nhóm 7 ngày qua</span><em class="${g.delta < 0 ? "dn" : ""}">${delta}</em></div>
+        <p class="ag-pt-trend">${g.rate != null ? `4 tuần gần nhất: trung bình ${g.rate >= 0 ? "+" : "−"}${Math.abs(g.rate)}% mỗi tuần` : "Chưa đủ 4 tuần số liệu để tính mức tăng"}</p>
+        ${ptChartHtml(d.weekly)}
+      </div>
+      <p class="ag-job-foot">Nhóm đang dùng = trong 7 ngày có ít nhất một buổi từ 2 người trở lên có ghi tiền. Mỗi cột là 7 ngày, cột cuối là 7 ngày qua.</p>
+      <h3 class="ag-section-title">Giữ chân</h3>
+      <div class="ag-jobs">
+        ${coh.rows.length ? `<div class="ag-pt-sum"><div><small>Tuần 4 còn chơi</small><b>${ptPct(coh.avg[4])}</b></div><div><small>Tuần 8 còn chơi</small><b>${ptPct(coh.avg[8])}</b></div></div>
+        ${ptCurveHtml(coh.avg)}
+        <details class="ag-pt-fold" open><summary class="ag-job"><span class="ag-job-text"><b>Theo từng đợt bắt đầu</b><small>Nhóm có buổi đầu cùng tuần là một đợt</small></span><span class="ag-job-chev ag-pt-down" aria-hidden="true">›</span></summary>
+        ${ptCohortHtml(coh)}</details>` : '<p class="ag-note" style="padding:14px">Chưa có nhóm nào có buổi đầu trong 12 tuần qua.</p>'}
+      </div>
+      <p class="ag-job-foot">Tuần 0 là tuần có buổi đầu nên luôn 100%. Một nhóm tính là còn chơi ở tuần N nếu đúng tuần đó có buổi ghi tiền. Đường cong là trung bình của mọi đợt, đợt đông nhóm nặng ký hơn. Ô trống là tuần chưa tới. Đợt dưới 5 nhóm thì một nhóm bỏ cũng làm số nhảy mạnh.</p>
+      <h3 class="ag-section-title">Nhóm mới đến từ đâu · 30 ngày</h3>
+      <div class="ag-jobs">
+        ${srcRows}
+        <div class="ag-job"><span class="ag-job-ico">${iconImg("send")}</span><span class="ag-job-text"><b>Link mời của bạn</b><small>Nhóm tạo từ link này là Bạn mời</small></span><button type="button" class="ag-job-pill" data-pt-copy>Chép</button></div>
+      </div>
+      <h3 class="ag-section-title">Dùng thật hay chỉ thử</h3>
+      <div class="ag-jobs">
+        <div class="ag-job"><span class="ag-job-ico">${iconImg("calendar")}</span><span class="ag-job-text"><b>Có buổi đầu trong 7 ngày</b><small>${a.total ? `${a.played} trong ${a.total} nhóm mới tạo` : "Chưa có nhóm tạo từ 7–36 ngày trước"}</small></span><span class="ag-num">${a.pct == null ? "–" : `${a.pct}%`}</span></div>
+        <div class="ag-job"><span class="ag-job-ico">${iconImg("pairs")}</span><span class="ag-job-text"><b>Người khác tự bấm trên máy mình</b><small>Báo đã chuyển, điểm danh QR · ${e.acted}/${e.total} buổi</small></span><span class="ag-num">${e.pct == null ? "–" : `${e.pct}%`}</span></div>
+      </div>
+      <h3 class="ag-section-title">Hỏi trưởng nhóm</h3>
+      <div class="ag-jobs">
+        <p class="ag-pt-q">“Nếu không thể dùng SmashPay nữa, bạn sẽ thấy thế nào?”<small>${p.counted} trưởng nhóm đã trả lời · cần ${d.goals.pmf_min} câu trả lời trở lên để tin${p.na ? ` · ${p.na} người “không còn dùng” không tính` : ""}</small></p>
+        ${p.counted ? `<div class="ag-pt-answers">${ptAnswerHtml("Rất thất vọng", p.pct.very, p.counts.very, true)}${ptAnswerHtml("Hơi thất vọng", p.pct.somewhat, p.counts.somewhat)}${ptAnswerHtml("Không thất vọng", p.pct.not, p.counts.not)}</div>` : '<p class="ag-pt-none">Chưa trưởng nhóm nào trả lời.</p>'}
+        ${benefits ? `<p class="ag-pt-why">Lợi ích chính, theo người chọn “Rất thất vọng”: ${benefits}</p>` : ""}
+      </div>
+      <p class="ag-job-foot">Đúng cách đo của Sean Ellis: chỉ hỏi người đã dùng ít nhất 2 tuần và có dùng trong 2 tuần qua; người chọn “Không còn dùng” không tính. App hỏi Trưởng nhóm sau một buổi đã thu đủ tiền, một lần. Câu trả lời không có tên người.</p>
+      <p class="ag-job-foot">Các mốc ${v.goal} nhóm, ${d.goals.retain}%, 1/3 là mốc SmashPay tự đặt để quyết khi nào đăng ký kinh doanh, không phải chuẩn chung.</p>
+    </div>`;
+  }
+
+  function copyPotentialLink() {
+    const link = adminState.potential?.invite_url;
+    if (!link) return;
+    (navigator.clipboard?.writeText ? navigator.clipboard.writeText(link) : Promise.reject())
+      .then(() => showToast("Đã chép link mời của bạn"))
+      .catch(() => window.prompt("Chép link mời:", link));
+  }
+
+  async function toggleGroupInvited(btn) {
+    const id = Number(btn.dataset.groupInvited);
+    const on = btn.getAttribute("aria-checked") !== "true";
+    btn.disabled = true;
+    try {
+      const r = await adminFetch(`/api/admin/groups/${id}/invited`, { method: "PUT", body: JSON.stringify({ on }) });
+      if (adminState.selectedGroup && adminState.selectedGroup.id === id) {
+        adminState.selectedGroup.owner_invited = r.owner_invited;
+        adminState.selectedGroup.source = r.source;
+      }
+      adminState.potential = null;
+      renderAdminGroups();
+      showToast(on ? "Đã tính là nhóm bạn mời" : "Đã bỏ đánh dấu nhóm bạn mời");
+    } catch (err) {
+      btn.disabled = false;
+      if (err.status !== 401) showAdminError(err.message);
+    }
   }
 
   async function loadFeatureUsage() {
@@ -2873,6 +3100,11 @@
       contentEl.innerHTML = usagePageHtml();
       return;
     }
+    if (adminState.page === "potential") {
+      contentEl.innerHTML = potentialPageHtml();
+      return;
+    }
+    if (!adminState.potential && !adminState.potentialLoading && !adminState.potentialFailed) loadPotential();
     if (adminState.page === "market") {
       contentEl.innerHTML = marketPageHtml();
       return;
@@ -3003,7 +3235,11 @@
         : `<p class="muted small">Chưa có dữ liệu chi tiết theo mục.</p>`;
 
       contentEl.innerHTML = `
-        <div class="ag-jobs ag-usage-entry"><button type="button" class="ag-job ag-job-main" data-admin-page="usage">
+        <div class="ag-jobs ag-usage-entry"><button type="button" class="ag-job ag-job-main" data-admin-page="potential">
+          <span class="ag-job-ico is-mint">${iconImg("sprout")}</span>
+          <span class="ag-job-text"><b>Tiềm năng${localStorage.getItem(PT_SEEN) ? "" : '<span class="ag-new">Mới</span>'}</b><small>${escapeHtml(potentialLine())}</small></span>
+          <span class="ag-job-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="ag-job ag-job-main" data-admin-page="usage">
           <span class="ag-job-ico">${iconImg("chart")}</span>
           <span class="ag-job-text"><b>Tính năng đang dùng</b><small>Mỗi tính năng có bao nhiêu nhóm dùng trong 30 ngày</small></span>
           <span class="ag-job-chev" aria-hidden="true">›</span></button>
@@ -5188,6 +5424,18 @@
       if (onCompanyAdminClick(e) !== false) return;
       if (onCourtPhotosAdminClick(e) !== false) return;
       if (onWave2AdminClick(e) !== false) return;
+      const ptMine = e.target.closest("[data-pt-mine]");
+      if (ptMine) {
+        const mine = ptMine.dataset.ptMine === "1";
+        if (mine === !!adminState.potentialMine) return;
+        adminState.potentialMine = mine;
+        adminState.potential = null;
+        renderAdminPage();
+        return loadPotential();
+      }
+      if (e.target.closest("[data-pt-copy]")) return copyPotentialLink();
+      const invited = e.target.closest("[data-group-invited]");
+      if (invited) return toggleGroupInvited(invited);
       const tubeBtn = e.target.closest("[data-tube-act]");
       if (tubeBtn) return tubeAct(tubeBtn);
       const tubeRow = e.target.closest("[data-tube-open]");

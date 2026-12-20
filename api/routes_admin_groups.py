@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from api.deps import require_admin
 from database import db_cursor
 from monetization import pro_is_active, today_vn
+from potential import source_of
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
@@ -129,8 +130,12 @@ def admin_group_detail(group_id: int):
         item = next((i for i in _directory(cur) if i["id"] == group_id), None)
         if item is None:
             raise HTTPException(404, "Không tìm thấy nhóm.")
-        cur.execute("SELECT referred_by, pro_trial_until, invite_code, owner_code, ref_code FROM groups WHERE id = ?", (group_id,))
+        cur.execute("SELECT referred_by, pro_trial_until, invite_code, owner_code, ref_code, came_from, owner_invited FROM groups WHERE id = ?", (group_id,))
         group = dict(cur.fetchone())
+        # Tiềm năng (mẫu TN5): where the group came from + the owner's switch "Nhóm bạn mời".
+        item["owner_invited"] = bool(group["owner_invited"])
+        item["came_from"] = group["came_from"] or ("ref" if group["referred_by"] else "")
+        item["source"] = source_of(group["owner_invited"], group["came_from"], group["referred_by"])
         cur.execute("SELECT id, name FROM groups WHERE id = ?", (group["referred_by"],))
         ref = cur.fetchone()
         item["referred_by"] = dict(ref) if ref else None
