@@ -1753,6 +1753,7 @@ const NO_HISTORY_MODALS = new Set([
   "modal-fund-public",
   "modal-court-page",
   "modal-shop-page",
+  "modal-partner-page",
 ]);
 {
   // Other code rewrites the address with replaceState({}): keep this entry's depth.
@@ -4319,6 +4320,8 @@ async function initApp() {
   if (courtToken) openCourtPage(courtToken);
   const shopToken = new URLSearchParams(window.location.search).get("shop");
   if (shopToken) openShopPage(shopToken);
+  const partnerToken = new URLSearchParams(window.location.search).get("doitac");
+  if (partnerToken) openPartnerPage(partnerToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -28770,6 +28773,7 @@ const LOGIN_REASONS = {
   courtOwner: "Trang của sân chỉ mở bằng tài khoản của chủ sân. Đăng nhập một lần, SmashPay xác nhận là xong.",
   shopOwner: "Trang của shop chỉ mở bằng tài khoản của chủ shop. Đăng nhập một lần, SmashPay xác nhận là xong.",
   shopHold: "Đăng nhập để xin giữ cầu ở shop — shop cần biết ai tới lấy.",
+  partnerOwner: "Trang đối tác chỉ mở bằng tài khoản của nhà phân phối / nhà tài trợ. Đăng nhập một lần, SmashPay xác nhận là xong.",
 };
 const loginState = { loaded: false, providers: [], hostLogin: false, account: null, groups: [], reason: "", linkTimer: null };
 
@@ -36814,6 +36818,13 @@ function challengeCodeHtml(code, entry) {
           }</div>`
         : ""
     }
+    ${
+      state.monetization?.features?.partner_pages
+        ? code.reported_at
+          ? `<p class="sf-note">Bạn đã báo mã này không dùng được — nhà tài trợ sẽ kiểm.</p>`
+          : `<button type="button" class="btn btn-ghost btn-sm ch-report" data-ch-report="${Number(code.challenge_id)}">Mã không dùng được?</button>`
+        : ""
+    }
     <p class="sf-note">Mã do ${escapeHtml(code.sponsor)} cấp, SmashPay chỉ chuyển tới bạn. Hỏi về quà thì liên hệ ${escapeHtml(code.sponsor)}.</p>`;
 }
 
@@ -39451,4 +39462,196 @@ document.addEventListener("submit", (e) => {
     { method: "POST", body: JSON.stringify({ name: String(f.get("name") || ""), price: moneyDigits(String(f.get("price") || "")), note: String(f.get("note") || "") }) },
     "Đã thêm dịch vụ"
   );
+});
+
+// =========================================
+// Đợt 3 — Trang nhà phân phối / nhà tài trợ (mẫu NP1, TT1, công tắc partner_pages)
+// =========================================
+// /?doitac=<token>: opens only for the partner's login the site owner confirmed. The distributor
+// sees name + phone only for orders that ship; the sponsor sees counts, never a person.
+
+const partnerState = { token: "", page: null, busy: false };
+
+async function openPartnerPage(token) {
+  partnerState.token = String(token || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (!partnerState.token) return;
+  openModal("modal-partner-page");
+  document.getElementById("partner-page-body").innerHTML = `<p class="muted small">Đang mở…</p>`;
+  await loadPartnerPage();
+}
+
+async function loadPartnerPage() {
+  const body = document.getElementById("partner-page-body");
+  try {
+    if (!loginState.loaded) await loadLoginState().catch(() => null);
+    partnerState.page = await loginApi(`/api/partner/${partnerState.token}`);
+    renderPartnerPage();
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function npTile(label, value, sub) {
+  return `<div class="np-tile"><small>${escapeHtml(label)}</small><b>${escapeHtml(value)}</b><em>${escapeHtml(sub)}</em></div>`;
+}
+
+function npCloseText(closeAt) {
+  const t = String(closeAt || "");
+  return t ? `${t.slice(11, 16)} ${sdShortDay(t)}` : "";
+}
+
+function renderPartnerPage() {
+  const d = partnerState.page;
+  const body = document.getElementById("partner-page-body");
+  if (!d || !body) return;
+  const dist = d.kind === "distributor";
+  document.getElementById("modal-partner-page-title").textContent = d.name || "Trang đối tác";
+  const ico = document.getElementById("partner-page-ico");
+  if (ico) ico.src = `/static/img/icons/${dist ? "tube" : "cup"}.svg`;
+  if (!d.owner) {
+    body.innerHTML = !d.logged_in
+      ? `<p class="sf-note" style="margin-top:0">Trang này mở bằng tài khoản của ${dist ? "nhà phân phối" : "nhà tài trợ"}. Đăng nhập một lần, SmashPay xác nhận là xong.</p>
+         <button type="button" class="btn btn-primary w2-full" data-np-login>Đăng nhập</button>`
+      : d.asked
+      ? `<div class="w2-pay"><b>Đã gửi.</b> SmashPay sẽ xác nhận tài khoản này rồi trang mở ra.</div>`
+      : `<p class="sf-note" style="margin-top:0">Bạn là ${escapeHtml(d.name)}? Bấm để SmashPay xác nhận tài khoản này. Chưa xác nhận thì trang chưa mở.</p>
+         <button type="button" class="btn btn-primary w2-full" data-np-claim>Đây là trang của tôi</button>`;
+    return;
+  }
+  body.innerHTML = dist ? distributorPageHtml(d) : sponsorPageHtml(d);
+}
+
+function distributorPageHtml(d) {
+  const r = d.round;
+  if (!r) return `<p class="sf-note" style="margin-top:0">Trang của nhà phân phối · Mua chung cầu · link riêng.</p><div class="w2-pay">Chưa có đợt mua chung nào gắn với trang này — SmashPay sẽ gắn khi mở đợt.</div>`;
+  const open = r.status === "open";
+  const tiles = r.items
+    .map((i) => npTile(i.brand, `${i.tubes}/${i.box_tubes}`, `ống · ${i.full ? (open ? "đủ thùng, giao" : "đủ thùng, giao") : open ? "chưa đủ, tự huỷ khi chốt" : "không đủ thùng, đã huỷ"}`))
+    .join("");
+  const list = d.deliveries || [];
+  const brands = [...new Set(list.map((x) => x.brand))];
+  const rows = list
+    .map(
+      (x) => `<div class="sf-row np-del"><span class="sf-ic sf-pink">${iconImg("phone")}</span><span class="sf-lbl">${escapeHtml(x.recipient)} · ${escapeHtml(ctPhone(x.phone) || "đã xoá số")}<small>${escapeHtml(
+        [x.venue, x.deliver_on ? sdShortDay(x.deliver_on) : "", `${x.tubes} ống`, brands.length > 1 ? x.brand : ""].filter(Boolean).join(" · ")
+      )}</small></span>${x.status === "done" ? w2St("ok", "Đã giao") : `<button type="button" class="btn btn-primary btn-sm np-go" data-np-done="${x.id}">Giao xong</button>`}</div>`
+    )
+    .join("");
+  const head = `Giao · ${list.length} nhóm${brands.length === 1 ? ` · ${brands[0]}` : ""}`;
+  return `<p class="sf-note" style="margin-top:0">Trang của nhà phân phối · Mua chung cầu · link riêng.${r.close_at ? ` ${open ? "Đợt chốt" : "Đã chốt"} ${escapeHtml(npCloseText(r.close_at))}.` : ""}</p>
+    <div class="np-tiles">${tiles}</div>
+    ${
+      list.length
+        ? `<div class="sf-h">${escapeHtml(head)}</div><div class="sf-group">${rows}</div>
+           <div class="ct-btn2 np-btns"><button type="button" class="btn btn-secondary btn-sm" data-np-copy>Chép gửi người giao</button><button type="button" class="btn btn-secondary btn-sm" data-np-csv="deliveries">Tải danh sách</button></div>`
+        : `<div class="w2-pay">${open ? "Chốt đợt xong mới có danh sách giao — chỉ loại cầu đủ thùng." : "Đợt này không có nhóm nào cần giao."}</div>`
+    }
+    <p class="sf-note">Chỉ có tên + số điện thoại người nhận đã đồng ý gửi cho bạn. Số điện thoại tự xoá ${d.keep_days || 30} ngày sau khi giao. Nhóm trả tiền thẳng cho bạn khi nhận cầu.</p>`;
+}
+
+function sponsorPageHtml(d) {
+  const c = d.challenge;
+  if (!c) return `<p class="sf-note" style="margin-top:0">Trang của nhà tài trợ · link riêng.</p><div class="w2-pay">Chưa có thử thách nào gắn với trang này — SmashPay sẽ gắn khi mở thử thách.</div>`;
+  const tiles = [
+    npTile("Tham gia", String(c.joined), "người"),
+    npTile("Đã đạt", String(c.given), "mã đã phát"),
+    npTile("Mã còn", String(c.codes_left), `trên ${c.codes} mã`),
+    npTile("Còn lại", String(c.days_left), `ngày · đóng ${dmText(c.ends)}`),
+  ].join("");
+  return `<p class="sf-note" style="margin-top:0">Trang của nhà tài trợ · Thử thách tháng ${c.month_no} · ${escapeHtml(c.title)}.</p>
+    <div class="np-tiles">${tiles}</div>
+    <div class="sf-h">Mã quà</div>
+    <form class="sf-group np-codes" data-np-codes>
+      <label class="sf-row sf-stack"><small>Dán thêm mã (mỗi dòng một mã)</small><textarea name="codes" rows="3" maxlength="200000" placeholder="PHG-…" required></textarea></label>
+      <div class="np-codes-act"><button type="submit" class="btn btn-primary btn-sm btn-gradient" ${partnerState.busy ? "disabled" : ""}>Thêm mã</button></div>
+    </form>
+    <div class="sf-group w2-gap">
+      ${w2Row("ticket", "sf-warn", "Người chơi báo mã lỗi", `${c.reports} lượt tháng này`)}
+      ${w2Row("chart", "sf-lilac", "Tải báo cáo tháng", "Chỉ số người, số mã — không có tên", "", 'data-np-csv="report"')}
+    </div>
+    <p class="sf-note">Bạn không thấy tên, số điện thoại hay nhóm của người chơi. Mã nào đã dùng ở cửa hàng thì đối chiếu trong hệ thống bán hàng của bạn.</p>`;
+}
+
+async function partnerCall(url, options, done) {
+  if (partnerState.busy) return;
+  partnerState.busy = true;
+  try {
+    const res = await loginApi(url, options);
+    partnerState.page = res;
+    renderPartnerPage();
+    if (done) showToast(typeof done === "function" ? done(res) : done);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    partnerState.busy = false;
+  }
+}
+
+async function partnerCsv(what) {
+  try {
+    const res = await fetch(`/api/partner/${partnerState.token}/${what === "report" ? "report" : "deliveries"}.csv`, { credentials: "same-origin" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return showToast(errorDetail(data, "Không tải được."));
+    }
+    const blob = await res.blob();
+    const link = document.createElement("a");
+    const named = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+    link.href = URL.createObjectURL(blob);
+    link.download = named ? named[1] : "smashpay.csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+  } catch (_) {
+    showToast("Không tải được. Kiểm tra mạng rồi thử lại.");
+  }
+}
+
+function partnerCopyText() {
+  const d = partnerState.page;
+  const todo = (d?.deliveries || []).filter((x) => x.status !== "done");
+  const lines = todo.map((x, i) => `${i + 1}. ${x.recipient} · ${ctPhone(x.phone)} · ${[x.venue, x.deliver_on ? sdShortDay(x.deliver_on) : ""].filter(Boolean).join(" · ")} · ${x.tubes} ống ${x.brand}`);
+  return [`Giao cầu — ${d?.name || ""}`, ...lines].join("\n");
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (!t.closest("#modal-partner-page")) return;
+  if (t.closest("[data-np-login]")) return openLogin("partnerOwner");
+  if (t.closest("[data-np-claim]")) return partnerCall(`/api/partner/${partnerState.token}/claim`, { method: "POST" }, "Đã gửi — SmashPay sẽ xác nhận");
+  const done = t.closest("[data-np-done]");
+  if (done) return partnerCall(`/api/partner/${partnerState.token}/orders/${done.dataset.npDone}/delivered`, { method: "POST" }, "Đã ghi giao xong");
+  if (t.closest("[data-np-copy]")) {
+    copySilently(partnerCopyText());
+    return showToast("Đã chép danh sách giao");
+  }
+  const csvBtn = t.closest("[data-np-csv]");
+  if (csvBtn) return partnerCsv(csvBtn.dataset.npCsv);
+});
+
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-np-codes]");
+  if (!form) return;
+  e.preventDefault();
+  const codes = String(new FormData(form).get("codes") || "");
+  partnerCall(`/api/partner/${partnerState.token}/codes`, { method: "POST", body: JSON.stringify({ codes }) }, (res) => (res.added ? `Đã thêm ${res.added} mã` : "Các mã này đã có rồi"));
+});
+
+// TT1 — a player whose gift code did not work tells the sponsor (counted, never named).
+async function reportChallengeCode(challengeId) {
+  if (!confirm("Báo mã này không dùng được? Nhà tài trợ chỉ thấy số lượt báo, không thấy bạn là ai.")) return;
+  try {
+    await loginApi(`/api/challenge/${challengeId}/code-report`, { method: "POST" });
+    trackMonetizationEvent("challenge", "code_report");
+    showToast("Đã báo nhà tài trợ\nSmashPay sẽ liên hệ nếu cần");
+    loadChallenge(true).then(() => renderChallenge());
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-ch-report]");
+  if (b) reportChallengeCode(Number(b.dataset.chReport));
 });

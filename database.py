@@ -230,6 +230,7 @@ def init_db() -> None:
         _ensure_court_partner_tables(cur)
         _ensure_sport_tables(cur)
         _ensure_shop_tables(cur)
+        _ensure_partner_page_columns(cur)
         _attach_legacy_rows(cur)
 
 
@@ -394,6 +395,20 @@ def _ensure_evidence_columns(cur) -> None:
         cur.execute("ALTER TABLE league_awards ADD COLUMN approved_at TEXT DEFAULT NULL")
         cur.execute("UPDATE league_awards SET approved_at = created_at")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_checkins_device_hash ON session_checkins(device_hash)")
+
+
+def _ensure_partner_page_columns(cur) -> None:
+    """Đợt 3 (mẫu NP1, TT1): a distributor's / sponsor's own page. The partner is a row of
+    `partners` (kind 'distributor' / 'sponsor'); a group-buy round or a monthly challenge points
+    at it. challenge_codes.reported_at = a player said the code did not work (TT1 counts them)."""
+    for table, column, ddl in (
+        ("group_buy_rounds", "partner_id", "ALTER TABLE group_buy_rounds ADD COLUMN partner_id INTEGER DEFAULT NULL"),
+        ("challenges", "partner_id", "ALTER TABLE challenges ADD COLUMN partner_id INTEGER DEFAULT NULL"),
+        ("challenge_codes", "reported_at", "ALTER TABLE challenge_codes ADD COLUMN reported_at TEXT NOT NULL DEFAULT ''"),
+    ):
+        cur.execute(f"PRAGMA table_info({table})")
+        if column not in {r[1] for r in cur.fetchall()}:
+            cur.execute(ddl)
 
 
 def _ensure_shop_tables(cur) -> None:

@@ -53,6 +53,16 @@
       title: "Sân đối tác",
       sub: () => `Sân trống giờ chót · tháng ${Number((adminState.today || vnToday()).slice(5, 7))}${adminState.courts && !adminState.courts.enabled ? " · công tắc đang tắt" : ""}`,
     },
+    partners: {
+      back: "Hôm nay",
+      title: "Đối tác",
+      sub: () => "Kết nối tự động · chỉ báo chỗ có vấn đề",
+    },
+    pages: {
+      back: "Đối tác",
+      title: "Trang đối tác",
+      sub: () => `Nhà phân phối · nhà tài trợ${adminState.pages && !adminState.pages.enabled ? " · công tắc đang tắt" : ""}`,
+    },
     shops: {
       back: "Hôm nay",
       title: "Shop đối tác",
@@ -548,6 +558,7 @@
       loadGroupBuyAdmin();
       loadCourtsAdmin();
       loadShopsAdmin();
+      loadPartnersAdmin();
       const [pro, ads, redemptions, keo, payReports, league] = await Promise.all([
         adminFetch("/api/admin/pro"),
         adminFetch("/api/admin/ad-requests"),
@@ -825,6 +836,13 @@
       adminState.courtOpen = 0;
       loadCourtsAdmin();
     }
+    if (id === "partners" || id === "pages") {
+      adminState.ptRotate = false;
+      adminState.ptNew = false;
+      adminState.pgNew = "";
+      adminState.pgEdit = 0;
+      loadPartnersAdmin();
+    }
     if (id === "shops") {
       adminState.shopNew = false;
       adminState.shopEdit = 0;
@@ -836,6 +854,7 @@
   }
 
   function closeAdminPage() {
+    if (adminState.page === "pages") return openAdminPage("partners");
     adminState.page = null;
     renderAdminPage();
     document.getElementById("modal-admin-stats").scrollTop = 0;
@@ -937,6 +956,7 @@
           ${review ? `<span class="ag-tag is-wait">Cần xem ${review}</span>` : ""}<span class="ag-job-chev" aria-hidden="true">›</span></button>
         <button type="button" class="ag-job ag-job-main" data-admin-page="groupbuy"><span class="ag-job-ico is-mint">${iconImg("tube")}</span>
           <span class="ag-job-text"><b>Mua chung cầu</b><small>${rndSub}</small></span><span class="ag-job-chev" aria-hidden="true">›</span></button>
+        ${partnersJobRowHtml()}
         ${courtsJobRowHtml()}
         ${shopsJobRowHtml()}
       </div>`;
@@ -1318,6 +1338,259 @@
     if (row) {
       const id = Number(row.dataset.shOpen);
       adminState.shopOpen = adminState.shopOpen === id ? 0 : id;
+      return renderTodoPanel();
+    }
+    return false;
+  }
+
+  // ----- Đợt 3: Đối tác (AD1) + trang nhà phân phối / nhà tài trợ (NP1, TT1) -----
+  const PARTNER_KIND = { court: "Sân", shop: "Shop", distributor: "Nhà phân phối", sponsor: "Nhà tài trợ" };
+  const PARTNER_ICON = { court: "court-clock", shop: "shop", distributor: "tube", sponsor: "cup" };
+  const PARTNER_TONE = { court: "is-mint", shop: "is-amber", distributor: "is-mint", sponsor: "is-amber" };
+
+  async function loadPartnersAdmin() {
+    try {
+      const [ov, pages] = await Promise.all([adminFetch("/api/admin/partners/overview"), adminFetch("/api/admin/partner-pages")]);
+      adminState.partners = ov;
+      adminState.pages = pages;
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    if (["partners", "pages"].includes(adminState.page) || adminState.tab === "todo") renderTodoPanel();
+  }
+
+  function partnersJobRowHtml() {
+    const d = adminState.partners;
+    if (!d) return "";
+    const n = d.review.length;
+    return `<button type="button" class="ag-job ag-job-main" data-admin-page="partners"><span class="ag-job-ico is-sky">${iconImg("shop")}</span>
+      <span class="ag-job-text"><b>Đối tác</b><small>${escapeHtml(`${d.running_count} đối tác · kết nối tự động, chỉ báo chỗ có vấn đề`)}</small></span>${n ? `<span class="ag-tag is-wait">Cần xem ${n}</span>` : ""}<span class="ag-job-chev" aria-hidden="true">›</span></button>`;
+  }
+
+  function partnersPageHtml() {
+    const d = adminState.partners;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const review = d.review
+      .map(
+        (r) => `<button type="button" class="ag-job" data-pt-go="${r.kind}"><span class="ag-job-ico ${PARTNER_TONE[r.kind] || "is-sky"}">${iconImg(PARTNER_ICON[r.kind] || "shop")}</span>
+        <span class="ag-job-text"><b>${escapeHtml(r.name)}</b><small>${escapeHtml(r.text)}</small></span><span class="ag-tag is-wait">${escapeHtml(r.tag)}</span></button>`
+      )
+      .join("");
+    const running = d.running
+      .map(
+        (r) => `<button type="button" class="ag-job" data-pt-go="${r.kind}"><span class="ag-job-ico ${PARTNER_TONE[r.kind]}">${iconImg(PARTNER_ICON[r.kind])}</span>
+        <span class="ag-job-text"><b>${escapeHtml(r.title)}</b><small>${escapeHtml(r.sub)}</small></span><span class="ag-job-chev" aria-hidden="true">›</span></button>`
+      )
+      .join("");
+    const rotate = adminState.ptRotate
+      ? `<div class="ag-jobs ag-pt-pick">${
+          d.partners.length
+            ? d.partners
+                .map(
+                  (p) => `<button type="button" class="ag-job" data-pt-rotate="${p.id}"><span class="ag-job-ico ${PARTNER_TONE[p.kind]}">${iconImg(PARTNER_ICON[p.kind])}</span>
+                  <span class="ag-job-text"><b>${escapeHtml(p.name)}</b><small>${escapeHtml(PARTNER_KIND[p.kind] || "")}</small></span><span class="ag-pill">Đổi link</span></button>`
+                )
+                .join("")
+            : '<p class="ag-note">Chưa có đối tác nào.</p>'
+        }</div>`
+      : "";
+    const adding = adminState.ptNew
+      ? `<div class="ag-jobs ag-pt-pick">${["court", "shop", "distributor", "sponsor"]
+          .map(
+            (k) => `<button type="button" class="ag-job" data-pt-new-kind="${k}"><span class="ag-job-ico ${PARTNER_TONE[k]}">${iconImg(PARTNER_ICON[k])}</span>
+            <span class="ag-job-text"><b>${PARTNER_KIND[k]}</b></span><span class="ag-job-chev" aria-hidden="true">›</span></button>`
+          )
+          .join("")}</div>`
+      : "";
+    return `<div class="ag-subpage">
+      ${review ? `<h3 class="ag-section-title">Cần bạn xem · ${d.review.length}</h3><div class="ag-jobs">${review}</div>` : ""}
+      <h3 class="ag-section-title">Đang chạy tốt · ${d.running_count}</h3><div class="ag-jobs">${running}</div>
+      <div class="ag-w2-btns ag-ct-btns ag-pt-btns"><button type="button" class="ag-pill" data-pt-rotate-open>Đổi link một đối tác</button><button type="button" class="ag-pill" data-pt-new>+ Đối tác mới</button></div>
+      ${rotate}${adding}
+      <p class="ag-job-foot">Mỗi đối tác có một link riêng, chỉ thấy phần của họ. Kết nối lỗi thì app tự ẩn tin của đối tác đó, nhắn cho đối tác cách sửa và chỉ báo bạn khi quá 1 ngày chưa sửa — không hiện số liệu cũ cho người chơi.</p>
+    </div>`;
+  }
+
+  function pageChecks(p) {
+    const link = p.link;
+    const out = [
+      p.owner
+        ? ["ok", `Đăng nhập: ${p.owner.name || ""}${p.owner.hint ? ` (${p.owner.hint})` : ""}`]
+        : p.pending_owner
+        ? ["w", `${p.pending_owner.name || "Một người"}${p.pending_owner.hint ? ` (${p.pending_owner.hint})` : ""} xin làm chủ trang — gọi hỏi đúng người chưa`]
+        : ["w", "Chưa ai đăng nhập — gửi link trang cho đối tác"],
+      p.contract_on ? ["ok", `Hợp đồng ký ${w2Dm(p.contract_on)}${p.legal_name ? ` · ${p.legal_name}` : ""}`] : ["w", "Chưa có ngày ký hợp đồng"],
+      link
+        ? p.kind === "distributor"
+          ? ["ok", `Đợt mua chung #${link.id} · chốt ${String(link.close_at).slice(0, 16)} · ${link.tubes} ống`]
+          : ["ok", `Thử thách tháng ${link.month_no} · ${link.joined} tham gia · còn ${link.codes_left}/${link.codes} mã`]
+        : ["w", p.kind === "distributor" ? "Chưa gắn đợt mua chung nào" : "Chưa gắn thử thách nào"],
+    ];
+    if (p.status !== "active") out.push(["w", "Đang tạm dừng — trang không mở"]);
+    return `<ul class="ag-ct-checks">${out.map(([k, t]) => `<li class="${k === "w" ? "is-w" : ""}">${escapeHtml(t)}</li>`).join("")}</ul>`;
+  }
+
+  function pageFormHtml(p, kind) {
+    const v = p || { kind, name: "", legal_name: "", tax_code: "", phone: "", contract_on: "", link: null };
+    const k = v.kind || kind;
+    const f = (name, label, value, type = "text", extra = "") =>
+      `<label class="admin-field"><span>${label}</span><input type="${type}" name="${name}" value="${escapeHtml(value == null ? "" : String(value))}" ${extra} /></label>`;
+    const d = adminState.pages || { rounds: [], challenges: [] };
+    const cur = v.link ? v.link.id : 0;
+    const opts =
+      k === "distributor"
+        ? d.rounds.map((r) => `<option value="${r.id}" ${r.id === cur ? "selected" : ""}>#${r.id} · ${escapeHtml(r.seller)} · chốt ${escapeHtml(String(r.close_at).slice(0, 10))} · ${escapeHtml(r.status)}</option>`)
+        : d.challenges.map((c) => `<option value="${c.id}" ${c.id === cur ? "selected" : ""}>Tháng ${escapeHtml(c.month)} · ${escapeHtml(c.sponsor || "—")} · ${escapeHtml(c.status)}</option>`);
+    return `<form class="ag-w2-form" data-pg-form="${p ? p.id : 0}" data-pg-kind="${k}">
+      ${f("name", `Tên ${k === "distributor" ? "nhà phân phối" : "nhà tài trợ"} (hiện trên trang)`, v.name, "text", 'maxlength="80" required')}
+      ${f("legal_name", "Tên pháp lý", v.legal_name, "text", 'maxlength="120"')}
+      ${f("tax_code", "Mã số thuế", v.tax_code, "text", 'maxlength="20"')}
+      ${f("phone", "Số điện thoại liên hệ", v.phone, "tel", 'maxlength="20"')}
+      ${f("contract_on", "Ngày ký hợp đồng", v.contract_on, "date")}
+      <label class="admin-field"><span>${k === "distributor" ? "Đợt mua chung" : "Thử thách tháng"}</span><select name="link_id"><option value="0">Chưa gắn</option>${opts.join("")}</select></label>
+      <div class="ag-w2-btns"><button type="button" class="ag-pill" data-pg-cancel>Huỷ</button><button type="submit" class="ag-pill ag-go">Lưu</button></div>
+    </form>`;
+  }
+
+  function pagesPageHtml() {
+    const d = adminState.pages;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const off = d.enabled ? "" : '<p class="ag-note">Công tắc “Trang nhà phân phối / nhà tài trợ” đang tắt (Cài đặt → Công tắc tính năng) — trang của đối tác chưa mở.</p>';
+    if (adminState.pgNew || adminState.pgEdit) {
+      const p = adminState.pgEdit ? d.partners.find((x) => x.id === adminState.pgEdit) : null;
+      const kind = p ? p.kind : adminState.pgNew;
+      return `<div class="ag-subpage">${off}<h3 class="ag-section-title">${p ? `Sửa · ${escapeHtml(p.name)}` : PARTNER_KIND[kind] + " mới"}</h3><div class="ag-jobs ag-w2-pad">${pageFormHtml(p, kind)}</div></div>`;
+    }
+    const group = (kind) => {
+      const list = d.partners.filter((p) => p.kind === kind);
+      const rows = list
+        .map((p) => {
+          const tag = p.pending_owner ? '<span class="ag-tag is-wait">Chờ xác nhận</span>' : p.status !== "active" ? '<span class="ag-tag">Tạm dừng</span>' : "";
+          const acts = [
+            p.pending_owner ? `<button type="button" class="ag-pill" data-pg-act="owner_no" data-pg-id="${p.id}">Không phải</button><button type="button" class="ag-pill ag-go" data-pg-act="owner_ok" data-pg-id="${p.id}">Đúng người</button>` : "",
+            `<button type="button" class="ag-pill" data-pg-copy="${p.id}">Chép link trang</button>`,
+            `<button type="button" class="ag-pill" data-pg-edit="${p.id}">Sửa</button>`,
+            p.status === "active" ? `<button type="button" class="ag-pill" data-pg-act="pause" data-pg-id="${p.id}">Tạm dừng</button>` : `<button type="button" class="ag-pill ag-go" data-pg-act="approve" data-pg-id="${p.id}">Mở lại</button>`,
+          ].join("");
+          const open = adminState.pgOpen === p.id || p.pending_owner;
+          return `<button type="button" class="ag-job" data-pg-open="${p.id}"><span class="ag-sqav ag-sq${p.id % 5}" aria-hidden="true">${escapeHtml(w2Initials(p.name))}</span>
+            <span class="ag-job-text"><b>${escapeHtml(p.name)}</b><small>${escapeHtml(p.legal_name || PARTNER_KIND[p.kind])}</small></span>${tag}</button>
+            ${open ? `<div class="ag-tube-detail">${pageChecks(p)}<div class="ag-check-act ag-ct-act">${acts}</div></div>` : ""}`;
+        })
+        .join("");
+      return `<h3 class="ag-section-title">${PARTNER_KIND[kind]} · ${list.length}</h3><div class="ag-jobs">${rows || '<p class="ag-note">Chưa có.</p>'}</div>`;
+    };
+    return `<div class="ag-subpage">${off}${group("distributor")}${group("sponsor")}
+      <div class="ag-w2-btns ag-ct-btns"><button type="button" class="ag-pill" data-pt-new-kind="distributor">+ Nhà phân phối</button><button type="button" class="ag-pill" data-pt-new-kind="sponsor">+ Nhà tài trợ</button></div>
+      <p class="ag-job-foot">Nhà phân phối chỉ thấy tên + số điện thoại người nhận của đơn đủ thùng (nhóm đã đồng ý gửi). Nhà tài trợ chỉ thấy số người, số mã — không thấy tên, số điện thoại hay nhóm.</p></div>`;
+  }
+
+  async function savePageForm(form) {
+    const fd = new FormData(form);
+    const body = Object.fromEntries(["name", "legal_name", "tax_code", "phone", "contract_on"].map((k) => [k, String(fd.get(k) || "").trim()]));
+    body.kind = form.dataset.pgKind;
+    body.link_id = Number(fd.get("link_id")) || 0;
+    const id = Number(form.dataset.pgForm);
+    try {
+      const saved = await adminFetch(id ? `/api/admin/partner-pages/${id}` : "/api/admin/partner-pages", { method: id ? "PUT" : "POST", body: JSON.stringify(body) });
+      adminState.pgNew = "";
+      adminState.pgEdit = 0;
+      adminState.pgOpen = saved.id;
+      showToast("Đã lưu");
+      await loadPartnersAdmin();
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  function copyPartnerLink(param, token, who) {
+    const link = `${location.origin}/?${param}=${token}`;
+    (navigator.clipboard?.writeText ? navigator.clipboard.writeText(link) : Promise.reject())
+      .then(() => showToast(`Đã chép link — chỉ gửi cho ${who}`))
+      .catch(() => window.prompt(`Link trang (chỉ gửi cho ${who}):`, link));
+  }
+
+  function onPartnersAdminClick(e) {
+    if (!["partners", "pages"].includes(adminState.page)) return false;
+    const t = e.target;
+    const go = t.closest("[data-pt-go]");
+    if (go) {
+      const kind = go.dataset.ptGo;
+      return openAdminPage(kind === "court" ? "courts" : kind === "shop" ? "shops" : "pages");
+    }
+    if (t.closest("[data-pt-rotate-open]")) {
+      adminState.ptRotate = !adminState.ptRotate;
+      adminState.ptNew = false;
+      return renderTodoPanel();
+    }
+    if (t.closest("[data-pt-new]")) {
+      adminState.ptNew = !adminState.ptNew;
+      adminState.ptRotate = false;
+      return renderTodoPanel();
+    }
+    const newKind = t.closest("[data-pt-new-kind]");
+    if (newKind) {
+      const k = newKind.dataset.ptNewKind;
+      adminState.ptNew = false;
+      if (k === "court") {
+        openAdminPage("courts");
+        adminState.courtNew = true;
+        return renderTodoPanel();
+      }
+      if (k === "shop") {
+        openAdminPage("shops");
+        adminState.shopNew = true;
+        return renderTodoPanel();
+      }
+      if (adminState.page !== "pages") openAdminPage("pages");
+      adminState.pgNew = k;
+      adminState.pgEdit = 0;
+      return renderTodoPanel();
+    }
+    const rot = t.closest("[data-pt-rotate]");
+    if (rot) {
+      const p = adminState.partners.partners.find((x) => x.id === Number(rot.dataset.ptRotate));
+      if (!p || !confirm(`Đổi link của ${p.name}? Link cũ hết dùng ngay — gửi link mới cho đối tác.`)) return;
+      adminFetch(`/api/admin/partners/${p.id}/rotate`, { method: "POST", body: "{}" })
+        .then((r) => {
+          adminState.ptRotate = false;
+          copyPartnerLink(r.param, r.token, r.name);
+          loadPartnersAdmin();
+        })
+        .catch((err) => showAdminError(err.message));
+      return;
+    }
+    if (t.closest("[data-pg-cancel]")) {
+      adminState.pgNew = "";
+      adminState.pgEdit = 0;
+      return renderTodoPanel();
+    }
+    const edit = t.closest("[data-pg-edit]");
+    if (edit) {
+      adminState.pgEdit = Number(edit.dataset.pgEdit);
+      return renderTodoPanel();
+    }
+    const copy = t.closest("[data-pg-copy]");
+    if (copy) {
+      const p = adminState.pages.partners.find((x) => x.id === Number(copy.dataset.pgCopy));
+      if (p) copyPartnerLink("doitac", p.token, PARTNER_KIND[p.kind].toLowerCase());
+      return;
+    }
+    const act = t.closest("[data-pg-act]");
+    if (act) {
+      act.disabled = true;
+      adminFetch(`/api/admin/partner-pages/${act.dataset.pgId}/${act.dataset.pgAct}`, { method: "POST", body: "{}" })
+        .then(() => loadPartnersAdmin())
+        .catch((err) => {
+          act.disabled = false;
+          showAdminError(err.message);
+        });
+      return;
+    }
+    const row = t.closest("[data-pg-open]");
+    if (row) {
+      const id = Number(row.dataset.pgOpen);
+      adminState.pgOpen = adminState.pgOpen === id ? 0 : id;
       return renderTodoPanel();
     }
     return false;
@@ -1914,7 +2187,7 @@
   function renderTodoPanel() {
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
-    if (["tubes", "challenge", "groupbuy", "courts", "shops"].includes(adminState.page)) {
+    if (["tubes", "challenge", "groupbuy", "courts", "shops", "partners", "pages"].includes(adminState.page)) {
       panel.innerHTML =
         adminState.page === "tubes"
           ? tubesPageHtml()
@@ -1924,6 +2197,10 @@
           ? courtsPageHtml()
           : adminState.page === "shops"
           ? shopsPageHtml()
+          : adminState.page === "partners"
+          ? partnersPageHtml()
+          : adminState.page === "pages"
+          ? pagesPageHtml()
           : groupBuyPageHtml();
       updateAdminHeading();
       return;
@@ -4641,6 +4918,7 @@
       if (e.target.closest("[data-admin-page-back]")) return closeAdminPage();
       if (onCourtsAdminClick(e) !== false) return;
       if (onShopsAdminClick(e) !== false) return;
+      if (onPartnersAdminClick(e) !== false) return;
       if (onWave2AdminClick(e) !== false) return;
       const tubeBtn = e.target.closest("[data-tube-act]");
       if (tubeBtn) return tubeAct(tubeBtn);
@@ -4680,6 +4958,11 @@
       if (sh) {
         e.preventDefault();
         return saveShopForm(sh);
+      }
+      const pg = e.target.closest("[data-pg-form]");
+      if (pg) {
+        e.preventDefault();
+        return savePageForm(pg);
       }
       if (!ch && !gb) return;
       e.preventDefault();
