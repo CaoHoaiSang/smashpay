@@ -233,6 +233,7 @@ def init_db() -> None:
         _ensure_partner_page_columns(cur)
         _ensure_company_tables(cur)
         _ensure_court_photo_tables(cur)
+        _ensure_court_place_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -483,6 +484,68 @@ def _ensure_court_photo_tables(cur) -> None:
     cols = {r[1] for r in cur.fetchall()}
     if cols and "amenities" not in cols:
         cur.execute("ALTER TABLE partners ADD COLUMN amenities TEXT NOT NULL DEFAULT ''")
+
+
+def _ensure_court_place_tables(cur) -> None:
+    """Đợt 3 (mẫu SS1–SS3, ST7, ST8, 20/12/2026), behind features.court_partners (off).
+
+    signups.partner_id: the partner court a sheet is played at (picked from the suggestions under
+    "Sân / địa chỉ"); repeat sheets keep it. partners.lat / lng: the court's place, typed by the
+    site owner, so a phone can sort courts near-to-far itself. court_holds.main = the request sent
+    with "Tạo lịch · gửi yêu cầu đặt Sân N" (the sheet's own court, not an extra one).
+    court_schedules: how the court keeps its bookings (ST7) — a Google Sheets link (sealed with
+    SMASHPAY_PARTNER_SECRET_KEY), a file uploaded that day, or a notebook (asked at 16:00). Only
+    free / taken per court-hour is kept, never what is written in a cell. `auto` = the rules of
+    "Tự đăng giờ trống" (ST8). court_slots.auto = posted by the app from the schedule.
+    court_push: the court owner's phones for "new request" / "schedule not read" / 16:00."""
+    for table, column, ddl in (
+        ("signups", "partner_id", "ALTER TABLE signups ADD COLUMN partner_id INTEGER DEFAULT NULL"),
+        ("partners", "lat", "ALTER TABLE partners ADD COLUMN lat REAL DEFAULT NULL"),
+        ("partners", "lng", "ALTER TABLE partners ADD COLUMN lng REAL DEFAULT NULL"),
+        ("court_holds", "main", "ALTER TABLE court_holds ADD COLUMN main INTEGER NOT NULL DEFAULT 0"),
+        ("court_slots", "auto", "ALTER TABLE court_slots ADD COLUMN auto INTEGER NOT NULL DEFAULT 0"),
+        ("court_slots", "full_by", "ALTER TABLE court_slots ADD COLUMN full_by TEXT NOT NULL DEFAULT ''"),
+        ("court_slots", "full_at", "ALTER TABLE court_slots ADD COLUMN full_at TEXT NOT NULL DEFAULT ''"),
+    ):
+        cur.execute(f"PRAGMA table_info({table})")
+        have = {r[1] for r in cur.fetchall()}
+        if have and column not in have:
+            cur.execute(ddl)
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS court_schedules (
+            partner_id INTEGER PRIMARY KEY,
+            source TEXT NOT NULL DEFAULT '',
+            link_sealed TEXT NOT NULL DEFAULT '',
+            tab TEXT NOT NULL DEFAULT '',
+            options TEXT NOT NULL DEFAULT '{}',
+            grids TEXT NOT NULL DEFAULT '[]',
+            read_at TEXT NOT NULL DEFAULT '',
+            ok_at TEXT NOT NULL DEFAULT '',
+            error TEXT NOT NULL DEFAULT '',
+            confirmed_at TEXT NOT NULL DEFAULT '',
+            auto TEXT NOT NULL DEFAULT '{}',
+            paused TEXT NOT NULL DEFAULT '',
+            asked_on TEXT NOT NULL DEFAULT '',
+            warned_at TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS court_push (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            partner_id INTEGER NOT NULL,
+            account_id INTEGER NOT NULL,
+            endpoint TEXT NOT NULL UNIQUE,
+            p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL,
+            fails INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_court_push_partner ON court_push(partner_id);
+        CREATE INDEX IF NOT EXISTS idx_signups_partner ON signups(partner_id) WHERE partner_id IS NOT NULL;
+        """
+    )
 
 
 def _ensure_partner_page_columns(cur) -> None:

@@ -122,6 +122,13 @@ def _group_with_waiting(client, start="19:00", slots=4):
     return token, created["group"]["id"], sheet, day
 
 
+def _link(client, token, sheet, pid):
+    """SS1: the sheet is played at this partner court (picked from the suggestions)."""
+    out = client.patch(f"/api/signups/{sheet['id']}", headers=_auth(token), json={"partner_id": pid}).json()
+    assert out["partner"]["id"] == pid
+    return out
+
+
 def _court(client, env, account=900):
     made = client.post(
         "/api/admin/courts",
@@ -172,6 +179,7 @@ def test_hold_flow_with_deposit_and_seats_for_the_people_waiting(env):
         page = client.put(f"/api/court/{ctoken}/booking", headers=APP, json=booking).json()
         assert page["visible"] is False and page["bank"]["status"] == "pending"  # S1: new account hidden until checked
         client.post(f"/api/admin/courts/{pid}/bank_ok", headers=_admin())
+        _link(client, token, sheet, pid)
         # S5: the court chooses the hours and a discount; the struck price is the board's.
         posted = client.post(f"/api/court/{ctoken}/slots", headers=APP, json={"day": day, "cells": [["Sân 5", 19], ["Sân 5", 20]], "discount_pct": 36}).json()
         assert posted["posted"] == 1
@@ -179,7 +187,7 @@ def test_hold_flow_with_deposit_and_seats_for_the_people_waiting(env):
         assert (slot["start"], slot["end"], slot["list_price"], slot["price"], slot["amount"]) == ("19:00", "21:00", 140000, 90000, 180000)
 
         offers = client.get(f"/api/courts/offers?signup_id={sheet['id']}", headers=_auth(token)).json()["offers"]
-        assert [o["id"] for o in offers] == [slot["id"]] and offers[0]["same_venue"] is True
+        assert [o["id"] for o in offers] == [slot["id"]] and offers[0]["shift"] == 0
         assert offers[0]["partner"]["tax_code"] == "0101234567"
 
         env["account"] = 700  # the host's login
@@ -265,6 +273,7 @@ def test_a_court_that_falls_through_leaves_the_sheet_price(env):
     with TestClient(app) as client:
         token, gid, sheet, day = _group_with_waiting(client)
         pid, ctoken = _court(client, env, account=910)
+        _link(client, token, sheet, pid)
         posted = client.post(f"/api/court/{ctoken}/slots", headers=APP, json={"day": day, "cells": [["Sân 2", 19]]}).json()
         slot = posted["slots"][0]
         offer = client.get(f"/api/courts/offers?signup_id={sheet['id']}", headers=_auth(token)).json()["offers"][0]

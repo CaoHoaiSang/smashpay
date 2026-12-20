@@ -335,6 +335,85 @@ def same_place(venue: str, name: str, address: str) -> bool:
     return False
 
 
+def place_matches(query: str, name: str, address: str, area: str = "") -> int:
+    """SS1b: how well a court fits what the host is typing under "Sân / địa chỉ" (accents and case
+    aside, the last word may be half typed). 0 = not at all, 2 = every word is in its name,
+    1 = some only in its address / district."""
+    words = [w for w in _plain(query) if w]
+    if not words:
+        return 0
+    in_name = [w for w in _plain(name) if w]
+    in_rest = in_name + [w for w in _plain(address) + _plain(area) if w]
+
+    def has(pool: List[str], w: str, last: bool) -> bool:
+        return any(p == w or (last and p.startswith(w)) for p in pool)
+
+    if not all(has(in_rest, w, i == len(words) - 1) for i, w in enumerate(words)):
+        return 0
+    return 2 if all(has(in_name, w, i == len(words) - 1) for i, w in enumerate(words)) else 1
+
+
+# SS3 "Khi nào": the parts of the day a player picks (start time inside).
+PARTS = {"morning": (5 * 60, 12 * 60), "afternoon": (12 * 60, 17 * 60), "evening": (17 * 60, 24 * 60)}
+
+
+def _bookable(s: Dict[str, Any], now: datetime) -> bool:
+    if s.get("status") != "open":
+        return False
+    begin = starts_at(s["day"], s["start"])
+    hide_at = _at(s.get("hide_at")) if s.get("hide_at") else None
+    return bool(begin) and begin > now and not (hide_at and now >= hide_at)
+
+
+def search_slots(slots: List[Dict[str, Any]], day: str, now: datetime, part: str = "", at: str = "", window_minutes: int = 90) -> List[Dict[str, Any]]:
+    """SS3 Sân trống: open slots on `day` that start in the chosen part of the day, or within
+    `window_minutes` of `at` ("Tự chọn"); nothing past or already hidden. Earliest first."""
+    want = _hm(at) if at else None
+    lo, hi = PARTS.get(part, (0, 24 * 60))
+    out = []
+    for s in slots:
+        if s.get("day") != day or not _bookable(s, now):
+            continue
+        begin = _hm(s["start"])
+        if begin is None:
+            continue
+        if want is not None:
+            if abs(begin - want) > window_minutes:
+                continue
+        elif not lo <= begin < hi:
+            continue
+        out.append(s)
+    out.sort(key=lambda s: (s["start"], int(s.get("price") or 0)))
+    return out
+
+
+def overlap_offers(slots: List[Dict[str, Any]], day: str, start: str, end: str, now: datetime) -> List[Dict[str, Any]]:
+    """SS2 "Đặt thêm sân cho N người đang chờ": open slots at the sheet's own court that share
+    most of the group's hours (at least an hour, or the whole evening when it is shorter).
+    `shift` = minutes the slot starts after (+) or before (−) the group."""
+    g0 = _hm(start)
+    if g0 is None:
+        return []
+    g1 = _hm(end) if end else None
+    if g1 is None or g1 <= g0:
+        g1 = g0 + 120 if g1 is None else g1 + 24 * 60
+    need = min(60, g1 - g0)
+    out = []
+    for s in slots:
+        if s.get("day") != day or not _bookable(s, now):
+            continue
+        a, b = _hm(s["start"]), _hm(s["end"])
+        if a is None or b is None:
+            continue
+        if b <= a:
+            b += 24 * 60
+        if min(b, g1) - max(a, g0) < need:
+            continue
+        out.append(dict(s, shift=a - g0))
+    out.sort(key=lambda s: (abs(s["shift"]), s["start"], int(s.get("price") or 0)))
+    return out
+
+
 def mask_phone(phone: str) -> str:
     digits = "".join(c for c in str(phone or "") if c.isdigit())
     if len(digits) < 6:

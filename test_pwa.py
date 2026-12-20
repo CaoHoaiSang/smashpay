@@ -84,14 +84,16 @@ def test_notification_permission_is_asked_only_from_the_push_buttons():
     # 18/12/2026: two more, both inside notifyTurnOn (a group topic, a tournament).
     # 19/12/2026 (mẫu T3): two more for the other groups on this phone and one tournament,
     # inside notifyOther / notifyOtherGroup — reached only from notifyToggle (a switch tap).
-    assert len(callers("pushSubscribe")) == 7
+    # 20/12/2026 (đợt 3, ST7): the court owner's switch "Báo trên máy này" (data-cp-push → courtPushOn).
+    assert len(callers("pushSubscribe")) == 8
 
     def inside(pos):
         head = max(app_js.rfind("\nasync function ", 0, pos), app_js.rfind("\nfunction ", 0, pos))
         return re.match(r"\n(?:async )?function (\w+)", app_js[head:]).group(1)
 
     where = sorted({inside(pos) for pos in callers("pushSubscribe")})
-    assert where == ["enablePush", "enableStockPush", "notifyOther", "notifyOtherGroup", "notifyTurnOn", "otEnablePush"], where
+    assert where == ["courtPushOn", "enablePush", "enableStockPush", "notifyOther", "notifyOtherGroup", "notifyTurnOn", "otEnablePush"], where
+    assert len(callers("courtPushOn")) == 1 and "(cpPush.checked ? courtPushOn() : courtPushOff())" in app_js
     assert {inside(pos) for pos in callers("notifyOther")} == {"notifyToggle"}
     assert {inside(pos) for pos in callers("notifyOtherGroup")} <= {"notifyOther", "notifyToggle"}
     start = app_js.index("async function notifyTurnOn(")

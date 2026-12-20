@@ -544,6 +544,8 @@ class SignupIn(BaseModel):
     shuttle: str = Field(default="", max_length=60)
     # Đợt 8.10: the calculator inputs when the price came from "Tính giá mỗi người".
     price_plan: Optional[Dict[str, float]] = None
+    # Đợt 3 (SS1): the partner court picked under "Sân / địa chỉ" (court_partners on).
+    partner_id: Optional[int] = Field(default=None, ge=1)
 
 
 class SignupUpdate(BaseModel):
@@ -563,6 +565,7 @@ class SignupUpdate(BaseModel):
     shuttle: Optional[str] = Field(default=None, max_length=60)
     cancel_hours: Optional[int] = Field(default=None, ge=1, le=72)
     deposit_strikes: Optional[int] = Field(default=None, ge=0, le=5)
+    partner_id: Optional[int] = Field(default=None, ge=0)  # 0 = not linked to a partner court
 
 
 class SignupPaidIn(BaseModel):

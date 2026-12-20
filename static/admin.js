@@ -1063,6 +1063,12 @@
       )}</small></span>${right}</button>`;
   }
 
+  // "21.0285, 105.8542" (as Google Maps copies it) → {lat, lng}; anything else → none.
+  function courtCoords(text) {
+    const m = text.replace(/[°]/g, "").match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,; ]\s*(-?\d{2,3}(?:\.\d+)?)\s*$/);
+    return m ? { lat: Number(m[1]), lng: Number(m[2]) } : { lat: null, lng: null };
+  }
+
   function courtFormHtml(c) {
     const v = c || { name: "", legal_name: "", tax_code: "", address: "", area: "", maps_url: "", phone: "", courts: 4, plan: "per_use", plan_price: 15000, plan_until: "", contract_on: "", price_board: [] };
     const f = (name, label, value, type = "text", extra = "") =>
@@ -1076,6 +1082,7 @@
       ${f("address", "Địa chỉ", v.address, "text", 'maxlength="160"')}
       ${f("area", "Khu vực (quận / phường)", v.area, "text", 'maxlength="60"')}
       ${f("maps_url", "Link Google Maps", v.maps_url, "url")}
+      ${f("coords", "Toạ độ (Google Maps: chạm giữ vào sân rồi chép số, VD 21.0285, 105.8542) — để Sân trống xếp “Gần tôi”", v.lat != null && v.lng != null ? `${v.lat}, ${v.lng}` : "", "text", 'inputmode="decimal" maxlength="40"')}
       ${f("phone", "Số điện thoại quầy", v.phone, "tel", 'maxlength="20"')}
       ${f("courts", "Số sân", v.courts, "number", 'min="1" max="60"')}
       <label class="admin-field"><span>Gói</span><select name="plan"><option value="per_use" ${v.plan === "per_use" ? "selected" : ""}>Theo lượt sân xác nhận</option><option value="month" ${v.plan === "month" ? "selected" : ""}>Gói tháng</option><option value="" ${!v.plan ? "selected" : ""}>Chưa chọn</option></select></label>
@@ -1152,6 +1159,7 @@
       maps_url: String(fd.get("maps_url") || "").trim(),
       phone: String(fd.get("phone") || "").trim(),
       courts: Number(fd.get("courts")) || 0,
+      ...courtCoords(String(fd.get("coords") || "")),
       plan: String(fd.get("plan") || ""),
       plan_price: Number(fd.get("plan_price")) || 0,
       plan_until: String(fd.get("plan_until") || ""),
