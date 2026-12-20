@@ -228,6 +228,7 @@ def init_db() -> None:
         _ensure_evidence_columns(cur)
         _ensure_wave2_tables(cur)
         _ensure_court_partner_tables(cur)
+        _ensure_sport_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -392,6 +393,60 @@ def _ensure_evidence_columns(cur) -> None:
         cur.execute("ALTER TABLE league_awards ADD COLUMN approved_at TEXT DEFAULT NULL")
         cur.execute("UPDATE league_awards SET approved_at = created_at")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_checkins_device_hash ON session_checkins(device_hash)")
+
+
+def _ensure_sport_tables(cur) -> None:
+    """Đợt 3 (mẫu PB1–PB5): a second sport, behind features.multi_sport (off).
+
+    groups.sports: '' = badminton only (every group before this), else "badminton,pickleball".
+    matches.sport: each saved match belongs to one sport; Elo is worked out per sport.
+    ball_batches / ball_usage: the pickleball ball stock. Balls last many evenings, so a
+    session only pays for the balls that cracked or got lost (PB5); same arithmetic as the
+    shuttle stock (shuttle_stock.allocate), its own tables so a session's shuttle usage and
+    ball usage never replace each other.
+    """
+    for table, column, ddl in (
+        ("groups", "sports", "ALTER TABLE groups ADD COLUMN sports TEXT NOT NULL DEFAULT ''"),
+        ("matches", "sport", "ALTER TABLE matches ADD COLUMN sport TEXT NOT NULL DEFAULT 'badminton'"),
+    ):
+        cur.execute(f"PRAGMA table_info({table})")
+        if column not in {r[1] for r in cur.fetchall()}:
+            cur.execute(ddl)
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ball_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            bought_on TEXT NOT NULL,
+            brand TEXT NOT NULL DEFAULT '',
+            boxes INTEGER NOT NULL,
+            per_box INTEGER NOT NULL DEFAULT 3,
+            price_per_box INTEGER NOT NULL,
+            payer_id INTEGER DEFAULT NULL,
+            closed_at TEXT DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (payer_id) REFERENCES members(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ball_batches_group ON ball_batches(group_id, bought_on, id);
+        CREATE TABLE IF NOT EXISTS ball_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            batch_id INTEGER NOT NULL,
+            count INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            expense_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (batch_id) REFERENCES ball_batches(id) ON DELETE CASCADE,
+            FOREIGN KEY (expense_id) REFERENCES expenses(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_ball_usage_session ON ball_usage(session_id);
+        CREATE INDEX IF NOT EXISTS idx_matches_sport ON matches(group_id, sport, played_at);
+        """
+    )
 
 
 def _ensure_court_partner_tables(cur) -> None:

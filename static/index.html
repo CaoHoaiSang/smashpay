@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.59" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.59" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.59" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.59" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.60" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.60" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.60" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.60" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -57,6 +57,13 @@
       <form id="form-create-group">
         <label for="group-create-name">Tên nhóm mới</label>
         <input id="group-create-name" type="text" maxlength="80" placeholder="Ví dụ: Cầu tối thứ 4" required />
+        <div class="pb-sport-pick hidden" id="group-create-sport" role="group" aria-label="Môn nhóm hay chơi">
+          <div class="pb-sport-chips">
+            <button type="button" class="pb-sport-chip" data-create-sport="pickleball" aria-pressed="false"><img class="ico" src="/static/img/icons/pball.svg" alt="" aria-hidden="true" />Pickleball</button>
+            <button type="button" class="pb-sport-chip is-on" data-create-sport="badminton" aria-pressed="true"><img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" />Cầu lông</button>
+          </div>
+          <p class="pb-sport-hint">Chọn môn nhóm hay chơi. Thêm môn thứ hai sau ở Nhóm → Cài đặt.</p>
+        </div>
         <button class="btn btn-primary btn-gradient" type="submit">Tạo nhóm</button>
       </form>
       <div class="group-divider">hoặc</div>
@@ -637,7 +644,9 @@
                 <span id="sb-fullscreen-label">Toàn màn hình</span>
               </button>
             </div>
+            <div class="sb-sport-row hidden" id="sb-sport-chips" role="group" aria-label="Môn đang đánh"></div>
           </div>
+          <div class="sb-pb-court hidden" id="sb-pb-court"></div>
 
           <!-- Live Voice Speech Recognition Feedback Banner -->
           <div class="sb-voice-banner hidden" id="sb-voice-banner">
@@ -761,6 +770,7 @@
               <span>Trận mới</span>
             </button>
           </div>
+          <p class="sb-pb-help hidden" id="sb-pb-help"></p>
         </div>
         <div class="card court-tools" id="court-tools">
           <p class="court-tools-title">Trước và sau trận</p>
@@ -1064,6 +1074,20 @@
       </div>
     </div>
   </div>
+  <div id="modal-balls" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="balls-title">
+    <div class="modal-card sheet-form sd-pick-sheet pb-ball-sheet">
+      <div class="modal-head">
+        <img class="sf-head-ico" src="/static/img/icons/pball.svg" alt="" aria-hidden="true" />
+        <h3 id="balls-title">Tiền bóng buổi này</h3>
+        <button class="icon-close" data-close-modal="modal-balls" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="balls-body"></div>
+        <div class="modal-footer sf-foot" id="balls-foot"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="modal-shuttle-pick" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shuttle-pick-title">
     <div class="modal-card sheet-form sd-pick-sheet">
       <div class="modal-head">
@@ -2145,7 +2169,24 @@
           </label>
         </div>
 
-        <div class="sf-h">Bên giao cầu mở màn</div>
+        <div class="sf-group hidden" id="sb-pb-settings">
+          <label class="sf-row sf-stack" for="select-pb-scoring">
+            <small>Cách tính điểm</small>
+            <select id="select-pb-scoring">
+              <option value="sideout" selected>Chỉ đội đang giao được điểm (thường dùng)</option>
+              <option value="rally">Mỗi pha đều có điểm (tuỳ giải)</option>
+            </select>
+          </label>
+          <label class="sf-row sf-stack" for="select-pb-format">
+            <small>Đánh đôi hay đơn</small>
+            <select id="select-pb-format">
+              <option value="doubles" selected>Đánh đôi (tên đội viết “Lan &amp; Minh”)</option>
+              <option value="singles">Đánh đơn</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="sf-h sf-h-serve">Bên giao cầu mở màn</div>
         <div class="sf-seg" role="radiogroup" aria-label="Bên giao cầu mở màn">
           <label id="label-first-serve-a" class="active">
             <input type="radio" name="first_serve" value="A" checked />
@@ -3679,8 +3720,9 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.59"></script>
-  <script src="/static/taste.js?v=5.59"></script>
-  <script src="/static/app.js?v=5.59"></script>
+  <script src="/static/vietqr.js?v=5.60"></script>
+  <script src="/static/taste.js?v=5.60"></script>
+  <script src="/static/pickleball.js?v=5.60"></script>
+  <script src="/static/app.js?v=5.60"></script>
 </body>
 </html>

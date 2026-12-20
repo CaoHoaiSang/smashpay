@@ -2455,7 +2455,7 @@
       case "site":
         return cfg.site?.google_verification ? "Đã có thẻ xác minh" : "Chưa xác minh";
       case "features": {
-        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees", "advisor_feed", "advisor_images", "market_report", "passport", "challenge", "referral_gift", "shuttle_points", "khai_xuan_pro", "court_partners"];
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees", "advisor_feed", "advisor_images", "market_report", "passport", "challenge", "referral_gift", "shuttle_points", "khai_xuan_pro", "court_partners", "multi_sport", "shop_partners", "partner_pages", "company_plan"];
         const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
         return `${on}/${keys.length} đang bật`;
       }
@@ -3761,6 +3761,10 @@
           ["shuttle_points", "Tích cầu", "Thẻ Tích cầu (đếm quả theo buổi có điểm danh QR). Một người với 4 trình duyệt vẫn qua được luật điểm danh. Tắt: thẻ ẩn; quả không mất, bật lại là đếm lại từ các buổi. Đổi ống có công tắc riêng."],
           ["khai_xuan_pro", "Tháng PRO mùa Khai xuân", "Nhóm có buổi Khai xuân thì được 1 tháng PRO. Hiện chỉ cần 2 người và một khoản chi. Tắt: không tặng thêm; nhóm đã được tặng giữ nguyên."],
           ["court_partners", "Sân đối tác (giờ trống)", "Sân đăng giờ trống, nhóm có người chờ xin giữ sân, người chơi trả tiền thẳng cho sân. Người chơi đặt dịch vụ của người bán qua SmashPay nên nhiều khả năng SmashPay là sàn trung gian thương mại điện tử (Luật 122/2025): cần công ty và đăng ký với Bộ Công Thương trước khi bật. Tắt: nhóm không thấy sân, sân không mở được trang, việc giữ sân đang chờ vẫn xem được ở trang quản trị."],
+          ["multi_sport", "Pickleball (môn thứ hai)", "Nhóm chọn chơi pickleball: bảng điểm pickleball, luật, kho bóng, xếp hạng riêng từng môn. Tắt: chỉ còn cầu lông; trận và bóng pickleball đã lưu vẫn giữ."],
+          ["shop_partners", "Shop đối tác (KiotViet)", "Shop gần sân nối kho KiotViet, người chơi giữ hàng rồi tới lấy. Như sân: nhiều khả năng là sàn trung gian TMĐT (Luật 122/2025), và phải xem điều khoản API của KiotViet trước khi bật. Tắt: không ai thấy shop, không đọc kho KiotViet."],
+          ["partner_pages", "Trang nhà phân phối / nhà tài trợ", "Nhà phân phối (Mua chung cầu) và nhà tài trợ (Thử thách tháng) đăng nhập xem đơn / mã quà của mình. Tắt: chỉ chủ web xem ở trang quản trị như cũ."],
+          ["company_plan", "Gói doanh nghiệp", "Công ty trả gói cho CLB của nhân viên, phòng nhân sự xem báo cáo buổi chơi của người đã đồng ý. Cần hộ kinh doanh hoặc công ty để xuất hoá đơn trước khi bán. Tắt: không ai thấy gói này."],
           ["host_login", "Bắt host đăng nhập (Zalo / Facebook / Google)", "Chỉ bật sau khi đã đăng ký app với Zalo / Meta / Google và điền khóa ở biến môi trường máy chủ (xem tài liệu bàn giao, Đợt 7). Bật thì: tạo nhóm mới cần đăng nhập; nhóm nào host đã đăng nhập 1 lần thì việc của host (sửa buổi, đánh dấu đã thu, cài đặt) cần đăng nhập — máy chủ nhóm chưa đăng nhập tạm thành máy thành viên. Nhóm cũ chưa ai đăng nhập vẫn chạy như cũ. Người chơi không bao giờ phải đăng nhập để trả tiền."],
         ]
           .map(

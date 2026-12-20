@@ -431,6 +431,9 @@ def create_group(payload: GroupCreate, request: Request):
             ),
         )
         new_id = cur.lastrowid
+        from api.routes_sports import set_first_sport
+
+        set_first_sport(cur, new_id, payload.sport)
         source = re.sub(r"[^a-z_]", "", str(payload.ref_src or "").lower())[:16]
         if source:
             cur.execute("UPDATE groups SET ref_source = ? WHERE id = ? AND referred_by IS NOT NULL", (source, new_id))
@@ -545,9 +548,12 @@ def get_current_group(access: Dict[str, Any] = Depends(require_access)):
         gift = maybe_grant(cur, access["group_id"])
         features = feature_flags(cur, access["group_id"])
         member_costs = cost_lock.member_costs_on(cur, access["group_id"])
+        from api.routes_sports import group_sports
+
+        played = group_sports(cur, access["group_id"])
     if gift:
         access = {**access, "plan": "pro", "pro_until": gift["pro_until"]}
-    return {**_public_group(access), "features": features, "member_costs": member_costs}
+    return {**_public_group(access), "features": features, "member_costs": member_costs, "sports": played}
 
 
 @router.put("/api/group/member-costs")

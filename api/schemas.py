@@ -103,6 +103,8 @@ class SettlementsPaidIn(BaseModel):
 
 class GroupCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
+    # Đợt 3 (PB1): the sport the group mostly plays; ignored while multi_sport is off.
+    sport: Literal["badminton", "pickleball"] = "badminton"
     # Referral code from a ?ref= link shared by another group (optional, never required).
     ref: Optional[str] = Field(default=None, max_length=16)
     # Where that ?ref= link was opened from (pay page, QR picture, recap cards…), for the stats.
@@ -470,6 +472,10 @@ class FeaturesConfigIn(BaseModel):
     shuttle_points: bool = False  # thẻ Tích cầu
     khai_xuan_pro: bool = False  # tháng PRO tặng mùa Khai xuân
     court_partners: bool = False  # đợt 3: sân đối tác đăng giờ trống, chờ đăng ký sàn TMĐT
+    multi_sport: bool = False  # đợt 3: pickleball
+    shop_partners: bool = False  # đợt 3: shop đối tác + KiotViet
+    partner_pages: bool = False  # đợt 3: trang nhà phân phối / nhà tài trợ
+    company_plan: bool = False  # đợt 3: gói doanh nghiệp, chờ xuất hoá đơn
     deeplink_template: str = Field(default="", max_length=300)
 
 
@@ -489,6 +495,8 @@ class MatchIn(BaseModel):
     points: int = Field(default=0, ge=0, le=40)
     # Giao hữu: kept in the history, never moves anyone's Elo, wins or streaks.
     friendly: bool = False
+    # Đợt 3 (PB3): which sport; pickleball needs the multi_sport switch and the group to play it.
+    sport: Literal["badminton", "pickleball"] = "badminton"
 
 
 class PairingIn(BaseModel):
@@ -501,6 +509,7 @@ class PairingIn(BaseModel):
     played: Dict[int, int] = Field(default_factory=dict, max_length=60)
     partners: List[List[int]] = Field(default_factory=list, max_length=400)
     seed: Optional[int] = Field(default=None, ge=0, le=2_147_483_647)
+    sport: Literal["badminton", "pickleball"] = "badminton"
 
 
 class SignupIn(BaseModel):

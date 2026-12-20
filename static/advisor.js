@@ -1103,8 +1103,82 @@
     box.querySelector(".rules-scoring-list").innerHTML = fmt.points.map((p) => `<li>${p}</li>`).join("");
   }
 
+  // Đợt 3 (PB4): with the multi_sport switch on, Luật has Cầu lông · Pickleball.
+  let rulesSport = "badminton";
+
+  function rulesSportChips() {
+    if (!(typeof window.smashMultiSport === "function" && window.smashMultiSport())) return "";
+    return `<div class="rules-toggle rules-sport" role="group" aria-label="Luật môn nào">${[
+      ["badminton", "Cầu lông"],
+      ["pickleball", "Pickleball"],
+    ]
+      .map(([k, label]) => `<button type="button" class="advisor-chip${rulesSport === k ? " active" : ""}" data-rules-sport="${k}" aria-pressed="${rulesSport === k}">${label}</button>`)
+      .join("")}</div>`;
+  }
+
+  function pbRuleRow(icon, tone, title, text) {
+    return `<div class="ios-row pb-rule"><span class="ios-ico ${tone}"><img class="ico" src="/static/img/icons/${icon}.svg" alt="" aria-hidden="true" /></span><span class="ios-text"><b>${title}</b><small>${text}</small></span></div>`;
+  }
+
+  function renderPickleballRules(panel) {
+    panel.innerHTML = `${rulesSportChips()}
+      <div class="pb-rules-court">
+        <svg viewBox="0 0 320 170" role="img" aria-label="Sân pickleball: giao bóng chéo từ ô phải sang ô chéo bên kia lưới">
+          <text class="pbr-net-t" x="160" y="11" text-anchor="middle">LƯỚI</text>
+          <rect class="pbr-court" x="14" y="18" width="292" height="128" rx="3"/>
+          <rect class="pbr-kitchen" x="113" y="18" width="94" height="128"/>
+          <line class="pbr-line" x1="14" y1="82" x2="113" y2="82"/><line class="pbr-line" x1="207" y1="82" x2="306" y2="82"/>
+          <line class="pbr-line" x1="113" y1="18" x2="113" y2="146"/><line class="pbr-line" x1="207" y1="18" x2="207" y2="146"/>
+          <line class="pbr-net" x1="160" y1="14" x2="160" y2="152"/>
+          <text class="pbr-k" x="136" y="86" text-anchor="middle">BẾP</text><text class="pbr-k" x="184" y="86" text-anchor="middle">BẾP</text>
+          <text class="pbr-t" x="63" y="54" text-anchor="middle">Ô trái</text><text class="pbr-t" x="63" y="118" text-anchor="middle">Ô phải</text>
+          <path class="pbr-path" d="M24 134 Q150 128 262 58"/><path class="pbr-arrow" d="M262 50 l12 0 l-6 12 z"/>
+          <text class="pbr-serve" x="232" y="78" text-anchor="middle">giao chéo</text>
+          <circle class="pbr-ball" cx="22" cy="134" r="6"/>
+          <text class="pbr-side" x="63" y="164" text-anchor="middle">Đội giao</text><text class="pbr-side" x="257" y="164" text-anchor="middle">Đội nhận</text>
+        </svg>
+      </div>
+      <p class="pb-rules-cap">Sân 6,1 × 13,4 m · vùng bếp 2,13 m sát lưới mỗi bên</p>
+      <div class="sf-h">Tính điểm</div>
+      <div class="ios-list">
+        ${pbRuleRow("scorecard", "is-mint", "Chỉ đội đang giao được điểm", "Ván tới 11, phải hơn 2 điểm. Giải có thể chơi tới 15 hoặc 21.")}
+        ${pbRuleRow("megaphone", "is-sky", "Hô điểm 3 số: 4 – 2 – 1", "Điểm đội giao – điểm đội nhận – người giao số mấy. Đầu ván hô 0 – 0 – 2: đội giao đầu chỉ có 1 người giao.")}
+        ${pbRuleRow("replay", "is-lilac", "Mỗi pha đều có điểm (tuỳ giải)", "Một số giải tính điểm mỗi pha. Bảng điểm có lựa chọn này.")}
+      </div>
+      <div class="sf-h">Khi đánh</div>
+      <div class="ios-list">
+        ${pbRuleRow("pball", "is-amber", "Giao bóng chéo sân", "Bóng phải qua khỏi vùng bếp. Giao vô-lê: vung tay từ dưới lên, chạm bóng dưới thắt lưng — hoặc thả bóng cho nảy rồi đánh.")}
+        ${pbRuleRow("pairs", "is-mint", "Luật 2 lần nảy", "Bóng giao nảy ở bên nhận, cú trả đầu tiên nảy ở bên giao. Sau đó mới được đánh vô-lê.")}
+        ${pbRuleRow("shield", "is-rose", "Vùng bếp (kitchen)", "Không được vô-lê khi chân trong vùng bếp hay chạm vạch. Bóng đã nảy thì được vào đánh.")}
+        ${pbRuleRow("ticket", "is-sky", "Bóng chạm vạch là trong", "Trừ cú giao chạm vạch vùng bếp — là hỏng.")}
+      </div>
+      <p class="advisor-disclaimer">Theo luật USA Pickleball 2026. Giải trong nước có thể dùng luật riêng, hỏi ban tổ chức trước.</p>`;
+    bindRulesSport(panel);
+  }
+
+  function bindRulesSport(panel) {
+    panel.querySelectorAll("[data-rules-sport]").forEach((b) =>
+      b.addEventListener("click", () => {
+        if (rulesSport === b.dataset.rulesSport) return;
+        rulesSport = b.dataset.rulesSport;
+        renderRulesPanel(panel);
+      })
+    );
+  }
+
   function renderRulesPanel(panel) {
     if (!panel) return;
+    if (!(typeof window.smashMultiSport === "function" && window.smashMultiSport())) rulesSport = "badminton";
+    if (rulesSport === "pickleball") return renderPickleballRules(panel);
+    renderBadmintonRules(panel);
+    const chips = rulesSportChips();
+    if (chips) {
+      panel.insertAdjacentHTML("afterbegin", chips);
+      bindRulesSport(panel);
+    }
+  }
+
+  function renderBadmintonRules(panel) {
     const suggestions = ["Cầu chạm vạch?", "Giao chạm lưới?", "Vợt qua lưới?", "Đổi sân khi nào?", "Luật 15 điểm"];
     panel.innerHTML = `
       <div class="rules-search">

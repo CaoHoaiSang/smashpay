@@ -120,7 +120,7 @@ def session_match_counts(cur, group_id: int, sessions: List[Dict[str, Any]]) -> 
         day = str(s.get("played_at") or "")[:10]
         counts: Dict[int, int] = {}
         cur.execute(
-            "SELECT a1_id, a2_id, b1_id, b2_id FROM matches WHERE group_id = ? AND substr(played_at, 1, 10) = ?",
+            "SELECT a1_id, a2_id, b1_id, b2_id FROM matches WHERE group_id = ? AND substr(played_at, 1, 10) = ? AND sport = 'badminton'",
             (group_id, day),
         )
         for row in cur.fetchall():
@@ -769,6 +769,8 @@ def _copy_session_expenses(cur, source_id: int, dest_id: int, participant_ids: s
     # expense would charge the new session without taking anything from the stock.
     cur.execute("SELECT DISTINCT expense_id FROM shuttle_usage WHERE session_id = ?", (source_id,))
     from_stock = {row["expense_id"] for row in cur.fetchall()}
+    cur.execute("SELECT DISTINCT expense_id FROM ball_usage WHERE session_id = ?", (source_id,))
+    from_stock |= {row["expense_id"] for row in cur.fetchall()}  # đợt 3: balls lost that evening only
     cur.execute("SELECT * FROM expenses WHERE session_id = ? ORDER BY id ASC", (source_id,))
     expenses = [dict(row) for row in cur.fetchall()]
     for exp in expenses:

@@ -60,7 +60,7 @@ def game_valid(a: int, b: int, points: int) -> bool:
     )
 
 
-def summarize_sets(set_scores: Iterable[Sequence[int]], points: int = 0) -> Dict[str, Any]:
+def summarize_sets(set_scores: Iterable[Sequence[int]], points: int = 0, sport: str = "badminton") -> Dict[str, Any]:
     """Validate per-game scores like [[21, 18], [19, 21], [21, 15]] and count games won.
 
     Raises ValueError (message in Vietnamese, shown to the user) for empty, tied or
@@ -75,7 +75,12 @@ def summarize_sets(set_scores: Iterable[Sequence[int]], points: int = 0) -> Dict
             raise ValueError("Tỷ số ván không hợp lệ.")
         if a == b:
             raise ValueError("Một ván không thể hòa.")
-        if not game_valid(a, b, points):
+        if sport == "pickleball":
+            from sports import pickleball_game_valid, pickleball_rule
+
+            if not pickleball_game_valid(a, b, points if points in (11, 15, 21) else 0):
+                raise ValueError(f"Ván {len(pairs) + 1}: tỷ số {a}–{b} không hợp lệ. {pickleball_rule(points)}")
+        elif not game_valid(a, b, points):
             if points == 0:
                 rule = "Ván phải đúng luật 11, 15 hoặc 21 điểm; ván 21 điểm cần hơn 2 điểm, chạm 30 là thắng."
             elif 5 <= points <= 40:

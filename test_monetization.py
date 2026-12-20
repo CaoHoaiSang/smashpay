@@ -1028,6 +1028,10 @@ def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
             "shuttle_points": False,
             "khai_xuan_pro": False,
             "court_partners": False,
+            "multi_sport": False,
+            "shop_partners": False,
+            "partner_pages": False,
+            "company_plan": False,
         }
         assert not any(monetization.feature_on(k) for k in monetization.FEATURE_SWITCHES)
 

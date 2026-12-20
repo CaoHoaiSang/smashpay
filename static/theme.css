@@ -8315,3 +8315,95 @@ html[data-theme="dark"] .ct-grid button.ct-cell.is-x { background: rgba(255, 255
 html[data-theme="dark"] .ct-grid button.ct-cell.is-x::after { color: rgba(255, 255, 255, 0.4); }
 html[data-theme="dark"] .ct-legend i.is-x { background: rgba(255, 255, 255, 0.07); }
 .ct-namecheck { margin: 0 14px 12px; font-size: 13px; line-height: 1.45; color: var(--mint-text); font-weight: 600; }
+
+/* §52 Đợt 3 — Pickleball (mẫu PB1–PB5; 20/12/2026, công tắc multi_sport). */
+.pb-sport-pick { margin: 10px 0 14px; }
+.pb-sport-chips { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pb-sport-chip {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 52px; border-radius: 999px; border: 2px solid transparent;
+  background: var(--glass-strong, #fff); color: var(--text); font: inherit; font-size: 17px; font-weight: 700; cursor: pointer;
+}
+.pb-sport-chip .ico { width: 26px; height: 26px; }
+.pb-sport-chip.is-on { background: var(--mint-bg); border-color: var(--accent); color: var(--mint-text); }
+.pb-sport-hint { margin: 8px 4px 0; font-size: 14px; line-height: 1.45; color: var(--text-2); }
+
+.gs-box.pb-two { margin: 10px 0 4px; }
+.gs-box.pb-two b { display: block; font-size: 16px; margin-bottom: 6px; }
+.gs-box.pb-two ul { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.5; color: var(--text-2); }
+.gs-box.pb-two li + li { margin-top: 4px; }
+
+.sb-sport-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.sb-sport-chip {
+  display: inline-flex; align-items: center; gap: 7px; padding: 8px 16px; min-height: 40px;
+  border-radius: 999px; border: 2px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+}
+.sb-sport-chip .ico { width: 22px; height: 22px; }
+.sb-sport-chip.is-on { border-color: #19d6ae; color: #6ef0cf; background: rgba(25, 214, 174, 0.12); }
+.rank-sport { margin: 0 0 12px; }
+.rank-sport .sb-sport-chip { color: var(--text); background: var(--chip); border-color: transparent; }
+.rank-sport .sb-sport-chip.is-on { color: var(--mint-text); background: var(--mint-bg); border-color: var(--accent); }
+
+.sb-pb-court { margin: 12px 0 4px; padding: 12px; border-radius: 22px; background: rgba(255, 255, 255, 0.04); }
+.pbc-svg { display: block; width: 100%; height: auto; }
+.pbc-court { fill: #1e3a5f; stroke: #cbd5e1; stroke-width: 1.6; }
+.pbc-kitchen { fill: #3b2f6b; }
+.pbc-line { stroke: #cbd5e1; stroke-width: 1.4; }
+.pbc-net { stroke: #f8fafc; stroke-width: 2.4; }
+.pbc-k { fill: #a78bfa; font-size: 9px; font-weight: 800; letter-spacing: 0.3px; }
+.pbc-path { fill: none; stroke: #facc15; stroke-width: 1.8; stroke-dasharray: 4 4; }
+.pbc-ball { fill: #facc15; stroke: #a16207; stroke-width: 1; }
+.pbc-p circle { stroke: rgba(255, 255, 255, 0.85); stroke-width: 1.6; }
+.pbc-p.is-a circle { fill: #0ea5e9; }
+.pbc-p.is-b circle { fill: #059669; }
+.pbc-p text { fill: #fff; font-size: 10px; font-weight: 800; }
+.pbc-cap { margin: 8px 4px 0; text-align: center; font-size: 13px; line-height: 1.45; color: #94a3b8; }
+#scoreboard-arena.is-pb .sb-sets-score { font-size: 30px; letter-spacing: 0.5px; margin-top: 4px; }
+#scoreboard-arena.is-pb .sb-sets-center { padding: 10px 14px; border-radius: 16px; background: rgba(255, 255, 255, 0.05); }
+#scoreboard-arena.is-pb .sb-service-court { white-space: normal; max-width: 150px; font-size: 12px; }
+#scoreboard-arena.is-pb .sb-shuttle-icon .ico { width: 16px; height: 16px; vertical-align: -3px; }
+#scoreboard-arena.is-pb .sb-tap-hint { text-transform: uppercase; letter-spacing: 0.4px; }
+.sb-pb-help { margin: 12px 0 2px; padding: 14px 16px; border-radius: 18px; background: rgba(255, 255, 255, 0.05); color: #cbd5e1; font-size: 14px; line-height: 1.55; }
+.sb-pb-help b { color: #f8fafc; }
+
+.rules-sport { margin: 0 0 12px; }
+.pb-rules-court { padding: 12px; border-radius: 22px; background: var(--glass-strong, #fff); }
+.pb-rules-court svg { display: block; width: 100%; height: auto; }
+.pbr-court { fill: #d1fae5; stroke: #059669; stroke-width: 2; }
+.pbr-kitchen { fill: #ede9fe; }
+.pbr-line { stroke: #059669; stroke-width: 1.6; }
+.pbr-net { stroke: #1e293b; stroke-width: 3; }
+.pbr-net-t { fill: #1e293b; font-size: 9px; font-weight: 800; }
+.pbr-k { fill: #7c3aed; font-size: 9px; font-weight: 800; }
+.pbr-t { fill: #065f46; font-size: 10px; font-weight: 700; }
+.pbr-path { fill: none; stroke: #d97706; stroke-width: 2; stroke-dasharray: 5 4; }
+.pbr-arrow { fill: #d97706; }
+.pbr-serve { fill: #b45309; font-size: 10px; font-weight: 700; }
+.pbr-ball { fill: #facc15; stroke: #a16207; stroke-width: 1.4; }
+.pbr-side { fill: var(--text-2); font-size: 9.5px; }
+.pb-rules-cap { margin: 8px 4px 14px; text-align: center; font-size: 13.5px; color: var(--text-2); }
+.pb-rule { align-items: flex-start; }
+.pb-rule .ios-text small { font-size: 13.5px; line-height: 1.45; }
+
+.pb-seg { display: flex; gap: 8px; margin: 2px 0 14px; }
+.pb-seg-chip {
+  padding: 9px 18px; min-height: 42px; border-radius: 999px; border: 2px solid transparent;
+  background: var(--chip); color: var(--text); font: inherit; font-size: 15.5px; font-weight: 700; cursor: pointer;
+}
+.pb-seg-chip.is-on { background: var(--mint-bg); border-color: var(--accent); color: var(--mint-text); }
+.pb-ball-row { align-items: center; }
+.pb-left { flex: none; font-size: 15px; color: var(--text-2); white-space: nowrap; }
+.pb-ball-row .court-stepper { flex: none; }
+.pb-sum { margin: 12px 0 4px; padding: 14px 16px; border-radius: 18px; background: var(--mint-bg); color: var(--mint-text); font-size: 14.5px; line-height: 1.5; }
+.pb-note { margin: 10px 4px 4px; font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
+.pb-add { display: grid; gap: 8px; padding: 12px; }
+.pb-add-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pb-add-actions { display: flex; justify-content: flex-end; gap: 8px; }
+html[data-theme="dark"] .pb-rules-court { background: rgba(255, 255, 255, 0.06); }
+html[data-theme="dark"] .pbr-court { fill: rgba(25, 214, 174, 0.16); stroke: #34d399; }
+html[data-theme="dark"] .pbr-kitchen { fill: rgba(167, 139, 250, 0.18); }
+html[data-theme="dark"] .pbr-line { stroke: #34d399; }
+html[data-theme="dark"] .pbr-net, html[data-theme="dark"] .pbr-net-t { stroke: #e2e8f0; fill: #e2e8f0; }
+html[data-theme="dark"] .pbr-t { fill: #6ef0cf; }
+html[data-theme="dark"] .pbr-k { fill: #c4b5fd; }

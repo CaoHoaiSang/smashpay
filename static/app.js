@@ -1427,7 +1427,7 @@ function bindGroupEvents() {
         const res = await fetch("/api/groups", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }),
+          body: JSON.stringify({ ...(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }), sport: createSportPick() }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -17375,6 +17375,9 @@ function scoreSnapshot() {
     isSwapped: scoreState.isSwapped,
     isMatchOver: scoreState.isMatchOver,
     setScores: scoreState.setScores.map((pair) => pair.slice()),
+    pb: scoreState.pb ? { ...scoreState.pb } : null,
+    pbPos: scoreState.pbPos ? { A: [...scoreState.pbPos.A], B: [...scoreState.pbPos.B] } : null,
+    pbFirst: scoreState.pbFirst,
   };
 }
 
@@ -17551,6 +17554,7 @@ function renderScoreboard() {
       pointBannerEl.classList.add("hidden");
     }
   }
+  renderPbBoard();
 }
 
 // Hard cap per game length: BWF 3x21 caps at 30, the 3x15 system (from 4 Jan 2027) at 21.
@@ -17574,6 +17578,7 @@ function isPointPotentialWin(leaderScore, followerScore, maxPoints) {
 }
 
 function maybeAnnounceInterval() {
+  if (pbMode()) return;
   const at = gameInterval(scoreState.maxPoints);
   const hi = Math.max(scoreState.teamA.score, scoreState.teamB.score);
   const lo = Math.min(scoreState.teamA.score, scoreState.teamB.score);
@@ -17603,8 +17608,10 @@ function addScore(side) {
     !scoreState.trackedStart
   ) {
     scoreState.trackedStart = true;
-    trackMonetizationEvent("scoreboard_start", "match");
+    trackMonetizationEvent("scoreboard_start", pbMode() ? "pickleball" : "match");
   }
+  // Đợt 3 (PB3): a tap is the team that won the rally; pickleball works out who scores.
+  if (pbMode()) return pbRally(side);
 
   // Push state to history for undo
   scoreState.history.push(scoreSnapshot());
@@ -17637,7 +17644,8 @@ function checkSetWinner() {
   let winner = null;
 
   // Win condition: reach maxPoints and lead by >= 2, or reach the hard cap (30 for 21, 21 for 15).
-  const cap = gameCap(max);
+  // Pickleball has no cap.
+  const cap = pbMode() ? Infinity : gameCap(max);
   if ((sA >= max && sA - sB >= 2) || sA >= cap) {
     winner = "A";
   } else if ((sB >= max && sB - sA >= 2) || sB >= cap) {
@@ -17684,9 +17692,12 @@ function undoScore() {
   if (prev.isSwapped !== undefined) scoreState.isSwapped = prev.isSwapped;
   scoreState.isMatchOver = prev.isMatchOver || false;
   scoreState.setScores = Array.isArray(prev.setScores) ? prev.setScores : [];
+  if (prev.pb) scoreState.pb = prev.pb;
+  if (prev.pbPos) scoreState.pbPos = prev.pbPos;
+  if (prev.pbFirst) scoreState.pbFirst = prev.pbFirst;
   syncBoardOrder();
   renderScoreboard();
-  showToast("Đã hoàn tác 1 điểm.");
+  showToast(pbMode() ? "Đã hoàn tác 1 pha." : "Đã hoàn tác 1 điểm.");
 }
 
 function swapSides() {
@@ -17703,6 +17714,7 @@ function resetSet() {
   scoreState.history.push(scoreSnapshot());
   scoreState.teamA.score = 0;
   scoreState.teamB.score = 0;
+  if (pbMode()) pbStartGame(scoreState.pbFirst || "A");
   renderScoreboard();
   showToast("Đã thiết lập lại ván đấu (0 - 0).");
 }
@@ -17720,6 +17732,7 @@ function resetMatch() {
   scoreState.trackedStart = false;
   scoreState.setScores = [];
   scoreState.savedSignature = "";
+  pbStartGame("A");
   if (scoreState.tournamentLink?.saved) unlinkTournamentMatch(false);
   syncBoardOrder();
   renderScoreboard();
@@ -17793,6 +17806,7 @@ function openScoreboardSettings() {
   if (selWin) selWin.value = scoreSoundSettings.winSound;
   if (selVol) selVol.value = scoreSoundSettings.volume;
   if (selVib) selVib.value = scoreSoundSettings.vibrate;
+  syncSbSettingsSport();
 
   openModal("modal-scoreboard-settings");
 }
@@ -17810,6 +17824,7 @@ function submitScoreboardSettings(e) {
   if (selectPts) scoreState.maxPoints = Number(selectPts.value) || 21;
   if (selectSets) scoreState.targetSets = Number(selectSets.value) || 3;
   scoreState.serving = firstServe;
+  readSbSettingsSport();
 
   const selPt = document.getElementById("select-sound-point");
   const selWin = document.getElementById("select-sound-win");
@@ -18226,7 +18241,9 @@ function showSetWin(winningName, setNum, finalScore, winnerSide) {
     scoreState.currentSet++;
     scoreState.teamA.score = 0;
     scoreState.teamB.score = 0;
-    scoreState.serving = winnerSide;
+    // Pickleball: the team that received first in the last game serves first in this one.
+    if (pbMode()) pbStartGame(scoreState.pbFirst === "A" ? "B" : "A");
+    else scoreState.serving = winnerSide;
     renderScoreboard();
   };
 
@@ -18409,6 +18426,7 @@ function renderSaveMatchSides(picks) {
 // A finished game to `target` points (same rule as rating.game_valid): reach the target with a
 // 2-point lead, or win by 2 after deuce, or reach the cap (30 for 21, 21 for 15, 15 for 11).
 function gameScoreProblem(a, b, target) {
+  if (currentSport() === "pickleball") return pbScoreProblem(a, b, target);
   const w = Math.max(a, b);
   const l = Math.min(a, b);
   const cap = gameCap(target);
@@ -18610,6 +18628,7 @@ async function submitSaveMatch(e) {
         played_on: playedOn,
         points: manual ? manualMatchTarget() : Number(scoreState.maxPoints) || 0,
         friendly,
+        sport: currentSport(),
       }),
     });
     writeMatchLineup({ mode, a: sideA, b: sideB });
@@ -18673,7 +18692,7 @@ async function loadRanking() {
   rankingState.error = "";
   renderRanking();
   try {
-    const data = await api(`/api/matches?limit=${rankingState.limit}`);
+    const data = await api(`/api/matches?limit=${rankingState.limit}&sport=${currentSport()}`);
     if (state.group && state.group.id === groupId) {
       rankingState.data = data;
       rankingState.loadedAt = Date.now();
@@ -18833,7 +18852,7 @@ async function openPlayerProfile(memberId) {
     });
   }
   try {
-    const data = await api(`/api/matches/players/${memberId}`);
+    const data = await api(`/api/matches/players/${memberId}?sport=${currentSport()}`);
     if (seq === playerState.seq) playerState.data = data;
   } catch (err) {
     if (seq === playerState.seq) playerState.error = err.message;
@@ -19206,6 +19225,7 @@ async function handleLevelAnchorChange(e) {
 document.addEventListener("change", handleLevelAnchorChange);
 
 function renderRanking() {
+  renderRankingSport();
   const body = document.getElementById("ranking-body");
   const refreshBtn = document.getElementById("btn-ranking-refresh");
   if (!body) return;
@@ -20157,6 +20177,7 @@ async function requestPairing(seed) {
       method: "POST",
       body: JSON.stringify({
         player_ids: data.present,
+        sport: currentSport(),
         courts: data.courts,
         mode: data.mode,
         sat_out: data.sat_out,
@@ -20919,6 +20940,8 @@ async function loadMonetizationConfig() {
     if (!res.ok) return;
     state.monetization = await res.json();
     renderMonetizationUi();
+    renderCreateSportPick();
+    if (state.group) applySportUi(false);
   } catch (_) {}
 }
 
@@ -32325,6 +32348,7 @@ function renderSdCost(c) {
   const slots = Object.fromEntries(SD_CAT_ORDER.map((k) => [k, []]));
   for (const e of c.expenses || []) {
     if (e.category === "shuttle") continue; // all of it goes in the one "Tiền cầu" row
+    if (isBallExpense(e)) continue; // đợt 3: the one "Tiền bóng" row
     const k = sdCatOf(e);
     const [icon, tone] = SD_CAT_ICON[k] || SD_CAT_ICON.other;
     slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"`, view: !can }));
@@ -32349,8 +32373,12 @@ function renderSdCost(c) {
       if (row) slots[k].push(row);
     });
   }
-  const shuttleRow = sdShuttleRowHtml(c, m, open && m.people.length > 0, !can);
+  // Đợt 3: a pickleball-only group has no "Tiền cầu" row (unless a shuttle cost is already there).
+  const playsBadminton = groupSports().includes("badminton") || (c.expenses || []).some((e) => e.category === "shuttle");
+  const shuttleRow = playsBadminton ? sdShuttleRowHtml(c, m, open && m.people.length > 0, !can) : "";
   if (shuttleRow) slots.shuttle.push(shuttleRow);
+  const ballRow = sdBallRowHtml(c, open && m.people.length > 0, !can);
+  if (ballRow) slots.shuttle.push(ballRow);
   const rows = SD_CAT_ORDER.flatMap((k) => slots[k]);
   if (closed && !locked && s.closed_at && sdIsOwner() && Number(s.is_template) !== 1)
     rows.push(`<button type="button" class="ios-row sd-cost-row sd-add-row" data-sd-reopen>
@@ -33982,6 +34010,7 @@ async function renderFeaturesPage() {
     const can = sdIsOwner();
     box.innerHTML =
       subpageHead("Nhóm dùng những gì", "Tắt mục nào thì cả nhóm không thấy mục đó") +
+      sportsSectionHtml(can) +
       GROUP_FEATURES.map(
         ([title, rows]) => `<div class="ios-sec sd-sec"><span>${escapeHtml(title)}</span></div><div class="ios-list">${rows
           .map(([key, label, icon, tone, sub]) => {
@@ -34530,6 +34559,7 @@ function bindSdEvents() {
     const k = row.dataset.sdRow;
     if (k === "shuttle" || k === "stock") return openShuttlePick();
     if (k === "batch") return openShuttleBatchModal();
+    if (k === "balls") return openBallSheet();
     openCostRow(k);
   });
   // K4 / K4b: a person's row opens in place; the chips inside act on it.
@@ -38349,4 +38379,612 @@ document.addEventListener("change", (e) => {
     courtState.post.out.clear();
     return renderCourtPost();
   }
+});
+
+// =========================================
+// Đợt 3 — Pickleball (mẫu PB1–PB5, công tắc multi_sport)
+// =========================================
+// Off: the server answers badminton only, so nothing below shows and the scoreboard is the
+// badminton one. The pickleball rules themselves are in static/pickleball.js (node-tested).
+
+const SPORT_PICK_KEY = "smashpay.sport";
+const SPORT_LABELS = { badminton: "Cầu lông", pickleball: "Pickleball" };
+const SPORT_ICONS = { badminton: "racket", pickleball: "pball" };
+const PB_TARGETS = [11, 15, 21];
+
+function multiSportOn() {
+  return Boolean(state.monetization?.features?.multi_sport);
+}
+window.smashMultiSport = () => multiSportOn();
+
+function groupSports() {
+  const list = state.group && Array.isArray(state.group.sports) ? state.group.sports.filter((s) => SPORT_LABELS[s]) : [];
+  return multiSportOn() && list.length ? list : ["badminton"];
+}
+
+function currentSport() {
+  const list = groupSports();
+  if (list.length === 1) return list[0];
+  let saved = "";
+  try {
+    saved = localStorage.getItem(`${SPORT_PICK_KEY}.${state.group?.id || 0}`) || "";
+  } catch (_) {}
+  return list.includes(saved) ? saved : list[0];
+}
+
+function pbMode() {
+  return currentSport() === "pickleball" && typeof window.SmashPB === "object";
+}
+
+function pbOpts() {
+  return { doubles: scoreState.pbDoubles !== false, rally: Boolean(scoreState.pbRally) };
+}
+
+// ----- PB1: the sport of a new group -----
+
+const createSportState = { pick: "badminton", touched: false };
+
+function renderCreateSportPick() {
+  const box = document.getElementById("group-create-sport");
+  if (!box) return;
+  box.classList.toggle("hidden", !multiSportOn());
+  box.querySelectorAll("[data-create-sport]").forEach((b) => {
+    const on = b.dataset.createSport === createSportState.pick;
+    b.classList.toggle("is-on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+}
+
+function createSportPick() {
+  return multiSportOn() ? createSportState.pick : "badminton";
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-create-sport]");
+  if (!b) return;
+  createSportState.pick = b.dataset.createSport;
+  createSportState.touched = true;
+  renderCreateSportPick();
+});
+document.addEventListener("input", (e) => {
+  // A name with "pickleball" in it picks the sport, until someone taps a chip.
+  if (e.target.id !== "group-create-name" || createSportState.touched || !multiSportOn()) return;
+  createSportState.pick = /pickle/i.test(e.target.value) ? "pickleball" : "badminton";
+  renderCreateSportPick();
+});
+
+// ----- PB2: Nhóm chơi môn gì (Nhóm → Cài đặt → Nhóm dùng những gì) -----
+
+function sportsSectionHtml(can) {
+  if (!multiSportOn()) return "";
+  const on = groupSports();
+  const both = on.length > 1;
+  const row = (key, label, sub, tone, isNew) => `<label class="ios-row gs-row has-sub"><span class="ios-ico ${tone}">${iconImg(SPORT_ICONS[key])}</span>
+    <span class="ios-text"><b>${escapeHtml(label)}${isNew ? ` <span class="gs-new">MỚI</span>` : ""}</b><small>${escapeHtml(sub)}</small></span>
+    <input type="checkbox" class="sf-switch gs-switch" data-sport-switch="${key}" ${on.includes(key) ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(label)}" /></label>`;
+  return `<div class="ios-sec sd-sec"><span>Nhóm chơi môn gì</span></div><div class="ios-list">
+      ${row("badminton", "Cầu lông", on.includes("badminton") && on[0] === "badminton" ? "Môn chính · bảng điểm, luật, kho cầu" : "Bảng điểm, luật, kho cầu", "is-mint", false)}
+      ${row("pickleball", "Pickleball", "Bảng điểm pickleball, luật, kho bóng", "is-lilac", true)}
+    </div>
+    <div class="gs-box pb-two${both ? " is-on" : ""}"><b>Nhóm chơi 2 môn thì</b><ul>
+      <li>Trên sân có nút chọn Cầu lông · Pickleball, mỗi trận lưu theo môn.</li>
+      <li>Xếp hạng, chia cặp: điểm Elo tính riêng từng môn.</li>
+      <li>Bảng giá, chi phí buổi: có cả cầu và bóng.</li>
+      <li>Giữ nguyên: tiền, quỹ, ghi tên, điểm danh.</li>
+    </ul></div>`;
+}
+
+async function saveGroupSports(key, on) {
+  const now = groupSports();
+  const next = on ? [...new Set([...now, key])] : now.filter((s) => s !== key);
+  if (!next.length) {
+    showToast("Nhóm cần chơi ít nhất một môn.");
+    renderFeaturesPage();
+    return;
+  }
+  try {
+    const d = await api("/api/group/sports", { method: "PUT", body: JSON.stringify({ sports: next }) });
+    state.group = { ...state.group, sports: d.sports };
+    applySportUi(true);
+    showToast(on ? `Đã bật ${SPORT_LABELS[key]} cho cả nhóm` : `Đã tắt ${SPORT_LABELS[key]}\nTrận và bóng đã lưu vẫn giữ`);
+  } catch (err) {
+    showToast(err.message);
+  }
+  if (document.getElementById("group-subpage")?.dataset.kind === "features") renderFeaturesPage();
+}
+
+document.addEventListener("change", (e) => {
+  const sw = e.target.closest("[data-sport-switch]");
+  if (sw) saveGroupSports(sw.dataset.sportSwitch, sw.checked);
+});
+
+// ----- PB3: Trên sân — Cầu lông · Pickleball -----
+
+function setCurrentSport(sport) {
+  if (sport === currentSport()) return;
+  const busy = !scoreState.isMatchOver && (scoreState.teamA.score || scoreState.teamB.score || scoreState.teamA.sets || scoreState.teamB.sets);
+  if (busy && !confirm("Đổi môn sẽ làm mới bảng điểm đang đánh. Đổi không?")) return;
+  try {
+    localStorage.setItem(`${SPORT_PICK_KEY}.${state.group?.id || 0}`, sport);
+  } catch (_) {}
+  trackMonetizationEvent("sport_pick", sport);
+  applySportUi(true);
+}
+
+// The board, its settings and the ranking follow the sport picked here.
+function applySportUi(reset) {
+  const sport = currentSport();
+  if (scoreState.sport !== sport) {
+    if (sport === "pickleball") {
+      scoreState.bmPrev = { maxPoints: scoreState.maxPoints, targetSets: scoreState.targetSets };
+      scoreState.maxPoints = PB_TARGETS.includes(Number(scoreState.pbPoints)) ? Number(scoreState.pbPoints) : 11;
+      scoreState.targetSets = scoreState.pbSets || 1;
+    } else if (scoreState.sport === "pickleball") {
+      scoreState.pbPoints = scoreState.maxPoints;
+      scoreState.pbSets = scoreState.targetSets;
+      scoreState.maxPoints = scoreState.bmPrev?.maxPoints || 21;
+      scoreState.targetSets = scoreState.bmPrev?.targetSets || 3;
+    }
+    scoreState.sport = sport;
+    if (reset) quietResetMatch();
+  }
+  renderScoreboard();
+  if (reset && state.group) loadRanking();
+}
+
+function quietResetMatch() {
+  scoreState.teamA.score = 0;
+  scoreState.teamA.sets = 0;
+  scoreState.teamB.score = 0;
+  scoreState.teamB.sets = 0;
+  scoreState.currentSet = 1;
+  scoreState.history = [];
+  scoreState.serving = "A";
+  scoreState.isMatchOver = false;
+  scoreState.trackedStart = false;
+  scoreState.setScores = [];
+  scoreState.savedSignature = "";
+  pbStartGame("A");
+  hideMatchWin();
+}
+
+function pbTeamNames(team, side) {
+  const parts = String(team.name || "")
+    .split(/\s*(?:&|\+|,|\/|\svà\s)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (scoreState.pbDoubles === false) return [parts.length === 1 ? parts[0] : String(team.name || side)];
+  return parts.length >= 2 ? [parts[0], parts[1]] : [`${side}1`, `${side}2`];
+}
+
+function pbStartGame(serving) {
+  const side = serving === "B" ? "B" : "A";
+  scoreState.pbFirst = side;
+  scoreState.serving = side;
+  scoreState.pbPos = { A: pbTeamNames(scoreState.teamA, "A"), B: pbTeamNames(scoreState.teamB, "B") };
+  scoreState.pb = window.SmashPB ? window.SmashPB.start(side, pbOpts()) : { serving: side, server: 1, court: "R" };
+}
+
+function pbState() {
+  if (!scoreState.pb) pbStartGame(scoreState.serving || "A");
+  return { ...scoreState.pb, a: scoreState.teamA.score, b: scoreState.teamB.score };
+}
+
+function pbPlayers() {
+  const pb = pbState();
+  if (!scoreState.pbPos) pbStartGame(pb.serving);
+  const pos = scoreState.pbPos;
+  const at = (side) => (pos[side].length > 1 ? pos[side][pb.court === "R" ? 0 : 1] : pos[side][0]);
+  const other = pb.serving === "A" ? "B" : "A";
+  return { pb, server: at(pb.serving), receiver: at(other), other };
+}
+
+function pbRally(side) {
+  scoreState.history.push(scoreSnapshot());
+  const before = pbState();
+  const res = window.SmashPB.rally(before, side, pbOpts());
+  if (res.scored) {
+    if (side === "A") scoreState.teamA.score++;
+    else scoreState.teamB.score++;
+    // The serving team's players change places after a point on their serve.
+    if (side === before.serving && scoreState.pbDoubles !== false && scoreState.pbPos?.[side]?.length > 1) scoreState.pbPos[side] = scoreState.pbPos[side].slice().reverse();
+  }
+  scoreState.pb = { serving: res.state.serving, server: res.state.server, court: res.state.court };
+  scoreState.serving = res.state.serving;
+  playVoiceChime();
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate(res.scored ? [80, 40, 100] : [40]);
+    } catch (_) {}
+  }
+  if (!res.scored) showToast(res.sideOut ? `Đổi giao · ${(res.state.serving === "A" ? scoreState.teamA : scoreState.teamB).name} giao` : "Người giao thứ hai");
+  checkSetWinner();
+  renderScoreboard();
+}
+
+function pbCourtSvg() {
+  const { pb, server, receiver, other } = pbPlayers();
+  const left = scoreState.isSwapped ? "B" : "A";
+  const pos = scoreState.pbPos;
+  const doubles = scoreState.pbDoubles !== false;
+  // The left team faces right: its right court is the bottom one. The right team's is the top one.
+  const spot = (side, court) => {
+    const isLeft = side === left;
+    const x = isLeft ? 61 : 259;
+    const y = isLeft ? (court === "R" ? 107 : 42) : court === "R" ? 42 : 107;
+    return { x, y };
+  };
+  const people = [];
+  ["A", "B"].forEach((side) => {
+    const list = pos[side] || [];
+    if (doubles && list.length > 1) {
+      people.push({ side, name: list[0], ...spot(side, "R") }, { side, name: list[1], ...spot(side, "L") });
+    } else {
+      // Singles: the receiver stands diagonal, so on the court with the same letter.
+      people.push({ side, name: list[0] || side, ...spot(side, pb.court) });
+    }
+  });
+  const sv = spot(pb.serving, pb.court);
+  const rc = spot(other, pb.court);
+  const short = (n) => (String(n).length > 6 ? `${String(n).slice(0, 5)}…` : String(n));
+  const dots = people
+    .map(
+      (p) => `<g class="pbc-p ${p.side === "A" ? "is-a" : "is-b"}"><circle cx="${p.x}" cy="${p.y}" r="17"/><text x="${p.x}" y="${p.y + 4}" text-anchor="middle">${escapeHtml(short(p.name))}</text></g>`
+    )
+    .join("");
+  const midX = (sv.x + rc.x) / 2;
+  const midY = (sv.y + rc.y) / 2 + (sv.y < rc.y ? 22 : -22);
+  return `<svg class="pbc-svg" viewBox="0 0 320 150" role="img" aria-label="${escapeHtml(`${server} giao chéo sang ${receiver}`)}">
+    <rect class="pbc-court" x="10" y="10" width="300" height="130" rx="4"/>
+    <rect class="pbc-kitchen" x="112" y="10" width="96" height="130"/>
+    <line class="pbc-line" x1="10" y1="75" x2="112" y2="75"/><line class="pbc-line" x1="208" y1="75" x2="310" y2="75"/>
+    <line class="pbc-line" x1="112" y1="10" x2="112" y2="140"/><line class="pbc-line" x1="208" y1="10" x2="208" y2="140"/>
+    <line class="pbc-net" x1="160" y1="4" x2="160" y2="146"/>
+    <text class="pbc-k" x="136" y="80" text-anchor="middle">BẾP</text><text class="pbc-k" x="184" y="80" text-anchor="middle">BẾP</text>
+    <path class="pbc-path" d="M${sv.x} ${sv.y} Q${midX} ${midY} ${rc.x} ${rc.y}"/>
+    ${dots}
+    <circle class="pbc-ball" cx="${sv.x + (sv.x < 160 ? 15 : -15)}" cy="${sv.y - 13}" r="5"/>
+  </svg>`;
+}
+
+function renderPbBoard() {
+  const arena = document.getElementById("scoreboard-arena");
+  if (!arena) return;
+  const on = pbMode();
+  arena.classList.toggle("is-pb", on);
+  const sports = groupSports();
+  const chips = document.getElementById("sb-sport-chips");
+  if (chips) {
+    chips.classList.toggle("hidden", sports.length < 2);
+    chips.innerHTML = sports
+      .map((s) => `<button type="button" class="sb-sport-chip${s === currentSport() ? " is-on" : ""}" data-sb-sport="${s}" aria-pressed="${s === currentSport()}">${iconImg(SPORT_ICONS[s])}${escapeHtml(SPORT_LABELS[s])}</button>`)
+      .join("");
+  }
+  const title = document.getElementById("sb-match-title");
+  const badge = document.getElementById("sb-set-badge");
+  const court = document.getElementById("sb-pb-court");
+  const help = document.getElementById("sb-pb-help");
+  const setTitle = arena.querySelector(".sb-set-title");
+  const ratio = document.getElementById("sb-sets-ratio");
+  const courtText = document.getElementById("sb-service-court-text");
+  if (title) title.textContent = on ? "Trận pickleball" : "Trận đấu cầu lông";
+  court?.classList.toggle("hidden", !on);
+  help?.classList.toggle("hidden", !on);
+  arena.querySelectorAll(".sb-tap-hint").forEach((el) => (el.textContent = on ? "Chạm = thắng pha" : "Chạm để +1 điểm"));
+  arena.querySelectorAll(".sb-serve-badge").forEach((el) => {
+    const icon = el.querySelector(".sb-shuttle-icon");
+    if (icon) icon.innerHTML = on ? iconImg("pball") : "🏸";
+  });
+  if (!on) {
+    if (setTitle) setTitle.textContent = "SET ĐẤU";
+    arena.querySelectorAll(".sb-serve-text").forEach((el) => (el.textContent = "Giao cầu"));
+    return;
+  }
+  const { pb, server, receiver } = pbPlayers();
+  const opts = pbOpts();
+  const doubles = opts.doubles && !opts.rally;
+  if (badge) badge.textContent = `Ván ${scoreState.currentSet} · tới ${scoreState.maxPoints}`;
+  if (setTitle) setTitle.textContent = "HÔ ĐIỂM";
+  if (ratio) ratio.textContent = window.SmashPB.call(pbState(), opts);
+  const side = pb.court === "R" ? "ô phải" : "ô trái";
+  if (courtText) courtText.textContent = `${server} giao · ${side}`;
+  arena.querySelectorAll(".sb-serve-text").forEach((el) => (el.textContent = doubles ? `Giao ${pb.server}` : "Giao bóng"));
+  const servingTeam = (pb.serving === "A" ? scoreState.teamA : scoreState.teamB).name;
+  if (court) {
+    const tail = opts.rally ? "mỗi pha đều có điểm" : opts.doubles ? `${servingTeam} đổi chỗ sau mỗi điểm thắng` : "điểm chẵn giao ô phải, lẻ giao ô trái";
+    court.innerHTML = `${pbCourtSvg()}<p class="pbc-cap">${escapeHtml(`${server} giao từ ${side}, chéo sang ${receiver}`)} · ${escapeHtml(tail)}</p>`;
+  }
+  if (help) {
+    help.innerHTML = opts.rally
+      ? `<b>Chạm vào đội thắng pha bóng</b>, mỗi pha đều có điểm và đội thắng pha giao tiếp. Ván tới ${scoreState.maxPoints}, hơn 2 điểm. Cài đặt → “Chỉ đội giao được điểm” để về cách tính thường.`
+      : `<b>Chạm vào đội thắng pha bóng</b>, app tự tính: đội đang giao thắng thì +1 điểm và người giao đổi ô; đội nhận thắng thì chuyển sang người giao thứ hai hoặc đổi giao. Ván tới ${scoreState.maxPoints}, hơn 2 điểm. Cài đặt → “Mỗi pha đều có điểm” nếu giải dùng cách tính đó.`;
+  }
+  const banner = document.getElementById("sb-point-banner");
+  if (banner && !scoreState.isMatchOver) {
+    const st = pbState();
+    const hit = ["A", "B"].find((s) => window.SmashPB.gamePoint(st, s, scoreState.maxPoints, opts));
+    if (hit) {
+      const need = Math.ceil(scoreState.targetSets / 2);
+      const team = hit === "A" ? scoreState.teamA : scoreState.teamB;
+      banner.textContent = `${team.sets === need - 1 ? "MATCH POINT" : "GAME POINT"} - ${team.name.toUpperCase()}`;
+      banner.classList.remove("hidden");
+    } else banner.classList.add("hidden");
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sb-sport]");
+  if (b) setCurrentSport(b.dataset.sbSport);
+  const r = e.target.closest("[data-rank-sport]");
+  if (r) setCurrentSport(r.dataset.rankSport);
+});
+
+// Settings (Cài đặt / Âm thanh): pickleball has its own lengths and scoring.
+function syncSbSettingsSport() {
+  const on = pbMode();
+  const select = document.getElementById("select-sb-points");
+  if (select) {
+    if (!select.dataset.bm) select.dataset.bm = select.innerHTML;
+    select.innerHTML = on
+      ? PB_TARGETS.map((p) => `<option value="${p}">${p} điểm${p === 11 ? " (quen thuộc)" : " (giải dài hơn)"} · hơn 2 điểm, không chạm trần</option>`).join("")
+      : select.dataset.bm;
+    select.value = String(scoreState.maxPoints);
+  }
+  const box = document.getElementById("sb-pb-settings");
+  if (box) {
+    box.classList.toggle("hidden", !on);
+    const rally = document.getElementById("select-pb-scoring");
+    const fmt = document.getElementById("select-pb-format");
+    if (rally) rally.value = scoreState.pbRally ? "rally" : "sideout";
+    if (fmt) fmt.value = scoreState.pbDoubles === false ? "singles" : "doubles";
+  }
+  const serveTitle = document.querySelector("#form-scoreboard-settings .sf-h-serve");
+  if (serveTitle) serveTitle.textContent = on ? "Bên giao bóng mở màn" : "Bên giao cầu mở màn";
+}
+
+function readSbSettingsSport() {
+  if (!pbMode()) return;
+  const rally = document.getElementById("select-pb-scoring")?.value === "rally";
+  const doubles = document.getElementById("select-pb-format")?.value !== "singles";
+  const changed = rally !== Boolean(scoreState.pbRally) || doubles !== (scoreState.pbDoubles !== false);
+  scoreState.pbRally = rally;
+  scoreState.pbDoubles = doubles;
+  const fresh = !scoreState.teamA.score && !scoreState.teamB.score;
+  if (changed || fresh) pbStartGame(scoreState.serving);
+}
+
+// ----- Ranking per sport -----
+
+function renderRankingSport() {
+  const body = document.getElementById("ranking-body");
+  if (!body) return;
+  let row = document.getElementById("ranking-sport");
+  const sports = groupSports();
+  if (sports.length < 2) {
+    row?.remove();
+    return;
+  }
+  if (!row) {
+    row = document.createElement("div");
+    row.id = "ranking-sport";
+    row.className = "sb-sport-row rank-sport";
+    body.parentNode.insertBefore(row, body);
+  }
+  row.innerHTML = sports
+    .map((s) => `<button type="button" class="sb-sport-chip${s === currentSport() ? " is-on" : ""}" data-rank-sport="${s}" aria-pressed="${s === currentSport()}">${iconImg(SPORT_ICONS[s])}${escapeHtml(SPORT_LABELS[s])}</button>`)
+    .join("");
+}
+
+// A typed-in pickleball game: to the target, win by 2, no cap.
+function pbScoreProblem(a, b, target) {
+  const w = Math.max(a, b);
+  const l = Math.min(a, b);
+  if (w >= target && w - l >= 2 && (w === target || w - l === 2)) return "";
+  return `Tỷ số ${a}–${b} không hợp lệ: ván pickleball ${target} điểm kết thúc ở ${target} (đội thua tối đa ${target - 2}), hoặc hơn đúng 2 điểm sau ${target - 1}–${target - 1}.`;
+}
+
+// ----- PB5: Tiền bóng buổi này -----
+
+const BALL_TITLE = "Bóng nứt, mất";
+const ballState = { data: null, count: 0, mode: "stock", adding: false, busy: false };
+
+function isBallExpense(e) {
+  return e && e.category === "other" && String(e.title || "").startsWith(BALL_TITLE);
+}
+
+function sdBallRowHtml(c, open, view) {
+  if (!groupSports().includes("pickleball")) return "";
+  const rows = (c.expenses || []).filter(isBallExpense);
+  const total = rows.reduce((t, e) => t + Number(e.computed_total || e.total_amount || 0), 0);
+  if (!rows.length && !open) return "";
+  const count = rows.reduce((t, e) => t + (Number((String(e.title).match(/(\d+)\s*quả/) || [])[1]) || 0), 0);
+  const payers = [...new Set(rows.map((e) => e.payer_name).filter(Boolean))];
+  const sub = rows.length ? `${count} quả nứt, mất${payers.length ? ` · trả cho ${payers.join(", ")}` : ""}` : "Bóng nứt, mất trong buổi · chạm để ghi";
+  return sdRowHtml({ icon: "pball", tone: "is-amber", title: "Tiền bóng", sub, amount: rows.length ? vnd(total) : "—", attrs: `data-sd-row="balls"`, muted: !rows.length, view });
+}
+
+async function openBallSheet() {
+  const c = state.current;
+  if (!c) return;
+  ballState.data = null;
+  ballState.adding = false;
+  openModal("modal-balls");
+  renderBallSheet();
+  try {
+    const d = await api(`/api/sessions/${c.session.id}/balls`);
+    ballState.data = d;
+    ballState.count = d.applied ? Number(d.applied.count) : 0;
+    ballState.mode = "stock";
+    if (!(d.batches || []).length && !d.applied) ballState.adding = true;
+  } catch (err) {
+    ballState.data = { error: err.message };
+  }
+  renderBallSheet();
+}
+
+function ballPlan() {
+  const d = ballState.data || {};
+  let left = ballState.mode === "court" ? 0 : ballState.count;
+  const parts = [];
+  for (const b of d.batches || []) {
+    if (left <= 0) break;
+    const n = Math.min(left, Number(b.remaining));
+    if (n <= 0) continue;
+    const amount = shuttleCostOfFirst(Number(b.used) + n, Number(b.price_per_box), Number(b.per_box)) - shuttleCostOfFirst(Number(b.used), Number(b.price_per_box), Number(b.per_box));
+    parts.push({ batch: b, count: n, amount });
+    left -= n;
+  }
+  return { parts, total: parts.reduce((t, p) => t + p.amount, 0), short: left };
+}
+
+function renderBallSheet() {
+  const body = document.getElementById("balls-body");
+  const foot = document.getElementById("balls-foot");
+  if (!body || !foot) return;
+  const d = ballState.data;
+  if (!d) {
+    body.innerHTML = `<p class="muted small">Đang tải kho bóng…</p>`;
+    foot.innerHTML = "";
+    return;
+  }
+  if (d.error) {
+    body.innerHTML = `<p class="muted small">${escapeHtml(d.error)}</p>`;
+    foot.innerHTML = "";
+    return;
+  }
+  const stock = ballState.mode === "stock";
+  const seg = `<div class="pb-seg" role="radiogroup" aria-label="Bóng của buổi này">
+    <button type="button" class="pb-seg-chip${stock ? " is-on" : ""}" data-ball-mode="stock">Kho bóng</button>
+    <button type="button" class="pb-seg-chip${stock ? "" : " is-on"}" data-ball-mode="court">Sân gồm bóng</button></div>`;
+  if (!stock) {
+    body.innerHTML = `${seg}<p class="pb-note">Sân đã tính bóng vào tiền sân — buổi này không có tiền bóng. Bấm Lưu để bỏ tiền bóng đã ghi (nếu có).</p>`;
+    foot.innerHTML = `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-ball-save>Lưu · không tính tiền bóng</button>`;
+    return;
+  }
+  const people = Number(d.participants || 0);
+  const tones = ["is-amber", "is-sky", "is-lilac", "is-mint"];
+  const plan = ballPlan();
+  const taken = Object.fromEntries(plan.parts.map((p) => [p.batch.id, p.count]));
+  const list = (d.batches || [])
+    .map((b, i) => {
+      const when = b.bought_on ? b.bought_on.slice(5).split("-").reverse().join("/") : "";
+      return `<div class="ios-row pb-ball-row"><span class="ios-ico ${tones[i % tones.length]}">${iconImg("pball")}</span>
+        <span class="ios-text"><b>${escapeHtml(`${b.brand || "Bóng"} · hộp ${b.per_box} quả`)}</b><small>${escapeHtml([b.payer_name ? `${b.payer_name} mua ${when}` : when, b.price_per_box ? vnd(b.price_per_box) : "", b.price_per_box ? `${vnd(b.unit_price)}/quả` : ""].filter(Boolean).join(" · "))}</small></span>
+        <span class="pb-left">còn ${Number(b.remaining) - (taken[b.id] || 0)}</span></div>`;
+    })
+    .join("");
+  const adder = ballState.adding
+    ? ballAddFormHtml()
+    : `<button type="button" class="ios-row sd-add-row" data-ball-add><span class="ios-ico sd-plus" aria-hidden="true">+</span><span class="ios-text"><b>Ghi hộp bóng mới</b><small>Ai mua, mấy hộp, giá mỗi hộp</small></span></button>`;
+  const max = (d.batches || []).reduce((t, b) => t + Number(b.remaining), 0);
+  const summary = plan.parts.length
+    ? `<div class="pb-sum"><b>Tiền bóng ${vnd(plan.total)}</b> = ${plan.parts
+        .map((p) => `${p.count} quả ${escapeHtml(String(p.batch.brand || "bóng").split(" ")[0])} × ${vnd(p.batch.unit_price)}`)
+        .join(" + ")} · trả cho ${escapeHtml([...new Set(plan.parts.map((p) => p.batch.payer_name).filter(Boolean))].join(", ") || "người mua hộp")} (người mua hộp)${people ? ` · chia đều ${people} người` : ""}</div>`
+    : "";
+  body.innerHTML = `${seg}
+    <div class="sf-h">Bóng trong kho</div>
+    <div class="ios-list">${list || ""}${adder}</div>
+    ${(d.batches || []).length ? `<div class="sf-h">Hôm nay</div>
+    <div class="ios-list"><div class="ios-row pb-ball-row"><span class="ios-ico is-rose">${iconImg("pball")}</span>
+      <span class="ios-text"><b>${BALL_TITLE}</b><small>Lấy quả trong hộp cũ trước</small></span>
+      <span class="court-stepper"><button type="button" class="court-step" data-ball-step="-1" aria-label="Bớt 1 quả" ${ballState.count <= 0 ? "disabled" : ""}>−</button><strong>${ballState.count}</strong><button type="button" class="court-step" data-ball-step="1" aria-label="Thêm 1 quả" ${ballState.count >= max ? "disabled" : ""}>+</button></span></div></div>
+    ${summary}` : ""}
+    <p class="pb-note">Bóng pickleball dùng được nhiều buổi, nên app chỉ tính quả nứt hoặc mất trong buổi. Quả còn tốt ở lại kho cho buổi sau.</p>`;
+  const applied = d.applied ? Number(d.applied.count) : 0;
+  foot.innerHTML = (d.batches || []).length || applied
+    ? `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-ball-save ${ballState.busy || (!ballState.count && !applied) ? "disabled" : ""}>${ballState.count ? `Lưu · ${vnd(plan.total)}` : "Lưu · bỏ tiền bóng"}</button>`
+    : "";
+}
+
+function ballAddFormHtml() {
+  const people = (state.members || []).filter((m) => Number(m.is_regular) !== 0);
+  const me = Number(getMe() || 0);
+  return `<form class="pb-add" data-ball-form>
+    <label class="sf-row sf-stack"><small>Loại bóng</small><input name="brand" maxlength="60" placeholder="VD: Joola Gen 2" /></label>
+    <div class="pb-add-row">
+      <label class="sf-row sf-stack"><small>Số hộp</small><input name="boxes" type="number" min="1" max="50" value="1" inputmode="numeric" /></label>
+      <label class="sf-row sf-stack"><small>Quả mỗi hộp</small><input name="per_box" type="number" min="1" max="100" value="3" inputmode="numeric" /></label>
+    </div>
+    <label class="sf-row sf-stack"><small>Giá mỗi hộp (đ)</small><input name="price" inputmode="numeric" placeholder="VD: 150.000" data-money /></label>
+    <label class="sf-row sf-stack"><small>Ai bỏ tiền</small><select name="payer">${people
+      .map((m) => `<option value="${m.id}" ${Number(m.id) === me ? "selected" : ""}>${escapeHtml(m.name)}</option>`)
+      .join("")}</select></label>
+    <div class="pb-add-actions"><button type="button" class="btn btn-secondary btn-sm" data-ball-add-cancel>Huỷ</button><button type="submit" class="btn btn-primary btn-sm btn-gradient">Ghi vào kho</button></div>
+  </form>`;
+}
+
+async function saveBalls() {
+  const c = state.current;
+  if (!c || ballState.busy) return;
+  const plan = ballPlan();
+  ballState.busy = true;
+  renderBallSheet();
+  try {
+    const d = await api(`/api/sessions/${c.session.id}/balls`, {
+      method: "PUT",
+      body: JSON.stringify({ picks: plan.parts.map((p) => ({ batch_id: p.batch.id, count: p.count })), base_updated_at: c.session.updated_at }),
+    });
+    state.current = d.session;
+    closeModal("modal-balls");
+    renderCurrentSession();
+    showToast(plan.total ? `Đã ghi tiền bóng ${vnd(plan.total)}` : "Đã bỏ tiền bóng của buổi này");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    ballState.busy = false;
+    renderBallSheet();
+  }
+}
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#modal-balls")) return;
+  const mode = e.target.closest("[data-ball-mode]");
+  if (mode) {
+    ballState.mode = mode.dataset.ballMode;
+    return renderBallSheet();
+  }
+  const step = e.target.closest("[data-ball-step]");
+  if (step) {
+    ballState.count = Math.max(0, ballState.count + Number(step.dataset.ballStep));
+    return renderBallSheet();
+  }
+  if (e.target.closest("[data-ball-add]")) {
+    ballState.adding = true;
+    return renderBallSheet();
+  }
+  if (e.target.closest("[data-ball-add-cancel]")) {
+    ballState.adding = false;
+    return renderBallSheet();
+  }
+  if (e.target.closest("[data-ball-save]")) saveBalls();
+});
+
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest("[data-ball-form]");
+  if (!form) return;
+  e.preventDefault();
+  const f = new FormData(form);
+  try {
+    const d = await api("/api/balls/batches", {
+      method: "POST",
+      body: JSON.stringify({
+        brand: String(f.get("brand") || ""),
+        boxes: Number(f.get("boxes")) || 1,
+        per_box: Number(f.get("per_box")) || 3,
+        price_per_box: moneyDigits(String(f.get("price") || "")),
+        payer_id: Number(f.get("payer")) || null,
+      }),
+    });
+    ballState.adding = false;
+    if (ballState.data) ballState.data = { ...ballState.data, batches: (d.batches || []).filter((b) => b.remaining > 0) };
+    showToast("Đã ghi hộp bóng vào kho");
+    // Reload so "còn N" leaves out what this session already took.
+    await openBallSheet();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.matches("[data-ball-form] [data-money]")) formatMoneyField(e.target);
 });

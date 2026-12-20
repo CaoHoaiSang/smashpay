@@ -60,6 +60,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "practice_gear",  # Tư vấn → Đồ tập: open / focus / problem / item / drills / buy, and the row in Góc tập luyện
         "recycle",  # Khám phá → Tái chế: open / material / idea / video
         "court_view",  # Đợt 3: the host opened a partner court's hold sheet (server records the holds as court_hold)
+        "sport_pick",  # Đợt 3: Cầu lông / Pickleball picked on Trên sân or in the ranking
         "autopay_open",
         "autopay_copy",
         "recap_open",
@@ -708,6 +709,16 @@ FEATURE_SWITCHES = (
     # booking a seller's service through SmashPay likely makes it an e-commerce intermediary
     # (Luật 122/2025): off until SmashPay is a company registered with Bộ Công Thương.
     "court_partners",
+    # Đợt 3: pickleball as a second sport (PB1–PB5) — no new law, off only until tried for real.
+    "multi_sport",
+    # Đợt 3: shops near the courts, stock read from KiotViet, "Giữ hàng" (SH1–SH4) — same
+    # intermediary-platform question as courts, plus KiotViet's API terms.
+    "shop_partners",
+    # Đợt 3: login pages for a distributor (Mua chung cầu) and a sponsor (Thử thách tháng) (NP1, TT1).
+    "partner_pages",
+    # Đợt 3: company plan — a company pays for its employees' club (DN1–DN5); off until
+    # SmashPay can issue invoices (household business or company).
+    "company_plan",
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 # Bank apps the "Mở app ngân hàng" picker offers, most used first. Taken from VietQR's own
