@@ -883,6 +883,9 @@ _BACKUP_EMPTY_TABLES = (
     "profile_photo_reports",
     # V6: who offered Trưởng nhóm to whom — the rows name phones by their group token.
     "leader_offers",
+    # Đợt 3: holders' names and phone numbers given to a partner court / shop.
+    "court_holds",
+    "shop_holds",
 )
 _BACKUP_SECRET_COLUMNS = (
     "access_token",  # join_requests: the sign-in token handed to an approved phone

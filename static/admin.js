@@ -53,6 +53,11 @@
       title: "Sân đối tác",
       sub: () => `Sân trống giờ chót · tháng ${Number((adminState.today || vnToday()).slice(5, 7))}${adminState.courts && !adminState.courts.enabled ? " · công tắc đang tắt" : ""}`,
     },
+    shops: {
+      back: "Hôm nay",
+      title: "Shop đối tác",
+      sub: () => `Shop gần sân + KiotViet${adminState.shops && !adminState.shops.enabled ? " · công tắc đang tắt" : ""}`,
+    },
     usage: {
       back: "Số liệu",
       title: "Tính năng đang dùng",
@@ -542,6 +547,7 @@
       loadChallengesAdmin();
       loadGroupBuyAdmin();
       loadCourtsAdmin();
+      loadShopsAdmin();
       const [pro, ads, redemptions, keo, payReports, league] = await Promise.all([
         adminFetch("/api/admin/pro"),
         adminFetch("/api/admin/ad-requests"),
@@ -819,6 +825,12 @@
       adminState.courtOpen = 0;
       loadCourtsAdmin();
     }
+    if (id === "shops") {
+      adminState.shopNew = false;
+      adminState.shopEdit = 0;
+      adminState.shopOpen = 0;
+      loadShopsAdmin();
+    }
     renderAdminPage();
     document.getElementById("modal-admin-stats").scrollTop = 0;
   }
@@ -926,6 +938,7 @@
         <button type="button" class="ag-job ag-job-main" data-admin-page="groupbuy"><span class="ag-job-ico is-mint">${iconImg("tube")}</span>
           <span class="ag-job-text"><b>Mua chung cầu</b><small>${rndSub}</small></span><span class="ag-job-chev" aria-hidden="true">›</span></button>
         ${courtsJobRowHtml()}
+        ${shopsJobRowHtml()}
       </div>`;
   }
 
@@ -1126,6 +1139,189 @@
     owner_no: "Không phải chủ sân? Yêu cầu bị bỏ.",
     bank_ok: "Đã gọi sân hỏi lại số tài khoản này? Khách sẽ chuyển tiền thẳng vào đây.",
   };
+
+  // ----- Đợt 3: Shop đối tác + KiotViet (mẫu SH1–SH4) — behind features.shop_partners -----
+  async function loadShopsAdmin() {
+    try {
+      adminState.shops = await adminFetch("/api/admin/shops");
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    if (adminState.page === "shops" || adminState.tab === "todo") renderTodoPanel();
+  }
+
+  function shopsJobRowHtml() {
+    const d = adminState.shops;
+    if (!d) return "";
+    const active = d.shops.filter((s) => s.status === "active").length;
+    const need = d.shops.filter((s) => s.status !== "active" || s.pending_owner || (s.kiotviet && s.kiotviet.status !== "ok")).length;
+    const sub = !d.shops.length ? `Chưa có shop nào${d.enabled ? "" : " · công tắc đang tắt"}` : `${active} shop đang chạy${d.enabled ? "" : " · công tắc đang tắt"}`;
+    return `<button type="button" class="ag-job ag-job-main" data-admin-page="shops"><span class="ag-job-ico is-amber">${iconImg("shop")}</span>
+      <span class="ag-job-text"><b>Shop đối tác</b><small>${escapeHtml(sub)}</small></span>${need ? `<span class="ag-tag is-wait">Cần xem ${need}</span>` : ""}<span class="ag-job-chev" aria-hidden="true">›</span></button>`;
+  }
+
+  function shopChecks(s) {
+    const out = [
+      s.contract_on ? ["ok", `Hợp đồng ký ${w2Dm(s.contract_on)} · ${courtPlanText(s)}`] : ["w", "Chưa có ngày ký hợp đồng"],
+      s.legal_name && s.tax_code ? ["ok", `Bên bán: ${s.legal_name} · MST ${s.tax_code}`] : ["w", "Thiếu tên pháp lý hoặc mã số thuế / số đăng ký hộ kinh doanh"],
+      s.owner
+        ? ["ok", `Chủ shop đăng nhập: ${s.owner.name || ""}${s.owner.hint ? ` (${s.owner.hint})` : ""}`]
+        : s.pending_owner
+        ? ["w", `${s.pending_owner.name || "Một người"}${s.pending_owner.hint ? ` (${s.pending_owner.hint})` : ""} xin làm chủ trang — gọi shop hỏi đúng người chưa`]
+        : ["w", "Chủ shop chưa đăng nhập — gửi link trang shop cho chủ shop"],
+      s.kiotviet
+        ? s.kiotviet.status === "ok"
+          ? ["ok", `KiotViet · ${s.kiotviet.retailer} · đọc lúc ${String(s.kiotviet.last_ok_at).slice(11, 16)} · ${s.items_shown} món đang hiện`]
+          : ["w", `KiotViet lỗi: ${s.kiotviet.last_error || "không đọc được"}`]
+        : ["w", "Chưa kết nối KiotViet — chưa có số tồn kho, shop chưa hiện trong “Shop gần sân”"],
+    ];
+    if (!adminState.shops.can_seal) out.push(["w", "Máy chủ chưa có khoá SMASHPAY_PARTNER_SECRET_KEY — shop chưa kết nối KiotViet được"]);
+    return `<ul class="ag-ct-checks">${out.map(([k, t]) => `<li class="${k === "w" ? "is-w" : ""}">${escapeHtml(t)}</li>`).join("")}</ul>`;
+  }
+
+  function shopActsHtml(s) {
+    const btns = [];
+    if (s.pending_owner) {
+      btns.push(`<button type="button" class="ag-pill" data-sh-act="owner_no" data-sh-id="${s.id}">Không phải chủ shop</button>`);
+      btns.push(`<button type="button" class="ag-pill ag-go" data-sh-act="owner_ok" data-sh-id="${s.id}">Đúng chủ shop</button>`);
+    }
+    btns.push(`<button type="button" class="ag-pill" data-sh-copy="${s.id}">Chép link trang shop</button>`);
+    btns.push(`<button type="button" class="ag-pill" data-sh-edit="${s.id}">Sửa</button>`);
+    if (s.status === "active") {
+      btns.push(`<button type="button" class="ag-pill" data-sh-act="rotate" data-sh-id="${s.id}">Đổi link</button>`);
+      btns.push(`<button type="button" class="ag-pill" data-sh-act="pause" data-sh-id="${s.id}">Tạm dừng</button>`);
+    } else {
+      btns.push(`<button type="button" class="ag-pill ag-go" data-sh-act="approve" data-sh-id="${s.id}" ${s.missing.length || !adminState.shops.enabled ? "disabled" : ""}>Bật shop</button>`);
+    }
+    return `<div class="ag-check-act ag-ct-act">${btns.join("")}</div>`;
+  }
+
+  function shopFormHtml(s) {
+    const v = s || { name: "", legal_name: "", tax_code: "", address: "", area: "", near_note: "", maps_url: "", phone: "", open_until: "21:00", plan: "month", plan_price: 300000, plan_until: "", contract_on: "" };
+    const f = (name, label, value, type = "text", extra = "") =>
+      `<label class="admin-field"><span>${label}</span><input type="${type}" name="${name}" value="${escapeHtml(value == null ? "" : String(value))}" ${extra} /></label>`;
+    return `<form class="ag-w2-form" data-sh-form="${s ? s.id : 0}">
+      ${f("name", "Tên shop (hiện cho nhóm)", v.name, "text", 'maxlength="80" required')}
+      ${f("legal_name", "Tên pháp lý / tên chủ hộ kinh doanh (bên bán)", v.legal_name, "text", 'maxlength="120"')}
+      ${f("tax_code", "Mã số thuế / số đăng ký hộ kinh doanh", v.tax_code, "text", 'maxlength="20"')}
+      ${f("address", "Địa chỉ", v.address, "text", 'maxlength="160"')}
+      ${f("area", "Khu vực (quận / phường)", v.area, "text", 'maxlength="60"')}
+      ${f("near_note", "Gần sân nào (VD: ~400 m từ Sân Cầu Giấy)", v.near_note, "text", 'maxlength="80"')}
+      ${f("maps_url", "Link Google Maps", v.maps_url, "url")}
+      ${f("phone", "Số điện thoại quầy", v.phone, "tel", 'maxlength="20"')}
+      ${f("open_until", "Mở cửa tới", v.open_until, "time")}
+      <label class="admin-field"><span>Gói</span><select name="plan"><option value="month" ${v.plan === "month" ? "selected" : ""}>Gói tháng (phí đăng)</option><option value="per_use" ${v.plan === "per_use" ? "selected" : ""}>Theo lượt giữ hàng</option><option value="" ${!v.plan ? "selected" : ""}>Chưa chọn</option></select></label>
+      ${f("plan_price", "Giá gói (đ / tháng hoặc đ / lượt)", v.plan_price, "number", 'min="0" step="1000"')}
+      ${f("plan_until", "Gói tháng trả tới ngày", v.plan_until, "date")}
+      ${f("contract_on", "Ngày ký hợp đồng", v.contract_on, "date")}
+      <div class="ag-w2-btns"><button type="button" class="ag-pill" data-sh-cancel>Huỷ</button><button type="submit" class="ag-pill ag-go">Lưu shop</button></div>
+    </form>`;
+  }
+
+  function shopsPageHtml() {
+    const d = adminState.shops;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const off = d.enabled ? "" : '<p class="ag-note">Công tắc “Shop đối tác” đang tắt (Cài đặt → Công tắc tính năng) — nhóm chưa thấy shop nào, shop chưa bật được.</p>';
+    if (adminState.shopNew || adminState.shopEdit) {
+      const s = adminState.shopEdit ? d.shops.find((x) => x.id === adminState.shopEdit) : null;
+      return `<div class="ag-subpage">${off}<h3 class="ag-section-title">${s ? `Sửa · ${escapeHtml(s.name)}` : "Shop mới"}</h3><div class="ag-jobs ag-w2-pad">${shopFormHtml(s)}</div>
+        <p class="ag-job-foot">Ký hợp đồng với shop trước (bên bán là shop: tên pháp lý, mã số thuế hiện cho người giữ hàng). Shop hiện kèm nhãn “Quảng cáo”.</p></div>`;
+    }
+    const review = d.shops.filter((s) => s.status !== "active" || s.pending_owner || (s.kiotviet && s.kiotviet.status !== "ok"));
+    const active = d.shops.filter((s) => s.status === "active" && !review.includes(s));
+    const row = (s, right) => `<button type="button" class="ag-job" data-sh-open="${s.id}"><span class="ag-sqav ag-sq${s.id % 5}" aria-hidden="true">${escapeHtml(w2Initials(s.name))}</span>
+      <span class="ag-job-text"><b>${escapeHtml(s.name)}</b><small>${escapeHtml(s.status === "active" ? `${courtPlanText(s)}${s.visible ? "" : " · đang ẩn"}` : [s.area, s.near_note].filter(Boolean).join(" · ") || "Chưa có giấy tờ")}</small></span>${right}</button>`;
+    const detail = (s) => `<div class="ag-tube-detail">${shopChecks(s)}${shopActsHtml(s)}</div>`;
+    const held = d.shops.reduce((n, s) => n + (s.month.held || 0), 0);
+    return `<div class="ag-subpage">${off}
+      <div class="ag-kpis ag-w2-kpis"><div class="ag-kpi ag-glass"><small>Shop đang chạy</small><b>${d.shops.filter((s) => s.status === "active").length}</b><em>${escapeHtml([...new Set(d.shops.map((s) => s.area).filter(Boolean))].slice(0, 3).join(", ") || "—")}</em></div>
+        <div class="ag-kpi ag-glass"><small>Shop giữ hàng</small><b>${held}</b><em>lượt tháng này</em></div></div>
+      ${review.length ? `<h3 class="ag-section-title">Cần bạn xem · ${review.length}</h3><div class="ag-jobs">${review
+        .map((s) => `${row(s, `<span class="ag-tag is-wait">${s.status === "active" ? "Cần xem" : s.status === "paused" ? "Tạm dừng" : "Chưa bật"}</span>`)}${detail(s)}`)
+        .join("")}</div>` : ""}
+      ${active.length ? `<h3 class="ag-section-title">Đang chạy · ${active.length}</h3><div class="ag-jobs">${active
+        .map((s) => `${row(s, `<span class="ag-ct-num">${s.month.held}<small>giữ</small></span>`)}${adminState.shopOpen === s.id ? detail(s) : ""}`)
+        .join("")}</div>` : ""}
+      <div class="ag-w2-btns ag-ct-btns"><button type="button" class="ag-pill ag-go" data-sh-new>+ Shop mới</button></div>
+      <p class="ag-job-foot">Shop chỉ hiện khi kho cầu của nhóm sắp hết, có nhãn “Quảng cáo”, số tồn kho đọc từ KiotViet (cũ hơn 30 phút thì ẩn). SmashPay chỉ đọc tên món, giá, tồn kho — không đọc khách hàng, hoá đơn. Người chơi trả tiền thẳng cho shop.</p>
+    </div>`;
+  }
+
+  async function saveShopForm(form) {
+    const fd = new FormData(form);
+    const body = Object.fromEntries(["name", "legal_name", "tax_code", "address", "area", "near_note", "maps_url", "phone", "open_until", "plan", "plan_until", "contract_on"].map((k) => [k, String(fd.get(k) || "").trim()]));
+    body.plan_price = Number(fd.get("plan_price")) || 0;
+    if (!body.open_until) body.open_until = "21:00";
+    const id = Number(form.dataset.shForm);
+    try {
+      const saved = await adminFetch(id ? `/api/admin/shops/${id}` : "/api/admin/shops", { method: id ? "PUT" : "POST", body: JSON.stringify(body) });
+      adminState.shopNew = false;
+      adminState.shopEdit = 0;
+      adminState.shopOpen = saved.id;
+      showToast("Đã lưu shop");
+      await loadShopsAdmin();
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  const SHOP_ASK = {
+    approve: "Bật shop này? Shop hiện cho nhóm có kho cầu sắp hết (nhãn Quảng cáo).",
+    pause: "Tạm dừng shop? Shop ẩn ngay; lượt đã giữ vẫn giữ.",
+    rotate: "Đổi link trang shop? Link cũ hết dùng ngay — gửi link mới cho chủ shop.",
+    owner_ok: "Đúng là chủ shop? Từ giờ tài khoản này mở được trang shop (thấy số điện thoại người giữ đồng ý gửi).",
+    owner_no: "Không phải chủ shop? Yêu cầu bị bỏ.",
+  };
+
+  function onShopsAdminClick(e) {
+    if (adminState.page !== "shops") return false;
+    const t = e.target;
+    if (t.closest("[data-sh-new]")) {
+      adminState.shopNew = true;
+      adminState.shopEdit = 0;
+      return renderTodoPanel();
+    }
+    if (t.closest("[data-sh-cancel]")) {
+      adminState.shopNew = false;
+      adminState.shopEdit = 0;
+      return renderTodoPanel();
+    }
+    const edit = t.closest("[data-sh-edit]");
+    if (edit) {
+      adminState.shopEdit = Number(edit.dataset.shEdit);
+      return renderTodoPanel();
+    }
+    const copy = t.closest("[data-sh-copy]");
+    if (copy) {
+      const s = adminState.shops.shops.find((x) => x.id === Number(copy.dataset.shCopy));
+      if (!s) return;
+      const link = `${location.origin}/?shop=${s.token}`;
+      (navigator.clipboard?.writeText ? navigator.clipboard.writeText(link) : Promise.reject())
+        .then(() => showToast("Đã chép link trang shop — chỉ gửi cho chủ shop"))
+        .catch(() => window.prompt("Link trang shop (chỉ gửi cho chủ shop):", link));
+      return;
+    }
+    const act = t.closest("[data-sh-act]");
+    if (act) {
+      const action = act.dataset.shAct;
+      if (SHOP_ASK[action] && !confirm(SHOP_ASK[action])) return;
+      act.disabled = true;
+      adminFetch(`/api/admin/shops/${act.dataset.shId}/${action}`, { method: "POST", body: "{}" })
+        .then(() => loadShopsAdmin())
+        .catch((err) => {
+          act.disabled = false;
+          showAdminError(err.message);
+        });
+      return;
+    }
+    const row = t.closest("[data-sh-open]");
+    if (row) {
+      const id = Number(row.dataset.shOpen);
+      adminState.shopOpen = adminState.shopOpen === id ? 0 : id;
+      return renderTodoPanel();
+    }
+    return false;
+  }
 
   function onCourtsAdminClick(e) {
     if (adminState.page !== "courts") return false;
@@ -1718,9 +1914,17 @@
   function renderTodoPanel() {
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
-    if (["tubes", "challenge", "groupbuy", "courts"].includes(adminState.page)) {
+    if (["tubes", "challenge", "groupbuy", "courts", "shops"].includes(adminState.page)) {
       panel.innerHTML =
-        adminState.page === "tubes" ? tubesPageHtml() : adminState.page === "challenge" ? challengePageHtml() : adminState.page === "courts" ? courtsPageHtml() : groupBuyPageHtml();
+        adminState.page === "tubes"
+          ? tubesPageHtml()
+          : adminState.page === "challenge"
+          ? challengePageHtml()
+          : adminState.page === "courts"
+          ? courtsPageHtml()
+          : adminState.page === "shops"
+          ? shopsPageHtml()
+          : groupBuyPageHtml();
       updateAdminHeading();
       return;
     }
@@ -4436,6 +4640,7 @@
       if (page) return openAdminPage(page.dataset.adminPage);
       if (e.target.closest("[data-admin-page-back]")) return closeAdminPage();
       if (onCourtsAdminClick(e) !== false) return;
+      if (onShopsAdminClick(e) !== false) return;
       if (onWave2AdminClick(e) !== false) return;
       const tubeBtn = e.target.closest("[data-tube-act]");
       if (tubeBtn) return tubeAct(tubeBtn);
@@ -4470,6 +4675,11 @@
       if (ct) {
         e.preventDefault();
         return saveCourtForm(ct);
+      }
+      const sh = e.target.closest("[data-sh-form]");
+      if (sh) {
+        e.preventDefault();
+        return saveShopForm(sh);
       }
       if (!ch && !gb) return;
       e.preventDefault();

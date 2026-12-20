@@ -61,6 +61,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "recycle",  # Khám phá → Tái chế: open / material / idea / video
         "court_view",  # Đợt 3: the host opened a partner court's hold sheet (server records the holds as court_hold)
         "sport_pick",  # Đợt 3: Cầu lông / Pickleball picked on Trên sân or in the ranking
+        "shop_view",  # Đợt 3: "Giữ cầu ở shop" opened (the server records the holds as shop_hold)
         "autopay_open",
         "autopay_copy",
         "recap_open",

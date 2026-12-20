@@ -1752,6 +1752,7 @@ const NO_HISTORY_MODALS = new Set([
   "modal-checkin-public",
   "modal-fund-public",
   "modal-court-page",
+  "modal-shop-page",
 ]);
 {
   // Other code rewrites the address with replaceState({}): keep this entry's depth.
@@ -4316,6 +4317,8 @@ async function initApp() {
   if (checkinToken) openPublicCheckin(checkinToken);
   const courtToken = new URLSearchParams(window.location.search).get("san");
   if (courtToken) openCourtPage(courtToken);
+  const shopToken = new URLSearchParams(window.location.search).get("shop");
+  if (shopToken) openShopPage(shopToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -6517,6 +6520,9 @@ function renderShuttleCard() {
   card.classList.remove("hidden");
   // Đợt 2 (mockup O3): the group-buy order sits above the stock while it is on its way.
   renderGroupBuyOrder();
+  // Đợt 3 (SH4): tubes held at a shop near the courts.
+  renderShopHolds();
+  if (shopOn() && loginState.account && Date.now() - shopState.mineAt > 120000) loadMyShopHolds().then(renderShopHolds);
   if (buyState.groupId !== state.group.id || Date.now() - buyState.at > 120000) loadGroupBuy();
   const d = shuttleData();
   const head = (sub) => `
@@ -6718,11 +6724,13 @@ function renderShuttleLowModal() {
       </div>
     </div>
     ${groupBuyLowHtml(d)}
+    ${shopNearHtml()}
     ${facts.length ? `<div class="sf-h">Chuẩn bị buổi tới</div><ul class="shuttle-low-facts ios-list">${facts.map((f) => `<li class="ios-row">${f}</li>`).join("")}</ul>` : ""}
     <p class="sf-note">Ghi số ống và giá lần này (giá đổi thì sửa luôn) để kho và tiền cầu các buổi sau đúng.</p>
     <div class="shuttle-low-more">
       ${
-        shop
+        // A paying shop nearby replaces the online link (mẫu SH3).
+        shop && !(shopOn() && (shopState.near || []).length)
           ? `<span class="shuttle-low-shop"><a class="btn btn-secondary btn-sm" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">Mua cầu online ↗</a><small class="ad-label">Link tiếp thị</small></span>`
           : ""
       }
@@ -6738,6 +6746,7 @@ function openShuttleLowModal(source) {
   renderShuttleLowModal();
   openModal("modal-shuttle-low");
   loadGroupBuy().then(() => renderShuttleLowModal());
+  if (shopOn()) loadShopsNear(true).then(() => renderShuttleLowModal());
   trackMonetizationEvent("shuttle_alert", `show_${source || "card"}`);
 }
 
@@ -28759,6 +28768,8 @@ const LOGIN_REASONS = {
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
   court: "Giữ sân cần đăng nhập: sân biết ai đang giữ, và chỉ bạn huỷ hay báo đã chuyển được.",
   courtOwner: "Trang của sân chỉ mở bằng tài khoản của chủ sân. Đăng nhập một lần, SmashPay xác nhận là xong.",
+  shopOwner: "Trang của shop chỉ mở bằng tài khoản của chủ shop. Đăng nhập một lần, SmashPay xác nhận là xong.",
+  shopHold: "Đăng nhập để xin giữ cầu ở shop — shop cần biết ai tới lấy.",
 };
 const loginState = { loaded: false, providers: [], hostLogin: false, account: null, groups: [], reason: "", linkTimer: null };
 
@@ -38987,4 +38998,457 @@ document.addEventListener("submit", async (e) => {
 });
 document.addEventListener("input", (e) => {
   if (e.target.matches("[data-ball-form] [data-money]")) formatMoneyField(e.target);
+});
+
+// =========================================
+// Đợt 3 — Shop gần sân + KiotViet (mẫu SH1–SH4, công tắc shop_partners)
+// =========================================
+// Players pay the shop at the counter; SmashPay never takes money. Stock comes from the shop's
+// own KiotViet (read only) and is not shown once it is 30 minutes old.
+
+const shopState = { near: null, nearAt: 0, groupId: null, mine: [], mineAt: 0, hold: null, page: null, token: "", kvBusy: false, addService: false };
+const SHOP_TONES = ["is-amber", "is-rose", "is-sky", "is-mint"];
+
+function shopOn() {
+  return Boolean(state.monetization?.features?.shop_partners);
+}
+
+async function loadShopsNear(force = false) {
+  if (!shopOn() || !state.group) return null;
+  if (!force && shopState.groupId === state.group.id && Date.now() - shopState.nearAt < 120000) return shopState.near;
+  try {
+    const d = await api("/api/shops/near");
+    shopState.near = d.enabled ? d.shops || [] : [];
+    shopState.groupId = state.group.id;
+    shopState.nearAt = Date.now();
+  } catch (_) {
+    shopState.near = [];
+  }
+  await loadMyShopHolds();
+  return shopState.near;
+}
+
+async function loadMyShopHolds() {
+  if (!shopOn() || !loginState.account) {
+    shopState.mine = [];
+    return [];
+  }
+  try {
+    const d = await loginApi("/api/shops/holds/mine");
+    shopState.mine = d.holds || [];
+    shopState.mineAt = Date.now();
+  } catch (_) {
+    shopState.mine = [];
+  }
+  return shopState.mine;
+}
+
+function shopHoldsHtml() {
+  const open = (shopState.mine || []).filter((h) => h.status === "pending" || h.status === "held" || (h.status === "out" && h.day === localIsoDate()));
+  if (!open.length) return "";
+  const rows = open
+    .map((h) => {
+      const what = `${h.count} ${h.kind === "shuttle" || !h.kind ? "ống" : ""} ${h.item_name}`.replace(/\s+/g, " ");
+      if (h.status === "pending")
+        return `${w2Row("shop", "sf-warn", `${escapeHtml(h.shop_name)} · chờ shop xác nhận`, `${escapeHtml(what)} · lấy trước ${escapeHtml(h.pick_before)} · ${vnd(h.total)}`, w2St("wait", "Đang chờ"))}
+          <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-shop-mine="${h.id}:cancel">Huỷ</button></div>`;
+      if (h.status === "held")
+        return `${w2Row("shop", "sf-mint", `${escapeHtml(h.shop_name)} đã giữ`, `${escapeHtml(what)} · lấy trước ${escapeHtml(h.pick_before)} · trả ${vnd(h.total)} ở quầy`, w2St("ok", "Đã giữ"))}
+          <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-shop-mine="${h.id}:cancel">Huỷ</button><button type="button" class="btn btn-primary btn-sm" data-shop-mine="${h.id}:picked">Đã lấy cầu</button></div>`;
+      return w2Row("shop", "sf-pink", `${escapeHtml(h.shop_name)} báo hết hàng`, escapeHtml(what), w2St("no", "Hết hàng"));
+    })
+    .join("");
+  return `<div class="sf-h">Giữ cầu ở shop</div><div class="sf-group">${rows}</div>`;
+}
+
+// SH3 — inside "Kho cầu sắp hết".
+function shopNearHtml() {
+  if (!shopOn()) return "";
+  const mine = shopHoldsHtml();
+  const shops = shopState.near || [];
+  if (!shops.length) return mine;
+  const ago = Math.max(...shops.map((s) => Number(s.minutes_ago || 0)));
+  const rows = shops
+    .map((s, i) => {
+      const it = s.items[0];
+      return `<button type="button" class="ios-row sh-row" data-shop-open="${s.id}"><span class="ios-ico ${SHOP_TONES[i % SHOP_TONES.length]}">${iconImg("shop")}</span>
+        <span class="ios-text"><b>${escapeHtml(s.name)}</b><small>${escapeHtml([s.near_note || s.address, `${it.name} còn ${it.on_hand} ${it.unit || "ống"}`].filter(Boolean).join(" · "))}</small></span>
+        <span class="sh-price">${vnd(it.price)}</span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+    })
+    .join("");
+  return `${mine}<div class="sf-h sh-h">Shop gần sân còn hàng <span class="sh-ad">Quảng cáo</span></div>
+    <div class="ios-list">${rows}</div>
+    <p class="sf-note">Giá một ống. Shop trả phí để hiện ở đây. Số ống còn lấy từ phần mềm bán hàng của shop, cập nhật ${ago <= 1 ? "vừa xong" : `${ago} phút trước`}. Shop gần sân nhóm hay đánh xếp trước.</p>`;
+}
+
+// SH4 — Giữ cầu ở shop.
+function openShopHold(shopId) {
+  const s = (shopState.near || []).find((x) => Number(x.id) === Number(shopId));
+  if (!s) return;
+  if (!loginState.account) return openLogin("shopHold");
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem("smashpay.courtPhone") || "{}") || {};
+  } catch (_) {}
+  const me = (state.members || []).find((m) => Number(m.id) === Number(getMe() || 0));
+  shopState.hold = {
+    shop: s,
+    counts: Object.fromEntries(s.items.map((it, i) => [it.id, i === 0 ? Math.min(2, it.on_hand) : 0])),
+    pick: s.picks[0] || "",
+    name: saved.name || me?.name || "",
+    phone: saved.phone || "",
+    share: true,
+    editWho: !saved.phone,
+    busy: false,
+  };
+  trackMonetizationEvent("shop_view", "hold_open");
+  openModal("modal-shop-hold");
+  renderShopHold();
+}
+
+function shopHoldPick() {
+  const h = shopState.hold;
+  const it = h && h.shop.items.find((x) => (h.counts[x.id] || 0) > 0);
+  return it ? { item: it, count: h.counts[it.id] } : null;
+}
+
+function renderShopHold() {
+  const h = shopState.hold;
+  const body = document.getElementById("shop-hold-body");
+  const foot = document.getElementById("shop-hold-foot");
+  if (!h || !body || !foot) return;
+  const s = h.shop;
+  const items = s.items
+    .map((it) => {
+      const n = h.counts[it.id] || 0;
+      return `<div class="ios-row sh-item"><span class="ios-ico is-mint">${iconImg("tube")}</span>
+        <span class="ios-text"><b>${escapeHtml(it.name)}</b><small>${vnd(it.price)}/${escapeHtml(it.unit || "ống")} · còn ${it.on_hand} ${escapeHtml(it.unit || "ống")}</small></span>
+        <span class="court-stepper"><button type="button" class="court-step" data-shop-step="${it.id}" data-d="-1" aria-label="Bớt 1" ${n <= 0 ? "disabled" : ""}>−</button><strong>${n}</strong><button type="button" class="court-step" data-shop-step="${it.id}" data-d="1" aria-label="Thêm 1" ${n >= Math.min(it.on_hand, 10) ? "disabled" : ""}>+</button></span></div>`;
+    })
+    .join("");
+  const picks = s.picks.map((p) => `<option value="${p}" ${p === h.pick ? "selected" : ""}>${p} hôm nay</option>`).join("");
+  const who = h.editWho
+    ? `<div class="sh-who"><label class="sf-row sf-stack"><small>Tên người lấy</small><input data-shop-who="name" maxlength="40" value="${escapeHtml(h.name)}" placeholder="VD: Hoàng" /></label>
+        <label class="sf-row sf-stack"><small>Số điện thoại</small><input data-shop-who="phone" type="tel" inputmode="tel" maxlength="16" value="${escapeHtml(h.phone)}" placeholder="09…" /></label></div>`
+    : `<button type="button" class="ios-row" data-shop-who-edit><span class="ios-ico is-rose">${iconImg("phone")}</span>
+        <span class="ios-text"><b>${escapeHtml(h.name)} · ${escapeHtml(shopMask(h.phone))}</b><small>Shop gọi số này nếu cần</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+  const pick = shopHoldPick();
+  body.innerHTML = `
+    <div class="sh-card"><span class="sh-card-ico">${iconImg("shop")}</span><div>
+      <b>${escapeHtml(s.name)}</b><small>${escapeHtml([s.address, s.near_note, s.open_until ? `mở tới ${s.open_until}` : ""].filter(Boolean).join(" · "))}</small>
+      <em>Quảng cáo · shop trả phí đăng</em>${s.legal_name ? `<small class="sh-seller">Bên bán: ${escapeHtml(s.legal_name)}</small>` : ""}</div></div>
+    <div class="ios-list">${items}
+      <label class="ios-row sh-pick"><span class="ios-ico is-lilac">${iconImg("clock")}</span><span class="ios-text"><b>Lấy trước</b></span>
+        <select data-shop-pick aria-label="Lấy trước">${picks}</select><span class="ios-chev" aria-hidden="true">›</span></label></div>
+    <div class="sf-h">Người lấy</div>
+    <div class="ios-list">${who}
+      <label class="ios-row"><span class="ios-ico is-lilac">${iconImg("shield")}</span><span class="ios-text"><b>Gửi tên + số điện thoại cho shop</b><small>Chỉ để giữ hàng hôm nay</small></span>
+        <input type="checkbox" class="sf-switch" data-shop-share ${h.share ? "checked" : ""} aria-label="Gửi tên và số điện thoại cho shop" /></label></div>
+    <div class="pb-sum"><b>Trả tiền thẳng cho shop khi lấy cầu.</b> SmashPay không thu tiền. Shop không xác nhận trong 1 giờ thì yêu cầu tự huỷ. Lấy xong bấm “Đã lấy cầu” — app điền sẵn lần mua vào Kho cầu.</div>`;
+  foot.innerHTML = `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-shop-ask ${!pick || h.busy ? "disabled" : ""}>${
+    pick ? `Xin giữ ${pick.count} ${escapeHtml(pick.item.unit || "ống")} · ${vnd(pick.count * pick.item.price)}` : "Chọn số lượng"
+  }</button>`;
+}
+
+function shopMask(phone) {
+  const d = String(phone || "").replace(/\D/g, "");
+  return d.length >= 7 ? `${d.slice(0, 2)}•• ••• ${d.slice(-3)}` : "";
+}
+
+async function submitShopHold() {
+  const h = shopState.hold;
+  const pick = shopHoldPick();
+  if (!h || !pick || h.busy) return;
+  const phone = String(h.phone || "").replace(/\D/g, "");
+  if (!h.name.trim() || !/^0\d{9}$/.test(phone)) {
+    h.editWho = true;
+    renderShopHold();
+    return showToast("Ghi tên và số điện thoại (10 số) của người lấy.");
+  }
+  h.busy = true;
+  renderShopHold();
+  try {
+    const d = await api("/api/shops/holds", {
+      method: "POST",
+      body: JSON.stringify({ item_id: pick.item.id, count: pick.count, pick_before: h.pick, name: h.name.trim(), phone, share_ok: h.share }),
+    });
+    try {
+      localStorage.setItem("smashpay.courtPhone", JSON.stringify({ name: h.name.trim(), phone }));
+    } catch (_) {}
+    shopState.mine = d.holds || [];
+    closeModal("modal-shop-hold");
+    showToast(`Đã gửi cho ${h.shop.name}\nShop xác nhận giữ thì app báo ở Kho cầu`);
+    if (!document.getElementById("modal-shuttle-low")?.classList.contains("hidden")) renderShuttleLowModal();
+    renderShopHolds();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    h.busy = false;
+    renderShopHold();
+  }
+}
+
+async function shopMineAct(id, action) {
+  try {
+    const d = await loginApi(`/api/shops/holds/${id}/${action}`, { method: "POST" });
+    const h = (shopState.mine || []).find((x) => Number(x.id) === Number(id));
+    shopState.mine = d.holds || [];
+    renderShopHolds();
+    if (!document.getElementById("modal-shuttle-low")?.classList.contains("hidden")) renderShuttleLowModal();
+    if (action === "picked" && h) {
+      // Fill in the purchase in Kho cầu from what was picked up.
+      closeModal("modal-shuttle-low");
+      openShuttleBatchModal();
+      const set = (id2, v) => {
+        const el = document.getElementById(id2);
+        if (el) el.value = v;
+      };
+      set("input-shuttle-brand", h.item_name);
+      set("input-shuttle-tubes", String(h.count));
+      const price = document.getElementById("input-shuttle-price");
+      if (price) {
+        price.value = String(h.unit_price);
+        formatMoneyField(price);
+      }
+      updateShuttleBatchHint();
+    } else showToast(action === "cancel" ? "Đã huỷ giữ cầu ở shop" : "Đã cập nhật");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderShopHolds() {
+  const box = document.getElementById("shop-holds-box");
+  if (!box) return;
+  const html = shopOn() ? shopHoldsHtml() : "";
+  box.classList.toggle("hidden", !html);
+  box.innerHTML = html;
+}
+
+// SH2 — the shop's own page (/?shop=<token>), only for the owner's approved login.
+async function openShopPage(token) {
+  shopState.token = String(token || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (!shopState.token) return;
+  openModal("modal-shop-page");
+  document.getElementById("shop-page-body").innerHTML = `<p class="muted small">Đang mở…</p>`;
+  await loadShopPage();
+}
+
+async function loadShopPage() {
+  const body = document.getElementById("shop-page-body");
+  try {
+    if (!loginState.loaded) await loadLoginState().catch(() => null);
+    shopState.page = await loginApi(`/api/shop/${shopState.token}`);
+    renderShopPage();
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function shopTime(text) {
+  return String(text || "").slice(11, 16);
+}
+
+function renderShopPage() {
+  const d = shopState.page;
+  const body = document.getElementById("shop-page-body");
+  if (!d || !body) return;
+  document.getElementById("modal-shop-page-title").textContent = d.name || "Trang của shop";
+  if (!d.owner) {
+    body.innerHTML = !d.logged_in
+      ? `<p class="sf-note" style="margin-top:0">Trang này mở bằng tài khoản của chủ shop. Đăng nhập một lần, SmashPay xác nhận là xong.</p>
+         <button type="button" class="btn btn-primary w2-full" data-sp-login>Đăng nhập</button>`
+      : d.asked
+      ? `<div class="w2-pay"><b>Đã gửi.</b> SmashPay sẽ xác nhận đây là shop của bạn rồi trang mở ra.</div>`
+      : `<p class="sf-note" style="margin-top:0">Bạn là chủ ${escapeHtml(d.name)}? Bấm để SmashPay xác nhận tài khoản này là của shop. Chưa xác nhận thì trang chưa mở.</p>
+         <button type="button" class="btn btn-primary w2-full" data-sp-claim>Đây là shop của tôi</button>`;
+    return;
+  }
+  const holds = (d.holds || [])
+    .map((h) => {
+      const sub = `${h.group_name ? `Nhóm ${escapeHtml(h.group_name)} · ` : ""}${h.count} ${escapeHtml(h.item_name)} · lấy trước ${escapeHtml(h.pick_before)}`;
+      const who = `${escapeHtml(h.name)}${h.phone ? ` · ${escapeHtml(ctPhone(h.phone))}` : " · không gửi số"}`;
+      if (h.status === "pending")
+        return `${w2Row("phone", "sf-pink", who, sub, w2St("wait", `còn ${Math.max(1, h.confirm_left)}′`))}
+          <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-sp-act="${h.id}:out">Hết hàng</button><button type="button" class="btn btn-primary btn-sm" data-sp-act="${h.id}:confirm">Xác nhận giữ</button></div>`;
+      return `${w2Row("phone", "sf-mint", who, sub, w2St("ok", "Đã giữ"))}
+        <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-sp-act="${h.id}:no_show">Không tới</button><button type="button" class="btn btn-secondary btn-sm" data-sp-act="${h.id}:done">Đã lấy</button></div>`;
+    })
+    .join("");
+  const tones = { shuttle: "is-mint", grip: "is-rose", string: "is-lilac", service: "is-lilac", other: "is-sky" };
+  const icons = { shuttle: "tube", grip: "gear-overgrip", string: "racket", service: "racket", other: "shop" };
+  const items = (d.items || [])
+    .map((it) => {
+      const sub =
+        it.kind === "service"
+          ? ["Dịch vụ", vnd(it.price), it.note].filter(Boolean).join(" · ")
+          : `${vnd(it.price)}${it.unit ? `/${it.unit}` : ""}${it.on_hand != null ? ` · còn ${it.on_hand} ${it.unit || ""}` : " · chưa đọc được tồn kho"}`;
+      return `<label class="ios-row"><span class="ios-ico ${tones[it.kind] || "is-sky"}">${iconImg(icons[it.kind] || "shop")}</span>
+        <span class="ios-text"><b>${escapeHtml(it.name)}</b><small>${escapeHtml(sub.trim())}</small></span>
+        <input type="checkbox" class="sf-switch" data-sp-item="${it.id}" ${it.shown ? "checked" : ""} aria-label="Hiện ${escapeHtml(it.name)} cho người chơi" /></label>`;
+    })
+    .join("");
+  const kv = d.kiotviet;
+  const kvRow = kv
+    ? `${w2Row(
+        "plug",
+        "sf-lilac",
+        `KiotViet · ${escapeHtml(kv.retailer)}`,
+        kv.last_ok_at ? `Đọc tồn kho lúc ${escapeHtml(shopTime(kv.last_ok_at))} · ${kv.every} phút một lần${kv.last_error ? ` · ${escapeHtml(kv.last_error)}` : ""}` : escapeHtml(kv.last_error || "Chưa đọc được"),
+        kv.status !== "ok" ? w2St("bad", "Lỗi") : kv.fresh ? w2St("ok", "Đang chạy") : w2St("wait", "Số cũ")
+      )}
+      <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-sp-kv-off>Ngắt</button><button type="button" class="btn btn-secondary btn-sm" data-sp-sync>Đọc lại ngay</button></div>`
+    : w2Row("plug", "sf-lilac", "Kết nối KiotViet", "Số tồn kho tự cập nhật, đỡ gõ tay", "", "data-sp-kv");
+  const hidden = !d.visible ? `<div class="ct-warn"><b>Shop đang ẩn với người chơi.</b> ${d.status !== "active" ? "SmashPay chưa bật shop." : "Gói của shop đã hết hạn."}</div>` : "";
+  const add = shopState.addService
+    ? `<form class="pb-add" data-sp-service><label class="sf-row sf-stack"><small>Tên dịch vụ</small><input name="name" maxlength="60" placeholder="VD: Đan cước" required /></label>
+        <div class="pb-add-row"><label class="sf-row sf-stack"><small>Giá (đ)</small><input name="price" inputmode="numeric" placeholder="80.000" data-money required /></label>
+        <label class="sf-row sf-stack"><small>Ghi chú</small><input name="note" maxlength="60" placeholder="lấy trong ngày" /></label></div>
+        <div class="pb-add-actions"><button type="button" class="btn btn-secondary btn-sm" data-sp-service-cancel>Huỷ</button><button type="submit" class="btn btn-primary btn-sm btn-gradient">Thêm</button></div></form>`
+    : `<button type="button" class="ios-row sd-add-row" data-sp-service-add><span class="ios-ico sd-plus" aria-hidden="true">+</span><span class="ios-text"><b>Thêm dịch vụ</b><small>VD: Đan cước · lấy trong ngày</small></span></button>`;
+  body.innerHTML = `<p class="sf-note" style="margin-top:0">Trang của shop · link riêng, đừng gửi cho khách.</p>${hidden}
+    <div class="sf-h">Giữ hàng · ${(d.holds || []).length}</div>
+    <div class="sf-group">${holds || `<p class="sf-note sh-empty">Chưa có ai xin giữ hàng.</p>`}</div>
+    <div class="sf-h">Món hiện cho người chơi${kv ? " · từ KiotViet" : ""}</div>
+    <div class="ios-list">${items || ""}${add}</div>
+    <div class="sf-h">Kết nối</div>
+    <div class="sf-group">${kvRow}</div>
+    <p class="sf-note">Người chơi trả tiền thẳng cho shop ở quầy — SmashPay không thu tiền. Shop chỉ thấy số điện thoại người giữ đồng ý gửi.</p>`;
+}
+
+// SH1 — Kết nối KiotViet.
+function openShopKv() {
+  openModal("modal-shop-kv");
+  const step = (n, t, s) => `<div class="ios-row"><span class="sh-num">${n}</span><span class="ios-text"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span></div>`;
+  document.getElementById("shop-kv-body").innerHTML = `
+    <div class="sf-h">Lấy mã trong KiotViet</div>
+    <div class="ios-list">${step(1, "Đăng nhập KiotViet", "Bằng tài khoản chủ cửa hàng")}${step(2, "Thiết lập cửa hàng → Thiết lập kết nối API", "Tạo kết nối mới, đặt tên “SmashPay”")}${step(3, "Chép Client ID và Mã bảo mật vào đây", "")}</div>
+    <div class="sf-h">Dán vào SmashPay</div>
+    <form class="sf-group sh-kv-form" id="form-shop-kv" autocomplete="off">
+      <label class="sf-row sf-stack"><small>Tên gian hàng</small><input name="retailer" maxlength="60" placeholder="VD: haiyensport" required /></label>
+      <label class="sf-row sf-stack"><small>Client ID</small><input name="client_id" maxlength="80" required /></label>
+      <label class="sf-row sf-stack"><small>Mã bảo mật</small><input name="client_secret" type="password" maxlength="200" required /></label>
+    </form>
+    <div class="sf-h">SmashPay chỉ đọc</div>
+    <div class="ios-list">
+      <div class="ios-row"><span class="sh-num is-ok">✓</span><span class="ios-text"><b>Tên món, giá bán, tồn kho</b><small>Chỉ những món bạn chọn mới hiện cho người chơi</small></span></div>
+      <div class="ios-row"><span class="sh-num is-no">✕</span><span class="ios-text"><b>Khách hàng, hoá đơn, công nợ, nhân viên</b><small>Không đọc, không lưu</small></span></div>
+    </div>
+    <p class="sf-note">Mã bảo mật chỉ nằm trên máy chủ SmashPay, không hiện lại ở đâu. Muốn ngắt: bấm Ngắt ở trang này, hoặc xoá kết nối “SmashPay” trong KiotViet.</p>`;
+  document.getElementById("shop-kv-foot").innerHTML = `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-sp-kv-save>Kết nối</button>`;
+}
+
+async function saveShopKv() {
+  const form = document.getElementById("form-shop-kv");
+  if (!form || shopState.kvBusy) return;
+  if (!form.reportValidity()) return;
+  const f = new FormData(form);
+  shopState.kvBusy = true;
+  try {
+    shopState.page = await loginApi(`/api/shop/${shopState.token}/kiotviet`, {
+      method: "PUT",
+      body: JSON.stringify({ retailer: String(f.get("retailer") || "").trim(), client_id: String(f.get("client_id") || "").trim(), client_secret: String(f.get("client_secret") || "") }),
+    });
+    form.reset();
+    closeModal("modal-shop-kv");
+    renderShopPage();
+    showToast("Đã kết nối KiotViet\nỐng cầu đã hiện cho người chơi — bật thêm món ở dưới");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    shopState.kvBusy = false;
+  }
+}
+
+async function shopPageCall(url, options, done) {
+  try {
+    shopState.page = await loginApi(url, options);
+    renderShopPage();
+    if (done) showToast(done);
+  } catch (err) {
+    showToast(err.message);
+    loadShopPage();
+  }
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target;
+  const open = t.closest("[data-shop-open]");
+  if (open) return openShopHold(Number(open.dataset.shopOpen));
+  const mine = t.closest("[data-shop-mine]");
+  if (mine) {
+    const [id, action] = mine.dataset.shopMine.split(":");
+    return shopMineAct(Number(id), action);
+  }
+  if (t.closest("#modal-shop-hold")) {
+    const h = shopState.hold;
+    const step = t.closest("[data-shop-step]");
+    if (step && h) {
+      const id = Number(step.dataset.shopStep);
+      const it = h.shop.items.find((x) => x.id === id);
+      const next = Math.max(0, Math.min((h.counts[id] || 0) + Number(step.dataset.d), Math.min(it.on_hand, 10)));
+      Object.keys(h.counts).forEach((k) => (h.counts[k] = 0)); // one kind per hold
+      h.counts[id] = next;
+      return renderShopHold();
+    }
+    if (t.closest("[data-shop-who-edit]") && h) {
+      h.editWho = true;
+      return renderShopHold();
+    }
+    if (t.closest("[data-shop-ask]")) return submitShopHold();
+  }
+  if (t.closest("#modal-shop-page")) {
+    if (t.closest("[data-sp-login]")) return openLogin("shopOwner");
+    if (t.closest("[data-sp-claim]")) return shopPageCall(`/api/shop/${shopState.token}/claim`, { method: "POST" }, "Đã gửi — SmashPay sẽ xác nhận");
+    if (t.closest("[data-sp-kv]")) return openShopKv();
+    if (t.closest("[data-sp-sync]")) return shopPageCall(`/api/shop/${shopState.token}/sync`, { method: "POST" }, "Đã đọc lại tồn kho");
+    if (t.closest("[data-sp-kv-off]")) {
+      if (!confirm("Ngắt KiotViet? SmashPay xoá mã bảo mật, số tồn kho thôi hiện cho người chơi.")) return;
+      return shopPageCall(`/api/shop/${shopState.token}/kiotviet`, { method: "DELETE" }, "Đã ngắt KiotViet");
+    }
+    const act = t.closest("[data-sp-act]");
+    if (act) {
+      const [id, a] = act.dataset.spAct.split(":");
+      return shopPageCall(`/api/shop/${shopState.token}/holds/${id}/${a}`, { method: "POST" }, { confirm: "Đã xác nhận giữ", out: "Đã báo hết hàng", done: "Đã lấy hàng", no_show: "Đã ghi không tới" }[a]);
+    }
+    if (t.closest("[data-sp-service-add]")) {
+      shopState.addService = true;
+      return renderShopPage();
+    }
+    if (t.closest("[data-sp-service-cancel]")) {
+      shopState.addService = false;
+      return renderShopPage();
+    }
+  }
+  if (t.closest("[data-sp-kv-save]")) return saveShopKv();
+});
+
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.matches("[data-sp-item]")) {
+    shopPageCall(`/api/shop/${shopState.token}/items/${t.dataset.spItem}`, { method: "PUT", body: JSON.stringify({ shown: t.checked }) });
+  } else if (t.matches("[data-shop-pick]") && shopState.hold) {
+    shopState.hold.pick = t.value;
+  } else if (t.matches("[data-shop-share]") && shopState.hold) {
+    shopState.hold.share = t.checked;
+  }
+});
+
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (t.matches("[data-shop-who]") && shopState.hold) shopState.hold[t.dataset.shopWho] = t.value;
+  if (t.matches("[data-sp-service] [data-money]")) formatMoneyField(t);
+});
+
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-sp-service]");
+  if (!form) return;
+  e.preventDefault();
+  const f = new FormData(form);
+  shopState.addService = false;
+  shopPageCall(
+    `/api/shop/${shopState.token}/items`,
+    { method: "POST", body: JSON.stringify({ name: String(f.get("name") || ""), price: moneyDigits(String(f.get("price") || "")), note: String(f.get("note") || "") }) },
+    "Đã thêm dịch vụ"
+  );
 });

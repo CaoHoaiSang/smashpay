@@ -229,6 +229,7 @@ def init_db() -> None:
         _ensure_wave2_tables(cur)
         _ensure_court_partner_tables(cur)
         _ensure_sport_tables(cur)
+        _ensure_shop_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -393,6 +394,80 @@ def _ensure_evidence_columns(cur) -> None:
         cur.execute("ALTER TABLE league_awards ADD COLUMN approved_at TEXT DEFAULT NULL")
         cur.execute("UPDATE league_awards SET approved_at = created_at")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_checkins_device_hash ON session_checkins(device_hash)")
+
+
+def _ensure_shop_tables(cur) -> None:
+    """Đợt 3 (mẫu SH1–SH4): shops near the courts, behind features.shop_partners (off).
+
+    A shop is a row of `partners` with kind = 'shop' (same paperwork as a court). shop_links holds
+    its KiotViet connection — the secret sealed with SMASHPAY_PARTNER_SECRET_KEY, read only.
+    shop_items: what the shop shows players (stock from KiotViet, or typed in for a service).
+    shop_holds: "Giữ cầu ở shop" — paid at the counter, SmashPay never takes money.
+    """
+    for column, ddl in (
+        ("near_note", "ALTER TABLE partners ADD COLUMN near_note TEXT NOT NULL DEFAULT ''"),
+        ("open_until", "ALTER TABLE partners ADD COLUMN open_until TEXT NOT NULL DEFAULT '21:00'"),
+    ):
+        cur.execute("PRAGMA table_info(partners)")
+        if column not in {r[1] for r in cur.fetchall()}:
+            cur.execute(ddl)
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS shop_links (
+            partner_id INTEGER PRIMARY KEY,
+            provider TEXT NOT NULL DEFAULT 'kiotviet',
+            retailer TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            secret_sealed TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'ok',
+            last_try_at TEXT NOT NULL DEFAULT '',
+            last_ok_at TEXT NOT NULL DEFAULT '',
+            last_error TEXT NOT NULL DEFAULT '',
+            fails INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS shop_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            partner_id INTEGER NOT NULL,
+            ext_id TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'other',
+            unit TEXT NOT NULL DEFAULT '',
+            price INTEGER NOT NULL DEFAULT 0,
+            on_hand INTEGER DEFAULT NULL,
+            shown INTEGER NOT NULL DEFAULT 0,
+            note TEXT NOT NULL DEFAULT '',
+            synced_at TEXT NOT NULL DEFAULT '',
+            gone INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_shop_items_ext ON shop_items(partner_id, ext_id) WHERE ext_id != '';
+        CREATE TABLE IF NOT EXISTS shop_holds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            partner_id INTEGER NOT NULL,
+            item_id INTEGER NOT NULL,
+            group_id INTEGER DEFAULT NULL,
+            account_id INTEGER NOT NULL,
+            item_name TEXT NOT NULL,
+            count INTEGER NOT NULL,
+            unit_price INTEGER NOT NULL,
+            day TEXT NOT NULL,
+            pick_before TEXT NOT NULL,
+            name TEXT NOT NULL,
+            phone TEXT NOT NULL DEFAULT '',
+            share_ok INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            decided_at TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE,
+            FOREIGN KEY (item_id) REFERENCES shop_items(id) ON DELETE CASCADE,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_shop_holds_partner ON shop_holds(partner_id, status, day);
+        CREATE INDEX IF NOT EXISTS idx_shop_holds_account ON shop_holds(account_id, status);
+        """
+    )
 
 
 def _ensure_sport_tables(cur) -> None:

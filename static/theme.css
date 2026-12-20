@@ -8407,3 +8407,40 @@ html[data-theme="dark"] .pbr-line { stroke: #34d399; }
 html[data-theme="dark"] .pbr-net, html[data-theme="dark"] .pbr-net-t { stroke: #e2e8f0; fill: #e2e8f0; }
 html[data-theme="dark"] .pbr-t { fill: #6ef0cf; }
 html[data-theme="dark"] .pbr-k { fill: #c4b5fd; }
+
+/* §53 Đợt 3 — Shop gần sân + KiotViet (mẫu SH1–SH4; 20/12/2026, công tắc shop_partners). */
+.sh-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sh-ad { flex: none; padding: 3px 10px; border-radius: 999px; background: #fff1cf; color: #7a5200; font-size: 12px; font-weight: 750; letter-spacing: 0; text-transform: none; }
+.sh-row { align-items: center; }
+.sh-price { flex: none; font-size: 16px; font-weight: 800; color: var(--text); white-space: nowrap; }
+.sh-card { display: flex; gap: 14px; align-items: flex-start; padding: 16px; margin: 0 0 12px; border-radius: 22px; background: var(--glass-strong, #fff); }
+.sh-card-ico { flex: none; width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; background: linear-gradient(160deg, #ffe7cc, #fff4e3); }
+.sh-card-ico .ico { width: 34px; height: 34px; }
+.sh-card b { display: block; font-size: 17px; line-height: 1.3; }
+.sh-card small { display: block; margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.sh-card em { display: block; margin-top: 6px; font-style: normal; font-size: 12.5px; font-weight: 750; color: #9a6700; }
+.sh-card .sh-seller { margin-top: 4px; }
+.sh-item { align-items: center; }
+.sh-item .court-stepper { flex: none; }
+.sh-pick { position: relative; }
+.sh-pick .ios-text { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+.sh-pick select { flex: none; width: auto !important; max-width: 62%; min-height: 0 !important; height: auto !important; appearance: none; -webkit-appearance: none; border: 0 !important; box-shadow: none !important; background: transparent none !important; font: inherit; font-size: 16px !important; color: var(--text); text-align: right; text-align-last: right; padding: 0 2px !important; cursor: pointer; }
+.sh-item .court-step { background: var(--chip, #eef1f4); border: 0; color: var(--text); }
+.sh-item .court-step:disabled { opacity: 0.4; }
+.sh-who { display: grid; gap: 6px; padding: 10px 12px; }
+.sh-num { flex: none; width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; background: var(--mint-bg); color: var(--mint-text); font-weight: 800; }
+.sh-num.is-ok { background: var(--mint-bg); color: var(--mint-text); }
+.sh-num.is-no { background: #ffe1dc; color: #b3261e; }
+.sh-kv-form { display: grid; gap: 6px; padding: 10px 12px; }
+.sh-holds { margin-bottom: 12px; }
+.sh-empty { margin: 10px 14px; }
+html[data-theme="dark"] .sh-ad { background: rgba(251, 191, 36, 0.16); color: #fcd34d; }
+html[data-theme="dark"] .sh-card { background: rgba(255, 255, 255, 0.06); }
+html[data-theme="dark"] .sh-card-ico { background: rgba(251, 191, 36, 0.14); }
+html[data-theme="dark"] .sh-card em { color: #fcd34d; }
+html[data-theme="dark"] .sh-num.is-no { background: rgba(255, 111, 145, 0.16); color: #fda4af; }
+.sh-kv-form .sf-row, .sh-who .sf-row { display: grid; gap: 6px; padding: 6px 4px; border: 0; background: none; min-height: 0; }
+.sh-kv-form .sf-row small, .sh-who .sf-row small { font-size: 14px; font-weight: 650; color: var(--text-2); }
+.sh-kv-form input, .sh-who input { width: 100%; box-sizing: border-box; border: 0 !important; border-radius: 14px !important; background: var(--chip, #f0f2f4) !important; padding: 13px 16px !important; font-size: 16px !important; color: var(--text); box-shadow: none !important; }
+#modal-shop-kv .ios-row b { font-weight: 600; }
+html[data-theme="dark"] .sh-kv-form input, html[data-theme="dark"] .sh-who input { background: rgba(255, 255, 255, 0.08) !important; }
