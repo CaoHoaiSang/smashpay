@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
+import api.company_cover as company_cover
 import api.cost_lock as cost_lock
 import api.pay_marks as pay_marks
 from api.paycodes import attach_settlement_codes
@@ -275,6 +276,7 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
     else:
         passes_here = session_pass_uses(cur, group_id, [session_id]).get(session_id, [])
         shuttle_counts = session_match_counts(cur, group_id, [session]).get(session_id)
+    company_in = company_cover.company_input(cur, group_id, session, participants, expenses)
     summary = calculate_session_summary(
         participants,
         expenses,
@@ -284,9 +286,13 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
         guest_exact=bool(session.get("guest_exact")),
         pass_uses=passes_here,
         shuttle_matches=shuttle_counts,
+        company=company_in,
     )
 
-    rounds = session_rounding(cur, session, group_rounds(cur, group_id), _money_moved(cur, session_id), locked)
+    money_moved = _money_moved(cur, session_id)
+    company_cover.pin(cur, session, summary.get("company"), money_moved or locked or bool(session.get("closed_at")) or bool(session.get("fund_applied_at")))
+    session["company"] = company_cover.view(cur, group_id, summary.get("company"), {int(p["id"]): p.get("name", "") for p in participants}, session)
+    rounds = session_rounding(cur, session, group_rounds(cur, group_id), money_moved, locked)
     exact_amounts = round_transfers(summary["transfers"], rounds)
     session["rounds"] = rounds
 
@@ -330,6 +336,7 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
             guest_exact=bool(session.get("guest_exact")),
             pass_uses=passes_here,
             shuttle_matches=shuttle_counts,
+            company=company_in,
         )
         exact_amounts = round_transfers(rest["transfers"], rounds)
         want = Counter((tr["from_member_id"], tr["to_member_id"], tr["amount"]) for tr in rest["transfers"])
@@ -700,6 +707,10 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             shuttle_matches=frozen_matches(frozen_by_session[session_id])
             if session_id in frozen_by_session
             else shuttle_counts.get(session_id),
+            company=company_cover.company_input(cur, group_id, session, participants.get(session_id, []), session_expenses),
+        )
+        company_cover.pin(
+            cur, session, summary.get("company"), session_id in moved or is_locked(session) or bool(session.get("closed_at")) or bool(session.get("fund_applied_at"))
         )
         rounds = session_rounding(cur, session, group_round, session_id in moved, is_locked(session))
         round_transfers(summary["transfers"], rounds)

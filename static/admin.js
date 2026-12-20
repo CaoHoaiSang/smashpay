@@ -53,6 +53,11 @@
       title: "Sân đối tác",
       sub: () => `Sân trống giờ chót · tháng ${Number((adminState.today || vnToday()).slice(5, 7))}${adminState.courts && !adminState.courts.enabled ? " · công tắc đang tắt" : ""}`,
     },
+    company: {
+      back: "Hôm nay",
+      title: "Gói doanh nghiệp",
+      sub: () => "CLB của công ty · công ty trả tiền gói",
+    },
     partners: {
       back: "Hôm nay",
       title: "Đối tác",
@@ -559,6 +564,7 @@
       loadCourtsAdmin();
       loadShopsAdmin();
       loadPartnersAdmin();
+      loadCompanyAdmin();
       const [pro, ads, redemptions, keo, payReports, league] = await Promise.all([
         adminFetch("/api/admin/pro"),
         adminFetch("/api/admin/ad-requests"),
@@ -836,6 +842,10 @@
       adminState.courtOpen = 0;
       loadCourtsAdmin();
     }
+    if (id === "company") {
+      adminState.coOpen = 0;
+      loadCompanyAdmin();
+    }
     if (id === "partners" || id === "pages") {
       adminState.ptRotate = false;
       adminState.ptNew = false;
@@ -957,6 +967,7 @@
         <button type="button" class="ag-job ag-job-main" data-admin-page="groupbuy"><span class="ag-job-ico is-mint">${iconImg("tube")}</span>
           <span class="ag-job-text"><b>Mua chung cầu</b><small>${rndSub}</small></span><span class="ag-job-chev" aria-hidden="true">›</span></button>
         ${partnersJobRowHtml()}
+        ${companyJobRowHtml()}
         ${courtsJobRowHtml()}
         ${shopsJobRowHtml()}
       </div>`;
@@ -1596,6 +1607,95 @@
     return false;
   }
 
+  // ----- Đợt 3: Gói doanh nghiệp (DN5) -----
+  const COMPANY_TAG = { asked: ["is-wait", "Báo giá"], trial: ["is-ok", "Dùng thử"], active: ["is-ok", "Đang dùng"], off: ["", "Đã tắt"] };
+
+  async function loadCompanyAdmin() {
+    try {
+      adminState.company = await adminFetch("/api/admin/company-plans");
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    if (adminState.page === "company" || adminState.tab === "todo") renderTodoPanel();
+  }
+
+  function companyJobRowHtml() {
+    const d = adminState.company;
+    if (!d) return "";
+    const asked = d.plans.filter((p) => p.status === "asked").length;
+    return `<button type="button" class="ag-job ag-job-main" data-admin-page="company"><span class="ag-job-ico is-sky">${iconImg("office")}</span>
+      <span class="ag-job-text"><b>Gói doanh nghiệp</b><small>${escapeHtml(`${d.using} CLB đang dùng${d.enabled ? "" : " · công tắc đang tắt"}`)}</small></span>${asked ? `<span class="ag-tag is-wait">Báo giá ${asked}</span>` : ""}<span class="ag-job-chev" aria-hidden="true">›</span></button>`;
+  }
+
+  function companyPageHtml() {
+    const d = adminState.company;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const off = d.enabled ? "" : '<p class="ag-note">Công tắc “Gói doanh nghiệp” đang tắt (Cài đặt → Công tắc tính năng) — chưa nhóm nào thấy, chưa cho dùng thử được.</p>';
+    const rows = d.plans
+      .map((p) => {
+        const [cls, text] = COMPANY_TAG[p.status] || ["", p.status];
+        const open = adminState.coOpen === p.group_id;
+        const acts = [
+          p.status !== "trial" ? `<button type="button" class="ag-pill ag-go" data-co-act="trial" data-co-id="${p.group_id}">Cho dùng thử 30 ngày</button>` : "",
+          p.status !== "active" ? `<button type="button" class="ag-pill" data-co-act="active" data-co-id="${p.group_id}" ${d.invoice_ready ? "" : "disabled"}>Đang dùng (có hoá đơn)</button>` : "",
+          p.status !== "off" ? `<button type="button" class="ag-pill" data-co-act="off" data-co-id="${p.group_id}">Tắt</button>` : "",
+        ].join("");
+        return `<button type="button" class="ag-job" data-co-open="${p.group_id}"><span class="ag-sqav ag-sq${p.group_id % 5}" aria-hidden="true">${escapeHtml(w2Initials(p.company))}</span>
+          <span class="ag-job-text"><b>${escapeHtml(p.company)}</b><small>${escapeHtml(`${p.group} · ${p.employees}/${p.regulars} nhân viên · ${p.mode_text}`)}</small></span><span class="ag-tag ${cls}">${text}</span></button>
+          ${
+            open
+              ? `<div class="ag-tube-detail"><ul class="ag-ct-checks">
+                  <li>${escapeHtml(p.status === "trial" ? `Dùng thử tới ${p.trial_until}` : p.status === "active" ? "Đang dùng gói trả tiền" : p.status === "off" ? "Đã tắt" : "Trưởng nhóm vừa hỏi — gọi báo giá, gửi mẫu hợp đồng")}</li>
+                  <li>${escapeHtml(p.month_cap ? `Tối đa ${p.month_cap.toLocaleString("vi-VN")}đ mỗi tháng` : "Không đặt mức tối đa mỗi tháng")}</li>
+                  ${p.enabled ? "" : '<li class="is-w">Trưởng nhóm đang tắt “Công ty hỗ trợ”</li>'}
+                </ul><div class="ag-check-act ag-ct-act">${acts}</div></div>`
+              : ""
+          }`;
+      })
+      .join("");
+    return `<div class="ag-subpage">${off}
+      <div class="ag-kpis ag-w2-kpis"><div class="ag-kpi ag-glass"><small>Đang dùng</small><b>${d.using}</b><em>${d.trials} dùng thử · ${d.paid} trả tiền</em></div>
+        <div class="ag-kpi ag-glass"><small>Nhân viên</small><b>${d.employees}</b><em>đã đồng ý có tên</em></div></div>
+      <h3 class="ag-section-title">Trước khi bán</h3>
+      <div class="ag-jobs ag-w2-pad"><ul class="ag-ct-checks">
+        <li>Giá gói: ${d.price.toLocaleString("vi-VN")}đ/tháng mỗi CLB</li>
+        <li>Mẫu hợp đồng với công ty</li>
+        <li class="${d.invoice_ready ? "" : "is-x"}">Hoá đơn: ${d.invoice_ready ? "đã xuất được" : "cần hộ kinh doanh hoặc công ty để xuất"}</li>
+      </ul></div>
+      <h3 class="ag-section-title">Yêu cầu · ${d.plans.length}</h3>
+      <div class="ag-jobs">${rows || '<p class="ag-note">Chưa có CLB nào hỏi.</p>'}</div>
+      <p class="ag-job-foot">Công ty trả tiền gói cho SmashPay; tiền sân công ty hỗ trợ đi thẳng từ công ty tới thủ quỹ CLB, SmashPay không giữ. Chưa xuất được hoá đơn thì chỉ cho dùng thử.</p>
+    </div>`;
+  }
+
+  function onCompanyAdminClick(e) {
+    if (adminState.page !== "company") return false;
+    const t = e.target;
+    const act = t.closest("[data-co-act]");
+    if (act) {
+      const a = act.dataset.coAct;
+      if (a === "off" && !confirm("Tắt gói doanh nghiệp của nhóm này? Từ buổi sau mọi người chia như thường; buổi đã chốt giữ nguyên.")) return;
+      act.disabled = true;
+      adminFetch(`/api/admin/company-plans/${act.dataset.coId}/${a}`, { method: "POST", body: "{}" })
+        .then((d) => {
+          adminState.company = d;
+          renderTodoPanel();
+        })
+        .catch((err) => {
+          act.disabled = false;
+          showAdminError(err.message);
+        });
+      return;
+    }
+    const row = t.closest("[data-co-open]");
+    if (row) {
+      const id = Number(row.dataset.coOpen);
+      adminState.coOpen = adminState.coOpen === id ? 0 : id;
+      return renderTodoPanel();
+    }
+    return false;
+  }
+
   function onCourtsAdminClick(e) {
     if (adminState.page !== "courts") return false;
     const t = e.target;
@@ -2187,7 +2287,7 @@
   function renderTodoPanel() {
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
-    if (["tubes", "challenge", "groupbuy", "courts", "shops", "partners", "pages"].includes(adminState.page)) {
+    if (["tubes", "challenge", "groupbuy", "courts", "shops", "partners", "pages", "company"].includes(adminState.page)) {
       panel.innerHTML =
         adminState.page === "tubes"
           ? tubesPageHtml()
@@ -2201,6 +2301,8 @@
           ? partnersPageHtml()
           : adminState.page === "pages"
           ? pagesPageHtml()
+          : adminState.page === "company"
+          ? companyPageHtml()
           : groupBuyPageHtml();
       updateAdminHeading();
       return;
@@ -4919,6 +5021,7 @@
       if (onCourtsAdminClick(e) !== false) return;
       if (onShopsAdminClick(e) !== false) return;
       if (onPartnersAdminClick(e) !== false) return;
+      if (onCompanyAdminClick(e) !== false) return;
       if (onWave2AdminClick(e) !== false) return;
       const tubeBtn = e.target.closest("[data-tube-act]");
       if (tubeBtn) return tubeAct(tubeBtn);

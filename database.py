@@ -231,6 +231,7 @@ def init_db() -> None:
         _ensure_sport_tables(cur)
         _ensure_shop_tables(cur)
         _ensure_partner_page_columns(cur)
+        _ensure_company_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -395,6 +396,45 @@ def _ensure_evidence_columns(cur) -> None:
         cur.execute("ALTER TABLE league_awards ADD COLUMN approved_at TEXT DEFAULT NULL")
         cur.execute("UPDATE league_awards SET approved_at = created_at")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_checkins_device_hash ON session_checkins(device_hash)")
+
+
+def _ensure_company_tables(cur) -> None:
+    """Đợt 3 (mẫu DN1–DN5): gói doanh nghiệp, behind features.company_plan (off).
+
+    company_plans: one per group — the company, how much of the court it pays, the monthly cap,
+    which club member it pays back, HR's read-only link, and SmashPay's side (asked → trial →
+    active). company_members: each player's own answer "Mình là nhân viên" (login needed; only
+    those names reach HR). sessions.company_cover: the parts pinned when the evening was closed."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS company_plans (
+            group_id INTEGER PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+            company TEXT NOT NULL DEFAULT '',
+            mode TEXT NOT NULL DEFAULT 'half_court',
+            amount INTEGER NOT NULL DEFAULT 0,
+            month_cap INTEGER NOT NULL DEFAULT 0,
+            receiver_member_id INTEGER DEFAULT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            hr_token TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL DEFAULT 'asked',
+            starts_on TEXT NOT NULL DEFAULT '',
+            trial_until TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS company_members (
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+            account_id INTEGER NOT NULL,
+            answer TEXT NOT NULL DEFAULT 'employee',
+            answered_at TEXT NOT NULL,
+            PRIMARY KEY (group_id, member_id)
+        );
+        """
+    )
+    cur.execute("PRAGMA table_info(sessions)")
+    if "company_cover" not in {r[1] for r in cur.fetchall()}:
+        cur.execute("ALTER TABLE sessions ADD COLUMN company_cover TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_partner_page_columns(cur) -> None:

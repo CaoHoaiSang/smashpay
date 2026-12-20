@@ -1754,6 +1754,7 @@ const NO_HISTORY_MODALS = new Set([
   "modal-court-page",
   "modal-shop-page",
   "modal-partner-page",
+  "modal-company-report",
 ]);
 {
   // Other code rewrites the address with replaceState({}): keep this entry's depth.
@@ -2663,7 +2664,10 @@ function setGroupSub(sub, opts = {}) {
     .querySelectorAll("[data-group-sub]")
     .forEach((b) => b.setAttribute("aria-selected", b.dataset.groupSub === navState.groupSub ? "true" : "false"));
   GROUP_SUBS.forEach((s) => document.getElementById(`group-pane-${s}`)?.classList.toggle("hidden", !all && s !== navState.groupSub));
-  if (navState.groupSub === "setup" && state.group) renderMovedNote();
+  if (navState.groupSub === "setup" && state.group) {
+    renderMovedNote();
+    loadCompany();
+  }
   if (opts.toTop) {
     // Scrolled down inside one tab: the next one starts at its top, right under the tab bar.
     const pane = document.getElementById(`group-pane-${navState.groupSub}`);
@@ -4322,6 +4326,8 @@ async function initApp() {
   if (shopToken) openShopPage(shopToken);
   const partnerToken = new URLSearchParams(window.location.search).get("doitac");
   if (partnerToken) openPartnerPage(partnerToken);
+  const companyToken = new URLSearchParams(window.location.search).get("congty");
+  if (companyToken) openCompanyReport(companyToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -32942,12 +32948,15 @@ function renderSdCollectMore(c) {
   const box = document.getElementById("sd-collect-more");
   if (!box) return;
   const fund = groupFeatureOn("fund") && sdSheetHasContent("session-fund-box");
-  box.innerHTML = fund
-    ? `<button type="button" class="ios-row sd-cost-row" data-sd-fund>
+  const company = companySessionRowHtml(c);
+  box.innerHTML =
+    company +
+    (fund
+      ? `<button type="button" class="ios-row sd-cost-row" data-sd-fund>
         <span class="ios-ico is-rose">${iconImg("piggy")}</span>
         <span class="ios-text"><b>Quỹ nhóm</b><small>Trừ quỹ cho buổi này</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`
-    : "";
-  box.classList.toggle("hidden", !fund);
+      : "");
+  box.classList.toggle("hidden", !fund && !company);
 }
 
 function sdPayStatusHtml(s, viaFund, can = canMarkTo(s.to_member_id)) {
@@ -33383,10 +33392,12 @@ function sdDockModel(c) {
     // L5: a member phone that cannot write costs only reads where the evening stands.
     const total = can ? sdPlanned(c) : Number(c.summary?.total_spent || 0);
     if (!total || !people) return null;
-    const per = Math.round(total / people / 1000) * 1000;
-    if (!can) return { act: "", info: true, text: "Chưa chốt", small: `· dự tính ~${vnd(per)}/người` };
+    let per = `~${vnd(Math.round(total / people / 1000) * 1000)}/người`;
+    // Gói doanh nghiệp: employees pay less than guests, so one figure per head would mislead.
+    if (c.session.company) per = `công ty trả ${vndShort(c.session.company.total)}`;
+    if (!can) return { act: "", info: true, text: "Chưa chốt", small: `· dự tính ${per}` };
     const again = c.session.chot_total != null; // "Mở lại chi phí" earlier: the group was told once
-    return { act: "chot", text: sdState.busy ? "Đang chốt…" : again ? "Chốt lại & gửi vào Zalo" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ~${vnd(per)}/người` };
+    return { act: "chot", text: sdState.busy ? "Đang chốt…" : again ? "Chốt lại & gửi vào Zalo" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ${per}` };
   }
   if (sdState.sendFor === c.session.id) return { act: "send", text: "Gửi vào nhóm Zalo" };
   const unpaid = (c.settlements || []).filter((s) => !s.is_paid);
@@ -39654,4 +39665,445 @@ async function reportChallengeCode(challengeId) {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-ch-report]");
   if (b) reportChallengeCode(Number(b.dataset.chReport));
+});
+
+// =========================================
+// Đợt 3 — Gói doanh nghiệp: công ty hỗ trợ tiền sân (mẫu DN1–DN4, công tắc company_plan)
+// =========================================
+// The company pays part of the court for employees who said so themselves (DN2, login + their
+// name approved in the group). That part is owed to one club member at the end of the month and
+// paid by HR from a read-only report (DN4) — nobody transfers it in the app, SmashPay never holds it.
+
+const companyState = { data: null, gid: 0, at: 0, draft: null, busy: false, report: null, token: "", month: "" };
+const COMPANY_MODES = [
+  ["half_court", "50% tiền sân"],
+  ["per_session", "Số tiền / buổi"],
+  ["full_court", "Cả tiền sân"],
+];
+
+function companyOn() {
+  return Boolean(state.monetization?.features?.company_plan);
+}
+
+async function loadCompany(force = false) {
+  if (!companyOn() || !state.group) {
+    companyState.data = null;
+    renderCompanyRow();
+    return null;
+  }
+  if (!force && companyState.gid === state.group.id && Date.now() - companyState.at < 60000) return companyState.data;
+  try {
+    const d = await api("/api/group/company");
+    companyState.data = d.enabled ? d : null;
+    companyState.gid = state.group.id;
+    companyState.at = Date.now();
+  } catch (_) {
+    companyState.data = null;
+  }
+  renderCompanyRow();
+  maybeAskCompany();
+  return companyState.data;
+}
+
+function companyAnswerText(a) {
+  return a === "employee" ? "Bạn: nhân viên" : a === "guest" ? "Bạn: khách" : "Bạn chưa trả lời";
+}
+
+function renderCompanyRow() {
+  const box = document.getElementById("company-row");
+  if (!box) return;
+  const d = companyState.data;
+  const p = d?.plan;
+  const show = d && (d.can_edit || (p && p.on));
+  box.classList.toggle("hidden", !show);
+  if (!show) return (box.innerHTML = "");
+  const sub = p
+    ? d.can_edit
+      ? `${p.company} · ${p.mode_text} · ${p.employees}/${p.regulars} nhân viên`
+      : `${p.company} trả ${p.mode_text} cho nhân viên · ${companyAnswerText(d.me?.answer)}`
+    : "Công ty trả một phần tiền sân cho nhân viên chơi trong CLB";
+  box.innerHTML = `<button type="button" class="ios-row" data-company-open><span class="ios-ico is-sky">${iconImg("office")}</span>
+    <span class="ios-text"><b>${p && !d.can_edit ? `${escapeHtml(p.company)} hỗ trợ` : "Công ty hỗ trợ"}</b><small>${escapeHtml(sub)}</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+}
+
+function maybeAskCompany() {
+  const d = companyState.data;
+  const p = d?.plan;
+  if (!p || !p.on || !d.me?.member_id || d.me.answer) return;
+  const key = `smashpay.companyAsk.${state.group?.id}`;
+  try {
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, "1");
+  } catch (_) {
+    return;
+  }
+  if (document.querySelector(".modal-backdrop:not(.hidden)")) return;
+  openCompanyMe();
+}
+
+function openCompany() {
+  const d = companyState.data;
+  if (!d) return;
+  if (!d.can_edit) return openCompanyMe();
+  const p = d.plan || {};
+  companyState.draft = {
+    company: p.company || "",
+    mode: p.mode || "half_court",
+    amount: p.amount || 0,
+    month_cap: p.month_cap || 0,
+    receiver_member_id: p.receiver_member_id || (state.members || []).find((m) => m.is_regular)?.id || null,
+    enabled: p.enabled !== false,
+  };
+  openModal("modal-company");
+  renderCompany();
+}
+
+function renderCompany() {
+  const d = companyState.data;
+  const p = d?.plan;
+  const f = companyState.draft;
+  const body = document.getElementById("company-body");
+  const foot = document.getElementById("company-foot");
+  if (!d || !f || !body) return;
+  const members = (state.members || []).filter((m) => m.is_active !== 0);
+  const chips = COMPANY_MODES.map(([k, label]) => `<button type="button" class="advisor-chip${f.mode === k ? " active" : ""}" data-co-mode="${k}">${label}</button>`).join("");
+  const status = !p
+    ? ""
+    : p.status === "trial"
+    ? w2Row("office", "sf-sky", `Dùng thử tới ${dmText(p.trial_until)}`, `Sau đó ${vnd(p.price)}/tháng · công ty trả, có hoá đơn`, w2St("ok", "Đang dùng"))
+    : p.status === "active"
+    ? w2Row("office", "sf-sky", "Gói doanh nghiệp", `${vnd(p.price)}/tháng · công ty trả, có hoá đơn`, w2St("ok", "Đang dùng"))
+    : p.status === "off"
+    ? w2Row("office", "sf-sky", "Gói doanh nghiệp đã tắt", "Nhắn SmashPay để bật lại", w2St("no", "Đã tắt"))
+    : w2Row("office", "sf-sky", "Chờ SmashPay báo giá", `${vnd(p.price)}/tháng · công ty trả, có hoá đơn · SmashPay sẽ liên hệ`, w2St("wait", "Báo giá"));
+  body.innerHTML = `
+    <div class="sh-card co-card"><span class="sh-card-ico co-ico">${iconImg("office")}</span><div>
+      <label class="co-name"><input data-co-field="company" maxlength="80" value="${escapeHtml(f.company)}" placeholder="Tên công ty, VD: Công ty ABC" /></label>
+      <small>Hỗ trợ tiền sân cho nhân viên chơi trong CLB</small></div></div>
+    <div class="sf-h">Công ty trả</div>
+    <div class="advisor-chips co-chips">${chips}</div>
+    <div class="ios-list">
+      ${
+        f.mode === "per_session"
+          ? `<label class="ios-row"><span class="ios-ico is-mint">${iconImg("court-clock")}</span><span class="ios-text"><b>Mỗi buổi, mỗi nhân viên</b><small>Không quá phần sân của người đó</small></span>
+              <input class="co-money" data-co-field="amount" inputmode="numeric" value="${f.amount ? Number(f.amount).toLocaleString("vi-VN") : ""}" placeholder="40.000" /><span class="co-unit">đ</span></label>`
+          : ""
+      }
+      <label class="ios-row"><span class="ios-ico is-rose">${iconImg("piggy")}</span><span class="ios-text"><b>Tối đa mỗi tháng</b><small>Quá mức thì nhân viên chia như thường</small></span>
+        <input class="co-money" data-co-field="month_cap" inputmode="numeric" value="${f.month_cap ? Number(f.month_cap).toLocaleString("vi-VN") : ""}" placeholder="Không giới hạn" /><span class="co-unit">đ</span></label>
+      ${p ? `<div class="ios-row"><span class="ios-ico is-mint">${iconImg("pairs")}</span><span class="ios-text"><b>Nhân viên đã xác nhận</b><small>${p.employees} người · khách trả đủ như thường</small></span><span class="co-val">${p.employees}/${p.regulars}</span></div>` : ""}
+      <label class="ios-row sh-pick"><span class="ios-ico is-sky">${iconImg("bank")}</span><span class="ios-text"><b>Tiền công ty trả về cho</b><small>Người ứng tiền sân · cuối tháng</small></span>
+        <select data-co-field="receiver_member_id" aria-label="Người nhận tiền công ty">${members
+          .map((m) => `<option value="${m.id}" ${Number(f.receiver_member_id) === Number(m.id) ? "selected" : ""}>${escapeHtml(m.name)}</option>`)
+          .join("")}</select><span class="ios-chev" aria-hidden="true">›</span></label>
+    </div>
+    ${
+      p
+        ? `<div class="sf-h">Phòng nhân sự</div><div class="ios-list">
+            ${w2Row("chart", "sf-lilac", "Link báo cáo tháng", "Chỉ xem: buổi, nhân viên đi, phần công ty trả", "", "data-co-link")}
+            ${w2Row("replay", "sf-warn", "Đổi link", "Link cũ hết dùng ngay", "", "data-co-rotate")}
+          </div>
+          <div class="sf-h">Gói doanh nghiệp</div><div class="sf-group">${status}</div>
+          <label class="ios-row co-toggle"><span class="ios-text"><b>Bật “Công ty hỗ trợ”</b><small>Tắt thì từ buổi sau mọi người chia như thường</small></span>
+            <input type="checkbox" class="sf-switch" data-co-field="enabled" ${f.enabled ? "checked" : ""} /></label>`
+        : ""
+    }
+    <p class="sf-note">Chỉ Trưởng nhóm sửa được. Tắt “Công ty hỗ trợ” thì từ buổi sau mọi người chia như thường; buổi đã chốt giữ nguyên. Chỉ nhân viên tự bấm “Mình là nhân viên” mới có tên trong báo cáo.</p>`;
+  foot.innerHTML = `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-co-save ${companyState.busy ? "disabled" : ""}>${p ? "Lưu" : "Gửi SmashPay báo giá"}</button>`;
+}
+
+async function saveCompany() {
+  const f = companyState.draft;
+  if (!f || companyState.busy) return;
+  if (f.company.trim().length < 2) return showToast("Ghi tên công ty trước nhé");
+  companyState.busy = true;
+  renderCompany();
+  try {
+    const d = await api("/api/group/company", {
+      method: "PUT",
+      body: JSON.stringify({ ...f, company: f.company.trim(), amount: Number(f.amount) || 0, month_cap: Number(f.month_cap) || 0, receiver_member_id: Number(f.receiver_member_id) || null }),
+    });
+    const first = !companyState.data?.plan;
+    companyState.data = d;
+    companyState.at = Date.now();
+    renderCompanyRow();
+    if (first) {
+      closeModal("modal-company");
+      showToast("Đã gửi SmashPay\nSmashPay báo giá rồi bật dùng thử cho nhóm");
+    } else {
+      showToast("Đã lưu");
+      if (state.current) reloadCurrentSessionQuietly();
+    }
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    companyState.busy = false;
+    renderCompany();
+  }
+}
+
+// DN2 — "Bạn có phải nhân viên ABC?"
+function openCompanyMe() {
+  const d = companyState.data;
+  if (!d?.plan) return;
+  openModal("modal-company-me");
+  renderCompanyMe();
+}
+
+function renderCompanyMe() {
+  const d = companyState.data;
+  const p = d?.plan;
+  const body = document.getElementById("company-me-body");
+  const foot = document.getElementById("company-me-foot");
+  if (!p || !body) return;
+  const me = d.me || {};
+  const yes = (t, s) => `<div class="ios-row"><span class="sh-num is-ok">✓</span><span class="ios-text"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span></div>`;
+  const no = (t) => `<div class="ios-row"><span class="sh-num is-no">✕</span><span class="ios-text"><b>${t}</b></span></div>`;
+  body.innerHTML = `
+    <div class="sh-card co-card"><span class="sh-card-ico co-ico">${iconImg("office")}</span><div>
+      <b>${escapeHtml(p.company)} trả ${escapeHtml(p.mode_text)} cho nhân viên</b><small>Bạn có phải nhân viên ${escapeHtml(p.company)}?</small></div></div>
+    <div class="sf-h">Phòng nhân sự ${escapeHtml(p.company)} sẽ thấy</div>
+    <div class="ios-list">
+      ${yes(`Tên bạn: ${escapeHtml(me.login_name || "tên đăng nhập của bạn")}`, "Đổi ở Hồ sơ của tôi")}
+      ${yes("Số buổi bạn đi trong tháng", "Và buổi nào có điểm danh QR")}
+      ${yes("Phần công ty trả cho bạn", "")}
+    </div>
+    <div class="sf-h">Không thấy</div>
+    <div class="ios-list">${no("Số tài khoản, tiền bạn nợ ai")}${no("Trận đấu, điểm, trình độ, Tin của nhóm")}</div>
+    ${
+      !me.logged_in
+        ? `<div class="w2-pay">Đăng nhập trước nhé — phòng nhân sự cần biết đúng là bạn.</div>`
+        : !me.member_id
+        ? `<div class="w2-pay">Nhận tên của bạn trong nhóm trước (Trưởng nhóm duyệt) rồi trả lời nhé.</div>`
+        : me.answer
+        ? `<p class="sf-note">Bạn đang trả lời: <b>${me.answer === "employee" ? "Mình là nhân viên" : "Mình là khách"}</b>.</p>`
+        : ""
+    }
+    <p class="sf-note">Đổi ý lúc nào cũng được ở Nhóm → Cài đặt → ${escapeHtml(p.company)} hỗ trợ. Từ buổi sau bạn trả đủ phần sân, tên bạn không còn trong báo cáo.</p>`;
+  foot.innerHTML = !me.logged_in
+    ? `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-co-login>Đăng nhập</button>`
+    : !me.member_id
+    ? `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-co-claim>Nhận tên trong nhóm</button>`
+    : `<div class="ct-btn2 co-answer"><button type="button" class="btn btn-secondary" data-co-answer="guest">Mình là khách</button><button type="button" class="btn btn-primary btn-gradient" data-co-answer="employee">Mình là nhân viên</button></div>`;
+}
+
+async function answerCompany(answer) {
+  if (companyState.busy) return;
+  companyState.busy = true;
+  try {
+    companyState.data = await api("/api/group/company/me", { method: "POST", body: JSON.stringify({ answer }) });
+    companyState.at = Date.now();
+    renderCompanyRow();
+    closeModal("modal-company-me");
+    showToast(answer === "employee" ? "Đã ghi: bạn là nhân viên\nTừ buổi tới công ty trả phần của bạn" : "Đã ghi: bạn là khách");
+    if (state.current) reloadCurrentSessionQuietly();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    companyState.busy = false;
+  }
+}
+
+// DN3 — "Phần công ty trả" in an evening.
+function companySessionRowHtml(c) {
+  const co = c?.session?.company;
+  if (!co) return "";
+  return `<button type="button" class="ios-row sd-cost-row" data-co-part><span class="ios-ico is-sky">${iconImg("office")}</span>
+    <span class="ios-text"><b>${escapeHtml(co.company)} → ${escapeHtml(co.to_name)} ${vnd(co.total)}</b><small>Cuối tháng · không ai phải chuyển phần này</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+}
+
+function openCompanyPart() {
+  const c = state.current;
+  const co = c?.session?.company;
+  if (!co) return;
+  const sums = c.summary?.member_summaries || [];
+  const covered = sums.filter((m) => Number(co.covers[String(m.member_id)] || 0) > 0);
+  const others = sums.filter((m) => !co.covers[String(m.member_id)] && Number(m.consumed || 0) > 0);
+  const avg = (list, f) => (list.length ? Math.round(list.reduce((a, m) => a + f(m), 0) / list.length / 1000) * 1000 : 0);
+  const empNow = avg(covered, (m) => Number(m.consumed) - Number(co.covers[String(m.member_id)] || 0));
+  const empWas = avg(covered, (m) => Number(m.consumed));
+  const guestAvg = avg(others, (m) => Number(m.consumed));
+  const cats = c.summary?.category_totals || {};
+  const parts = [["court", "sân"], ["shuttle", "cầu"], ["drink", "nước"], ["snack", "bánh"]]
+    .filter(([k]) => Number(cats[k] || 0) > 0)
+    .map(([k, l]) => `${l} ${vndShort(cats[k])}`)
+    .join(" · ");
+  const paidCourt = (c.expenses || []).some((e) => e.category === "court" && Number(e.payer_id) === Number(co.to));
+  const cap = Number(co.month_cap || 0);
+  const pct = cap ? Math.min(100, Math.round((Number(co.month_used || 0) / cap) * 100)) : 0;
+  openModal("modal-company-part");
+  document.getElementById("company-part-body").innerHTML = `
+    <div class="np-tiles">
+      <div class="np-tile"><small>Tổng chi buổi</small><b>${vnd(c.summary?.total_spent || 0)}</b><em>${escapeHtml(parts)}</em></div>
+      <div class="np-tile"><small>Công ty trả</small><b>${vnd(co.total)}</b><em>${escapeHtml(`${companyModeText(co)} của ${covered.length} nhân viên`)}</em></div>
+    </div>
+    <div class="sf-h">Mỗi người</div>
+    <div class="ios-list">
+      <div class="ios-row"><span class="co-count">${covered.length}</span><span class="ios-text"><b>Nhân viên · ${covered.length} người</b><small>Mỗi người ~${vnd(empNow)} thay vì ~${vnd(empWas)}</small></span><span class="co-val">−${vnd(empWas - empNow)}</span></div>
+      ${others.length ? `<div class="ios-row"><span class="co-count is-guest">${others.length}</span><span class="ios-text"><b>${others.every((m) => m.is_guest) ? "Khách" : "Không phải nhân viên"} · ${others.length} người</b><small>Trả đủ ~${vnd(guestAvg)} như thường</small></span></div>` : ""}
+    </div>
+    <div class="sf-h">Công ty trả lại cho</div>
+    <div class="sf-group">
+      ${w2Row("bank", "sf-mint", `${escapeHtml(co.to_name)}${paidCourt ? " (ứng tiền sân)" : ""}`, "Cuối tháng, phòng nhân sự chuyển theo báo cáo", `<span class="co-val">${vnd(co.total)}</span>`)}
+      ${cap ? `<div class="co-month"><small>Tháng ${Number(String(co.month).slice(5, 7))}: ${vnd(co.month_used)} / ${vnd(cap)}</small><span class="sf-bar"><i style="width:${pct}%"></i></span></div>` : ""}
+    </div>
+    <p class="sf-note">Phần công ty trả là một dòng trong Thu tiền: “${escapeHtml(co.company)} → ${escapeHtml(co.to_name)} ${vnd(co.total)} · cuối tháng”. Không ai phải chuyển phần đó.</p>`;
+}
+
+function companyModeText(co) {
+  return co.mode === "full_court" ? "Cả tiền sân" : co.mode === "per_session" ? `${vnd(co.amount)}/buổi` : "50% tiền sân";
+}
+
+// DN4 — HR's read-only report (/?congty=<token>).
+async function openCompanyReport(token) {
+  companyState.token = String(token || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (!companyState.token) return;
+  openModal("modal-company-report");
+  document.getElementById("company-report-body").innerHTML = `<p class="muted small">Đang mở…</p>`;
+  await loadCompanyReport();
+}
+
+async function loadCompanyReport() {
+  const body = document.getElementById("company-report-body");
+  try {
+    const q = companyState.month ? `?month=${encodeURIComponent(companyState.month)}` : "";
+    const res = await fetch(`/api/public/company/${companyState.token}${q}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(errorDetail(data, "Không mở được báo cáo."));
+    companyState.report = data;
+    renderCompanyReport();
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function renderCompanyReport() {
+  const r = companyState.report;
+  const body = document.getElementById("company-report-body");
+  if (!r || !body) return;
+  const [y, m] = r.month.split("-");
+  const pays = r.pay_to
+    .map((p, i) => {
+      const bank = [p.bank_id, p.account_no ? `••${String(p.account_no).slice(-4)}` : ""].filter(Boolean).join(" ");
+      return `${w2Row("bank", "sf-mint", escapeHtml(p.name), escapeHtml([`Thủ quỹ CLB`, bank, `ND: ${p.note}`].filter(Boolean).join(" · ")), `<span class="co-val">${vnd(p.amount)}</span>`)}
+        <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-cr-copy="${i}">Chép thông tin</button>${
+          p.account_no && p.bank_id ? `<button type="button" class="btn btn-primary btn-sm" data-cr-qr="${i}">Mã QR chuyển khoản</button>` : ""
+        }</div>`;
+    })
+    .join("");
+  const people = r.people
+    .map(
+      (p, i) => `<div class="ios-row"><span class="co-init co-sq${i % 5}">${escapeHtml(initials(p.name))}</span><span class="ios-text"><b>${escapeHtml(p.name)}</b><small>${p.sessions} buổi · ${p.qr} có điểm danh QR</small></span><span class="co-val">${vnd(p.amount)}</span></div>`
+    )
+    .join("");
+  body.innerHTML = `
+    <p class="co-kicker">${escapeHtml(r.company)} · gửi phòng nhân sự</p>
+    <h2 class="co-month-title">Tháng ${Number(m)}/${y}</h2>
+    <p class="co-sub">CLB ${escapeHtml(r.group)}</p>
+    <div class="np-tiles">
+      <div class="np-tile"><small>Buổi chơi</small><b>${r.sessions}</b><em>${escapeHtml(r.usual_days.length ? `${r.usual_days.join(", ")} hằng tuần` : "trong tháng")}</em></div>
+      <div class="np-tile"><small>Nhân viên đi</small><b>${r.employees}</b><em>đã đồng ý có tên</em></div>
+      <div class="np-tile"><small>Tổng tiền sân</small><b>${vnd(r.court_total)}</b><em>${r.sessions} buổi</em></div>
+      <div class="np-tile"><small>Công ty trả</small><b>${vnd(r.total)}</b><em>${r.month_cap ? `tối đa ${vnd(r.month_cap)}` : escapeHtml(r.mode_text)}</em></div>
+    </div>
+    ${pays ? `<div class="sf-h">Chuyển cho</div><div class="sf-group">${pays}</div>` : ""}
+    <div class="sf-h">Nhân viên · ${r.employees}</div>
+    <div class="ios-list">${people || '<p class="sf-note sh-empty">Tháng này chưa có buổi nào công ty trả.</p>'}</div>
+    <div class="ct-btn2 np-btns"><button type="button" class="btn btn-secondary btn-sm" data-cr-csv>Tải Excel</button><button type="button" class="btn btn-secondary btn-sm" data-cr-print>Tải PDF</button></div>
+    <p class="sf-note">Chỉ nhân viên đã đồng ý có tên ở đây. Không có số tài khoản, công nợ hay tiền riêng của nhân viên. Link chỉ xem, Trưởng nhóm đổi được.</p>`;
+}
+
+function initials(name) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] || "") + (parts.length > 1 ? parts[parts.length - 1][0] : parts[0]?.[1] || "")).toUpperCase();
+}
+
+function companyReportQr(i) {
+  const p = companyState.report?.pay_to?.[i];
+  if (!p) return;
+  const url = buildVietQrUrl({ bankId: p.bank_id, accountNo: p.account_no, amount: p.amount, addInfo: p.note });
+  const box = document.querySelector(`#modal-company-report [data-cr-qr="${i}"]`)?.closest(".ct-btn2");
+  if (!box || box.nextElementSibling?.classList.contains("co-qr")) return;
+  box.insertAdjacentHTML("afterend", `<div class="co-qr"><img src="${url}" alt="Mã QR chuyển khoản" />${nameCheckHtml(p.account_name || p.name)}</div>`);
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (t.closest("[data-company-open]")) return openCompany();
+  if (t.closest("[data-co-part]")) return openCompanyPart();
+  if (t.closest("#modal-company")) {
+    const mode = t.closest("[data-co-mode]");
+    if (mode && companyState.draft) {
+      companyState.draft.mode = mode.dataset.coMode;
+      return renderCompany();
+    }
+    if (t.closest("[data-co-save]")) return saveCompany();
+    if (t.closest("[data-co-link]")) {
+      const link = `${location.origin}/?congty=${companyState.data?.plan?.hr_token}`;
+      copySilently(link);
+      return showToast("Đã chép link báo cáo\nChỉ gửi cho phòng nhân sự");
+    }
+    if (t.closest("[data-co-rotate]")) {
+      if (!confirm("Đổi link báo cáo? Link cũ hết dùng ngay.")) return;
+      return api("/api/group/company/rotate", { method: "POST" })
+        .then((d) => {
+          companyState.data = d;
+          renderCompany();
+          showToast("Đã đổi link — gửi link mới cho phòng nhân sự");
+        })
+        .catch((err) => showToast(err.message));
+    }
+  }
+  if (t.closest("#modal-company-me")) {
+    const a = t.closest("[data-co-answer]");
+    if (a) return answerCompany(a.dataset.coAnswer);
+    if (t.closest("[data-co-login]")) {
+      closeModal("modal-company-me");
+      return openLogin("account");
+    }
+    if (t.closest("[data-co-claim]")) {
+      closeModal("modal-company-me");
+      return offerClaim(true);
+    }
+  }
+  if (t.closest("#modal-company-report")) {
+    const copy = t.closest("[data-cr-copy]");
+    if (copy) {
+      const p = companyState.report.pay_to[Number(copy.dataset.crCopy)];
+      copySilently([`Ngân hàng: ${p.bank_id}`, `Số tài khoản: ${p.account_no}`, `Chủ tài khoản: ${p.account_name}`, `Số tiền: ${vnd(p.amount)}`, `Nội dung: ${p.note}`].join("\n"));
+      return showToast("Đã chép thông tin chuyển khoản");
+    }
+    const qr = t.closest("[data-cr-qr]");
+    if (qr) return companyReportQr(Number(qr.dataset.crQr));
+    if (t.closest("[data-cr-csv]")) {
+      const q = companyState.month ? `?month=${encodeURIComponent(companyState.month)}` : "";
+      window.location.href = `/api/public/company/${companyState.token}/report.csv${q}`;
+      return;
+    }
+    if (t.closest("[data-cr-print]")) {
+      // "Tải PDF": the phone's own print sheet saves it as PDF; only the report is printed.
+      document.body.classList.add("co-printing");
+      window.print();
+      setTimeout(() => document.body.classList.remove("co-printing"), 800);
+      return;
+    }
+  }
+});
+
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (!t.matches("[data-co-field]") || !companyState.draft) return;
+  const k = t.dataset.coField;
+  if (k === "amount" || k === "month_cap") {
+    formatMoneyField(t);
+    companyState.draft[k] = moneyDigits(t.value);
+  } else if (k === "company") companyState.draft.company = t.value;
+});
+
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (!t.matches("[data-co-field]") || !companyState.draft) return;
+  const k = t.dataset.coField;
+  if (k === "receiver_member_id") companyState.draft.receiver_member_id = Number(t.value) || null;
+  if (k === "enabled") companyState.draft.enabled = t.checked;
 });

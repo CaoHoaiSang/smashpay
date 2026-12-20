@@ -886,6 +886,8 @@ _BACKUP_EMPTY_TABLES = (
     # Đợt 3: holders' names and phone numbers given to a partner court / shop.
     "court_holds",
     "shop_holds",
+    # Gói doanh nghiệp: which login said "Mình là nhân viên" (names reach HR only from here).
+    "company_members",
 )
 _BACKUP_SECRET_COLUMNS = (
     "access_token",  # join_requests: the sign-in token handed to an approved phone
@@ -900,6 +902,7 @@ _BACKUP_SECRET_COLUMNS = (
     "auth",
     "checkin_secret",  # makes the 30-second check-in codes
     "passport_account",  # which logged-in account a guest is (Hộ chiếu trình độ)
+    "hr_token",  # gói doanh nghiệp: HR's read-only report link
 )
 
 

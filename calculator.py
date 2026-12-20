@@ -359,6 +359,47 @@ def _apply_passes(
     return applied
 
 
+def _apply_company(
+    member_map: Dict[int, Dict[str, Any]],
+    company: Optional[Dict[str, Any]],
+    warnings: List[str],
+) -> Optional[Dict[str, Any]]:
+    """Gói doanh nghiệp (đợt 3, DN3): the company pays part of each employee's court share. That
+    part leaves the employee's balance and is owed to `to` by the company (end of month, outside
+    the app), so nobody transfers it this evening. `fixed` = the parts pinned when the evening
+    was closed; otherwise they come from the mode, the court shares here and what is left of the
+    monthly cap. An employee whose court a pass already covers gets nothing more."""
+    import company_plan as cp
+
+    for info in member_map.values():
+        info["company_paid"] = 0
+        info["company_in"] = 0
+    if not company:
+        return None
+    to = int(company.get("to") or 0)
+    if to not in member_map:
+        warnings.append("Phần công ty trả chưa được trừ vì người nhận tiền công ty không có trong buổi.")
+        return None
+    if company.get("fixed") is not None:
+        covers = {int(k): int(v) for k, v in (company.get("fixed") or {}).items() if int(k) in member_map and int(v) > 0}
+    else:
+        covers = {}
+        for mid in company.get("employees") or []:
+            mid = int(mid)
+            if mid not in member_map or member_map[mid].get("pass_covered"):
+                continue
+            part = cp.cover_for(company.get("mode") or "half_court", int(company.get("amount") or 0), int(member_map[mid]["breakdown"].get("court", 0)))
+            if part > 0:
+                covers[mid] = part
+        covers = cp.cap(covers, company.get("left"))
+    for mid, part in covers.items():
+        member_map[mid]["net"] += part
+        member_map[mid]["company_paid"] += part
+        member_map[to]["net"] -= part
+        member_map[to]["company_in"] += part
+    return {"to": to, "covers": covers, "total": sum(covers.values())}
+
+
 def _apply_prepayments(
     member_map: Dict[int, Dict[str, Any]],
     prepayments: List[Dict[str, Any]],
@@ -394,6 +435,7 @@ def calculate_session_summary(
     guest_exact: bool = False,
     pass_uses: Optional[List[Dict[str, Any]]] = None,
     shuttle_matches: Optional[Dict[int, int]] = None,
+    company: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Calculate per-member breakdown, net balances, and minimum transfers.
@@ -689,6 +731,7 @@ def calculate_session_summary(
     warnings.extend(_resolve_joint_payments(member_map))
     _apply_prepayments(member_map, prepayments or [], warnings)
     applied_passes = _apply_passes(member_map, pass_uses or [])
+    company_part = _apply_company(member_map, company, warnings)
 
     member_summaries: List[Dict[str, Any]] = list(member_map.values())
 
@@ -709,6 +752,7 @@ def calculate_session_summary(
         "expense_meta": expense_meta,
         "guest_fee": guest_info,
         "pass_uses": applied_passes,
+        "company": company_part,
     }
 
 
