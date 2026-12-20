@@ -1,6 +1,7 @@
 """Sign-up sheets for the next session: group side, public link, waiting list, convert."""
 
 import os
+from datetime import date
 import tempfile
 
 if "DATA_DIR" not in os.environ:
@@ -10,15 +11,20 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.deps import reset_limiters
+import api.routes_signups as routes_signups
 from api.routes_signups import name_key
 from database import init_db
 from main import app
 
 
 @pytest.fixture(autouse=True)
-def _fresh_state():
+def _fresh_state(monkeypatch):
     init_db()
     reset_limiters()
+    # The sheets below are dated 18–20/12/2026: keep "today" before them, or a weekly sheet whose
+    # evening has passed rolls on to next week and the tests break once the real date gets there.
+    # (A test that needs another day sets its own.)
+    monkeypatch.setattr(routes_signups, "today_vn", lambda: date(2026, 12, 12))
     yield
     reset_limiters()
 
