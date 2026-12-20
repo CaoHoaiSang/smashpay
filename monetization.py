@@ -21,6 +21,7 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "monetization.json"
 ALLOWED_EVENT_TYPES = frozenset(
     {
         "tip_open",
+        "court_photo",
         "tip_amount",
         "tip_copy_stk",
         "tip_nudge_show",

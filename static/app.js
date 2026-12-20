@@ -2478,6 +2478,7 @@ function bellItems() {
   }
   items.push(...leaderBellItems());
   items.push(...fundBellItems());
+  if (typeof courtPhotoBellItems === "function") items.push(...courtPhotoBellItems());
   items.push(...gearBellItems(), ...bodyBellItems(), ...shareDataBellItems());
   (noticeState.list || []).forEach((n) => {
     const section = bellSectionOf(n);
@@ -28775,7 +28776,7 @@ const LOGIN_REASONS = {
   me: "Đăng nhập để có hồ sơ của bạn (ảnh, trình độ, giờ rảnh) và giữ tên, thành tích khi đổi máy. Trả tiền, ghi tên đi đánh không cần đăng nhập.",
   mark: "Đăng nhập rồi nhận tên của bạn trong nhóm: Trưởng nhóm duyệt một lần là máy này tự đánh dấu được tiền người khác chuyển cho bạn.",
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
-  court: "Giữ sân cần đăng nhập: sân biết ai đang giữ, và chỉ bạn huỷ hay báo đã chuyển được.",
+  court: "Đặt sân cần đăng nhập: sân biết ai đặt, và chỉ bạn huỷ hay báo đã chuyển được.",
   courtOwner: "Trang của sân chỉ mở bằng tài khoản của chủ sân. Đăng nhập một lần, SmashPay xác nhận là xong.",
   shopOwner: "Trang của shop chỉ mở bằng tài khoản của chủ shop. Đăng nhập một lần, SmashPay xác nhận là xong.",
   shopHold: "Đăng nhập để xin giữ cầu ở shop — shop cần biết ai tới lấy.",
@@ -37434,29 +37435,25 @@ function courtOffersHtml(s) {
   const offers = courtState.offers[s.id] || [];
   if (!s.waitlist.length || !offers.length) return fellNote;
   const rows = offers
-    .map((o, i) =>
-      w2Row(
-        "court-clock",
-        i % 2 ? "sf-sky" : "sf-mint",
-        `${escapeHtml(o.court)} · ${escapeHtml(ctShortName(o.partner.name))}`,
-        `${escapeHtml(o.start)}–${escapeHtml(o.end)} · ${o.same_venue ? "cùng sân nhóm" : escapeHtml(o.partner.area || o.partner.address || "")}`,
-        ctPrice(`${vnd(o.price)}/giờ`, o.list_price > o.price ? vnd(o.list_price) : "") + `<span class="sf-chev" aria-hidden="true">›</span>`,
-        `data-court-offer="${s.id}:${o.id}"`
-      )
+    .map(
+      (o) => `<button type="button" class="sf-row" data-court-offer="${s.id}:${o.id}">${cphThumb(o.photos?.main)}<span class="sf-lbl">${escapeHtml(o.court)} · ${escapeHtml(ctShortName(o.partner.name))}<small>${escapeHtml(o.start)}–${escapeHtml(o.end)} · ${escapeHtml(courtOfferPhotoSub(o))}</small></span>${ctPrice(
+        `${vndShort(o.price)}/giờ`,
+        o.list_price > o.price ? vndShort(o.list_price) : ""
+      )}<span class="sf-chev" aria-hidden="true">›</span></button>`
     )
     .join("");
   return `<div class="sf-h">Thêm sân cho người chờ <span class="w2-tag">Quảng cáo</span></div>
     <div class="sf-group">${rows}</div>
-    <p class="sf-note">Sân trả phí để đăng giờ trống ở SmashPay. Xếp theo giờ bắt đầu. Giá gạch là giá sân niêm yết, SmashPay kiểm lúc sân đăng ký.</p>${fellNote}`;
+    <p class="sf-note">Tin có ảnh đúng sân xếp trước. Ảnh do chủ sân chụp trong app, SmashPay xem trước khi hiện. Sân trả phí để đăng giờ trống; giá gạch là giá niêm yết SmashPay kiểm lúc sân đăng ký.</p>${fellNote}`;
 }
 
 function courtSteps(h) {
   const money = h.deposit > 0;
   const st = h.status;
   const done = (cond) => (cond ? "done" : "");
-  const parts = [`<span class="done">Đã xin</span>`, `<span class="${st === "requested" ? "now" : "done"}">Sân xác nhận</span>`];
+  const parts = [`<span class="done">Đã gửi</span>`, `<span class="${st === "requested" ? "now" : "done"}">Sân xác nhận</span>`];
   if (money) parts.push(`<span class="${st === "held" ? "done" : st === "requested" ? "" : "now"}">Chuyển cọc</span>`);
-  parts.push(`<span class="${h.added ? "done" : st === "held" ? "now" : done(false)}">${money ? "Đã giữ" : "Thêm chỗ"}</span>`);
+  parts.push(`<span class="${h.added ? "done" : st === "held" ? "now" : done(false)}">${money ? "Đã đặt" : "Thêm chỗ"}</span>`);
   return `<div class="w2-steps">${parts.join("")}</div>`;
 }
 
@@ -37465,14 +37462,14 @@ function courtHoldSectionHtml(s, h) {
   let row;
   if (h.status === "requested") {
     const left = Math.max(1, Math.ceil((h.reply_left || 0) / 60));
-    row = w2Row("court-clock", "sf-sky", `Đã xin ${escapeHtml(h.court)} · ${escapeHtml(short)}`, `Chờ sân trả lời · còn ${left}′`, w2St("wait", "Chờ sân"));
+    row = w2Row("court-clock", "sf-sky", `Đã gửi yêu cầu đặt ${escapeHtml(h.court)} · ${escapeHtml(short)}`, `Chờ sân trả lời · còn ${left}′`, w2St("wait", "Chờ sân"));
   } else if (h.status === "confirmed") {
     const left = Math.max(1, Math.ceil((h.pay_left || 0) / 60));
     row = w2Row("court-clock", "sf-warn", `${escapeHtml(h.court)} còn sân · chuyển ${h.pay_mode === "full" ? "tiền sân" : "cọc"} ${vnd(h.deposit)}`, `Trong ${left}′ — quá giờ thì sân nhường người khác`, "", `data-court-pay="${h.id}"`);
   } else if (h.status === "paid_claimed") {
     row = w2Row("court-clock", "sf-sky", "Đã báo chuyển tiền cho sân", "Chờ sân xác nhận tiền về", "", `data-court-pay="${h.id}"`);
   } else {
-    row = w2Row("court-clock", "sf-mint", `${escapeHtml(h.court)} đã giữ cho nhóm`, `${escapeHtml(h.start)}–${escapeHtml(h.end)} · ${vnd(h.price)}/giờ · tới trước ${ctPlus(h.start, 15)}`, "", `data-court-pay="${h.id}"`);
+    row = w2Row("court-clock", "sf-mint", `Đã đặt ${escapeHtml(h.court)} cho nhóm`, `${escapeHtml(h.start)}–${escapeHtml(h.end)} · ${vnd(h.price)}/giờ · tới trước ${ctPlus(h.start, 15)}`, "", `data-court-pay="${h.id}"`);
   }
   const waiting = s.waitlist.slice(0, 4).map((e) => e.name);
   const courtsNow = Number(s.courts || 0);
@@ -37481,7 +37478,7 @@ function courtHoldSectionHtml(s, h) {
     h.status === "held" && !h.added
       ? `<div class="w2-pad"><button type="button" class="btn btn-primary btn-sm w2-full" data-court-add="${s.id}:${h.id}">Mở thêm 4 chỗ cho người đang chờ</button></div>`
       : h.status === "requested"
-      ? `<div class="w2-pad"><button type="button" class="btn btn-secondary btn-sm w2-full" data-court-cancel="${h.id}">Huỷ xin giữ</button></div>`
+      ? `<div class="w2-pad"><button type="button" class="btn btn-secondary btn-sm w2-full" data-court-cancel="${h.id}">Huỷ yêu cầu</button></div>`
       : "";
   const note =
     h.status === "held" && !h.added
@@ -37516,7 +37513,7 @@ function courtCloseReason(h) {
   return "đã huỷ";
 }
 
-// ----- ST2b: ask to hold -----
+// ----- ST2b: ask to book (named "Đặt sân" after the owner's review 20/12/2026) -----
 function openCourtHold(signupId, slotId) {
   const offer = (courtState.offers[signupId] || []).find((o) => o.id === slotId);
   if (!offer) return;
@@ -37577,19 +37574,18 @@ function renderCourtHold() {
     ? w2Row("pin", "sf-pink", escapeHtml(p.address), o.same_venue ? "Cùng sân với lịch của nhóm" : "")
     : "";
   body.innerHTML = `
-    <div class="sf-group"><div class="w2-hero"><span class="w2-logo ct-logo">${iconImg("court-clock")}</span>
-      <div><b>${escapeHtml(o.court)} · ${escapeHtml(p.name)}</b><small>${escapeHtml(ctWhen(o.day, o.start, o.end))} (${ctHoursText(o.start, o.end)})</small><span class="ct-ad">Quảng cáo · sân trả phí đăng tin</span></div></div>
+    ${courtHoldPhotosHtml(o)}
+    <div class="sf-group w2-gap"><div class="ct-big"><b>${vnd(o.amount)}</b><small>${escapeHtml(ctWhen(o.day, o.start, o.end))} (${ctHoursText(o.start, o.end)}) · ${vnd(o.price)}/giờ${o.list_price > o.price ? ` · giá niêm yết ${vnd(o.list_price)}/giờ` : ""}</small></div>
       ${maps}
     </div>
-    <div class="sf-group w2-gap"><div class="ct-big"><b>${vnd(o.amount)}</b><small>${vnd(o.price)}/giờ${o.list_price > o.price ? ` · giá niêm yết ${vnd(o.list_price)}/giờ` : ""}</small></div></div>
     <div class="sf-h">Sân này nhận tiền</div>
     <div class="sf-group">${courtPayRowsHtml(o)}</div>
-    <div class="sf-h">Người giữ</div>
+    <div class="sf-h">Người đặt</div>
     <div class="sf-group">
       <div class="sf-row"><span class="sf-ic sf-pink">${iconImg("phone")}</span><span class="sf-lbl">Tên và số điện thoại<small>Sân gọi số này nếu cần</small></span></div>
       <div class="ct-field"><input class="w2-in" id="court-hold-name" maxlength="40" placeholder="Tên" value="${escapeHtml(courtDefaultName())}" aria-label="Tên người giữ" />
         <input class="w2-in" id="court-hold-phone" inputmode="tel" maxlength="16" placeholder="Số điện thoại" value="${escapeHtml(courtSavedPhone())}" aria-label="Số điện thoại" /></div>
-      <label class="sf-row sf-switch-row"><span class="sf-ic sf-lilac">${iconImg("shield")}</span><span class="sf-lbl">Gửi tên + số điện thoại cho sân<small>Chỉ để giữ sân tối nay</small></span>
+      <label class="sf-row sf-switch-row"><span class="sf-ic sf-lilac">${iconImg("shield")}</span><span class="sf-lbl">Gửi tên + số điện thoại cho sân<small>Chỉ để sân liên hệ về lượt đặt này</small></span>
         <input type="checkbox" class="sf-switch" id="court-hold-share" aria-label="Đồng ý gửi tên và số điện thoại cho sân" /></label>
     </div>
     <div class="w2-pay">${
@@ -37597,10 +37593,11 @@ function renderCourtHold() {
         ? "<b>Chưa cần chuyển tiền.</b> Sân xác nhận còn sân thì app hiện mã QR tài khoản của sân. Tiền vào thẳng tài khoản của sân — SmashPay không giữ tiền."
         : "<b>Trả tiền sân thẳng cho sân khi tới.</b> SmashPay không thu tiền, không giữ tiền. Sân không trả lời trong 15 phút thì yêu cầu tự huỷ."
     }</div>
-    <p class="w2-seller">Bên bán: ${escapeHtml(p.legal_name || p.name)}${p.tax_code ? ` · MST ${escapeHtml(p.tax_code)}` : ""}. SmashPay chỉ đăng tin của sân.</p>`;
+    <p class="w2-seller">Bên bán: ${escapeHtml(p.legal_name || p.name)}${p.tax_code ? ` · MST ${escapeHtml(p.tax_code)}` : ""}. SmashPay chỉ đăng tin của sân.</p>
+    <div class="cph-steps"><b>Gửi yêu cầu</b><i>→</i><span>Sân xác nhận</span><i>→</i>${pay.deposit > 0 ? "<span>Chuyển cọc</span><i>→</i>" : ""}<span>Đã đặt</span></div>`;
   foot.innerHTML = loginState.account
-    ? `<button type="button" class="btn btn-primary sf-submit" data-court-ask>Xin giữ ${escapeHtml(o.court)}</button>`
-    : `<button type="button" class="btn btn-primary sf-submit" data-court-login>Đăng nhập để giữ sân</button>`;
+    ? `<button type="button" class="btn btn-primary sf-submit" data-court-ask>Gửi yêu cầu đặt sân</button>`
+    : `<button type="button" class="btn btn-primary sf-submit" data-court-login>Đăng nhập để đặt sân</button>`;
 }
 
 async function submitCourtHold(btn) {
@@ -37623,7 +37620,7 @@ async function submitCourtHold(btn) {
     courtState.holds[courtState.holdSignup] = [hold, ...(courtState.holds[courtState.holdSignup] || [])];
     closeModal("modal-court-hold");
     renderSignupManage();
-    showToast(`Đã xin giữ ${o.court}\nSân trả lời trong 15 phút`, "ok");
+    showToast(`Đã gửi yêu cầu đặt ${o.court}\nSân trả lời trong 15 phút`, "ok");
   } catch (err) {
     btn.disabled = false;
     showToast(err.message);
@@ -37708,7 +37705,7 @@ function renderCourtPay() {
     h.status === "requested"
       ? ""
       : `<div class="sf-h">Nhắn sân</div>
-        <div class="sf-group"><div class="ct-msg">${escapeHtml(h.message)}</div><div class="ct-msg-cap">App soạn sẵn từ đơn giữ sân của bạn.</div>${contact}</div>
+        <div class="sf-group"><div class="ct-msg">${escapeHtml(h.message)}</div><div class="ct-msg-cap">App soạn sẵn từ yêu cầu đặt sân của bạn.</div>${contact}</div>
         ${c.zalo ? `<p class="sf-note">Zalo chưa cho app khác điền sẵn tin nên app chép giúp bạn. Nhắn để sân biết bạn là ai.</p>` : ""}`;
   const maps = h.maps_url
     ? `<div class="sf-group w2-gap">${w2Row("pin", "sf-pink", escapeHtml(h.address || h.court_name), `Tới trước ${ctPlus(h.start, 15)}`, `<a class="ct-pill" href="${escapeHtml(h.maps_url)}" target="_blank" rel="noopener">Chỉ đường</a>`)}</div>`
@@ -37726,7 +37723,7 @@ function renderCourtPay() {
       ? `<button type="button" class="btn btn-secondary sf-submit" data-court-report="${h.id}">Báo sân không trả lời</button>`
       : `<button type="button" class="btn btn-secondary sf-submit" disabled>Đã báo chuyển · chờ sân xác nhận</button>`;
   } else if (h.status === "requested") {
-    foot.innerHTML = `<button type="button" class="btn btn-secondary sf-submit" data-court-cancel="${h.id}">Huỷ xin giữ</button>`;
+    foot.innerHTML = `<button type="button" class="btn btn-secondary sf-submit" data-court-cancel="${h.id}">Huỷ yêu cầu</button>`;
   } else {
     foot.innerHTML = `<button type="button" class="btn btn-primary sf-submit" data-close-modal="modal-court-pay">Xong</button>`;
   }
@@ -37736,7 +37733,7 @@ async function courtHoldAct(id, action, btn) {
   if (action === "cancel") {
     const h = courtHoldById(id);
     const lose = h && h.deposit && ["paid_claimed", "held"].includes(h.status) && !h.refund_now;
-    if (!confirm(lose ? "Huỷ giữ sân? Đã quá hạn hoàn tiền của sân này nên sân có thể không trả lại tiền." : "Huỷ xin giữ sân này?")) return;
+    if (!confirm(lose ? "Huỷ đặt sân? Đã quá hạn hoàn tiền của sân này nên sân có thể không trả lại tiền." : "Huỷ yêu cầu đặt sân này?")) return;
   }
   if (btn) btn.disabled = true;
   try {
@@ -37815,7 +37812,7 @@ function courtHoldRowsHtml(list, kind) {
         btns = `<div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-cp-act="${h.id}:not_received">Chưa thấy tiền</button><button type="button" class="btn btn-primary btn-sm" data-cp-act="${h.id}:received">Đã nhận tiền</button></div>`;
       } else if (h.status === "held") {
         if (h.deposit) sub.push(`${h.pay_mode === "full" ? "đã trả" : "cọc"} ${vnd(h.deposit)}`);
-        right = w2St("ok", h.deposit ? "Đã cọc" : "Đã giữ");
+        right = w2St("ok", h.deposit ? "Đã cọc" : "Đã đặt");
         btns = `<div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-cp-act="${h.id}:cancel">Huỷ giữ</button><button type="button" class="btn btn-secondary btn-sm" data-cp-act="${h.id}:no_show">Không tới</button></div>`;
       }
       if (h.no_shows) sub.push(`đã vắng ${h.no_shows} lần`);
@@ -37876,16 +37873,17 @@ function renderCourtPage() {
   body.innerHTML = `
     <p class="sf-note" style="margin-top:0">Trang của sân · link riêng, đừng gửi cho khách.</p>
     ${hidden}
-    ${waiting.length ? `<div class="sf-h">Xin giữ chỗ · ${waiting.length}</div><div class="sf-group">${courtHoldRowsHtml(waiting, "wait")}</div>
-      <p class="sf-note">Khách báo đã chuyển thì xem tài khoản rồi bấm “Đã nhận tiền”. Đã báo chuyển thì lượt giữ không tự huỷ — không thấy tiền thì bấm “Chưa thấy tiền” và ghi lý do.</p>` : ""}
-    ${held.length ? `<div class="sf-h">Đã giữ hôm nay · ${held.length}</div><div class="sf-group">${courtHoldRowsHtml(held, "held")}</div>` : ""}
-    ${later.length ? `<div class="sf-h">Đã giữ ngày khác · ${later.length}</div><div class="sf-group">${courtHoldRowsHtml(later, "held")}</div>` : ""}
+    ${waiting.length ? `<div class="sf-h">Yêu cầu đặt sân · ${waiting.length}</div><div class="sf-group">${courtHoldRowsHtml(waiting, "wait")}</div>
+      <p class="sf-note">Khách báo đã chuyển thì xem tài khoản rồi bấm “Đã nhận tiền”. Đã báo chuyển thì lượt đặt không tự huỷ — không thấy tiền thì bấm “Chưa thấy tiền” và ghi lý do.</p>` : ""}
+    ${held.length ? `<div class="sf-h">Đã đặt hôm nay · ${held.length}</div><div class="sf-group">${courtHoldRowsHtml(held, "held")}</div>` : ""}
+    ${later.length ? `<div class="sf-h">Đã đặt ngày khác · ${later.length}</div><div class="sf-group">${courtHoldRowsHtml(later, "held")}</div>` : ""}
     ${slots ? `<div class="sf-h">Giờ trống đang hiện</div><div class="sf-group">${slots}</div>` : ""}
     <div class="w2-gap"><button type="button" class="btn btn-primary w2-full" data-cp-post ${d.status === "active" ? "" : "disabled"}>+ Đăng giờ trống</button></div>
-    <div class="sf-group w2-gap">${w2Row("pricebook", "sf-lilac", "Nhận đặt sân", escapeHtml(bookingSub), "", "data-cp-booking")}</div>
+    <div class="sf-group w2-gap">${w2Row("pricebook", "sf-lilac", "Nhận đặt sân", escapeHtml(bookingSub), "", "data-cp-booking")}
+      ${w2Row("picture", "sf-sky", "Ảnh sân", escapeHtml(courtPhotoSub(d.photos)), "", "data-cp-photos")}</div>
     <div class="sf-h">Tháng này</div>
     <div class="sf-group">
-      ${w2Row("chart", "sf-lilac", `${m.asked || 0} lượt xin giữ · ${m.held || 0} đã giữ`, `≈ ${String(m.hours || 0).replace(".", ",")} giờ sân lấp được giờ chót`)}
+      ${w2Row("chart", "sf-lilac", `${m.asked || 0} lượt đặt · ${m.held || 0} đã nhận`, `≈ ${String(m.hours || 0).replace(".", ",")} giờ trống đã có người chơi`)}
       ${d.plan?.plan === "month" ? w2Row("ticket", "sf-warn", `Gói tháng · tới ${escapeHtml(sdShortDay(d.plan.until) || d.plan.until || "")}`, "Gia hạn: liên hệ SmashPay") : ""}
     </div>`;
 }
@@ -38009,6 +38007,7 @@ function renderCourtPost() {
     <div class="sf-group" style="padding-top:6px">${grid}
       <div class="ct-sum">Chạm ô để trừ ra, vuốt qua nhiều ô để trừ một lượt, chạm tên sân để trừ cả sân.<br><b>Đăng ${on.length} giờ · ${courtsOn} sân${offCount ? ` · trừ ${offCount} giờ` : ""}</b> — giờ liền nhau gộp thành một tin.</div>
     </div>
+    ${courtPostPhotoAskHtml([...new Set(on.map((c) => c.court))])}
     <div class="sf-h">Giá</div>
     <div class="sf-group">
       ${w2Row("pricebook", "sf-lilac", "Theo bảng giá sân", listPrice ? `Khung ${p.from}:00 · ${vnd(listPrice)}/giờ` : "Chưa có giá cho khung này — gửi ảnh bảng giá cho SmashPay", ctVal(listPrice ? vnd(listPrice) : "—"))}
@@ -38129,7 +38128,7 @@ function renderCourtBooking() {
   const sw = (key, on) => `<input type="checkbox" class="sf-switch" data-cb-switch="${key}" ${on ? "checked" : ""} />`;
   body.innerHTML = `
     ${d?.new_court ? `<p class="sf-note" style="margin-top:0">Sân mới dùng SmashPay (dưới 30 ngày hoặc dưới 10 lượt giữ): khách chỉ phải chuyển trước tối đa 30% — chọn “Chuyển đủ trước” cũng tính như cọc 30%.</p>` : ""}
-    <div class="sf-h">Khách giữ sân thì</div>
+    <div class="sf-h">Khách đặt sân thì</div>
     <div class="sf-group">
       ${mode("venue", "court-clock", "sf-mint", "Trả tại sân", "Không cần chuyển trước")}
       ${mode("deposit", "piggy", "sf-warn", "Cọc trước", "Phần còn lại trả tại sân", b.pay_mode === "deposit" ? `<span class="ct-val is-strong" style="margin-right:8px">${escapeHtml(depLabel)}</span>` : "")}
@@ -40107,3 +40106,434 @@ document.addEventListener("change", (e) => {
   if (k === "receiver_member_id") companyState.draft.receiver_member_id = Number(t.value) || null;
   if (k === "enabled") companyState.draft.enabled = t.checked;
 });
+
+// =========================================
+// Đợt 3 — Ảnh sân (mẫu AS1–AS7 bản 3, chủ web duyệt 20/12/2026; công tắc court_partners)
+// =========================================
+// One photo per court, chosen before the shutter; optional photos of the whole hall; an offer only
+// shows its own court's photo. Nothing is required: the app asks for the courts being posted, when
+// they are posted. Photos are taken in the app's camera only (no gallery); the court number and the
+// date are drawn on the picture, and drawing on a canvas leaves the location data behind.
+const cphState = { data: null, cam: null, asks: null, asksAt: 0, check: null, later: false };
+
+function cphDm(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(text || ""));
+  return m ? `${m[3]}/${m[2]}` : "";
+}
+
+function cphImg(id, owner = false) {
+  return owner ? `/api/court/${encodeURIComponent(courtState.token)}/photos/${id}/img` : `/api/courts/photos/${id}/img`;
+}
+
+function cphThumb(photo, cls = "cph-thumb", owner = false) {
+  return photo ? `<span class="${cls}"><img src="${cphImg(photo.id, owner)}" alt="" loading="lazy" /></span>` : `<span class="${cls} is-none">Chưa có ảnh</span>`;
+}
+
+async function openCourtPhotos() {
+  openModal("modal-court-photos");
+  document.getElementById("court-photos-body").innerHTML = `<p class="muted small">Đang mở…</p>`;
+  await loadCourtPhotos();
+}
+
+async function loadCourtPhotos() {
+  try {
+    cphState.data = await loginApi(`/api/court/${encodeURIComponent(courtState.token)}/photos`);
+  } catch (err) {
+    showToast(err.message);
+    return;
+  }
+  renderCourtPhotos();
+}
+
+function cphTile(c, amen = false) {
+  const shown = c.photo;
+  const pending = c.waiting;
+  const back = c.sent_back;
+  const pic = pending || shown;
+  let tag = "";
+  if (pending) tag = `<span class="cph-tag is-wait">Chờ duyệt</span>`;
+  else if (back) tag = `<span class="cph-tag is-old">Trả lại</span>`;
+  else if (shown && shown.hidden) tag = `<span class="cph-tag is-old">Đã ẩn</span>`;
+  else if (shown && shown.fresh === "old") tag = `<span class="cph-tag is-old">${shown.age} ngày</span>`;
+  else if (shown) tag = `<span class="cph-tag">Đã duyệt</span>`;
+  const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  const dayOf = (x) => (String(x.taken_at || "").slice(0, 10) === today ? "hôm nay" : cphDm(x.taken_at));
+  const sub = pending ? dayOf(pending) : back ? back.reason : shown ? dayOf(shown) : "chưa có ảnh";
+  const face = pic
+    ? `<span class="cph-pic"><img src="${cphImg(pic.id, true)}" alt="" loading="lazy" />${tag}</span>`
+    : `<span class="cph-empty">${back ? tag : ""}<b>+</b>${amen ? "" : "Chụp"}</span>`;
+  // The four hall tiles carry only their short name (mẫu AS1); court tiles add the date.
+  const name = amen ? { wc: "Vệ sinh" }[c.slot] || c.label : c.label;
+  return `<button type="button" class="cph-tile" data-cph-shoot="${escapeHtml(c.slot)}">${face}<small><b>${escapeHtml(name)}</b>${amen ? "" : ` ${escapeHtml(sub)}`}</small></button>`;
+}
+
+function renderCourtPhotos() {
+  const d = cphState.data;
+  const body = document.getElementById("court-photos-body");
+  const foot = document.getElementById("court-photos-foot");
+  if (!d || !body) return;
+  const pct = d.total ? Math.round((d.have * 100) / d.total) : 0;
+  const facts = (d.fact_list || [])
+    .map((f) => {
+      const v = d.facts?.[f.key];
+      return `<button type="button" class="cph-fact${v ? " is-on" : ""}" data-cph-fact="${f.key}">${v ? "✓ " : ""}${escapeHtml(f.label)}${v === undefined ? "?" : ""}</button>`;
+    })
+    .join("");
+  const old = (d.old || [])
+    .map((o) => w2Mark(`<span class="sf-ic pt-ic is-warn">!</span>`, `${escapeHtml(o.slot)}: ảnh đã ${o.age} ngày`, `Chụp lại trước ${escapeHtml(cphDm(o.until))}. Quá ${d.fresh_days} ngày ảnh tự ẩn — chỉ nhắc với sân bạn hay đăng tin.`))
+    .join("");
+  const p = courtState.page || {};
+  body.innerHTML = `
+    <div class="sf-group"><div class="w2-hero"><span class="w2-logo ct-logo">${iconImg("court-clock")}</span>
+      <div><b>${escapeHtml(p.name || "Sân của bạn")} · ${d.total} sân</b><small>Mỗi sân một ảnh. Tin giờ trống của sân nào chỉ hiện ảnh của đúng sân đó.</small></div></div>
+      <div class="cph-sum"><b>${d.have}/${d.total} sân có ảnh</b><small>Sân chưa có ảnh vẫn đăng được, tin ghi “Chưa có ảnh”</small><span class="sf-bar"><i style="width:${pct}%"></i></span></div>
+      <div class="cph-grid">${d.courts.map((c) => cphTile(c)).join("")}</div>
+    </div>
+    <div class="sf-h">Tiện ích cả nhà <span class="w2-tag is-grey">Tuỳ chọn</span></div>
+    <div class="sf-group"><div class="cph-grid is-4">${d.amenities.map((c) => cphTile(c, true)).join("")}</div>
+      <div class="cph-facts">${facts}</div>
+      <p class="sf-note cph-pad">Nhà vệ sinh chỉ chụp khu bên ngoài (cửa, bồn rửa), không chụp bên trong buồng, không có người.</p>
+    </div>
+    ${old ? `<div class="sf-group w2-gap">${old}</div>` : ""}
+    <div class="sf-h">Ảnh được duyệt khi</div>
+    <div class="sf-group">
+      ${w2Mark(`<span class="sf-ic pt-ic">✓</span>`, "Thấy biển số sân, lúc sân vắng", "Ảnh có người chơi không được duyệt")}
+      ${w2Mark(`<span class="sf-ic pt-ic">✓</span>`, "Chụp thật, không chỉnh, không chữ")}
+    </div>
+    <p class="sf-note">Không bắt buộc chụp. Lúc bạn đăng giờ trống cho sân chưa có ảnh, app hỏi chụp sân đó — mỗi sân khoảng 10 giây. Tin có ảnh đúng sân được xếp trước; ảnh tiện ích chỉ để người chơi xem thêm.</p>`;
+  const missing = d.missing || [];
+  foot.innerHTML = missing.length
+    ? `<button type="button" class="btn btn-primary sf-submit" data-cph-missing>Chụp ${missing.length} sân chưa có ảnh</button>`
+    : `<button type="button" class="btn btn-secondary sf-submit" data-close-modal="modal-court-photos">Xong</button>`;
+}
+
+async function saveCourtFact(key) {
+  const d = cphState.data;
+  if (!d) return;
+  const facts = { ...(d.facts || {}) };
+  facts[key] = facts[key] === true ? false : true;
+  try {
+    cphState.data = await loginApi(`/api/court/${encodeURIComponent(courtState.token)}/amenities`, { method: "PUT", body: JSON.stringify({ facts }) });
+    renderCourtPhotos();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// ----- AS2: the camera, one slot after another -----
+function cphSlotLabel(slot) {
+  return { hall: "Toàn nhà", wc: "Nhà vệ sinh", seats: "Chỗ ngồi", parking: "Gửi xe" }[slot] || slot;
+}
+
+function openCourtCam(slots, then) {
+  const list = (slots || []).filter(Boolean);
+  if (!list.length) return;
+  cphState.cam = { queue: list, i: 0, done: [], stream: null, busy: false, then: then || null };
+  openModal("modal-court-cam");
+  whenModalCloses("modal-court-cam", closeCourtCam);
+  renderCourtCam();
+  startCourtCam();
+}
+
+function renderCourtCam() {
+  const c = cphState.cam;
+  if (!c) return;
+  const slot = c.queue[c.i];
+  const amen = ["hall", "wc", "seats", "parking"].includes(slot);
+  document.getElementById("court-cam-title").textContent = `Chụp ${cphSlotLabel(slot)}`;
+  document.getElementById("court-cam-chips").innerHTML = c.queue
+    .map((s, i) => `<button type="button" class="${c.done.includes(s) ? "is-done" : i === c.i ? "is-on" : ""}" data-cph-cam-pick="${i}">${c.done.includes(s) ? "✓ " : ""}${escapeHtml(cphSlotLabel(s))}</button>`)
+    .join("");
+  document.getElementById("court-cam-hint").textContent =
+    slot === "wc" ? "Chỉ chụp khu bên ngoài (cửa, bồn rửa), không có người" : amen ? "Chụp lúc vắng người" : `Chụp thấy biển số ${slot}, lúc sân vắng`;
+  document.getElementById("court-cam-stamp").textContent = `${cphSlotLabel(slot)} · ${cphNowText()}`;
+}
+
+function cphNowText() {
+  const d = new Date(Date.now() + 7 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
+function stopCourtCam() {
+  cphState.cam?.stream?.getTracks().forEach((t) => t.stop());
+  if (cphState.cam) cphState.cam.stream = null;
+}
+
+async function startCourtCam() {
+  const c = cphState.cam;
+  const video = document.getElementById("court-cam-video");
+  const none = document.getElementById("court-cam-none");
+  if (!c || !video) return;
+  none.classList.add("hidden");
+  if (!navigator.mediaDevices?.getUserMedia) {
+    none.classList.remove("hidden");
+    return;
+  }
+  try {
+    // Asked only now, after the court owner tapped "Chụp" (the camera light goes off when done).
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1600 }, height: { ideal: 1200 } }, audio: false });
+    if (document.getElementById("modal-court-cam")?.classList.contains("hidden")) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    c.stream = stream;
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+  } catch (_) {
+    none.classList.remove("hidden");
+  }
+}
+
+// 4:3, long side at most 1600 px, with the slot and the time drawn in the corner.
+function courtCamJpeg(video, label) {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  let sw = vw;
+  let sh = Math.round((vw * 3) / 4);
+  if (sh > vh) {
+    sh = vh;
+    sw = Math.round((vh * 4) / 3);
+  }
+  const scale = Math.min(1, 1600 / sw);
+  const w = Math.round(sw * scale);
+  const h = Math.round(sh * scale);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, w, h);
+  const text = `${label} · ${cphNowText()}`;
+  const size = Math.max(16, Math.round(w / 32));
+  ctx.font = `700 ${size}px system-ui, sans-serif`;
+  const tw = ctx.measureText(text).width;
+  const pad = Math.round(size * 0.5);
+  ctx.fillStyle = "rgba(10,20,18,0.6)";
+  const bx = pad;
+  const by = h - pad - size - pad;
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(bx, by, tw + pad * 2, size + pad, (size + pad) / 2) : ctx.rect(bx, by, tw + pad * 2, size + pad);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, bx + pad, by + (size + pad) / 2 + 1);
+  let q = 0.85;
+  let url = canvas.toDataURL("image/jpeg", q);
+  while (url.length > 1_150_000 && q > 0.5) {
+    q -= 0.1;
+    url = canvas.toDataURL("image/jpeg", q);
+  }
+  return url;
+}
+
+async function courtCamShoot(btn) {
+  const c = cphState.cam;
+  const video = document.getElementById("court-cam-video");
+  if (!c || c.busy || !c.stream || !video?.videoWidth) return;
+  const slot = c.queue[c.i];
+  c.busy = true;
+  btn.disabled = true;
+  try {
+    const photo = courtCamJpeg(video, cphSlotLabel(slot));
+    cphState.data = await loginApi(`/api/court/${encodeURIComponent(courtState.token)}/photos`, { method: "POST", body: JSON.stringify({ slot, photo }) });
+    c.done.push(slot);
+    trackMonetizationEvent("court_photo", "shoot");
+    const next = c.queue.findIndex((s) => !c.done.includes(s));
+    if (next < 0) {
+      closeModal("modal-court-cam");
+      showToast(`Đã gửi ${c.done.length} ảnh\nSmashPay xem rồi ảnh hiện trong tin của sân`, "ok");
+      return;
+    }
+    c.i = next;
+    renderCourtCam();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    c.busy = false;
+    btn.disabled = false;
+  }
+}
+
+function closeCourtCam() {
+  stopCourtCam();
+  const then = cphState.cam?.then;
+  cphState.cam = null;
+  if (!document.getElementById("modal-court-photos")?.classList.contains("hidden")) renderCourtPhotos();
+  if (then) then();
+}
+
+// ----- AS3: asked when posting empty hours -----
+function courtPostPhotoAskHtml(onCourts) {
+  const ph = courtState.page?.photos;
+  if (!ph || cphState.later) return "";
+  const missing = onCourts.filter((c) => (ph.missing || []).includes(c));
+  if (!missing.length) return "";
+  const names = missing.length <= 3 ? missing.join(" và ").replace(/ và (?=.* và )/g, ", ") : `${missing.length} sân`;
+  return `<div class="cph-ask"><b>${escapeHtml(names)} chưa có ảnh</b><small>Tin sẽ ghi “Chưa có ảnh” và xếp sau tin có ảnh. Chụp ${missing.length} sân này, khoảng ${Math.max(1, Math.round(missing.length / 4))} phút?</small>
+    <div class="cph-ask-btns"><button type="button" class="btn btn-secondary btn-sm" data-cph-later>Để sau</button><button type="button" class="btn btn-primary btn-sm" data-cph-shoot-list="${escapeHtml(missing.join("|"))}">Chụp ${missing.length} sân</button></div></div>
+    <p class="sf-note">Chỉ hỏi sân bạn đang đăng. Bấm “Để sau” thì tin vẫn đăng như thường.</p>`;
+}
+
+async function refreshCourtPage() {
+  try {
+    courtState.page = await loginApi(`/api/court/${encodeURIComponent(courtState.token)}`);
+  } catch (_) {}
+  if (!document.getElementById("modal-court-page")?.classList.contains("hidden")) renderCourtPage();
+  if (!document.getElementById("modal-court-post")?.classList.contains("hidden")) renderCourtPost();
+}
+
+// ----- AS4 / AS5: what players see -----
+function courtOfferPhotoSub(o) {
+  const k = o.photos?.kind;
+  if (k === "court") return `ảnh đúng ${o.court}`;
+  if (k === "hall") return "ảnh chung cả nhà";
+  return "chưa có ảnh sân";
+}
+
+function courtHoldPhotosHtml(o) {
+  const ph = o.photos;
+  if (!ph) return "";
+  const p = o.partner;
+  const pics = [ph.main, ph.hall, ...(ph.extras || [])].filter(Boolean);
+  const strip = pics.length
+    ? `<div class="cph-strip">${pics.map((x, i) => `<span class="cph-shot${i ? " is-sm" : ""}"><img src="${cphImg(x.id)}" alt="${escapeHtml(x.label)}" loading="lazy" />${i ? `<em>${escapeHtml(x.label)}</em>` : ""}</span>`).join("")}</div>`
+    : `<div class="cph-strip"><span class="cph-shot is-none">Sân chưa cập nhật ảnh</span></div>`;
+  const who =
+    ph.kind === "court"
+      ? `Ảnh đúng ${escapeHtml(o.court)}, chủ sân chụp trong app ${ph.main.age ? `${ph.main.age} ngày trước` : "hôm nay"}`
+      : ph.kind === "hall"
+      ? `Ảnh chung cả nhà — chưa có ảnh riêng ${escapeHtml(o.court)}`
+      : `Chưa có ảnh ${escapeHtml(o.court)}`;
+  const facts = (ph.facts || []).length ? `<div class="cph-facts is-read">${ph.facts.map((f) => `<span class="cph-fact is-on">✓ ${escapeHtml(f)}</span>`).join("")}</div>` : "";
+  const match = ph.match ? `<div class="cph-ok">✓ Đúng như ảnh · ${ph.match.same}/${ph.match.total} người đã đánh ${escapeHtml(o.court)}</div>` : "";
+  return `<div class="sf-group">${strip}<div class="cph-cap"><b>${escapeHtml(o.court)} · ${escapeHtml(p.name)}</b><br>${who} · <span class="cph-ad">Quảng cáo</span></div>${facts}${match}</div>`;
+}
+
+// ----- AS6: after an evening booked through the app -----
+function loadCourtPhotoAsks(force = false) {
+  if (!courtOn() || !state.group) return;
+  if (!force && Date.now() - cphState.asksAt < 10 * 60 * 1000) return;
+  cphState.asksAt = Date.now();
+  api("/api/courts/photo-asks", { headers: { "X-Device-Key": signupDeviceKey() } })
+    .then((d) => {
+      cphState.asks = d.asks || [];
+      cphState.reasons = d.reasons || [];
+      renderBellBadge();
+    })
+    .catch(() => {});
+}
+
+function courtPhotoBellItems() {
+  loadCourtPhotoAsks();
+  return (cphState.asks || []).map((a) => ({
+    section: "todo",
+    counts: true,
+    icon: "picture",
+    tone: "sky",
+    label: `${a.court} có như ảnh không?`,
+    sub: `${ctShortName(a.court_name)} · ${sdShortDay(a.day)} ${a.start}–${a.end} · trả lời một chạm`,
+    run: () => openCourtCheck(a.hold_id),
+  }));
+}
+
+function openCourtCheck(holdId) {
+  const a = (cphState.asks || []).find((x) => x.hold_id === holdId);
+  if (!a) return;
+  cphState.check = { ask: a, verdict: "", reasons: [] };
+  openModal("modal-court-check");
+  renderCourtCheck();
+}
+
+function renderCourtCheck() {
+  const c = cphState.check;
+  if (!c) return;
+  const a = c.ask;
+  document.getElementById("modal-court-check-title").textContent = `${a.court} có như ảnh không?`;
+  const pics = [a.photos.main, ...(a.photos.extras || [])].filter(Boolean).slice(0, 2);
+  // "Hôm qua" / "tối qua" like the mockup when the evening was yesterday (Vietnam time).
+  const y = new Date(Date.now() + 7 * 3600 * 1000 - 86400000).toISOString().slice(0, 10);
+  const wasY = String(a.day).slice(0, 10) === y;
+  const when = wasY ? `${Number(String(a.start).slice(0, 2)) >= 17 ? "tối" : "hôm"} qua ${a.start}–${a.end}` : `${sdShortDay(a.day)} ${a.start}–${a.end}`;
+  const reasons = (cphState.reasons || [])
+    .map((r) => `<button type="button" class="cph-why${c.reasons.includes(r.key) ? " is-on" : ""}" data-cph-why="${r.key}">${escapeHtml(r.label)}</button>`)
+    .join("");
+  document.getElementById("court-check-body").innerHTML = `
+    <div class="sf-group"><div class="cph-strip">${pics.map((x, i) => `<span class="cph-shot${i ? " is-sm" : ""}"><img src="${cphImg(x.id)}" alt="" /></span>`).join("")}</div>
+      <div class="cph-cap"><b>${escapeHtml(a.court)} · ${escapeHtml(ctShortName(a.court_name))}</b> · ${escapeHtml(when)} · bạn đã điểm danh ở buổi này</div></div>
+    <div class="sf-h">${wasY ? "Hôm qua" : "Hôm đó"} ${escapeHtml(a.court)} thế nào?</div>
+    <div class="cph-q"><button type="button" class="${c.verdict === "same" ? "is-same" : ""}" data-cph-verdict="same">Đúng như ảnh</button><button type="button" class="${c.verdict === "diff" ? "is-diff" : ""}" data-cph-verdict="diff">Khác ảnh</button></div>
+    ${c.verdict === "diff" ? `<div class="sf-h">Khác chỗ nào?</div><div class="cph-whys">${reasons}</div>` : ""}
+    <p class="sf-note">Chỉ hỏi người đã điểm danh QR ở buổi đặt sân qua app, một lần. Sân không biết ai trả lời — chỉ thấy số lượt. 3 người báo khác trong 30 ngày thì ẩn ảnh của riêng ${escapeHtml(a.court)}.</p>`;
+  document.getElementById("court-check-foot").innerHTML = `<button type="button" class="btn btn-primary sf-submit" data-cph-send ${c.verdict ? "" : "disabled"}>Gửi</button>`;
+}
+
+async function sendCourtCheck(btn) {
+  const c = cphState.check;
+  if (!c?.verdict) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/courts/photo-checks/${c.ask.hold_id}`, {
+      method: "POST",
+      headers: { "X-Device-Key": signupDeviceKey() },
+      body: JSON.stringify({ verdict: c.verdict, reasons: c.reasons }),
+    });
+    cphState.asks = (cphState.asks || []).filter((x) => x.hold_id !== c.ask.hold_id);
+    closeModal("modal-court-check");
+    renderBellBadge();
+    showToast("Cảm ơn bạn\nNgười đặt sân sau sẽ thấy câu trả lời (không có tên)", "ok");
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (t.closest("[data-cp-photos]")) return openCourtPhotos();
+  const shoot = t.closest("[data-cph-shoot]");
+  if (shoot) return openCourtCam([shoot.dataset.cphShoot], () => loadCourtPhotos());
+  if (t.closest("[data-cph-missing]")) return openCourtCam([...(cphState.data?.missing || [])], () => loadCourtPhotos());
+  const fact = t.closest("[data-cph-fact]");
+  if (fact && t.closest("#modal-court-photos")) return saveCourtFact(fact.dataset.cphFact);
+  const list = t.closest("[data-cph-shoot-list]");
+  if (list) return openCourtCam(list.dataset.cphShootList.split("|"), () => refreshCourtPage());
+  if (t.closest("[data-cph-later]")) {
+    cphState.later = true;
+    return renderCourtPost();
+  }
+  if (t.closest("#modal-court-cam")) {
+    const pick = t.closest("[data-cph-cam-pick]");
+    if (pick && cphState.cam) {
+      cphState.cam.i = Number(pick.dataset.cphCamPick) || 0;
+      return renderCourtCam();
+    }
+    const btn = t.closest("[data-cph-shutter]");
+    if (btn) return courtCamShoot(btn);
+  }
+  if (t.closest("#modal-court-check")) {
+    const v = t.closest("[data-cph-verdict]");
+    if (v && cphState.check) {
+      cphState.check.verdict = v.dataset.cphVerdict;
+      if (cphState.check.verdict === "same") cphState.check.reasons = [];
+      return renderCourtCheck();
+    }
+    const why = t.closest("[data-cph-why]");
+    if (why && cphState.check) {
+      const r = cphState.check.reasons;
+      const i = r.indexOf(why.dataset.cphWhy);
+      if (i >= 0) r.splice(i, 1);
+      else r.push(why.dataset.cphWhy);
+      return renderCourtCheck();
+    }
+    const send = t.closest("[data-cph-send]");
+    if (send) return sendCourtCheck(send);
+  }
+});
+
+function courtPhotoSub(ph) {
+  if (!ph) return "Mỗi sân một ảnh · tuỳ chọn";
+  const parts = [`${ph.have}/${ph.total} sân có ảnh`];
+  if (ph.waiting) parts.push(`${ph.waiting} ảnh chờ duyệt`);
+  if ((ph.old || []).length) parts.push(`${ph.old.length} ảnh sắp quá 90 ngày`);
+  return parts.join(" · ");
+}

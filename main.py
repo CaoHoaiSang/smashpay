@@ -32,6 +32,7 @@ from api import (
     routes_shops,
     routes_partner_pages,
     routes_company,
+    routes_court_photos,
     routes_admin_session,
     routes_auth,
     routes_items,
@@ -198,6 +199,7 @@ for module in (
     routes_shops,
     routes_partner_pages,
     routes_company,
+    routes_court_photos,
 ):
     app.include_router(module.router)
 
