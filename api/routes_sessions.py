@@ -572,11 +572,15 @@ def mark_settlements_paid(payload: SettlementsPaidIn, request: Request, access: 
             (*ids, group_id),
         )
         rows = cur.fetchall()
+        says_me = request.headers.get("x-smashpay-me") or ""
+        helpers = {}
         for to_id, to_name in {int(row["to_member_id"]): row["to_name"] for row in rows}.items():
-            pay_marks.ensure_can_mark(cur, access, account_id, to_id, to_name)
+            role = pay_marks.ensure_can_mark(cur, access, account_id, to_id, to_name)
+            helpers[to_id] = pay_marks.helper_name(cur, access, account_id, role, to_id, says_me)
         found = [int(row["id"]) for row in rows]
         for row in rows:
             pay_marks.clear_unmark(cur, int(row["session_id"]), int(row["from_member_id"]), int(row["to_member_id"]))
+            pay_marks.stamp(cur, int(row["id"]), access, helpers[int(row["to_member_id"])])
         if found:
             cur.execute(
                 f"UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id IN ({','.join('?' for _ in found)})",
@@ -658,11 +662,12 @@ def toggle_settlement(
         else:
             paid_at = None
         cur.execute(
-            "UPDATE settlements SET is_paid = ?, paid_at = ?, marked_key = '', marked_at = '' WHERE id = ?",
+            "UPDATE settlements SET is_paid = ?, paid_at = ?, marked_key = '', marked_at = '', marked_by = '' WHERE id = ?",
             (1 if payload.is_paid else 0, paid_at, settlement_id),
         )
         if payload.is_paid:
-            pay_marks.stamp(cur, settlement_id, access)
+            says_me = request.headers.get("x-smashpay-me") or ""
+            pay_marks.stamp(cur, settlement_id, access, pay_marks.helper_name(cur, access, account_id, role, to, says_me))
         entry_id = _fund_difference(cur, settlement_id, access["group_id"], payload.received if payload.is_paid else None)
         if entry_id:
             # Typed in by the treasurer (or a host): it waits for the payer like every fund row

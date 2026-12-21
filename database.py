@@ -1910,6 +1910,9 @@ def _ensure_level_vote_table(cur) -> None:
         cur.execute("ALTER TABLE settlements ADD COLUMN marked_key TEXT NOT NULL DEFAULT ''")
     if "marked_at" not in settlement_cols:
         cur.execute("ALTER TABLE settlements ADD COLUMN marked_at TEXT NOT NULL DEFAULT ''")
+    # DN3: the name of whoever marked it for the person who receives ('' = they did it themself).
+    if "marked_by" not in settlement_cols:
+        cur.execute("ALTER TABLE settlements ADD COLUMN marked_by TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_pairing_rule_table(cur) -> None:

@@ -624,6 +624,9 @@ async function apiCall(url, options = {}) {
   // Fund routes show a phone only its own money; the shuttle count of an evening carries the
   // key so the phone that recorded it is not pushed the "kho sắp hết" it already shows.
   const phone = /^\/api\/(fund|group-buy|sessions\/\d+\/shuttles)/.test(String(url)) ? { "X-Device-Key": signupDeviceKey() } : {};
+  // Marking money received: the name picked here, so the receiver's own phone is not written
+  // down as somebody helping (api/pay_marks.helper_name).
+  if (writing && /^\/api\/settlement/.test(String(url)) && getMe()) phone["X-SmashPay-Me"] = String(getMe());
   // "X-SmashPay-App": routes that act on the login cookie (your own account number) only
   // answer the app itself, never a form on another site.
   const headers = authHeaders({ "Content-Type": "application/json", "X-SmashPay-App": "1", ...phone, ...(options.headers || {}) });
@@ -32039,6 +32042,18 @@ function sdIsReceiver(memberId) {
   return canMarkTo(memberId) && (claimIsMine(memberId) || Number(getMe()) === Number(memberId));
 }
 
+// DN3: on the receiver's phone, who marked this transfer for them ("" when they did it).
+function sdHelperOf(s) {
+  const mine = claimIsMine(s.to_member_id) || Number(getMe()) === Number(s.to_member_id);
+  return s.is_paid && mine ? String(s.marked_by || "") : "";
+}
+
+function sdHelperNote(s) {
+  const by = escapeHtml(sdHelperOf(s));
+  if (!by) return "";
+  return `<b>${by}</b> đánh dấu hộ lúc ${escapeHtml(sdClock(s.marked_at))}. Chưa thấy tiền thì ${canMarkTo(s.to_member_id) ? "bấm <b>Bỏ đánh dấu</b>" : `nhắn ${by}`} nhé.`;
+}
+
 // "21:52" today, "21:52 · 18/12" another day (a time written in Việt Nam time).
 function sdClock(text) {
   const t = String(text || "");
@@ -33821,7 +33836,7 @@ function renderSdCollectMore(c) {
 function sdPayStatusHtml(s, viaFund, take = false) {
   if (s.is_paid) return `<span class="sd-stt is-paid">${viaFund ? "✓ Trừ quỹ" : "✓ Đã trả"}</span>`;
   if (take)
-    return `<button type="button" class="sd-take${s.claim ? " is-pri" : ""}" data-sd-take="${s.id}" aria-label="Đã nhận ${vnd(s.amount)} của ${escapeHtml(s.from_name)}">${s.claim ? "Đã nhận" : "Nhận"}</button>`;
+    return `<button type="button" class="sd-take${s.claim ? " is-pri" : ""}" data-sd-take="${s.id}" aria-label="Đã nhận ${vnd(s.amount)} của ${escapeHtml(s.from_name)}">Đã nhận</button>`;
   if (s.claim) return `<span class="sd-stt is-sky">Đã báo</span>`;
   if (s.promise) {
     if (s.promise.late) return `<span class="sd-stt is-warn">Quá hẹn</span>`;
@@ -33929,6 +33944,7 @@ function sdDetHtml(c, s, o) {
     if (!s.is_paid && me && Number(me) === Number(s.to_member_id)) after.push(sdUnverifiedHtml(s.to_name, me));
     else if (!s.is_paid) after.push(`<b>${to}</b> đánh dấu khi nhận được tiền · Trưởng nhóm, Phó nhóm đánh dấu hộ được.`);
   }
+  if (!o.mine && sdHelperOf(s)) after.push(sdHelperNote(s));
   const tail = after.map((t) => (t.startsWith("<div") ? t : `<p class="sd-det-hint">${t}</p>`)).join("");
   return `<div class="sd-det">${back}${rowsHtml}${total}${diff}${acts.length ? `<div class="sd-det-acts">${acts.join("")}</div>` : ""}${tail}</div>`;
 }
@@ -33949,14 +33965,27 @@ function sdPayRowHtml(c, s, o) {
   const open = sdState.payOpen.has(Number(s.id));
   // o.back: money the gatherer passes on, so the row is about who gets it back.
   const who = o.back ? { id: s.to_member_id, name: s.to_name } : { id: s.from_member_id, name: s.from_name };
-  // DN1: "Nhận" takes the place of the state, so a report or a promised day goes under the name.
+  // DN1: "Đã nhận" takes the place of the state, so the state goes under the name: filled for
+  // somebody who reported, outlined with "Chưa trả" for the others.
   const take = !s.is_paid && sdIsReceiver(s.to_member_id);
-  const said = !take ? "" : s.claim ? `Đã báo ${sdSaidAt(s.claim.created_at)}` : s.promise ? (s.promise.late ? "Quá hẹn" : `Hẹn ${sdDayText(s.promise)}`) : "";
+  const helper = sdHelperOf(s);
+  const said = helper
+    ? `${helper} đánh dấu hộ`
+    : !take
+      ? ""
+      : s.claim
+        ? `Đã báo ${sdSaidAt(s.claim.created_at)}`
+        : s.promise
+          ? s.promise.late
+            ? "Quá hẹn"
+            : `Hẹn ${sdDayText(s.promise)}`
+          : "Chưa trả";
   // A long name gets the width: its amount goes under it instead of beside it.
-  const shape = (s.is_paid ? " is-paid" : "") + (who.name.length > 10 ? " is-long" : "") + (said ? " has-said" : "") + (take ? " has-take" : "");
+  const long = who.name.length > 10 || Number(s.amount) >= 1000000;
+  const shape = (s.is_paid ? " is-paid" : "") + (long ? " is-long" : "") + (said ? " has-said" : "");
   return `<div class="ios-row sd-pay-row${shape}" role="button" tabindex="0" data-sd-pay="${s.id}" aria-expanded="${open ? "true" : "false"}">
       <span class="avatar-sm sd-pay-face" style="${getAvatarStyle(who.name, who.id)}">${escapeHtml(getInitials(who.name))}</span>
-      <span class="ios-text"><b>${escapeHtml(who.name)}</b>${said ? `<small class="sd-said${s.promise?.late && !s.claim ? " is-late" : ""}">${escapeHtml(said)}</small>` : ""}</span>
+      <span class="ios-text"><b>${escapeHtml(who.name)}</b>${said ? `<small class="sd-said${s.claim || (s.promise && !s.promise.late) ? "" : " is-late"}">${escapeHtml(said)}</small>` : ""}</span>
       <strong class="sd-pay-amt">${vnd(s.amount)}</strong>
       <span class="sd-stbox">${sdPayStatusHtml(s, o.viaFund.has(Number(s.id)), take)}</span>
       <span class="sd-cbtn" aria-hidden="true"><i class="sf-chev"></i></span>
@@ -34129,7 +34158,7 @@ function gatherMissingText(b, ready, none, wait = "Chờ") {
 function gatherHowText(c, g) {
   const open = (c.settlements || []).filter((s) => !s.is_paid && Number(s.to_member_id) === Number(g.member_id));
   if (open.length && open.every((s) => s.pay_code)) return "Tiền về là app tự đánh dấu, bạn không phải bấm.";
-  if (canMarkTo(g.member_id)) return "Thấy tiền về thì bấm Nhận cạnh tên bạn đó.";
+  if (canMarkTo(g.member_id)) return "Thấy tiền về thì bấm Đã nhận cạnh tên bạn đó.";
   return "Thấy tiền về thì nhờ Trưởng nhóm đánh dấu, hoặc đăng nhập để tự bấm.";
 }
 
@@ -34185,7 +34214,7 @@ function sdOwedCardHtml(c, me) {
   let text;
   let acts = "";
   if (b.is_paid) {
-    text = "<b>✓ Bạn đã nhận.</b>";
+    text = sdHelperOf(s) ? sdHelperNote(s) : "<b>✓ Bạn đã nhận.</b>";
     if (can) acts = `<button type="button" class="sd-chipbtn" data-sd-act="unpaid" data-id="${b.id}">Bỏ đánh dấu</button>`;
   } else if (s.claim) {
     text = `${from} báo đã chuyển lúc ${escapeHtml(formatPaidTime(s.claim.created_at))}. Bạn xem tài khoản rồi bấm nhé.`;

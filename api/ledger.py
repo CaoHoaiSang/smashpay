@@ -450,7 +450,8 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
     today = today_vn()
     for st in settlements:
         st.pop("marked_key", None)  # only for "Hoàn tác" on the server (pay_marks.undo)
-        st.pop("marked_at", None)
+        if not (int(st["is_paid"]) and st["marked_by"]):  # DN3: only when somebody did it for them
+            st["marked_by"] = st["marked_at"] = None
         key = (int(st["from_member_id"]), int(st["to_member_id"]))
         st["claim"] = None if int(st["is_paid"]) else reports.get(key)
         st["unmarked"] = None if int(st["is_paid"]) else taken_back.get(key)

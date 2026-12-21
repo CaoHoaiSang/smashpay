@@ -569,8 +569,13 @@ def confirm_report(claim_id: int, request: Request, access: Dict[str, Any] = Dep
             "SELECT id FROM settlements WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND is_paid = 0",
             (session_id, claim["from_member_id"], claim["to_member_id"]),
         )
-        for st in cur.fetchall():
-            pay_marks.stamp(cur, int(st["id"]), access)
+        waiting, to_id = cur.fetchall(), int(claim["to_member_id"])
+        account_id = login_account_id(request)
+        by = pay_marks.helper_name(
+            cur, access, account_id, pay_marks.mark_role(cur, access, account_id, to_id), to_id, request.headers.get("x-smashpay-me") or ""
+        )
+        for st in waiting:
+            pay_marks.stamp(cur, int(st["id"]), access, by)
         cur.execute(
             "UPDATE settlements SET is_paid = 1, paid_at = ? WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND is_paid = 0",
             (claim["created_at"], session_id, claim["from_member_id"], claim["to_member_id"]),

@@ -208,7 +208,7 @@ def test_a_slip_is_taken_back_at_once_by_the_same_phone_only():
 
         done = phone.patch(url, headers=_auth(token), json={"is_paid": True}).json()
         paid = _transfer(done, "Bình")
-        assert paid["is_paid"] and "marked_key" not in paid and "marked_at" not in paid
+        assert paid["is_paid"] and "marked_key" not in paid and paid["marked_at"] is None
         # another phone, even the Trưởng nhóm's, says why instead
         assert host.patch(url, headers=_auth(owner), json={"is_paid": False, "undo": True}).status_code == 409
         assert host.patch(url, headers=_auth(owner), json={"is_paid": False}).status_code == 400
@@ -243,3 +243,47 @@ def test_undoing_an_answered_report_makes_it_wait_again():
         with db_cursor() as cur:  # an undone answer is no proof for the prizes
             cur.execute("SELECT status, by_receiver, resolved_at FROM settlement_claims WHERE id = ?", (claim["id"],))
             assert tuple(cur.fetchone()) == ("pending", 0, None)
+
+
+def test_the_receiver_sees_who_marked_it_for_them():
+    """DN3 (21/12/2026): a Trưởng / Phó nhóm marking for somebody is named; the name picked on a
+    phone is believed only while nobody holds the receiver's name."""
+    with TestClient(app) as host:
+        owner, group, ids, sid, full = _setup(host, "Đánh dấu hộ")
+        me = lambda n: {"X-SmashPay-Me": str(ids[n])}  # noqa: E731
+        url = lambda n: f"/api/settlements/{_transfer(full, n)['id']}"  # noqa: E731
+        # nobody holds An's name: An's own phone (Trưởng nhóm) is not somebody helping
+        row = _transfer(host.patch(url("Chi"), headers=_auth(owner, **me("An")), json={"is_paid": True}).json(), "Chi")
+        assert row["is_paid"] and row["marked_by"] is None and row["marked_at"] is None
+        host.patch(url("Chi"), headers=_auth(owner), json={"is_paid": False, "undo": True})
+        # the same phone as Chi: a helper
+        row = _transfer(host.patch(url("Chi"), headers=_auth(owner, **me("Chi")), json={"is_paid": True}).json(), "Chi")
+        assert row["marked_by"] == "Trưởng nhóm" and row["marked_at"]
+        back = _transfer(host.patch(url("Chi"), headers=_auth(owner), json={"is_paid": False, "undo": True}).json(), "Chi")
+        assert back["marked_by"] is None
+
+        phone, token = _verified(owner, group, host, ids, "Máy An", "code-an", "An")
+        # An holds the name now: saying "I am An" on the leader's phone does not hide the leader
+        row = _transfer(host.patch(url("Chi"), headers=_auth(owner, **me("An")), json={"is_paid": True}).json(), "Chi")
+        assert row["marked_by"] == "Trưởng nhóm"
+        row = _transfer(phone.patch(url("Bình"), headers=_auth(token), json={"is_paid": True}).json(), "Bình")
+        assert row["marked_by"] is None
+        phone.patch(url("Bình"), headers=_auth(token), json={"is_paid": False, "undo": True})
+
+        # a report answered by the leader, then a list of debts marked at once
+        payer = _member_token(host, owner, group["invite_code"], "Máy Bình")
+        host.post(f"{url('Bình')}/claim", headers=_auth(payer), json={"device_key": "binh-device-key-000002"})
+        claim = _transfer(host.get(f"/api/sessions/{sid}", headers=_auth(owner)).json(), "Bình")["claim"]
+        done = host.post(f"/api/settlement-claims/{claim['id']}/confirm", headers=_auth(owner)).json()
+        assert _transfer(done, "Bình")["marked_by"] == "Trưởng nhóm"
+        host.patch(url("Bình"), headers=_auth(owner), json={"is_paid": False, "undo": True})
+        host.post("/api/settlements/mark-paid", headers=_auth(owner), json={"settlement_ids": [_transfer(full, "Bình")["id"]]})
+        assert _transfer(host.get(f"/api/sessions/{sid}", headers=_auth(token)).json(), "Bình")["marked_by"] == "Trưởng nhóm"
+
+        # a deputy who is logged in is named
+        deputy, dtoken = _verified(owner, group, host, ids, "Máy Bình 2", "code-binh", "Bình")
+        key = next(x["device_key"] for x in host.get("/api/group/devices", headers=_auth(owner)).json() if x["label"] == "Máy Bình 2")
+        assert host.post(f"/api/group/devices/{key}/role", headers=_auth(owner), json={"role": "owner"}).status_code == 200
+        host.patch(url("Chi"), headers=_auth(owner), json={"is_paid": False, "reason": "not_arrived"})
+        row = _transfer(deputy.patch(url("Chi"), headers=_auth(dtoken), json={"is_paid": True}).json(), "Chi")
+        assert row["marked_by"] == "Bình"
