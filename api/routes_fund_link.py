@@ -258,7 +258,7 @@ def _statement(cur, group_id: int, member: Dict[str, Any], code: Optional[str] =
     }
 
 
-def _public_view(cur, group, device_key: Optional[str]) -> Dict[str, Any]:
+def _public_view(cur, group, device_key: Optional[str], account_id: Optional[int] = None) -> Dict[str, Any]:
     group_id = int(group["id"])
     overview = _full_overview(cur, {"group_id": group_id, "plan": group["plan"], "pro_until": group["pro_until"]})
     cur.execute("SELECT member_id FROM fund_viewers WHERE group_id = ?", (group_id,))
@@ -281,6 +281,8 @@ def _public_view(cur, group, device_key: Optional[str]) -> Dict[str, Any]:
             r = cur.fetchone()
             member = {"member_id": mine, "name": r["name"] if r else "", "balance": 0}
         me = _statement(cur, group_id, member, overview.get("pay_codes", {}).get(int(member["member_id"])))
+        # Whether "Đúng" on an entry would be taken from this phone (fund_confirm.check_answerer).
+        me["can_agree"] = fund_confirm.member_device_trusted(cur, group_id, device_key, account_id, mine)
         cur.execute(
             "UPDATE fund_viewers SET last_seen_at = ? WHERE group_id = ? AND member_id = ?",
             (_now_vn(), group_id, mine),
@@ -304,14 +306,16 @@ def _public_view(cur, group, device_key: Optional[str]) -> Dict[str, Any]:
 
 
 @router.get("/api/public/fund/{token}")
-def public_fund(token: str, x_device_key: Optional[str] = Header(default=None)):
+def public_fund(token: str, request: Request, x_device_key: Optional[str] = Header(default=None)):
+    account_id = login_account_id(request)
     with db_cursor() as cur:
-        return _public_view(cur, _group_by_token(cur, token), x_device_key)
+        return _public_view(cur, _group_by_token(cur, token), x_device_key, account_id)
 
 
 @router.post("/api/public/fund/{token}/me")
 def pick_name(token: str, payload: FundPickIn, request: Request):
     """This phone is <member>: from now on it sees only that member's fund."""
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         group = _group_by_token(cur, token)
         group_id = int(group["id"])
@@ -319,12 +323,13 @@ def pick_name(token: str, payload: FundPickIn, request: Request):
             raise HTTPException(status_code=429, detail="Thử lại sau ít phút nhé.")
         if claim_name(cur, group_id, payload.member_id, payload.device_key):
             record_monetization_event(cur, "fund_link", "claim", group_id=group_id)
-        return _public_view(cur, group, payload.device_key)
+        return _public_view(cur, group, payload.device_key, account_id)
 
 
 @router.post("/api/public/fund/{token}/me/paid", status_code=201)
 def report_paid(token: str, payload: FundPaidIn, request: Request):
     """"Mình đã chuyển": tell the holder, who confirms it in the app."""
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         group = _group_by_token(cur, token)
         group_id = int(group["id"])
@@ -341,11 +346,12 @@ def report_paid(token: str, payload: FundPaidIn, request: Request):
             (group_id, mine, payload.amount, _now_vn()),
         )
         record_monetization_event(cur, "fund_link", "paid", group_id=group_id)
-        return _public_view(cur, group, payload.device_key)
+        return _public_view(cur, group, payload.device_key, account_id)
 
 
 @router.post("/api/public/fund/{token}/me/paid/{claim_id}/cancel")
-def cancel_paid(token: str, claim_id: int, payload: FundDeviceIn):
+def cancel_paid(token: str, claim_id: int, payload: FundDeviceIn, request: Request):
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         group = _group_by_token(cur, token)
         group_id = int(group["id"])
@@ -358,7 +364,7 @@ def cancel_paid(token: str, claim_id: int, payload: FundDeviceIn):
         )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Lần báo này đã được thủ quỹ xử lý.")
-        return _public_view(cur, group, payload.device_key)
+        return _public_view(cur, group, payload.device_key, account_id)
 
 
 # ---------- Khoản quỹ chờ xác nhận, trên trang Sổ quỹ (18/12/2026, mẫu Q2–Q3) ----------
@@ -382,11 +388,12 @@ def public_confirm_entry(token: str, entry_id: int, payload: FundDeviceIn, reque
         add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], f"{entry['member_name'] or '?'} (link sổ quỹ)",
                 [fund_line("Xác nhận đúng", entry["kind"], entry["member_name"] or "?", abs(int(entry["amount"])), entry["note"])])
         record_monetization_event(cur, "fund_confirm", "yes_link", group_id=group_id)
-        return _public_view(cur, group, payload.device_key)
+        return _public_view(cur, group, payload.device_key, account_id)
 
 
 @router.post("/api/public/fund/{token}/me/entries/{entry_id}/dispute")
 def public_dispute_entry(token: str, entry_id: int, payload: FundPublicDisputeIn, background: BackgroundTasks, request: Request):
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         if not _fund_link_limiter.hit(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Thử lại sau ít phút nhé.")
@@ -397,4 +404,4 @@ def public_dispute_entry(token: str, entry_id: int, payload: FundPublicDisputeIn
                 [fund_line("Báo sai", entry["kind"], entry["member_name"] or "?", abs(int(entry["amount"])), entry["note"]) + f" → {said}"])
         background.add_task(fund_confirm.notify, group_id, entry_id, "dispute")
         record_monetization_event(cur, "fund_confirm", "no_link", group_id=group_id)
-        return _public_view(cur, group, payload.device_key)
+        return _public_view(cur, group, payload.device_key, account_id)

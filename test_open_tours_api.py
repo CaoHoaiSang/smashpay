@@ -39,7 +39,7 @@ def _fresh_state(monkeypatch):
     init_db()
     reset_limiters()
     # A big free cap unless a test lowers it.
-    monkeypatch.setattr(routes, "pro_settings", lambda: {"tour_free_entries": 100, "tour_price": 199000})
+    monkeypatch.setattr(routes, "pro_settings", lambda: {"enabled": True, "tour_free_entries": 100, "tour_price": 199000})
     yield
     reset_limiters()
 
@@ -177,7 +177,7 @@ def test_fee_needs_a_receiver_with_an_account_and_edits_follow_rules():
 
 
 def test_free_cap_then_unlock_by_the_site_owner(monkeypatch):
-    monkeypatch.setattr(routes, "pro_settings", lambda: {"tour_free_entries": 3, "tour_price": 199000})
+    monkeypatch.setattr(routes, "pro_settings", lambda: {"enabled": True, "tour_free_entries": 3, "tour_price": 199000})
     monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
     with TestClient(app) as client:
         token, ids = _group(client, "CLB Giải Lớn")

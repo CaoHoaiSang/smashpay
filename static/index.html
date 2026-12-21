@@ -838,7 +838,7 @@
         <div id="court-tour-no-group" class="no-group-placeholder card hidden">
           <img class="ico-lg" src="/static/img/icons/cup.svg" alt="" aria-hidden="true" />
           <h3>Giải đấu của nhóm</h3>
-          <p class="muted">Giải mini trong nhóm và giải mở có lệ phí cần một nhóm để lưu đội, tỷ số và người đóng tiền.</p>
+          <p class="muted">Giải mini trong nhóm và giải mở cho nhiều CLB cần một nhóm để lưu đội và tỷ số.</p>
           <button type="button" class="btn btn-primary btn-gradient btn-open-gate-trigger">Tham gia hoặc tạo nhóm</button>
         </div>
         <div id="court-mini-card" class="card court-mini-card">
@@ -853,7 +853,7 @@
         </div>
         <button type="button" id="btn-open-tour-intro" class="open-tour-intro hidden">
           <img class="ico" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />
-          <span>Tổ chức <strong>giải mở có lệ phí</strong> cho nhiều CLB?</span>
+          <span>Tổ chức <strong>giải mở<span class="hidden" data-fees="on"> có lệ phí</span></strong> cho nhiều CLB?</span>
           <span class="open-tour-intro-go">Tạo giải →</span>
         </button>
         <div id="open-tours-card" class="card signups-card open-tours-card hidden">
@@ -861,7 +861,7 @@
             <img class="ico-lg" src="/static/img/icons/medal.svg" alt="" aria-hidden="true" />
             <div class="signups-head-text">
               <h3>Giải đấu mở</h3>
-              <p class="muted small">VĐV mọi CLB tự đăng ký qua link, lệ phí chuyển thẳng vào tài khoản ban tổ chức.</p>
+              <p class="muted small">VĐV mọi CLB tự đăng ký qua link<span class="hidden" data-fees="on">, lệ phí chuyển thẳng vào tài khoản ban tổ chức</span>.</p>
             </div>
             <button type="button" class="btn btn-primary btn-sm" id="btn-open-tour-new">+ Tạo giải</button>
           </div>
@@ -2931,11 +2931,11 @@
           <button type="button" class="chip-btn" data-ot-preset="Đơn nữ|singles">+ Đơn nữ</button>
           <button type="button" class="chip-btn" data-ot-preset="|doubles">+ Khác</button>
         </div>
-        <p class="muted small sf-fold-note">Lệ phí tính cho mỗi đăng ký (mỗi cặp ở nội dung đôi). Số suất 0 = không giới hạn; quá số suất thì vào danh sách chờ.</p>
+        <p class="muted small sf-fold-note"><span data-fees="on">Lệ phí tính cho mỗi đăng ký (mỗi cặp ở nội dung đôi). </span>Số suất 0 = không giới hạn; quá số suất thì vào danh sách chờ.</p>
 
-        <div class="sf-h">Lệ phí và thể thức</div>
+        <div class="sf-h"><span><span data-fees="on">Lệ phí và thể thức</span><span class="hidden" data-fees="off">Thể thức</span></span></div>
         <div class="sf-group">
-          <label class="sf-row sf-stack" for="select-ot-receiver">
+          <label class="sf-row sf-stack" for="select-ot-receiver" data-fees="on">
             <small>Người nhận lệ phí</small>
             <select id="select-ot-receiver"></select>
           </label>
@@ -2986,7 +2986,7 @@
             </label>
           </div>
         </details>
-        <p class="muted small sf-fold-note">Tiền lệ phí chuyển thẳng vào tài khoản người nhận — SmashPay không giữ tiền. Giải thưởng nên do nhà tài trợ / ban tổ chức trao, không lấy từ tiền cược.</p>
+        <p class="muted small sf-fold-note"><span data-fees="on">Tiền lệ phí chuyển thẳng vào tài khoản người nhận — SmashPay không giữ tiền. </span>Giải thưởng nên do nhà tài trợ / ban tổ chức trao, không lấy từ tiền cược.</p>
         <div class="modal-footer sf-foot">
           <button type="submit" class="btn btn-primary sf-submit" id="btn-ot-save">Tạo giải &amp; lấy link</button>
         </div>

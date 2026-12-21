@@ -139,6 +139,7 @@ def _apply_guest_fee(
     genders: Optional[Dict[int, str]] = None,
     exact: bool = False,
     shared_paid: Optional[Dict[int, Dict[str, int]]] = None,
+    even: bool = False,
 ) -> Dict[str, Any]:
     """Drop-in players pay a fixed amount for the court and shuttles split evenly;
     regular members share what is left. Drinks, food and parking are not touched.
@@ -155,6 +156,9 @@ def _apply_guest_fee(
     may be negative when guests pay more, goes to the regular players in proportion to their
     share; with no regular player it goes to whoever paid the court and shuttles (a host
     running an evening for drop-in players keeps the difference or covers the gap).
+
+    even (guest_exact = 2, sessions made since 21/12/2026): regulars whose shares differ only by
+    the odd đồng of splitting pay the same. Older sessions keep the numbers people were told.
     """
     fee = max(0, int(guest_fee or 0))
     fee_f = max(0, int(guest_fee_female or 0))
@@ -183,7 +187,7 @@ def _apply_guest_fee(
     if exact:
         payers = {pid: cats for pid, cats in (shared_paid or {}).items() if sum(cats.values()) > 0}
         if regulars or payers:
-            return _apply_exact_guest_prices(member_map, shared, guests, regulars, payers, price, info)
+            return _apply_exact_guest_prices(member_map, shared, guests, regulars, payers, price, info, even)
     if not regulars:
         warnings.append("Buổi này chỉ có khách vãng lai nên vẫn chia đều, chưa áp giá cố định cho khách.")
         return info
@@ -213,6 +217,9 @@ def _apply_guest_fee(
     return info
 
 
+ROUNDING_GAP = 10  # đồng: shares this close come from splitting the same bills
+
+
 def _apply_exact_guest_prices(
     member_map: Dict[int, Dict[str, Any]],
     shared: Dict[int, Dict[str, int]],
@@ -221,6 +228,7 @@ def _apply_exact_guest_prices(
     payers: Dict[int, Dict[str, int]],
     price,
     info: Dict[str, Any],
+    even: bool = False,
 ) -> Dict[str, Any]:
     guest_delta = 0
     prices = {}
@@ -229,7 +237,10 @@ def _apply_exact_guest_prices(
         guest_delta += _reshape(member_map[pid], shared[pid], price(pid))
     if regulars:
         old = [sum(shared[pid].values()) for pid in regulars]
-        new = _signed_split(sum(old) - guest_delta, old)
+        # Regulars who shared the same bills differ by the odd đồng only: split evenly, or 620.000đ
+        # for five came out as 123.999 / 124.000 / 124.001 (and 124.001 rounds up to 125.000).
+        same = even and max(old) - min(old) <= ROUNDING_GAP
+        new = _signed_split(sum(old) - guest_delta, [1] * len(old) if same else old)
         for pid, before, after in zip(regulars, old, new):
             _add_spread(member_map[pid], shared[pid], after - before)
         info["absorbed_by"] = regulars
@@ -432,7 +443,7 @@ def calculate_session_summary(
     guest_fee: int = 0,
     prepayments: Optional[List[Dict[str, Any]]] = None,
     guest_fee_female: int = 0,
-    guest_exact: bool = False,
+    guest_exact: int = 0,
     pass_uses: Optional[List[Dict[str, Any]]] = None,
     shuttle_matches: Optional[Dict[int, int]] = None,
     company: Optional[Dict[str, Any]] = None,
@@ -716,7 +727,7 @@ def calculate_session_summary(
 
     # 2b. Fixed price for drop-in players
     guest_info = _apply_guest_fee(
-        member_map, shared, guest_ids, guest_fee, warnings, guest_fee_female, genders, guest_exact, shared_paid
+        member_map, shared, guest_ids, guest_fee, warnings, guest_fee_female, genders, bool(guest_exact), shared_paid, int(guest_exact) >= 2
     )
     for mid, info in member_map.items():
         info["is_guest"] = mid in guest_ids

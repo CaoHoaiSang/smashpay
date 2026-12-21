@@ -84,7 +84,7 @@ def test_close_needs_costs_then_closes_and_reopens():
         assert again["session"]["closed_at"] == body["session"]["closed_at"]
 
         reopened = client.post(f"/api/sessions/{sid}/close", headers=_auth(token), json={"closed": False}).json()
-        assert reopened["session"]["closed_at"] is None
+        assert reopened["session"]["closed_at"] == ""  # opened again (NULL = never closed)
 
 
 def test_close_refuses_a_stale_page():

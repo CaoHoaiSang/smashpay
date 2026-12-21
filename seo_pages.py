@@ -12,7 +12,7 @@ server copies. The static copy gets absolute links (LINKS) and no shop links.
 """
 
 from html import escape
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, Iterable, List, Sequence
 
 from advisor import BALANCE_LABEL, FLEX_LABEL, shop_search_url, wrap_link
 
@@ -273,7 +273,7 @@ def landing_page(base_url: str, links: Dict[str, str], racket_count: int, path: 
 </div>
 <h2>Câu hỏi thường gặp</h2>
 <dl class="faq">
-<dt>SmashPay có mất phí không?</dt><dd>Các tính năng chính miễn phí. Nhóm muốn thêm báo cáo tháng và bỏ quảng cáo có thể nâng cấp gói PRO.</dd>
+<dt>SmashPay có mất phí không?</dt><dd>Miễn phí. Sau này nếu có gói trả phí thì app báo rõ giá trước, không tự trừ tiền.</dd>
 <dt>Có phải cài ứng dụng không?</dt><dd>Không. Mở link trên trình duyệt điện thoại, có thể thêm vào màn hình chính để mở nhanh như app.</dd>
 <dt>SmashPay có giữ tiền của nhóm không?</dt><dd>Không. Tiền chuyển thẳng từ tài khoản người trả sang tài khoản người nhận qua VietQR; app chỉ tính và ghi lại ai đã trả.</dd>
 </dl>
@@ -373,20 +373,41 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
                  "SmashPay lưu gì, dùng để làm gì, ai xem được và cách xoá dữ liệu nhóm hoặc tài khoản.", body, links, og_type="website")
 
 
-def terms_page(base_url: str, contact_email: str = "", links: Dict[str, str] = SERVER_LINKS, path: str = "/dieu-khoan") -> str:
+def terms_page(base_url: str, contact_email: str = "", links: Dict[str, str] = SERVER_LINKS, path: str = "/dieu-khoan",
+               on: Iterable[str] = ()) -> str:
+    """`on` = what the owner has switched on (feature names + "pro"): terms about a paid or partner
+    service appear only while that service is offered."""
+    on = set(on)
+    free = (
+        "Các tính năng chính dùng miễn phí. Gói PRO của nhóm là tuỳ chọn, trả trước theo tháng hoặc năm và không tự gia hạn."
+        if "pro" in on
+        else "SmashPay đang dùng miễn phí. Sau này nếu có gói trả phí thì app báo rõ giá trước, không tự trừ tiền."
+    )
+    deals = (
+        '<li><strong>Thử thách tháng và mua chung.</strong> Thử thách tháng là chương trình khuyến mại của nhà tài trợ ghi trên thẻ, theo thể lệ của họ; quà do nhà tài trợ cấp và chịu trách nhiệm. Mua chung cầu là đơn giữa nhóm và nhà phân phối có tên trên trang đặt: nhóm trả tiền thẳng cho nhà phân phối khi nhận cầu, đổi trả theo chính sách của bên bán; SmashPay chỉ giới thiệu và nhận phí giới thiệu từ nhà phân phối.</li>\n'
+        if {"challenge", "group_buy"} & on
+        else ""
+    )
+    courts = (
+        '<li><strong>Đặt sân.</strong> Giờ trống trong mục "Thêm sân cho người chờ" là tin quảng cáo do sân đối tác trả phí đăng. Bên bán là sân (tên pháp lý và mã số thuế ghi trên tấm Đặt sân); việc đặt sân, tiền cọc, hoàn cọc là thoả thuận giữa bạn và sân. Ảnh sân do chủ sân chụp trong app, SmashPay xem trước khi hiện; bản quyền ảnh thuộc sân. Chủ sân cho SmashPay hiện ảnh trong app chừng nào sân còn đăng trên SmashPay và chưa gỡ ảnh; chủ sân tự gỡ ảnh bất cứ lúc nào trong trang của sân, hoặc nhờ SmashPay gỡ (gỡ trong 24 giờ). Ảnh có người, biển số xe hay chữ thì không được duyệt. Tiền chuyển thẳng vào tài khoản của sân, SmashPay không nhận, không giữ tiền. Tên và số điện thoại của người đặt chỉ gửi cho sân khi người đó đồng ý.</li>\n'
+        if "court_partners" in on
+        else ""
+    )
+    shops = (
+        '<li><strong>Giữ cầu ở shop.</strong> Shop trong mục "Shop gần sân còn hàng" là tin quảng cáo do shop trả phí đăng. Bên bán là shop; bạn trả tiền thẳng cho shop khi lấy hàng, SmashPay không nhận, không giữ tiền. Số tồn kho lấy từ phần mềm bán hàng của shop và có thể đã đổi — shop xác nhận giữ thì mới chắc.</li>\n'
+        if "shop_partners" in on
+        else ""
+    )
     body = f"""
 <h1>Điều khoản sử dụng</h1>
 <p class="lead">Cập nhật {LEGAL_UPDATED}. Khi dùng SmashPay, bạn đồng ý với các điểm dưới đây.</p>
 <ul>
-<li><strong>Miễn phí.</strong> Các tính năng chính dùng miễn phí. Gói PRO của nhóm là tuỳ chọn, trả trước theo tháng hoặc năm và không tự gia hạn.</li>
+<li><strong>Miễn phí.</strong> {free}</li>
 <li><strong>SmashPay không giữ tiền.</strong> Tiền chuyển thẳng giữa tài khoản của các thành viên qua ngân hàng. SmashPay không phải ví điện tử hay trung gian thanh toán, và không chịu trách nhiệm cho giao dịch giữa các thành viên.</li>
 <li><strong>Số liệu do nhóm nhập.</strong> App tính theo số tiền và danh sách người mà nhóm nhập. Hãy kiểm tra trước khi chuyển tiền; sai sót thì sửa trong app hoặc nhờ chủ nhóm sửa.</li>
 <li><strong>Không cá cược.</strong> Không dùng Elo, giải đấu hay bất kỳ tính năng nào để cá cược bằng tiền. Giải thưởng giải đấu do ban tổ chức hoặc nhà tài trợ trao.</li>
 <li><strong>Quảng cáo và link tiếp thị</strong> luôn có nhãn "Tài trợ" hoặc "Link tiếp thị". SmashPay có thể nhận hoa hồng khi bạn mua qua link đó.</li>
-<li><strong>Thử thách tháng và mua chung.</strong> Thử thách tháng là chương trình khuyến mại của nhà tài trợ ghi trên thẻ, theo thể lệ của họ; quà do nhà tài trợ cấp và chịu trách nhiệm. Mua chung cầu là đơn giữa nhóm và nhà phân phối có tên trên trang đặt: nhóm trả tiền thẳng cho nhà phân phối khi nhận cầu, đổi trả theo chính sách của bên bán; SmashPay chỉ giới thiệu và nhận phí giới thiệu từ nhà phân phối.</li>
-<li><strong>Đặt sân.</strong> Giờ trống trong mục "Thêm sân cho người chờ" là tin quảng cáo do sân đối tác trả phí đăng. Bên bán là sân (tên pháp lý và mã số thuế ghi trên tấm Đặt sân); việc đặt sân, tiền cọc, hoàn cọc là thoả thuận giữa bạn và sân. Ảnh sân do chủ sân chụp trong app, SmashPay xem trước khi hiện; bản quyền ảnh thuộc sân. Chủ sân cho SmashPay hiện ảnh trong app chừng nào sân còn đăng trên SmashPay và chưa gỡ ảnh; chủ sân tự gỡ ảnh bất cứ lúc nào trong trang của sân, hoặc nhờ SmashPay gỡ (gỡ trong 24 giờ). Ảnh có người, biển số xe hay chữ thì không được duyệt. Tiền chuyển thẳng vào tài khoản của sân, SmashPay không nhận, không giữ tiền. Tên và số điện thoại của người đặt chỉ gửi cho sân khi người đó đồng ý.</li>
-<li><strong>Giữ cầu ở shop.</strong> Shop trong mục "Shop gần sân còn hàng" là tin quảng cáo do shop trả phí đăng. Bên bán là shop; bạn trả tiền thẳng cho shop khi lấy hàng, SmashPay không nhận, không giữ tiền. Số tồn kho lấy từ phần mềm bán hàng của shop và có thể đã đổi — shop xác nhận giữ thì mới chắc.</li>
-<li><strong>Ảnh sản phẩm.</strong> Ảnh sản phẩm trong mục Tư vấn là ảnh của chính hãng, lấy từ trang của hãng, luôn ghi tên hãng kèm link về trang đó; bản quyền ảnh thuộc về hãng. Hãng muốn SmashPay gỡ ảnh thì liên hệ SmashPay, ảnh được gỡ ngay.</li>
+{deals}{courts}{shops}<li><strong>Ảnh sản phẩm.</strong> Ảnh sản phẩm trong mục Tư vấn là ảnh của chính hãng, lấy từ trang của hãng, luôn ghi tên hãng kèm link về trang đó; bản quyền ảnh thuộc về hãng. Hãng muốn SmashPay gỡ ảnh thì liên hệ SmashPay, ảnh được gỡ ngay.</li>
 <li><strong>Dùng đúng mục đích.</strong> Không dùng SmashPay để lừa đảo, quấy rối, đăng nội dung trái pháp luật hay dò mã nhóm của người khác. SmashPay có thể gỡ nội dung hoặc chặn truy cập khi có vi phạm.</li>
 <li><strong>Dịch vụ như hiện có.</strong> SmashPay cố gắng chạy ổn định nhưng có lúc gián đoạn. Nên xuất báo cáo hoặc chụp lại khi cần giữ số liệu quan trọng.</li>
 <li><strong>Thay đổi.</strong> Điều khoản có thể được cập nhật; ngày cập nhật ghi ở đầu trang.</li>

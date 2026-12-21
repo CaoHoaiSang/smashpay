@@ -130,7 +130,7 @@ def test_sheet_to_session_charges_each_player_their_price_and_the_host_keeps_the
             client.post(f"/api/public/signups/{link}/entries", json={"name": name, "device_key": f"dev-{name}-0001", "gender": gender})
         made = client.post(f"/api/signups/{sheet['id']}/session", headers=_auth(token)).json()
         session = made["session"]["session"]
-        assert session["guest_fee"] == 60000 and session["guest_fee_female"] == 50000 and session["guest_exact"] == 1
+        assert session["guest_fee"] == 60000 and session["guest_fee_female"] == 50000 and session["guest_exact"] == 2
         members = {m["name"]: m for m in client.get("/api/members", headers=_auth(token)).json()}
         assert members["Hoa"]["gender"] == "f" and members["An"]["gender"] == "m"
         sid = session["id"]

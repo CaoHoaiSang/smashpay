@@ -8662,3 +8662,54 @@ html[data-theme="dark"] .cs-grid i.f, html[data-theme="dark"] .cs-legend i.f { b
 .ask-card .ask-chips button { border: 0; border-radius: 999px; padding: 8px 13px; font: inherit; font-size: 14px; font-weight: 650; background: var(--chip, rgba(15, 40, 35, 0.06)); color: var(--text); cursor: pointer; }
 .ask-card .ask-btns { display: flex; gap: 8px; margin: 14px 0 0; }
 .ask-card .ask-btns .btn { flex: 1; }
+
+/* 21/12/2026: white glass on the white sheet looked like plain text ("+ Nộp", "Lịch sử quỹ"). */
+html:not([data-theme="dark"]) :is(#modal-fund, #modal-stock, #modal-host-pnl, #modal-passes, #modal-autopay, #modal-sd-fund, #modal-debts) :is(.btn-ghost, .btn-secondary) {
+  background: #eef4f2;
+  border-color: rgba(15, 40, 35, 0.08);
+}
+
+/* ---------- 21/12/2026: bảng điểm và Khám phá trên màn hình hẹp ---------- */
+/* The "SET POINT …" line squeezed both teams to 76px: the sides keep their width, the line wraps. */
+.sb-board { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.sb-divider-col { max-width: 104px; }
+.sb-point-banner { white-space: normal; text-align: center; line-height: 1.3; overflow-wrap: anywhere; }
+html[data-theme="dark"] .sb-point-banner { color: #713f12; }
+@media (max-width: 639px) and (orientation: portrait) {
+  /* Two names in a narrow panel: two lines instead of "Hoà…". */
+  .sb-side .sb-team-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.2; }
+  .scoreboard-fullscreen .sb-board { gap: 6px !important; }
+  .scoreboard-fullscreen .sb-divider-col { max-width: 88px; padding: 0; }
+  .scoreboard-fullscreen .sb-side { padding: 12px 8px !important; }
+  .scoreboard-fullscreen .sb-score-number { font-size: 25vw !important; }
+}
+@media (max-width: 639px) and (orientation: portrait) {
+  .scoreboard-fullscreen .sb-topbar { flex-wrap: wrap; gap: 8px; }
+  .scoreboard-fullscreen .sb-title-row,
+  .scoreboard-fullscreen .sb-actions-top { width: 100% !important; }
+  .scoreboard-fullscreen .sb-set-badge { margin-left: auto !important; }
+  .scoreboard-fullscreen .sb-actions-top .btn { flex: 1 1 auto !important; min-width: 0; padding: 5px 8px !important; font-size: 12px !important; }
+}
+
+/* Ưu đãi, chế độ tối: the badges sit on pastel pictures, so they stay light. */
+html[data-theme="dark"] .affiliate-media .affiliate-price,
+html[data-theme="dark"] .affiliate-media .affiliate-badge,
+html[data-theme="dark"] .affiliate-media .affiliate-platform { background: rgba(13, 24, 28, 0.82); color: #eafff7; }
+
+/* Lưu kết quả: the team's name inside its box, the selects inside its edges. */
+#modal-save-match .save-match-side legend { float: left; width: 100%; box-sizing: border-box; margin: 4px 0 0; padding: 0 14px; }
+#modal-save-match .save-match-side legend + * { clear: both; }
+#modal-save-match .save-match-side { display: block; }
+#modal-save-match .save-match-side select { box-sizing: border-box; min-width: 0; max-width: calc(100% - 24px); }
+
+.adv-row.is-open .adv-row-text > strong { white-space: normal; overflow: visible; }
+@media (max-width: 430px) {
+  .adv-seg { gap: 2px; padding: 4px 3px; }
+  .adv-seg-btn { padding: 0 6px; font-size: 13px; gap: 4px; }
+  .adv-seg-btn .ico { width: 17px; height: 17px; flex: none; }
+}
+
+.tournament-recent .tour-recent-btn { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 2px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tournament-recent .tour-recent-btn strong { flex: 1; min-width: 0; }
+
+#modal-debts .section-head p#debts-sub { display: block; }

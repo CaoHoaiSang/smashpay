@@ -110,6 +110,14 @@ def _chain_root(by_id: Dict[int, Dict[str, Any]], member_id: int) -> int:
     return cur
 
 
+def _through_fund(full: Dict[str, Any]) -> set:
+    """Transfers of this evening that "Trừ quỹ" marked paid (not paid by hand)."""
+    try:
+        return {int(i) for i in json.loads((full.get("session") or {}).get("fund_marked_ids") or "[]")}
+    except (TypeError, ValueError):
+        return set()
+
+
 def session_fund_plan(full: Dict[str, Any], holder_id: Optional[int]) -> Tuple[Dict[int, int], int, bool]:
     """(balance change per member, cash change, balanced) for paying this session from the fund."""
     by_id = {int(m["member_id"]): m for m in full["summary"]["member_summaries"]}
@@ -127,7 +135,30 @@ def session_fund_plan(full: Dict[str, Any], holder_id: Optional[int]) -> Tuple[D
         if received:
             changes[int(holder_id)] += received
             cash += received
+    # 21/12/2026: transfers already paid by hand are done. Charging the fund for the whole share
+    # took Minh's 100.000đ twice (once by bank transfer, once from his balance). What went to or
+    # from the treasurer moved the fund's cash, like what the treasurer fronted.
+    through_fund = _through_fund(full)
+    holder = int(holder_id) if holder_id is not None else None
+    for s in full.get("settlements") or []:
+        if not int(s["is_paid"] or 0) or int(s["id"]) in through_fund:
+            continue
+        amount, src, dst = int(s["amount"] or 0), int(s["from_member_id"]), int(s["to_member_id"])
+        if src == holder:
+            cash -= amount
+        else:
+            changes[src] = changes.get(src, 0) + amount
+        if dst == holder:
+            cash += amount
+        else:
+            changes[dst] = changes.get(dst, 0) - amount
     return {mid: c for mid, c in changes.items() if c}, cash, balanced
+
+
+def _paid_by_hand(full: Dict[str, Any]) -> int:
+    """How many transfers of this evening were paid outside the fund."""
+    through_fund = _through_fund(full)
+    return sum(1 for s in full.get("settlements") or [] if int(s["is_paid"] or 0) and int(s["id"]) not in through_fund)
 
 
 def _stored_session_rows(cur, session_id: int) -> Tuple[Dict[int, int], int]:
@@ -170,6 +201,7 @@ def _session_status(cur, full: Dict[str, Any], access: Dict[str, Any]) -> Dict[s
         "applied_at": session.get("fund_applied_at"),
         "outdated": applied and (stored != changes or stored_cash != cash),
         "balanced": balanced,
+        "paid_by_hand": _paid_by_hand(full),
         "holder": holder,
         "cash_change": cash,
         "changes": [

@@ -341,6 +341,8 @@ def _ensure_member_bank_columns(cur) -> None:
         # Soát tiền 20/12/2026 (M02): 1 when a Phó nhóm made the last change — the Trưởng
         # nhóm's bell shows it for 7 days.
         "ALTER TABLE members ADD COLUMN bank_changed_deputy INTEGER NOT NULL DEFAULT 0",
+        # 21/12/2026: 1 = the first account this name ever had (nothing "vừa đổi" to warn about).
+        "ALTER TABLE members ADD COLUMN bank_first INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             cur.execute(stmt)
@@ -1869,7 +1871,7 @@ def _ensure_level_vote_table(cur) -> None:
     if "price_plan" not in session_cols:
         cur.execute("ALTER TABLE sessions ADD COLUMN price_plan TEXT NOT NULL DEFAULT ''")
     # 18/12/2026 (mockup H2/H3): "Chốt" — the evening's costs are done and the group was
-    # asked to pay (VN time). NULL = still filling in costs; older evenings are treated as
+    # asked to pay (VN time). '' = opened again; NULL = still filling in costs; older evenings are treated as
     # done by the page when they have costs and are past (no backfill needed).
     if "closed_at" not in session_cols:
         cur.execute("ALTER TABLE sessions ADD COLUMN closed_at TEXT DEFAULT NULL")

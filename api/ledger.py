@@ -283,7 +283,7 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
         guest_fee=session.get("guest_fee") or 0,
         prepayments=prepayments,
         guest_fee_female=session.get("guest_fee_female") or 0,
-        guest_exact=bool(session.get("guest_exact")),
+        guest_exact=int(session.get("guest_exact") or 0),
         pass_uses=passes_here,
         shuttle_matches=shuttle_counts,
         company=company_in,
@@ -333,7 +333,7 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
             guest_fee=session.get("guest_fee") or 0,
             prepayments=list(prepayments) + already,
             guest_fee_female=session.get("guest_fee_female") or 0,
-            guest_exact=bool(session.get("guest_exact")),
+            guest_exact=int(session.get("guest_exact") or 0),
             pass_uses=passes_here,
             shuttle_matches=shuttle_counts,
             company=company_in,
@@ -700,7 +700,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             guest_fee=session.get("guest_fee") or 0,
             prepayments=prepaid.get(session_id, []),
             guest_fee_female=session.get("guest_fee_female") or 0,
-            guest_exact=bool(session.get("guest_exact")),
+            guest_exact=int(session.get("guest_exact") or 0),
             pass_uses=frozen_by_session[session_id].get("pass_uses") or []
             if session_id in frozen_by_session
             else passes_by_session.get(session_id, []),
@@ -739,7 +739,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
                 guest_fee=session.get("guest_fee") or 0,
                 prepayments=list(prepaid.get(session_id, [])) + paid_rows,
                 guest_fee_female=session.get("guest_fee_female") or 0,
-                guest_exact=bool(session.get("guest_exact")),
+                guest_exact=int(session.get("guest_exact") or 0),
                 pass_uses=frozen_by_session[session_id].get("pass_uses") or []
                 if session_id in frozen_by_session
                 else passes_by_session.get(session_id, []),

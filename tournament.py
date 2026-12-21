@@ -395,7 +395,8 @@ def knockout_placements(teams: Sequence[Dict[str, Any]], matches: Sequence[Dict[
             continue
         left = 2 ** (rounds - int(m["round"]) + 1)
         if left == 4:
-            out[loser] = {"team_id": loser, "place": 3, "label": "Đồng hạng ba"}
+            # With a third-place match still to come, nobody is third yet.
+            out[loser] = {"team_id": loser, "place": 3, "label": "Chờ tranh hạng ba" if third else "Đồng hạng ba"}
         else:
             out[loser] = {"team_id": loser, "place": left // 2 + 1, "label": f"Dừng ở {round_name(int(m['round']), rounds)}"}
     return sorted(out.values(), key=lambda p: (p["place"], p["team_id"]))

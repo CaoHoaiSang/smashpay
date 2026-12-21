@@ -37,6 +37,7 @@ FEATURE_KEYS = (
     "share_data",
 )
 STORED_KEYS = ("guest_fee", "round", "fund", "passes", "deposit", "autopay", "ranking", "tournaments", "share_data")
+SET_KEY = "_set"  # in groups.features: which switches the group flipped itself
 
 
 class FeaturesIn(BaseModel):
@@ -122,10 +123,12 @@ def feature_flags(cur, group_id: int) -> Dict[str, bool]:
 
 
 def _payload(cur, group_id: int, access: Dict[str, Any]) -> Dict[str, Any]:
-    _stored, saved = _load_stored(cur, group_id)
+    stored, saved = _load_stored(cur, group_id)
     return {
         "features": feature_flags(cur, group_id),
         "saved": saved,
+        # Switches the group flipped itself; the rest were saved along with a guess.
+        "chosen": [key for key in STORED_KEYS if key in stored.get(SET_KEY, stored)],
         "can_edit": access.get("role") == "owner",
     }
 
@@ -165,10 +168,14 @@ def put_features(payload: FeaturesIn, access: Dict[str, Any] = Depends(require_o
         raise HTTPException(status_code=400, detail="Không có mục này trong danh sách nhóm dùng.")
     group_id = access["group_id"]
     with db_cursor() as cur:
+        before, _saved = _load_stored(cur, group_id)
         current = feature_flags(cur, group_id)
         for key, value in payload.features.items():
             current[key] = bool(value)
-        stored = {key: bool(current[key]) for key in STORED_KEYS}
+        stored: Dict[str, Any] = {key: bool(current[key]) for key in STORED_KEYS}
+        # A save from before SET_KEY existed: every stored switch counts as the group's own word.
+        own = before.get(SET_KEY, [key for key in STORED_KEYS if key in before])
+        stored[SET_KEY] = sorted({*own, *(key for key in payload.features if key in STORED_KEYS)})
         cur.execute(
             "UPDATE groups SET features = ? WHERE id = ?",
             (json.dumps(stored, ensure_ascii=False), group_id),

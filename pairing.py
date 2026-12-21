@@ -171,6 +171,41 @@ def _fix_blocks(blocks: List[List[Dict[str, Any]]], repeats, rng, mates, apart) 
     return [i for i, block in enumerate(blocks) if cost(block) == float("inf")]
 
 
+def _ease_repeats(blocks: List[List[Dict[str, Any]]], repeats, mates, apart) -> None:
+    """A pinned pair leaves the two across the net only each other: with the same four on that
+    court they partnered round after round. Trade one player with another court when that
+    breaks a repeated pair without making the games clearly less even."""
+
+    def cost(block):
+        ratings = [p["rating"] for p in block]
+        return best_doubles_split(block, repeats, None, mates, apart)[2] + 0.25 * (max(ratings) - min(ratings))
+
+    def repeated(block):
+        a, b, _ = best_doubles_split(block, repeats, None, mates, apart)
+        return any(repeats.get(_pair_key(s[0]["id"], s[1]["id"]), 0) and mates.get(s[0]["id"]) != s[1]["id"] for s in (a, b))
+
+    for index in range(len(blocks)):
+        if not repeated(blocks[index]):
+            continue
+        best = None
+        for other in range(len(blocks)):
+            if other == index:
+                continue
+            now = cost(blocks[index]) + cost(blocks[other])
+            for i, p in enumerate(blocks[index]):
+                for j, q in enumerate(blocks[other]):
+                    if p["id"] in mates or q["id"] in mates:
+                        continue
+                    mine, theirs = list(blocks[index]), list(blocks[other])
+                    mine[i], theirs[j] = q, p
+                    gain = now - cost(mine) - cost(theirs)
+                    if gain > 0 and (best is None or gain > best[0]):
+                        best = (gain, other, mine, theirs)
+        if best:
+            _, other, mine, theirs = best
+            blocks[index], blocks[other] = mine, theirs
+
+
 def plan_round(
     players: Sequence[Dict[str, Any]],
     courts: int,
@@ -264,6 +299,8 @@ def plan_round(
                 blocks.append(current)
                 current = []
         broken = _fix_blocks(blocks, repeats, rng, mates, apart_keys)
+        if not broken:
+            _ease_repeats(blocks, repeats, mates, apart_keys)
         for index in broken:
             names = ", ".join(str(p.get("name") or p["id"]) for p in blocks[index])
             notes.append(f"Sân {index + 1} ({names}): không tách được hết các cặp “không chung đội” — đổi người giúp nhé.")

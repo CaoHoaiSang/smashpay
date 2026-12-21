@@ -587,6 +587,13 @@ def _apply_brand(picks: List[Dict[str, Any]], brand: str) -> None:
             pick["reasons"] = (["Đúng hãng bạn thích"] + list(pick.get("reasons") or []))[:2]
 
 
+def _brand_note(picks: List[Dict[str, Any]], brand: str) -> str:
+    """Why another brand's name shows after picking one (rackets say it in recommend())."""
+    if brand == "any" or not picks or any(_brand_matches(p.get("brand", ""), brand) for p in picks):
+        return ""
+    return f"Chưa có mẫu {_brand_label(brand)} nào hợp trong tầm giá này — đây là lựa chọn hợp nhất của hãng khác."
+
+
 def _recommend_shoes(raw: Dict[str, Any], catalog: Dict[str, Any], link_template: str) -> Dict[str, Any]:
     foot = _choice(raw, "foot", ("normal", "wide"), "normal")
     priority = _choice(raw, "priority", ("cushion", "stability", "light", "durable"), "cushion")
@@ -741,9 +748,13 @@ def _recommend_shuttles(raw: Dict[str, Any], catalog: Dict[str, Any], link_templ
 def recommend_gear(kind: str, raw: Optional[Dict[str, Any]], catalog: Dict[str, Any], link_template: str = "") -> Dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
     if kind == "shoes":
-        return _recommend_shoes(raw, catalog, link_template)
+        return _with_brand_note(_recommend_shoes(raw, catalog, link_template))
     if kind == "strings":
-        return _recommend_strings(raw, catalog, link_template)
+        return _with_brand_note(_recommend_strings(raw, catalog, link_template))
     if kind == "shuttles":
-        return _recommend_shuttles(raw, catalog, link_template)
+        return _with_brand_note(_recommend_shuttles(raw, catalog, link_template))
     raise ValueError("unknown gear kind")
+
+
+def _with_brand_note(out: Dict[str, Any]) -> Dict[str, Any]:
+    return {**out, "brand_note": _brand_note(out["picks"], out["answers"]["brand"])}

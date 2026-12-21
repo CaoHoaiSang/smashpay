@@ -14,6 +14,7 @@ import court_photos
 from api.deps import reset_limiters
 from database import _ensure_anonymous_events, db_cursor, init_db
 from main import app
+from seo_pages import terms_page
 from monetization import GROUP_LINKED_EVENTS, record_monetization_event
 
 
@@ -68,7 +69,6 @@ def test_privacy_page_tells_people_their_rights_and_how_to_ask():
 
 
 def test_terms_court_photos_licence_and_plates():
-    with TestClient(app) as client:
-        html = client.get("/dieu-khoan").text
+    html = terms_page("https://example.com", on={"court_partners"})  # shown while Đặt sân is on
     assert "tự gỡ ảnh bất cứ lúc nào" in html and "biển số xe" in html
     assert ("plate", "Có biển số xe") in court_photos.REJECT_REASONS

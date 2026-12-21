@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
 from advisor import load_catalog
-from monetization import advisor_settings, today_vn
+from monetization import advisor_settings, feature_on, pro_settings, today_vn
 from seo_pages import privacy_page, racket_guide, robots_txt, rules_3x15, sitemap_xml, terms_page
 
 router = APIRouter()
@@ -49,7 +49,10 @@ def privacy(request: Request):
 
 @router.get("/dieu-khoan", response_class=HTMLResponse, include_in_schema=False)
 def terms(request: Request):
-    return HTMLResponse(terms_page(_base(request), _contact()), headers=CACHE)
+    on = {name for name in ("challenge", "group_buy", "court_partners", "shop_partners") if feature_on(name)}
+    if pro_settings().get("enabled"):
+        on.add("pro")
+    return HTMLResponse(terms_page(_base(request), _contact(), on=on), headers=CACHE)
 
 
 @router.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)

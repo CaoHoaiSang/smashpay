@@ -1766,7 +1766,7 @@ if (window.visualViewport) {
 // Opening a popup or one session adds a history entry, so Android's Back, iPhone Safari's edge
 // swipe and the custom edge swipe of the installed iPhone app close it instead of leaving the app.
 // Each entry carries spDepth = how many layers were open; popstate closes the layers above it.
-const backNav = { layers: [], pendingBack: 0, queued: false, hash: location.hash };
+const backNav = { layers: [], pendingBack: 0, queued: false, going: 0, hash: location.hash };
 // Pages opened from a link (pay, sign up, referee…) are the whole screen: Back leaves them alone.
 const NO_HISTORY_MODALS = new Set([
   "modal-pay-public",
@@ -1801,17 +1801,36 @@ function layerIsOpen(layer) {
   return false;
 }
 
+// history.go() answers some milliseconds later (popstate). A layer opened before that answer waits
+// for it: its entry pushed at once would be the one go() steps back from, and the late popstate
+// closed the sheet that had just opened ("+" → Buổi chơi did nothing, 21/12/2026).
+function backNavLanded() {
+  clearTimeout(backNav.going);
+  backNav.going = 0;
+  backNav.layers.forEach((layer, i) => {
+    if (!layer.wait) return;
+    delete layer.wait;
+    pushEntry(i + 1);
+  });
+}
+
+function pushEntry(depth) {
+  try {
+    history.pushState({ ...(history.state || {}), spDepth: depth }, "", location.href);
+  } catch (_) {}
+}
+
 function pushLayer(layer) {
   backNav.layers.push(layer);
-  const st = { ...(history.state || {}), spDepth: backNav.layers.length };
+  if (backNav.going) {
+    layer.wait = true;
+    return;
+  }
+  if (!backNav.pendingBack) return pushEntry(backNav.layers.length);
+  // Closing one layer and opening another in the same tap: reuse the entry.
+  backNav.pendingBack--;
   try {
-    if (backNav.pendingBack > 0) {
-      // Closing one layer and opening another in the same tap: reuse the entry.
-      backNav.pendingBack--;
-      history.replaceState(st, "", location.href);
-    } else {
-      history.pushState(st, "", location.href);
-    }
+    history.replaceState({ ...(history.state || {}), spDepth: backNav.layers.length }, "", location.href);
   } catch (_) {}
 }
 
@@ -1831,18 +1850,22 @@ function dropLayer(match) {
     return;
   }
   let n = 0;
-  while (L.length && (n === 0 || L[L.length - 1].kind === "done")) {
-    L.pop();
-    n++;
+  let first = true;
+  while (L.length && (first || L[L.length - 1].kind === "done")) {
+    if (!L.pop().wait) n++; // still waiting = it has no history entry to take away
+    first = false;
   }
   backNav.pendingBack += n;
-  if (backNav.queued) return;
+  if (backNav.queued || !backNav.pendingBack) return;
   backNav.queued = true;
   queueMicrotask(() => {
     backNav.queued = false;
     const k = backNav.pendingBack;
     backNav.pendingBack = 0;
-    if (k > 0) history.go(-k);
+    if (k <= 0) return;
+    clearTimeout(backNav.going);
+    backNav.going = setTimeout(backNavLanded, 1200); // in case the browser never answers
+    history.go(-k);
   });
 }
 
@@ -1854,6 +1877,12 @@ function closeLayerFromHistory(layer) {
 }
 
 window.addEventListener("popstate", (e) => {
+  if (backNav.going) {
+    // The answer to our own step back: the layers are already right.
+    backNav.hash = location.hash;
+    backNavLanded();
+    return;
+  }
   if (location.hash !== backNav.hash) {
     backNav.hash = location.hash; // a #link: the hash routes handle it
     return;
@@ -3715,8 +3744,8 @@ function renderDiscoverTours() {
     groupTours && state.group && state.group.role === "owner"
       ? discoverCard({
           kicker: "Ban tổ chức",
-          title: "Tổ chức giải mở có lệ phí",
-          body: "VĐV mọi CLB tự đăng ký qua link, lệ phí chuyển thẳng vào tài khoản ban tổ chức.",
+          title: otFeesOn() ? "Tổ chức giải mở có lệ phí" : "Tổ chức giải mở cho nhiều CLB",
+          body: otFeesOn() ? "VĐV mọi CLB tự đăng ký qua link, lệ phí chuyển thẳng vào tài khoản ban tổ chức." : "VĐV mọi CLB tự đăng ký qua link; app bốc thăm, xếp sân, xếp giờ.",
           label: "Tạo giải",
           attrs: `data-discover-new-tour="1"`,
           icon: "whistle",
@@ -4570,7 +4599,7 @@ function renderTournamentSetup() {
         ? `<h4 class="tournament-sub">Giải đã xong</h4><ul class="tournament-recent">${recent
             .map(
               (t) =>
-                `<li><strong>${escapeHtml(t.title)}</strong><span>${t.champion ? `🏆 ${escapeHtml(t.champion.name)}` : "Chưa có vô địch"}</span></li>`
+                `<li><button type="button" class="tour-recent-btn" data-tour-open-finished="${t.id}"><strong>${escapeHtml(t.title)}</strong><span>${t.champion ? `🏆 ${escapeHtml(t.champion.name)}` : "Chưa có vô địch"}</span><i class="sf-chev" aria-hidden="true"></i></button></li>`
             )
             .join("")}</ul>`
         : ""
@@ -5058,6 +5087,12 @@ function bindTournamentEvents() {
     const t = currentTournament();
     const pick = (attr) => e.target.closest(`[${attr}]`);
     let el;
+    if ((el = pick("data-tour-open-finished"))) {
+      tournamentState.showFinishedId = Number(el.dataset.tourOpenFinished);
+      renderTournament();
+      document.getElementById("tournament-body")?.scrollIntoView({ block: "start" });
+      return;
+    }
     if ((el = pick("data-tour-mode"))) {
       form.mode = el.dataset.tourMode;
       return renderTournament();
@@ -6271,6 +6306,7 @@ async function refreshSessionFund(force = false) {
     fundState.sessionStatus = null;
   }
   renderSessionFund();
+  if (state.current?.session.id === sessionId) renderSdCollectMore(state.current); // its row under Thu tiền
 }
 
 function renderSessionFund() {
@@ -6337,7 +6373,7 @@ function renderSessionFund() {
             st.holder && st.cash_change
               ? `; thủ quỹ ${escapeHtml(st.holder.name)} chi ${vnd(-st.cash_change)} từ tiền quỹ`
               : "; ai đã ứng tiền được cộng lại vào số dư quỹ"
-          }.</small>
+          }.${st.paid_by_hand ? ` ${st.paid_by_hand} lượt đã chuyển khoản rồi thì không trừ nữa.` : ""}</small>
         </div>
       </div>
       <ul class="fund-plan-list">${st.changes
@@ -6872,7 +6908,7 @@ async function refreshSessionShuttles(force = false) {
   if (shuttleState.session?.session_id !== c.session.id) {
     shuttleState.draft = null;
     shuttleState.picks = null;
-    shuttleState.batchPicks = null;
+    if (shuttleState.batchPicksFor !== c.session.id) shuttleState.batchPicks = null;
     shuttleState.editing = false;
   }
   shuttleState.sessionSig = sig;
@@ -9997,8 +10033,10 @@ function otUnit(ev) {
   return ev.kind === "doubles" ? "cặp" : "VĐV";
 }
 
+// '' while fees through the app are off: an organiser may still collect one outside, so the page
+// must not promise "miễn lệ phí".
 function otFeeText(ev) {
-  return ev.fee ? `${vnd(ev.fee)}/${otUnit(ev)}` : "miễn lệ phí";
+  return ev.fee ? `${vnd(ev.fee)}/${otUnit(ev)}` : otFeesOn() ? "miễn lệ phí" : "";
 }
 
 function otSlotsText(ev) {
@@ -10052,8 +10090,13 @@ function otFeesOn() {
   return Boolean(state.monetization?.features?.open_tour_fees);
 }
 
+// Words about fees, only where fees exist: [data-fees="on"] / [data-fees="off"] in index.html.
+function showFeeParts(root, on) {
+  root?.querySelectorAll("[data-fees]").forEach((el) => el.classList.toggle("hidden", (el.dataset.fees === "on") !== on));
+}
+
 function otEventRowHtml(ev = {}) {
-  const feeLocked = !otFeesOn() && !Number(ev.fee);
+  const noFee = !otFeesOn() && !Number(ev.fee);
   return `<div class="ot-event-row sf-group" data-ot-event-row${ev.id ? ` data-id="${ev.id}"` : ""}>
       <div class="sf-row">
         <input type="text" class="ot-ev-name" maxlength="40" placeholder="Tên nội dung" value="${escapeHtml(ev.name || "")}" aria-label="Tên nội dung" />
@@ -10064,7 +10107,7 @@ function otEventRowHtml(ev = {}) {
         <button type="button" class="ot-x" data-ot-event-remove aria-label="Bỏ nội dung này">&times;</button>
       </div>
       <div class="sf-pad sf-pair">
-        <label class="ot-ev-cell ot-ev-fee-cell"><span class="ot-ev-lbl">Lệ phí (đ)</span><input type="number" class="ot-ev-fee" min="0" max="${feeLocked ? 0 : Number(ev.fee) && !otFeesOn() ? Number(ev.fee) : 10000000}" step="10000" inputmode="numeric" placeholder="${feeLocked ? "Tạm dừng" : "0"}" value="${ev.fee || ""}" aria-label="Lệ phí (đồng)"${feeLocked ? " disabled" : ""} /></label>
+        <label class="ot-ev-cell ot-ev-fee-cell${noFee ? " hidden" : ""}"><span class="ot-ev-lbl">Lệ phí (đ)</span><input type="number" class="ot-ev-fee" min="0" max="${Number(ev.fee) && !otFeesOn() ? Number(ev.fee) : 10000000}" step="10000" inputmode="numeric" placeholder="0" value="${ev.fee || ""}" aria-label="Lệ phí (đồng)"${noFee ? " disabled" : ""} /></label>
         <label class="ot-ev-cell ot-ev-max-cell"><span class="ot-ev-lbl">Suất</span><input type="number" class="ot-ev-max" min="0" max="64" inputmode="numeric" placeholder="∞" value="${ev.max_entries || ""}" aria-label="Số suất tối đa" /></label>
       </div>
     </div>`;
@@ -10073,15 +10116,8 @@ function otEventRowHtml(ev = {}) {
 function renderOtEventRows(events) {
   const box = document.getElementById("ot-events");
   box.innerHTML = events.map(otEventRowHtml).join("");
-  let note = document.getElementById("ot-fees-paused");
-  if (!note) {
-    note = document.createElement("p");
-    note.id = "ot-fees-paused";
-    note.className = "muted small";
-    note.textContent = "Thu lệ phí qua app đang tạm dừng (SmashPay đang hỏi luật sư). Giải không lệ phí vẫn tạo được — lệ phí nếu có thì ban tổ chức tự thu ngoài app.";
-    box.after(note);
-  }
-  note.classList.toggle("hidden", otFeesOn());
+  // An event that already has a fee keeps its fee parts (and the receiver) even when fees are off.
+  showFeeParts(document.getElementById("form-open-tour"), otFeesOn() || events.some((ev) => Number(ev.fee) > 0));
 }
 
 function otAddEventRow(name, kind) {
@@ -10130,7 +10166,7 @@ function openOpenTourForm(t = null) {
 
 function otSponsorLimit(t) {
   if (t) return t.sponsor_limit || 1;
-  return openTourState.selling ? 1 : OT_SPONSORS_MAX;
+  return openTourState.selling && state.monetization?.pro ? 1 : OT_SPONSORS_MAX;
 }
 
 function otSponsorRowHtml(sp = {}) {
@@ -10369,7 +10405,8 @@ function currentOtEvent(t = openTourState.current, id = openTourState.eventId) {
 function otShareText(t) {
   const lines = [`🏸 ${t.title}`, `📅 ${openTourWhen(t)}${t.venue ? ` · ${t.venue}` : ""}`, "🎯 Nội dung:"];
   t.events.forEach((ev) => {
-    lines.push(`• ${ev.name}: ${otFeeText(ev)}${ev.max_entries ? ` (${ev.max_entries} suất)` : ""}`);
+    const about = [otFeeText(ev), ev.max_entries ? `${ev.max_entries} suất` : ""].filter(Boolean).join(" · ");
+    lines.push(`• ${ev.name}${about ? `: ${about}` : ""}`);
   });
   if (t.reg_deadline) lines.push(`⏰ Hạn đăng ký: ${signupWhen(t.reg_deadline)}`);
   if (t.events.some((ev) => ev.fee)) lines.push("💳 Lệ phí chuyển thẳng cho ban tổ chức qua mã QR trong link (đúng số tiền, đúng nội dung).");
@@ -10580,7 +10617,7 @@ function otDrawBoxHtml(t, ev) {
       }</p>
       <div class="ot-format" role="radiogroup" aria-label="Thể thức thi đấu">
         ${opt("knockout", "Loại trực tiếp", "Nhanh, ít trận · thua là dừng")}
-        ${opt("groups", "Vòng bảng → loại trực tiếp", `Ai cũng đánh ít nhất ${OT_GROUP_MIN - 1} trận · đáng tiền lệ phí`, groupsOk)}
+        ${opt("groups", "Vòng bảng → loại trực tiếp", `Ai cũng đánh ít nhất ${OT_GROUP_MIN - 1} trận${ev.fee ? " · đáng tiền lệ phí" : ""}`, groupsOk)}
       </div>
       ${
         d.format === "groups"
@@ -10614,7 +10651,7 @@ function renderOtEntriesPanel(t, ev) {
   const locked = t.status === "finished";
   const club = localStorage.getItem(OPEN_TOUR_CLUB_KEY) || "";
   return `
-    <p class="ot-event-sum">${escapeHtml(otSlotsText(ev))} · ${ev.fee ? `${ev.paid} đã đóng ${escapeHtml(vnd(ev.fee))}` : "miễn lệ phí"}</p>
+    <p class="ot-event-sum">${escapeHtml(otSlotsText(ev))}${ev.fee || otFeesOn() ? " · " : ""}${ev.fee ? `${ev.paid} đã đóng ${escapeHtml(vnd(ev.fee))}` : escapeHtml(otFeeText(ev))}</p>
     ${going.length ? `<ol class="ot-entries">${going.map((e, i) => otEntryRowHtml(t, ev, e, i)).join("")}</ol>` : `<p class="muted small">Chưa có đăng ký — gửi link vào các nhóm Zalo, hoặc thêm tay bên dưới.</p>`}
     ${waiting.length ? `<h4 class="signup-sub">Danh sách chờ (${waiting.length})</h4><ol class="ot-entries">${waiting.map((e, i) => otEntryRowHtml(t, ev, e, i)).join("")}</ol>` : ""}
     ${
@@ -11571,7 +11608,9 @@ function renderPublicOpenTourForm() {
       ? `${ev.name} đã đủ ${ev.max_entries} suất — đăng ký bây giờ sẽ vào danh sách chờ.`
       : ev.fee
         ? `Đăng ký xong, quét mã QR để chuyển ${vnd(ev.fee)} cho ban tổ chức.`
-        : `${ev.name} miễn lệ phí.`;
+        : otFeesOn()
+        ? `${ev.name} miễn lệ phí.`
+        : "";
   }
 }
 
@@ -11603,7 +11642,7 @@ function otPublicEventHtml(t, ev, mine, highlightId) {
           : ""
       }
     </li>${openTourState.publicPayId === e.id && !e.paid && !e.waiting ? `<li class="ot-pay-row">${otPayBoxHtml(t, [e], "ot-entry-pay")}</li>` : ""}`;
-  return `<p class="ot-event-sum">${escapeHtml(otSlotsText(ev))} · ${escapeHtml(otFeeText(ev))}</p>
+  return `<p class="ot-event-sum">${escapeHtml([otSlotsText(ev), otFeeText(ev)].filter(Boolean).join(" · "))}</p>
     ${going.length ? `<ol class="signup-people">${going.map(row).join("")}</ol>` : `<p class="muted small">Chưa có đăng ký — bạn là người đầu tiên!</p>`}
     ${waiting.length ? `<h4 class="signup-sub">Danh sách chờ (${waiting.length})</h4><ol class="signup-people">${waiting.map(row).join("")}</ol>` : ""}`;
 }
@@ -11645,7 +11684,7 @@ function renderPublicOpenTour(highlightId = 0) {
           <h4 class="signup-sub">Đăng ký thi đấu</h4>
           <label class="ot-field"><span>Nội dung</span>
             <select name="event">${openEvents
-              .map((x) => `<option value="${x.id}"${x.id === firstOpen?.id ? " selected" : ""}>${escapeHtml(x.name)} · ${escapeHtml(otFeeText(x))}</option>`)
+              .map((x) => `<option value="${x.id}"${x.id === firstOpen?.id ? " selected" : ""}>${escapeHtml([x.name, otFeeText(x)].filter(Boolean).join(" · "))}</option>`)
               .join("")}</select>
           </label>
           <p class="muted small" data-ot-form-fee></p>
@@ -11671,7 +11710,7 @@ function renderPublicOpenTour(highlightId = 0) {
       </div>
     </div>
     <div class="signup-facts">
-      ${t.events.map((x) => `<span class="signup-fee-pill">${escapeHtml(x.name)} · ${escapeHtml(otFeeText(x))}</span>`).join("")}
+      ${t.events.map((x) => `<span class="signup-fee-pill">${escapeHtml([x.name, otFeeText(x)].filter(Boolean).join(" · "))}</span>`).join("")}
       ${t.reg_deadline ? `<span class="signup-seats-pill">Hạn đăng ký ${escapeHtml(signupWhen(t.reg_deadline))}</span>` : ""}
       <span class="signup-seats-pill">${t.points} điểm/trận${t.courts ? ` · ${t.courts} sân` : ""}</span>
     </div>
@@ -12667,7 +12706,9 @@ function renderDebts() {
   }
   card.classList.remove("hidden");
   document.getElementById("debts-total").textContent = vnd(data.total_unpaid);
-  document.getElementById("debts-sub").textContent = `${data.people_owing} người · ${data.sessions} buổi chưa xong`;
+  const tonight = sdTonight();
+  const withTonight = tonight?.kind === "session" && pairs.some((p) => p.items.some((it) => Number(it.session_id) === Number(tonight.s.id)));
+  document.getElementById("debts-sub").textContent = `${data.people_owing} người · ${data.sessions} buổi chưa xong${withTonight ? ", gồm buổi tối nay" : ""}`;
   const shown = debtsState.showAll ? pairs : pairs.slice(0, DEBTS_PREVIEW);
   const more = pairs.length - shown.length;
   list.innerHTML = shown
@@ -13625,28 +13666,77 @@ function quickCourt() {
 
 // ----- Chi phí buổi này -----
 
+// Choices made before "Chốt" (who fronted the court, courts, drinks, shuttles…) used to live in
+// memory only: reload and the court went back to somebody else's name. Kept on this phone per
+// evening, only what differs from the prefilled values, until the evening is "Chốt".
+const COST_DRAFT_KEY = "smashpay.costDraft";
+const COST_DRAFT_FIELDS = ["courts", "start", "end", "courtPayer", "buyCount", "buyPayer", "drinkPayer", "parkPayer", "extraBuy", "extraCount", "parkingOn", "drinks", "drinkWho"];
+
+function costDrafts() {
+  try {
+    const all = JSON.parse(localStorage.getItem(COST_DRAFT_KEY) || "{}");
+    return all && typeof all === "object" ? all : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function costKeep(c) {
+  const sid = c.session.id;
+  if (costState.sessionId !== sid || !costState.base) return;
+  const all = costDrafts();
+  const draft = {};
+  if (!sdClosed(c.session, c) && !c.session.locked) {
+    for (const k of COST_DRAFT_FIELDS) if (JSON.stringify(costState[k]) !== costState.base[k]) draft[k] = costState[k];
+    if (shuttleState.batchPicks && shuttleState.batchPicksFor === sid) draft.stock = shuttleState.batchPicks;
+  }
+  const had = JSON.stringify(all[sid]?.draft || {});
+  if (had === JSON.stringify(draft)) return;
+  if (Object.keys(draft).length) all[sid] = { at: Date.now(), draft };
+  else delete all[sid];
+  const keep = Object.entries(all).sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).slice(0, 20);
+  try {
+    localStorage.setItem(COST_DRAFT_KEY, JSON.stringify(Object.fromEntries(keep)));
+  } catch (_) {}
+}
+
+function costRestore(c) {
+  const draft = sdClosed(c.session, c) ? null : costDrafts()[c.session.id]?.draft;
+  if (!draft) return;
+  for (const k of COST_DRAFT_FIELDS) if (k in draft) costState[k] = draft[k];
+  if (draft.stock) {
+    shuttleState.batchPicks = draft.stock;
+    shuttleState.batchPicksFor = c.session.id;
+  }
+}
+
 function costSync(c) {
   if (costState.sessionId === c.session.id) return;
   const plan = planOf(c.session);
   const p = eveningPrices(c.session);
   const prefs = quickSplitPrefs();
   const saved = Boolean(priceBookData()?.saved);
+  const suggest = c.session.closed_at !== ""; // opened again after "Chốt": nothing extra slips in
   Object.assign(costState, {
     sessionId: c.session.id,
     courts: plan.courts || (saved ? p.courts : Math.min(20, Math.max(1, Number(prefs.courts) || p.courts))),
     start: c.session.start_time || prefs.start || "",
     end: c.session.end_time || prefs.end || "",
     courtPayer: 0,
-    buyCount: p.shuttle_count || 0,
+    buyCount: suggest ? p.shuttle_count || 0 : 0,
     buyPayer: 0,
     extraBuy: false,
-    extraCount: p.shuttle_count || 0,
-    parkingOn: saved && p.parking_mode !== "self" && p.parking > 0,
+    extraCount: suggest ? p.shuttle_count || 0 : 0,
+    parkingOn: suggest && saved && p.parking_mode !== "self" && p.parking > 0,
     drinks: {},
     drinkWho: {},
+    drinkPayer: 0,
+    parkPayer: 0,
     stockEdit: false,
     busy: false,
   });
+  costState.base = Object.fromEntries(COST_DRAFT_FIELDS.map((k) => [k, JSON.stringify(costState[k])]));
+  costRestore(c);
 }
 
 // Đề xuất 3 (19/12/2026): who shares the drinks / the snacks — everybody unless the sheet
@@ -13672,6 +13762,9 @@ function costToggleDrinkWho(id, m) {
 function costPayer(kind, people) {
   const ids = people.map((p) => Number(p.id));
   const prefs = quickSplitPrefs();
+  // Drinks and parking: their own payer when picked, else whoever fronted the court.
+  if ((kind === "drink" || kind === "parking") && ids.includes(Number(kind === "drink" ? costState.drinkPayer : costState.parkPayer)))
+    return Number(kind === "drink" ? costState.drinkPayer : costState.parkPayer);
   const own = kind === "buy" ? costState.buyPayer : costState.courtPayer;
   const remembered = kind === "buy" ? prefs.buyPayer : prefs.payer;
   // Nobody chosen yet: a regular member, not a guest who came tonight (18/12/2026).
@@ -13883,6 +13976,7 @@ function costParkingRow(c, m) {
       <div class="cc-line cc-split"><span class="cc-calc"><button type="button" class="cc-price" data-cc-price="parking">${vnd(pk.unit)}</button> × ${m.people.length} người · ${escapeHtml(
         pk.on ? (inCourt ? "gộp vào tiền sân" : how) : "chưa tính"
       )}</span><strong class="cc-amt">${pk.on ? vnd(pk.amount) : ""}</strong></div>
+      ${pk.on && pk.mode === "payer" ? `<div class="cc-line cc-sub"><span>Ai ứng tiền gửi xe</span>${costWhoHtml("parking", m.people, costPayer("parking", m.people))}</div>` : ""}
     </div>
   </div>`;
 }
@@ -13925,6 +14019,7 @@ function costDrinksRow(c, m) {
       <div class="cc-top"><b>${kind === "snack" ? "Bánh" : kind === "drink" ? "Nước" : "Nước &amp; bánh"}</b><strong class="cc-amt">${shownAmount ? vnd(shownAmount) : ""}</strong></div>
       <div class="cc-chips">${chips}<button type="button" class="cc-chip" data-cc-act="drink-other">+ Món khác</button></div>
       ${note}
+      ${shownAmount ? `<div class="cc-line cc-sub"><span>Ai ứng tiền ${kind === "snack" ? "bánh" : "nước"}</span>${costWhoHtml("drink", m.people, costPayer("drink", m.people))}</div>` : ""}
       ${people}
     </div>
   </div>`;
@@ -13975,6 +14070,7 @@ function renderCostCard() {
   }
   if (!itemPresetState.groupId || itemPresetState.groupId !== state.group.id) loadItemPresets().then(() => state.current === c && renderCostCard());
   costSync(c);
+  costKeep(c);
   const m = costModel(c);
   // H2 (18/12/2026): the page shows one short row per cost (renderSdCost); tapping a row opens
   // its controls here, in a sheet.
@@ -14039,7 +14135,7 @@ async function costWritePending() {
       done++;
     }
     if (m.pend.includes("parking")) {
-      await post({ category: "parking", title: "Gửi xe", split_type: "parking", payer_id: parkInCourt ? null : courtPayer, total_amount: 0, parking_mode: parkInCourt ? "included_in_court" : "separate_payer", unit_fee: m.parking.unit, participant_ids: ids(), items: [] });
+      await post({ category: "parking", title: "Gửi xe", split_type: "parking", payer_id: parkInCourt ? null : m.parking.mode === "payer" ? costPayer("parking", m.people) : courtPayer, total_amount: 0, parking_mode: parkInCourt ? "included_in_court" : "separate_payer", unit_fee: m.parking.unit, participant_ids: ids(), items: [] });
       done++;
     }
     if (m.pend.includes("buy")) {
@@ -14055,7 +14151,7 @@ async function costWritePending() {
           category: kind,
           title: kind === "snack" ? "Bánh" : "Nước",
           split_type: "itemized",
-          payer_id: courtPayer,
+          payer_id: costPayer("drink", m.people),
           total_amount: 0,
           parking_mode: null,
           unit_fee: 0,
@@ -14075,7 +14171,7 @@ async function costWritePending() {
       done++;
     }
     saveQuickSplitPrefs({ payer: courtPayer, buyPayer, courts: costState.courts, start: costState.start, end: costState.end });
-    Object.assign(costState, { drinks: {}, drinkWho: {}, extraBuy: false, stockEdit: false });
+    Object.assign(costState, { drinks: {}, drinkWho: {}, drinkPayer: 0, parkPayer: 0, extraBuy: false, stockEdit: false });
     trackMonetizationEvent("cost_card", m.pend.join("_"));
   } catch (err) {
     err.done = done;
@@ -14189,8 +14285,8 @@ function bindCostCard() {
   card.addEventListener("change", (e) => {
     const t = e.target;
     if (t.matches("[data-cc-payer]")) {
-      if (t.dataset.ccPayer === "buy") costState.buyPayer = Number(t.value) || 0;
-      else costState.courtPayer = Number(t.value) || 0;
+      const field = { buy: "buyPayer", drink: "drinkPayer", parking: "parkPayer" }[t.dataset.ccPayer] || "courtPayer";
+      costState[field] = Number(t.value) || 0;
     } else if (t.matches("[data-cc-time]")) {
       costState[t.dataset.ccTime] = t.value || "";
       t.blur();
@@ -15393,7 +15489,9 @@ function todaySessionTitle() {
 
 // "Giá khách" switched off for the group still shows in a session that already has a guest price.
 function keepGuestFeeRow() {
-  const has = ["input-session-guest-fee", "input-session-guest-fee-female"].some((id) => Number(document.getElementById(id)?.value) > 0);
+  const chosen = (featureState.chosen || []).includes("guest_fee"); // the group switched it itself
+  const guest = !chosen && state.members.some((m) => !Number(m.is_regular) && state.sessionParticipantIds?.has(m.id));
+  const has = guest || ["input-session-guest-fee", "input-session-guest-fee-female"].some((id) => Number(document.getElementById(id)?.value) > 0);
   document.getElementById("modal-session")?.classList.toggle("keep-guest-fee", has);
 }
 
@@ -15569,6 +15667,7 @@ function openEditSessionModal() {
 }
 
 function renderSessionParticipantChips() {
+  keepGuestFeeRow();
   const wrap = document.getElementById("session-participants-chips");
   const addGuest = `<button type="button" class="sf-pp add" data-sf-add-guest>+ Khách</button>`;
   if (!state.members.length) {
@@ -17541,9 +17640,62 @@ function initScoreboard() {
     });
   }
 
+  restoreLiveScore();
   syncBoardOrder();
   renderScoreboard();
   bindRankingEvents();
+}
+
+// The game on the board survives a reload (a phone that dropped the page mid-match came back
+// to 0–0, 21/12/2026). This phone only, for LIVE_SCORE_HOURS; a new match clears it.
+const LIVE_SCORE_KEY = "smashpay.liveScore";
+const LIVE_SCORE_HOURS = 6;
+
+function keepLiveScore() {
+  if (!liveScoreReady) return;
+  const s = scoreState;
+  const busy = s.teamA.score || s.teamB.score || s.setScores.length || s.tournamentLink;
+  try {
+    if (!busy) return void localStorage.removeItem(LIVE_SCORE_KEY);
+    localStorage.setItem(
+      LIVE_SCORE_KEY,
+      JSON.stringify({
+        at: Date.now(),
+        now: scoreSnapshot(),
+        history: s.history.slice(-60),
+        targetSets: s.targetSets,
+        maxPoints: s.maxPoints,
+        sport: s.sport || "badminton",
+        savedSignature: s.savedSignature,
+        trackedStart: Boolean(s.trackedStart),
+        intervalShownSet: s.intervalShownSet || 0,
+        tournamentLink: s.tournamentLink,
+      })
+    );
+  } catch (_) {}
+}
+
+let liveScoreReady = false; // nothing is written before the saved game has been read
+
+function restoreLiveScore() {
+  liveScoreReady = true;
+  let kept = null;
+  try {
+    kept = JSON.parse(localStorage.getItem(LIVE_SCORE_KEY) || "null");
+  } catch (_) {}
+  if (!kept?.now?.teamA || !kept.now.teamB || !Array.isArray(kept.now.setScores) || Date.now() - kept.at > LIVE_SCORE_HOURS * 3600000) return;
+  if (kept.sport !== "badminton") return; // Pickleball depends on the group's sport, known later
+  const { targetSets, maxPoints, sport, savedSignature, trackedStart, intervalShownSet, tournamentLink } = kept;
+  Object.assign(scoreState, kept.now, { targetSets, maxPoints, sport, savedSignature, trackedStart, intervalShownSet, tournamentLink, history: kept.history || [] });
+  // A game (or the match) was just won: put its card back, without the music.
+  const need = Math.ceil(scoreState.targetSets / 2);
+  const last = scoreState.setScores[scoreState.setScores.length - 1];
+  if (scoreState.isMatchOver) {
+    showMatchWin((scoreState.teamA.sets >= need ? scoreState.teamA : scoreState.teamB).name, scoreState.teamA.sets, scoreState.teamB.sets, true);
+  } else if (last && scoreState.setScores.length === scoreState.currentSet) {
+    const side = last[0] > last[1] ? "A" : "B";
+    showSetWin(scoreState[`team${side}`].name, scoreState.currentSet, `${Math.max(...last)} - ${Math.min(...last)}`, side, true);
+  }
 }
 
 function renderScoreboard() {
@@ -17618,6 +17770,7 @@ function renderScoreboard() {
     }
   }
   renderPbBoard();
+  keepLiveScore();
 }
 
 // Hard cap per game length: BWF 3x21 caps at 30, the 3x15 system (from 4 Jan 2027) at 21.
@@ -17717,7 +17870,7 @@ function checkSetWinner() {
 
   if (winner) {
     const winningName = winner === "A" ? scoreState.teamA.name : scoreState.teamB.name;
-    const finalScore = `${sA} - ${sB}`;
+    const finalScore = `${Math.max(sA, sB)} - ${Math.min(sA, sB)}`; // "Đội B thắng … 30 - 29"
     scoreState.setScores.push([sA, sB]);
     if (winner === "A") scoreState.teamA.sets++;
     else scoreState.teamB.sets++;
@@ -18283,7 +18436,7 @@ function playMatchWinCelebration(winnerName, setsA, setsB) {
   playWinSound(winnerName, setsA, setsB, true);
 }
 
-function showSetWin(winningName, setNum, finalScore, winnerSide) {
+function showSetWin(winningName, setNum, finalScore, winnerSide, quiet = false) {
   const overlay = document.getElementById("sb-set-win-overlay");
   const title = document.getElementById("sb-set-win-title");
   const detail = document.getElementById("sb-set-win-detail");
@@ -18293,7 +18446,7 @@ function showSetWin(winningName, setNum, finalScore, winnerSide) {
   renderMatchSaveButtons();
 
   // Play celebration sound for set win!
-  playWinSound(winningName, scoreState.teamA.sets, scoreState.teamB.sets, false);
+  if (!quiet) playWinSound(winningName, scoreState.teamA.sets, scoreState.teamB.sets, false);
 
   const btnSwap = document.getElementById("btn-sb-set-swap");
   const btnStay = document.getElementById("btn-sb-set-stay");
@@ -18318,7 +18471,7 @@ function showSetWin(winningName, setNum, finalScore, winnerSide) {
   }
 }
 
-function showMatchWin(winnerName, setsA, setsB) {
+function showMatchWin(winnerName, setsA, setsB, quiet = false) {
   const overlay = document.getElementById("sb-win-overlay");
   const title = document.getElementById("sb-win-title");
   const detail = document.getElementById("sb-win-detail");
@@ -18331,7 +18484,7 @@ function showMatchWin(winnerName, setsA, setsB) {
   }
   if (overlay) overlay.classList.remove("hidden");
   renderMatchSaveButtons();
-  playMatchWinCelebration(winnerName, setsA, setsB);
+  if (!quiet) playMatchWinCelebration(winnerName, setsA, setsB);
 }
 
 function hideMatchWin() {
@@ -18391,6 +18544,7 @@ function currentMatchSaved() {
 }
 
 function renderMatchSaveButtons() {
+  keepLiveScore(); // "đã lưu" is part of what a reload brings back
   if (activeTournamentLink()) return renderTournamentSaveButtons();
   const hasGroup = Boolean(state.group);
   const canSave = hasGroup && currentMatchSummary().winner !== "";
@@ -21070,6 +21224,7 @@ function renderMonetizationUi() {
 
   if (tipBtn) tipBtn.classList.toggle("hidden", !hasTip);
   renderSupportFooter(cfg, hasTip);
+  showFeeParts(document.getElementById("tab-scoreboard"), otFeesOn());
 
   renderProCard();
   if (currentActiveTab === "discover") setTimeout(renderDiscover, 0);
@@ -25628,7 +25783,7 @@ function recapMeKey() {
 
 function recapMe() {
   const id = Number(localStorage.getItem(recapMeKey()) || 0);
-  return id > 0 ? id : 0;
+  return id > 0 ? id : Number(getMe()) || 0; // already picked "Bạn là ai" elsewhere: do not ask twice
 }
 
 function storyIcon(name) {
@@ -26064,6 +26219,12 @@ async function openPublicPay(token) {
     return;
   }
   renderPublicPay();
+}
+
+// The default title already carries the day ("Cầu lông 21/12/2026"): do not write it twice.
+function titleWithDay(title, iso) {
+  const day = payShortDate(iso);
+  return String(title || "").includes(day) ? title : `${title} · ${day}`;
 }
 
 function payShortDate(iso) {
@@ -26606,7 +26767,7 @@ function renderPublicPay() {
   const s = d.session;
   // Liquid Glass (17/12/2026, mẫu chủ web duyệt): small centred sheet title, then a large title.
   const sheetTitle = document.querySelector("#modal-pay-public .modal-head h3");
-  if (sheetTitle) sheetTitle.textContent = `Trả tiền buổi chơi · ${s.title} · ${payShortDate(s.played_at)}`;
+  if (sheetTitle) sheetTitle.textContent = `Trả tiền buổi chơi · ${titleWithDay(s.title, s.played_at)}`;
   const doneText = d.payers != null ? `${d.paid}/${d.payers} bạn đã trả` : `${d.done}/${d.people} bạn đã xong`;
   const summary = `<p class="pay-summary">${escapeHtml(d.group_name)} · ${d.people} người${d.per_person ? ` · ~${vnd(d.per_person)}/người` : ""} · ${doneText}</p>`;
   const head = payTrustHtml(d);
@@ -27132,7 +27293,7 @@ function shortZaloText(includeGreeting) {
   // Làm tròn lên nghìn: when everyone sends the same rounded amount, that is the number.
   const sends = settlements.map((s) => Number(s.amount) || 0);
   const sameSend = session.rounds && even && sends.length === payers.size && sends.length > 0 && new Set(sends).size === 1 ? sends[0] : 0;
-  const lines = [`🏸 ${session.title} · ${payShortDate(session.played_at)}`];
+  const lines = [`🏸 ${titleWithDay(session.title, session.played_at)}`];
   lines.push(`👥 ${people} người · 💸 ${sameSend ? `${vnd(sameSend)}/người` : per ? `~${vnd(per)}/người` : `tổng ${vnd(summary.total_spent || 0)}`}`);
   if (!settlements.length) lines.push("✅ Không ai phải chuyển khoản buổi này.");
   else if (done >= payers.size) lines.push("✅ Cả nhóm đã trả đủ, cảm ơn mọi người! 🎉");
@@ -28124,7 +28285,7 @@ async function loadRecapPages(ring) {
     const pm = Number(prev.period?.key?.slice(5)) || 0;
     line = n > pn ? `Nhiều hơn tháng ${pm} ${n - pn} buổi.` : n < pn ? `Tháng ${pm} có ${pn} buổi.` : `Bằng tháng ${pm}.`;
   } else line = isYear ? "Cả năm cùng nhau ra sân." : "Tháng đầu tiên của nhóm trên SmashPay.";
-  if (money.favourite_weekday) line += ` Hay đánh nhất: ${money.favourite_weekday}.`;
+  if (money.favourite_weekday) line += ` Hay đánh nhất: ${money.favourite_weekday.label}.`;
   pages.push({ kicker: isYear ? "NĂM NAY NHÓM ĐÃ" : "THÁNG NÀY NHÓM ĐÃ", big: String(n), unit: "buổi", line, people: came.map((r) => ({ id: r.member_id, name: r.name })) });
   const top = (money.most_present || [])[0];
   if (top && n > 1)
@@ -29984,7 +30145,7 @@ function accountNoteHtml(name, changedDay, self) {
 }
 
 function memberAccountChangedDay(m) {
-  if (!m || !m.account_no || !m.bank_changed_at) return "";
+  if (!m || !m.account_no || !m.bank_changed_at || Number(m.bank_first) === 1) return ""; // first account ever: nothing changed
   const when = new Date(String(m.bank_changed_at).replace(" ", "T") + "+07:00");
   if (Number.isNaN(when.getTime()) || Date.now() - when.getTime() > ACCOUNT_NOTICE_DAYS * 86400000) return "";
   return String(m.bank_changed_at).slice(0, 10);
@@ -31981,15 +32142,20 @@ function sdClock(text) {
   return day === vnDayIso() ? hm : `${hm} · ${day.slice(8, 10)}/${day.slice(5, 7)}`;
 }
 
-// Costs done: "Chốt" pressed, or an older evening that already has costs and is past or paid
-// (evenings made before this page had no "Chốt").
+// Costs done: "Chốt" pressed, or money already moved, or an evening from before "Chốt" existed
+// (18/12/2026) that has costs and is past. An evening made since then stays open after midnight:
+// it used to count as closed the next day, and the costs not written yet disappeared.
+// closed_at "" = somebody opened the costs again: open, whatever else.
+const CHOT_SINCE = "2026-12-19";
 function sdClosed(s, c = null) {
   if (!s || Number(s.is_template) === 1) return false;
   if (s.closed_at) return true;
+  if (s.closed_at === "") return false;
   const costs = c ? (c.expenses || []).length > 0 : Number(s.total_spent) > 0;
   if (!costs) return false;
   const paid = c ? (c.settlements || []).some((x) => x.is_paid) : Number(s.paid_transfers) > 0;
-  return String(s.played_at || "").slice(0, 10) < sdVnDate(0) || paid || Boolean(s.fund_applied_at);
+  const legacy = String(s.created_at || "").slice(0, 10) < CHOT_SINCE && String(s.played_at || "").slice(0, 10) < sdVnDate(0);
+  return legacy || paid || Boolean(s.fund_applied_at);
 }
 
 // The evening is over: past its end (or start + 2 hours); no times known counts as over.
@@ -32566,7 +32732,7 @@ function sdDrinkRowHtml(m, kind, written) {
   const lines = m.drinks.lines.filter((l) => (kind === "snack" ? l.preset.kind === "snack" : l.preset.kind !== "snack"));
   if (!lines.length && written) return "";
   const amount = lines.reduce((a, l) => a + l.amount, 0);
-  const payer = m.people.find((p) => Number(p.id) === costPayer("court", m.people));
+  const payer = m.people.find((p) => Number(p.id) === costPayer("drink", m.people));
   const sub = lines.length ? [lines.map((l) => `${l.preset.name} × ${l.n}`).join(", "), payer ? `${payer.name} ứng` : ""].filter(Boolean).join(" · ") : "Chạm để thêm";
   const [icon, tone] = SD_CAT_ICON[kind];
   return sdRowHtml({ icon, tone, title: SD_CAT_LABEL[kind], sub, amount: amount ? vnd(amount) : "", attrs: `data-sd-row="${kind}"`, muted: !amount });
@@ -32602,7 +32768,7 @@ function renderSdCost(c) {
     // Gửi xe only when the group counts it (Nhóm dùng những gì → Gửi xe = not "tự trả ở cổng").
     if (m.parking && m.parking.mode !== "self") {
       const pk = m.parking;
-      const how = `${vnd(pk.unit)} × ${m.people.length} · ${pk.mode === "court" ? (m.hasCourt ? "người ứng tiền sân trả hộ" : "gộp vào tiền sân") : PARKING_MODE_SHORT[pk.mode] || ""}`;
+      const how = `${vnd(pk.unit)} × ${m.people.length} · ${pk.mode === "court" ? (m.hasCourt ? "người ứng tiền sân trả hộ" : "gộp vào tiền sân") : pk.mode === "payer" ? `${m.people.find((p) => Number(p.id) === costPayer("parking", m.people))?.name || "một người"} trả hộ` : PARKING_MODE_SHORT[pk.mode] || ""}`;
       slots.parking.push(sdRowHtml({ icon: "ticket", tone: "is-amber", title: "Gửi xe", sub: pk.on ? how : "Chưa tính · chạm để tính", amount: pk.on ? vnd(pk.amount) : "không tính", attrs: `data-sd-row="parking"`, muted: !pk.on }));
     }
     ["snack", "drink"].forEach((k) => {
@@ -32617,7 +32783,7 @@ function renderSdCost(c) {
   const ballRow = sdBallRowHtml(c, open && m.people.length > 0, !can);
   if (ballRow) slots.shuttle.push(ballRow);
   const rows = SD_CAT_ORDER.flatMap((k) => slots[k]);
-  if (closed && !locked && s.closed_at && sdIsOwner() && Number(s.is_template) !== 1)
+  if (closed && !locked && sdIsOwner() && Number(s.is_template) !== 1)
     rows.push(`<button type="button" class="ios-row sd-cost-row sd-add-row" data-sd-reopen>
       <span class="ios-ico is-sky">${iconImg("replay")}</span><span class="ios-text"><b>Mở lại chi phí</b><small>Sửa xong thì chốt lại</small></span></button>`);
   if (!locked && can)
@@ -32674,7 +32840,16 @@ function sdStockDefault(st, count) {
 function sdStockPicks(st) {
   if (shuttleState.batchPicks && shuttleState.batchPicksFor === st.session_id) return shuttleState.batchPicks;
   if (st.applied) return sdStockApplied(st);
+  const c = sdCurrentFor(st.session_id);
+  if (c && !sdSuggestsCosts(c)) return {};
   return sdStockDefault(st, Math.min(st.suggested || 0, st.available || 0));
+}
+
+// The usual costs (shuttles, parking) are proposed only while an evening is being filled in for
+// the first time by a phone that writes costs: not once it was "Chốt" (or opened again after it),
+// not on a phone that only reads.
+function sdSuggestsCosts(c) {
+  return c.session.closed_at !== "" && !sdClosed(c.session, c) && !c.session.locked && sdCanEditCosts(c);
 }
 
 function sdStockCount(picks) {
@@ -32864,7 +33039,8 @@ function renderShuttlePick() {
     const brands = [...new Set(batches.map((b) => shuttleBrandKey(b.brand)))];
     const brandNote = brands.length === 1 && batches.length ? `<small>${escapeHtml(shuttleBrandName(batches[0].brand))}</small>` : "";
     html.push(`<div class="ios-sec sd-sec"><span>Trong kho · ${stock.count} quả</span>${brandNote}</div>`);
-    if (!st) html.push(`<div class="ios-list"><div class="ios-row sd-pick-row"><span class="ios-text"><small>Đang tải kho cầu…</small></span></div></div>`);
+    const none = shuttleData() && !shuttleData().batches.length; // no tube ever: the evening's stock is never loaded
+    if (!st && !none) html.push(`<div class="ios-list"><div class="ios-row sd-pick-row"><span class="ios-text"><small>Đang tải kho cầu…</small></span></div></div>`);
     else if (!batches.length)
       html.push(`<div class="ios-list"><button type="button" class="ios-row sd-pick-row" data-k3-batch>
         <span class="ios-ico is-mint">${iconImg("tube")}</span><span class="ios-text"><b>Kho chưa có cầu</b><small>Bấm để ghi lần mua ống</small></span><span class="ios-chev" aria-hidden="true">›</span></button></div>`);
@@ -33047,7 +33223,12 @@ async function saveShuttlePick() {
   const st = shuttleState.session;
   if (st && st.session_id === sid) {
     const picks = k.stockOn ? { ...k.picks } : {};
-    if (!sdStockSame(picks, sdStockApplied(st)) && (sdStockCount(picks) > 0 || st.applied)) {
+    if (!st.applied && !sdStockCount(picks)) {
+      // 0 quả is a choice too: kept (costKeep), or the usual number came back and was charged.
+      shuttleState.batchPicks = {};
+      shuttleState.batchPicksFor = st.session_id;
+      costKeep(c);
+    } else if (!sdStockSame(picks, sdStockApplied(st))) {
       // Written now and awaited (18/12/2026): the court purchase below must not race it.
       shuttleState.batchPicks = picks;
       shuttleState.batchPicksFor = st.session_id;
@@ -33057,7 +33238,7 @@ async function saveShuttlePick() {
       } catch (err) {
         showToast(err.message);
       }
-    } else if (!k.stockOn) shuttleState.batchPicks = null;
+    }
   }
   // After "Chốt" nothing waits for it: a new "Mua ở sân" goes in now.
   if (state.current && sdClosed(state.current.session, state.current) && costModel(state.current).pend.includes("buy")) await costSave();
@@ -33170,7 +33351,9 @@ function renderSdCollectMore(c) {
     (fund
       ? `<button type="button" class="ios-row sd-cost-row" data-sd-fund>
         <span class="ios-ico is-rose">${iconImg("piggy")}</span>
-        <span class="ios-text"><b>Quỹ nhóm</b><small>Trừ quỹ cho buổi này</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`
+        <span class="ios-text"><b>Quỹ nhóm</b><small>${
+          !c.session.fund_applied_at ? "Trừ quỹ cho buổi này" : fundState.sessionStatus?.outdated ? "Chi phí đã đổi · cập nhật lại" : "Đã trừ quỹ · xem, hoàn tác"
+        }</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`
       : "");
   box.classList.toggle("hidden", !fund && !company);
 }
@@ -33251,6 +33434,7 @@ function sdDetHtml(c, s, o) {
     const self = claimIsMine(s.to_member_id);
     if (!s.is_paid && s.claim) acts.push(chip("claim-no", "Chưa thấy tiền"), chip("claim-yes", "Đã nhận tiền", true));
     else if (!s.is_paid) acts.push(chip("qr", "Mã QR"), chip("paid", self ? "✓ Đã nhận tiền" : "Đánh dấu đã trả", true));
+    else if (sessionFundMarkedIds().has(Number(s.id))) after.push("Đã trừ vào quỹ nhóm. Muốn đổi thì mở <b>Quỹ nhóm</b> bên dưới, bấm Hoàn tác.");
     else acts.push(chip("unpaid", "Bỏ đánh dấu"));
     const f = fundData();
     if (!s.is_paid && f && f.has_fund && f.holder && Number(f.holder.member_id) === Number(s.to_member_id)) acts.push(chip("fund-diff", `${s.from_name} chuyển dư / thiếu?`));
@@ -33618,7 +33802,13 @@ function sdDockModel(c) {
   if (sdState.sendFor === c.session.id) return { act: "send", text: "Gửi vào nhóm Zalo" };
   const unpaid = (c.settlements || []).filter((s) => !s.is_paid);
   const me = getMe();
-  const mine = me ? unpaid.filter((s) => Number(s.from_member_id) === me) : [];
+  const all = me ? unpaid.filter((s) => Number(s.from_member_id) === me) : [];
+  const mine = all.filter((s) => !s.claim);
+  if (all.length && !mine.length && !sdIsOwner()) {
+    // Said "Mình đã chuyển": nothing left to do here but wait.
+    const to = [...new Set(all.map((s) => s.to_name))];
+    return { act: "", info: true, text: "Đã báo chuyển", small: `· chờ ${to.length === 1 ? to[0] : "người nhận"} xác nhận` };
+  }
   if (mine.length) {
     const sum = mine.reduce((a, s) => a + Number(s.amount || 0), 0);
     const to = [...new Set(mine.map((s) => s.to_name))];
@@ -34209,6 +34399,7 @@ async function loadGroupFeatures() {
     if (state.group?.id !== gid) return null;
     featureState.groupId = gid;
     featureState.data = d.features;
+    featureState.chosen = d.chosen || [];
     featureState.canEdit = Boolean(d.can_edit);
     applyGroupFeatures();
     return d;
@@ -34255,6 +34446,8 @@ async function renderFeaturesPage() {
       sportsSectionHtml(can) +
       GROUP_FEATURES.filter(([, rows]) => rows[0][0] !== "share_data" || shareDataAsked()).map(
         ([title, rows]) => `<div class="ios-sec sd-sec"><span>${escapeHtml(title)}</span></div><div class="ios-list">${rows
+          // Đang tắt trên máy chủ (features.autopay) and never set up here: a switch that shows nothing.
+          .filter(([key]) => key !== "autopay" || state.monetization?.features?.autopay || autopayData()?.hooks?.length)
           .map(([key, label, icon, tone, sub]) => {
             const on = groupFeatureOn(key);
             const art = icon ? iconImg(icon) : `<img class="gs-art" src="/static/img/aff/shuttle.svg" alt="" aria-hidden="true" />`;
@@ -34284,6 +34477,7 @@ async function saveGroupFeature(key, on) {
     const d = await api("/api/group/features", { method: "PUT", body: JSON.stringify({ features: { [key]: on } }) });
     featureState.groupId = state.group.id;
     featureState.data = d.features;
+    featureState.chosen = d.chosen || [];
     if (key === "parking" || key === "stock" || key === "buy") {
       await loadPriceBook(true);
       costState.sessionId = null;
@@ -35116,11 +35310,14 @@ function renderFundConfirm() {
     if (!forMember) whose = `Quỹ của ${e.member_name || ""}`;
   }
   const plain = (n) => `${n < 0 ? "−" : ""}${vnd(Math.abs(n))}`;
+  // "Đúng" is only taken from a phone known to be that person's: say so instead of failing.
+  const canAgree = !forMember || (fundAsk.ctx === "public" ? fundPublic.data?.me?.can_agree : e.can_agree) !== false;
   if (bal !== null && bal !== undefined) facts = `<div class="fq-facts"><span>${escapeHtml(whose)}</span><b>${plain(bal - signed)} → ${plain(bal)}</b></div>`;
   body.innerHTML = `
     <div class="fq-amtbox"><small>${escapeHtml(label)}</small><div class="fq-big">${vnd(fundAbs(e))}</div><div class="fq-by">${escapeHtml(by)}</div>${extra}</div>
     ${facts}
-    <div class="fq-two"><button type="button" class="btn btn-secondary fq-btn" data-fq-no>Không đúng</button><button type="button" class="btn btn-primary fq-btn" data-fq-yes ${fundAsk.busy ? "disabled" : ""}>Đúng</button></div>
+    <div class="fq-two"><button type="button" class="btn btn-secondary fq-btn" data-fq-no>Không đúng</button><button type="button" class="btn btn-primary fq-btn" data-fq-yes ${fundAsk.busy || !canAgree ? "disabled" : ""}>Đúng</button></div>
+    ${canAgree ? "" : `<p class="fq-foot">Máy này chưa được xác nhận là của bạn: điểm danh QR một lần, đăng nhập và nhận tên, hoặc nhờ Trưởng nhóm bấm “Đúng máy của ${escapeHtml(e.member_name || "bạn")}”. Số đúng rồi thì để đó cũng được.</p>`}
     <p class="fq-foot">Không trả lời trong ${Number(fundData()?.confirm_days) || 7} ngày thì app coi như đúng.</p>`;
 }
 
@@ -36356,6 +36553,7 @@ function gearAct(act) {
     saveGearItems(items);
     closeModal("modal-gear-item");
     showToast("Đã ghi · đếm lại từ 0 buổi");
+    playSince(item.since).then(() => renderGear());
   } else if (act === "snooze") {
     item.snooze = Math.max(0, (st.n || 0) + 5 - gearEvery(item.kind));
     saveGearItems(items);
