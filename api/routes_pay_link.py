@@ -150,6 +150,22 @@ def _per_person(total: int, people: int, rounds: bool, shares: Optional[List[int
     return -(-per // 1000) * 1000 if rounds else per
 
 
+def _gather_view(gather: Optional[Dict[str, Any]], me: int) -> Optional[Dict[str, Any]]:
+    """GM3–GM5 on the public page: only what concerns the name this phone picked. Someone who
+    pays reads whom the money goes back to, someone who is owed reads whether it has arrived,
+    the person who gathers reads the total — never who has not paid."""
+    if not gather:
+        return None
+    back = gather["back"]
+    out: Dict[str, Any] = {"name": gather["name"], "role": "payer", "back": [b["to_name"] for b in back]}
+    if int(gather["member_id"]) == int(me):
+        return {**{k: gather[k] for k in ("name", "in_total", "in_paid", "people", "people_paid", "keep")}, "role": "gatherer", "back": back}
+    mine = next((b for b in back if int(b["to_member_id"]) == int(me)), None)
+    if mine:
+        return {**out, "role": "owed", "missing": mine["missing"], "is_paid": mine["is_paid"]}
+    return out
+
+
 def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str, Any]:
     session_id, group_id = int(srow["id"]), int(srow["group_id"])
     full = _load_session_full(cur, session_id, group_id)
@@ -159,7 +175,9 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
     ids = {p["id"] for p in people}
     settlements = full["settlements"]
     owing = {int(s["from_member_id"]) for s in settlements if not int(s["is_paid"])}
-    payers = {int(s["from_member_id"]) for s in settlements}  # people who have something to send
+    # People who have something to send. The person who gathers only passes the money on (GM1–GM5).
+    gather = session.get("gather")
+    payers = {int(s["from_member_id"]) for s in settlements} - ({gather["member_id"]} if gather else set())
     total = int(full["summary"].get("total_spent") or 0)
     claims = _pending_claims(cur, session_id)
     mine_hash = _device_hash(device_key) if device_key else ""
@@ -231,6 +249,7 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
             "receive_count": len(incoming),
             "receive_total": sum(int(s["amount"]) for s in incoming),
             "receive_open": sum(int(s["amount"]) for s in incoming if not int(s["is_paid"])),
+            "gather": _gather_view(gather, me),
         }
     # Drinks/snacks this person added from the pay page. Only their own rows.
     extra: Dict[str, Any] = {}

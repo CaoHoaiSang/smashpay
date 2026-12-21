@@ -8824,3 +8824,59 @@ html[data-theme="dark"] .tp-c5 { --c: rgba(255, 150, 96, 0.2); --t: #ffc6a6; }
   .tp-face .avatar-sm,
   .tp-mini .avatar-sm { transition: none; }
 }
+
+/* ---------- 60. Cả nhóm chuyển hết cho một người (mẫu GM1–GM5, 21/12/2026) ---------- */
+.gt-ask { margin: 0 0 14px; }
+.gt-ask .ios-text b,
+.gt-ask .ios-text small { white-space: normal; }
+.gt-sheet button.sf-row { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.gt-opt { align-items: center; min-height: 66px; }
+.gt-opt b { display: block; font-size: 15.5px; font-weight: 700; }
+.gt-opt small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; font-weight: 500; color: var(--text-2); }
+.gt-ck { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--hair); color: transparent; font-size: 14px; font-weight: 800; }
+.gt-opt[aria-checked="true"] .gt-ck { background: linear-gradient(180deg, var(--btn-a), var(--btn-b)); box-shadow: none; color: var(--btn-on); }
+.gt-sub { display: block; font-size: 12.5px; font-weight: 550; color: var(--text-2); }
+.gt-warn { margin: 8px 6px 0; padding: 10px 13px; border-radius: 16px; background: var(--warn-bg); color: var(--warn-text); font-size: 13px; line-height: 1.4; font-weight: 600; }
+.gt-foot { margin: 8px 6px 0; font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.gt-next { margin-top: 14px; }
+.gt-save { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gt-flow { display: grid; grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr) 22px minmax(0, 1fr); align-items: center; padding: 16px 10px 14px; text-align: center; }
+.gt-flow .avatar-sm { flex: none; }
+.gt-flow b { overflow-wrap: anywhere; font-size: 14px; font-weight: 750; color: var(--text); }
+.gt-flow small { display: block; margin-top: 7px; font-size: 12.5px; line-height: 1.3; font-weight: 600; color: var(--text-2); }
+.gt-faces { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.gt-faces .avatar-sm,
+.gt-outs .avatar-sm { width: 32px !important; height: 32px !important; font-size: 11px !important; }
+.gt-more { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--chip); font-size: 11.5px; font-weight: 750; color: var(--text-2); }
+.gt-mid .avatar-sm { width: 58px !important; height: 58px !important; margin: 0 auto; font-size: 18px !important; box-shadow: 0 0 0 4px var(--mint-bg); }
+.gt-outs { display: flex; flex-direction: column; gap: 8px; }
+.gt-outs > span { display: flex; align-items: center; gap: 7px; text-align: left; }
+.gt-outs > span > small { min-width: 0; margin-top: 0; }
+.gt-arrow { color: var(--btn-b); font-size: 20px; font-weight: 800; }
+.gt-card { margin: 0 0 12px; padding: 13px 14px 4px; border: 1.5px solid var(--btn-a); border-radius: 24px; background: var(--group); box-shadow: 0 10px 26px rgba(8, 60, 48, 0.08); }
+.gt-card.is-owed { padding-bottom: 14px; }
+.gt-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 15.5px; font-weight: 750; }
+.gt-top small { font-size: 13px; font-weight: 650; color: var(--text-2); }
+.gt-sum { margin: 4px 0; }
+.gt-back { display: flex; align-items: center; gap: 11px; min-height: 60px; padding: 8px 0; }
+.gt-back + .gt-back { border-top: 1px solid var(--hair); }
+.gt-back .avatar-sm { flex: none; width: 38px !important; height: 38px !important; font-size: 12px !important; }
+.gt-who { flex: 1; min-width: 0; }
+.gt-who b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15.5px; font-weight: 700; line-height: 1.25; }
+.gt-who small { display: block; font-size: 12.5px; line-height: 1.3; font-weight: 600; color: var(--text-2); }
+.gt-who small.ok { color: var(--mint-text); }
+.gt-back strong { flex: none; font-size: 15.5px; }
+.gt-back.is-paid strong { color: var(--text-2); font-weight: 650; }
+.gt-btn { flex: none; min-width: 62px; height: 34px; padding: 0 14px; border: 0; border-radius: 999px; background: linear-gradient(180deg, var(--btn-a), var(--btn-b)); color: var(--btn-on); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.gt-btn.is-wait { background: var(--chip); color: var(--text-2); }
+.gt-note { margin: 2px 0 10px; font-size: 13px; line-height: 1.4; font-weight: 550; color: var(--text-2); }
+.gt-note b { color: var(--mint-text); }
+.gt-note.is-last { margin-bottom: 11px; padding-top: 9px; border-top: 1px solid var(--hair); }
+.gt-big { margin: 2px 0 4px; font-size: 30px; font-weight: 800; letter-spacing: -0.5px; color: var(--accent-text); }
+.gt-acts { display: flex; gap: 8px; }
+.gt-acts .btn { flex: 1; }
+.pay-gather { margin: 0 4px 12px; font-size: 14.5px; line-height: 1.4; font-weight: 600; color: var(--text); }
+@media (max-width: 359px) {
+  .gt-flow { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 0.9fr) 16px minmax(0, 1.1fr); padding-inline: 6px; }
+  .gt-back { gap: 8px; }
+}

@@ -12,9 +12,10 @@ import api.pay_marks as pay_marks
 from api.paycodes import attach_settlement_codes
 from api.schemas import ExpenseIn
 from api.money_log import LOCK_DAYS, frozen_matches, frozen_states, is_locked, log_money, stored_state
+import gathering
 import price_book
 import promises
-from calculator import calculate_session_summary, session_is_settled
+from calculator import calculate_session_summary, session_is_settled, simplify_debts
 from monetization import today_vn
 from session_passes import EARLIEST, allocate as allocate_passes, to_utc
 
@@ -168,13 +169,15 @@ def session_rounding(cur, session: Dict[str, Any], group_round: bool, money_move
     return bool(group_round)
 
 
-def round_transfers(transfers: List[Dict[str, Any]], on: bool) -> Dict[Tuple[int, int], int]:
+def round_transfers(transfers: List[Dict[str, Any]], on: bool, gatherer: int = 0) -> Dict[Tuple[int, int], int]:
     """Round each transfer up to ROUND_UNIT in place and return the exact amounts of the ones
     that changed, by (from, to). Up, never to the nearest: whoever fronted the money gets at
     most 999đ more from each person and never less (the owner chose this, 18/12/2026)."""
     exact: Dict[Tuple[int, int], int] = {}
     if not on:
         return exact
+    if gatherer:
+        return gathering.round_up(transfers, gatherer, ROUND_UNIT)
     for tr in transfers:
         amount = int(tr["amount"])
         rounded = -(-amount // ROUND_UNIT) * ROUND_UNIT
@@ -182,6 +185,35 @@ def round_transfers(transfers: List[Dict[str, Any]], on: bool) -> Dict[Tuple[int
             exact[(int(tr["from_member_id"]), int(tr["to_member_id"]))] = amount
             tr["amount"] = rounded
     return exact
+
+
+def _gather(session: Dict[str, Any], summary: Dict[str, Any]) -> int:
+    """GM1–GM5: the member everybody pays this evening, and the transfers that go with it;
+    0 = everyone pays whoever fronted the money (the default, or gathering makes no sense)."""
+    who = int(session.get("gather_member_id") or 0)
+    if not gathering.applies(summary["member_summaries"], who):
+        return 0
+    summary["transfers"] = gathering.transfers(summary["member_summaries"], who)
+    return who
+
+
+def _rest_transfers(
+    member_summaries: List[Dict[str, Any]], paid_rows: List[Dict[str, Any]], rounds: bool, gatherer: int
+) -> Tuple[List[Dict[str, Any]], Dict[Tuple[int, int], int]]:
+    """What is still to be sent when the costs changed after some people paid (A13), and the
+    exact amounts of the rounded ones.
+
+    21/12/2026: with "Làm tròn" on, somebody who sent 62.000đ for 61.667đ is not owed 333đ.
+    That credit used to become a new transfer, rounded up to 1.000đ, whose own extra became
+    the next one: the evening could never be finished. Credit under 1.000đ of a person who
+    already sent something is the rounding they agreed to, so nobody sends it back."""
+    if rounds:
+        senders = {int(row["from_member_id"]) for row in paid_rows}
+        member_summaries = [
+            {**m, "net": 0} if 0 < int(m["net"]) < ROUND_UNIT and int(m["member_id"]) in senders else m for m in member_summaries
+        ]
+    rows = gathering.transfers(member_summaries, gatherer) if gatherer else simplify_debts(member_summaries)
+    return rows, round_transfers(rows, rounds, gatherer)
 
 
 def _money_moved(cur, session_id: int) -> bool:
@@ -293,7 +325,8 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
     company_cover.pin(cur, session, summary.get("company"), money_moved or locked or bool(session.get("closed_at")) or bool(session.get("fund_applied_at")))
     session["company"] = company_cover.view(cur, group_id, summary.get("company"), {int(p["id"]): p.get("name", "") for p in participants}, session)
     rounds = session_rounding(cur, session, group_rounds(cur, group_id), money_moved, locked)
-    exact_amounts = round_transfers(summary["transfers"], rounds)
+    gatherer = _gather(session, summary)
+    exact_amounts = round_transfers(summary["transfers"], rounds, gatherer)
     session["rounds"] = rounds
 
     # Sync settlements only when transfer set actually changes, preserving stable IDs and is_paid flags
@@ -338,7 +371,8 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
             shuttle_matches=shuttle_counts,
             company=company_in,
         )
-        exact_amounts = round_transfers(rest["transfers"], rounds)
+        # The gatherer is decided on the whole evening, so it does not flip when little is left.
+        rest["transfers"], exact_amounts = _rest_transfers(rest["member_summaries"], already, rounds, gatherer)
         want = Counter((tr["from_member_id"], tr["to_member_id"], tr["amount"]) for tr in rest["transfers"])
         for row in existing_rows:
             if int(row["is_paid"] or 0):
@@ -422,6 +456,14 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
         # A paid transfer kept after the costs changed (A13) was rounded back then, not now.
         st["exact"] = None if orphaned and int(st["is_paid"]) else exact_amounts.get(key)
         st["promise"] = None if int(st["is_paid"]) or key not in promised else promises.describe(promised[key], today)
+
+    # GM1–GM5: who gathers and how far the money has come. It can be changed only while nobody
+    # has sent anything: a person who already paid Tú must not be asked to pay Hoàng.
+    session["gather_open"] = not (money_moved or locked or bool(session.get("fund_applied_at")))
+    session["gather"] = None
+    if gatherer:
+        name = next((m["name"] for m in summary["member_summaries"] if int(m["member_id"]) == gatherer), "")
+        session["gather"] = {"member_id": gatherer, "name": name, **gathering.progress(settlements, gatherer)}
 
     # Attach computed total to each expense for UI convenience
     computed_map = summary.get("expense_computed_totals", {})
@@ -694,6 +736,7 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             exp["participant_ids"] = participants_by_expense.get(exp["id"], [])
             exp["items"] = items_by_expense.get(exp["id"], [])
             session_expenses.append(exp)
+        company_in = company_cover.company_input(cur, group_id, session, participants.get(session_id, []), session_expenses)
         summary = calculate_session_summary(
             participants.get(session_id, []),
             session_expenses,
@@ -707,13 +750,14 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             shuttle_matches=frozen_matches(frozen_by_session[session_id])
             if session_id in frozen_by_session
             else shuttle_counts.get(session_id),
-            company=company_cover.company_input(cur, group_id, session, participants.get(session_id, []), session_expenses),
+            company=company_in,
         )
         company_cover.pin(
             cur, session, summary.get("company"), session_id in moved or is_locked(session) or bool(session.get("closed_at")) or bool(session.get("fund_applied_at"))
         )
         rounds = session_rounding(cur, session, group_round, session_id in moved, is_locked(session))
-        round_transfers(summary["transfers"], rounds)
+        gatherer = _gather(session, summary)
+        round_transfers(summary["transfers"], rounds, gatherer)
         session["rounds"] = rounds
         paid_map = paid_by_session.get(session_id, {})
         transfers = summary["transfers"]
@@ -746,8 +790,9 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
                 shuttle_matches=frozen_matches(frozen_by_session[session_id])
                 if session_id in frozen_by_session
                 else shuttle_counts.get(session_id),
+                company=company_in,
             )
-            round_transfers(rest["transfers"], rounds)
+            rest["transfers"], _ = _rest_transfers(rest["member_summaries"], paid_rows, rounds, gatherer)
             transfers = paid_rows + rest["transfers"]
             settlement_view = [{"is_paid": 1} for _ in paid_rows] + [{"is_paid": 0} for _ in rest["transfers"]]
         status = "settled" if session_is_settled(summary["member_summaries"], settlement_view) else "open"
@@ -759,9 +804,15 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
         session["total_transfers"] = len(transfers)
         session["paid_transfers"] = sum(1 for item in settlement_view if item["is_paid"])
         # People rather than transfers for the ring on the list (one person may owe two).
+        # The person who gathers only passes money on: `gather_left` = how many are still to
+        # be paid back, not one more person who owes.
         owing: Dict[int, bool] = {}
+        session["gather_left"] = 0
         for tr, item in zip(transfers, settlement_view):
             who = int(tr["from_member_id"])
+            if who == gatherer:
+                session["gather_left"] += 0 if item["is_paid"] else 1
+                continue
             owing[who] = owing.get(who, True) and bool(item["is_paid"])
         session["debtors"] = len(owing)
         session["paid_debtors"] = sum(1 for done in owing.values() if done)
@@ -921,9 +972,11 @@ def _outstanding_debts(fulls: List[Dict[str, Any]]) -> Dict[str, Any]:
     sessions_with_debt = set()
     for full in fulls:
         session = full["session"]
+        gather = session.get("gather") or {}
+        passing = {b["id"]: b["missing"] for b in gather.get("back") or []}
         for st in full["settlements"]:
-            if st.get("is_paid"):
-                continue
+            if st.get("is_paid") or passing.get(int(st["id"])):
+                continue  # money to pass on that has not reached the gatherer is not their debt
             key = (int(st["from_member_id"]), int(st["to_member_id"]))
             pair = pairs.get(key)
             if pair is None:
@@ -947,6 +1000,7 @@ def _outstanding_debts(fulls: List[Dict[str, Any]]) -> Dict[str, Any]:
                     "played_at": session.get("played_at") or "",
                     "amount": int(st["amount"]),
                     "promise": st.get("promise"),
+                    "gather": int(st["id"]) in passing,  # gathered, now to be passed on
                 }
             )
             sessions_with_debt.add(int(session["id"]))

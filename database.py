@@ -1895,6 +1895,13 @@ def _ensure_level_vote_table(cur) -> None:
     # before; the Trưởng nhóm turns it off. After "Chốt" member phones never edit costs.
     if "member_costs" not in group_cols:
         cur.execute("ALTER TABLE groups ADD COLUMN member_costs INTEGER NOT NULL DEFAULT 1")
+    # 21/12/2026 (mockups GM1–GM5): "Cả nhóm chuyển hết cho một người". The person who gathers
+    # this evening's money (0 = everyone pays whoever fronted it, as before), and the group's
+    # choice copied onto each new evening ("Buổi sau cũng vậy"). See gathering.py.
+    if "gather_member_id" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN gather_member_id INTEGER NOT NULL DEFAULT 0")
+    if "gather_member_id" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN gather_member_id INTEGER NOT NULL DEFAULT 0")
 
 
 def _ensure_pairing_rule_table(cur) -> None:

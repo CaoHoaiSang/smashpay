@@ -21,6 +21,7 @@ from api.ledger import (
     _guard_fresh,
     _history_cards,
     _load_session_full,
+    _money_moved,
     _outstanding_debts,
     _prune_all_orphaned_expense_participants,
     _session_participant_ids,
@@ -83,8 +84,8 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
         cur.execute(
             """
             INSERT INTO sessions (title, played_at, parking_fee, guest_fee, guest_fee_female, notes, group_id,
-                                  guest_exact, start_time, end_time, price_plan)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?)
+                                  guest_exact, start_time, end_time, price_plan, gather_member_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, COALESCE((SELECT gather_member_id FROM groups WHERE id = ?), 0))
             """,
             (
                 payload.title.strip(),
@@ -97,6 +98,7 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
                 _clock(payload.start_time) or "",
                 _clock(payload.end_time) or "",
                 _plan_text(payload.price_plan),
+                access["group_id"],
             ),
         )
         session_id = cur.lastrowid
@@ -230,6 +232,14 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
                     cur.execute("SELECT member_id FROM expense_participants WHERE expense_id = ?", (expense["id"],))
                     if set(existing_guest) <= {int(r["member_id"]) for r in cur.fetchall()}:
                         full_splits.append(int(expense["id"]))
+
+            # GM1–GM5: the person holding the group's money cannot leave the evening — the app
+            # would no longer know where what people already sent has gone.
+            gatherer = int(row["gather_member_id"] or 0)
+            if gatherer and gatherer in set(existing_guest) - pids and _money_moved(cur, session_id):
+                raise HTTPException(
+                    status_code=409, detail="Người này đang gom tiền cho cả nhóm và đã có bạn chuyển, nên chưa bỏ khỏi buổi được."
+                )
 
             cur.execute("DELETE FROM session_participants WHERE session_id = ?", (session_id,))
             # Someone the host took out is no longer "checked in"; scanning again puts them back.
