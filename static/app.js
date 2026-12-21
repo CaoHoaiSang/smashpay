@@ -33320,7 +33320,7 @@ function treatTagsHtml(chips, id) {
   return tags.join("");
 }
 
-// Who paid (BM1–BM4): the first row for every dish, the line of one dish for that dish only.
+// Who paid (BM1–BM4): the first row for every dish, "Dũng trả ›" beside a dish for that dish only.
 function treatPaid(people) {
   const { kind, copy } = treatState.sheet;
   const d = treatDraft();
@@ -33360,8 +33360,13 @@ function treatPayerHtml(people, paid) {
       <span class="sf-chev" aria-hidden="true">›</span></div></div>`;
 }
 
-function treatOwnSelect(it, people, paid) {
-  return `<select data-tp-own="${escapeHtml(SmashTreats.keyOf(it))}" aria-label="Ai trả ${escapeHtml(SmashTreats.small(it.name))}">${treatPayerOptions(people, paid, paid.of(it))}</select>`;
+// "Dũng trả ›" of one dish; nothing when there is only one dish (the first row says it).
+function treatOwnHtml(it, chips, people, paid) {
+  if (chips.length < 2) return "";
+  const who = paid.person(paid.of(it));
+  return `<span class="tp-pay">${who ? treatFace(who) : ""}<span>${who ? `${escapeHtml(who.name)} trả` : "Ai trả"}</span><i aria-hidden="true">›</i><select data-tp-own="${escapeHtml(SmashTreats.keyOf(it))}" aria-label="Ai trả ${escapeHtml(
+    SmashTreats.small(it.name)
+  )}">${treatPayerOptions(people, paid, paid.of(it))}</select></span>`;
 }
 
 // One dish paid by somebody else: only that dish changes, the first row follows.
@@ -33380,8 +33385,7 @@ function treatRowsHtml(chips, people, ids, kind, paid) {
       const amount = SmashTreats.amountOf(it, ids);
       const shared = it.mode === "split_total";
       const each = shared ? "chia chung" : `mỗi ${kind === "snack" ? "phần" : "ly"}`;
-      const who = chips.length > 1 ? paid.person(paid.of(it)) : null;
-      const pay = chips.length > 1 ? `<span class="tp-pay">${who ? treatFace(who) : ""}<span>${who ? `${escapeHtml(who.name)} trả` : "Ai trả"}</span><i aria-hidden="true">›</i>${treatOwnSelect(it, people, paid)}</span>` : "";
+      const pay = treatOwnHtml(it, chips, people, paid);
       const price = `${vndShort(it.amount)}${pay ? (shared ? " chung" : "") : ` ${each}`}`;
       const faces = people
         .map((p) => {
@@ -33416,13 +33420,10 @@ function treatPickHtml(chips, people, ids, items, sum, kind, paid) {
       return `<button type="button" class="tp-face${SmashTreats.has(items, id) ? "" : " off"}" data-tp-face="${id}" aria-pressed="${SmashTreats.countOf(brush, id) > 0}">${treatFace(p)}<b>${escapeHtml(p.name)}</b>${treatTagsHtml(chips, id)}</button>`;
     })
     .join("");
-  const who = paid.person(paid.of(brush));
-  const dish = escapeHtml(SmashTreats.small(brush.name));
-  const own = chips.length > 1 ? `<div class="tp-own">${who ? treatFace(who) : ""}<span>${who ? `<b>${escapeHtml(who.name)}</b> trả ${dish}` : `Ai trả ${dish}?`}</span><i aria-hidden="true">›</i>${treatOwnSelect(brush, people, paid)}</div>` : "";
   return `<div class="tp-h"><span>Món</span>${sum ? "" : `<small>chọn món, rồi chạm người ${kind === "snack" ? "ăn" : "uống"}</small>`}</div>
     <div class="tp-items">${dishes}<button type="button" class="tp-item is-add" data-tp-add>+ Món khác</button></div>
-    <div class="tp-h"><span>${verb} ${escapeHtml(brush.name)}</span><button type="button" class="sf-link" data-tp-all="${all ? "0" : "1"}">${all ? "Bỏ hết" : "Cả nhóm"}</button></div>
-    <div class="tp-faces">${faces}${own}</div>`;
+    <div class="tp-h tp-who"><span>${verb} ${escapeHtml(brush.name)}</span>${treatOwnHtml(brush, chips, people, paid)}<button type="button" class="sf-link" data-tp-all="${all ? "0" : "1"}">${all ? "Bỏ hết" : "Cả nhóm"}</button></div>
+    <div class="tp-faces">${faces}</div>`;
 }
 
 function treatSheetHtml(c, m) {
