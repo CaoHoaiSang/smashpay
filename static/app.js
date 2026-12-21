@@ -18809,6 +18809,11 @@ function loadMoreMatches() {
 const MATCH_UNDO_BAR_MS = 12000;
 
 function showMatchUndoBar(matchId, text, seconds) {
+  showUndoBar(text, seconds, () => undoSavedMatch(matchId));
+}
+
+// One pill for anything that can be taken back at once: a saved match, money marked received.
+function showUndoBar(text, seconds, run) {
   const bar = document.getElementById("match-undo-bar");
   if (!bar) return;
   document.getElementById("toast")?.classList.add("hidden");
@@ -18824,7 +18829,7 @@ function showMatchUndoBar(matchId, text, seconds) {
     box.append(sub);
   }
   bindPillSwipe(bar, hideMatchUndoBar);
-  bar.dataset.matchId = String(matchId);
+  showUndoBar.run = run;
   bar.classList.remove("hidden", "is-leaving");
   // Restart the shrinking timer line on every show.
   bar.style.setProperty("--undo-ms", `${Math.min(MATCH_UNDO_BAR_MS, seconds * 1000)}ms`);
@@ -18839,10 +18844,10 @@ function hideMatchUndoBar() {
   clearTimeout(showMatchUndoBar._t);
   const bar = document.getElementById("match-undo-bar");
   if (!bar || bar.classList.contains("hidden")) return;
-  delete bar.dataset.matchId;
+  showUndoBar.run = null;
   bar.classList.add("is-leaving");
   setTimeout(() => {
-    if (bar.dataset.matchId) return; // shown again meanwhile
+    if (showUndoBar.run) return; // shown again meanwhile
     bar.classList.add("hidden");
     bar.classList.remove("is-timing", "is-leaving");
   }, 260);
@@ -18891,8 +18896,7 @@ async function undoSavedMatch(matchId, { fromList = false } = {}) {
 
 function bindMatchUndoEvents() {
   document.getElementById("btn-match-undo")?.addEventListener("click", () => {
-    const bar = document.getElementById("match-undo-bar");
-    undoSavedMatch(bar && bar.dataset.matchId);
+    if (showUndoBar.run) showUndoBar.run();
   });
   document.getElementById("btn-match-undo-close")?.addEventListener("click", hideMatchUndoBar);
 }
@@ -32029,6 +32033,12 @@ function canMarkTo(memberId) {
   return sdIsOwner() || claimIsMine(memberId);
 }
 
+// DN1 (21/12/2026): the short button on a row is for the phone of the person the money goes to.
+// Trưởng / Phó nhóm may mark it for them, but open the name first: they do not hold that money.
+function sdIsReceiver(memberId) {
+  return canMarkTo(memberId) && (claimIsMine(memberId) || Number(getMe()) === Number(memberId));
+}
+
 // "21:52" today, "21:52 · 18/12" another day (a time written in Việt Nam time).
 function sdClock(text) {
   const t = String(text || "");
@@ -33808,14 +33818,23 @@ function renderSdCollectMore(c) {
   box.classList.toggle("hidden", !fund && !company);
 }
 
-function sdPayStatusHtml(s, viaFund, can = canMarkTo(s.to_member_id)) {
+function sdPayStatusHtml(s, viaFund, take = false) {
   if (s.is_paid) return `<span class="sd-stt is-paid">${viaFund ? "✓ Trừ quỹ" : "✓ Đã trả"}</span>`;
-  if (s.claim) return can ? `<span class="sd-chipbtn is-pri" data-sd-claim="${s.claim.id}" role="button" tabindex="0">Xác nhận</span>` : `<span class="sd-stt is-sky">Đã báo</span>`;
+  if (take)
+    return `<button type="button" class="sd-take${s.claim ? " is-pri" : ""}" data-sd-take="${s.id}" aria-label="Đã nhận ${vnd(s.amount)} của ${escapeHtml(s.from_name)}">${s.claim ? "Đã nhận" : "Nhận"}</button>`;
+  if (s.claim) return `<span class="sd-stt is-sky">Đã báo</span>`;
   if (s.promise) {
     if (s.promise.late) return `<span class="sd-stt is-warn">Quá hẹn</span>`;
     return `<span class="sd-stt is-sky">Hẹn ${escapeHtml(sdDayText(s.promise))}</span>`;
   }
   return `<span class="sd-stt">Chưa</span>`;
+}
+
+// "20:15" today, "20/12" another day.
+function sdSaidAt(at) {
+  const [hm, day] = formatPaidTime(at).split(" · ");
+  const today = new Date();
+  return day === `${String(today.getDate()).padStart(2, "0")}/${String(today.getMonth() + 1).padStart(2, "0")}/${today.getFullYear()}` ? hm : String(day || "").slice(0, 5);
 }
 
 // The items one person had in Bánh / Nước ("Bánh · flan").
@@ -33897,7 +33916,7 @@ function sdDetHtml(c, s, o) {
   } else if (canMarkTo(s.to_member_id)) {
     // R1: the receiver's phone (and the Trưởng / Phó nhóm on every row).
     const self = claimIsMine(s.to_member_id);
-    if (!s.is_paid && s.claim) acts.push(chip("claim-no", "Chưa thấy tiền"), chip("claim-yes", "Đã nhận tiền", true));
+    if (!s.is_paid && s.claim) acts.push(chip("claim-no", "Chưa thấy tiền"), chip("claim-yes", self ? "✓ Đã nhận tiền" : "Đánh dấu đã trả", true));
     else if (!s.is_paid) acts.push(chip("qr", "Mã QR"), chip("paid", self ? "✓ Đã nhận tiền" : "Đánh dấu đã trả", true));
     else if (sessionFundMarkedIds().has(Number(s.id))) after.push("Đã trừ vào quỹ nhóm. Muốn đổi thì mở <b>Quỹ nhóm</b> bên dưới, bấm Hoàn tác.");
     else acts.push(chip("unpaid", "Bỏ đánh dấu"));
@@ -33930,11 +33949,16 @@ function sdPayRowHtml(c, s, o) {
   const open = sdState.payOpen.has(Number(s.id));
   // o.back: money the gatherer passes on, so the row is about who gets it back.
   const who = o.back ? { id: s.to_member_id, name: s.to_name } : { id: s.from_member_id, name: s.from_name };
-  return `<div class="ios-row sd-pay-row${s.is_paid ? " is-paid" : ""}" role="button" tabindex="0" data-sd-pay="${s.id}" aria-expanded="${open ? "true" : "false"}">
+  // DN1: "Nhận" takes the place of the state, so a report or a promised day goes under the name.
+  const take = !s.is_paid && sdIsReceiver(s.to_member_id);
+  const said = !take ? "" : s.claim ? `Đã báo ${sdSaidAt(s.claim.created_at)}` : s.promise ? (s.promise.late ? "Quá hẹn" : `Hẹn ${sdDayText(s.promise)}`) : "";
+  // A long name gets the width: its amount goes under it instead of beside it.
+  const shape = (s.is_paid ? " is-paid" : "") + (who.name.length > 10 ? " is-long" : "") + (said ? " has-said" : "") + (take ? " has-take" : "");
+  return `<div class="ios-row sd-pay-row${shape}" role="button" tabindex="0" data-sd-pay="${s.id}" aria-expanded="${open ? "true" : "false"}">
       <span class="avatar-sm sd-pay-face" style="${getAvatarStyle(who.name, who.id)}">${escapeHtml(getInitials(who.name))}</span>
-      <span class="ios-text"><b>${escapeHtml(who.name)}</b></span>
+      <span class="ios-text"><b>${escapeHtml(who.name)}</b>${said ? `<small class="sd-said${s.promise?.late && !s.claim ? " is-late" : ""}">${escapeHtml(said)}</small>` : ""}</span>
       <strong class="sd-pay-amt">${vnd(s.amount)}</strong>
-      <span class="sd-stbox">${sdPayStatusHtml(s, o.viaFund.has(Number(s.id)))}</span>
+      <span class="sd-stbox">${sdPayStatusHtml(s, o.viaFund.has(Number(s.id)), take)}</span>
       <span class="sd-cbtn" aria-hidden="true"><i class="sf-chev"></i></span>
     </div>${open ? sdDetHtml(c, s, o) : ""}`;
 }
@@ -33977,7 +34001,8 @@ function sdPayListHtml(c, settlements) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(s);
   }
-  const rank = (s) => (s.is_paid ? 3 : s.claim ? 1 : s.promise ? 2 : 0);
+  // Whoever gets the money answers the reports first; for the others the names to remind come first.
+  const rank = (s) => (s.is_paid ? 3 : s.claim ? (sdIsReceiver(s.to_member_id) ? -1 : 1) : s.promise ? 2 : 0);
   // One card per person who receives (owner, 21/12/2026): in one long card the lists ran into
   // each other.
   const card = (html) => `<div class="ios-list sd-pay-group">${html}</div>`;
@@ -34104,7 +34129,7 @@ function gatherMissingText(b, ready, none, wait = "Chờ") {
 function gatherHowText(c, g) {
   const open = (c.settlements || []).filter((s) => !s.is_paid && Number(s.to_member_id) === Number(g.member_id));
   if (open.length && open.every((s) => s.pay_code)) return "Tiền về là app tự đánh dấu, bạn không phải bấm.";
-  if (canMarkTo(g.member_id)) return `Thấy tiền về thì mở tên bạn đó bên dưới, bấm ${claimIsMine(g.member_id) ? "Đã nhận tiền" : "Đánh dấu đã trả"}.`;
+  if (canMarkTo(g.member_id)) return "Thấy tiền về thì bấm Nhận cạnh tên bạn đó.";
   return "Thấy tiền về thì nhờ Trưởng nhóm đánh dấu, hoặc đăng nhập để tự bấm.";
 }
 
@@ -34302,12 +34327,53 @@ function bindGatherSheet() {
 
 async function sdPayAct(act, s) {
   if (act === "qr") return window.openQrModal(s.id);
-  if (act === "paid") return window.toggleSettlementPaid(s.id, true);
+  if (act === "paid" || (act === "claim-yes" && s.claim)) return sdTake(s);
   if (act === "unpaid") return openUnmark(s);
   if (act === "claim-send") return sendPayClaim(s);
-  if (act === "claim-yes" && s.claim) return window.confirmPayClaim(s.claim.id, true);
   if (act === "claim-no" && s.claim) return window.confirmPayClaim(s.claim.id, false);
   if (act === "fund-diff") return sdPaidDifferent(s);
+}
+
+// DN1–DN2: the money is here — one tap, and "Hoàn tác" for a slip. A paid row moves to the end of
+// its list, so for a moment after a tap the next name is where the finger still is: taps wait.
+const takeState = { busy: false, until: 0 };
+
+async function sdTake(s) {
+  if (takeState.busy || Date.now() < takeState.until) return;
+  takeState.busy = true;
+  const wasSettled = state.current?.session?.status === "settled";
+  const forMe = sdIsReceiver(s.to_member_id);
+  try {
+    state.current = s.claim
+      ? await api(`/api/settlement-claims/${s.claim.id}/confirm`, { method: "POST" })
+      : await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify({ is_paid: true, paid_at: new Date().toISOString() }) });
+    renderCurrentSession();
+    showUndoBar(forMe ? `Đã nhận ${vnd(s.amount)}\ncủa ${s.from_name}` : `Đã đánh dấu ${vnd(s.amount)}\n${s.from_name} → ${s.to_name}`, 12, () => sdUntake(s));
+    takeState.until = Date.now() + 500;
+    takeState.busy = false; // the next name can be tapped while the list of evenings reloads
+    await loadSessions();
+    if (!wasSettled && state.current?.session?.status === "settled" && !maybeShowSettleMoment() && !maybeOfferInstall()) maybeShowTipNudge();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    takeState.busy = false;
+  }
+}
+
+async function sdUntake(s) {
+  hideMatchUndoBar();
+  try {
+    const full = await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify({ is_paid: false, undo: true }) });
+    // The bar outlives the screen: the person may have opened another evening meanwhile.
+    if (Number(state.current?.session?.id) === Number(full.session.id)) {
+      state.current = full;
+      renderCurrentSession();
+    }
+    loadSessions();
+    showToast(`Đã hoàn tác\n${s.from_name} lại là chưa trả`);
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 // R2: "Mình đã chuyển" from the app — the receiver sees it and answers Đã nhận / Chưa thấy.
@@ -34587,7 +34653,7 @@ function sdDockModel(c) {
     ...new Map(unpaid.filter((s) => !s.claim && !s.promise && !sdPassesOn(c, s)).map((s) => [Number(s.from_member_id), s.from_name])).values(),
   ];
   if (waiting.length)
-    return { act: "remind", text: waiting.length === 1 ? `Nhắc ${waiting[0]} chưa trả` : waiting.length === 2 ? `Nhắc ${waiting[0]}, ${waiting[1]} chưa trả` : `Nhắc ${waiting.length} bạn chưa trả` };
+    return { act: "remind", text: waiting.length <= 2 && waiting.join(", ").length <= 18 ? `Nhắc ${waiting.join(", ")} chưa trả` : `Nhắc ${waiting.length} bạn chưa trả` }; // long names ran out of the button
   const d = sdDebtOf(c);
   if (gather && d.paid >= d.total && d.left) return { act: "", info: true, text: `Chờ ${gather.name} trả lại`, small: `· ${d.left} bạn` };
   return unpaid.length ? { act: "send", text: "Gửi lại vào nhóm Zalo" } : null;
@@ -35778,11 +35844,16 @@ function bindSdEvents() {
   const onPay = (e) => {
     const c = state.current;
     if (!c) return;
-    const claim = e.target.closest("[data-sd-claim]");
-    if (claim) return window.confirmPayClaim(Number(claim.dataset.sdClaim), true);
     const verify = e.target.closest("[data-sd-verify]");
     if (verify) return verify.dataset.sdVerify === "claim" ? openClaimSheet() : openLogin("mark");
     const find = (id) => (c.settlements || []).find((x) => Number(x.id) === Number(id));
+    const take = e.target.closest("[data-sd-take]");
+    if (take) {
+      const s = find(take.dataset.sdTake);
+      if (s && !takeState.busy) take.disabled = true;
+      if (s) sdTake(s).finally(() => (take.disabled = false));
+      return;
+    }
     const act = e.target.closest("[data-sd-act]");
     if (act) {
       const s = find(act.dataset.id);

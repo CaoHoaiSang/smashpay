@@ -8886,3 +8886,42 @@ html[data-theme="dark"] .tp-c5 { --c: rgba(255, 150, 96, 0.2); --t: #ffc6a6; }
   .gt-flow { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 0.9fr) 16px minmax(0, 1.1fr); padding-inline: 6px; }
   .gt-back { gap: 8px; }
 }
+
+/* §61 DN1 (21/12/2026): "Nhận" on the row, only on the phone of the person who receives. */
+.sd-take {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mint-bg);
+  color: var(--mint-text);
+  box-shadow: inset 0 0 0 1.5px var(--btn-a);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  position: relative;
+}
+.sd-take::after { content: ""; position: absolute; inset: -7px -6px; }
+.sd-take.is-pri { background: linear-gradient(180deg, var(--btn-a), var(--btn-b)); color: var(--btn-on); box-shadow: none; }
+.sd-pay-row .ios-text .sd-said { display: block; margin-top: 1px; font-size: 12.5px; font-weight: 600; color: var(--mint-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-pay-row .ios-text .sd-said.is-late { color: var(--text-2); }
+/* A long name (or, on a small phone, a report under the name): the amount goes under the name. */
+.sd-pay-row.is-long { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 1px 11px; }
+.sd-pay-row.is-long > * { grid-row: 1 / span 2; }
+.sd-pay-row.is-long > .ios-text { grid-row: 1; grid-column: 2; }
+.sd-pay-row.is-long > .sd-pay-amt { grid-row: 2; grid-column: 2; }
+.sd-pay-row.is-long .ios-text b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+@media (max-width: 380px) {
+  .sd-pay-row.has-said { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 1px 11px; }
+  .sd-pay-row.has-said > * { grid-row: 1 / span 2; }
+  .sd-pay-row.has-said > .ios-text { grid-row: 1; grid-column: 2; }
+  .sd-pay-row.has-said > .sd-pay-amt { grid-row: 2; grid-column: 2; }
+}
+@media (max-width: 340px) {
+  .sd-pay-row.has-take { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 1px 11px; }
+  .sd-pay-row.has-take > * { grid-row: 1 / span 2; }
+  .sd-pay-row.has-take > .ios-text { grid-row: 1; grid-column: 2; }
+  .sd-pay-row.has-take > .sd-pay-amt { grid-row: 2; grid-column: 2; }
+}

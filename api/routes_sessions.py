@@ -600,8 +600,8 @@ def toggle_settlement(
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT st.session_id, st.from_member_id, st.to_member_id, st.amount, st.is_paid, st.paid_at,
-                   mf.name AS from_name, mt.name AS to_name, s.title, s.played_at, s.fund_marked_ids
+            SELECT st.id, st.session_id, st.from_member_id, st.to_member_id, st.amount, st.is_paid, st.paid_at,
+                   st.marked_key, st.marked_at, mf.name AS from_name, mt.name AS to_name, s.title, s.played_at, s.fund_marked_ids
             FROM settlements st
             JOIN sessions s ON s.id = st.session_id
             JOIN members mf ON mf.id = st.from_member_id
@@ -626,6 +626,10 @@ def toggle_settlement(
                     status_code=409,
                     detail="Lượt này đã trừ quỹ nhóm. Hoàn tác “Trừ quỹ” của buổi trước rồi mới bỏ đánh dấu.",
                 )
+            if payload.undo:
+                pay_marks.undo(cur, row, access)
+                _fund_difference(cur, settlement_id, group_id, None)
+                return _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         if payload.is_paid and payload.received is not None:
             amount = int(row["amount"])
             if int(payload.received) < 1000:
@@ -654,9 +658,11 @@ def toggle_settlement(
         else:
             paid_at = None
         cur.execute(
-            "UPDATE settlements SET is_paid = ?, paid_at = ? WHERE id = ?",
+            "UPDATE settlements SET is_paid = ?, paid_at = ?, marked_key = '', marked_at = '' WHERE id = ?",
             (1 if payload.is_paid else 0, paid_at, settlement_id),
         )
+        if payload.is_paid:
+            pay_marks.stamp(cur, settlement_id, access)
         entry_id = _fund_difference(cur, settlement_id, access["group_id"], payload.received if payload.is_paid else None)
         if entry_id:
             # Typed in by the treasurer (or a host): it waits for the payer like every fund row

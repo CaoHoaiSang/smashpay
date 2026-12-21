@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 import login_providers
 from api.deps import reset_limiters
-from database import init_db
+from database import db_cursor, init_db
 from main import app
 from monetization import today_vn
 
@@ -195,3 +195,51 @@ def test_the_payer_reports_from_the_app_and_the_receiver_answers():
         other = host.post("/api/groups", json={"name": "Nhóm Khác Hẳn"}).json()["token"]
         assert host.post(f"/api/settlements/{st['id']}/claim", headers=_auth(other), json={"device_key": DEVICE}).status_code == 404
         assert host.patch(f"/api/settlements/{st['id']}", headers=_auth(other), json={"is_paid": False, "reason": "not_arrived"}).status_code == 404
+
+
+def test_a_slip_is_taken_back_at_once_by_the_same_phone_only():
+    """DN2 (21/12/2026): "Hoàn tác" right after "Nhận" — no reason, nothing for the payer to
+    read, and only for the phone that tapped, for a minute."""
+    with TestClient(app) as host:
+        owner, group, ids, sid, full = _setup(host, "Bấm nhầm")
+        phone, token = _verified(owner, group, host, ids, "Máy An", "code-an", "An")
+        binh = _transfer(full, "Bình")
+        url = f"/api/settlements/{binh['id']}"
+
+        done = phone.patch(url, headers=_auth(token), json={"is_paid": True}).json()
+        paid = _transfer(done, "Bình")
+        assert paid["is_paid"] and "marked_key" not in paid and "marked_at" not in paid
+        # another phone, even the Trưởng nhóm's, says why instead
+        assert host.patch(url, headers=_auth(owner), json={"is_paid": False, "undo": True}).status_code == 409
+        assert host.patch(url, headers=_auth(owner), json={"is_paid": False}).status_code == 400
+        back = phone.patch(url, headers=_auth(token), json={"is_paid": False, "undo": True})
+        assert back.status_code == 200
+        row = _transfer(back.json(), "Bình")
+        assert not row["is_paid"] and row["paid_at"] is None and row["unmarked"] is None and row["id"] == binh["id"]
+        log = " ".join(line for e in host.get(f"/api/sessions/{sid}/money-log", headers=_auth(owner)).json()["entries"] for line in e["lines"])
+        assert "Bỏ đánh dấu đã trả" in log
+
+        # too late
+        phone.patch(url, headers=_auth(token), json={"is_paid": True})
+        with db_cursor() as cur:
+            cur.execute("UPDATE settlements SET marked_at = '2026-01-01 00:00:00' WHERE id = ?", (binh["id"],))
+        late = phone.patch(url, headers=_auth(token), json={"is_paid": False, "undo": True})
+        assert late.status_code == 409 and "Bỏ đánh dấu" in late.json()["detail"]
+
+
+def test_undoing_an_answered_report_makes_it_wait_again():
+    with TestClient(app) as host:
+        owner, group, ids, sid, full = _setup(host, "Bấm nhầm báo")
+        phone, token = _verified(owner, group, host, ids, "Máy An", "code-an", "An")
+        binh = _transfer(full, "Bình")
+        payer = _member_token(host, owner, group["invite_code"], "Máy Bình")
+        host.post(f"/api/settlements/{binh['id']}/claim", headers=_auth(payer), json={"device_key": "binh-device-key-000001"})
+        claim = _transfer(host.get(f"/api/sessions/{sid}", headers=_auth(owner)).json(), "Bình")["claim"]
+        done = phone.post(f"/api/settlement-claims/{claim['id']}/confirm", headers=_auth(token))
+        assert done.status_code == 200 and _transfer(done.json(), "Bình")["is_paid"]
+        back = phone.patch(f"/api/settlements/{binh['id']}", headers=_auth(token), json={"is_paid": False, "undo": True})
+        row = _transfer(back.json(), "Bình")
+        assert back.status_code == 200 and not row["is_paid"] and row["claim"]["id"] == claim["id"]
+        with db_cursor() as cur:  # an undone answer is no proof for the prizes
+            cur.execute("SELECT status, by_receiver, resolved_at FROM settlement_claims WHERE id = ?", (claim["id"],))
+            assert tuple(cur.fetchone()) == ("pending", 0, None)

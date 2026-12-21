@@ -1902,6 +1902,14 @@ def _ensure_level_vote_table(cur) -> None:
         cur.execute("ALTER TABLE sessions ADD COLUMN gather_member_id INTEGER NOT NULL DEFAULT 0")
     if "gather_member_id" not in group_cols:
         cur.execute("ALTER TABLE groups ADD COLUMN gather_member_id INTEGER NOT NULL DEFAULT 0")
+    # 21/12/2026 (mockups DN1–DN2): which phone (hash) marked a transfer and when, so that phone
+    # can take back a slip of the finger. Empty when SePay, the fund or a debt list marked it.
+    cur.execute("PRAGMA table_info(settlements)")
+    settlement_cols = {row["name"] for row in cur.fetchall()}
+    if "marked_key" not in settlement_cols:
+        cur.execute("ALTER TABLE settlements ADD COLUMN marked_key TEXT NOT NULL DEFAULT ''")
+    if "marked_at" not in settlement_cols:
+        cur.execute("ALTER TABLE settlements ADD COLUMN marked_at TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_pairing_rule_table(cur) -> None:

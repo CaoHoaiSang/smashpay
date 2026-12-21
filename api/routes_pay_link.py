@@ -566,6 +566,12 @@ def confirm_report(claim_id: int, request: Request, access: Dict[str, Any] = Dep
                 "Xem tiền về bao nhiêu rồi đánh dấu tay, hoặc bấm “Chưa thấy” để người đó chuyển nốt.",
             )
         cur.execute(
+            "SELECT id FROM settlements WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND is_paid = 0",
+            (session_id, claim["from_member_id"], claim["to_member_id"]),
+        )
+        for st in cur.fetchall():
+            pay_marks.stamp(cur, int(st["id"]), access)
+        cur.execute(
             "UPDATE settlements SET is_paid = 1, paid_at = ? WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND is_paid = 0",
             (claim["created_at"], session_id, claim["from_member_id"], claim["to_member_id"]),
         )
