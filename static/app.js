@@ -14985,6 +14985,7 @@ function renderSettlementsList(settlements) {
   const summaries = state.current?.summary?.member_summaries || [];
   const viaFund = sessionFundMarkedIds();
   const leftover = summaries.filter((m) => Number(m.net));
+  container.classList.toggle("is-split", settlements.length > 0);
   if (!settlements.length) {
     if (leftover.length) {
       const rows = leftover
@@ -26645,7 +26646,7 @@ function payGatherHtml(g, open) {
 
 function payBackNote(g, p) {
   const b = g && g.role === "gatherer" ? g.back.find((x) => Number(x.to_member_id) === Number(p.to_member_id)) : null;
-  return b ? ` · ${b.missing ? `chờ về thêm ${vnd(b.missing)}` : "tiền về đủ rồi"}` : "";
+  return b ? ` · ${gatherMissingText(b, "tiền về đủ rồi", "tiền chưa về", "chờ")}` : "";
 }
 
 function renderPublicPay() {
@@ -26683,7 +26684,7 @@ function renderPublicPay() {
   if (!me.pays.length) {
     main = g && g.role === "owed"
       ? `<div class="pay-done">🙌 Bạn đã ứng tiền buổi này. ${escapeHtml(g.name)} gom rồi trả lại bạn <strong>${vnd(me.receive_total)}</strong>${
-          g.is_paid ? ", bạn đã nhận đủ" : g.missing ? ` (chờ về thêm ${vnd(g.missing)})` : ", tiền về đủ cho bạn rồi"
+          g.is_paid ? ", bạn đã nhận đủ" : !g.missing ? ", tiền về đủ cho bạn rồi" : g.missing < me.receive_total ? ` (chờ về thêm ${vnd(g.missing)})` : " (tiền chưa về đủ)"
         }.</div>`
       : me.receive_count
       ? `<div class="pay-done">🙌 Bạn đã ứng tiền buổi này — sẽ nhận <strong>${vnd(me.receive_total)}</strong> từ ${me.receive_count} bạn${
@@ -33977,6 +33978,9 @@ function sdPayListHtml(c, settlements) {
     groups.get(key).push(s);
   }
   const rank = (s) => (s.is_paid ? 3 : s.claim ? 1 : s.promise ? 2 : 0);
+  // One card per person who receives (owner, 21/12/2026): in one long card the lists ran into
+  // each other.
+  const card = (html) => `<div class="ios-list sd-pay-group">${html}</div>`;
   // GM3 / GM5: the section title already says who everybody sends to.
   const showHead = !role && (owner || groups.size > 1);
   const list = [...groups.values()]
@@ -34003,7 +34007,7 @@ function sdPayListHtml(c, settlements) {
               : ""
           }`;
       }
-      return head + shown.map((s) => sdPayRowHtml(c, s, { owner, mine: false, viaFund })).join("");
+      return card(head + shown.map((s) => sdPayRowHtml(c, s, { owner, mine: false, viaFund })).join(""));
     })
     .join("");
   // What goes back out: the gatherer has it on their card, somebody who is owed sees their own.
@@ -34011,9 +34015,14 @@ function sdPayListHtml(c, settlements) {
   const rows = back.filter((s) => !(role === "owed" && Number(s.to_member_id) === me));
   if (!rows.length) return list;
   const rest = rows.filter((s) => !s.is_paid).reduce((a, s) => a + Number(s.amount || 0), 0);
-  return `${list}<div class="sd-payto"><span>${escapeHtml(gather.name)} trả lại</span><span>${rest ? `còn ${vnd(rest)}` : "✓ đã trả đủ"}</span></div>${rows
-    .map((s) => sdPayRowHtml(c, s, { owner, mine: false, viaFund, back: true }))
-    .join("")}`;
+  return (
+    list +
+    card(
+      `<div class="sd-payto"><span>${escapeHtml(gather.name)} trả lại</span><span>${rest ? `còn ${vnd(rest)}` : "✓ đã trả đủ"}</span></div>${rows
+        .map((s) => sdPayRowHtml(c, s, { owner, mine: false, viaFund, back: true }))
+        .join("")}`
+    )
+  );
 }
 
 // ----- GM1–GM5 (21/12/2026, owner approved): cả nhóm chuyển hết cho một người -----
@@ -34084,6 +34093,21 @@ function sdGatherAskHtml(c) {
     <span class="ios-text"><b>${escapeHtml(title)}</b><small>${sub}</small></span><span class="ios-chev" aria-hidden="true">›</span></button></div>`;
 }
 
+// Whether the group's money covers this person yet. The amount still missing is only said when
+// part of it is there; before that the money coming in is for somebody paid back earlier.
+function gatherMissingText(b, ready, none, wait = "Chờ") {
+  if (!b.missing) return ready;
+  return b.missing < b.amount ? `${wait} về thêm ${vnd(b.missing)}` : none;
+}
+
+// Where "Đã về" comes from (the owner asked): somebody taps it, or SePay does.
+function gatherHowText(c, g) {
+  const open = (c.settlements || []).filter((s) => !s.is_paid && Number(s.to_member_id) === Number(g.member_id));
+  if (open.length && open.every((s) => s.pay_code)) return "Tiền về là app tự đánh dấu, bạn không phải bấm.";
+  if (canMarkTo(g.member_id)) return `Thấy tiền về thì mở tên bạn đó bên dưới, bấm ${claimIsMine(g.member_id) ? "Đã nhận tiền" : "Đánh dấu đã trả"}.`;
+  return "Thấy tiền về thì nhờ Trưởng nhóm đánh dấu, hoặc đăng nhập để tự bấm.";
+}
+
 // GM3: the gatherer's phone.
 function sdGatherCardHtml(c) {
   const g = c.session.gather;
@@ -34092,8 +34116,10 @@ function sdGatherCardHtml(c) {
   const rows = (g.back || [])
     .map((b) => {
       const s = all.find((x) => Number(x.id) === Number(b.id)) || {};
-      let note = b.missing ? `Chờ về thêm ${vnd(b.missing)}` : "Tiền về đủ rồi";
-      let act = `<button type="button" class="gt-btn${b.missing ? " is-wait" : ""}" data-sd-act="qr" data-id="${b.id}">Trả</button>`;
+      let note = gatherMissingText(b, "Tiền về đủ rồi", "Tiền chưa về");
+      // Paying somebody back before the group's money is there is the gatherer's choice, so the
+      // button never looks switched off: it says "Trả trước".
+      let act = `<button type="button" class="gt-btn${b.missing ? " is-early" : ""}" data-sd-act="qr" data-id="${b.id}">${b.missing ? "Trả trước" : "Trả"}</button>`;
       if (b.is_paid) {
         note = "✓ Đã trả lại";
         act = "";
@@ -34109,12 +34135,15 @@ function sdGatherCardHtml(c) {
     .join("");
   const extra = sdRoundedExtra(all.filter((s) => !sdPassesOn(c, s))) - sdRoundedExtra(all.filter((s) => sdPassesOn(c, s)));
   let keep = "";
-  if (g.keep > 0) keep = `Còn lại ${vnd(g.keep)} là phần bạn đã ứng${extra > 0 ? `, có ${vnd(extra)} do làm tròn` : ""}.`;
+  const coming = g.in_total - g.in_paid;
+  if (g.keep >= 0 && coming > 0 && (g.back || []).every((b) => b.is_paid)) keep = `Bạn đã trả lại đủ. Còn ${vnd(coming)} chưa về, về là của bạn.`;
+  else if (g.keep > 0) keep = `Còn lại ${vnd(g.keep)} là phần bạn đã ứng${extra > 0 ? `, có ${vnd(extra)} do làm tròn` : ""}.`;
   else if (g.keep < 0) keep = `Còn thiếu ${vnd(-g.keep)}, đó là phần của bạn buổi này.`;
   return `<div class="gt-card">
     <div class="gt-top"><span>Bạn gom tiền cho cả nhóm</span></div>
     <div class="sd-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Tiền đã về"><i style="width:${pct}%"></i></div>
     <div class="gt-top gt-sum"><small>Đã về ${vnd(g.in_paid)} / ${vnd(g.in_total)}</small><small>${g.people_paid}/${g.people} bạn</small></div>
+    ${coming > 0 ? `<p class="gt-how">${gatherHowText(c, g)}</p>` : ""}
     ${rows}${keep ? `<p class="gt-note is-last">${keep}</p>` : ""}</div>`;
 }
 
@@ -34137,7 +34166,7 @@ function sdOwedCardHtml(c, me) {
     text = `${from} báo đã chuyển lúc ${escapeHtml(formatPaidTime(s.claim.created_at))}. Bạn xem tài khoản rồi bấm nhé.`;
     if (can) acts = btn("claim-no", "Chưa thấy tiền", "btn-secondary") + btn("claim-yes", "✓ Đã nhận");
   } else {
-    text = `${from} đang gom, ${b.missing ? `chờ về thêm ${vnd(b.missing)} là đủ cho bạn` : "<b>tiền về đủ cho bạn rồi</b>"}. ${into}`;
+    text = `${from} đang gom, ${!b.missing ? "<b>tiền về đủ cho bạn rồi</b>" : b.missing < b.amount ? `chờ về thêm ${vnd(b.missing)} là đủ cho bạn` : "tiền chưa về đủ cho bạn"}. ${into}`;
     if (can) acts = btn("paid", "✓ Đã nhận");
   }
   return `<div class="gt-card is-owed">

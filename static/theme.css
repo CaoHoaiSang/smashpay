@@ -8868,7 +8868,13 @@ html[data-theme="dark"] .tp-c5 { --c: rgba(255, 150, 96, 0.2); --t: #ffc6a6; }
 .gt-back strong { flex: none; font-size: 15.5px; }
 .gt-back.is-paid strong { color: var(--text-2); font-weight: 650; }
 .gt-btn { flex: none; min-width: 62px; height: 34px; padding: 0 14px; border: 0; border-radius: 999px; background: linear-gradient(180deg, var(--btn-a), var(--btn-b)); color: var(--btn-on); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
-.gt-btn.is-wait { background: var(--chip); color: var(--text-2); }
+.gt-btn.is-early { background: var(--mint-bg); color: var(--mint-text); box-shadow: inset 0 0 0 1.5px var(--btn-a); }
+.gt-how { margin: 6px 0 4px; font-size: 13px; line-height: 1.4; font-weight: 550; color: var(--text-2); }
+/* One card per person who receives, with room between them (owner, 21/12/2026). */
+.sd-pay-list.is-split { overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.sd-pay-group + .sd-pay-group { margin-top: 16px; }
+.sd-pay-group .sd-payto { padding-top: 13px; }
+.sd-pay-group .sd-payto-bar { padding-bottom: 9px; }
 .gt-note { margin: 2px 0 10px; font-size: 13px; line-height: 1.4; font-weight: 550; color: var(--text-2); }
 .gt-note b { color: var(--mint-text); }
 .gt-note.is-last { margin-bottom: 11px; padding-top: 9px; border-top: 1px solid var(--hair); }
