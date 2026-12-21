@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.65" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.65" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.65" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.65" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.66" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.66" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.66" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.66" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -973,6 +973,7 @@
       <div class="modal-head">
         <img class="sf-head-ico" id="cost-row-ico" src="/static/img/icons/pricebook.svg" alt="" aria-hidden="true" />
         <h3 id="cost-row-title">Tiền sân</h3>
+        <button type="button" class="tp-view hidden" id="btn-tp-view">Đổi kiểu</button>
         <button class="icon-close" data-close-modal="modal-cost-row" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body">
@@ -2476,6 +2477,46 @@
   </div>
 
   <!-- "+ Thêm món" in Bảng giá của nhóm -->
+  <div id="modal-treat-item" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="treat-item-title">
+    <div class="modal-card sheet-form">
+      <div class="modal-head">
+        <img class="sf-head-ico" id="treat-item-ico" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" />
+        <h3 id="treat-item-title">Món khác</h3>
+        <button class="icon-close" data-close-modal="modal-treat-item" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="form-treat-item" class="modal-body">
+        <div class="sf-group">
+          <label class="sf-row tp-field" for="input-ti-name">
+            <span class="sf-ic sf-sky"><img id="treat-item-ico2" src="/static/img/icons/coffee.svg" alt="" aria-hidden="true" /></span>
+            <span class="sf-lbl">Tên món</span>
+            <input type="text" id="input-ti-name" maxlength="60" autocomplete="off" placeholder="VD: Nước dừa" />
+          </label>
+          <label class="sf-row tp-field" for="input-ti-price">
+            <span class="sf-ic sf-warn"><img src="/static/img/icons/piggy.svg" alt="" aria-hidden="true" /></span>
+            <span class="sf-lbl">Giá</span>
+            <input type="text" id="input-ti-price" inputmode="numeric" autocomplete="off" placeholder="VD: 20.000" />
+          </label>
+        </div>
+        <div class="tp-h"><span>Tính thế nào</span></div>
+        <div class="sf-seg" role="radiogroup" aria-label="Tính thế nào">
+          <label><input type="radio" name="ti-mode" value="per_person" checked /><span>Mỗi người giá này</span></label>
+          <label><input type="radio" name="ti-mode" value="split_total" /><span>Chia chung</span></label>
+        </div>
+        <p class="tp-hint" id="treat-item-note"></p>
+        <div class="sf-group tp-save" id="treat-item-save-row">
+          <label class="sf-row sf-switch-row">
+            <span class="sf-ic sf-mint"><img src="/static/img/icons/pricebook.svg" alt="" aria-hidden="true" /></span>
+            <span class="sf-lbl">Lưu vào món hay dùng</span>
+            <input type="checkbox" id="input-ti-save" class="sf-switch" checked />
+          </label>
+        </div>
+        <div class="modal-footer sf-foot">
+          <button type="submit" class="btn btn-primary sf-submit" id="treat-item-submit">Thêm món</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="modal-price-item" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Thêm món hay dùng">
     <div class="modal-card sheet-form">
       <div class="modal-head">
@@ -2499,7 +2540,7 @@
           <label><input type="radio" name="pi-kind" value="snack" /><span>Bánh</span></label>
           <label><input type="radio" name="pi-kind" value="other" /><span>Khác</span></label>
         </div>
-        <p class="sf-note">Trong buổi, chạm món là thêm một phần; nước, bánh chia đều cho cả buổi (ai không dùng thì sửa sau).</p>
+        <p class="sf-note">Trong buổi: chọn món rồi chạm người dùng, ai dùng món nào trả món đó.</p>
         <div class="modal-footer sf-foot">
           <button type="submit" class="btn btn-primary sf-submit">Thêm món</button>
         </div>
@@ -3815,9 +3856,10 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.65"></script>
-  <script src="/static/taste.js?v=5.65"></script>
-  <script src="/static/pickleball.js?v=5.65"></script>
-  <script src="/static/app.js?v=5.65"></script>
+  <script src="/static/vietqr.js?v=5.66"></script>
+  <script src="/static/taste.js?v=5.66"></script>
+  <script src="/static/pickleball.js?v=5.66"></script>
+  <script src="/static/treats.js?v=5.66"></script>
+  <script src="/static/app.js?v=5.66"></script>
 </body>
 </html>

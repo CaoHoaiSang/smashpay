@@ -2444,7 +2444,7 @@ function openAddExpenseSheet() {
       ["snack", "Bánh ngọt"],
       ["drink", "Nước uống"],
       ["other", "Khoản khác"],
-    ].map(([cat, label]) => ({ label, run: () => openQuickExpense(cat) }))
+    ].map(([cat, label]) => ({ label, run: () => (cat === "snack" || cat === "drink" ? openTreats(cat) : openQuickExpense(cat)) }))
   );
 }
 
@@ -13670,7 +13670,7 @@ function quickCourt() {
 // memory only: reload and the court went back to somebody else's name. Kept on this phone per
 // evening, only what differs from the prefilled values, until the evening is "Chốt".
 const COST_DRAFT_KEY = "smashpay.costDraft";
-const COST_DRAFT_FIELDS = ["courts", "start", "end", "courtPayer", "buyCount", "buyPayer", "drinkPayer", "parkPayer", "extraBuy", "extraCount", "parkingOn", "drinks", "drinkWho"];
+const COST_DRAFT_FIELDS = ["courts", "start", "end", "courtPayer", "buyCount", "buyPayer", "parkPayer", "extraBuy", "extraCount", "parkingOn", "treats"];
 
 function costDrafts() {
   try {
@@ -13728,9 +13728,7 @@ function costSync(c) {
     extraBuy: false,
     extraCount: suggest ? p.shuttle_count || 0 : 0,
     parkingOn: suggest && saved && p.parking_mode !== "self" && p.parking > 0,
-    drinks: {},
-    drinkWho: {},
-    drinkPayer: 0,
+    treats: noTreats(),
     parkPayer: 0,
     stockEdit: false,
     busy: false,
@@ -13739,32 +13737,23 @@ function costSync(c) {
   costRestore(c);
 }
 
-// Đề xuất 3 (19/12/2026): who shares the drinks / the snacks — everybody unless the sheet
-// said otherwise. kind "" (one row for both) is kept on both kinds.
-function costDrinkWho(kind, m) {
-  const ids = m.people.map((p) => Number(p.id));
-  const picked = costState.drinkWho?.[kind === "snack" ? "snack" : "drink"];
-  if (!Array.isArray(picked)) return ids;
-  const keep = ids.filter((id) => picked.includes(id));
-  return keep.length ? keep : ids;
+// Bánh and Nước each keep their own dishes and their own payer (21/12/2026): one person often
+// buys the bread and another one the coffee.
+function noTreats() {
+  return { snack: { payer: 0, items: [] }, drink: { payer: 0, items: [] } };
 }
 
-function costToggleDrinkWho(id, m) {
-  const kind = costState.drinkKind;
-  const now = costDrinkWho(kind || "drink", m);
-  const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
-  if (!next.length) return showToast("Chọn ít nhất 1 người");
-  costState.drinkWho = costState.drinkWho || {};
-  if (kind !== "drink") costState.drinkWho.snack = next;
-  if (kind !== "snack") costState.drinkWho.drink = next;
+function costTreat(kind) {
+  const t = costState.treats?.[kind];
+  return { payer: Number(t?.payer) || 0, items: Array.isArray(t?.items) ? t.items : [] };
 }
 
 function costPayer(kind, people) {
   const ids = people.map((p) => Number(p.id));
   const prefs = quickSplitPrefs();
-  // Drinks and parking: their own payer when picked, else whoever fronted the court.
-  if ((kind === "drink" || kind === "parking") && ids.includes(Number(kind === "drink" ? costState.drinkPayer : costState.parkPayer)))
-    return Number(kind === "drink" ? costState.drinkPayer : costState.parkPayer);
+  // Bánh, Nước and parking: their own payer when picked, else whoever fronted the court.
+  const picked = kind === "drink" || kind === "snack" ? costTreat(kind).payer : kind === "parking" ? Number(costState.parkPayer) : 0;
+  if (picked && ids.includes(picked)) return picked;
   const own = kind === "buy" ? costState.buyPayer : costState.courtPayer;
   const remembered = kind === "buy" ? prefs.buyPayer : prefs.payer;
   // Nobody chosen yet: a regular member, not a guest who came tonight (18/12/2026).
@@ -13782,19 +13771,20 @@ function costKinds(st) {
   return [{ brand: st.batches?.[0]?.brand || "", remaining: st.available, batch_ids: (st.batches || []).map((b) => b.id) }];
 }
 
-function costDrinkPresets(kind = costState.drinkKind) {
+function treatPresets(kind) {
   const items = itemPresetState.groupId === state.group?.id ? itemPresetState.items : [];
-  if (kind === "snack") return items.filter((p) => p.kind === "snack");
-  if (kind === "drink") return items.filter((p) => !p.kind || p.kind === "drink");
-  return items.filter((p) => !p.kind || p.kind === "drink" || p.kind === "snack");
+  return items.filter((p) => (kind === "snack" ? p.kind === "snack" : !p.kind || p.kind === "drink"));
 }
 
-function costDrinks() {
-  const lines = [];
-  for (const p of costDrinkPresets("")) {
-    const n = Number(costState.drinks[p.id]) || 0;
-    if (n > 0) lines.push({ preset: p, n, amount: n * Number(p.amount || 0) });
-  }
+// Bánh and Nước waiting for "Chốt".
+function costDrinks(people) {
+  const ids = people.map((p) => Number(p.id));
+  const lines = ["snack", "drink"]
+    .map((kind) => {
+      const { items } = costTreat(kind);
+      return { kind, items, amount: SmashTreats.total(items, ids), text: SmashTreats.label(items, ids) };
+    })
+    .filter((l) => l.amount > 0);
   return { lines, amount: lines.reduce((s, l) => s + l.amount, 0) };
 }
 
@@ -13831,7 +13821,7 @@ function costModel(c) {
   const parking = hasParking
     ? null
     : { on: costState.parkingOn, unit: p.parking, mode: p.parking_mode, amount: costState.parkingOn ? p.parking * people.length : 0 };
-  const drinks = costDrinks();
+  const drinks = costDrinks(people);
   const pend = [];
   if (!hasCourt && court.total > 0) pend.push("court");
   if (stock && stock.kind === "pick" && stock.pending) pend.push("stock");
@@ -13981,80 +13971,6 @@ function costParkingRow(c, m) {
   </div>`;
 }
 
-function costDrinksRow(c, m) {
-  const chips = costDrinkPresets()
-    .map((p) => {
-      const n = Number(costState.drinks[p.id]) || 0;
-      return n
-        ? `<span class="cc-chip on"><button type="button" data-cc-drink="${p.id}">${escapeHtml(p.name)} × ${n}</button><button type="button" class="cc-chip-x" data-cc-drink-clear="${p.id}" aria-label="Bỏ ${escapeHtml(p.name)}">×</button></span>`
-        : `<button type="button" class="cc-chip" data-cc-drink="${p.id}">+ ${escapeHtml(p.name)} ${vndShort(p.amount)}</button>`;
-    })
-    .join("");
-  const kind = costState.drinkKind;
-  const shown = m.drinks.lines.filter((l) => !kind || (kind === "snack" ? l.preset.kind === "snack" : l.preset.kind !== "snack"));
-  const shownAmount = shown.reduce((a, l) => a + l.amount, 0);
-  const who = costDrinkWho(kind || "drink", m);
-  const all = who.length === m.people.length;
-  const note = shownAmount
-    ? `<div class="cc-line cc-sub"><span>Chia đều cho ${all ? `cả ${m.people.length} người` : `${who.length}/${m.people.length} người`}</span></div>`
-    : !costDrinkPresets().length && state.group?.role === "owner"
-    ? `<div class="cc-line cc-sub"><span>Lưu món hay dùng ở Bảng giá nhóm để chạm là thêm</span></div>`
-    : "";
-  // Ai uống / Ai ăn: everybody picked to start with; tap a name to leave them out.
-  const people = m.people.length > 1
-    ? `<div class="cc-dwho"><div class="cc-dwho-head"><span>${kind === "snack" ? "Ai ăn" : kind === "drink" ? "Ai uống" : "Ai dùng"}</span>${
-        all ? "" : `<button type="button" class="btn-link-tip" data-cc-who-all>Chọn hết</button>`
-      }</div><div class="cc-dwho-list">${m.people
-        .map((p) => {
-          const sel = who.includes(Number(p.id));
-          return `<button type="button" class="sf-pp${sel ? "" : " off"}" aria-pressed="${sel}" data-cc-who="${p.id}"><span class="avatar-sm" style="${getAvatarStyle(p.name, p.id)}">${getInitials(
-            p.name
-          )}</span>${escapeHtml(p.name)}${sel ? `<span class="sf-ck" aria-hidden="true">✓</span>` : ""}</button>`;
-        })
-        .join("")}</div></div>`
-    : "";
-  return `<div class="cc-row">
-    <span class="cc-ic sf-sky">${iconImg(kind === "snack" ? "cake" : "coffee", "")}</span>
-    <div class="cc-main">
-      <div class="cc-top"><b>${kind === "snack" ? "Bánh" : kind === "drink" ? "Nước" : "Nước &amp; bánh"}</b><strong class="cc-amt">${shownAmount ? vnd(shownAmount) : ""}</strong></div>
-      <div class="cc-chips">${chips}<button type="button" class="cc-chip" data-cc-act="drink-other">+ Món khác</button></div>
-      ${note}
-      ${shownAmount ? `<div class="cc-line cc-sub"><span>Ai ứng tiền ${kind === "snack" ? "bánh" : "nước"}</span>${costWhoHtml("drink", m.people, costPayer("drink", m.people))}</div>` : ""}
-      ${people}
-    </div>
-  </div>`;
-}
-
-function costCardHtml(c, m) {
-  const plan = planOf(c.session);
-  const times = costState.start && costState.end ? `${costState.start}–${costState.end}` : "";
-  const how = Object.keys(plan).length ? "điền sẵn theo giá buổi này" : priceBookData()?.saved ? "điền sẵn theo bảng giá nhóm" : "";
-  const sub = [`${m.people.length} người`, times, how].filter(Boolean).join(" · ");
-  const head = `<div class="cc-head">${iconImg("piggy", "cc-head-ico")}<div><h3>Chi phí buổi này</h3><small>${escapeHtml(sub)}</small></div></div>`;
-  if (c.session.locked) return head;
-  if (!m.people.length) return `${head}<p class="cc-empty">Chọn người đi buổi này trước (bấm Sửa), rồi app điền sẵn tiền sân, cầu, gửi xe.</p>`;
-  const rows = [];
-  if (!m.hasCourt) rows.push(costCourtRow(c, m));
-  if (m.stock) rows.push(costStockRows(c, m));
-  if (m.buy) rows.push(costBuyRow(c, m));
-  if (m.parking) rows.push(costParkingRow(c, m));
-  rows.push(costDrinksRow(c, m));
-  const n = m.pend.length;
-  const per = m.people.length ? Math.round(m.total / m.people.length / 100) * 100 : 0;
-  const first = !m.ex.length;
-  const foot =
-    n || first
-      ? `<div class="cc-foot">
-      ${n ? `<div class="cc-total"><span>Tổng · ~${vnd(per)}/người</span><strong>${vnd(m.total)}</strong></div>` : ""}
-      <button type="button" class="btn btn-primary cc-save" data-cc-act="save" ${n && !costState.busy ? "" : "disabled"}>${
-          costState.busy ? "Đang ghi…" : n ? `Ghi ${n} khoản vào buổi` : "Chọn khoản để ghi"
-        }</button>
-      ${first ? `<button type="button" class="cc-link cc-total-link" data-cc-act="total">Chỉ có tổng tiền? Chia đều một tổng</button>` : ""}
-    </div>`
-      : "";
-  return `${head}<div class="cc-rows">${rows.join("")}<button type="button" class="cc-other" data-cc-act="other">+ Khoản khác</button></div>${foot}`;
-}
-
 function renderCostCard() {
   const card = document.getElementById("cost-card");
   if (!card) return;
@@ -14077,7 +13993,8 @@ function renderCostCard() {
   const active = document.activeElement;
   const typing = card.contains(active) && active.matches("input[type=time]"); // typing a time: redraw on change
   if (!typing && costState.focus && !document.getElementById("modal-cost-row")?.classList.contains("hidden")) {
-    card.innerHTML = `<div class="cc-rows">${costFocusHtml(c, m)}</div>`;
+    const inner = costFocusHtml(c, m);
+    card.innerHTML = treatState.sheet ? inner : `<div class="cc-rows">${inner}</div>`; // Bánh, Nước bring their own cards
     card.classList.remove("hidden");
   }
   renderSdCost(c);
@@ -14144,20 +14061,9 @@ async function costWritePending() {
     }
     if (m.pend.includes("drinks")) {
       // K1 (18/12/2026): Bánh and Nước are separate rows, so separate expenses.
-      for (const kind of ["snack", "drink"]) {
-        const lines = m.drinks.lines.filter((l) => (kind === "snack" ? l.preset.kind === "snack" : l.preset.kind !== "snack"));
-        if (!lines.length) continue;
-        await post({
-          category: kind,
-          title: kind === "snack" ? "Bánh" : "Nước",
-          split_type: "itemized",
-          payer_id: costPayer("drink", m.people),
-          total_amount: 0,
-          parking_mode: null,
-          unit_fee: 0,
-          participant_ids: [],
-          items: lines.map((l) => ({ item_name: `${l.preset.name} × ${l.n}`, amount: l.amount, pricing_mode: "split_total", participant_ids: costDrinkWho(kind, m) })),
-        });
+      for (const { kind, items } of m.drinks.lines) {
+        await post(treatBody(kind, items, costPayer(kind, m.people), m.people));
+        costState.treats[kind] = noTreats()[kind]; // written: an error further on must not write it twice
         done++;
       }
     }
@@ -14171,7 +14077,7 @@ async function costWritePending() {
       done++;
     }
     saveQuickSplitPrefs({ payer: courtPayer, buyPayer, courts: costState.courts, start: costState.start, end: costState.end });
-    Object.assign(costState, { drinks: {}, drinkWho: {}, drinkPayer: 0, parkPayer: 0, extraBuy: false, stockEdit: false });
+    Object.assign(costState, { treats: noTreats(), parkPayer: 0, extraBuy: false, stockEdit: false });
     trackMonetizationEvent("cost_card", m.pend.join("_"));
   } catch (err) {
     err.done = done;
@@ -14199,14 +14105,6 @@ async function costSave() {
     renderCurrentSession();
     loadSessions();
   }
-}
-
-// "Chỉ có tổng tiền?": the equal-split sheet, as a court bill named "Tổng tiền buổi".
-function openTotalSplit() {
-  openQuickExpense("court");
-  document.getElementById("input-expense-title").value = "Tổng tiền buổi";
-  syncExpenseTitle();
-  renderCourtSuggestion();
 }
 
 async function savePlanPatch(patch) {
@@ -14245,35 +14143,8 @@ function bindCostCard() {
     }
     const price = e.target.closest("[data-cc-price]");
     if (price) return openPriceSheet("session", price.dataset.ccPrice);
-    const drink = e.target.closest("[data-cc-drink]");
-    if (drink) {
-      const id = drink.dataset.ccDrink;
-      costState.drinks[id] = (Number(costState.drinks[id]) || 0) + 1;
-      return renderCostCard();
-    }
-    const clear = e.target.closest("[data-cc-drink-clear]");
-    if (clear) {
-      delete costState.drinks[clear.dataset.ccDrinkClear];
-      return renderCostCard();
-    }
-    const who = e.target.closest("[data-cc-who]");
-    if (who && state.current) {
-      costToggleDrinkWho(Number(who.dataset.ccWho), costModel(state.current));
-      return renderCostCard();
-    }
-    if (e.target.closest("[data-cc-who-all]")) {
-      const k = costState.drinkKind;
-      costState.drinkWho = costState.drinkWho || {};
-      if (k !== "drink") delete costState.drinkWho.snack;
-      if (k !== "snack") delete costState.drinkWho.drink;
-      return renderCostCard();
-    }
     const act = e.target.closest("[data-cc-act]")?.dataset.ccAct;
     if (!act) return;
-    if (act === "save") return costSave();
-    if (act === "total") return openTotalSplit();
-    if (act === "other") return openAddExpenseSheet();
-    if (act === "drink-other") return openQuickExpense(costState.drinkKind === "snack" ? "snack" : "drink");
     if (act === "batch") return openShuttleBatchModal();
     if (act === "court-reset") return savePlanPatch({ court_price: null, court_total: null });
     if (act === "extra-buy") costState.extraBuy = true;
@@ -14285,7 +14156,7 @@ function bindCostCard() {
   card.addEventListener("change", (e) => {
     const t = e.target;
     if (t.matches("[data-cc-payer]")) {
-      const field = { buy: "buyPayer", drink: "drinkPayer", parking: "parkPayer" }[t.dataset.ccPayer] || "courtPayer";
+      const field = { buy: "buyPayer", parking: "parkPayer" }[t.dataset.ccPayer] || "courtPayer";
       costState[field] = Number(t.value) || 0;
     } else if (t.matches("[data-cc-time]")) {
       costState[t.dataset.ccTime] = t.value || "";
@@ -32635,10 +32506,10 @@ function renderSdPeople(c) {
 
 const SD_CAT_ICON = { court: ["pricebook", "is-sky"], shuttle: ["tube", "is-mint"], parking: ["ticket", "is-amber"], drink: ["coffee", "is-rose"], snack: ["cake", "is-rose"], other: ["piggy", "is-sky"] };
 
-function sdRowHtml({ icon, tone, title, sub, amount, attrs, mid = "", muted = false, view = false }) {
+function sdRowHtml({ icon, tone, title, sub, amount, attrs, mid = "", muted = false, view = false, wrap = false }) {
   // view: a row to read only (L5) — no ›, nothing happens on a tap.
   const tag = view ? "div" : "button";
-  return `<${tag}${view ? "" : ` type="button"`} class="ios-row sd-cost-row${view ? " is-view" : ""}" ${view ? "" : attrs}>
+  return `<${tag}${view ? "" : ` type="button"`} class="ios-row sd-cost-row${view ? " is-view" : ""}${wrap ? " is-wrap" : ""}" ${view ? "" : attrs}>
     <span class="ios-ico ${tone}">${iconImg(icon)}</span>
     <span class="ios-text"><b>${escapeHtml(title)}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${mid}</span>
     <span class="sd-amt${muted ? " is-muted" : ""}">${amount}</span>
@@ -32654,6 +32525,7 @@ function sdExpenseSub(e, c) {
     const n = (e.participant_ids || []).length;
     return [`${vnd(e.unit_fee)} × ${n}`, e.parking_mode === "included_in_court" ? "gộp vào tiền sân" : payer].filter(Boolean).join(" · ");
   }
+  if (isTreatExpense(e)) return [payer, SmashTreats.label(SmashTreats.fromItems(e.items), people.map((p) => Number(p.id)))].filter(Boolean).join(" · ");
   if (e.split_type === "itemized") {
     const items = (e.items || []).map((it) => it.item_name).filter(Boolean);
     return [items.slice(0, 3).join(", ") + (items.length > 3 ? "…" : ""), payer].filter(Boolean).join(" · ");
@@ -32729,13 +32601,12 @@ function sdShuttleRowHtml(c, m, open, view = false) {
 }
 
 function sdDrinkRowHtml(m, kind, written) {
-  const lines = m.drinks.lines.filter((l) => (kind === "snack" ? l.preset.kind === "snack" : l.preset.kind !== "snack"));
-  if (!lines.length && written) return "";
-  const amount = lines.reduce((a, l) => a + l.amount, 0);
-  const payer = m.people.find((p) => Number(p.id) === costPayer("drink", m.people));
-  const sub = lines.length ? [lines.map((l) => `${l.preset.name} × ${l.n}`).join(", "), payer ? `${payer.name} ứng` : ""].filter(Boolean).join(" · ") : "Chạm để thêm";
+  const line = m.drinks.lines.find((l) => l.kind === kind);
+  if (!line && written) return "";
+  const payer = m.people.find((p) => Number(p.id) === costPayer(kind, m.people));
+  const sub = line ? [payer ? `${payer.name} ứng` : "", line.text].filter(Boolean).join(" · ") : "Chạm để thêm";
   const [icon, tone] = SD_CAT_ICON[kind];
-  return sdRowHtml({ icon, tone, title: SD_CAT_LABEL[kind], sub, amount: amount ? vnd(amount) : "", attrs: `data-sd-row="${kind}"`, muted: !amount });
+  return sdRowHtml({ icon, tone, title: SD_CAT_LABEL[kind], sub, amount: line ? vnd(line.amount) : "", attrs: `data-sd-row="${kind}"`, muted: !line, wrap: true });
 }
 
 function renderSdCost(c) {
@@ -32754,7 +32625,7 @@ function renderSdCost(c) {
     if (isBallExpense(e)) continue; // đợt 3: the one "Tiền bóng" row
     const k = sdCatOf(e);
     const [icon, tone] = SD_CAT_ICON[k] || SD_CAT_ICON.other;
-    slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"`, view: !can }));
+    slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"`, view: !can, wrap: isTreatExpense(e) }));
   }
   if (open && m.people.length) {
     if (!m.hasCourt) {
@@ -33252,7 +33123,6 @@ const SD_ROW_SHEET = {
   court: ["Tiền sân", "pricebook"],
   buy: ["Cầu mua ở sân", "tube"],
   parking: ["Gửi xe", "ticket"],
-  drinks: ["Nước & bánh", "coffee"],
   snack: ["Bánh", "cake"],
   drink: ["Nước", "coffee"],
 };
@@ -33260,8 +33130,10 @@ const SD_ROW_SHEET = {
 function openCostRow(kind) {
   const meta = SD_ROW_SHEET[kind];
   if (!meta || !state.current) return;
+  if ((kind === "snack" || kind === "drink") && !treatState.sheet) return openTreats(kind);
   costState.focus = kind;
-  costState.drinkKind = kind === "snack" || kind === "drink" ? kind : "";
+  setCostRowDone();
+  document.getElementById("btn-tp-view")?.classList.add("hidden"); // Bánh, Nước with dishes show it
   document.getElementById("cost-row-title").textContent = meta[0];
   document.getElementById("cost-row-ico").src = `/static/img/icons/${meta[1]}.svg`;
   openModal("modal-cost-row");
@@ -33273,8 +33145,464 @@ function costFocusHtml(c, m) {
   if (k === "court" && !m.hasCourt) return costCourtRow(c, m);
   if (k === "buy" && m.buy) return costBuyRow(c, m);
   if (k === "parking" && m.parking) return costParkingRow(c, m);
-  if (k === "drinks" || k === "snack" || k === "drink") return costDrinksRow(c, m);
+  if (k === "snack" || k === "drink") return treatSheetHtml(c, m);
   return `<p class="muted small">Khoản này đã ghi vào buổi.</p>`;
+}
+
+function setCostRowDone(text = "Xong", disabled = false) {
+  const btn = document.getElementById("btn-cost-row-done");
+  if (!btn) return;
+  btn.textContent = text;
+  btn.disabled = disabled;
+}
+
+// ----- Bánh, Nước: ai dùng món gì (21/12/2026) -----
+// Two ways to fill the same list, kept per phone: "pick" (choose a dish, tap the people; every
+// dish shows under the name) and "rows" (one row of people per dish). Before "Chốt" the taps are
+// a draft like the other rows of Chi phí; an expense already written, or anything after "Chốt",
+// is edited on a copy and saved by the button.
+
+const TREAT_VIEW_KEY = "smashpay.treatView";
+const treatState = { sheet: null, brush: {}, prev: {}, item: null, busy: false, press: null, pressed: 0 };
+
+function isTreatExpense(e) {
+  return (e.category === "snack" || e.category === "drink") && e.split_type === "itemized" && e.added_via !== "self";
+}
+
+function treatView() {
+  return localStorage.getItem(TREAT_VIEW_KEY) === "rows" ? "rows" : "pick";
+}
+
+function treatBody(kind, items, payerId, people, title = "") {
+  return {
+    category: kind,
+    title: title || (kind === "snack" ? "Bánh" : "Nước"),
+    split_type: "itemized",
+    payer_id: payerId || null,
+    total_amount: 0,
+    parking_mode: null,
+    unit_fee: 0,
+    participant_ids: [],
+    items: SmashTreats.toItems(items, people.map((p) => Number(p.id)), kind),
+  };
+}
+
+function openTreats(kind, expense = null) {
+  const c = state.current;
+  if (!c) return;
+  if (!(c.participants || []).length) return showToast("Chọn người đi buổi này trước.");
+  costSync(c);
+  const draft = !expense && !sdClosed(c.session, c) && Number(c.session.is_template) !== 1;
+  const copy = draft
+    ? null
+    : {
+        id: expense?.id || 0,
+        title: expense?.title || "",
+        payer: Number(expense?.payer_id) || 0,
+        payerName: expense?.payer_name || "",
+        items: SmashTreats.fromItems(expense?.items),
+      };
+  if (copy) copy.was = treatMark(copy);
+  treatState.sheet = { kind, sessionId: c.session.id, copy };
+  openCostRow(kind);
+  whenModalCloses("modal-cost-row", () => {
+    const s = treatState.sheet;
+    treatState.sheet = null;
+    treatState.brush = {};
+    if (s?.copy && !s.saved && treatMark(s.copy) !== s.copy.was && (s.copy.id || SmashTreats.total(s.copy.items, treatIds()))) showToast("Chưa lưu thay đổi");
+    renderCostCard();
+  });
+  if (!expense) loadTreatPrev(c.session.id, kind);
+}
+
+// Nobody picked yet: whoever paid for it last time, when they are here. Shown on the first row.
+function treatPayerFromPrev() {
+  const s = treatState.sheet;
+  const prev = s && !s.copy?.id ? treatState.prev[`${s.sessionId}:${s.kind}`] : null;
+  if (prev && !treatDraft().payer && treatIds().includes(prev.payer)) treatDraft().payer = prev.payer;
+}
+
+// What an edited copy looks like, to know whether anything changed.
+function treatMark(copy) {
+  return JSON.stringify([copy.payer, copy.items]);
+}
+
+function treatDraft() {
+  const s = treatState.sheet;
+  if (s.copy) return s.copy;
+  if (!costState.treats?.[s.kind]?.items) costState.treats = { ...noTreats(), ...(costState.treats || {}), [s.kind]: noTreats()[s.kind] };
+  return costState.treats[s.kind];
+}
+
+// The dishes to choose from: the group's saved ones, in their order, then tonight's others.
+function treatChips() {
+  const { kind } = treatState.sheet;
+  const items = treatDraft().items;
+  const out = [];
+  for (const p of treatPresets(kind)) {
+    const it = { name: p.name, amount: Number(p.amount) || 0, mode: p.pricing_mode || "per_person", who: {} };
+    if (!it.amount || out.some((x) => SmashTreats.dishOf(x) === SmashTreats.dishOf(it))) continue;
+    const mine = items.filter((x) => SmashTreats.dishOf(x) === SmashTreats.dishOf(it));
+    out.push(...(mine.length ? mine : [it]));
+  }
+  return [...out, ...items.filter((x) => !out.includes(x))];
+}
+
+function treatBrush(chips = treatChips()) {
+  const { kind } = treatState.sheet;
+  return chips.find((x) => SmashTreats.keyOf(x) === treatState.brush[kind]) || chips[0] || null;
+}
+
+function treatIds() {
+  return (state.current?.participants || []).map((p) => Number(p.id));
+}
+
+// Last time's list. Once shown it stays until used, dimmed when nobody is left to fill: if it went
+// away under the finger the faces would jump and the next tap would land on somebody else.
+function treatPrev(ids) {
+  const s = treatState.sheet;
+  const prev = s.copy?.id ? null : treatState.prev[`${s.sessionId}:${s.kind}`];
+  if (!prev || !prev.items.length || s.filled) return null;
+  const left = SmashTreats.fillable(treatDraft().items, prev.items, ids).length;
+  if (left) s.again = true;
+  return s.again ? { ...prev, left } : null;
+}
+
+async function loadTreatPrev(sessionId, kind) {
+  const key = `${sessionId}:${kind}`;
+  if (treatState.prev[key]) {
+    treatPayerFromPrev();
+    return renderCostCard();
+  }
+  try {
+    const data = await api(`/api/sessions/${sessionId}/last-items?kind=${kind}`);
+    const items = SmashTreats.usable(SmashTreats.fromItems(data.items));
+    treatState.prev[key] = { day: String(data.played_at || "").slice(0, 10), payer: Number(data.payer_id) || 0, items };
+    if (treatState.sheet?.kind !== kind || treatState.sheet.sessionId !== sessionId) return;
+    treatPayerFromPrev();
+    renderCostCard();
+  } catch (_) {
+    // no shortcut this time; picking by hand still works
+  }
+}
+
+function treatFace(p) {
+  return `<span class="avatar-sm" style="${getAvatarStyle(p.name, p.id)}">${getInitials(p.name)}</span>`;
+}
+
+function treatTagsHtml(chips, id) {
+  const mine = chips.map((it, i) => [it, i, SmashTreats.countOf(it, id)]).filter(([, , n]) => n > 0);
+  if (!mine.length) return `<span class="tp-tag is-none">chưa có</span>`;
+  const tags = mine.slice(0, 2).map(([it, i, n]) => `<span class="tp-tag tp-c${i % 6}">${escapeHtml(it.name)}${n > 1 ? ` ×${n}` : ""}</span>`);
+  if (mine.length > 2) tags.push(`<span class="tp-tag is-none">+${mine.length - 2} món</span>`);
+  return tags.join("");
+}
+
+function treatPayerHtml(people, payerId, away) {
+  const what = treatState.sheet.kind === "snack" ? "bánh" : "nước";
+  const payer = people.find((p) => Number(p.id) === payerId);
+  const gone = !payer && payerId ? `<option value="${payerId}" selected>${escapeHtml(away || "Người khác")}</option>` : "";
+  const none = payerId ? "" : `<option value="0" selected>Chọn người</option>`;
+  const options = people.map((p) => `<option value="${p.id}"${Number(p.id) === payerId ? " selected" : ""}>${escapeHtml(p.name)}</option>`).join("");
+  return `<div class="sf-group"><div class="sf-row sf-pickrow sf-cover">
+      <span class="sf-ic">${payer ? treatFace(payer) : iconImg("piggy")}</span>
+      <span class="sf-lbl">Ai trả tiền ${what}</span>
+      <span class="sf-pick"><span class="sf-val acc">${escapeHtml(payer?.name || (gone ? away || "Người khác" : "Chọn người"))}</span><select data-tp-payer aria-label="Ai trả tiền ${what}">${none}${gone}${options}</select></span>
+      <span class="sf-chev" aria-hidden="true">›</span></div></div>`;
+}
+
+function treatRowsHtml(chips, people, ids, kind) {
+  return chips
+    .map((it, i) => {
+      const key = escapeHtml(SmashTreats.keyOf(it));
+      const amount = SmashTreats.amountOf(it, ids);
+      const price = it.mode === "split_total" ? `${vndShort(it.amount)} chia chung` : `${vndShort(it.amount)} mỗi ${kind === "snack" ? "phần" : "ly"}`;
+      const faces = people
+        .map((p) => {
+          const n = SmashTreats.countOf(it, Number(p.id));
+          return `<button type="button" class="tp-mini${n ? "" : " off"}" data-tp-face="${p.id}" data-tp-key="${key}" aria-pressed="${n > 0}" aria-label="${escapeHtml(`${p.name}, ${it.name}`)}">${treatFace(p)}${
+            n > 1 ? `<em>${n}</em>` : ""
+          }<span>${escapeHtml(p.name)}</span></button>`;
+        })
+        .join("");
+      return `<div class="tp-row"><div class="tp-row-top"><button type="button" class="tp-tag tp-c${i % 6}" data-tp-item="${key}">${escapeHtml(it.name)}</button><small>${escapeHtml(price)}</small><strong>${
+        amount ? vnd(amount) : ""
+      }</strong></div><div class="tp-minis">${faces}</div></div>`;
+    })
+    .join("");
+}
+
+function treatPickHtml(chips, people, ids, items, sum, kind) {
+  const brush = treatBrush(chips);
+  const dishes = chips
+    .map((it, i) => {
+      const n = SmashTreats.cups(it, ids);
+      return `<button type="button" class="tp-item tp-c${i % 6}${it === brush ? " on" : ""}" data-tp-item="${escapeHtml(SmashTreats.keyOf(it))}" aria-pressed="${it === brush}">${escapeHtml(it.name)} <small>${vndShort(it.amount)}${
+        it.mode === "split_total" ? " chung" : ""
+      }</small>${n ? `<em>${n}</em>` : ""}</button>`;
+    })
+    .join("");
+  const all = ids.every((id) => SmashTreats.countOf(brush, id) > 0);
+  const verb = brush.mode === "split_total" ? "Ai dùng chung" : kind === "snack" ? "Ai ăn" : "Ai uống";
+  const faces = people
+    .map((p) => {
+      const id = Number(p.id);
+      return `<button type="button" class="tp-face${SmashTreats.has(items, id) ? "" : " off"}" data-tp-face="${id}" aria-pressed="${SmashTreats.countOf(brush, id) > 0}">${treatFace(p)}<b>${escapeHtml(p.name)}</b>${treatTagsHtml(chips, id)}</button>`;
+    })
+    .join("");
+  return `<div class="tp-h"><span>Món</span>${sum ? "" : `<small>chọn món, rồi chạm người ${kind === "snack" ? "ăn" : "uống"}</small>`}</div>
+    <div class="tp-items">${dishes}<button type="button" class="tp-item is-add" data-tp-add>+ Món khác</button></div>
+    <div class="tp-h"><span>${verb} ${escapeHtml(brush.name)}</span><button type="button" class="sf-link" data-tp-all="${all ? "0" : "1"}">${all ? "Bỏ hết" : "Cả nhóm"}</button></div>
+    <div class="tp-faces">${faces}</div>`;
+}
+
+function treatSheetHtml(c, m) {
+  const s = treatState.sheet;
+  if (!s) return "";
+  const { kind } = s;
+  const d = treatDraft();
+  const people = m.people;
+  const ids = people.map((p) => Number(p.id));
+  const chips = treatChips();
+  const sum = SmashTreats.total(d.items, ids);
+  setCostRowDone(treatState.busy ? "Đang lưu…" : sum ? `Xong · ${vnd(sum)}` : "Xong", treatState.busy);
+  const pay = treatPayerHtml(people, d.payer || (s.copy?.id ? 0 : costPayer(kind, people)), s.copy?.payerName);
+  const prev = treatPrev(ids);
+  const again = prev
+    ? `<button type="button" class="tp-again" data-tp-prev${prev.left ? "" : " disabled"}>${iconImg("replay")}<span><b>Giống buổi trước</b><small>${escapeHtml(sheetDateLabel(prev.day))} · ${
+        ids.filter((id) => SmashTreats.has(prev.items, id)).length
+      } người, ${prev.items.length} món</small></span><i>Điền</i></button>`
+    : "";
+  if (!chips.length)
+    return `<div class="tp">${pay}${again}<p class="tp-hint tp-empty">Chưa có món nào. Thêm món đầu tiên, lần sau chỉ cần chạm.</p><button type="button" class="sf-addrow" data-tp-add>+ Thêm món</button></div>`;
+  const rows = treatView() === "rows";
+  document.getElementById("btn-tp-view")?.classList.remove("hidden");
+  const body = rows
+    ? `${treatRowsHtml(chips, people, ids, kind)}<button type="button" class="sf-addrow tp-add" data-tp-add>+ Món khác</button>`
+    : treatPickHtml(chips, people, ids, d.items, sum, kind);
+  return `<div class="tp">${pay}${again}${body}
+    <p class="tp-hint">Chạm lần nữa để bỏ. Giữ lâu để thêm ${kind === "snack" ? "phần" : "ly"} thứ hai. Giữ lâu vào tên món để sửa giá.</p></div>`;
+}
+
+// The dish as an item of tonight's list (a saved dish joins the list with its first person).
+function treatItemOf(key) {
+  const it = treatChips().find((x) => SmashTreats.keyOf(x) === key);
+  if (!it) return null;
+  const d = treatDraft();
+  if (!d.items.includes(it)) d.items.push(it);
+  return it;
+}
+
+function treatTap(key, id, more = false) {
+  if (treatState.busy) return;
+  const it = treatItemOf(key);
+  if (!it) return;
+  const now = SmashTreats.countOf(it, id);
+  let next = now ? now - 1 : 1;
+  if (it.mode === "split_total") next = now ? 0 : 1;
+  else if (more) next = Math.min(SmashTreats.MAX_EACH, now + 1);
+  if (next) it.who[id] = next;
+  else delete it.who[id];
+  renderCostCard();
+}
+
+function treatFillPrev() {
+  const ids = treatIds();
+  const prev = treatPrev(ids);
+  if (!prev?.left) return;
+  const d = treatDraft();
+  const { kind } = treatState.sheet;
+  treatState.sheet.filled = true;
+  const priceOf = (it) => treatPresets(kind).find((p) => SmashTreats.dishOf({ name: p.name, mode: p.pricing_mode }) === SmashTreats.dishOf(it))?.amount;
+  const res = SmashTreats.fill(d.items, prev.items, ids, priceOf);
+  d.items = res.items;
+  trackMonetizationEvent("treats", "same");
+  renderCostCard();
+  showToast(`Đã điền ${res.people} người. Ai đổi món thì chạm lại.`);
+}
+
+async function saveTreats() {
+  const s = treatState.sheet;
+  const c = state.current;
+  if (!s?.copy || !c || treatState.busy) return;
+  const e = s.copy;
+  const body = treatBody(s.kind, e.items, e.payer || (e.id ? 0 : costPayer(s.kind, c.participants)), c.participants, e.title);
+  if (treatMark(e) === e.was || (!body.items.length && !e.id)) return closeModal("modal-cost-row");
+  if (!body.items.length && !confirm(`Không còn ai có món. Xoá khoản ${body.title}?`)) return;
+  treatState.busy = true;
+  setCostRowDone("Đang lưu…", true);
+  try {
+    if (!body.items.length) {
+      const stamp = sessionStamp();
+      state.current = await api(`/api/expenses/${e.id}${stamp ? `?base_updated_at=${encodeURIComponent(stamp)}` : ""}`, { method: "DELETE" });
+    } else {
+      const url = e.id ? `/api/expenses/${e.id}` : `/api/sessions/${c.session.id}/expenses`;
+      state.current = await api(url, { method: e.id ? "PUT" : "POST", body: JSON.stringify(withSessionStamp(body)) });
+    }
+    s.saved = true;
+    closeModal("modal-cost-row");
+    renderCurrentSession();
+    loadSessions();
+    showToast(body.items.length ? `Đã lưu ${body.title}` : `Đã xoá khoản ${body.title}`);
+  } catch (err) {
+    // 409 (another phone just changed the evening) closes every sheet: say why, not "Chưa lưu".
+    if (document.getElementById("modal-cost-row").classList.contains("hidden")) s.saved = true;
+    showToast(err.message);
+  } finally {
+    treatState.busy = false;
+    if (treatState.sheet) renderCostCard();
+  }
+}
+
+// "+ Món khác", or a long press on a dish to change it.
+function openTreatItem(key = "") {
+  const it = key ? treatChips().find((x) => SmashTreats.keyOf(x) === key) : null;
+  const { kind } = treatState.sheet;
+  treatState.item = { key: it ? key : "" };
+  const owner = state.group?.role === "owner";
+  document.getElementById("treat-item-title").textContent = it ? "Sửa món" : "Món khác";
+  ["treat-item-ico", "treat-item-ico2"].forEach((id) => (document.getElementById(id).src = `/static/img/icons/${kind === "snack" ? "cake" : "coffee"}.svg`));
+  const name = document.getElementById("input-ti-name");
+  name.value = it?.name || "";
+  name.placeholder = kind === "snack" ? "VD: Bánh mì" : "VD: Nước dừa";
+  const price = document.getElementById("input-ti-price");
+  price.value = it?.amount || "";
+  formatMoneyField(price);
+  document.querySelector(`input[name="ti-mode"][value="${it?.mode === "split_total" ? "split_total" : "per_person"}"]`).checked = true;
+  document.getElementById("treat-item-save-row").classList.toggle("hidden", !owner);
+  document.getElementById("input-ti-save").checked = owner && !it;
+  document.getElementById("treat-item-submit").textContent = it ? "Lưu món" : "Thêm món";
+  syncTreatItem();
+  openModal("modal-treat-item");
+  if (!it) setTimeout(() => name.focus(), 60);
+}
+
+function treatItemMode() {
+  return document.querySelector('input[name="ti-mode"]:checked')?.value === "split_total" ? "split_total" : "per_person";
+}
+
+function syncTreatItem() {
+  const amount = moneyDigits(document.getElementById("input-ti-price").value);
+  document.getElementById("treat-item-note").textContent =
+    treatItemMode() === "split_total"
+      ? `${amount ? vnd(amount) : "Giá này"} chia đều cho những người dùng chung, như một đĩa trái cây.`
+      : `Ai được chạm tên thì trả ${amount ? vnd(amount) : "giá này"}. Chọn Chia chung khi nhiều người dùng chung một món, như đĩa trái cây.`;
+}
+
+async function submitTreatItem(e) {
+  e.preventDefault();
+  if (!treatState.sheet || !treatState.item) return closeModal("modal-treat-item");
+  const { kind } = treatState.sheet;
+  const name = document.getElementById("input-ti-name").value.trim().replace(/\s+/g, " ");
+  const amount = moneyDigits(document.getElementById("input-ti-price").value);
+  const mode = treatItemMode();
+  if (!name) return showToast("Gõ tên món.");
+  if (!amount) return showToast("Gõ giá món.");
+  const d = treatDraft();
+  const { key } = treatState.item;
+  // The same dish typed again is a new price for tonight, not a second one.
+  const old = treatChips().find((x) => (key ? SmashTreats.keyOf(x) === key : SmashTreats.dishOf(x) === SmashTreats.dishOf({ name, mode })));
+  const it = old || { name, amount, mode, who: {} };
+  const wasShared = Boolean(old) && old.mode === "split_total";
+  Object.assign(it, { name, amount, mode });
+  if (!d.items.includes(it)) d.items.push(it);
+  // A shared plate starts with everybody; a dish of one's own starts with nobody.
+  if (mode === "split_total" && !wasShared) it.who = Object.fromEntries(treatIds().map((id) => [id, 1]));
+  treatState.brush[kind] = SmashTreats.keyOf(it);
+  closeModal("modal-treat-item");
+  renderCostCard();
+  if (!document.getElementById("input-ti-save").checked || state.group?.role !== "owner") return;
+  const same = (p) => p.name.toLowerCase() === name.toLowerCase() && (!p.kind || p.kind === kind);
+  const at = itemPresetState.items.findIndex(same);
+  const list = itemPresetState.items.filter((p, i) => i === at || !same(p));
+  const preset = { name, amount, pricing_mode: mode, kind };
+  if (at >= 0) list[at] = preset;
+  else if (list.length >= 20) return showToast("Đã đủ 20 món hay dùng — bỏ bớt 1 món ở Bảng giá nhóm");
+  else list.push(preset);
+  await savePresetList(list, at >= 0 ? `Đã cập nhật ${name} trong món hay dùng` : `Đã thêm ${name} vào món hay dùng`);
+  renderCostCard();
+}
+
+// Hold a face for one more, hold a dish to change its price.
+function bindTreatHold(card) {
+  const HOLD = "[data-tp-face], [data-tp-item]";
+  const stop = () => {
+    clearTimeout(treatState.press?.timer);
+    treatState.press = null;
+  };
+  card.addEventListener("pointerdown", (e) => {
+    const at = e.target.closest(HOLD);
+    if (!at || !treatState.sheet || e.button > 0) return;
+    stop();
+    const { tpFace, tpKey, tpItem } = at.dataset;
+    const fire = () => {
+      treatState.press = null;
+      if (!treatState.sheet) return;
+      treatState.pressed = Date.now(); // the click that follows is the end of the hold, not a tap
+      if (tpItem) return openTreatItem(tpItem);
+      const brush = treatBrush();
+      if (navigator.vibrate) navigator.vibrate(15);
+      treatTap(tpKey || (brush ? SmashTreats.keyOf(brush) : ""), Number(tpFace), true);
+    };
+    treatState.press = { x: e.clientX, y: e.clientY, timer: setTimeout(fire, 450) };
+  });
+  card.addEventListener("pointermove", (e) => {
+    const p = treatState.press;
+    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) stop();
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach((n) => card.addEventListener(n, stop));
+  card.addEventListener("contextmenu", (e) => e.target.closest(HOLD) && e.preventDefault());
+}
+
+function bindTreats() {
+  const card = document.getElementById("cost-card");
+  if (!card) return;
+  bindTreatHold(card);
+  card.addEventListener("click", (e) => {
+    if (!treatState.sheet) return;
+    const on = (sel) => e.target.closest(sel);
+    const face = on("[data-tp-face]");
+    const item = on("[data-tp-item]");
+    if ((face || item) && Date.now() - treatState.pressed < 700) {
+      treatState.pressed = 0;
+      return;
+    }
+    if (face) {
+      const brush = treatBrush();
+      return treatTap(face.dataset.tpKey || (brush ? SmashTreats.keyOf(brush) : ""), Number(face.dataset.tpFace));
+    }
+    if (item) {
+      treatState.brush[treatState.sheet.kind] = item.dataset.tpItem;
+      return renderCostCard();
+    }
+    const all = on("[data-tp-all]");
+    if (all) {
+      const it = treatItemOf(SmashTreats.keyOf(treatBrush()));
+      it.who = all.dataset.tpAll === "1" ? Object.fromEntries(treatIds().map((id) => [id, SmashTreats.countOf(it, id) || 1])) : {};
+      return renderCostCard();
+    }
+    if (on("[data-tp-prev]")) return treatFillPrev();
+    if (on("[data-tp-add]")) return openTreatItem();
+  });
+  document.getElementById("btn-tp-view")?.addEventListener("click", () => {
+    const next = treatView() === "rows" ? "pick" : "rows";
+    localStorage.setItem(TREAT_VIEW_KEY, next);
+    trackMonetizationEvent("treats", next);
+    renderCostCard();
+    card.closest(".modal-card")?.scrollTo(0, 0);
+    showToast(next === "rows" ? "Mỗi món một hàng người" : "Chọn món, rồi chạm người");
+  });
+  card.addEventListener("change", (e) => {
+    if (!treatState.sheet || !e.target.matches("[data-tp-payer]")) return;
+    treatDraft().payer = Number(e.target.value) || 0;
+    renderCostCard();
+  });
+  document.getElementById("form-treat-item")?.addEventListener("submit", submitTreatItem);
+  document.getElementById("input-ti-price")?.addEventListener("input", (e) => {
+    formatMoneyField(e.target);
+    syncTreatItem();
+  });
+  document.querySelectorAll('input[name="ti-mode"]').forEach((r) => r.addEventListener("change", syncTreatItem));
 }
 
 async function closeCostRow() {
@@ -33282,7 +33610,6 @@ async function closeCostRow() {
   const c = state.current;
   if (!c) return;
   costState.focus = "";
-  costState.drinkKind = "";
   // After "Chốt" nothing waits for it: what was changed here goes in now.
   if (sdClosed(c.session, c) && costModel(c).pend.length) await costSave();
   else renderCurrentSession();
@@ -33373,8 +33700,9 @@ function sdItemNames(c, kind, memberId) {
   const names = [];
   for (const e of c.expenses || []) {
     if (e.category !== kind || e.split_type !== "itemized") continue;
-    for (const it of e.items || []) {
-      if ((it.participant_ids || []).map(Number).includes(Number(memberId))) names.push(String(it.item_name || "").replace(/\s*×\s*\d+$/, ""));
+    for (const it of SmashTreats.fromItems(e.items)) {
+      const n = SmashTreats.countOf(it, Number(memberId));
+      if (n) names.push(String(it.name || "").replace(/\s*×\s*\d+$/, "") + (n > 1 ? ` × ${n}` : ""));
     }
   }
   return [...new Set(names.filter(Boolean))].join(", ");
@@ -34987,7 +35315,11 @@ function bindSdEvents() {
     if (e.target.closest("[data-sd-stock-step]")) return;
     if (c.session.locked && !e.target.closest("[data-sd-expense]")) return showToast("Buổi này đã khoá — host mở khoá rồi mới sửa được.");
     const exp = e.target.closest("[data-sd-expense]");
-    if (exp) return window.openEditExpense(Number(exp.dataset.sdExpense));
+    if (exp) {
+      const one = (c.expenses || []).find((x) => Number(x.id) === Number(exp.dataset.sdExpense));
+      if (one && isTreatExpense(one) && !c.session.locked) return openTreats(one.category, one);
+      return window.openEditExpense(Number(exp.dataset.sdExpense));
+    }
     if (e.target.closest("[data-sd-add]")) return openAddExpenseSheet();
     if (e.target.closest("[data-sd-reopen]")) return sdReopenCosts();
     const row = e.target.closest("[data-sd-row]");
@@ -35039,7 +35371,8 @@ function bindSdEvents() {
   document.getElementById("sd-collect-more")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-sd-fund]")) openModal("modal-sd-fund");
   });
-  document.getElementById("btn-cost-row-done")?.addEventListener("click", () => closeCostRow());
+  document.getElementById("btn-cost-row-done")?.addEventListener("click", () => (treatState.sheet?.copy ? saveTreats() : closeCostRow()));
+  bindTreats();
   bindShuttlePick();
   bindBatchEdit();
   bindSdPeople();

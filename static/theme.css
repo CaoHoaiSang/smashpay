@@ -7237,10 +7237,6 @@ html[data-theme="dark"] .sd-dock-btn.is-info { background: #262c38; color: #eef2
 html[data-theme="dark"] .sd-changed { background: rgba(255, 196, 77, 0.15); color: #ffe7b3; }
 html[data-theme="dark"] .sd-changed-ico { background: rgba(255, 255, 255, 0.08); }
 /* Đề xuất 3: Ai uống / Ai ăn in the Nước & bánh sheet (everybody picked to start with). */
-.cc-dwho { margin-top: 12px; }
-.cc-dwho-head { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 8px; font-size: 12.5px; font-weight: 800; letter-spacing: 0.02em; text-transform: uppercase; color: var(--text-2); }
-.cc-dwho-head .btn-link-tip { text-transform: none; letter-spacing: 0; font-size: 13px; }
-.cc-dwho-list { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ============================================================
    41. Chuyển dư / thiếu cho thủ quỹ (19/12/2026, mẫu M1–M3)
@@ -8713,3 +8709,98 @@ html[data-theme="dark"] .affiliate-media .affiliate-platform { background: rgba(
 .tournament-recent .tour-recent-btn strong { flex: 1; min-width: 0; }
 
 #modal-debts .section-head p#debts-sub { display: block; }
+
+/* ---------- Bánh, Nước: ai dùng món gì (21/12/2026) ---------- */
+.tp { --on: #fff; }
+.tp-c0 { --c: #ffe9b0; --t: #7a4b00; }
+.tp-c1 { --c: #c4f3e2; --t: #065f46; }
+.tp-c2 { --c: #cfe6ff; --t: #0b4f86; }
+.tp-c3 { --c: #ffd5e8; --t: #8f1d58; }
+.tp-c4 { --c: #e3dcff; --t: #4c2f99; }
+.tp-c5 { --c: #ffdcc8; --t: #8a3a10; }
+html[data-theme="dark"] .tp { --on: #0f1a1c; }
+html[data-theme="dark"] .tp-c0 { --c: rgba(255, 205, 92, 0.2); --t: #ffdf94; }
+html[data-theme="dark"] .tp-c1 { --c: rgba(64, 224, 176, 0.18); --t: #8ff0d0; }
+html[data-theme="dark"] .tp-c2 { --c: rgba(96, 176, 255, 0.2); --t: #a9d5ff; }
+html[data-theme="dark"] .tp-c3 { --c: rgba(255, 120, 180, 0.2); --t: #ffb4d6; }
+html[data-theme="dark"] .tp-c4 { --c: rgba(160, 136, 255, 0.22); --t: #d0c4ff; }
+html[data-theme="dark"] .tp-c5 { --c: rgba(255, 150, 96, 0.2); --t: #ffc6a6; }
+.tp-again {
+  display: flex; align-items: center; gap: 12px; width: 100%; margin: 12px 0 0; padding: 12px 14px;
+  border: 0; border-radius: 20px; background: var(--mint-bg); color: var(--mint-text); font: inherit; text-align: left; cursor: pointer;
+}
+.tp-again:disabled { opacity: 0.5; cursor: default; }
+.tp-again .ico { flex: none; width: 30px; height: 30px; }
+.tp-again > span { min-width: 0; }
+.tp-again b { display: block; font-size: 15px; font-weight: 700; }
+.tp-again small { display: block; margin-top: 1px; font-size: 12.5px; opacity: 0.86; }
+.tp-again i { flex: none; margin-left: auto; padding: 7px 14px; border-radius: 999px; background: var(--group); font-size: 13.5px; font-weight: 700; font-style: normal; }
+.tp-h {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 18px 4px 9px;
+  font-size: 12.5px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; color: var(--text-2);
+}
+.tp-h small { font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.tp-h .sf-link { flex: none; margin: -8px 0; padding: 8px 0 8px 12px; }
+.tp-items { display: flex; flex-wrap: wrap; gap: 11px 8px; }
+.tp-item,
+.tp-face,
+.tp-mini,
+.tp-row-top .tp-tag { cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.tp-item {
+  position: relative; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; height: 40px; padding: 0 14px;
+  border: 2px solid transparent; border-radius: 999px; background: var(--c); color: var(--t); font: inherit; font-size: 14.5px; font-weight: 700; white-space: nowrap;
+}
+.tp-item small { font-size: 12.5px; font-weight: 600; opacity: 0.85; }
+/* On the corner, so a dish does not grow (and push the faces down) with its first person. */
+.tp-item em { position: absolute; top: -9px; right: -3px; display: grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 999px; background: var(--t); color: var(--on); font-size: 12px; font-style: normal; }
+.tp-item.on { border-color: var(--t); box-shadow: 0 5px 14px rgba(8, 60, 48, 0.14); }
+.tp-item.is-add { background: var(--chip); color: var(--text); }
+.tp-faces { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 4px; padding: 16px 8px 14px; border-radius: 24px; background: var(--group); }
+.tp-face,
+.tp-mini { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.tp-face { gap: 5px; }
+/* !important: styles.css shrinks .avatar-sm to 22px on phones */
+.tp-face .avatar-sm { flex: none; width: 52px !important; height: 52px !important; font-size: 16px !important; }
+.tp-mini .avatar-sm { flex: none; width: 36px !important; height: 36px !important; font-size: 12px !important; }
+.tp-face .avatar-sm,
+.tp-mini .avatar-sm { transition: transform 0.12s ease, opacity 0.12s ease; }
+.tp-face:active .avatar-sm,
+.tp-mini:active .avatar-sm { transform: scale(0.92); }
+.tp-face b { max-width: 100%; overflow: hidden; font-size: 14px; font-weight: 650; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
+.tp-face.off .avatar-sm { filter: grayscale(1); opacity: 0.42; }
+.tp-face.off b { color: var(--text-2); }
+.tp-tag {
+  max-width: 100%; overflow: hidden; padding: 3px 8px; border: 0; border-radius: 999px; background: var(--c); color: var(--t);
+  font: inherit; font-size: 11.5px; font-weight: 700; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap;
+}
+.tp-tag.is-none { background: none; color: var(--text-2); font-weight: 600; }
+.tp-hint { margin: 10px 6px 0; font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.tp-empty { margin: 16px 6px 12px; }
+.tp-view { flex: none; height: 38px; margin: 0 10px 0 auto; padding: 0 15px; border: 0; border-radius: 999px; background: var(--chip); color: var(--text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.tp-view.hidden { display: none; }
+.tp-row { margin-top: 10px; padding: 13px 12px 10px; border-radius: 22px; background: var(--group); }
+.tp-row-top { display: flex; align-items: center; gap: 8px; }
+.tp-row-top .tp-tag { min-width: 0; padding: 5px 11px; font-size: 14px; }
+.tp-row-top small { flex: none; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.tp-row-top strong { flex: none; margin-left: auto; font-size: 15px; }
+.tp-minis { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 8px 0; margin-top: 10px; }
+.tp-mini { gap: 3px; min-height: 54px; }
+.tp-mini.off .avatar-sm { filter: grayscale(1); opacity: 0.36; }
+.tp-mini > span:last-child { max-width: 100%; overflow: hidden; font-size: 11px; font-weight: 600; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.tp-mini.off > span:last-child { color: var(--text-2); }
+.tp-mini em {
+  position: absolute; top: -3px; right: 0; display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 999px; background: var(--text); color: var(--group); font-size: 11px; font-weight: 700; font-style: normal;
+}
+.tp-add { margin-top: 12px; }
+.tp-field { cursor: text; }
+.tp-field input {
+  flex: 1 1 0; min-width: 0; height: 44px; padding: 0; border: 0 !important; background: transparent !important; box-shadow: none !important;
+  color: var(--text); font: inherit; font-size: 16px; text-align: right; outline: none;
+}
+.tp-save { margin-top: 14px; }
+.sd-cost-row.is-wrap .ios-text > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+@media (prefers-reduced-motion: reduce) {
+  .tp-face .avatar-sm,
+  .tp-mini .avatar-sm { transition: none; }
+}
