@@ -1594,6 +1594,8 @@ def _ensure_signup_tables(cur) -> None:
     # the registrant's bill). Points at the registrant's entry.
     if "with_entry_id" not in entry_columns:
         cur.execute("ALTER TABLE signup_entries ADD COLUMN with_entry_id INTEGER DEFAULT NULL")
+    if "opened_by" not in columns:  # sha256(device_key)[:16] of the phone that opened the sheet
+        cur.execute("ALTER TABLE signups ADD COLUMN opened_by TEXT NOT NULL DEFAULT ''")
     if "deposit" not in columns:
         cur.execute("ALTER TABLE signups ADD COLUMN deposit INTEGER NOT NULL DEFAULT 0")
     if "deposit_member_id" not in columns:

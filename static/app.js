@@ -254,7 +254,7 @@ async function switchToGroup(groupId) {
   try {
     await enterGroup();
   } catch (err) {
-    showToast(`Không thể tải nhóm: ${err.message}`);
+    showToast(err.groupGone ? err.message : `Không thể tải nhóm: ${err.message}`, "bad");
     openGroupGate();
   }
 }
@@ -266,6 +266,10 @@ function renderGroupSwitcherBadge() {
   if (!btn || !badge) return;
   badge.textContent = String(list.length);
   btn.classList.toggle("hidden", list.length === 0 || !state.group);
+}
+
+function savedRoleText(g) {
+  return g.leader ? "Trưởng nhóm" : g.role === "owner" ? (g.leader === false ? "Phó nhóm" : "Trưởng nhóm") : "Thành viên";
 }
 
 function renderSavedGroupsModalList() {
@@ -291,7 +295,7 @@ function renderSavedGroupsModalList() {
               ${isActive ? `<span class="saved-group-badge-active">Đang dùng</span>` : ""}
             </div>
             <div class="saved-group-meta">
-              <span>${iconImg(isOwner ? "key" : "pairs")} ${g.leader ? "Trưởng nhóm" : isOwner && g.leader === false ? "Phó nhóm" : isOwner ? "Chủ nhóm" : "Thành viên"}</span>
+              <span>${iconImg(isOwner ? "key" : "pairs")} ${g.gone ? "Không còn vào được" : savedRoleText(g)}</span>
             </div>
           </div>
           <button type="button" class="btn-icon-trash" title="Xóa nhóm khỏi danh sách máy này" onclick="event.stopPropagation(); removeSavedGroup(${g.id});">
@@ -316,15 +320,14 @@ function renderGateSavedGroups() {
   section.classList.remove("hidden");
   listContainer.innerHTML = list
     .map((g) => {
-      const isOwner = g.role === "owner";
       return `
         <div class="gate-saved-group-pill" onclick="switchToGroup(${g.id})">
           <div style="min-width:0; flex:1;">
             <span class="gate-saved-group-name">${escapeHtml(g.name)}</span>
-            <span class="muted small" style="margin-left:6px;">(${isOwner ? "Chủ nhóm" : "Thành viên"})</span>
+            <span class="muted small" style="margin-left:6px;">(${g.gone ? "không còn vào được" : savedRoleText(g)})</span>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
-            <span style="color:var(--primary); font-weight:600; font-size:12.5px;">Vào ngay →</span>
+            <span style="color:var(--primary); font-weight:600; font-size:12.5px;">${g.gone ? "Thử lại" : "Vào ngay →"}</span>
             <button type="button" class="btn-icon-trash" style="padding:4px;" title="Xóa nhóm khỏi máy này" onclick="event.stopPropagation(); removeSavedGroup(${g.id});">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
             </button>
@@ -631,8 +634,8 @@ async function apiCall(url, options = {}) {
     if (writing) state.saving = false;
   }
   if (res.status === 401) {
-    dropGroupAccess();
-    throw new Error("Hãy vào nhóm trước.");
+    const why = dropGroupAccess();
+    throw Object.assign(new Error(why || "Hãy vào nhóm trước."), { groupGone: Boolean(why) });
   }
   if (res.status === 409) {
     const errBody = await res.json().catch(() => ({}));
@@ -783,7 +786,21 @@ function closeGroupGate() {
   setAppLocked(!state.group);
 }
 
+// The server no longer knows this phone's key: the group was deleted, or the phone was removed.
+// The saved row stays (marked), so nothing is lost if it was the server's mistake; opening the
+// group again clears the mark (saveGroupRecord). Returns what to tell the person, or "".
+function markGroupGone() {
+  const token = groupToken();
+  const list = getSavedGroups();
+  const row = token ? list.find((g) => g.token === token) : null;
+  if (!row) return "";
+  row.gone = true;
+  localStorage.setItem(SAVED_GROUPS_KEY, JSON.stringify(list));
+  return `Không còn vào được “${row.name}”\nNhóm đã bị xoá, hoặc máy này đã bị gỡ khỏi nhóm`;
+}
+
 function dropGroupAccess() {
+  const gone = markGroupGone();
   localStorage.removeItem(GROUP_TOKEN_KEY);
   stopLiveRefresh();
   state.group = null;
@@ -815,6 +832,7 @@ function dropGroupAccess() {
     window.history.replaceState({}, "", url.pathname + url.search);
   }
   openGroupGate();
+  return gone;
 }
 
 async function enterGroup() {
@@ -850,7 +868,9 @@ async function enterGroup() {
   await Promise.all([loadMembers(), loadSessions(), openRequested]);
   if (!state.current) {
     setSessionView("home");
-    if (state.sessions.length > 0) await loadSessionQuietly(state.sessions[0].id).catch(() => null);
+    const tonight = sdTonight();
+    const quiet = tonight?.kind === "session" ? tonight.s : state.sessions[0];
+    if (quiet) await loadSessionQuietly(quiet.id).catch(() => null);
     else renderCurrentSession();
   }
   renderSessionHome();
@@ -1080,7 +1100,7 @@ function refreshSharePreview() {
   document.getElementById("share-sheet")?.classList.toggle("is-owner-link", owner);
   if (note) {
     note.textContent = owner
-      ? "Ai mở link này cũng thành Trưởng nhóm như bạn. Chỉ dùng cho máy khác của chính bạn. Cần Phó nhóm: mời làm Thành viên rồi nâng quyền ở Máy trong nhóm."
+      ? "Ai mở link này cũng thành Trưởng nhóm như bạn. Chỉ dùng cho máy khác của chính bạn. Cần Phó nhóm: mời làm Thành viên rồi nâng quyền ở Cài đặt → Quyền trong nhóm."
       : "Bạn bè mở link là thấy sẵn mã, hoặc tự gõ mã ở màn Vào nhóm, rồi chờ duyệt.";
   }
 }
@@ -1224,7 +1244,7 @@ function showRequestForm(code, info) {
     if (form) form.classList.add("hidden");
     return;
   }
-  intro.textContent = `Xin vào nhóm ${info.name}. Gõ tên để chủ nhóm nhận ra máy này, rồi chờ duyệt.`;
+  intro.textContent = `Xin vào nhóm ${info.name}. Gõ tên để Trưởng nhóm nhận ra máy này, rồi chờ duyệt.`;
 }
 
 async function presentJoinLink(code) {
@@ -1296,7 +1316,7 @@ function beginJoinWait(claim, groupName, displayName) {
   if (form) form.classList.add("hidden");
   if (wait) {
     wait.classList.remove("hidden");
-    wait.textContent = `Đang chờ chủ nhóm duyệt máy “${displayName}” vào ${groupName}.`;
+    wait.textContent = `Đang chờ Trưởng nhóm duyệt máy “${displayName}” vào ${groupName}.`;
   }
   if (joinTimer) clearInterval(joinTimer);
   joinTimer = setInterval(() => pollJoinClaim(claim), 2000);
@@ -1309,7 +1329,7 @@ async function pollJoinClaim(claim) {
   if (!res.ok) return;
   if (data.group_name && data.display_name && data.status === "pending") {
     const wait = document.getElementById("group-request-wait");
-    if (wait) wait.textContent = `Đang chờ chủ nhóm duyệt máy “${data.display_name}” vào ${data.group_name}.`;
+    if (wait) wait.textContent = `Đang chờ Trưởng nhóm duyệt máy “${data.display_name}” vào ${data.group_name}.`;
   }
   if (data.status === "approved" && data.token) {
     if (joinTimer) clearInterval(joinTimer);
@@ -1317,7 +1337,7 @@ async function pollJoinClaim(claim) {
     localStorage.removeItem(JOIN_CLAIM_KEY);
     stripJoinParam();
     await acceptGroupLogin({ token: data.token });
-    showToast("Chủ nhóm đã duyệt. Bạn đã vào nhóm.");
+    showToast("Đã được duyệt. Bạn đã vào nhóm.");
     return;
   }
   if (data.status === "rejected" || data.status === "revoked") {
@@ -1328,7 +1348,7 @@ async function pollJoinClaim(claim) {
     if (wait) wait.classList.add("hidden");
     const form = document.getElementById("form-join-request");
     if (form) form.classList.remove("hidden");
-    showGroupError(data.status === "rejected" ? "Chủ nhóm chưa cho máy này vào." : "Máy này không còn được vào nhóm.");
+    showGroupError(data.status === "rejected" ? "Trưởng nhóm chưa cho máy này vào." : "Máy này không còn được vào nhóm.");
   }
 }
 
@@ -2610,7 +2630,7 @@ function renderGroupSummary() {
   box.innerHTML = `
     <div class="group-summary-main">
       <strong>${escapeHtml(state.group.name || "Nhóm")}</strong>
-      <span class="muted small">${n} thành viên · ${state.group.role === "owner" ? "bạn là chủ nhóm" : "thành viên"}${groupIsPro() ? " · ⭐ PRO" : ""}</span>
+      <span class="muted small">${n} thành viên · ${state.group.is_leader ? "bạn là Trưởng nhóm" : state.group.role === "owner" ? "bạn là Phó nhóm" : "thành viên"}${groupIsPro() ? " · ⭐ PRO" : ""}</span>
     </div>
     <div class="group-summary-actions">
       <button type="button" class="btn btn-primary" data-group-act="invite">Mời bạn</button>
@@ -3875,7 +3895,7 @@ function leagueMineHtml(mine, board) {
       : `<div class="league-join"><p>Bảng chung chỉ hiện <strong>tên nhóm và số tổng</strong> (buổi, % đi đều, % trả đúng hạn), không có tên ai. Rời bảng lúc nào cũng được.</p>
          <button type="button" class="btn btn-primary btn-sm" data-league-join="1">Cho nhóm lên bảng chung</button></div>`;
   } else if (!mine.joined) {
-    join = `<p class="muted small">Nhóm chưa lên bảng chung. Chủ nhóm bấm ở đây để tham gia.</p>`;
+    join = `<p class="muted small">Nhóm chưa lên bảng chung. Trưởng nhóm bấm ở đây để tham gia.</p>`;
   }
   const history = (mine.awards || []).length
     ? `<p class="league-history">${iconImg("tube", "ico")} Đã nhận: ${mine.awards
@@ -4353,7 +4373,9 @@ async function initApp() {
       openFundFromPush();
       setTimeout(() => maybeOfferInstall("open"), 9000);
       return;
-    } catch (_) {}
+    } catch (err) {
+      if (err?.groupGone) showToast(err.message, "bad");
+    }
   }
   if (localStorage.getItem(JOIN_CLAIM_KEY)) {
     await openGroupGate();
@@ -8299,6 +8321,7 @@ function openSignupCreate() {
   const iso = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
   const last = signupState.list[signupState.list.length - 1];
   document.getElementById("input-signup-date").value = iso;
+  document.getElementById("input-signup-date").min = localIsoDate();
   const startClock = (last?.starts_at || "").split(" ")[1] || "19:00";
   document.getElementById("input-signup-time").value = startClock;
   // The end time too (17/12/2026): last sheet's, else 2 hours after the start.
@@ -9431,7 +9454,7 @@ function renderSignupManage() {
           : ""
       }
       ${
-        e.paid && !s.session_id
+        !s.can_manage || (e.paid && !s.session_id)
           ? "" // B40: a name with a deposit stays until the deposit is refunded and unticked
           : `<button type="button" class="btn btn-ghost btn-xs" data-signup-remove="${e.id}" aria-label="Xóa ${escapeHtml(e.name)}">Xóa</button>`
       }
@@ -9482,7 +9505,9 @@ function renderSignupManage() {
   } else {
     depositBox = "";
   }
-  const fresh = signupFreshPromotions(s);
+  // 21/12/2026: run by Trưởng / Phó nhóm and the phone that opened it; other phones read it.
+  const host = Boolean(s.can_manage);
+  const fresh = host ? signupFreshPromotions(s) : [];
   const promoBox = fresh.length
     ? `<div class="signup-promo-box">
         ${iconImg("megaphone", "signup-promo-ico")}
@@ -9492,6 +9517,8 @@ function renderSignupManage() {
     : "";
   const sessionBtn = s.session_id
     ? `<button type="button" class="btn btn-secondary sf-submit" onclick="openSession(${s.session_id}); closeModal('modal-signup-manage')">Mở buổi đã tạo</button>`
+    : !host
+    ? ""
     : s.going.length
     ? `<button type="button" class="btn btn-secondary sf-submit" data-signup-session>Tạo buổi chơi với ${s.going.length} người</button>`
     : `<button type="button" class="btn btn-secondary sf-submit" disabled>Tạo buổi chơi từ danh sách</button>
@@ -9512,7 +9539,10 @@ function renderSignupManage() {
         : ""
     }
     ${courtOffersHtml(s)}
-    <div class="sf-h">Việc với lịch này</div>
+    ${
+      !host
+        ? ""
+        : `<div class="sf-h">Việc với lịch này</div>
     <div class="sf-group">
       ${
         s.status === "open" && !s.session_id
@@ -9539,9 +9569,10 @@ function renderSignupManage() {
         <input type="checkbox" class="sf-switch" data-signup-repeat ${s.repeat_weekly ? "checked" : ""} />
       </label>
       ${signupNextRowHtml(s)}
-    </div>
+    </div>`
+    }
     ${
-      s.session_id
+      s.session_id || !host
         ? ""
         : `<div class="sf-group sf-folds">
           <details class="sf-fold" data-fold="vibe" ${signupState.vibeOpen ? "open" : ""}>
@@ -9591,7 +9622,7 @@ function renderSignupManage() {
         <button type="submit" class="sf-act">Thêm</button>
       </form>
     </div>
-    <button type="button" class="sf-link sf-danger" data-signup-delete>Xóa lịch này</button>
+    ${host ? `<button type="button" class="sf-link sf-danger" data-signup-delete>Xóa lịch này</button>` : ""}
     <div class="modal-footer sf-foot">
       <button type="button" class="btn btn-primary sf-submit" data-signup-share>Gửi link vào Zalo</button>
       ${sessionBtn}
@@ -12497,7 +12528,7 @@ function renderPublicSignup(highlightId = 0) {
             ${signupProfileHtml(s)}
             ${signupFriendsHtml()}
           </form>`
-        : `<p class="warning-banner">Lịch này đã đóng đăng ký.</p>`
+        : `<p class="warning-banner">${s.past ? "Buổi này đã qua. Hỏi trưởng nhóm link buổi tới nhé." : "Lịch này đã đóng đăng ký."}</p>`
     }
     ${signupPromiseHtml(s, mine)}
     <h4 class="signup-sub">Đã đăng ký (${s.going.length}${s.slots ? `/${s.slots}` : ""})</h4>
@@ -22242,7 +22273,7 @@ function renderAskCard() {
   const opts = ASK_ANSWERS.map(([k, t]) => `<button type="button" class="${askState.pick === k ? "on" : ""}" data-ask-answer="${k}" aria-pressed="${askState.pick === k}">${askState.pick === k ? "✓ " : ""}${t}</button>`).join("");
   const chips = ASK_BENEFITS.map(([k, t]) => `<button type="button" class="${askState.benefit === k ? "on" : ""}" data-ask-benefit="${k}" aria-pressed="${askState.benefit === k}">${askState.benefit === k ? "✓ " : ""}${t}</button>`).join("");
   box.innerHTML = `
-    <div class="ask-top"><span class="ask-ico">${iconImg("chat-lilac", "")}</span><span class="sd-kick">Một câu hỏi · chỉ hỏi một lần</span><button type="button" class="ask-x" data-ask-later aria-label="Để sau">×</button></div>
+    <div class="ask-top"><span class="ask-ico">${iconImg("chat-lilac", "")}</span><span class="sd-kick">Một câu hỏi · trả lời một lần</span><button type="button" class="ask-x" data-ask-later aria-label="Để sau">×</button></div>
     <b class="ask-q">Nếu không thể dùng SmashPay nữa, bạn sẽ thấy thế nào?</b>
     <div class="ask-opts">${opts}</div>
     ${
@@ -30711,7 +30742,9 @@ function renderTopMe() {
   const btn = document.getElementById("btn-top-me");
   if (!btn) return;
   const acc = loginState.account;
-  const show = loginAvailable() && (Boolean(state.group) || Boolean(acc));
+  // Giao diện, Thông báo, Cài app live behind this button (T1–T4), so it shows with no log-in
+  // provider too; openPfMore then leaves the "Đăng nhập" box out.
+  const show = Boolean(state.group) || Boolean(acc);
   btn.classList.toggle("hidden", !show);
   document.body.classList.toggle("has-top-me", show);
   // Logged in: Giao diện and Cài app live in the profile's "Cài đặt của bạn" (E2), not in Nhóm.
@@ -30722,7 +30755,7 @@ function renderTopMe() {
   if (!acc) {
     btn.classList.remove("has-ring");
     face.innerHTML = TOP_ME_GUEST;
-    btn.setAttribute("aria-label", "Đăng nhập để có hồ sơ của bạn");
+    btn.setAttribute("aria-label", "Cài đặt của bạn");
     return;
   }
   btn.setAttribute("aria-label", "Hồ sơ của tôi");
@@ -31329,17 +31362,21 @@ function openPfMore() {
           : ""
       }
     </div>
-    <p class="pfm-note">Ba mục này <b>chỉ ở máy này</b>: đổi điện thoại, đổi trình duyệt thì đặt lại. Không theo nhóm, không theo tài khoản.</p>`;
+    <p class="pfm-note">Các mục này <b>chỉ ở máy này</b>: đổi điện thoại, đổi trình duyệt thì đặt lại. Không theo nhóm, không theo tài khoản.</p>`;
   const head = `<div class="avp-head"><span></span><h3 id="pfs-title">Cài đặt của bạn</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>`;
   if (!loginState.account) {
     // T1: a phone that is not logged in — log in (optional) + this phone's settings
     document.getElementById("pfs-body").innerHTML = `${head}
-    <div class="pfm-login">
+    ${
+      !loginAvailable()
+        ? ""
+        : `<div class="pfm-login">
       <span class="pfm-login-ico" aria-hidden="true">${TOP_ME_GUEST}</span>
       <div><b>Chưa đăng nhập</b><p>Đăng nhập để có hồ sơ, giữ tên của bạn trong nhóm, mở lại nhóm trên máy khác.</p>
       <button type="button" class="btn btn-primary btn-sm" data-pfm="login">Đăng nhập</button></div>
     </div>
-    <p class="pfm-free">Trả tiền, xem nhóm, nhận thông báo <b>không cần đăng nhập</b>.</p>
+    <p class="pfm-free">Trả tiền, xem nhóm, nhận thông báo <b>không cần đăng nhập</b>.</p>`
+    }
     ${machine}`;
     openModal("modal-pf-story");
     trackMonetizationEvent("profile_view", "settings_guest");
@@ -32278,11 +32315,12 @@ function sdSignupRowHtml(s) {
   const time = String(s.starts_at || "").split(" ")[1] || "";
   const going = (s.going || []).length;
   const fresh = signupFreshPromotions(s).length;
+  const past = day && day < sdVnDate(0); // the evening is over: no link to send, only "Tạo buổi"
   const sub = [
     `${going}${s.slots ? `/${s.slots}` : ""} đã ghi tên`,
     (s.waitlist || []).length ? `${s.waitlist.length} chờ` : "",
     s.repeat_weekly ? "lặp hằng tuần" : "",
-    open ? "" : "đã đóng",
+    !open ? "đã đóng" : past ? "đã qua, chưa tạo buổi" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -32294,7 +32332,7 @@ function sdSignupRowHtml(s) {
         }${keoPendingPill(s)}</small></span>
       </button>
       ${
-        open
+        open && !past
           ? `<button type="button" class="sd-chipbtn" data-signup-send="${s.id}">Gửi link</button>`
           : `<span class="ios-chev" aria-hidden="true">›</span>`
       }
@@ -34134,7 +34172,7 @@ const GROUP_FEATURES = [
   ["Tiền buổi chơi", [["parking", "Gửi xe", "ticket", "is-amber"], ["guest_fee", "Khách vãng lai trả giá riêng", "scorecard", "is-lilac"], ["stock", "Kho cầu (mua theo ống)", "tube", "is-mint"], ["buy", "Mua cầu ở sân", "", "is-sky"], ["round", "Làm tròn tiền chuyển", "piggy", "is-rose", "Mỗi người chuyển số chẵn nghìn"]]],
   ["Tiền chung", [["fund", "Quỹ nhóm", "piggy", "is-rose"], ["passes", "Thẻ 10 buổi · gói tháng", "calendar", "is-sky"], ["deposit", "Cọc giữ chỗ", "shield", "is-amber"], ["autopay", "Tự đánh dấu khi tiền về", "autopay", "is-mint"]]],
   ["Trên sân", [["ranking", "Xếp hạng & chia cặp", "pairs", "is-lilac"], ["tournaments", "Giải đấu", "medal", "is-amber"]]],
-  // Đợt 2 (mockup I1): on unless the group turns it off; only ever summed with ≥ 10 other groups.
+  // Đợt 2 (mockup I1): off until the group turns it on; only ever summed with ≥ 10 other groups.
   ["Góp cho SmashPay", [["share_data", "Góp số liệu ẩn danh", "chart", "is-sky", "Giá và loại cầu nhóm mua, số quả mỗi buổi. Chỉ cộng gộp với ít nhất 10 nhóm khác — không có tên nhóm, tên người."]]],
 ];
 const featureState = { groupId: null, data: null, busy: false };
@@ -34215,7 +34253,7 @@ async function renderFeaturesPage() {
     box.innerHTML =
       subpageHead("Nhóm dùng những gì", "Tắt mục nào thì cả nhóm không thấy mục đó") +
       sportsSectionHtml(can) +
-      GROUP_FEATURES.map(
+      GROUP_FEATURES.filter(([, rows]) => rows[0][0] !== "share_data" || shareDataAsked()).map(
         ([title, rows]) => `<div class="ios-sec sd-sec"><span>${escapeHtml(title)}</span></div><div class="ios-list">${rows
           .map(([key, label, icon, tone, sub]) => {
             const on = groupFeatureOn(key);
@@ -34228,7 +34266,7 @@ async function renderFeaturesPage() {
                 ? shareDataMoreHtml()
                 : "";
             return `<label class="ios-row gs-row${sub ? " has-sub" : ""}"><span class="ios-ico ${tone}">${art}</span>
-              <span class="ios-text"><b>${escapeHtml(label)}${key === "deposit" ? ` <span class="gs-pro">PRO</span>` : ""}${key === "share_data" && fresh ? ` <span class="gs-new">MỚI</span>` : ""}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>
+              <span class="ios-text"><b>${escapeHtml(label)}${key === "deposit" && signupDepositLocked() ? ` <span class="gs-pro">PRO</span>` : ""}${key === "share_data" && fresh ? ` <span class="gs-new">MỚI</span>` : ""}</b>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</span>
               <input type="checkbox" class="sf-switch gs-switch" data-feature="${key}" ${on ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(label)}" /></label>${more}`;
           })
           .join("")}</div>`
@@ -34236,7 +34274,7 @@ async function renderFeaturesPage() {
       (can ? "" : `<p class="gs-note">Chỉ Trưởng nhóm, Phó nhóm đổi được.</p>`);
   };
   draw();
-  markShareDataSeen();
+  if (shareDataAsked()) markShareDataSeen();
   await Promise.all([loadGroupFeatures(), loadPriceBook()]);
   if (box.dataset.kind === "features" && !box.classList.contains("hidden")) draw();
 }
@@ -34367,7 +34405,7 @@ function renderRoleSheet() {
     "Phó nhóm",
     "thêm người, ghi chi phí, chốt và thu tiền, quỹ, kho cầu, lịch ghi tên"
   )}</div>
-    <div class="sd-sumbox"><b>Chỉ Trưởng nhóm:</b> đổi quyền, mã chủ nhóm, ai nhận tiền (thủ quỹ, cọc, lệ phí giải), SePay, PRO, xoá nhóm.</div>
+    <div class="sd-sumbox"><b>Chỉ Trưởng nhóm:</b> đổi quyền, mã chủ nhóm, ai nhận tiền (thủ quỹ, cọc, lệ phí giải), SePay${state.monetization?.pro ? ", PRO" : ""}, xoá nhóm.</div>
     <button type="button" class="btn btn-secondary sf-submit gs-transfer" data-role-transfer>Chuyển Trưởng nhóm cho ${escapeHtml(d.label)} ›</button>`;
 }
 
@@ -34602,7 +34640,7 @@ function openLeaderOffer() {
       <small>${escapeHtml(state.group?.name || "")}</small>
       <h3 id="lo-title">${escapeHtml(o.from_label)} chuyển Trưởng nhóm cho bạn</h3>
     </div>
-    <div class="sd-sumbox"><b>Trưởng nhóm:</b> đổi quyền trong nhóm, giữ mã chủ nhóm, chọn ai nhận tiền (thủ quỹ, cọc, lệ phí giải), SePay, PRO, xoá nhóm.</div>
+    <div class="sd-sumbox"><b>Trưởng nhóm:</b> đổi quyền trong nhóm, giữ mã chủ nhóm, chọn ai nhận tiền (thủ quỹ, cọc, lệ phí giải), SePay${state.monetization?.pro ? ", PRO" : ""}, xoá nhóm.</div>
     <p class="lg-lead">Nhận xong, mã chủ nhóm đổi mới — app mở mã mới để bạn lưu. ${escapeHtml(o.from_label)} ${
       o.after === "leave" ? "rời nhóm" : o.after === "member" ? "thành Thành viên" : "ở lại làm Phó nhóm"
     }.</p>`;
@@ -37420,8 +37458,14 @@ function shareDataMoreHtml() {
     <span class="ios-text"><b>SmashPay làm gì với số liệu này</b><small>Báo cáo giá cầu chung cho các hãng · đọc đủ ở Quyền riêng tư</small></span><span class="ios-chev" aria-hidden="true">›</span></a>`;
 }
 
+// The report is off until a lawyer has read it (features.market_report): nothing to ask for then.
+// A group that already said yes keeps the row, to be able to stop.
+function shareDataAsked() {
+  return Boolean(state.monetization?.features?.market_report) || groupFeatureOn("share_data");
+}
+
 function shareDataBellItems() {
-  if (!state.group || !sdIsOwner() || shareDataSeen()) return [];
+  if (!state.group || !sdIsOwner() || shareDataSeen() || !shareDataAsked()) return [];
   return [
     {
       section: "news",
@@ -37429,7 +37473,9 @@ function shareDataBellItems() {
       icon: "chart",
       tone: "sky",
       label: "Mới: Góp số liệu ẩn danh",
-      sub: "Nhóm đang góp giá và loại cầu (ẩn danh) cho báo cáo chung · tắt được",
+      sub: groupFeatureOn("share_data")
+        ? "Nhóm đang góp giá và loại cầu (ẩn danh) cho báo cáo chung · tắt được"
+        : "Đang tắt · nhóm muốn góp giá và loại cầu (ẩn danh) thì bật",
       run: () => {
         markShareDataSeen();
         switchTab("members");

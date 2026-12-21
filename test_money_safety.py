@@ -230,9 +230,11 @@ def test_a_deposit_is_the_hosts_to_set():
         # Nor can it move the deposit to another account or change the amount.
         assert client.patch(f"/api/signups/{sheet['id']}", headers=_auth(member), json={"deposit_member_id": lan}).status_code == 403
         assert client.patch(f"/api/signups/{sheet['id']}", headers=_auth(member), json={"deposit": 500000}).status_code == 403
-        # It still closes the sheet, and sending the deposit back unchanged is not a change.
-        assert client.patch(f"/api/signups/{sheet['id']}", headers=_auth(member), json={"status": "closed"}).status_code == 200
-        assert client.patch(f"/api/signups/{sheet['id']}", headers=_auth(member), json={"status": "open", "deposit": 50000, "deposit_member_id": hoang}).status_code == 200
+        # Nor run it at all (21/12/2026): the sheet is the leader's.
+        assert client.patch(f"/api/signups/{sheet['id']}", headers=_auth(member), json={"status": "closed"}).status_code == 403
+        # Sending the deposit back unchanged is not a change.
+        same = {"status": "open", "deposit": 50000, "deposit_member_id": hoang}
+        assert client.patch(f"/api/signups/{sheet['id']}", headers=_auth(token), json=same).status_code == 200
 
 
 def test_paid_deposits_cannot_be_lost_or_moved():

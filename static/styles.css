@@ -18879,6 +18879,18 @@ button.ck-row {
   flex-shrink: 1;
   min-width: 0;
 }
+/* A long name wraps its badge under it instead of sliding under the buttons (21/12/2026). */
+.member-card .member-name-wrap {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.member-card .member-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* The bank line: the icon keeps its size, the text ends in … instead of being cut. */
 .member-bank-info > svg {
   flex: 0 0 auto;

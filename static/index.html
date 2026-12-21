@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.64" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.64" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.64" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.64" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.65" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.65" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.65" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.65" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -71,14 +71,14 @@
         <p id="group-request-intro"></p>
         <form id="form-join-request">
           <label for="group-request-name">Tên của bạn</label>
-          <input id="group-request-name" type="text" maxlength="40" placeholder="Để chủ nhóm nhận ra máy này" required />
+          <input id="group-request-name" type="text" maxlength="40" placeholder="Để Trưởng nhóm nhận ra máy này" required />
           <button class="btn btn-primary btn-gradient" type="submit">Xin vào nhóm</button>
         </form>
         <p id="group-request-wait" class="hidden"></p>
       </div>
       <form id="form-join-group">
         <label for="group-join-code">Mã mời hoặc mã chủ</label>
-        <input id="group-join-code" type="text" maxlength="24" placeholder="Mã mời thì chờ duyệt. Mã chủ vào thẳng." required autocapitalize="characters" autocomplete="off" />
+        <input id="group-join-code" type="text" maxlength="24" placeholder="Gõ hoặc dán mã vào đây" required autocapitalize="characters" autocomplete="off" />
         <div class="gate-join-btns">
           <button class="btn btn-secondary" type="submit">Tiếp tục</button>
           <!-- W1: the camera of an iPhone opens Safari, not the installed app — scan here instead -->
@@ -88,7 +88,7 @@
       <div class="group-divider">hoặc</div>
       <div class="group-gate-sb-box">
         <button id="btn-gate-to-scoreboard" class="btn btn-gate-sb" type="button">
-          🏸 Dùng ngay Bảng điểm thi đấu (không cần nhóm)
+          <img class="ico" src="/static/img/icons/scorecard.svg" alt="" aria-hidden="true" /> <span>Mở Bảng điểm (không cần nhóm)</span>
         </button>
         <button type="button" class="btn btn-gate-advisor" data-open-advisor="gate">
           <img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /> Tư vấn chọn vợt &amp; luật cầu lông
@@ -509,7 +509,7 @@
               <div class="group-details">
                 <div class="group-title-row">
                   <strong id="group-bar-name" class="group-title">Nhóm của tôi</strong>
-                  <span id="group-bar-role" class="badge group-role-badge">Chủ nhóm</span>
+                  <span id="group-bar-role" class="badge group-role-badge">Trưởng nhóm</span>
                   <span id="group-bar-pro" class="badge group-pro-badge hidden" title="Nhóm đang dùng gói PRO">⭐ PRO</span>
                 </div>
                 <p class="group-sub-text">Mã nhóm <b id="group-bar-id">#—</b> · đọc số này khi nhờ SmashPay hỗ trợ</p>
@@ -517,7 +517,7 @@
             </div>
             <div class="group-header-actions">
               <button id="btn-open-switch-group" class="btn btn-secondary btn-xs btn-switch-group hidden" type="button" title="Chuyển sang nhóm khác">
-                🔄 Đổi nhóm (<span id="saved-groups-badge">1</span>)
+                <span>Đổi nhóm (<span id="saved-groups-badge">1</span>)</span>
               </button>
               <button id="btn-leave-group" class="btn btn-ghost-danger btn-xs btn-leave-trigger" type="button" title="Rời nhóm trên thiết bị này">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -3420,7 +3420,7 @@
           <input type="checkbox" id="input-match-friendly" class="sf-switch" />
         </label>
         <div id="save-match-error" class="warning-banner hidden"></div>
-        <p class="muted small save-match-note">Ai cũng bắt đầu 1000 điểm. Thắng đội mạnh hơn được cộng nhiều hơn. Chủ nhóm có thể xóa trận lưu nhầm.</p>
+        <p class="muted small save-match-note">Ai cũng bắt đầu 1000 điểm. Thắng đội mạnh hơn được cộng nhiều hơn. Trưởng nhóm, Phó nhóm xóa được trận lưu nhầm.</p>
         <div class="modal-footer sf-foot">
           <button type="submit" class="btn btn-primary sf-submit" id="btn-save-match-submit">Lưu kết quả</button>
         </div>
@@ -3815,9 +3815,9 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.64"></script>
-  <script src="/static/taste.js?v=5.64"></script>
-  <script src="/static/pickleball.js?v=5.64"></script>
-  <script src="/static/app.js?v=5.64"></script>
+  <script src="/static/vietqr.js?v=5.65"></script>
+  <script src="/static/taste.js?v=5.65"></script>
+  <script src="/static/pickleball.js?v=5.65"></script>
+  <script src="/static/app.js?v=5.65"></script>
 </body>
 </html>

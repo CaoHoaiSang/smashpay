@@ -27,6 +27,7 @@ sign up; only the organiser's view shows them, with off_level set for anyone out
 wanted range. The recruit post (image + text) is drawn in the browser from these fields.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -45,7 +46,7 @@ from price_book import MAX_COURTS
 import api.cost_lock as cost_lock
 import api.pay_marks as pay_marks
 from api import routes_passport
-from api.deps import _client_ip, _signup_entry_limiter, ensure_leader, login_account_id, require_access, require_owner
+from api.deps import _client_ip, _signup_entry_limiter, ensure_leader, login_account_id, login_required_error, require_access, require_owner
 from api.ledger import _load_session_full
 from api.paycodes import deposit_codes
 from api.routes_pro import _selling
@@ -73,6 +74,13 @@ TOKEN_ALPHABET = string.ascii_uppercase + string.digits
 TOKEN_RE = re.compile(r"^[A-Z0-9]{6,16}$")
 # Sheets stay in the group's list until two days after the evening.
 KEEP_DAYS = 2
+# A sheet nobody turned into an evening: a week after its day it stops taking room in "Cần làm"
+# and in the MAX_OPEN count (a session that old is locked for money edits as well).
+STALE_DAYS = 7
+# 21/12/2026: a sheet is run (seats, price, who is on it, deleting it) by Trưởng / Phó nhóm and the
+# phone that opened it. Any member phone could delete the leader's sheet with strangers on it.
+# Everyone in the group still opens a sheet of their own, adds a name and sends the link.
+SHEET_NOT_YOURS = "Lịch này do Trưởng nhóm, Phó nhóm hoặc người mở lịch quản lý."
 MAX_OPEN = 10
 
 
@@ -178,8 +186,33 @@ LATE_CANCEL_DAYS = 30  # Late give-ups and no-shows stop counting after 30 days.
 MARK_FIELDS = {"late_cancel": "late", "no_show": "no_show", "early_cancel": "early"}
 
 
+def _is_past(signup) -> bool:
+    """The evening was yesterday or earlier."""
+    day = _sheet_date(signup)
+    return day is not None and day < today_vn()
+
+
 def _is_owner(access: Dict[str, Any]) -> bool:
     return access.get("role") == "owner"
+
+
+def _phone_of(access: Dict[str, Any]) -> str:
+    key = str(access.get("device_key") or "")
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16] if key else ""
+
+
+def _runs_sheet(access: Dict[str, Any], signup) -> bool:
+    if _is_owner(access):
+        return True
+    mine = _phone_of(access)
+    return bool(mine) and mine == (signup["opened_by"] or "")
+
+
+def _ensure_runs(access: Dict[str, Any], signup) -> None:
+    if not _runs_sheet(access, signup):
+        if access.get("host_needs_login"):
+            raise login_required_error()
+        raise HTTPException(status_code=403, detail=SHEET_NOT_YOURS)
 
 
 def _now_text() -> str:
@@ -415,8 +448,10 @@ def _crowd_by_name(cur, group_id: int) -> Dict[str, Dict[str, Any]]:
     return {name_key(r["name"]): rated[int(r["id"])] for r in cur.fetchall()}
 
 
-def _group_view(cur, signup, owner: bool = False) -> Dict[str, Any]:
+def _group_view(cur, signup, access: Dict[str, Any]) -> Dict[str, Any]:
     view = _public_view(cur, signup)
+    owner = _is_owner(access)
+    view["can_manage"] = _runs_sheet(access, signup)
     # Gender and level are for the organiser only: the public page never lists them per person.
     lists = _entries(cur, dict(signup))
     extra = {e["id"]: e for e in lists["going"] + lists["waitlist"]}
@@ -629,7 +664,10 @@ def _create_next(cur, signup):
     )
     next_id = int(cur.lastrowid)
     cur.execute("UPDATE signups SET next_id = ? WHERE id = ?", (next_id, signup["id"]))
-    cur.execute("UPDATE signups SET end_time = ?, partner_id = ? WHERE id = ?", (_end_of(signup), _partner_of(signup), next_id))
+    cur.execute(
+        "UPDATE signups SET end_time = ?, partner_id = ?, opened_by = ? WHERE id = ?",
+        (_end_of(signup), _partner_of(signup), signup["opened_by"] or "", next_id),
+    )
     _reprice(cur, signup, next_id, new_day, time_part.strip())
     cur.execute("SELECT * FROM signups WHERE id = ?", (next_id,))
     return cur.fetchone()
@@ -810,6 +848,16 @@ def list_signups(access: Dict[str, Any] = Depends(require_access)):
         )
         for row in cur.fetchall():
             _roll_weekly(cur, row)
+        # Left open long after its evening: closed, unless it holds deposits somebody paid
+        # (this line is the only trace of that money until it goes into an evening).
+        cur.execute(
+            """
+            UPDATE signups SET status = 'closed'
+            WHERE group_id = ? AND status = 'open' AND session_id IS NULL AND substr(starts_at, 1, 10) < ?
+              AND NOT EXISTS (SELECT 1 FROM signup_entries e WHERE e.signup_id = signups.id AND COALESCE(e.paid_amount, 0) > 0)
+            """,
+            (access["group_id"], (today_vn() - timedelta(days=STALE_DAYS)).isoformat()),
+        )
         cur.execute(
             """
             SELECT * FROM signups
@@ -819,7 +867,7 @@ def list_signups(access: Dict[str, Any] = Depends(require_access)):
             """,
             (access["group_id"], since),
         )
-        return [_group_view(cur, row, _is_owner(access)) for row in cur.fetchall()]
+        return [_group_view(cur, row, access=access) for row in cur.fetchall()]
 
 
 @router.post("/api/signups", status_code=201)
@@ -866,6 +914,7 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
             ),
         )
         signup_id = int(cur.lastrowid)
+        cur.execute("UPDATE signups SET opened_by = ? WHERE id = ?", (_phone_of(access), signup_id))
         if end_time:
             cur.execute("UPDATE signups SET end_time = ? WHERE id = ?", (end_time, signup_id))
         plan = clean_plan(payload.price_plan)
@@ -877,13 +926,14 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
 
             cur.execute("UPDATE signups SET partner_id = ? WHERE id = ?", (routes_courts.place_id(cur, payload.partner_id), signup_id))
         record_monetization_event(cur, "signup_create", "deposit" if deposit else "", group_id=access["group_id"])
-        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]), _is_owner(access))
+        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]), access=access)
 
 
 @router.patch("/api/signups/{signup_id}")
 def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
+        _ensure_runs(access, row)
         waiting = _waiting_ids(cur, row)
         status = payload.status or row["status"]
         slots = payload.slots if payload.slots is not None else row["slots"]
@@ -957,7 +1007,7 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
                 (routes_courts.place_id(cur, payload.partner_id) if payload.partner_id else None, signup_id),
             )
         _promote(cur, row, waiting)
-        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]), _is_owner(access))
+        return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]), access=access)
 
 
 @router.post("/api/signups/{signup_id}/next", status_code=201)
@@ -965,16 +1015,18 @@ def next_week_signup(signup_id: int, access: Dict[str, Any] = Depends(require_ac
     """Copy a sheet to the same weekday next week (or return the copy made before)."""
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
+        _ensure_runs(access, row)
         nxt = _create_next(cur, row)
         if nxt is None:
             raise HTTPException(status_code=409, detail="Nhóm đang mở 10 lịch đăng ký. Đóng bớt lịch cũ trước nhé.")
-        return _group_view(cur, nxt, _is_owner(access))
+        return _group_view(cur, nxt, access=access)
 
 
 @router.delete("/api/signups/{signup_id}")
 def delete_signup(signup_id: int, access: Dict[str, Any] = Depends(require_access)):
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
+        _ensure_runs(access, row)
         people, total = _paid_deposits(cur, signup_id) if not row["session_id"] else (0, 0)
         if people:
             # Deleting the sheet would wipe who paid and make the public link 404.
@@ -996,7 +1048,7 @@ def add_signup_entry_by_group(signup_id: int, payload: SignupEntryIn, access: Di
         result = _add_entry(cur, row, payload.name, "", payload.gender, payload.level)
         if payload.companions and not result["duplicate"]:
             _add_companions(cur, row, result["entry_id"], payload.companions, "")
-        return _group_view(cur, row, _is_owner(access))
+        return _group_view(cur, row, access=access)
 
 
 @router.delete("/api/signups/{signup_id}/entries/{entry_id}")
@@ -1006,6 +1058,7 @@ def remove_signup_entry(
     """late=1: the owner removes someone who told them after the deadline (goes in the book)."""
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
+        _ensure_runs(access, row)
         waiting = _waiting_ids(cur, row)
         cur.execute("SELECT name, paid_amount FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
         entry = cur.fetchone()
@@ -1020,7 +1073,7 @@ def remove_signup_entry(
             _record_mark(cur, row, entry_id, entry["name"], "late_cancel", hours_before_start(row["starts_at"]))
         cur.execute("DELETE FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
         _promote(cur, row, waiting)
-        return _group_view(cur, row, _is_owner(access))
+        return _group_view(cur, row, access=access)
 
 
 def _ensure_deposit_marker(cur, access: Dict[str, Any], account_id, row) -> None:
@@ -1066,7 +1119,7 @@ def mark_signup_paid(
         )
         if payload.paid:
             record_monetization_event(cur, "signup_deposit", "paid", group_id=access["group_id"])
-        return _group_view(cur, row, _is_owner(access))
+        return _group_view(cur, row, access=access)
 
 
 def _checked_in_keys(cur, signup):
@@ -1108,7 +1161,7 @@ def mark_no_show(signup_id: int, entry_id: int, payload: SignupNoShowIn, access:
             record_monetization_event(cur, "reliability", "no_show", group_id=access["group_id"])
         elif not payload.no_show and existing:
             cur.execute("DELETE FROM reliability_marks WHERE id = ?", (existing["id"],))
-        return _group_view(cur, row, True)
+        return _group_view(cur, row, access=access)
 
 
 @router.post("/api/reliability/marks/{mark_id}/remove")
@@ -1250,7 +1303,7 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             row = _signup_for_group(cur, signup_id, group_id)
             nxt = _create_next(cur, row)
             if nxt is not None:
-                next_view = _group_view(cur, nxt, _is_owner(access))
+                next_view = _group_view(cur, nxt, access=access)
     return {
         "session": full,
         "new_members": added,
@@ -1317,7 +1370,11 @@ def _public_signup(cur, token: str):
 @router.get("/api/public/signups/{token}")
 def public_signup(token: str):
     with db_cursor() as cur:
-        return _public_view(cur, _public_signup(cur, token))
+        row = _public_signup(cur, token)
+        view = _public_view(cur, row)
+        if _is_past(row):
+            view.update(status="closed", past=True)
+        return view
 
 
 @router.post("/api/public/signups/{token}/entries", status_code=201)
@@ -1326,6 +1383,8 @@ def public_add_entry(token: str, payload: SignupEntryIn, request: Request):
         row = _public_signup(cur, token)
         if row["status"] != "open":
             raise HTTPException(status_code=409, detail="Lịch này đã đóng đăng ký.")
+        if _is_past(row):
+            raise HTTPException(status_code=409, detail="Buổi này đã qua, không ghi tên được nữa. Hỏi trưởng nhóm link buổi tới nhé.")
         if not _signup_entry_limiter.hit(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Máy này đã đăng ký nhiều tên trong 1 giờ. Thử lại sau.")
         result = _add_entry(cur, row, payload.name, payload.device_key, payload.gender, payload.level)

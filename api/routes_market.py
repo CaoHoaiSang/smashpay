@@ -5,7 +5,7 @@ Site owner only:
 - GET /api/admin/market-report.csv?month= — the same, Excel-ready (UTF-8 BOM, shown cells only).
 - GET /api/admin/market-report/print?month= — a printable page to save as PDF for a brand.
 
-Only groups with "Góp số liệu ẩn danh" on (Nhóm dùng những gì → share_data, on unless the group
+Only groups with "Góp số liệu ẩn danh" on (Nhóm dùng những gì → share_data, off until the group
 turned it off) are read; the report never names a group or a person.
 """
 

@@ -29,3 +29,19 @@ def _new_switches_on(monkeypatch):
         mod = importlib.import_module(name)
         base = getattr(mod, "feature_on", real)
         monkeypatch.setattr(mod, "feature_on", lambda key, _b=base: key in ON_IN_TESTS or _b(key))
+
+
+# Sign-up sheets in these files are dated 18–20/12/2026 by hand. A sheet whose evening is over takes
+# no more names (and a weekly one rolls on), so "today" for the sign-up code is pinned before them.
+# A test that needs another day patches routes_signups.today_vn itself (the later patch wins).
+SIGNUP_DAY_PINNED = ("test_signups", "test_autopay_api", "test_flow_fixes", "test_recruit", "test_leader")
+
+
+@pytest.fixture(autouse=True)
+def _signup_today_pinned(request, monkeypatch):
+    if request.module.__name__ in SIGNUP_DAY_PINNED:
+        from datetime import date
+
+        import api.routes_signups as routes_signups
+
+        monkeypatch.setattr(routes_signups, "today_vn", lambda: date(2026, 12, 12))
