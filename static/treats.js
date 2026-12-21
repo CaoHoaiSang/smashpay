@@ -6,6 +6,8 @@
  *   - per_person: everyone named pays `amount` for each cup. A second cup is a second line with
  *     only the people who had one ("Cà phê (ly thứ 2)"), because a line lists people, not counts.
  *   - split_total: one price shared by the people named (a plate of fruit).
+ *   - payer (optional): who paid for this dish when it was not the usual payer (one friend went for
+ *     the bread, another one for the bánh bao). One expense is written per payer.
  * Nothing here talks to the network or stores anything.
  */
 (function (root, factory) {
@@ -73,6 +75,48 @@
     return out;
   }
 
+  /** Who paid for this dish: its own payer when picked (and still known), else the usual one. */
+  function payerOf(it, common, known) {
+    const own = Number(it?.payer) || 0;
+    return own && known.includes(own) ? own : common;
+  }
+
+  const usualFirst = (list, common) => (list.includes(common) ? [common, ...list.filter((id) => id !== common)] : list);
+
+  /** Everyone who paid for something of this list, the usual payer first. */
+  function payers(items, ids, common, known = ids) {
+    const out = [];
+    for (const it of items || []) {
+      const payer = payerOf(it, common, known);
+      if ((cups(it, ids) > 0 || payer !== common) && !out.includes(payer)) out.push(payer);
+    }
+    return out.length ? usualFirst(out, common) : [common];
+  }
+
+  /** One group per payer, the usual payer first: what each of them fronted. Dishes nobody had are left out. */
+  function byPayer(items, ids, common, known = ids) {
+    const had = (items || []).filter((it) => amountOf(it, ids) > 0);
+    const order = usualFirst([...new Set(had.map((it) => payerOf(it, common, known)))], common);
+    return order.map((payer) => {
+      const mine = had.filter((it) => payerOf(it, common, known) === payer);
+      return { payer, items: mine, amount: total(mine, ids), text: label(mine, ids) };
+    });
+  }
+
+  /** Written expenses that read as one row: the same name, each with a payer of its own, no dish in
+   *  common (a dish has one payer here). `list` = [{ title, payer, items }] → arrays of them. */
+  function families(list) {
+    const out = [];
+    for (const e of list || []) {
+      const keys = e.items.map(keyOf);
+      const fits = (x) => x.payer && x.payer !== e.payer && squash(x.title).toLowerCase() === squash(e.title).toLowerCase() && !x.items.some((it) => keys.includes(keyOf(it)));
+      const fam = e.payer ? out.find((g) => g.every(fits)) : null;
+      if (fam) fam.push(e);
+      else out.push([e]);
+    }
+    return out;
+  }
+
   /** Back from the stored items: second cups fold into their dish. */
   function fromItems(stored) {
     const out = [];
@@ -134,5 +178,5 @@
       .join(", ");
   }
 
-  return { MAX_EACH, dishOf, keyOf, countOf, cups, amountOf, total, has, toItems, fromItems, usable, fillable, fill, small, label };
+  return { MAX_EACH, dishOf, keyOf, countOf, cups, amountOf, total, has, payerOf, payers, byPayer, families, toItems, fromItems, usable, fillable, fill, small, label };
 });

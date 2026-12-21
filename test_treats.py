@@ -119,5 +119,76 @@ def test_last_items_is_the_latest_earlier_evening_of_this_group():
         assert client.get(url, params={"kind": "drink"}).status_code == 401
 
 
+def _snack(ids, bao="Dũng"):
+    return [
+        {"payer_id": ids["Lan"], "items": [{"item_name": "Bánh mì", "amount": 20000, "participant_ids": [ids[n] for n in ("Hoàng", "Lan", "Tú")]}]},
+        {"payer_id": ids[bao], "items": [{"item_name": "Bánh bao", "amount": 15000, "participant_ids": [ids["Dũng"], ids["Phúc"]]}]},
+    ]
+
+
+def _write(client, token, sid, payers, **extra):
+    return client.post(f"/api/sessions/{sid}/treats", headers=_auth(token), json={"kind": "snack", "title": "Bánh", "payers": payers, **extra})
+
+
+def test_two_friends_went_to_buy():
+    """BM1-BM5: one expense per payer, written, edited and deleted in one go."""
+    init_db()
+    with TestClient(app) as client:
+        token, ids = _group(client, "CLB Hai người mua")
+        sid = _session(client, token, ids, "2026-12-20")
+        client.post(f"/api/sessions/{sid}/expenses", headers=_auth(token), json={
+            "category": "court", "title": "Tiền sân", "split_type": "equal_split", "payer_id": ids["Hoàng"], "total_amount": 320000, "participant_ids": list(ids.values())})
+        res = _write(client, token, sid, _snack(ids))
+        assert res.status_code == 200, res.text
+        full = res.json()
+        share = {m["member_id"]: m for m in full["summary"]["member_summaries"]}
+        assert share[ids["Lan"]]["paid"] == 60000 and share[ids["Dũng"]]["paid"] == 30000
+        assert share[ids["Dũng"]]["consumed"] == 55000 and share[ids["Phúc"]]["consumed"] == 55000
+        assert full["summary"]["total_spent"] == 410000
+        snacks = lambda f: [e for e in f["expenses"] if e["category"] == "snack"]
+        first = {e["payer_id"]: e["id"] for e in snacks(full)}
+        assert len(first) == 2
+
+        # Trang has paid: naming another buyer for the bánh bao keeps the mark (the money she sends is the same)
+        trang = next(s for s in full["settlements"] if s["from_member_id"] == ids["Trang"])
+        assert client.patch(f"/api/settlements/{trang['id']}", headers=_auth(token), json={"is_paid": True}).status_code == 200
+        full = _write(client, token, sid, _snack(ids, "Phúc"), expense_ids=list(first.values())).json()
+        now = {e["payer_id"]: e["id"] for e in snacks(full)}
+        assert now == {ids["Lan"]: first[ids["Lan"]], ids["Phúc"]: first[ids["Dũng"]]}  # the row was taken over, not added
+        assert [bool(s["is_paid"]) for s in full["settlements"] if s["from_member_id"] == ids["Trang"]] == [True]
+
+        # Lan paid for everything after all: one expense left
+        both = _snack(ids)
+        full = _write(client, token, sid, [{"payer_id": ids["Lan"], "items": both[0]["items"] + both[1]["items"]}], expense_ids=list(now.values())).json()
+        assert [(e["payer_id"], e["computed_total"]) for e in snacks(full)] == [(ids["Lan"], 90000)]
+        # and nothing at all
+        full = _write(client, token, sid, [], expense_ids=[e["id"] for e in snacks(full)]).json()
+        assert snacks(full) == [] and full["summary"]["total_spent"] == 320000
+
+
+def test_treats_refuse_what_the_other_routes_refuse():
+    init_db()
+    with TestClient(app) as client:
+        token, ids = _group(client, "CLB Chặn")
+        other, other_ids = _group(client, "CLB Khác nữa")
+        sid = _session(client, token, ids, "2026-12-20")
+        two = _snack(ids)
+        assert _write(client, other, sid, _snack(other_ids)).status_code == 404
+        assert client.post(f"/api/sessions/{sid}/treats", json={"kind": "snack", "title": "Bánh", "payers": two}).status_code == 401
+        assert _write(client, token, sid, [two[0], {**two[1], "payer_id": two[0]["payer_id"]}]).status_code == 400
+        assert _write(client, token, sid, []).status_code == 400
+        assert _write(client, token, sid, [{**two[0], "payer_id": other_ids["Lan"]}]).status_code in (400, 404)
+        assert _write(client, token, sid, two, base_updated_at="2020-01-01 00:00:00").status_code == 409
+        # only this evening's own Bánh can be replaced: not the drinks, not the court, not another evening
+        drink = _treat(client, token, sid, "drink", ids["Tú"], [("Trà đá", 5000, "per_person", [ids["Hà"]])])["expenses"][0]["id"]
+        assert _write(client, token, sid, two, expense_ids=[drink]).status_code == 404
+        away = _session(client, token, ids, "2026-12-19")
+        theirs = _treat(client, token, away, "snack", ids["Tú"], [("Xôi", 10000, "per_person", [ids["Hà"]])])["expenses"][0]["id"]
+        assert _write(client, token, sid, two, expense_ids=[theirs]).status_code == 404
+        # nothing was written by the refused calls
+        full = client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()
+        assert [e["id"] for e in full["expenses"]] == [drink]
+
+
 if __name__ == "__main__":
     unittest.main()
