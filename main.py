@@ -33,6 +33,7 @@ from api import (
     routes_partner_pages,
     routes_company,
     routes_court_photos,
+    routes_court_schedule,
     routes_admin_session,
     routes_auth,
     routes_items,
@@ -98,10 +99,12 @@ async def lifespan(_: FastAPI):
     feed = asyncio.create_task(advisor_products.feed_loop()) if advisor_products.loop_enabled() else None
     # Đợt 3: shops' KiotViet stock every 5 minutes — does nothing while shop_partners is off.
     shops = asyncio.create_task(routes_shops.sync_loop()) if os.environ.get("SMASHPAY_SHOP_SYNC", "on").lower() != "off" else None
+    # Đợt 3 (ST7, ST8): courts' schedules every 5 minutes, posting — does nothing while court_partners is off.
+    courts = asyncio.create_task(routes_court_schedule.schedule_loop()) if os.environ.get("SMASHPAY_COURT_SCHEDULE", "on").lower() != "off" else None
     try:
         yield
     finally:
-        for task in (reminders, feed, shops):
+        for task in (reminders, feed, shops, courts):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -200,6 +203,7 @@ for module in (
     routes_partner_pages,
     routes_company,
     routes_court_photos,
+    routes_court_schedule,
 ):
     app.include_router(module.router)
 

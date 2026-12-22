@@ -60,6 +60,8 @@ ALLOWED_EVENT_TYPES = frozenset(
         "training_video",
         "practice_gear",  # Tư vấn → Đồ tập: open / focus / problem / item / drills / buy, and the row in Góc tập luyện
         "recycle",  # Khám phá → Tái chế: open / material / idea / video
+        "court_find",  # Đợt 3 (SS3, 20/12/2026): Khám phá → Sân trống / Tìm sân trống — open, filters, a court picked
+        "court_sched",  # Đợt 3 (ST7): the court owner linked a Google Sheets schedule / uploaded a file
         "court_view",  # Đợt 3: the host opened a partner court's hold sheet (server records the holds as court_hold)
         "sport_pick",  # Đợt 3: Cầu lông / Pickleball picked on Trên sân or in the ranking
         "shop_view",  # Đợt 3: "Giữ cầu ở shop" opened (the server records the holds as shop_hold)

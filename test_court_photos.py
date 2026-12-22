@@ -18,7 +18,7 @@ from api import routes_court_photos, routes_courts
 from database import db_cursor
 from main import app
 from monetization import today_vn
-from test_courts import APP, _admin, _auth, _court, _group_with_waiting, env  # noqa: F401  (fixture)
+from test_courts import APP, _admin, _auth, _court, _group_with_waiting, _link, env  # noqa: F401  (fixture)
 
 
 def _seg(marker, payload):
@@ -123,6 +123,7 @@ def test_owner_photos_review_offer_and_answers(photos_on):
     with TestClient(app) as client:
         token, gid, sheet, day = _group_with_waiting(client)
         pid, ctoken = _court(client, env, account=900)
+        _link(client, token, sheet, pid)
 
         # AS1: nothing yet; 8 courts and 4 optional amenity photos; only the owner's login opens it.
         page = client.get(f"/api/court/{ctoken}/photos").json()

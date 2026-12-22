@@ -2767,6 +2767,7 @@ const discoverState = { news: null, newsLoading: false, tours: null, toursLoadin
 function discoverSubs() {
   const features = (state.monetization && state.monetization.features) || {};
   return [
+    { id: "san", on: courtOn() }, // Sân trống (mẫu SS3): partner courts' empty hours, behind court_partners
     { id: "keo", on: Boolean(features.open_discovery) }, // Tìm kèo cho người lạ (Đợt 5.5): off until the site owner switches it on
     // Giải đấu: the group's own tours, or tours this phone signed up for elsewhere (18/12/2026:
     // the tab stayed when the group switched tournaments off).
@@ -2808,6 +2809,7 @@ function setDiscoverSub(sub) {
     const left = active.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2;
     bar.scrollTo({ left: Math.max(0, left), behavior: before ? "smooth" : "auto" });
   }
+  if (navState.discoverSub === "san") renderDiscoverSan();
   if (navState.discoverSub === "keo") renderDiscoverKeo();
   if (navState.discoverSub === "giai") renderDiscoverTours();
   if (navState.discoverSub === "dua") renderDiscoverLeague();
@@ -8299,6 +8301,7 @@ function openSignupCreate() {
   signupState.autoTitle = signupAutoTitle(iso);
   document.getElementById("input-signup-title").value = signupState.autoTitle;
   document.getElementById("input-signup-venue").value = last?.venue || "";
+  vpReset(last?.partner || null);
   document.getElementById("input-signup-slots").value = last?.slots || 12;
   document.getElementById("input-signup-fee").value = last?.guest_fee || "";
   document.getElementById("input-signup-fee-female").value = last?.fee_female || "";
@@ -9023,9 +9026,13 @@ async function submitSignupCreate(e) {
         ...signupPricePlan(),
         ...readSignupVibe(document.getElementById("signup-vibe-new")),
         ...signupDepositPayload(),
+        ...(venueOn() && venueState.partner ? { partner_id: venueState.partner.id } : {}),
       }),
     });
     closeModal("modal-signup-new");
+    if (venueState.slot) await sendMainCourtRequest(sheet);
+    venueState.slot = null;
+    venueState.hold = null;
     await loadSignups();
     openSignupManage(sheet.id);
     shareSignup(sheet);
@@ -19714,7 +19721,7 @@ async function pushSubscribe(topic, target = null, ctx = null) {
   const res = target
     ? await fetch(target.url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Device-Key": signupDeviceKey() },
+        headers: { "Content-Type": "application/json", "X-Device-Key": signupDeviceKey(), "X-SmashPay-App": "1" },
         body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
       })
     : await fetch("/api/push/subscribe", {
@@ -37356,14 +37363,19 @@ const courtState = {
   post: null,
   booking: null,
   qrFile: null,
+  // SS1–SS3: the court each sheet is played at, the request sent with it, the Đặt sân sheet's mode.
+  venue: {},
+  mainBooking: {},
+  holdMode: "ask",
 };
 
 function courtOn() {
   return Boolean(state.monetization?.features?.court_partners);
 }
 
+// "Sân cầu lông Cầu Giấy" → "Cầu Giấy"; a club keeps its "CLB" (mẫu SS3: "CLB Nghĩa Tân").
 function ctShortName(name) {
-  return String(name || "").replace(/^(sân|clb|nhà thi đấu)(\s+cầu lông)?\s+/i, "").trim() || String(name || "");
+  return String(name || "").replace(/^(sân|nhà thi đấu)(\s+cầu lông)?\s+/i, "").trim() || String(name || "");
 }
 
 function ctHoursText(start, end) {
@@ -37379,6 +37391,36 @@ function ctPlus(clock, minutes) {
 
 function ctWhen(day, start, end) {
   return `${sdShortDay(day)} · ${start}–${end}`;
+}
+
+// Cách A (chủ web chọn 20/12/2026): a group books its own hours inside a longer free window —
+// same rule as court_offers.book_window on the server (keep the two in step).
+function courtBookWindow(slotStart, slotEnd, wantStart, wantEnd) {
+  const m = (t) => {
+    const x = /^(\d{2}):(\d{2})$/.exec(String(t || ""));
+    return x ? Number(x[1]) * 60 + Number(x[2]) : null;
+  };
+  const txt = (v) => `${String(Math.floor(v / 60)).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}`;
+  const a = m(slotStart);
+  const b = m(slotEnd);
+  const g0 = m(wantStart);
+  if (a === null || b === null || b <= a || g0 === null) return [slotStart, slotEnd];
+  let g1 = m(wantEnd);
+  if (g1 === null) g1 = g0 + 120;
+  else if (g1 <= g0) g1 += 24 * 60;
+  const len = g1 - g0;
+  if (len >= b - a) return [slotStart, slotEnd];
+  const s = Math.min(Math.max(g0, a), b - len);
+  return [txt(s), txt(s + len)];
+}
+
+// The hours an offer books, and the court's whole free window when it is longer.
+function courtBookTimes(o) {
+  return `${o.book_start || o.start}–${o.book_end || o.end}`;
+}
+
+function courtFreeNote(o) {
+  return o.book_start && (o.book_start !== o.start || o.book_end !== o.end) ? ` · sân trống ${o.start}–${o.end}` : "";
 }
 
 function ctPhone(phone) {
@@ -37407,6 +37449,8 @@ function loadCourtsFor(s) {
     .then(([o, h]) => {
       courtState.offers[id] = o.offers || [];
       courtState.holds[id] = h.holds || [];
+      if ("venue" in o) courtState.venue[id] = o.venue;
+      courtState.mainBooking[id] = o.booking || null;
     })
     .finally(() => {
       courtState.at[id] = Date.now();
@@ -37421,31 +37465,718 @@ function refreshCourtsFor(id) {
   if (s) loadCourtsFor(s);
 }
 
-// ST1 / ST3: the part of "Việc với lịch này" sheet about a partner court.
+// SS2 (20/12/2026): the sheet's own court (signups.partner_id) and, for the people waiting, its
+// empty hours that share the group's hours — they play with the group. Other courts are a new
+// sheet (Sân trống, SS3), with its own money. The request sent with the sheet for its own court
+// (SS1c) shows here too, for every phone of the group.
 function courtOffersHtml(s) {
   if (!courtOn() || !s || s.session_id || !s.is_owner) return "";
   loadCourtsFor(s);
   const mine = courtState.holds[s.id] || [];
-  const live = mine.find((h) => COURT_LIVE.includes(h.status));
-  if (live) return courtHoldSectionHtml(s, live);
-  const fell = mine.find((h) => h.added && h.status === "cancelled");
+  const venue = courtState.venue[s.id] !== undefined ? courtState.venue[s.id] : s.partner || null;
+  const mainMine = mine.find((h) => h.main && (COURT_LIVE.includes(h.status) || h.status === "done"));
+  let out = courtMainHtml(s, venue, mainMine, courtState.mainBooking[s.id]);
+  const live = mine.find((h) => !h.main && COURT_LIVE.includes(h.status));
+  if (live) return out + courtHoldSectionHtml(s, live);
+  const fell = mine.find((h) => !h.main && h.added && h.status === "cancelled");
   const fellNote = fell
     ? `<div class="ct-warn"><b>${escapeHtml(fell.court)} · ${escapeHtml(ctShortName(fell.court_name || ""))} không còn giữ:</b> ${escapeHtml(courtCloseReason(fell))}. Giá sân này đã bỏ khỏi lịch; số chỗ đã mở vẫn giữ — báo nhóm nếu cần bớt người.</div>`
     : "";
+  const n = s.waitlist.length;
+  if (!n) return out + fellNote;
+  const elsewhere = w2Row("court-clock", "sf-sky", "Tìm sân trống ở nơi khác", "Cho người chờ đi đánh riêng · tạo lịch mới, tiền tính riêng", "", `data-ss-elsewhere="${s.id}"`);
+  const head = `Đặt thêm sân cho ${n} người đang chờ`;
+  if (!venue || !venue.visible) {
+    // Not linked to a partner court: link it, or look elsewhere.
+    const link = w2Row("court-clock", "sf-mint", "Gắn lịch với sân", venue ? `${escapeHtml(venue.name)} đang tạm ẩn` : "Lịch chưa gắn với sân nào — gắn để thấy giờ trống cùng nhà", "", `data-ss-link="${s.id}"`);
+    return `${out}<div class="sf-h">${head}</div><div class="sf-group">${link}${elsewhere}</div>${fellNote}`;
+  }
   const offers = courtState.offers[s.id] || [];
-  if (!s.waitlist.length || !offers.length) return fellNote;
+  if (!offers.length) {
+    const none = w2Mark(
+      `<span class="sf-ic ss-dot" aria-hidden="true"></span>`,
+      `${escapeHtml(venue.name)} hết giờ trống ${escapeHtml(ssDayWord(s))}`,
+      "Sân đăng thêm giờ thì hiện ở đây"
+    );
+    return `${out}<div class="sf-h">${head}</div><div class="sf-group">${none}${elsewhere}</div>${fellNote}`;
+  }
   const rows = offers
-    .map(
-      (o) => `<button type="button" class="sf-row" data-court-offer="${s.id}:${o.id}">${cphThumb(o.photos?.main)}<span class="sf-lbl">${escapeHtml(o.court)} · ${escapeHtml(ctShortName(o.partner.name))}<small>${escapeHtml(o.start)}–${escapeHtml(o.end)} · ${escapeHtml(courtOfferPhotoSub(o))}</small></span>${ctPrice(
-        `${vndShort(o.price)}/giờ`,
-        o.list_price > o.price ? vndShort(o.list_price) : ""
-      )}<span class="sf-chev" aria-hidden="true">›</span></button>`
-    )
+    .map((o) => {
+      const shift = Number(o.shift || 0);
+      const late = shift > 0 ? ` · muộn ${shift} phút` : shift < 0 ? ` · sớm ${-shift} phút` : "";
+      return `<button type="button" class="sf-row" data-court-offer="${s.id}:${o.id}">${cphThumb(o.photos?.main)}<span class="sf-lbl">${escapeHtml(o.court)}<small>${escapeHtml(courtBookTimes(o))}${escapeHtml(late)}${escapeHtml(courtFreeNote(o))} · ${escapeHtml(
+        courtOfferPhotoSub(o)
+      )}</small></span>${ctPrice(`${vndShort(o.price)}/giờ`, o.list_price > o.price ? vndShort(o.list_price) : "")}<span class="sf-chev" aria-hidden="true">›</span></button>`;
+    })
     .join("");
-  return `<div class="sf-h">Thêm sân cho người chờ <span class="w2-tag">Quảng cáo</span></div>
+  return `${out}<div class="sf-h">${head} <span class="w2-tag">Quảng cáo</span></div>
     <div class="sf-group">${rows}</div>
-    <p class="sf-note">Tin có ảnh đúng sân xếp trước. Ảnh do chủ sân chụp trong app, SmashPay xem trước khi hiện. Sân trả phí để đăng giờ trống; giá gạch là giá niêm yết SmashPay kiểm lúc sân đăng ký.</p>${fellNote}`;
+    <p class="sf-note">Chỉ hiện giờ trống ở sân của lịch này, trùng giờ chơi của nhóm. Thêm sân thì ${n} người chờ được lên, tiền sân chia cho cả buổi.</p>
+    <div class="sf-group">${elsewhere}</div>${fellNote}`;
 }
+
+// "tối nay" / "hôm nay" / "Thứ 4 23/12" for the sheet's day.
+function ssDayWord(s) {
+  const [day, clock] = String(s.starts_at || "").split(" ");
+  if (day !== localIsoDate()) return sdShortDay(day);
+  return (clockMinutes(clock) ?? 0) >= 17 * 60 ? "tối nay" : "hôm nay";
+}
+
+// SS2 top / SS1c: the court the sheet is played at, and how its booking request stands.
+function courtMainHtml(s, venue, mine, booking) {
+  if (!venue) return "";
+  const [day, start] = String(s.starts_at || "").split(" ");
+  const going = s.going.length;
+  const parts = [ctWhen(day, start || "", s.end_time || "").replace(/–$/, "")];
+  parts.push(s.slots ? `${going}/${s.slots} chỗ` : `${going} người`);
+  if (s.waitlist.length) parts.push(`${s.waitlist.length} người chờ`);
+  let rows = w2Row("court-clock", "sf-mint", escapeHtml(venue.name), escapeHtml(parts.join(" · ")));
+  if (mine) {
+    rows += courtSteps(mine) + courtHoldRow(mine);
+    if (mine.status === "requested") rows += `<div class="w2-pad"><button type="button" class="btn btn-secondary btn-sm w2-full" data-court-cancel="${mine.id}">Huỷ yêu cầu</button></div>`;
+  } else if (booking) {
+    const st = booking.status;
+    if (st === "requested") rows += w2Row("court-clock", "sf-sky", `Đã gửi yêu cầu đặt ${escapeHtml(booking.court)}`, "Chờ sân trả lời", w2St("wait", "Chờ sân"));
+    else if (st === "confirmed" || st === "paid_claimed") rows += w2Row("court-clock", "sf-warn", `${escapeHtml(booking.court)} còn sân`, "Chờ người đặt chuyển cọc cho sân");
+    else if (st === "held" || st === "done") rows += w2Row("court-clock", "sf-mint", `Đã đặt ${escapeHtml(booking.court)}`, `${escapeHtml(booking.start)}–${escapeHtml(booking.end)} · ${vnd(booking.price)}/giờ`, w2St("ok", "Đã đặt"));
+    else if (day >= localIsoDate()) rows += w2Row("court-clock", "sf-pink", `Chưa đặt được ${escapeHtml(booking.court)}`, escapeHtml(courtCloseReason(booking)));
+  }
+  return `<div class="sf-group">${rows}</div>`;
+}
+
+// ----- Chọn sân khi tạo lịch (mẫu SS1a–c) -----
+// Under "Sân / địa chỉ" the host links the sheet to a partner court (suggestions while typing),
+// or finds an empty court (SS3); a court-hour picked there comes back to the form, and "Tạo lịch"
+// sends the booking request together with the sheet — nothing is asked of the court before that.
+const venueState = { partner: null, slot: null, hold: null, places: [], q: "", timer: 0, seq: 0 };
+
+function venueOn() {
+  return courtOn() && Boolean(state.group);
+}
+
+function vpFold(text) {
+  return String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase();
+}
+
+// The words of `name` that match what was typed, bold (one bold run for neighbours).
+// Typed words that run together in the name ("cau gi" → "Cầu Giấy") are marked there
+// only; otherwise each typed word marks its first match, not every word it starts.
+function vpMark(name, q) {
+  const want = vpFold(q).split(/\s+/).map((w) => w.replace(/[^a-z0-9]/g, "")).filter(Boolean);
+  const parts = String(name || "").split(/(\s+)/);
+  const words = parts.map((w, i) => ({ i, f: vpFold(w).replace(/[^a-z0-9]/g, "") })).filter((w) => w.f);
+  const fits = (f, x) => f === x || f.startsWith(x);
+  const marked = new Set();
+  for (let s = 0; want.length && s + want.length <= words.length && !marked.size; s += 1) {
+    if (want.every((x, k) => fits(words[s + k].f, x))) want.forEach((_, k) => marked.add(words[s + k].i));
+  }
+  if (!marked.size) {
+    want.forEach((x) => {
+      const w = words.find((v) => !marked.has(v.i) && fits(v.f, x));
+      if (w) marked.add(w.i);
+    });
+  }
+  const hits = parts.map((_, i) => marked.has(i));
+  let out = "";
+  let open = false;
+  parts.forEach((w, i) => {
+    const space = /^\s+$/.test(w);
+    if (space) {
+      const next = parts[i + 1];
+      const keep = open && next !== undefined && hits[i + 1];
+      if (open && !keep) {
+        out += "</b>";
+        open = false;
+      }
+      out += w;
+      return;
+    }
+    if (hits[i] && !open) {
+      out += "<b>";
+      open = true;
+    }
+    if (!hits[i] && open) {
+      out += "</b>";
+      open = false;
+    }
+    out += escapeHtml(w);
+  });
+  return open ? `${out}</b>` : out;
+}
+
+function vpWhen() {
+  return { day: document.getElementById("input-signup-date")?.value || "", at: document.getElementById("input-signup-time")?.value || "" };
+}
+
+function vpFindRow(label, sub) {
+  return w2Row("court-clock", "sf-mint", label, sub, "", "data-vp-find");
+}
+
+function vpReset(partner) {
+  venueState.partner = partner && partner.visible !== false && venueOn() ? { id: partner.id, name: partner.name, address: partner.address || "" } : null;
+  venueState.slot = null;
+  venueState.hold = null;
+  venueState.places = [];
+  venueState.q = "";
+  renderVenuePick();
+}
+
+function renderVenuePick() {
+  const input = document.getElementById("input-signup-venue");
+  const field = input?.closest(".sf-row");
+  const linked = document.getElementById("signup-venue-linked");
+  const pick = document.getElementById("signup-venue-pick");
+  const after = document.getElementById("signup-venue-after");
+  if (!input || !linked || !pick || !after) return;
+  const on = venueOn();
+  const p = on ? venueState.partner : null;
+  field?.classList.toggle("hidden", Boolean(p));
+  linked.classList.toggle("hidden", !p);
+  linked.innerHTML = p
+    ? `<span class="sf-ic sf-mint">${iconImg("court-clock")}</span><span class="sf-lbl">${escapeHtml(p.name)}<span class="ss-linked">✓ Đã gắn</span>${
+        p.address ? `<small>${escapeHtml(p.address)}</small>` : ""
+      }</span><button type="button" class="ss-pill" data-vp-change>Đổi</button>`
+    : "";
+  let rows = "";
+  let note = "";
+  if (on && !p) {
+    const q = input.value.trim();
+    if (!q) {
+      const w = vpWhen();
+      rows = vpFindRow("Chưa có sân? Tìm sân trống", w.day ? `Sân còn giờ ${escapeHtml(sdShortDay(w.day))}${w.at ? `, quanh ${escapeHtml(w.at)}` : ""}` : "");
+    } else if (venueState.places.length && vpFold(q) === vpFold(venueState.q)) {
+      rows =
+        venueState.places
+          .map(
+            (pl) =>
+              `<button type="button" class="sf-row ss-sug" data-vp-place="${pl.id}"><span class="sf-ic sf-sky">${iconImg("court-clock")}</span><span class="sf-lbl">${vpMark(pl.name, q)}<small>${escapeHtml(
+                [pl.address, pl.courts ? `${pl.courts} sân` : ""].filter(Boolean).join(" · ")
+              )}</small></span></button>`
+          )
+          .join("") + vpFindRow("Không thấy sân? Tìm sân trống", "");
+      note = `<p class="sf-note">Chạm một sân để gắn lịch với sân đó — app biết nhóm đánh ở đâu. Sân không thấy nhóm nào đã chọn mình. Không có trong danh sách thì cứ gõ tên như cũ.</p>`;
+    }
+  }
+  pick.innerHTML = rows;
+  const s = p ? venueState.slot : null;
+  const [bs, be] = s ? courtBookWindow(s.start, s.end, vpWhen().at, document.getElementById("input-signup-end")?.value || "") : ["", ""];
+  after.innerHTML = s
+    ? `<div class="ss-box"><b>Đã chọn ${escapeHtml(s.court)} · ${escapeHtml(bs)}–${escapeHtml(be)}</b> · ${vnd(s.price)}/giờ. Bấm tạo lịch thì app gửi luôn yêu cầu đặt sân; sân xác nhận thì lịch ghi “Đã đặt”.</div>`
+    : note;
+  const btn = document.getElementById("btn-signup-create");
+  if (btn) btn.textContent = s ? `Tạo lịch · gửi yêu cầu đặt ${s.court}` : "Tạo & gửi link";
+}
+
+function vpTyped() {
+  if (!venueOn() || venueState.partner) return;
+  const q = document.getElementById("input-signup-venue")?.value.trim() || "";
+  clearTimeout(venueState.timer);
+  if (q.length < 2) {
+    venueState.places = [];
+    venueState.q = q;
+    return renderVenuePick();
+  }
+  renderVenuePick();
+  const seq = ++venueState.seq;
+  venueState.timer = setTimeout(async () => {
+    try {
+      const d = await api(`/api/courts/places?q=${encodeURIComponent(q)}`);
+      if (seq !== venueState.seq) return;
+      venueState.places = d.places || [];
+      venueState.q = q;
+    } catch (_) {
+      venueState.places = [];
+    }
+    renderVenuePick();
+  }, 250);
+}
+
+// The picked hour no longer fits once the day or the start changes: it is let go.
+function vpWhenChanged() {
+  const s = venueState.slot;
+  if (s) {
+    const w = vpWhen();
+    const inWindow = w.at && w.at >= s.start && w.at < s.end;
+    if (w.day !== s.day || !inWindow) {
+      venueState.slot = null;
+      venueState.hold = null;
+    }
+  }
+  renderVenuePick();
+}
+
+// From Sân trống: the court, its day and hours fill the form (SS1c).
+function vpApplySlot(o, hold) {
+  const set = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.value = v;
+  };
+  set("input-signup-date", o.day);
+  set("input-signup-time", o.book_start || o.start);
+  set("input-signup-end", o.book_end || o.end);
+  set("input-signup-venue", o.partner.name);
+  if (!Number(document.getElementById("input-signup-courts")?.value || 0)) set("input-signup-courts", 1);
+  venueState.partner = { id: o.partner.id, name: o.partner.name, address: o.partner.address || "" };
+  venueState.slot = o;
+  venueState.hold = hold;
+  venueState.places = [];
+  syncSheetForm(document.getElementById("form-signup-new"));
+  renderVenuePick();
+}
+
+async function sendMainCourtRequest(sheet) {
+  const o = venueState.slot;
+  const hold = venueState.hold;
+  if (!o || !hold || !venueState.partner || Number(venueState.partner.id) !== Number(o.partner.id)) return;
+  try {
+    const h = await api("/api/courts/holds", {
+      method: "POST",
+      body: JSON.stringify({ slot_id: o.id, signup_id: sheet.id, name: hold.name, phone: hold.phone, share_ok: true, main: true }),
+    });
+    try {
+      localStorage.setItem("smashpay.courtPhone", hold.phone);
+    } catch (_) {}
+    courtState.holds[sheet.id] = [h];
+    showToast(`Đã tạo lịch và gửi yêu cầu đặt ${o.court}\nSân trả lời trong 15 phút`, "ok");
+    trackMonetizationEvent("court_find", "sheet_ask");
+  } catch (err) {
+    showToast(`Đã tạo lịch, nhưng chưa gửi được yêu cầu đặt sân: ${err.message}`, "bad");
+  } finally {
+    refreshCourtsFor(sheet.id);
+  }
+}
+
+function openSignupCreateWithSlot(o, hold) {
+  openSignupCreate();
+  if (document.getElementById("modal-signup-new")?.classList.contains("hidden")) return;
+  vpApplySlot(o, hold);
+}
+
+function onVenueClick(e) {
+  const t = e.target;
+  const place = t.closest("[data-vp-place]");
+  if (place) {
+    const pl = venueState.places.find((x) => x.id === Number(place.dataset.vpPlace));
+    if (!pl) return;
+    venueState.partner = { id: pl.id, name: pl.name, address: pl.address || "" };
+    if (venueState.slot && Number(venueState.slot.partner.id) !== pl.id) {
+      venueState.slot = null;
+      venueState.hold = null;
+    }
+    document.getElementById("input-signup-venue").value = pl.name;
+    venueState.places = [];
+    trackMonetizationEvent("court_find", "link");
+    return renderVenuePick();
+  }
+  if (t.closest("[data-vp-change]")) {
+    venueState.partner = null;
+    venueState.slot = null;
+    venueState.hold = null;
+    renderVenuePick();
+    document.getElementById("input-signup-venue")?.focus();
+    return;
+  }
+  if (t.closest("[data-vp-find]")) {
+    const w = vpWhen();
+    return openCourtFind({ mode: "form", day: w.day, at: w.at, until: document.getElementById("input-signup-end")?.value || "" });
+  }
+}
+
+// ----- Gắn một lịch đã có với sân (cho lịch tạo trước khi có ô chọn sân) -----
+const linkState = { signupId: 0, places: [], q: "", timer: 0, seq: 0 };
+
+function openCourtLink(signupId) {
+  linkState.signupId = signupId;
+  linkState.places = [];
+  linkState.q = "";
+  const s = signupState.list?.find?.((x) => x.id === signupId);
+  const body = document.getElementById("court-link-body");
+  if (body)
+    body.innerHTML = `<div class="sf-group"><label class="sf-row sf-stack" for="court-link-q"><small>Sân / địa chỉ</small><input type="text" id="court-link-q" maxlength="60" autocomplete="off" placeholder="Gõ tên sân, VD: Cầu Giấy" value="${escapeHtml(
+      s?.venue || ""
+    )}" /></label><div id="court-link-list"></div></div>
+    <p class="sf-note">Chạm một sân để gắn lịch với sân đó — app biết nhóm đánh ở đâu, lịch tuần sau giữ nguyên. Sân không thấy nhóm nào đã chọn mình.</p>`;
+  openModal("modal-court-link");
+  courtLinkTyped();
+}
+
+function courtLinkTyped() {
+  const q = document.getElementById("court-link-q")?.value.trim() || "";
+  clearTimeout(linkState.timer);
+  const list = document.getElementById("court-link-list");
+  if (q.length < 2) {
+    if (list) list.innerHTML = "";
+    return;
+  }
+  const seq = ++linkState.seq;
+  linkState.timer = setTimeout(async () => {
+    try {
+      const d = await api(`/api/courts/places?q=${encodeURIComponent(q)}`);
+      if (seq !== linkState.seq) return;
+      linkState.places = d.places || [];
+    } catch (_) {
+      linkState.places = [];
+    }
+    if (!list) return;
+    list.innerHTML = linkState.places.length
+      ? linkState.places
+          .map(
+            (pl) =>
+              `<button type="button" class="sf-row ss-sug" data-cl-place="${pl.id}"><span class="sf-ic sf-sky">${iconImg("court-clock")}</span><span class="sf-lbl">${vpMark(pl.name, q)}<small>${escapeHtml(
+                [pl.address, pl.courts ? `${pl.courts} sân` : ""].filter(Boolean).join(" · ")
+              )}</small></span></button>`
+          )
+          .join("")
+      : `<div class="sf-row"><span class="sf-lbl"><small>Chưa có sân đối tác nào khớp “${escapeHtml(q)}”.</small></span></div>`;
+  }, 250);
+}
+
+async function courtLinkPick(btn) {
+  const id = Number(btn.dataset.clPlace);
+  btn.disabled = true;
+  try {
+    await api(`/api/signups/${linkState.signupId}`, { method: "PATCH", body: JSON.stringify({ partner_id: id }) });
+    delete courtState.venue[linkState.signupId];
+    closeModal("modal-court-link");
+    await loadSignups();
+    refreshCourtsFor(linkState.signupId);
+    renderSignupManage();
+    showToast("Đã gắn lịch với sân", "ok");
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+// ----- Khám phá → Sân trống (mẫu SS3) -----
+// Every partner court's empty hours for one day, sorted by time, price or distance. The phone's
+// place is asked only when "Gần tôi" is tapped and never leaves the phone; courts are sorted on
+// it here. No court pays to come first.
+const findState = { day: "today", date: "", part: "evening", at: "", sort: "time", near: "", here: null, data: null, loading: false, key: "", mode: "browse", ctx: null, err: "" };
+
+function findIso() {
+  const d = new Date();
+  if (findState.day === "tomorrow") d.setDate(d.getDate() + 1);
+  if (findState.day === "other" && findState.date) return findState.date;
+  return localIsoDate(d);
+}
+
+function findWhenText() {
+  const f = findState;
+  const part = { morning: "sáng", afternoon: "chiều", evening: "tối" }[f.part] || "";
+  if (f.day === "today") return f.part === "at" ? `quanh ${f.at} hôm nay` : `${part} nay`;
+  if (f.day === "tomorrow") return f.part === "at" ? `quanh ${f.at} mai` : `${part} mai`;
+  const day = sdShortDay(findIso());
+  return f.part === "at" ? `quanh ${f.at} ${day}` : `${part} ${day}`;
+}
+
+function findKm(o) {
+  const h = findState.here;
+  const p = o.partner || {};
+  if (!h || p.lat == null || p.lng == null) return null;
+  const rad = Math.PI / 180;
+  const dLat = (p.lat - h.lat) * rad;
+  const dLng = (p.lng - h.lng) * rad;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(h.lat * rad) * Math.cos(p.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function findRows() {
+  const f = findState;
+  let rows = (f.data?.slots || []).map((o) => ({ o, km: findKm(o), rank: o.photos?.rank ?? 2 }));
+  if (f.sort === "near" && f.near && f.near !== "me") rows = rows.filter((r) => String(r.o.partner?.area || "") === f.near);
+  const at = (o) => o.book_start || o.start;
+  const byTime = (a, b) => (at(a.o) < at(b.o) ? -1 : at(a.o) > at(b.o) ? 1 : 0);
+  rows.sort((a, b) => {
+    if (f.sort === "price") return a.o.price - b.o.price || a.rank - b.rank || byTime(a, b);
+    if (f.sort === "near" && f.near === "me") {
+      const ka = a.km == null ? Infinity : Math.round(a.km * 10);
+      const kb = b.km == null ? Infinity : Math.round(b.km * 10);
+      return ka - kb || a.rank - b.rank || byTime(a, b);
+    }
+    return byTime(a, b) || a.rank - b.rank || a.o.price - b.o.price;
+  });
+  return rows;
+}
+
+function findChip(key, label, on, extra = "") {
+  return `<button type="button" class="ss-chip${on ? " on" : ""}" ${key} aria-pressed="${on ? "true" : "false"}">${extra}${escapeHtml(label)}</button>`;
+}
+
+function courtFindHtml() {
+  const f = findState;
+  const today = localIsoDate();
+  const maxDay = (() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    return localIsoDate(d);
+  })();
+  const dayChips = [
+    findChip(`data-sf-day="today"`, "Hôm nay", f.day === "today"),
+    findChip(`data-sf-day="tomorrow"`, "Mai", f.day === "tomorrow"),
+    `<label class="ss-chip${f.day === "other" ? " on" : ""}"><span>${escapeHtml(f.day === "other" && f.date ? sdShortDay(f.date) : "Ngày khác")}</span><input type="date" class="ss-native" data-sf-date min="${today}" max="${maxDay}" value="${
+      f.date || ""
+    }" aria-label="Chọn ngày" /></label>`,
+  ].join("");
+  const partChips = [
+    findChip(`data-sf-part="morning"`, "Sáng", f.part === "morning"),
+    findChip(`data-sf-part="afternoon"`, "Chiều", f.part === "afternoon"),
+    findChip(`data-sf-part="evening"`, "Tối", f.part === "evening"),
+    `<label class="ss-chip${f.part === "at" ? " on" : ""}"><span>${escapeHtml(f.part === "at" && f.at ? `Quanh ${f.at}` : "Tự chọn")}</span><input type="time" class="ss-native" data-sf-at value="${f.at || ""}" aria-label="Chọn giờ" /></label>`,
+  ].join("");
+  const seg = [
+    ["time", "Giờ"],
+    ["price", "Giá"],
+    ["near", "Gần"],
+  ]
+    .map(([k, label]) => `<button type="button" class="${f.sort === k ? "on" : ""}" data-sf-sort="${k}" aria-pressed="${f.sort === k ? "true" : "false"}">${label}</button>`)
+    .join("");
+  const areas = f.data?.areas || [];
+  const near =
+    f.sort === "near"
+      ? `<div class="ss-chips">${findChip(`data-sf-near="me"`, "Gần tôi", f.near === "me", iconImg("pin"))}${areas
+          .map((a) => findChip(`data-sf-near="${escapeHtml(a)}"`, a, f.near === a))
+          .join("")}</div>
+        <p class="ss-note">Vị trí chỉ dùng trên máy này để xếp gần – xa, không gửi đi. Không bật vị trí thì chọn quận.</p>`
+      : "";
+  let list;
+  const rows = findRows();
+  if (f.loading && !f.data) list = `<p class="muted small ss-note">Đang tìm sân trống…</p>`;
+  else if (f.err) list = `<div class="sf-group">${w2Row("court-clock", "sf-pink", "Chưa tải được giờ trống", escapeHtml(f.err))}</div>`;
+  else if (!rows.length)
+    list = `<div class="sf-group">${w2Mark(
+      `<span class="sf-ic ss-dot" aria-hidden="true"></span>`,
+      f.sort === "near" && f.near && f.near !== "me" ? `Chưa có sân trống ở ${escapeHtml(f.near)}` : `Chưa có sân nào còn giờ ${escapeHtml(findWhenText())}`,
+      "Sân đăng giờ trống thì hiện ở đây — thử ngày hoặc buổi khác"
+    )}</div>`;
+  else
+    list = `<div class="sf-group">${rows
+      .map(({ o, km }) => {
+        const dist = km == null ? "" : ` · ${km.toLocaleString("vi-VN", { maximumFractionDigits: 1, minimumFractionDigits: 1 })} km`;
+        return `<button type="button" class="sf-row" data-sf-slot="${o.id}">${cphThumb(o.photos?.main)}<span class="sf-lbl">${escapeHtml(o.court)} · ${escapeHtml(ctShortName(o.partner.name))}<small>${escapeHtml(
+          courtBookTimes(o)
+        )}${escapeHtml(dist)}${escapeHtml(courtFreeNote(o))} · ${escapeHtml(courtOfferPhotoSub(o))}</small></span>${ctPrice(`${vndShort(o.price)}/giờ`, o.list_price > o.price ? vndShort(o.list_price) : "")}<span class="sf-chev" aria-hidden="true">›</span></button>`;
+      })
+      .join("")}</div>`;
+  const tie = { time: "Cùng giờ", price: "Cùng giá", near: "Cùng khoảng cách" }[f.sort] || "Cùng giờ";
+  return `<div class="ss-sec">Khi nào</div>
+    <div class="ss-chips">${dayChips}</div>
+    <div class="ss-chips">${partChips}</div>
+    <div class="ss-sec">Xếp theo</div>
+    <div class="ss-seg" role="group" aria-label="Xếp theo">${seg}</div>
+    ${near}
+    <div class="ss-sec"><span>Còn giờ ${escapeHtml(findWhenText())}${rows.length ? ` · ${rows.length} sân` : ""}</span>${rows.length ? `<span class="w2-tag">Quảng cáo</span>` : ""}</div>
+    ${list}
+    <p class="ss-note ss-foot">${tie} thì tin có ảnh đúng sân đứng trước. Sân trả phí để đăng giờ trống, không trả tiền để lên đầu.</p>`;
+}
+
+function courtFindBox() {
+  return findState.mode === "browse" ? document.getElementById("discover-pane-san") : document.getElementById("court-find-body");
+}
+
+function renderCourtFind() {
+  const box = courtFindBox();
+  if (box) box.innerHTML = courtFindHtml();
+}
+
+async function loadCourtFind(force = false) {
+  const f = findState;
+  const params = new URLSearchParams({ day: findIso() });
+  if (f.part === "at" && f.at) {
+    params.set("at", f.at);
+    if (f.until && f.at === f.ctx?.at) params.set("until", f.until);
+  }
+  else if (f.part && f.part !== "at") params.set("part", f.part);
+  const key = params.toString();
+  if (!force && f.key === key && f.data && Date.now() - (f.at_ms || 0) < 60000) return renderCourtFind();
+  f.key = key;
+  f.loading = true;
+  f.err = "";
+  renderCourtFind();
+  try {
+    const d = await api(`/api/courts/search?${key}`);
+    if (f.key !== key) return;
+    f.data = d;
+    f.at_ms = Date.now();
+  } catch (err) {
+    if (f.key !== key) return;
+    f.err = err.message;
+  } finally {
+    if (f.key === key) {
+      f.loading = false;
+      renderCourtFind();
+    }
+  }
+}
+
+function renderDiscoverSan() {
+  if (findState.mode !== "browse" && document.getElementById("modal-court-find")?.classList.contains("hidden")) findState.mode = "browse";
+  if (findState.mode !== "browse") return;
+  loadCourtFind();
+}
+
+// From the form (mode "form") or from the people waiting (mode "newsheet"): the same list in a sheet.
+function openCourtFind({ mode, day, at, until = "" }) {
+  findState.mode = mode;
+  findState.ctx = { day, at };
+  findState.until = until;
+  const today = localIsoDate();
+  const tomorrow = (() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return localIsoDate(d);
+  })();
+  if (day) {
+    findState.day = day === today ? "today" : day === tomorrow ? "tomorrow" : "other";
+    findState.date = findState.day === "other" ? day : "";
+  }
+  if (at) {
+    findState.part = "at";
+    findState.at = at;
+  }
+  findState.data = null;
+  findState.key = "";
+  openModal("modal-court-find");
+  whenModalCloses("modal-court-find", () => {
+    findState.mode = "browse";
+    findState.until = "";
+  });
+  trackMonetizationEvent("court_find", `open_${mode}`);
+  loadCourtFind(true);
+}
+
+function findSlotById(id) {
+  return (findState.data?.slots || []).find((o) => o.id === id) || null;
+}
+
+async function onCourtFindClick(e) {
+  const t = e.target;
+  const day = t.closest("[data-sf-day]");
+  if (day) {
+    findState.day = day.dataset.sfDay;
+    findState.date = "";
+    return loadCourtFind();
+  }
+  const part = t.closest("[data-sf-part]");
+  if (part) {
+    findState.part = part.dataset.sfPart;
+    findState.at = "";
+    return loadCourtFind();
+  }
+  const sort = t.closest("[data-sf-sort]");
+  if (sort) {
+    findState.sort = sort.dataset.sfSort;
+    trackMonetizationEvent("court_find", `sort_${findState.sort}`);
+    return renderCourtFind();
+  }
+  const near = t.closest("[data-sf-near]");
+  if (near) {
+    const v = near.dataset.sfNear;
+    if (v !== "me") {
+      findState.near = findState.near === v ? "" : v;
+      return renderCourtFind();
+    }
+    if (findState.here) {
+      findState.near = findState.near === "me" ? "" : "me";
+      return renderCourtFind();
+    }
+    if (!navigator.geolocation) return showToast("Máy này không cho lấy vị trí — chọn quận nhé.");
+    near.disabled = true;
+    // Asked only now, after the tap; the place stays in this page's memory.
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        findState.here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        findState.near = "me";
+        renderCourtFind();
+      },
+      () => {
+        near.disabled = false;
+        showToast("Chưa lấy được vị trí — chọn quận nhé.");
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 }
+    );
+    return;
+  }
+  const slot = t.closest("[data-sf-slot]");
+  if (slot) {
+    const o = findSlotById(Number(slot.dataset.sfSlot));
+    if (o) openCourtHoldFor(o, { mode: "pick" });
+  }
+}
+
+function onCourtFindChange(e) {
+  const date = e.target.closest?.("[data-sf-date]");
+  if (date && date.value) {
+    findState.day = "other";
+    findState.date = date.value;
+    return loadCourtFind();
+  }
+  const at = e.target.closest?.("[data-sf-at]");
+  if (at && at.value) {
+    findState.part = "at";
+    findState.at = at.value;
+    return loadCourtFind();
+  }
+}
+
+// "Chọn giờ này" (pick mode of the Đặt sân sheet): nothing is sent to the court yet — the form
+// sends it with the sheet. Who books and their phone are asked here, as for any booking.
+function courtPickSlot(btn) {
+  const o = courtState.holdSlot;
+  if (!o) return;
+  const name = document.getElementById("court-hold-name")?.value.trim() || "";
+  const phone = document.getElementById("court-hold-phone")?.value.trim() || "";
+  const share = Boolean(document.getElementById("court-hold-share")?.checked);
+  if (!name || !phone) return showToast("Ghi tên và số điện thoại để sân gọi được.");
+  if (!share) return showToast("Bật “Gửi tên + số điện thoại cho sân” để sân giữ chỗ cho bạn.");
+  btn.disabled = true;
+  const mode = findState.mode;
+  closeModal("modal-court-hold");
+  if (mode !== "browse") closeModal("modal-court-find");
+  trackMonetizationEvent("court_find", `pick_${mode}`);
+  if (mode === "form" && !document.getElementById("modal-signup-new")?.classList.contains("hidden")) return vpApplySlot(o, { name, phone });
+  openSignupCreateWithSlot(o, { name, phone });
+}
+
+function openCourtHoldFor(offer, { mode, signupId = 0 }) {
+  courtState.holdSlot = offer;
+  courtState.holdSignup = signupId;
+  courtState.holdMode = mode;
+  renderCourtHold();
+  openModal("modal-court-hold");
+  trackMonetizationEvent("court_view", mode === "pick" ? "open_find" : "open");
+}
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest) return;
+  if (e.target.closest("#modal-signup-new")) onVenueClick(e);
+  if (e.target.closest("#discover-pane-san, #modal-court-find")) onCourtFindClick(e);
+  const elsewhere = e.target.closest("[data-ss-elsewhere]");
+  if (elsewhere) {
+    const s = signupState.list?.find?.((x) => x.id === Number(elsewhere.dataset.ssElsewhere));
+    const [day, at] = String(s?.starts_at || "").split(" ");
+    return openCourtFind({ mode: "newsheet", day, at, until: s?.end_time || "" });
+  }
+  const link = e.target.closest("[data-ss-link]");
+  if (link) return openCourtLink(Number(link.dataset.ssLink));
+  const cl = e.target.closest("[data-cl-place]");
+  if (cl) return courtLinkPick(cl);
+  const pick = e.target.closest("[data-court-pick]");
+  if (pick) return courtPickSlot(pick);
+});
+document.addEventListener("input", (e) => {
+  if (e.target?.id === "input-signup-venue") vpTyped();
+  if (e.target?.id === "court-link-q") courtLinkTyped();
+});
+document.addEventListener("change", (e) => {
+  if (e.target?.id === "input-signup-date" || e.target?.id === "input-signup-time" || e.target?.id === "input-signup-end") vpWhenChanged();
+  if (e.target.closest?.("#discover-pane-san, #modal-court-find")) onCourtFindChange(e);
+});
 
 function courtSteps(h) {
   const money = h.deposit > 0;
@@ -37453,11 +38184,13 @@ function courtSteps(h) {
   const done = (cond) => (cond ? "done" : "");
   const parts = [`<span class="done">Đã gửi</span>`, `<span class="${st === "requested" ? "now" : "done"}">Sân xác nhận</span>`];
   if (money) parts.push(`<span class="${st === "held" ? "done" : st === "requested" ? "" : "now"}">Chuyển cọc</span>`);
-  parts.push(`<span class="${h.added ? "done" : st === "held" ? "now" : done(false)}">${money ? "Đã đặt" : "Thêm chỗ"}</span>`);
+  // The sheet's own court (SS1c) ends at "Đã đặt"; an extra court at "Thêm chỗ" for the people waiting.
+  const end = h.main ? st === "held" || st === "done" : h.added;
+  parts.push(`<span class="${end ? "done" : st === "held" ? "now" : done(false)}">${money || h.main ? "Đã đặt" : "Thêm chỗ"}</span>`);
   return `<div class="w2-steps">${parts.join("")}</div>`;
 }
 
-function courtHoldSectionHtml(s, h) {
+function courtHoldRow(h) {
   const short = ctShortName(h.court_name);
   let row;
   if (h.status === "requested") {
@@ -37471,6 +38204,11 @@ function courtHoldSectionHtml(s, h) {
   } else {
     row = w2Row("court-clock", "sf-mint", `Đã đặt ${escapeHtml(h.court)} cho nhóm`, `${escapeHtml(h.start)}–${escapeHtml(h.end)} · ${vnd(h.price)}/giờ · tới trước ${ctPlus(h.start, 15)}`, "", `data-court-pay="${h.id}"`);
   }
+  return row;
+}
+
+function courtHoldSectionHtml(s, h) {
+  const row = courtHoldRow(h);
   const waiting = s.waitlist.slice(0, 4).map((e) => e.name);
   const courtsNow = Number(s.courts || 0);
   const slotsNow = Number(s.slots || 0);
@@ -37516,12 +38254,7 @@ function courtCloseReason(h) {
 // ----- ST2b: ask to book (named "Đặt sân" after the owner's review 20/12/2026) -----
 function openCourtHold(signupId, slotId) {
   const offer = (courtState.offers[signupId] || []).find((o) => o.id === slotId);
-  if (!offer) return;
-  courtState.holdSlot = offer;
-  courtState.holdSignup = signupId;
-  renderCourtHold();
-  openModal("modal-court-hold");
-  trackMonetizationEvent("court_view", "open");
+  if (offer) openCourtHoldFor(offer, { mode: "ask", signupId });
 }
 
 function courtPayRowsHtml(o) {
@@ -37571,12 +38304,19 @@ function renderCourtHold() {
   const maps = p.maps_url
     ? w2Row("pin", "sf-pink", escapeHtml(p.address || p.name), "Mở Google Maps", `<a class="ct-pill" href="${escapeHtml(p.maps_url)}" target="_blank" rel="noopener">Chỉ đường</a>`)
     : p.address
-    ? w2Row("pin", "sf-pink", escapeHtml(p.address), o.same_venue ? "Cùng sân với lịch của nhóm" : "")
+    ? w2Row("pin", "sf-pink", escapeHtml(p.address), courtState.holdMode === "ask" ? "Cùng sân với lịch của nhóm" : "")
     : "";
+  const pick = courtState.holdMode === "pick";
+  const bs = o.book_start || o.start;
+  const be = o.book_end || o.end;
+  const part =
+    bs !== o.start || be !== o.end
+      ? w2Row("court-clock", "sf-mint", `Sân trống ${escapeHtml(o.start)}–${escapeHtml(o.end)}`, `Nhóm chỉ đặt ${escapeHtml(bs)}–${escapeHtml(be)} · giờ còn lại để nhóm khác đặt${pick ? " — đổi giờ chơi trong lịch nếu cần" : ""}`)
+      : "";
   body.innerHTML = `
     ${courtHoldPhotosHtml(o)}
-    <div class="sf-group w2-gap"><div class="ct-big"><b>${vnd(o.amount)}</b><small>${escapeHtml(ctWhen(o.day, o.start, o.end))} (${ctHoursText(o.start, o.end)}) · ${vnd(o.price)}/giờ${o.list_price > o.price ? ` · giá niêm yết ${vnd(o.list_price)}/giờ` : ""}</small></div>
-      ${maps}
+    <div class="sf-group w2-gap"><div class="ct-big"><b>${vnd(o.amount)}</b><small>${escapeHtml(ctWhen(o.day, bs, be))} (${ctHoursText(bs, be)}) · ${vnd(o.price)}/giờ${o.list_price > o.price ? ` · giá niêm yết ${vnd(o.list_price)}/giờ` : ""}</small></div>
+      ${part}${maps}
     </div>
     <div class="sf-h">Sân này nhận tiền</div>
     <div class="sf-group">${courtPayRowsHtml(o)}</div>
@@ -37588,16 +38328,26 @@ function renderCourtHold() {
       <label class="sf-row sf-switch-row"><span class="sf-ic sf-lilac">${iconImg("shield")}</span><span class="sf-lbl">Gửi tên + số điện thoại cho sân<small>Chỉ để sân liên hệ về lượt đặt này</small></span>
         <input type="checkbox" class="sf-switch" id="court-hold-share" aria-label="Đồng ý gửi tên và số điện thoại cho sân" /></label>
     </div>
-    <div class="w2-pay">${
+    <div class="w2-pay">${pick ? "<b>Chưa gửi gì cho sân.</b> Bấm “Chọn giờ này” rồi “Tạo lịch” — app gửi yêu cầu đặt sân cùng lúc tạo lịch. " : ""}${
       pay.deposit > 0
         ? "<b>Chưa cần chuyển tiền.</b> Sân xác nhận còn sân thì app hiện mã QR tài khoản của sân. Tiền vào thẳng tài khoản của sân — SmashPay không giữ tiền."
         : "<b>Trả tiền sân thẳng cho sân khi tới.</b> SmashPay không thu tiền, không giữ tiền. Sân không trả lời trong 15 phút thì yêu cầu tự huỷ."
     }</div>
     <p class="w2-seller">Bên bán: ${escapeHtml(p.legal_name || p.name)}${p.tax_code ? ` · MST ${escapeHtml(p.tax_code)}` : ""}. SmashPay chỉ đăng tin của sân.</p>
     <div class="cph-steps"><b>Gửi yêu cầu</b><i>→</i><span>Sân xác nhận</span><i>→</i>${pay.deposit > 0 ? "<span>Chuyển cọc</span><i>→</i>" : ""}<span>Đã đặt</span></div>`;
-  foot.innerHTML = loginState.account
-    ? `<button type="button" class="btn btn-primary sf-submit" data-court-ask>Gửi yêu cầu đặt sân</button>`
-    : `<button type="button" class="btn btn-primary sf-submit" data-court-login>Đăng nhập để đặt sân</button>`;
+  if (pick && !state.group) {
+    foot.innerHTML = `<p class="sf-note ss-foot-note">Vào nhóm của bạn rồi mới tạo lịch và đặt sân cho nhóm được.</p>`;
+    return;
+  }
+  if (pick && state.group.role !== "owner") {
+    foot.innerHTML = `<p class="sf-note ss-foot-note">Trưởng nhóm, Phó nhóm mới đặt sân cho nhóm được — nhắn họ giờ này nhé.</p>`;
+    return;
+  }
+  foot.innerHTML = !loginState.account
+    ? `<button type="button" class="btn btn-primary sf-submit" data-court-login>Đăng nhập để đặt sân</button>`
+    : pick
+    ? `<button type="button" class="btn btn-primary sf-submit" data-court-pick>Chọn giờ này</button>`
+    : `<button type="button" class="btn btn-primary sf-submit" data-court-ask>Gửi yêu cầu đặt sân</button>`;
 }
 
 async function submitCourtHold(btn) {
@@ -37787,6 +38537,12 @@ async function loadCourtPage() {
     if (!loginState.loaded) await loadLoginState().catch(() => null);
     courtState.page = await loginApi(`/api/court/${courtState.token}`);
     renderCourtPage();
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.get("dang") === "1" && courtState.page.owner && courtState.page.status === "active" && !courtState.postAsked) {
+      courtState.postAsked = true;
+      openCourtPost();
+      bindCourtGridDrag();
+    }
   } catch (err) {
     body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
   }
@@ -37873,6 +38629,7 @@ function renderCourtPage() {
   body.innerHTML = `
     <p class="sf-note" style="margin-top:0">Trang của sân · link riêng, đừng gửi cho khách.</p>
     ${hidden}
+    ${d.schedule?.auto?.on && (d.schedule.paused || d.schedule.stale) ? `<div class="ct-warn"><b>Tự đăng giờ trống đang dừng.</b> ${d.schedule.paused ? "Bạn bấm “Sân đã kín” 2 lần trong 7 ngày với giờ app đăng." : "Hơn 30 phút không đọc được lịch."} <button type="button" class="ct-pill" data-cp-auto>Xem</button></div>` : ""}
     ${waiting.length ? `<div class="sf-h">Yêu cầu đặt sân · ${waiting.length}</div><div class="sf-group">${courtHoldRowsHtml(waiting, "wait")}</div>
       <p class="sf-note">Khách báo đã chuyển thì xem tài khoản rồi bấm “Đã nhận tiền”. Đã báo chuyển thì lượt đặt không tự huỷ — không thấy tiền thì bấm “Chưa thấy tiền” và ghi lý do.</p>` : ""}
     ${held.length ? `<div class="sf-h">Đã đặt hôm nay · ${held.length}</div><div class="sf-group">${courtHoldRowsHtml(held, "held")}</div>` : ""}
@@ -37880,7 +38637,10 @@ function renderCourtPage() {
     ${slots ? `<div class="sf-h">Giờ trống đang hiện</div><div class="sf-group">${slots}</div>` : ""}
     <div class="w2-gap"><button type="button" class="btn btn-primary w2-full" data-cp-post ${d.status === "active" ? "" : "disabled"}>+ Đăng giờ trống</button></div>
     <div class="sf-group w2-gap">${w2Row("pricebook", "sf-lilac", "Nhận đặt sân", escapeHtml(bookingSub), "", "data-cp-booking")}
-      ${w2Row("picture", "sf-sky", "Ảnh sân", escapeHtml(courtPhotoSub(d.photos)), "", "data-cp-photos")}</div>
+      ${w2Row("picture", "sf-sky", "Ảnh sân", escapeHtml(courtPhotoSub(d.photos)), "", "data-cp-photos")}
+      ${schedRowHtml(d)}
+      ${autoRowHtml(d)}
+      ${courtPushRowHtml(d)}</div>
     <div class="sf-h">Tháng này</div>
     <div class="sf-group">
       ${w2Row("chart", "sf-lilac", `${m.asked || 0} lượt đặt · ${m.held || 0} đã nhận`, `≈ ${String(m.hours || 0).replace(".", ",")} giờ trống đã có người chơi`)}
@@ -37905,6 +38665,456 @@ async function courtPageAct(holdId, action, btn) {
   }
 }
 
+// ----- ST7: Lịch của sân (Google Sheets / file / sổ tay) · ST8: Tự đăng giờ trống -----
+// The app keeps only free / taken per court-hour; the Sheets link is sealed on the server and
+// never comes back. Tự đăng needs a Sheets schedule the court confirmed ("Đúng rồi").
+const schedState = { source: "", link: "", fixOpen: false, relink: false, busy: false, ruleOpen: "" };
+
+function courtSched() {
+  return courtState.page?.schedule || null;
+}
+
+function schedReadAt(text) {
+  return text ? String(text).slice(11, 16) : "";
+}
+
+function schedRowHtml(d) {
+  const s = d.schedule;
+  if (!s) return "";
+  const label = { sheets: "Google Sheets", file: "File Excel", manual: "Sổ tay, Zalo" }[s.source] || "";
+  let sub = "Chưa nối — nối lịch để app tự biết sân nào trống";
+  let right = "";
+  if (s.source === "sheets" && s.connected) {
+    sub = s.error ? s.error : `${label}${s.ok_at ? ` · đọc lúc ${schedReadAt(s.ok_at)}` : " · đang đọc lần đầu"}`;
+    right = `${s.error || s.stale ? w2St("warn", "Lỗi") : s.confirmed ? w2St("ok", "Đang đọc") : w2St("wait", "Chờ xem lại")}<span class="sf-chev" aria-hidden="true">›</span>`;
+  } else if (s.source === "file") {
+    sub = `File Excel${s.ok_at ? ` · tải lúc ${schedReadAt(s.ok_at)} ${escapeHtml(sdShortDay(String(s.ok_at).slice(0, 10)) || "")}` : ""}`;
+  } else if (s.source === "manual") {
+    sub = "Sổ tay, Zalo · 16:00 app hỏi tối nay còn sân trống không";
+  }
+  return w2Row("sheet", "sf-mint", "Lịch của sân", escapeHtml(sub), right, "data-cp-sched");
+}
+
+function autoRowHtml(d) {
+  const s = d.schedule;
+  if (!s) return "";
+  const a = s.auto || {};
+  let sub = "Tắt · app đăng thay bạn theo lịch đã nối";
+  if (a.on && s.paused) sub = "Đang tạm dừng — mở để xem vì sao";
+  else if (a.on && s.stale) sub = "Đang dừng — không đọc được lịch";
+  else if (a.on) sub = `Đang bật · ${a.from}–${a.to}${a.discount ? ` · −${a.discount}%` : ""}`;
+  return w2Row("court-clock", "sf-mint", "Tự đăng giờ trống", escapeHtml(sub), "", "data-cp-auto");
+}
+
+function courtPushRowHtml(d) {
+  const s = d.schedule;
+  if (!s?.push || !("serviceWorker" in navigator) || !("PushManager" in window)) return "";
+  const on = localStorage.getItem("smashpay.courtPush") === courtState.token;
+  return `<label class="sf-row sf-switch-row"><span class="sf-ic sf-pink">${iconImg("bell")}</span><span class="sf-lbl">Báo trên máy này<small>Nhóm xin đặt sân, lịch không đọc được${
+    s.source === "manual" ? ", 16:00 hỏi giờ trống" : ""
+  }</small></span><input type="checkbox" class="sf-switch" data-cp-push ${on ? "checked" : ""} aria-label="Báo trên máy này" /></label>`;
+}
+
+async function courtPushOn() {
+  const s = courtSched();
+  if (!s?.push_key) return;
+  await pushSubscribe("court", { url: `/api/court/${courtState.token}/push`, key: s.push_key });
+  localStorage.setItem("smashpay.courtPush", courtState.token);
+  showToast("🔔 Máy này sẽ báo khi có nhóm xin đặt sân.");
+}
+
+async function courtPushOff() {
+  localStorage.removeItem("smashpay.courtPush");
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) await loginApi(`/api/court/${courtState.token}/push`, { method: "DELETE", body: JSON.stringify({ endpoint: sub.endpoint }) });
+  } catch (_) {}
+}
+
+function openCourtSched() {
+  const s = courtSched();
+  if (!s) return;
+  schedState.source = s.source || "sheets";
+  schedState.link = "";
+  schedState.fixOpen = false;
+  schedState.relink = false;
+  renderCourtSched();
+  openModal("modal-court-sched");
+}
+
+function schedHours(s) {
+  const g = s.today;
+  if (!g) return [];
+  const [lo, hi] = g.window || [17, 22];
+  let hours = g.hours.filter((h) => h >= lo && h < hi);
+  if (!hours.length) {
+    const now = new Date(Date.now() + 7 * 3600 * 1000).getUTCHours();
+    hours = g.hours.filter((h) => h >= now);
+    if (!hours.length) hours = g.hours;
+  }
+  return hours.slice(0, 6);
+}
+
+function schedGridHtml(s) {
+  const g = s.today;
+  if (!g) return `<p class="sf-note" style="margin:4px 14px 12px">Chưa thấy bảng của hôm nay trong lịch.</p>`;
+  const hours = schedHours(s);
+  let html = `<div class="cs-grid" style="grid-template-columns:52px repeat(${hours.length},1fr)"><b class="l"></b>${hours.map((h) => `<b>${h}h</b>`).join("")}`;
+  for (const c of g.courts.slice(0, 16)) {
+    const free = new Set(g.free[c] || []);
+    html += `<b class="l">${escapeHtml(c)}</b>${hours.map((h) => `<i class="${free.has(h) ? "f" : ""}" aria-label="${escapeHtml(c)} ${h} giờ ${free.has(h) ? "trống" : "đã có người"}"></i>`).join("")}`;
+  }
+  return `${html}</div><div class="cs-legend"><span><i class="f"></i>Trống</span><span><i></i>Đã có người</span></div>`;
+}
+
+// "Sân cầu lông Cầu Giấy" → "Lịch sân Cầu Giấy" (mẫu ST7); other names keep their own words.
+function schedTitle(name) {
+  const short = ctShortName(name || "");
+  return short && short !== name ? `Lịch sân ${short}` : `Lịch ${name || "của sân"}`;
+}
+
+function schedRadio(key, icon, tone, label, sub) {
+  return `<button type="button" class="sf-row" data-cs-source="${key}"><span class="sf-ic ${tone}">${iconImg(icon)}</span><span class="sf-lbl">${label}<small>${sub}</small></span><span class="w2-radio${
+    schedState.source === key ? " on" : ""
+  }"></span></button>`;
+}
+
+function schedFixHtml(s) {
+  const o = s.options || {};
+  const chip = (attr, val, on, text) => `<button type="button" class="${on ? "is-on" : ""}" ${attr}="${escapeHtml(val)}">${escapeHtml(text)}</button>`;
+  const tabs = s.tabs || [];
+  return `<div class="cs-fix">
+    <div class="cs-fix-h">Bảng xếp thế nào</div>
+    <div class="ct-chips">${chip("data-cs-orient", "auto", o.orientation === "auto", "App tự nhận")}${chip("data-cs-orient", "courts_rows", o.orientation === "courts_rows", "Mỗi sân một hàng")}${chip(
+      "data-cs-orient",
+      "hours_rows",
+      o.orientation === "hours_rows",
+      "Mỗi giờ một hàng"
+    )}</div>
+    ${
+      tabs.length > 1
+        ? `<div class="cs-fix-h">Đọc trang nào</div><div class="ct-chips">${chip("data-cs-tab", "", !o.tab, "Mọi trang")}${tabs.map((t) => chip("data-cs-tab", t, o.tab === t, t)).join("")}</div>`
+        : ""
+    }
+    <label class="sf-row sf-switch-row"><span class="sf-lbl">Ô tô màu là đã có người<small>Tắt nếu sân tô màu cả ô trống</small></span><input type="checkbox" class="sf-switch" data-cs-color ${o.color_taken !== false ? "checked" : ""} /></label>
+  </div>`;
+}
+
+function renderCourtSched() {
+  const s = courtSched();
+  const body = document.getElementById("court-sched-body");
+  if (!s || !body) return;
+  const src = schedState.source;
+  let connected = "";
+  if (src === "sheets") {
+    const linkBox = `<div class="sf-group cs-link">
+        <div class="cs-link-in"><input type="url" class="w2-in" data-cs-link inputmode="url" autocomplete="off" placeholder="https://docs.google.com/spreadsheets/d/…" value="${escapeHtml(schedState.link)}" aria-label="Link Google Sheets" />
+        <button type="button" class="btn btn-primary btn-sm" data-cs-connect ${schedState.busy ? "disabled" : ""}>${s.connected ? "Đổi link" : "Kết nối"}</button></div>
+        <p class="cs-link-help">Trong Google Sheets: Chia sẻ → “Bất kỳ ai có đường liên kết” · “Người xem” → Sao chép đường liên kết.</p>
+      </div>`;
+    if (!s.can_seal) connected = `<div class="ct-warn">Máy chủ chưa sẵn sàng cất link lịch — SmashPay đang bật, bạn thử lại sau.</div>`;
+    else if (!s.connected || s.source !== "sheets") connected = `<div class="sf-h">Dán link chia sẻ</div>${linkBox}`;
+    else {
+      const g = s.today;
+      const hours = schedHours(s);
+      const tab = (s.options?.tab || s.tabs?.[0] || "").trim();
+      const sub = [s.ok_at ? `Đọc lúc ${schedReadAt(s.ok_at)}` : "Đang đọc lần đầu", g ? `${g.courts.length} sân` : "", hours.length ? `${hours[0]}:00–${hours[hours.length - 1] + 1}:00` : ""]
+        .filter(Boolean)
+        .join(" · ");
+      const pill = s.error || s.stale ? w2St("warn", "Lỗi") : w2St("ok", "Đang đọc");
+      connected = `<div class="sf-h">Đã kết nối</div>
+        <div class="sf-group">
+          ${w2Row("sheet", "sf-mint", escapeHtml(`${schedTitle(courtState.page.name)}${tab ? ` · trang “${tab}”` : ""}`), escapeHtml(sub), pill)}
+          ${s.error ? `<div class="ct-warn cs-err">${escapeHtml(s.error)}</div>` : s.stale ? `<div class="ct-warn cs-err">Hơn 30 phút chưa đọc được lịch — app đã dừng tự đăng.</div>` : ""}
+          <div class="cs-cap">Tối nay app đọc được</div>
+          ${schedGridHtml(s)}
+          ${schedState.fixOpen ? schedFixHtml(s) : ""}
+          <div class="cs-btn2"><button type="button" class="btn btn-secondary btn-sm" data-cs-fix aria-expanded="${schedState.fixOpen}">Sửa cách đọc</button>${
+            s.confirmed
+              ? `<button type="button" class="btn btn-secondary btn-sm" data-cs-read ${schedState.busy ? "disabled" : ""}>Đọc lại ngay</button>`
+              : `<button type="button" class="btn btn-primary btn-sm" data-cs-confirm ${g && !schedState.busy ? "" : "disabled"}>Đúng rồi</button>`
+          }</div>
+          ${s.confirmed ? `<p class="cs-ok">✓ Bạn đã xác nhận bảng này khớp sân thật.</p>` : ""}
+        </div>
+        <div class="sf-group"><button type="button" class="sf-row" data-cs-relink aria-expanded="${schedState.relink}"><span class="sf-ic sf-mint">${iconImg("sheet")}</span><span class="sf-lbl">Đổi link Google Sheets<small>Link cũ hết dùng ngay</small></span><span class="sf-chev" aria-hidden="true">›</span></button></div>
+        ${schedState.relink ? linkBox : ""}`;
+    }
+  } else if (src === "file") {
+    connected = `<div class="sf-h">${s.source === "file" && s.ok_at ? "Đã tải lên" : "Tải file lịch"}</div>
+      <div class="sf-group">
+        ${
+          s.source === "file" && s.ok_at
+            ? `${w2Row("picture", "sf-sky", "File lịch của sân", escapeHtml(`Tải lúc ${schedReadAt(s.ok_at)} ${sdShortDay(String(s.ok_at).slice(0, 10)) || ""}`))}
+               <div class="cs-cap">Hôm nay app đọc được</div>${schedGridHtml(s)}`
+            : ""
+        }
+        <label class="cs-file"><input type="file" accept=".xlsx,.csv" data-cs-file hidden /><span class="btn btn-primary btn-sm">${schedState.busy ? "Đang đọc…" : "Chọn file Excel hoặc CSV"}</span></label>
+      </div>
+      <p class="sf-note">Lúc đăng giờ trống, app tự trừ các giờ đã có người theo file. Tự đăng cần Google Sheets — file chỉ đúng tại lúc tải lên.</p>`;
+  } else if (src === "manual") {
+    connected = `<p class="sf-note">16:00 mỗi ngày (khi còn sân trống chưa đăng) app hỏi “Tối nay còn sân trống không?” trên máy đã bật báo — chạm vào là mở “Đăng giờ trống”.</p>
+      ${s.source === "manual" ? "" : `<div class="w2-gap"><button type="button" class="btn btn-primary w2-full" data-cs-manual>Dùng cách này</button></div>`}`;
+  }
+  body.innerHTML = `
+    <div class="sf-h">Sân đang ghi lịch bằng</div>
+    <div class="sf-group">
+      ${schedRadio("sheets", "sheet", "sf-mint", "Google Sheets", "Dán link chia sẻ, app tự đọc 5 phút một lần")}
+      ${schedRadio("file", "picture", "sf-sky", "File Excel trên máy", "Tải file lên mỗi ngày — hoặc đưa lên Google Sheets để tự động")}
+      ${schedRadio("manual", "phone", "sf-pink", "Sổ tay, Zalo", "16:00 mỗi ngày app hỏi “Tối nay còn sân trống không?”")}
+    </div>
+    ${connected}
+    <p class="sf-note">App chỉ xem ô nào trống, ô nào có người — không lưu tên hay số điện thoại khách của sân. Nên chia sẻ một trang lịch riêng không có thông tin khách, quyền “chỉ xem”.</p>`;
+}
+
+async function schedCall(url, options, okText = "") {
+  schedState.busy = true;
+  renderCourtSched();
+  try {
+    courtState.page = await loginApi(url, options);
+    renderCourtPage();
+    if (okText) showToast(okText);
+    return true;
+  } catch (err) {
+    showToast(err.message);
+    return false;
+  } finally {
+    schedState.busy = false;
+    renderCourtSched();
+    if (document.getElementById("modal-court-auto") && !document.getElementById("modal-court-auto").classList.contains("hidden")) renderCourtAuto();
+  }
+}
+
+function readFileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ""));
+    r.onerror = () => reject(new Error("Không đọc được file."));
+    r.readAsDataURL(file);
+  });
+}
+
+async function onCourtSchedClick(e) {
+  const t = e.target;
+  const src = t.closest("[data-cs-source]");
+  if (src) {
+    schedState.source = src.dataset.csSource;
+    return renderCourtSched();
+  }
+  if (t.closest("[data-cs-connect]")) {
+    const link = (document.querySelector("[data-cs-link]")?.value || "").trim();
+    schedState.link = link;
+    if (!/^https:\/\/docs\.google\.com\/spreadsheets\/d\//.test(link)) return showToast("Dán link Google Sheets (docs.google.com/spreadsheets/d/…).");
+    const ok = await schedCall(`/api/court/${courtState.token}/schedule`, { method: "PUT", body: JSON.stringify({ source: "sheets", link }) });
+    if (ok) {
+      schedState.link = "";
+      schedState.relink = false;
+      trackMonetizationEvent("court_sched", "sheets");
+      renderCourtSched();
+    }
+    return;
+  }
+  if (t.closest("[data-cs-manual]")) return schedCall(`/api/court/${courtState.token}/schedule`, { method: "PUT", body: JSON.stringify({ source: "manual" }) }, "Đã chọn: Sổ tay, Zalo.");
+  if (t.closest("[data-cs-relink]")) {
+    schedState.relink = !schedState.relink;
+    return renderCourtSched();
+  }
+  if (t.closest("[data-cs-fix]")) {
+    schedState.fixOpen = !schedState.fixOpen;
+    return renderCourtSched();
+  }
+  if (t.closest("[data-cs-confirm]")) return schedCall(`/api/court/${courtState.token}/schedule/confirm`, { method: "POST", body: "{}" }, "Đã xác nhận lịch.");
+  if (t.closest("[data-cs-read]")) return schedCall(`/api/court/${courtState.token}/schedule/read`, { method: "POST", body: "{}" });
+  const orient = t.closest("[data-cs-orient]");
+  const tab = t.closest("[data-cs-tab]");
+  if (orient || tab) {
+    const o = { orientation: "auto", color_taken: true, tab: "", ...(courtSched()?.options || {}) };
+    if (orient) o.orientation = orient.dataset.csOrient;
+    if (tab) o.tab = tab.dataset.csTab;
+    return schedCall(`/api/court/${courtState.token}/schedule/options`, { method: "PUT", body: JSON.stringify(o) });
+  }
+}
+
+async function onCourtSchedChange(e) {
+  const t = e.target;
+  if (t.matches("[data-cs-color]")) {
+    const o = { orientation: "auto", tab: "", ...(courtSched()?.options || {}), color_taken: t.checked };
+    return schedCall(`/api/court/${courtState.token}/schedule/options`, { method: "PUT", body: JSON.stringify(o) });
+  }
+  if (t.matches("[data-cs-file]") && t.files?.[0]) {
+    const file = t.files[0];
+    if (file.size > 2_000_000) return showToast("File quá lớn — tối đa 2 MB.");
+    try {
+      const data = await readFileBase64(file);
+      await schedCall(`/api/court/${courtState.token}/schedule/upload`, { method: "POST", body: JSON.stringify({ name: file.name.slice(0, 120), data }) }, "Đã đọc file lịch.");
+      trackMonetizationEvent("court_sched", "file");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+}
+
+// ----- ST8 -----
+function openCourtAuto() {
+  if (!courtSched()) return;
+  schedState.ruleOpen = "";
+  renderCourtAuto();
+  openModal("modal-court-auto");
+}
+
+function autoRules() {
+  return { on: false, from: "17:00", to: "22:00", lead: 3, discount: 30, floor: 0, hide: 30, ...(courtSched()?.auto || {}) };
+}
+
+function autoRuleRow(key, icon, tone, label, sub, value, inner) {
+  const open = schedState.ruleOpen === key;
+  return `<button type="button" class="sf-row" data-ca-rule="${key}" aria-expanded="${open}"><span class="sf-ic ${tone}">${iconImg(icon)}</span><span class="sf-lbl">${label}${
+    sub ? `<small>${sub}</small>` : ""
+  }</span>${ctVal(value)}<span class="sf-chev" aria-hidden="true">›</span></button>${open ? `<div class="ca-open">${inner}</div>` : ""}`;
+}
+
+function renderCourtAuto() {
+  const s = courtSched();
+  const d = courtState.page;
+  const body = document.getElementById("court-auto-body");
+  if (!s || !d || !body) return;
+  const a = autoRules();
+  const ready = s.source === "sheets" && s.connected && s.confirmed && d.status === "active";
+  const chips = (attr, list, cur, fmt) => `<div class="ct-chips">${list.map((v) => `<button type="button" class="${String(v) === String(cur) ? "is-on" : ""}" ${attr}="${v}">${fmt(v)}</button>`).join("")}</div>`;
+  const hourOpts = (sel, from, to) =>
+    Array.from({ length: to - from + 1 }, (_, i) => from + i)
+      .map((h) => `<option value="${String(h).padStart(2, "0")}:00" ${`${String(h).padStart(2, "0")}:00` === sel ? "selected" : ""}>${h}:00</option>`)
+      .join("");
+  const why = !ready
+    ? `<div class="ct-warn">${
+        d.status !== "active"
+          ? "SmashPay chưa bật sân — chưa tự đăng được."
+          : s.source !== "sheets" || !s.connected
+          ? "Tự đăng cần lịch Google Sheets đã nối."
+          : "Xem bảng app đọc được trong “Lịch của sân” rồi bấm “Đúng rồi” trước."
+      } <button type="button" class="ct-pill" data-cp-sched>Lịch của sân</button></div>`
+    : s.paused && a.on
+    ? `<div class="ct-warn"><b>Đã tạm dừng.</b> Bạn bấm “Sân đã kín” 2 lần trong 7 ngày với giờ app đăng — lịch có thể không khớp sân thật. Xem lại lịch rồi bật lại.</div>`
+    : s.stale && a.on
+    ? `<div class="ct-warn"><b>Đang dừng.</b> Hơn 30 phút không đọc được lịch — app đã gỡ các giờ nó đăng. Đọc lại được thì tự chạy tiếp.</div>`
+    : "";
+  const preview = (s.preview || [])
+    .map((p, i) =>
+      w2Row(
+        "court-clock",
+        i % 2 ? "sf-sky" : "sf-mint",
+        `${escapeHtml(p.court)} · ${escapeHtml(p.start)}–${escapeHtml(p.end)}`,
+        `${vnd(p.list_price)} → ${vnd(p.price)}/giờ`,
+        p.posted ? w2St("ok", "Đã đăng") : p.due ? w2St("wait", "Sắp đăng") : w2St("ok", p.post_at)
+      )
+    )
+    .join("");
+  body.innerHTML = `
+    <div class="sf-group">
+      <label class="sf-row sf-switch-row"><span class="sf-ic sf-mint">${iconImg("court-clock")}</span><span class="sf-lbl">Tự đăng giờ trống<small>App đăng thay bạn theo lịch đã nối</small></span><input type="checkbox" class="sf-switch" data-ca-on ${
+        a.on && !s.paused ? "checked" : ""
+      } ${ready || a.on ? "" : "disabled"} aria-label="Tự đăng giờ trống" /></label>
+    </div>
+    ${why}
+    <div class="sf-h">Luật của sân</div>
+    <div class="sf-group">
+      ${autoRuleRow(
+        "window",
+        "clock",
+        "sf-sky",
+        "Chỉ khung giờ",
+        "",
+        `${a.from} – ${a.to}`,
+        `<div class="ct-field"><select class="w2-in" data-ca-from aria-label="Từ">${hourOpts(a.from, 5, 22)}</select><select class="w2-in" data-ca-to aria-label="Đến">${hourOpts(a.to, 6, 23)}</select></div>`
+      )}
+      ${autoRuleRow(
+        "discount",
+        "ticket",
+        "sf-pink",
+        "Giảm khi còn trống",
+        `Trống trong ${a.lead} giờ tới`,
+        a.discount ? `−${a.discount}%` : "Không giảm",
+        `<div class="cs-fix-h">Đăng trước giờ chơi</div>${chips("data-ca-lead", [1, 2, 3, 4, 6], a.lead, (v) => `${v} giờ`)}<div class="cs-fix-h">Giảm</div>${chips("data-ca-disc", [0, 10, 20, 30, 40, 50], a.discount, (v) => (v ? `−${v}%` : "Không giảm"))}`
+      )}
+      ${autoRuleRow(
+        "floor",
+        "pricebook",
+        "sf-lilac",
+        "Giá thấp nhất",
+        "Không đăng dưới giá này",
+        a.floor ? `${vnd(a.floor)}/giờ` : "Không đặt",
+        `<div class="ct-field"><input class="w2-in" data-ca-floor inputmode="numeric" placeholder="VD 80.000" value="${a.floor ? formatMoneyText(a.floor) : ""}" aria-label="Giá thấp nhất" /><button type="button" class="btn btn-primary btn-sm" data-ca-floor-save>Lưu</button></div>`
+      )}
+      ${autoRuleRow("hide", "court-clock", "sf-warn", "Tự ẩn", "Trước giờ bắt đầu", a.hide ? `${a.hide < 60 ? `${a.hide} phút` : `${a.hide / 60} giờ`}` : "Không ẩn", chips("data-ca-hide", [15, 30, 60, 120], a.hide, (v) => (v < 60 ? `${v} phút` : `${v / 60} giờ`)))}
+    </div>
+    <div class="sf-h">Để không đặt trùng</div>
+    <div class="sf-group">
+      ${w2Mark(W2_TICK, "Không đọc được lịch quá 30 phút thì dừng đăng", "Báo bạn kiểm tra link lịch")}
+      ${w2Mark(W2_TICK, "Mỗi lượt giữ chỗ vẫn chờ bạn bấm Xác nhận", "15 phút không bấm thì tự huỷ")}
+      ${w2Mark(W2_TICK, "Hay phải bấm “Sân đã kín” thì tạm dừng", "Lịch có thể không khớp sân thật")}
+    </div>
+    <div class="sf-h">Tối nay sẽ đăng</div>
+    ${preview ? `<div class="sf-group">${preview}</div>` : `<p class="sf-note" style="margin-top:0">${ready ? "Theo lịch, khung giờ này tối nay không còn giờ trống để đăng." : "Nối lịch xong app hiện ở đây giờ nào sẽ đăng, lúc mấy giờ."}</p>`}
+    <p class="sf-note">Giá gạch là giá niêm yết SmashPay đã duyệt từ ảnh bảng giá. Mỗi tin dài tối đa 2 giờ để nhiều nhóm cùng đặt được.</p>`;
+}
+
+function formatMoneyText(n) {
+  return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+function saveCourtAuto(patch, okText = "") {
+  const a = { ...autoRules(), ...patch };
+  return schedCall(
+    `/api/court/${courtState.token}/auto`,
+    { method: "PUT", body: JSON.stringify({ on: a.on, start: a.from, end: a.to, lead: a.lead, discount: a.discount, floor: a.floor, hide: a.hide }) },
+    okText
+  );
+}
+
+async function onCourtAutoClick(e) {
+  const t = e.target;
+  const rule = t.closest("[data-ca-rule]");
+  if (rule) {
+    schedState.ruleOpen = schedState.ruleOpen === rule.dataset.caRule ? "" : rule.dataset.caRule;
+    return renderCourtAuto();
+  }
+  const lead = t.closest("[data-ca-lead]");
+  if (lead) return saveCourtAuto({ lead: Number(lead.dataset.caLead) });
+  const disc = t.closest("[data-ca-disc]");
+  if (disc) return saveCourtAuto({ discount: Number(disc.dataset.caDisc) });
+  const hide = t.closest("[data-ca-hide]");
+  if (hide) return saveCourtAuto({ hide: Number(hide.dataset.caHide) });
+  if (t.closest("[data-ca-floor-save]")) {
+    const v = Number(String(document.querySelector("[data-ca-floor]")?.value || "").replace(/\D/g, "")) || 0;
+    return saveCourtAuto({ floor: Math.floor(v / 1000) * 1000 });
+  }
+  if (t.closest("[data-cp-sched]")) return openCourtSched();
+}
+
+async function onCourtAutoChange(e) {
+  const t = e.target;
+  if (t.matches("[data-ca-on]")) {
+    const ok = await saveCourtAuto({ on: t.checked }, t.checked ? "Đã bật tự đăng giờ trống." : "Đã tắt tự đăng.");
+    if (!ok) t.checked = !t.checked;  // the server records auto_on / auto_off
+    return;
+  }
+  if (t.matches("[data-ca-from]") || t.matches("[data-ca-to]")) {
+    const from = document.querySelector("[data-ca-from]")?.value;
+    const to = document.querySelector("[data-ca-to]")?.value;
+    if (from >= to) return showToast("Giờ kết thúc phải sau giờ bắt đầu.");
+    return saveCourtAuto({ from, to });
+  }
+}
+
+document.addEventListener("click", (e) => {
+  if (e.target.closest("#modal-court-sched")) onCourtSchedClick(e);
+  else if (e.target.closest("#modal-court-auto")) onCourtAutoClick(e);
+});
+document.addEventListener("change", (e) => {
+  if (e.target.closest("#modal-court-sched")) onCourtSchedChange(e);
+  else if (e.target.closest("#modal-court-auto")) onCourtAutoChange(e);
+});
+
 // ----- ST5b: post empty court-hours: everything chosen, tap to leave out -----
 const COURT_PARTS = { sang: [6, 10, "Sáng"], trua: [10, 14, "Trưa"], chieu: [14, 18, "Chiều"], toi: [18, 22, "Tối"] };
 
@@ -37920,8 +39130,27 @@ function openCourtPost() {
   const hour = new Date(Date.now() + 7 * 3600 * 1000).getUTCHours();
   const part = hour < 9 ? "sang" : hour < 13 ? "trua" : hour < 17 ? "chieu" : "toi";
   courtState.post = { day: courtDayIso(hour >= 21 ? 1 : 0), part, from: COURT_PARTS[part][0], to: COURT_PARTS[part][1], out: new Set(), disc: 30, hide: 30, other: false };
+  courtPostBusy();
   renderCourtPost();
   openModal("modal-court-post");
+}
+
+// ST7: hours the court's schedule (Sheets or a file) shows taken start left out — the court
+// still taps them back if the schedule is wrong.
+function courtPostBusy() {
+  const p = courtState.post;
+  const busy = courtSched()?.busy?.[p.day] || {};
+  const nowHour = new Date(Date.now() + 7 * 3600 * 1000).getUTCHours();
+  const past = (h) => p.day === courtDayIso(0) && h <= nowHour;
+  p.busy = 0;
+  for (const [court, hours] of Object.entries(busy)) {
+    for (const h of hours) {
+      if (h >= p.from && h < p.to && !past(h)) {
+        p.out.add(`${court}|${h}`);
+        p.busy += 1;
+      }
+    }
+  }
 }
 
 function courtPostCourts() {
@@ -38005,6 +39234,7 @@ function renderCourtPost() {
     }
     <div class="sf-h">Sân trống · ${offCount ? `trừ ${offCount} giờ` : "đang chọn hết"}</div>
     <div class="sf-group" style="padding-top:6px">${grid}
+      ${p.busy ? `<div class="ct-sum cs-busy">Theo lịch của sân: đã trừ sẵn ${p.busy} giờ có người — chạm lại nếu lịch sai.</div>` : ""}
       <div class="ct-sum">Chạm ô để trừ ra, vuốt qua nhiều ô để trừ một lượt, chạm tên sân để trừ cả sân.<br><b>Đăng ${on.length} giờ · ${courtsOn} sân${offCount ? ` · trừ ${offCount} giờ` : ""}</b> — giờ liền nhau gộp thành một tin.</div>
     </div>
     ${courtPostPhotoAskHtml([...new Set(on.map((c) => c.court))])}
@@ -38310,6 +39540,8 @@ async function onCourtClick(e) {
     return bindCourtGridDrag();
   }
   if (t.closest("[data-cp-booking]")) return openCourtBooking();
+  if (t.closest("[data-cp-sched]")) return openCourtSched();
+  if (t.closest("[data-cp-auto]")) return openCourtAuto();
   // ST5b
   const p = courtState.post;
   const day = t.closest("[data-cpp-day]");
@@ -38318,6 +39550,7 @@ async function onCourtClick(e) {
     p.other = v === "other";
     if (!p.other) p.day = courtDayIso(Number(v));
     p.out.clear();
+    courtPostBusy();
     return renderCourtPost();
   }
   const part = t.closest("[data-cpp-part]");
@@ -38325,6 +39558,7 @@ async function onCourtClick(e) {
     p.part = part.dataset.cppPart;
     if (COURT_PARTS[p.part]) [p.from, p.to] = COURT_PARTS[p.part];
     p.out.clear();
+    courtPostBusy();
     return renderCourtPost();
   }
   const court = t.closest("[data-cpp-court]");
@@ -38396,10 +39630,22 @@ document.addEventListener("change", (e) => {
     courtState.booking[sw.dataset.cbSwitch] = sw.checked;
     return renderCourtBooking();
   }
+  const cpPush = e.target.closest?.("[data-cp-push]");
+  if (cpPush) {
+    cpPush.disabled = true;
+    (cpPush.checked ? courtPushOn() : courtPushOff())
+      .catch((err) => {
+        cpPush.checked = !cpPush.checked;
+        showToast(err.message || "Chưa bật được báo.");
+      })
+      .finally(() => (cpPush.disabled = false));
+    return;
+  }
   const date = e.target.closest?.("[data-cpp-date]");
   if (date && courtState.post) {
     courtState.post.day = date.value || courtDayIso(0);
     courtState.post.out.clear();
+    courtPostBusy();
     return renderCourtPost();
   }
   const from = e.target.closest?.("[data-cpp-from], [data-cpp-to]");
@@ -38409,6 +39655,7 @@ document.addEventListener("change", (e) => {
     courtState.post.from = Math.min(a, z - 1);
     courtState.post.to = Math.max(z, a + 1);
     courtState.post.out.clear();
+    courtPostBusy();
     return renderCourtPost();
   }
 });

@@ -471,7 +471,21 @@ def _group_view(cur, signup, owner: bool = False) -> Dict[str, Any]:
     view["created_at"] = signup["created_at"]
     nxt = _existing_next(cur, signup)
     view["next"] = {"id": int(nxt["id"]), "starts_at": nxt["starts_at"]} if nxt else None
+    view["partner"] = None
+    if _partner_of(signup):
+        # Đợt 3 (SS1c): the partner court this sheet is played at (court_partners on only).
+        from api import routes_courts
+
+        view["partner"] = routes_courts.place_view(cur, _partner_of(signup))
     return view
+
+
+def _partner_of(signup) -> Optional[int]:
+    try:
+        pid = signup["partner_id"]
+    except (KeyError, IndexError):
+        return None
+    return int(pid) if pid else None
 
 
 def _marks_for(cur, group_id: int, keys: Set[str]) -> List[Dict[str, Any]]:
@@ -615,7 +629,7 @@ def _create_next(cur, signup):
     )
     next_id = int(cur.lastrowid)
     cur.execute("UPDATE signups SET next_id = ? WHERE id = ?", (next_id, signup["id"]))
-    cur.execute("UPDATE signups SET end_time = ? WHERE id = ?", (_end_of(signup), next_id))
+    cur.execute("UPDATE signups SET end_time = ?, partner_id = ? WHERE id = ?", (_end_of(signup), _partner_of(signup), next_id))
     _reprice(cur, signup, next_id, new_day, time_part.strip())
     cur.execute("SELECT * FROM signups WHERE id = ?", (next_id,))
     return cur.fetchone()
@@ -857,6 +871,11 @@ def create_signup(payload: SignupIn, access: Dict[str, Any] = Depends(require_ac
         plan = clean_plan(payload.price_plan)
         if plan:
             cur.execute("UPDATE signups SET price_plan = ? WHERE id = ?", (json.dumps(plan), signup_id))
+        if payload.partner_id:
+            # Đợt 3 (SS1): the court picked from the suggestions; unknown / hidden = not linked.
+            from api import routes_courts
+
+            cur.execute("UPDATE signups SET partner_id = ? WHERE id = ?", (routes_courts.place_id(cur, payload.partner_id), signup_id))
         record_monetization_event(cur, "signup_create", "deposit" if deposit else "", group_id=access["group_id"])
         return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]), _is_owner(access))
 
@@ -930,6 +949,13 @@ def update_signup(signup_id: int, payload: SignupUpdate, access: Dict[str, Any] 
                 signup_id,
             ),
         )
+        if payload.partner_id is not None:
+            from api import routes_courts
+
+            cur.execute(
+                "UPDATE signups SET partner_id = ? WHERE id = ?",
+                (routes_courts.place_id(cur, payload.partner_id) if payload.partner_id else None, signup_id),
+            )
         _promote(cur, row, waiting)
         return _group_view(cur, _signup_for_group(cur, signup_id, access["group_id"]), _is_owner(access))
 
@@ -1158,7 +1184,17 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
         extra_courts = [x for x in (sheet_plan.get("extra_courts") or []) if isinstance(x, dict) and int(x.get("amount") or 0) > 0][:6]
     except (TypeError, ValueError, AttributeError):
         extra_courts = []
-    own_courts = max(0, int(signup.get("courts") or 0) - len(extra_courts))
+    main_court = None
+    with db_cursor() as cur:
+        # Đợt 3 (SS1c): the sheet's own court booked through the app and kept by the court.
+        cur.execute(
+            "SELECT h.*, p.name AS partner_name FROM court_holds h JOIN partners p ON p.id = h.partner_id WHERE h.signup_id = ? AND h.main = 1 AND h.status IN ('held', 'done') ORDER BY h.id DESC LIMIT 1",
+            (signup_id,),
+        )
+        row = cur.fetchone()
+        if row:
+            main_court = {"hold_id": int(row["id"]), "label": f"{row['court']} · {row['partner_name']}", "amount": int(row["amount"])}
+    own_courts = max(0, int(signup.get("courts") or 0) - len(extra_courts) - (1 if main_court else 0))
     full = create_session(
         SessionCreate(
             title=signup["title"],
@@ -1192,22 +1228,23 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
                 "INSERT INTO session_prepayments (session_id, from_member_id, to_member_id, amount, note) VALUES (?, ?, ?, ?, ?)",
                 [(session_id, d["from"], receiver["member_id"], d["amount"], "Cọc giữ chỗ") for d in deposits],
             )
-        if extra_courts and participant_ids:
-            payer = _extra_court_payer(cur, group_id, participant_ids, extra_courts)
-            for x in extra_courts:
+        booked = ([dict(main_court, main=True)] if main_court else []) + list(extra_courts)
+        if booked and participant_ids:
+            payer = _extra_court_payer(cur, group_id, participant_ids, booked)
+            for x in booked:
                 cur.execute(
                     """
                     INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount, parking_mode, unit_fee)
                     VALUES (?, 'court', ?, 'equal_split', ?, ?, NULL, 0)
                     """,
-                    (session_id, f"Sân thêm · {str(x.get('label') or '')[:60]}", payer, int(x["amount"])),
+                    (session_id, f"{'Tiền sân' if x.get('main') else 'Sân thêm'} · {str(x.get('label') or '')[:60]}", payer, int(x["amount"])),
                 )
                 expense_id = int(cur.lastrowid)
                 cur.executemany(
                     "INSERT OR IGNORE INTO expense_participants (expense_id, member_id) VALUES (?, ?)",
                     [(expense_id, int(mid)) for mid in participant_ids],
                 )
-        if covered or deposits or extra_courts:
+        if covered or deposits or booked:
             full = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         if signup.get("repeat_weekly"):
             row = _signup_for_group(cur, signup_id, group_id)
