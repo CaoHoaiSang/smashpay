@@ -258,11 +258,14 @@ def test_the_saving_device_can_undo_for_ten_minutes(monkeypatch):
         assert after["total_matches"] == 1
         assert {r["name"]: r["rating"] for r in after["ratings"]} == {"An": 1012, "Bình": 988}
         with db_cursor() as cur:
+            # Usage events are plain counts (20/12/2026): counted, never tied to the group.
+            cur.execute("SELECT COUNT(*) AS n FROM monetization_events WHERE event_type = 'match_undo'")
+            assert cur.fetchone()["n"] >= 1
             cur.execute(
                 "SELECT COUNT(*) AS n FROM monetization_events WHERE event_type = 'match_undo' AND group_id = ?",
                 (group["id"],),
             )
-            assert cur.fetchone()["n"] == 1
+            assert cur.fetchone()["n"] == 0
 
         # The owner still deletes any match, at any time, without it counting as an undo.
         kept_id = kept.json()["match"]["id"]

@@ -321,6 +321,10 @@ def todo(cur, access: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "amount": abs(int(r["amount"])),
                 "entry_date": r["entry_date"],
                 "note": r["note"] or "",
+                # False: "Đúng" would be refused (check_answerer) — the sheet says what is missing.
+                "can_agree": kind != "confirm"
+                or r["confirm_by"] != "member"
+                or member_device_trusted(cur, group_id, access.get("fund_device"), access.get("fund_account"), int(r["member_id"])),
                 **entry_fields(r),
             }
         )

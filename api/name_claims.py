@@ -168,7 +168,7 @@ def account_notes(cur, group_id: int, member_ids: Any) -> Dict[int, Dict[str, An
     marks = ",".join("?" for _ in ids)
     cur.execute(
         f"""
-        SELECT m.id, m.account_no, m.bank_changed_at, COALESCE(c.bank_self, 0) AS bank_self
+        SELECT m.id, m.account_no, m.bank_changed_at, m.bank_first, COALESCE(c.bank_self, 0) AS bank_self
         FROM members m
         LEFT JOIN name_claims c ON c.member_id = m.id AND c.group_id = m.group_id AND c.status = 'approved'
         WHERE m.group_id = ? AND m.id IN ({marks})
@@ -179,7 +179,7 @@ def account_notes(cur, group_id: int, member_ids: Any) -> Dict[int, Dict[str, An
     out: Dict[int, Dict[str, Any]] = {}
     for row in cur.fetchall():
         changed = _moment(row["bank_changed_at"])
-        fresh = bool(row["account_no"]) and changed is not None and now - changed <= timedelta(days=CHANGE_NOTICE_DAYS)
+        fresh = bool(row["account_no"]) and not int(row["bank_first"] or 0) and changed is not None and now - changed <= timedelta(days=CHANGE_NOTICE_DAYS)
         out[int(row["id"])] = {
             "self": bool(row["account_no"]) and bool(row["bank_self"]),
             "changed": changed.astimezone(_VN).strftime("%Y-%m-%d") if fresh else "",
@@ -221,7 +221,7 @@ def close_claim(cur, claim: Mapping[str, Any], actor: str, why: str, status: str
         if now_key != old_key:
             cur.execute(
                 """
-                UPDATE members SET bank_id = ?, account_no = ?, account_name = ?, bank_changed_at = ?, bank_changed_by = ?
+                UPDATE members SET bank_id = ?, account_no = ?, account_name = ?, bank_first = 0, bank_changed_at = ?, bank_changed_by = ?
                 WHERE id = ?
                 """,
                 (

@@ -1547,6 +1547,7 @@
       }
       <section class="adv-block">
         <div class="adv-h-row"><h4 class="adv-h">Gợi ý cho bạn</h4>${unit ? `<small>${escapeHtml(unit)}</small>` : ""}</div>
+        ${data.brand_note ? `<p class="adv-brand-note">${escapeHtml(data.brand_note)}</p>` : ""}
         ${
           picks.length
             ? `<div class="adv-list">${picks

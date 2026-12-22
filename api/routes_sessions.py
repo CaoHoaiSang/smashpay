@@ -84,7 +84,7 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
             """
             INSERT INTO sessions (title, played_at, parking_fee, guest_fee, guest_fee_female, notes, group_id,
                                   guest_exact, start_time, end_time, price_plan)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?)
             """,
             (
                 payload.title.strip(),
@@ -350,11 +350,16 @@ def close_session(session_id: int, payload: SessionCloseIn, access: Dict[str, An
             cur.execute("SELECT COUNT(*) AS n FROM expenses WHERE session_id = ?", (session_id,))
             if not int(cur.fetchone()["n"]):
                 raise HTTPException(status_code=400, detail="Buổi chưa có khoản chi nào để chốt.")
-        if bool(payload.closed) != bool(row["closed_at"]):
+        # closed_at: a time = "Chốt"; '' = opened again on purpose; NULL = never closed. An evening
+        # from before "Chốt" existed (NULL, treated as done by the page) can be opened again too.
+        reopening = not payload.closed and row["closed_at"] is None
+        if reopening:
+            ensure_host(access, "Chỉ Trưởng nhóm, Phó nhóm mở lại chi phí đã chốt.")
+        if reopening or bool(payload.closed) != bool(row["closed_at"]):
             when = now_vn_text()
             cur.execute(
                 "UPDATE sessions SET closed_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
-                (when if payload.closed else None, session_id),
+                (when if payload.closed else "", session_id),
             )
             record_monetization_event(cur, "session_close", "close" if payload.closed else "reopen", group_id=access["group_id"])
             if payload.closed:

@@ -1,6 +1,7 @@
 """Sign-up sheets for the next session: group side, public link, waiting list, convert."""
 
 import os
+from datetime import date
 import tempfile
 
 if "DATA_DIR" not in os.environ:

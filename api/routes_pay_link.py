@@ -140,8 +140,12 @@ def group_trust(cur, group_id: int) -> Dict[str, Any]:
     }
 
 
-def _per_person(total: int, people: int, rounds: bool) -> int:
-    """The "~X/người" of the summary line; up to whole thousands when the evening rounds."""
+def _per_person(total: int, people: int, rounds: bool, shares: Optional[List[int]] = None) -> int:
+    """The "~X/người" of the summary line; up to whole thousands when the evening rounds. 0 (the
+    line leaves it out) when the shares are not about the same — a guest price, drinks for some:
+    "~135.833đ/người" next to one's own 154.000đ reads like a mistake (same rule as the Zalo text)."""
+    if shares is not None and (len(shares) != people or min(shares, default=0) <= 0 or max(shares) - min(shares) > 1000):
+        return 0
     per = round(total / people) if people else 0
     return -(-per // 1000) * 1000 if rounds else per
 
@@ -245,7 +249,9 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
         "payers": len(payers),
         "paid": len(payers - owing),
         "total": total,
-        "per_person": _per_person(total, len(people), bool(session.get("rounds"))),
+        "per_person": _per_person(
+            total, len(people), bool(session.get("rounds")), [int(m["consumed"] or 0) for m in full["summary"]["member_summaries"]]
+        ),
         "names": people,
         "me": me_view,
         "trust": group_trust(cur, group_id),

@@ -663,7 +663,7 @@ def list_devices(access: Dict[str, Any] = Depends(require_owner)):
         for row in rows:
             label = (row["label"] or "").strip()
             if not label:
-                label = "Chủ nhóm" if row["role"] == "owner" else "Máy đã vào"
+                label = ("Máy của Trưởng nhóm" if int(row["is_leader"] or 0) else "Máy Phó nhóm") if row["role"] == "owner" else "Máy đã vào"
             account = row["account_id"]
             devices.append(
                 {
@@ -902,6 +902,7 @@ _BACKUP_SECRET_COLUMNS = (
     "device_key",
     "saved_by",
     "added_device",
+    "opened_by",  # signups: which phone opened the sheet
     "api_key",  # SePay webhook: whoever holds these can report money that never arrived
     "hook_token",
     "endpoint",

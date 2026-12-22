@@ -140,10 +140,16 @@ def _money_role(cur, group_id: int, member_id: int) -> str:
     return ""
 
 
-def _stamp_bank_change(cur, member_id: int, actor: str, deputy: bool = False) -> None:
+def _stamp_bank_change(cur, member_id: int, actor: str, deputy: bool = False, had_account: bool = True) -> None:
+    """bank_first = 1: the first account this name ever had, so nothing "vừa đổi" next to the QR
+    (every new group read that warning for a week). Clearing an account and typing another one is
+    a change: the clearing stamped the row, so the second entry is no longer the first."""
     cur.execute(
-        "UPDATE members SET bank_changed_at = ?, bank_changed_by = ?, bank_changed_deputy = ? WHERE id = ?",
-        (now_vn_text(), actor, 1 if deputy else 0, member_id),
+        """
+        UPDATE members SET bank_first = CASE WHEN ? = 0 AND COALESCE(bank_changed_at, '') = '' THEN 1 ELSE 0 END,
+                           bank_changed_at = ?, bank_changed_by = ?, bank_changed_deputy = ? WHERE id = ?
+        """,
+        (1 if had_account else 0, now_vn_text(), actor, 1 if deputy else 0, member_id),
     )
 
 
@@ -173,7 +179,7 @@ def create_member(payload: MemberIn, access: Dict[str, Any] = Depends(require_ac
         )
         member_id = cur.lastrowid
         if bank_changed:
-            _stamp_bank_change(cur, member_id, bank_changed, access.get("role") == "owner" and not access.get("is_leader") and "(chính chủ)" not in bank_changed)
+            _stamp_bank_change(cur, member_id, bank_changed, access.get("role") == "owner" and not access.get("is_leader") and "(chính chủ)" not in bank_changed, had_account=False)
         if payload.gender:
             cur.execute("UPDATE members SET gender = ? WHERE id = ?", (payload.gender, member_id))
         return _member_row(cur, member_id)
@@ -220,7 +226,7 @@ def update_member(member_id: int, payload: MemberIn, request: Request, access: D
             ),
         )
         if bank_changed:
-            _stamp_bank_change(cur, member_id, bank_changed, access.get("role") == "owner" and not access.get("is_leader") and "(chính chủ)" not in bank_changed)
+            _stamp_bank_change(cur, member_id, bank_changed, access.get("role") == "owner" and not access.get("is_leader") and "(chính chủ)" not in bank_changed, had_account=bool(saved["account_no"]))
         if payload.gender is not None:
             cur.execute("UPDATE members SET gender = ? WHERE id = ?", (payload.gender, member_id))
         return _member_row(cur, member_id)

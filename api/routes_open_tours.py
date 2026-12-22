@@ -84,6 +84,7 @@ from open_tour import (
     split_entries,
     sync_bracket,
 )
+from rating import summarize_sets
 from tournament import (
     KNOCKOUT,
     blocking_matches,
@@ -156,8 +157,10 @@ def _cap(cur, tour) -> Dict[str, Any]:
     pro = pro_settings()
     cur.execute("SELECT COUNT(*) AS n FROM open_tour_entries WHERE tour_id = ?", (tour["id"],))
     count = int(cur.fetchone()["n"])
-    state = cap_state(count, int(pro.get("tour_free_entries") or 0), int(pro.get("tour_price") or 0), bool(tour["unlocked"]))
-    return {**state, "count": count, "price": int(pro.get("tour_price") or 0), "free_entries": int(pro.get("tour_free_entries") or 0)}
+    # Unlocking is one of the paid things "Bật bán" (pro.enabled) switches: off = no limit at all.
+    price = int(pro.get("tour_price") or 0) if pro.get("enabled") else 0
+    state = cap_state(count, int(pro.get("tour_free_entries") or 0), price, bool(tour["unlocked"]))
+    return {**state, "count": count, "price": price, "free_entries": int(pro.get("tour_free_entries") or 0)}
 
 
 def _reg_open(tour) -> bool:
@@ -698,7 +701,8 @@ def create_open_tour(payload: OpenTourIn, access: Dict[str, Any] = Depends(requi
         if receiver:
             # Entry fees ask strangers to send money to a named account.
             ensure_leader(access, FEE_HOST_ONLY)
-        selling = cap_state(0, int(pro_settings().get("tour_free_entries") or 0), int(pro_settings().get("tour_price") or 0), False)
+        pro = pro_settings()
+        selling = cap_state(0, int(pro.get("tour_free_entries") or 0), int(pro.get("tour_price") or 0) if pro.get("enabled") else 0, False)
         sponsors = _clean_sponsors(payload, _sponsor_limit(None, selling))
         cur.execute(
             """
@@ -1100,6 +1104,15 @@ def _score_target(cur, tour, event_id: int, match_no: int):
     return event, data, match
 
 
+def _check_score(tour, a: int, b: int) -> None:
+    """Same rule as Giải mini and Nhập trận: a finished game of 11 / 15 / 21 points."""
+    try:
+        summarize_sets([[a, b]], int(tour["points"]))
+    except ValueError as exc:
+        text = str(exc).replace("Ván 1: tỷ số", "Tỷ số")
+        raise HTTPException(status_code=400, detail=f"{text} Có đội bỏ cuộc thì ghi {int(tour['points'])}–0.") from exc
+
+
 def _save_bracket(cur, tour, event, data) -> None:
     sync_bracket(data)
     _tidy_calls(data)
@@ -1121,6 +1134,7 @@ def score_open_tour_match(
     with db_cursor() as cur:
         tour = _tour(cur, tour_id, access["group_id"])
         event, data, match = _score_target(cur, tour, event_id, match_no)
+        _check_score(tour, payload.score_a, payload.score_b)
         if match.get("a") is None or match.get("b") is None:
             raise HTTPException(status_code=409, detail="Trận này chưa đủ 2 đội — chờ kết quả vòng trước.")
         match["score_a"], match["score_b"] = payload.score_a, payload.score_b
@@ -1398,6 +1412,7 @@ def referee_score(ref: str, event_id: int, match_no: int, payload: OpenTourRefSc
         tour = _ref_tour(cur, ref)
         name = _ref_write(request, tour, payload.referee)
         event, data, match = _score_target(cur, tour, event_id, match_no)
+        _check_score(tour, payload.score_a, payload.score_b)
         if not _ready(match):
             raise HTTPException(status_code=409, detail="Trận này chưa đủ 2 đội — chờ kết quả vòng trước.")
         tag = _dev_tag(payload.device_key)

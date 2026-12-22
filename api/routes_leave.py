@@ -52,7 +52,9 @@ def _label(row) -> str:
     label = (row["label"] or "").strip() if "label" in row.keys() else ""
     if label:
         return label
-    return "Máy chủ nhóm" if row["role"] == "owner" else "Máy thành viên"
+    if row["role"] != "owner":
+        return "Máy thành viên"
+    return "Máy của Trưởng nhóm" if int(row["is_leader"] or 0) else "Máy Phó nhóm"
 
 
 def _token_row(cur, token: str):

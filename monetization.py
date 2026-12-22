@@ -117,6 +117,11 @@ ALLOWED_EVENT_TYPES = frozenset(
         "cost_card",  # Chi phí buổi này: which rows were recorded with one tap (court+stock+parking…)
         "session_chot",  # Buổi chơi 3 bước (18/12/2026): "Chốt & gửi" — copied / tap_send (copy refused, second tap)
         "session_remind",  # the bottom button "Nhắc … chưa trả" after Chốt
+        # Sent by app.js but refused (400) until 21/12/2026:
+        "leader",
+        "fund_confirm",
+        "scan",
+        "story",
     }
 )
 DEFAULT_TIP_AMOUNTS = [15000, 30000, 50000]
@@ -1107,6 +1112,13 @@ def load_monetization_config() -> Dict[str, Any]:
     return _public_from_editable(cfg)
 
 
+# 20/12/2026 (Luật 91/2025; NĐ 356/2025 Đ4 điểm l counts behaviour-tracking data as sensitive):
+# usage events are plain counts — no group, no person, no device. Only these business records keep
+# the group they belong to, because the site owner's group detail lists them (PRO given by hand, a
+# trial, a referral reward).
+GROUP_LINKED_EVENTS = frozenset({"pro_admin", "pro_trial", "pro_referral_reward"})
+
+
 def record_monetization_event(
     cur,
     event_type: str,
@@ -1118,7 +1130,7 @@ def record_monetization_event(
         INSERT INTO monetization_events (event_type, target_id, group_id)
         VALUES (?, ?, ?)
         """,
-        (event_type, (target_id or "").strip()[:80], group_id),
+        (event_type, (target_id or "").strip()[:80], group_id if event_type in GROUP_LINKED_EVENTS else None),
     )
 
 

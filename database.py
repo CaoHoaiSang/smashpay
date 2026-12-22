@@ -235,6 +235,7 @@ def init_db() -> None:
         _ensure_court_photo_tables(cur)
         _ensure_court_place_tables(cur)
         _ensure_potential_tables(cur)
+        _ensure_anonymous_events(cur)
         _attach_legacy_rows(cur)
 
 
@@ -340,6 +341,8 @@ def _ensure_member_bank_columns(cur) -> None:
         # Soát tiền 20/12/2026 (M02): 1 when a Phó nhóm made the last change — the Trưởng
         # nhóm's bell shows it for 7 days.
         "ALTER TABLE members ADD COLUMN bank_changed_deputy INTEGER NOT NULL DEFAULT 0",
+        # 21/12/2026: 1 = the first account this name ever had (nothing "vừa đổi" to warn about).
+        "ALTER TABLE members ADD COLUMN bank_first INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             cur.execute(stmt)
@@ -485,6 +488,18 @@ def _ensure_court_photo_tables(cur) -> None:
     cols = {r[1] for r in cur.fetchall()}
     if cols and "amenities" not in cols:
         cur.execute("ALTER TABLE partners ADD COLUMN amenities TEXT NOT NULL DEFAULT ''")
+
+
+def _ensure_anonymous_events(cur) -> None:
+    """20/12/2026: usage events keep no group (monetization.GROUP_LINKED_EVENTS are the only
+    exceptions). Older rows lose their group too; cheap and idempotent."""
+    from monetization import GROUP_LINKED_EVENTS
+
+    marks = ",".join("?" for _ in GROUP_LINKED_EVENTS)
+    cur.execute(
+        f"UPDATE monetization_events SET group_id = NULL WHERE group_id IS NOT NULL AND event_type NOT IN ({marks})",
+        tuple(sorted(GROUP_LINKED_EVENTS)),
+    )
 
 
 def _ensure_potential_tables(cur) -> None:
@@ -1581,6 +1596,8 @@ def _ensure_signup_tables(cur) -> None:
     # the registrant's bill). Points at the registrant's entry.
     if "with_entry_id" not in entry_columns:
         cur.execute("ALTER TABLE signup_entries ADD COLUMN with_entry_id INTEGER DEFAULT NULL")
+    if "opened_by" not in columns:  # sha256(device_key)[:16] of the phone that opened the sheet
+        cur.execute("ALTER TABLE signups ADD COLUMN opened_by TEXT NOT NULL DEFAULT ''")
     if "deposit" not in columns:
         cur.execute("ALTER TABLE signups ADD COLUMN deposit INTEGER NOT NULL DEFAULT 0")
     if "deposit_member_id" not in columns:
@@ -1854,7 +1871,7 @@ def _ensure_level_vote_table(cur) -> None:
     if "price_plan" not in session_cols:
         cur.execute("ALTER TABLE sessions ADD COLUMN price_plan TEXT NOT NULL DEFAULT ''")
     # 18/12/2026 (mockup H2/H3): "Chốt" — the evening's costs are done and the group was
-    # asked to pay (VN time). NULL = still filling in costs; older evenings are treated as
+    # asked to pay (VN time). '' = opened again; NULL = still filling in costs; older evenings are treated as
     # done by the page when they have costs and are past (no backfill needed).
     if "closed_at" not in session_cols:
         cur.execute("ALTER TABLE sessions ADD COLUMN closed_at TEXT DEFAULT NULL")

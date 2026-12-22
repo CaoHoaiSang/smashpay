@@ -100,7 +100,7 @@ def test_after_chot_member_phones_never_edit_and_the_host_reopens():
 
         # Trưởng / Phó nhóm: "Mở lại chi phí", change, "Chốt" again → the page knows it changed.
         res = client.post(f"/api/sessions/{sid}/close", headers=_auth(host), json={"closed": False})
-        assert res.status_code == 200 and res.json()["session"]["closed_at"] is None
+        assert res.status_code == 200 and res.json()["session"]["closed_at"] == ""  # opened again, not "never closed"
         assert client.put(f"/api/expenses/{expense_id}", headers=_auth(host), json=_court(ids, 330000)).status_code == 200
         res = client.post(f"/api/sessions/{sid}/close", headers=_auth(host), json={"closed": True})
         changed = res.json()["session"]["chot_changed"]

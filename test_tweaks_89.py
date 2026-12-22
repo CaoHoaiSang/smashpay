@@ -82,10 +82,14 @@ def test_tim_keo_lets_known_players_in_and_strangers_wait(monkeypatch):
         tu = client.post("/api/members", headers=_auth(owner), json={"name": "Tú"}).json()["id"]
         # Hoa and Tú came to three evenings; both once signed up from their own phones.
         old = client.post(
-            "/api/signups", headers=_auth(owner), json={"title": "Kèo cũ", "date": (today_vn() - timedelta(days=20)).isoformat(), "time": "19:00", "slots": 8}
+            "/api/signups", headers=_auth(owner), json={"title": "Kèo cũ", "date": today_vn().isoformat(), "time": "19:00", "slots": 8}
         ).json()
         client.post(f"/api/public/signups/{old['token']}/entries", json={"name": "Hoa", "device_key": "phone-of-hoa-01"})
         client.post(f"/api/public/signups/{old['token']}/entries", json={"name": "Tú", "device_key": "phone-of-tu-001"})
+        with db_cursor() as cur:  # that evening was 20 days ago
+            cur.execute(
+                "UPDATE signups SET starts_at = ? WHERE id = ?", ((today_vn() - timedelta(days=20)).isoformat() + " 19:00", old["id"])
+            )
         for back in (21, 14, 7):
             client.post(
                 "/api/sessions",
