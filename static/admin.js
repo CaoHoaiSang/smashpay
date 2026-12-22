@@ -3320,7 +3320,9 @@
     { id: "tours", tab: "settings", key: "pro", fields: PRO_TOUR_FIELDS, title: "🏆 Giải đấu có lệ phí" },
     { id: "tip", tab: "settings", key: "tip", title: "☕ Tài khoản nhận tiền" },
     { id: "site", tab: "settings", key: "site", title: "🔎 Google Search Console" },
-    { id: "features", tab: "settings", key: "features", title: "🧪 Tính năng chờ kiểm tra" },
+    // 20/12/2026 (chủ web): Pickleball has its own row in Cài đặt, out of the long list below.
+    { id: "sports", tab: "settings", key: "features", fields: ["multi_sport"], title: "🏓 Pickleball" },
+    { id: "features", tab: "settings", key: "features", omit: ["multi_sport"], title: "🧪 Tính năng chờ kiểm tra" },
     { id: "session", tab: "settings", extra: true, title: "🔐 Phiên đăng nhập" },
     { id: "danger", tab: "settings", extra: true, title: "⚠️ Vùng cẩn thận" },
   ];
@@ -3437,8 +3439,10 @@
       }
       case "site":
         return cfg.site?.google_verification ? "Đã có thẻ xác minh" : "Chưa xác minh";
+      case "sports":
+        return cfg.features?.multi_sport === true ? "Đang bật · nhóm chọn được Pickleball" : "Đang tắt · chỉ có cầu lông";
       case "features": {
-        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees", "advisor_feed", "advisor_images", "market_report", "passport", "challenge", "referral_gift", "shuttle_points", "khai_xuan_pro", "court_partners", "multi_sport", "shop_partners", "partner_pages", "company_plan"];
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees", "advisor_feed", "advisor_images", "market_report", "passport", "challenge", "referral_gift", "shuttle_points", "khai_xuan_pro", "court_partners", "shop_partners", "partner_pages", "company_plan"];
         const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
         return `${on}/${keys.length} đang bật`;
       }
@@ -3470,7 +3474,7 @@
     menu.classList.toggle("hidden", Boolean(open));
     document.getElementById("admin-config-status")?.classList.toggle("hidden", Boolean(open) || adminState.tab !== "settings");
     if (!open) {
-      const sectionIcons = { affiliates: "gift", sponsor: "ticket", advertise: "megaphone", partners: "together", advisor: "racket", products: "foryou", tiktok: "clock", training: "coach", social: "send", bank: "bank", pro: "medal", tours: "cup", tip: "coffee", site: "chart", features: "rulebook", session: "key", danger: "shield" };
+      const sectionIcons = { affiliates: "gift", sponsor: "ticket", advertise: "megaphone", partners: "together", advisor: "racket", products: "foryou", tiktok: "clock", training: "coach", social: "send", bank: "bank", pro: "medal", tours: "cup", tip: "coffee", site: "chart", sports: "pball", features: "rulebook", session: "key", danger: "shield" };
       menu.innerHTML = ["content", "settings"].map((tab) => `<h3 class="ag-section-title">${tab === "content" ? "Nội dung" : "Cài đặt"}</h3><div class="admin-menu-list">${defs.filter((d) => d.tab === tab).map((d) => {
         const n = sectionChanges(d);
         return `<button type="button" class="admin-menu-row${d.id === "danger" ? " is-danger" : ""}" data-admin-open="${d.id}"><span class="ag-icon-box ag-${d.id === "danger" ? "pink" : "mint"}">${iconImg(sectionIcons[d.id])}</span><span class="admin-menu-text"><strong>${escapeHtml(sectionName(d))}</strong><small>${escapeHtml(sectionSummary(d))}</small>${n ? `<em class="admin-menu-dirty">${n} thay đổi chưa lưu</em>` : ""}</span><b aria-hidden="true">›</b></button>`;
@@ -4721,6 +4725,17 @@
         }</p>
       </section>
 
+      <section class="admin-config-section" id="admin-sec-sports">
+        <div class="admin-section-head"><h4>🏓 Pickleball</h4></div>
+        <p class="muted small" style="margin:0 0 10px;">Môn thứ hai của app, mặc định <strong>tắt</strong>. Một công tắc cho mọi nhóm.</p>
+        <div class="admin-feature-row">
+          ${adminSwitch("features.multi_sport", Boolean((cfg.features || {}).multi_sport), "Cho nhóm chơi Pickleball")}
+          <p class="muted small"><strong>Bật:</strong> nhóm chọn môn khi tạo nhóm và ở Nhóm → Cài đặt → Nhóm dùng những gì. Nhóm chơi cả hai môn thì có nút chuyển Cầu lông · Pickleball ở Trên sân, Xếp hạng và Tư vấn → Luật; có bảng điểm, kho bóng, tiền bóng của pickleball.</p>
+          <p class="muted small"><strong>Tắt:</strong> ẩn mọi nút chuyển giữa Cầu lông và Pickleball (lúc tạo nhóm, Trên sân, Xếp hạng, Tư vấn → Luật, Nhóm dùng những gì), không còn kho bóng, tiền bóng; mọi nhóm dùng bảng điểm cầu lông. Trận và bóng pickleball đã lưu vẫn giữ, bật lại là hiện lại.</p>
+          <p class="muted small">Máy đang mở app đổi theo khi người chơi quay lại app.</p>
+        </div>
+      </section>
+
       <section class="admin-config-section" id="admin-sec-features">
         <div class="admin-section-head">
           <h4>🧪 Tính năng đã làm, đang tắt chờ bạn kiểm tra</h4>
@@ -4744,7 +4759,6 @@
           ["shuttle_points", "Tích cầu", "Thẻ Tích cầu (đếm quả theo buổi có điểm danh QR). Một người với 4 trình duyệt vẫn qua được luật điểm danh. Tắt: thẻ ẩn; quả không mất, bật lại là đếm lại từ các buổi. Đổi ống có công tắc riêng."],
           ["khai_xuan_pro", "Tháng PRO mùa Khai xuân", "Nhóm có buổi Khai xuân thì được 1 tháng PRO. Hiện chỉ cần 2 người và một khoản chi. Tắt: không tặng thêm; nhóm đã được tặng giữ nguyên."],
           ["court_partners", "Sân đối tác (giờ trống)", "Sân đăng giờ trống, nhóm có người chờ xin giữ sân, người chơi trả tiền thẳng cho sân. Người chơi đặt dịch vụ của người bán qua SmashPay nên nhiều khả năng SmashPay là sàn trung gian thương mại điện tử (Luật 122/2025): cần công ty và đăng ký với Bộ Công Thương trước khi bật. Tắt: nhóm không thấy sân, sân không mở được trang, việc giữ sân đang chờ vẫn xem được ở trang quản trị."],
-          ["multi_sport", "Pickleball (môn thứ hai)", "Nhóm chọn chơi pickleball: bảng điểm pickleball, luật, kho bóng, xếp hạng riêng từng môn. Tắt: chỉ còn cầu lông; trận và bóng pickleball đã lưu vẫn giữ."],
           ["shop_partners", "Shop đối tác (KiotViet)", "Shop gần sân nối kho KiotViet, người chơi giữ hàng rồi tới lấy. Như sân: nhiều khả năng là sàn trung gian TMĐT (Luật 122/2025), và phải xem điều khoản API của KiotViet trước khi bật. Tắt: không ai thấy shop, không đọc kho KiotViet."],
           ["partner_pages", "Trang nhà phân phối / nhà tài trợ", "Nhà phân phối (Mua chung cầu) và nhà tài trợ (Thử thách tháng) đăng nhập xem đơn / mã quà của mình. Tắt: chỉ chủ web xem ở trang quản trị như cũ."],
           ["company_plan", "Gói doanh nghiệp", "Công ty trả gói cho CLB của nhân viên, phòng nhân sự xem báo cáo buổi chơi của người đã đồng ý. Cần hộ kinh doanh hoặc công ty để xuất hoá đơn trước khi bán. Tắt: không ai thấy gói này."],
