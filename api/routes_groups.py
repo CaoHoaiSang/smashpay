@@ -902,6 +902,7 @@ _BACKUP_SECRET_COLUMNS = (
     "device_key",
     "saved_by",
     "added_device",
+    "marked_key",  # settlements: hash of the phone that marked a transfer paid
     "opened_by",  # signups: which phone opened the sheet
     "api_key",  # SePay webhook: whoever holds these can report money that never arrived
     "hook_token",

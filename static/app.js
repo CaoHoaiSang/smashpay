@@ -624,6 +624,9 @@ async function apiCall(url, options = {}) {
   // Fund routes show a phone only its own money; the shuttle count of an evening carries the
   // key so the phone that recorded it is not pushed the "kho sắp hết" it already shows.
   const phone = /^\/api\/(fund|group-buy|sessions\/\d+\/shuttles)/.test(String(url)) ? { "X-Device-Key": signupDeviceKey() } : {};
+  // Marking money received: the name picked here, so the receiver's own phone is not written
+  // down as somebody helping (api/pay_marks.helper_name).
+  if (writing && /^\/api\/settlement/.test(String(url)) && getMe()) phone["X-SmashPay-Me"] = String(getMe());
   // "X-SmashPay-App": routes that act on the login cookie (your own account number) only
   // answer the app itself, never a form on another site.
   const headers = authHeaders({ "Content-Type": "application/json", "X-SmashPay-App": "1", ...phone, ...(options.headers || {}) });
@@ -12728,7 +12731,7 @@ function renderDebts() {
             <span class="avatar-sm" style="${getAvatarStyle(p.from_name, p.from_member_id)}">${getInitials(p.from_name)}</span>
             <span class="debt-who">
               <strong>${escapeHtml(p.from_name)} <i class="debt-arrow" aria-hidden="true">→</i> ${escapeHtml(p.to_name)}</strong>
-              <small>${p.items.length} buổi${
+              <small>${p.items.length} buổi${p.items.some((it) => it.gather) ? " · tiền đã gom" : ""}${
                 p.promise ? ` · ${p.promise.late ? "đã qua ngày hẹn" : "hẹn"} ${escapeHtml(p.promise.today ? "hôm nay" : p.promise.day)}` : ""
               } · ${open ? "bấm để thu gọn" : "bấm để xem từng buổi"}</small>
             </span>
@@ -14985,6 +14988,7 @@ function renderSettlementsList(settlements) {
   const summaries = state.current?.summary?.member_summaries || [];
   const viaFund = sessionFundMarkedIds();
   const leftover = summaries.filter((m) => Number(m.net));
+  container.classList.toggle("is-split", settlements.length > 0);
   if (!settlements.length) {
     if (leftover.length) {
       const rows = leftover
@@ -16670,7 +16674,7 @@ window.openQrModal = function (settlementId) {
   const sessDate = state.current.session.played_at.split("-").reverse().slice(0, 2).join("/");
   // Short note with the evening's code ("CL 1312 Thao"): fits every bank's note box.
   const addInfo = withPayCode(s.pay_code, removeVietnameseTones(`CL ${sessDate.replace("/", "")} ${s.from_name}`), 40);
-  renderQrModal(s, addInfo, `${s.from_name} chuyển cho ${s.to_name}`);
+  renderQrModal(s, addInfo, `${s.from_name} ${sdPassesOn(state.current, s) ? "trả lại" : "chuyển cho"} ${s.to_name}`);
 };
 
 // Shared by one session's transfer and by a person's total across sessions (s.debtIds).
@@ -16801,6 +16805,7 @@ function copyZaloSummary() {
       const code = !s.is_paid && s.pay_code ? ` · ND: ${s.pay_code}` : "";
       lines.push(`${tick} ${s.from_name} → ${s.to_name}: ${vnd(s.amount)}${bank}${code}`);
     });
+    if (session.gather) lines.push(`👛 Cả nhóm chuyển hết cho ${session.gather.name}, ${session.gather.name} trả lại người đã ứng.`);
     if (settlements.some((s) => s.exact != null)) lines.push("🔢 Số tiền đã làm tròn lên nghìn cho dễ chuyển.");
     if (settlements.some((s) => !s.is_paid && s.pay_code)) {
       lines.push("⚡ Ghi mã SP… (ND) ở đầu nội dung chuyển khoản — tiền về là app tự đánh dấu đã trả.");
@@ -18807,6 +18812,11 @@ function loadMoreMatches() {
 const MATCH_UNDO_BAR_MS = 12000;
 
 function showMatchUndoBar(matchId, text, seconds) {
+  showUndoBar(text, seconds, () => undoSavedMatch(matchId));
+}
+
+// One pill for anything that can be taken back at once: a saved match, money marked received.
+function showUndoBar(text, seconds, run) {
   const bar = document.getElementById("match-undo-bar");
   if (!bar) return;
   document.getElementById("toast")?.classList.add("hidden");
@@ -18822,7 +18832,7 @@ function showMatchUndoBar(matchId, text, seconds) {
     box.append(sub);
   }
   bindPillSwipe(bar, hideMatchUndoBar);
-  bar.dataset.matchId = String(matchId);
+  showUndoBar.run = run;
   bar.classList.remove("hidden", "is-leaving");
   // Restart the shrinking timer line on every show.
   bar.style.setProperty("--undo-ms", `${Math.min(MATCH_UNDO_BAR_MS, seconds * 1000)}ms`);
@@ -18837,10 +18847,10 @@ function hideMatchUndoBar() {
   clearTimeout(showMatchUndoBar._t);
   const bar = document.getElementById("match-undo-bar");
   if (!bar || bar.classList.contains("hidden")) return;
-  delete bar.dataset.matchId;
+  showUndoBar.run = null;
   bar.classList.add("is-leaving");
   setTimeout(() => {
-    if (bar.dataset.matchId) return; // shown again meanwhile
+    if (showUndoBar.run) return; // shown again meanwhile
     bar.classList.add("hidden");
     bar.classList.remove("is-timing", "is-leaving");
   }, 260);
@@ -18889,8 +18899,7 @@ async function undoSavedMatch(matchId, { fromList = false } = {}) {
 
 function bindMatchUndoEvents() {
   document.getElementById("btn-match-undo")?.addEventListener("click", () => {
-    const bar = document.getElementById("match-undo-bar");
-    undoSavedMatch(bar && bar.dataset.matchId);
+    if (showUndoBar.run) showUndoBar.run();
   });
   document.getElementById("btn-match-undo-close")?.addEventListener("click", hideMatchUndoBar);
 }
@@ -22280,9 +22289,9 @@ function askMoment() {
     if (Number(s.is_template) === 1 || day < since || day > today) return false;
     const c = sdCurrentFor(s.id);
     if (!sdClosed(s, c)) return false;
-    const debt = c ? sdDebtors(c.settlements) : { total: Number(s.debtors) || 0, paid: Number(s.paid_debtors) || 0 };
+    const debt = sdDebtOf(c, s);
     const spent = c ? Number(c.summary?.total_spent || 0) : Number(s.total_spent) || 0;
-    return spent > 0 && debt.paid >= debt.total;
+    return spent > 0 && debt.done;
   });
 }
 
@@ -26634,6 +26643,19 @@ async function sendPayReport(btn) {
   }
 }
 
+// GM4: one line under the name — why there is only one QR, or how much the gatherer has got.
+function payGatherHtml(g, open) {
+  if (!g) return "";
+  if (g.role === "gatherer") return `<p class="pay-gather">Bạn gom tiền cho cả nhóm. Đã về ${vnd(g.in_paid)} / ${vnd(g.in_total)} (${g.people_paid}/${g.people} bạn).</p>`;
+  if (g.role !== "payer" || !open || !g.back.length) return "";
+  return `<p class="pay-gather">Bạn chỉ chuyển 1 lần. ${escapeHtml(g.name)} gom rồi trả lại cho ${escapeHtml(gatherNames(g.back))}.</p>`;
+}
+
+function payBackNote(g, p) {
+  const b = g && g.role === "gatherer" ? g.back.find((x) => Number(x.to_member_id) === Number(p.to_member_id)) : null;
+  return b ? ` · ${gatherMissingText(b, "tiền về đủ rồi", "tiền chưa về", "chờ")}` : "";
+}
+
 function renderPublicPay() {
   const d = payPublic.data;
   const body = document.getElementById("pay-public-body");
@@ -26665,8 +26687,13 @@ function renderPublicPay() {
   const me = d.me;
   const open = me.pays.filter((p) => !p.is_paid);
   let main = "";
+  const g = me.gather;
   if (!me.pays.length) {
-    main = me.receive_count
+    main = g && g.role === "owed"
+      ? `<div class="pay-done">🙌 Bạn đã ứng tiền buổi này. ${escapeHtml(g.name)} gom rồi trả lại bạn <strong>${vnd(me.receive_total)}</strong>${
+          g.is_paid ? ", bạn đã nhận đủ" : !g.missing ? ", tiền về đủ cho bạn rồi" : g.missing < me.receive_total ? ` (chờ về thêm ${vnd(g.missing)})` : " (tiền chưa về đủ)"
+        }.</div>`
+      : me.receive_count
       ? `<div class="pay-done">🙌 Bạn đã ứng tiền buổi này — sẽ nhận <strong>${vnd(me.receive_total)}</strong> từ ${me.receive_count} bạn${
           me.receive_open ? ` (còn chờ ${vnd(me.receive_open)})` : ", đã nhận đủ"
         }.</div>`
@@ -26711,7 +26738,7 @@ function renderPublicPay() {
                 : ""
             }
             <div class="pay-info">
-              <small>Chuyển cho <b>${escapeHtml(p.to_name)}</b></small>
+              <small>${g && g.role === "gatherer" ? "Trả lại" : "Chuyển cho"} <b>${escapeHtml(p.to_name)}</b>${payBackNote(g, p)}</small>
               <strong class="pay-amount">${vnd(p.amount)}</strong>${p.exact != null ? `<span class="pay-round">Làm tròn lên từ ${vnd(p.exact)}</span>` : ""}
               ${
                 p.account_no
@@ -26735,6 +26762,7 @@ function renderPublicPay() {
   const keep = paySelfDraft();
   body.innerHTML = `<h1 class="large-title pay-title">Phần của ${escapeHtml(me.name)}</h1>
     <p class="pay-me-line">${me.consumed ? `Cả buổi bạn chịu ${vnd(me.consumed)} · ` : ""}<button type="button" class="btn-link-tip" data-pay-switch>Không phải bạn?</button></p>
+    ${payGatherHtml(g, open.length)}
     ${head}
     ${main}
     ${summary}
@@ -27158,20 +27186,21 @@ function shortZaloText(includeGreeting) {
   // 18/12/2026: "đã trả" counts only people who have something to send (the person who
   // fronted the money has paid nothing yet), and the share is "~" and only when everyone's
   // share is about the same (guest prices, drinks for some → each one reads it on the link).
-  const owing = new Set(settlements.filter((s) => !s.is_paid).map((s) => Number(s.from_member_id)));
-  const payers = new Set(settlements.map((s) => Number(s.from_member_id)));
-  const done = [...payers].filter((id) => !owing.has(id)).length;
+  // GM1–GM5: money the gatherer passes on is not one more person who has to pay.
+  const debt = sdDebtors(settlements, session.gather);
   const shares = (summary.member_summaries || []).map((m) => Number(m.consumed) || 0).filter((v) => v > 0);
   const even = shares.length === people && shares.length > 0 && Math.max(...shares) - Math.min(...shares) <= 1000;
   const per = people && even ? Math.round(summary.total_spent / people / 1000) * 1000 : 0;
   // Làm tròn lên nghìn: when everyone sends the same rounded amount, that is the number.
-  const sends = settlements.map((s) => Number(s.amount) || 0);
-  const sameSend = session.rounds && even && sends.length === payers.size && sends.length > 0 && new Set(sends).size === 1 ? sends[0] : 0;
+  const sends = settlements.filter((s) => !sdPassesOn(state.current, s)).map((s) => Number(s.amount) || 0);
+  const sameSend = session.rounds && even && sends.length === debt.total && sends.length > 0 && new Set(sends).size === 1 ? sends[0] : 0;
   const lines = [`🏸 ${titleWithDay(session.title, session.played_at)}`];
   lines.push(`👥 ${people} người · 💸 ${sameSend ? `${vnd(sameSend)}/người` : per ? `~${vnd(per)}/người` : `tổng ${vnd(summary.total_spent || 0)}`}`);
   if (!settlements.length) lines.push("✅ Không ai phải chuyển khoản buổi này.");
-  else if (done >= payers.size) lines.push("✅ Cả nhóm đã trả đủ, cảm ơn mọi người! 🎉");
-  else lines.push(`✅ ${done}/${payers.size} bạn đã trả, còn ${payers.size - done} bạn nhé!`);
+  else if (debt.done) lines.push("✅ Cả nhóm đã trả đủ, cảm ơn mọi người! 🎉");
+  else if (debt.paid >= debt.total) lines.push(`✅ Cả nhóm chuyển đủ rồi, ${session.gather.name} đang trả lại ${debt.left} bạn đã ứng.`);
+  else lines.push(`✅ ${debt.paid}/${debt.total} bạn đã trả, còn ${debt.total - debt.paid} bạn nhé!`);
+  if (session.gather && debt.paid < debt.total) lines.push(`👛 Buổi này chuyển hết cho ${session.gather.name}, mỗi bạn 1 lần.`);
   const greeting = includeGreeting ? zaloGreetingLine() : "";
   if (greeting) lines.push(greeting);
   const link = payLinks[session.id] || "";
@@ -32007,6 +32036,24 @@ function canMarkTo(memberId) {
   return sdIsOwner() || claimIsMine(memberId);
 }
 
+// DN1 (21/12/2026): the short button on a row is for the phone of the person the money goes to.
+// Trưởng / Phó nhóm may mark it for them, but open the name first: they do not hold that money.
+function sdIsReceiver(memberId) {
+  return canMarkTo(memberId) && (claimIsMine(memberId) || Number(getMe()) === Number(memberId));
+}
+
+// DN3: on the receiver's phone, who marked this transfer for them ("" when they did it).
+function sdHelperOf(s) {
+  const mine = claimIsMine(s.to_member_id) || Number(getMe()) === Number(s.to_member_id);
+  return s.is_paid && mine ? String(s.marked_by || "") : "";
+}
+
+function sdHelperNote(s) {
+  const by = escapeHtml(sdHelperOf(s));
+  if (!by) return "";
+  return `<b>${by}</b> đánh dấu hộ lúc ${escapeHtml(sdClock(s.marked_at))}. Chưa thấy tiền thì ${canMarkTo(s.to_member_id) ? "bấm <b>Bỏ đánh dấu</b>" : `nhắn ${by}`} nhé.`;
+}
+
 // "21:52" today, "21:52 · 18/12" another day (a time written in Việt Nam time).
 function sdClock(text) {
   const t = String(text || "");
@@ -32067,14 +32114,30 @@ function sdTonight() {
   return sg ? { kind: "signup", sg } : null;
 }
 
-// Who has paid, by person (one person may owe two people).
-function sdDebtors(settlements) {
+// Who has paid, by person (one person may owe two people). GM1–GM5: whoever gathers only
+// passes the money on, so they are not one more person who owes; `left` = how many people
+// they still have to pay back.
+function sdDebtors(settlements, gather) {
   const by = new Map();
+  const g = Number(gather?.member_id) || 0;
+  let left = 0;
   for (const s of settlements || []) {
     const who = Number(s.from_member_id);
+    if (g && who === g) {
+      left += s.is_paid ? 0 : 1;
+      continue;
+    }
     by.set(who, (by.has(who) ? by.get(who) : true) && Boolean(s.is_paid));
   }
-  return { total: by.size, paid: [...by.values()].filter(Boolean).length };
+  const paid = [...by.values()].filter(Boolean).length;
+  return { total: by.size, paid, left, done: paid >= by.size && !left };
+}
+
+// The same counts for one evening: from the open evening, or from its card in the list.
+function sdDebtOf(c, row) {
+  if (c) return sdDebtors(c.settlements, c.session.gather);
+  const d = { total: Number(row.debtors) || 0, paid: Number(row.paid_debtors) || 0, left: Number(row.gather_left) || 0 };
+  return { ...d, done: d.paid >= d.total && !d.left };
 }
 
 function sdCurrentFor(sessionId) {
@@ -32110,13 +32173,13 @@ function sdSteps(c, row, long) {
   const s = c ? c.session : row;
   const n = c ? (c.participants || []).length : Number(row.participant_count) || 0;
   const closed = sdClosed(s, c);
-  const d = c ? sdDebtors(c.settlements) : { total: Number(row.debtors) || 0, paid: Number(row.paid_debtors) || 0 };
+  const d = sdDebtOf(c, row);
   const total = c ? Number(c.summary?.total_spent || 0) : Number(row.total_spent) || 0;
   const people = n ? { k: "people", text: long ? `Ai đi · ${n}` : "Ai đi", st: "done" } : { k: "people", text: "Ai đi", st: "now" };
   const cost = closed ? { k: "cost", text: long ? vnd(total) : "Chi phí", st: "done" } : { k: "cost", text: "Chi phí", st: n ? "now" : "" };
   const collect = !closed
     ? { k: "collect", text: "Thu tiền", st: "" }
-    : !d.total || d.paid >= d.total
+    : !d.total || d.done
     ? { k: "collect", text: long ? "Đã thu đủ" : "Thu tiền", st: "done" }
     : { k: "collect", text: `Thu ${d.paid}/${d.total}`, st: "now" };
   return [people, cost, collect];
@@ -32161,17 +32224,18 @@ function sdHeroModel(t) {
   const people = c ? c.participants || [] : [];
   const n = c ? people.length : Number(s.participant_count) || 0;
   const checked = c ? sdCheckedIds(c).size : 0;
-  const d = c ? sdDebtors(c.settlements) : { total: Number(s.debtors) || 0, paid: Number(s.paid_debtors) || 0 };
+  const d = sdDebtOf(c, s);
   const plan = planOf(s);
   let main;
   let qr = "";
   if (closed) {
     if (!d.total) main = { act: "open", text: "✓ Không ai phải chuyển" };
-    else if (d.paid >= d.total) main = { act: "open", text: "✓ Đã thu đủ" };
+    else if (d.done) main = { act: "open", text: "✓ Đã thu đủ" };
+    else if (d.left && d.paid >= d.total) main = { act: "open", text: "Chờ trả lại", small: `· ${d.left} bạn đã ứng` };
     else if (owner) main = { act: "open", text: "Thu tiền", small: `· ${d.paid}/${d.total} đã trả` };
     else {
       const me = getMe();
-      const mine = c ? (c.settlements || []).filter((x) => !x.is_paid && Number(x.from_member_id) === me) : [];
+      const mine = c && !sdGatherWaits(c, me) ? (c.settlements || []).filter((x) => !x.is_paid && Number(x.from_member_id) === me) : [];
       const sum = mine.reduce((a, x) => a + Number(x.amount || 0), 0);
       main = sum ? { act: "pay", text: `Trả ${vnd(sum)}` } : { act: "open", text: "Xem buổi" };
     }
@@ -32403,6 +32467,8 @@ function sdHistoryRowHtml(s) {
   const closed = sdClosed(s);
   const right = template
     ? `<span class="sd-mini">Mẫu</span>`
+    : closed && Number(s.gather_left) && Number(s.paid_debtors) >= Number(s.debtors)
+    ? `<span class="sd-mini">Chờ trả lại</span>`
     : closed
     ? sdRingHtml(Number(s.paid_debtors) || 0, Number(s.debtors) || 0)
     : `<span class="sd-mini">Chưa chốt</span>`;
@@ -32433,7 +32499,7 @@ function sdPaneOf(c) {
 
 function sdProgHtml(c) {
   const steps = sdSteps(c, null, false);
-  if (steps[2].st === "done" && sdDebtors(c.settlements).total) steps[2].text = "Đã thu đủ";
+  if (steps[2].st === "done" && sdDebtOf(c).total) steps[2].text = "Đã thu đủ";
   return steps
     .map((s) => `<span class="sd-pg${s.st ? ` is-${s.st}` : ""}">${s.st === "done" ? "✓ " : ""}${escapeHtml(s.text)}</span>`)
     .join('<i aria-hidden="true"></i>');
@@ -33698,7 +33764,7 @@ function renderSdProgress(c) {
   const box = document.getElementById("sd-progress");
   if (!box) return;
   const all = c.settlements || [];
-  const d = sdDebtors(all);
+  const d = sdDebtOf(c);
   if (!d.total) {
     box.classList.add("hidden");
     box.innerHTML = "";
@@ -33707,11 +33773,18 @@ function renderSdProgress(c) {
   }
   const me = getMe();
   const owner = sdIsOwner();
-  const mine = me ? all.filter((s) => Number(s.from_member_id) === me) : [];
+  const role = sdGatherRole(c, me);
+  const mine = me && role !== "gatherer" ? all.filter((s) => Number(s.from_member_id) === me) : [];
   const auto = all.some((s) => s.pay_code) && d.paid < d.total ? `<small>⚡ tự đánh dấu khi tiền về</small>` : "";
-  const done = d.paid >= d.total;
+  const done = d.done;
   const html = [];
-  if (mine.length) {
+  if (role) {
+    // GM3 / GM5: what this phone's person has to do (or wait for), then who has sent.
+    html.push(role === "gatherer" ? sdGatherCardHtml(c) : sdOwedCardHtml(c, me));
+    html.push(
+      `<div class="ios-sec sd-sec"><span>Chuyển cho ${role === "gatherer" ? "bạn" : escapeHtml(c.session.gather.name)} · ${d.paid}/${d.total} bạn</span>${auto}</div>`
+    );
+  } else if (mine.length) {
     // K4b: one's own share first, glowing twice when the page opens (then still).
     if (!sdState.glowUntil) sdState.glowUntil = Date.now() + 2600;
     const glow = Date.now() < sdState.glowUntil;
@@ -33733,6 +33806,8 @@ function renderSdProgress(c) {
       : `Cả nhóm · đã trả ${d.paid}/${d.total}`;
     html.push(`<div class="ios-sec sd-sec"><span>${escapeHtml(head)}</span>${auto}</div>`);
   }
+  const ask = owner ? sdGatherAskHtml(c) : "";
+  if (ask) html.unshift(ask);
   const changed = owner ? sdChangedHtml(c) : "";
   if (changed) html.unshift(changed);
   box.innerHTML = html.join("");
@@ -33758,14 +33833,23 @@ function renderSdCollectMore(c) {
   box.classList.toggle("hidden", !fund && !company);
 }
 
-function sdPayStatusHtml(s, viaFund, can = canMarkTo(s.to_member_id)) {
+function sdPayStatusHtml(s, viaFund, take = false) {
   if (s.is_paid) return `<span class="sd-stt is-paid">${viaFund ? "✓ Trừ quỹ" : "✓ Đã trả"}</span>`;
-  if (s.claim) return can ? `<span class="sd-chipbtn is-pri" data-sd-claim="${s.claim.id}" role="button" tabindex="0">Xác nhận</span>` : `<span class="sd-stt is-sky">Đã báo</span>`;
+  if (take)
+    return `<button type="button" class="sd-take${s.claim ? " is-pri" : ""}" data-sd-take="${s.id}" aria-label="Đã nhận ${vnd(s.amount)} của ${escapeHtml(s.from_name)}">Đã nhận</button>`;
+  if (s.claim) return `<span class="sd-stt is-sky">Đã báo</span>`;
   if (s.promise) {
     if (s.promise.late) return `<span class="sd-stt is-warn">Quá hẹn</span>`;
     return `<span class="sd-stt is-sky">Hẹn ${escapeHtml(sdDayText(s.promise))}</span>`;
   }
   return `<span class="sd-stt">Chưa</span>`;
+}
+
+// "20:15" today, "20/12" another day.
+function sdSaidAt(at) {
+  const [hm, day] = formatPaidTime(at).split(" · ");
+  const today = new Date();
+  return day === `${String(today.getDate()).padStart(2, "0")}/${String(today.getMonth() + 1).padStart(2, "0")}/${today.getFullYear()}` ? hm : String(day || "").slice(0, 5);
 }
 
 // The items one person had in Bánh / Nước ("Bánh · flan").
@@ -33783,8 +33867,20 @@ function sdItemNames(c, kind, memberId) {
 
 function sdDetHtml(c, s, o) {
   const sums = c.summary?.member_summaries || [];
-  const r = sums.find((x) => Number(x.member_id) === Number(s.from_member_id));
+  const r = o.back ? null : sums.find((x) => Number(x.member_id) === Number(s.from_member_id));
   const lines = [];
+  if (o.back) {
+    const t = sums.find((x) => Number(x.member_id) === Number(s.to_member_id));
+    // Only when these two explain the amount (a deposit, a pass or paying for somebody else
+    // changes it, and lines that do not add up are worse than none).
+    const paid = Number(t?.paid) || 0;
+    const part = Number(t?.consumed) || 0;
+    const up = Number(s.amount) - Number(s.exact ?? s.amount);
+    if (t && paid - part + up === Number(s.amount)) {
+      lines.push([`${t.name} đã ứng`, paid], [`Phần của ${t.name}`, -part]);
+      if (up) lines.push(["Làm tròn lên", up]);
+    }
+  }
   if (r) {
     const b = r.breakdown || {};
     for (const k of SD_CAT_ORDER) {
@@ -33801,9 +33897,11 @@ function sdDetHtml(c, s, o) {
     if (Number(r.pass_received)) lines.push(["Phần thẻ buổi của khách", Number(r.pass_received)]);
   }
   const rowsHtml = lines.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><b>${v < 0 ? "−" : ""}${vnd(Math.abs(v))}</b></div>`).join("");
-  const total = r ? `<div class="sd-det-tot"><span>Phần của ${escapeHtml(r.name)} · đã ứng ${vnd(r.paid || 0)}</span><b>${vnd(r.consumed || 0)}</b></div>` : "";
+  const total = o.back
+    ? `<div class="sd-det-tot"><span>${escapeHtml(s.from_name)} trả lại ${escapeHtml(s.to_name)}</span><b>${vnd(s.amount)}</b></div>`
+    : r ? `<div class="sd-det-tot"><span>Phần của ${escapeHtml(r.name)} · đã ứng ${vnd(r.paid || 0)}</span><b>${vnd(r.consumed || 0)}</b></div>` : "";
   let diff = r && Number(r.consumed || 0) !== Number(s.amount) ? `<p class="sd-det-note">Chuyển ${escapeHtml(s.to_name)}: ${vnd(s.amount)}</p>` : "";
-  if (s.exact != null && Number(s.exact) !== Number(s.amount)) {
+  if (!o.back && s.exact != null && Number(s.exact) !== Number(s.amount)) {
     // Làm tròn tiền chuyển (mockup L7): the real share, the rounding, what is sent.
     const exact = Number(s.exact);
     diff =
@@ -33833,7 +33931,7 @@ function sdDetHtml(c, s, o) {
   } else if (canMarkTo(s.to_member_id)) {
     // R1: the receiver's phone (and the Trưởng / Phó nhóm on every row).
     const self = claimIsMine(s.to_member_id);
-    if (!s.is_paid && s.claim) acts.push(chip("claim-no", "Chưa thấy tiền"), chip("claim-yes", "Đã nhận tiền", true));
+    if (!s.is_paid && s.claim) acts.push(chip("claim-no", "Chưa thấy tiền"), chip("claim-yes", self ? "✓ Đã nhận tiền" : "Đánh dấu đã trả", true));
     else if (!s.is_paid) acts.push(chip("qr", "Mã QR"), chip("paid", self ? "✓ Đã nhận tiền" : "Đánh dấu đã trả", true));
     else if (sessionFundMarkedIds().has(Number(s.id))) after.push("Đã trừ vào quỹ nhóm. Muốn đổi thì mở <b>Quỹ nhóm</b> bên dưới, bấm Hoàn tác.");
     else acts.push(chip("unpaid", "Bỏ đánh dấu"));
@@ -33846,6 +33944,7 @@ function sdDetHtml(c, s, o) {
     if (!s.is_paid && me && Number(me) === Number(s.to_member_id)) after.push(sdUnverifiedHtml(s.to_name, me));
     else if (!s.is_paid) after.push(`<b>${to}</b> đánh dấu khi nhận được tiền · Trưởng nhóm, Phó nhóm đánh dấu hộ được.`);
   }
+  if (!o.mine && sdHelperOf(s)) after.push(sdHelperNote(s));
   const tail = after.map((t) => (t.startsWith("<div") ? t : `<p class="sd-det-hint">${t}</p>`)).join("");
   return `<div class="sd-det">${back}${rowsHtml}${total}${diff}${acts.length ? `<div class="sd-det-acts">${acts.join("")}</div>` : ""}${tail}</div>`;
 }
@@ -33864,11 +33963,31 @@ function sdUnverifiedHtml(name, memberId) {
 
 function sdPayRowHtml(c, s, o) {
   const open = sdState.payOpen.has(Number(s.id));
-  return `<div class="ios-row sd-pay-row${s.is_paid ? " is-paid" : ""}" role="button" tabindex="0" data-sd-pay="${s.id}" aria-expanded="${open ? "true" : "false"}">
-      <span class="avatar-sm sd-pay-face" style="${getAvatarStyle(s.from_name, s.from_member_id)}">${escapeHtml(getInitials(s.from_name))}</span>
-      <span class="ios-text"><b>${escapeHtml(s.from_name)}</b></span>
+  // o.back: money the gatherer passes on, so the row is about who gets it back.
+  const who = o.back ? { id: s.to_member_id, name: s.to_name } : { id: s.from_member_id, name: s.from_name };
+  // DN1: "Đã nhận" takes the place of the state, so the state goes under the name: filled for
+  // somebody who reported, outlined with "Chưa trả" for the others.
+  const take = !s.is_paid && sdIsReceiver(s.to_member_id);
+  const helper = sdHelperOf(s);
+  const said = helper
+    ? `${helper} đánh dấu hộ`
+    : !take
+      ? ""
+      : s.claim
+        ? `Đã báo ${sdSaidAt(s.claim.created_at)}`
+        : s.promise
+          ? s.promise.late
+            ? "Quá hẹn"
+            : `Hẹn ${sdDayText(s.promise)}`
+          : "Chưa trả";
+  // A long name gets the width: its amount goes under it instead of beside it.
+  const long = who.name.length > 10 || Number(s.amount) >= 1000000;
+  const shape = (s.is_paid ? " is-paid" : "") + (long ? " is-long" : "") + (said ? " has-said" : "");
+  return `<div class="ios-row sd-pay-row${shape}" role="button" tabindex="0" data-sd-pay="${s.id}" aria-expanded="${open ? "true" : "false"}">
+      <span class="avatar-sm sd-pay-face" style="${getAvatarStyle(who.name, who.id)}">${escapeHtml(getInitials(who.name))}</span>
+      <span class="ios-text"><b>${escapeHtml(who.name)}</b>${said ? `<small class="sd-said${s.claim || (s.promise && !s.promise.late) ? "" : " is-late"}">${escapeHtml(said)}</small>` : ""}</span>
       <strong class="sd-pay-amt">${vnd(s.amount)}</strong>
-      <span class="sd-stbox">${sdPayStatusHtml(s, o.viaFund.has(Number(s.id)))}</span>
+      <span class="sd-stbox">${sdPayStatusHtml(s, o.viaFund.has(Number(s.id)), take)}</span>
       <span class="sd-cbtn" aria-hidden="true"><i class="sf-chev"></i></span>
     </div>${open ? sdDetHtml(c, s, o) : ""}`;
 }
@@ -33902,14 +34021,23 @@ function sdPayListHtml(c, settlements) {
   const me = getMe();
   const viaFund = sessionFundMarkedIds();
   const groups = new Map();
+  const gather = c.session.gather;
+  const role = sdGatherRole(c, me);
+  const back = settlements.filter((s) => sdPassesOn(c, s));
   for (const s of settlements) {
+    if (sdPassesOn(c, s)) continue;
     const key = Number(s.to_member_id);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(s);
   }
-  const rank = (s) => (s.is_paid ? 3 : s.claim ? 1 : s.promise ? 2 : 0);
-  const showHead = owner || groups.size > 1;
-  return [...groups.values()]
+  // Whoever gets the money answers the reports first; for the others the names to remind come first.
+  const rank = (s) => (s.is_paid ? 3 : s.claim ? (sdIsReceiver(s.to_member_id) ? -1 : 1) : s.promise ? 2 : 0);
+  // One card per person who receives (owner, 21/12/2026): in one long card the lists ran into
+  // each other.
+  const card = (html) => `<div class="ios-list sd-pay-group">${html}</div>`;
+  // GM3 / GM5: the section title already says who everybody sends to.
+  const showHead = !role && (owner || groups.size > 1);
+  const list = [...groups.values()]
     .map((list) => {
       const t = list[0];
       const shown = list.filter((s) => !(me && Number(s.from_member_id) === me)).sort((a, b) => rank(a) - rank(b));
@@ -33921,29 +34049,360 @@ function sdPayListHtml(c, settlements) {
         const left = list.filter((s) => !s.is_paid).reduce((a, s) => a + Number(s.amount || 0), 0);
         const pct = sum ? Math.round((100 * (sum - left)) / sum) : 100;
         const exactSum = list.reduce((a, s) => a + Number(s.exact ?? s.amount ?? 0), 0);
-        const extra = sum - exactSum;
+        // Whoever gathers passes part of the extra on with the money they pay back.
+        const mainOne = gather && Number(gather.member_id) === Number(t.to_member_id);
+        const extra = sum - exactSum - (mainOne ? sdRoundedExtra(back) : 0);
         const fh = fundData();
         const holder = fh && fh.has_fund && fh.holder && Number(fh.holder.member_id) === Number(t.to_member_id);
         head = `<div class="sd-payto"><span>Chuyển cho ${escapeHtml(t.to_name)}${holder ? ` <i class="sd-tq">thủ quỹ</i>` : ""} · ${escapeHtml(acc)}</span><span>${left ? `còn ${vnd(left)}` : "✓ đã nhận đủ"}</span></div>
           <div class="sd-payto-bar"><div class="sd-bar"><i style="width:${pct}%"></i></div></div>${
             extra > 0
-              ? `<div class="sd-round-note">${iconImg("piggy")}<span>Làm tròn lên nghìn: ${escapeHtml(t.to_name)} nhận <b>${vnd(sum)}</b> thay vì ${vnd(exactSum)} — <b>dư ${vnd(extra)}</b>.</span></div>`
+              ? `<div class="sd-round-note">${iconImg("piggy")}<span>Làm tròn lên nghìn: ${escapeHtml(t.to_name)} ${mainOne ? "" : `nhận <b>${vnd(sum)}</b> thay vì ${vnd(exactSum)} — `}<b>dư ${vnd(extra)}</b>.</span></div>`
               : ""
           }`;
       }
-      return head + shown.map((s) => sdPayRowHtml(c, s, { owner, mine: false, viaFund })).join("");
+      return card(head + shown.map((s) => sdPayRowHtml(c, s, { owner, mine: false, viaFund })).join(""));
     })
     .join("");
+  // What goes back out: the gatherer has it on their card, somebody who is owed sees their own.
+  if (!back.length || role === "gatherer" || (role === "owed" && !owner)) return list;
+  const rows = back.filter((s) => !(role === "owed" && Number(s.to_member_id) === me));
+  if (!rows.length) return list;
+  const rest = rows.filter((s) => !s.is_paid).reduce((a, s) => a + Number(s.amount || 0), 0);
+  return (
+    list +
+    card(
+      `<div class="sd-payto"><span>${escapeHtml(gather.name)} trả lại</span><span>${rest ? `còn ${vnd(rest)}` : "✓ đã trả đủ"}</span></div>${rows
+        .map((s) => sdPayRowHtml(c, s, { owner, mine: false, viaFund, back: true }))
+        .join("")}`
+    )
+  );
+}
+
+// ----- GM1–GM5 (21/12/2026, owner approved): cả nhóm chuyển hết cho một người -----
+
+// This transfer is money the gatherer passes on, not their own debt.
+function sdPassesOn(c, s) {
+  const g = c?.session?.gather;
+  return Boolean(g && Number(s.from_member_id) === Number(g.member_id));
+}
+
+// What this phone's person is this evening: "gatherer", "owed" (gets money back through the
+// gatherer) or "". An evening paid by the group fund has nothing left to pass on.
+function sdGatherRole(c, me) {
+  const g = c?.session?.gather;
+  if (!g || !me || c.session.fund_applied_at) return "";
+  if (Number(g.member_id) === Number(me)) return "gatherer";
+  return (g.back || []).some((b) => Number(b.to_member_id) === Number(me)) ? "owed" : "";
+}
+
+// The gatherer while people are still sending: nothing to push them about yet.
+function sdGatherWaits(c, me) {
+  if (sdGatherRole(c, me) !== "gatherer") return false;
+  const d = sdDebtOf(c);
+  return d.paid < d.total;
+}
+
+// How much "làm tròn lên nghìn" added to these transfers.
+function sdRoundedExtra(list) {
+  return list.reduce((a, s) => a + Number(s.amount || 0) - Number(s.exact ?? s.amount ?? 0), 0);
+}
+
+// "Trang, Dũng" · "Trang, Dũng, Lan" · "Trang, Dũng và 3 bạn"
+function gatherNames(list) {
+  const names = list.map((x) => x.name || x.to_name || x);
+  return names.length <= 3 ? names.join(", ") : `${names.slice(0, 2).join(", ")} và ${names.length - 2} bạn`;
+}
+
+function gatherTimesText(list) {
+  const n = list.map((x) => Number(x.times) || 2);
+  const lo = Math.min(...n);
+  const hi = Math.max(...n);
+  return lo === hi ? `${lo} lần` : `${lo}–${hi} lần`;
+}
+
+// GM1: asked only when somebody would have to send twice; later it is the way to change it.
+function sdGatherAskHtml(c) {
+  const s = c.session;
+  if (!s.gather_open || s.locked || !sdClosed(s, c)) return "";
+  let title;
+  let sub;
+  if (s.gather) {
+    title = `Cả nhóm chuyển hết cho ${s.gather.name}`;
+    sub = "Mỗi bạn chuyển 1 lần. Muốn đổi cách khác?";
+  } else {
+    const times = new Map();
+    for (const x of c.settlements || []) {
+      const row = times.get(Number(x.from_member_id)) || { name: x.from_name, times: 0 };
+      row.times += 1;
+      times.set(Number(x.from_member_id), row);
+    }
+    const twice = [...times.values()].filter((x) => x.times > 1);
+    if (!twice.length) return "";
+    title = `${gatherNames(twice)} phải chuyển ${gatherTimesText(twice)}`;
+    sub = "Muốn cả nhóm chuyển hết cho một người?";
+  }
+  return `<div class="ios-list gt-ask"><button type="button" class="ios-row" data-gather-open>
+    <span class="ios-ico is-mint">${iconImg("together")}</span>
+    <span class="ios-text"><b>${escapeHtml(title)}</b><small>${sub}</small></span><span class="ios-chev" aria-hidden="true">›</span></button></div>`;
+}
+
+// Whether the group's money covers this person yet. The amount still missing is only said when
+// part of it is there; before that the money coming in is for somebody paid back earlier.
+function gatherMissingText(b, ready, none, wait = "Chờ") {
+  if (!b.missing) return ready;
+  return b.missing < b.amount ? `${wait} về thêm ${vnd(b.missing)}` : none;
+}
+
+// Where "Đã về" comes from (the owner asked): somebody taps it, or SePay does.
+function gatherHowText(c, g) {
+  const open = (c.settlements || []).filter((s) => !s.is_paid && Number(s.to_member_id) === Number(g.member_id));
+  if (open.length && open.every((s) => s.pay_code)) return "Tiền về là app tự đánh dấu, bạn không phải bấm.";
+  if (canMarkTo(g.member_id)) return "Thấy tiền về thì bấm Đã nhận cạnh tên bạn đó.";
+  return "Thấy tiền về thì nhờ Trưởng nhóm đánh dấu, hoặc đăng nhập để tự bấm.";
+}
+
+// GM3: the gatherer's phone.
+function sdGatherCardHtml(c) {
+  const g = c.session.gather;
+  const all = c.settlements || [];
+  const pct = g.in_total ? Math.round((100 * g.in_paid) / g.in_total) : 100;
+  const rows = (g.back || [])
+    .map((b) => {
+      const s = all.find((x) => Number(x.id) === Number(b.id)) || {};
+      let note = gatherMissingText(b, "Tiền về đủ rồi", "Tiền chưa về");
+      // Paying somebody back before the group's money is there is the gatherer's choice, so the
+      // button never looks switched off: it says "Trả trước".
+      let act = `<button type="button" class="gt-btn${b.missing ? " is-early" : ""}" data-sd-act="qr" data-id="${b.id}">${b.missing ? "Trả trước" : "Trả"}</button>`;
+      if (b.is_paid) {
+        note = "✓ Đã trả lại";
+        act = "";
+      } else if (s.claim) {
+        note = `Đã báo · chờ ${b.to_name} xác nhận`;
+        act = "";
+      } else if (s.unmarked) note = `${s.unmarked.by} bỏ đánh dấu: ${s.unmarked.why}`;
+      const ok = b.is_paid || (!b.missing && !s.claim && !s.unmarked);
+      return `<div class="gt-back${b.is_paid ? " is-paid" : ""}">${treatFace({ name: b.to_name, id: b.to_member_id })}<span class="gt-who"><b>Trả lại ${escapeHtml(b.to_name)}</b><small${
+        ok ? ' class="ok"' : ""
+      }>${escapeHtml(note)}</small></span><strong>${vnd(b.amount)}</strong>${act}</div>`;
+    })
+    .join("");
+  const extra = sdRoundedExtra(all.filter((s) => !sdPassesOn(c, s))) - sdRoundedExtra(all.filter((s) => sdPassesOn(c, s)));
+  let keep = "";
+  const coming = g.in_total - g.in_paid;
+  if (g.keep >= 0 && coming > 0 && (g.back || []).every((b) => b.is_paid)) keep = `Bạn đã trả lại đủ. Còn ${vnd(coming)} chưa về, về là của bạn.`;
+  else if (g.keep > 0) keep = `Còn lại ${vnd(g.keep)} là phần bạn đã ứng${extra > 0 ? `, có ${vnd(extra)} do làm tròn` : ""}.`;
+  else if (g.keep < 0) keep = `Còn thiếu ${vnd(-g.keep)}, đó là phần của bạn buổi này.`;
+  return `<div class="gt-card">
+    <div class="gt-top"><span>Bạn gom tiền cho cả nhóm</span></div>
+    <div class="sd-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Tiền đã về"><i style="width:${pct}%"></i></div>
+    <div class="gt-top gt-sum"><small>Đã về ${vnd(g.in_paid)} / ${vnd(g.in_total)}</small><small>${g.people_paid}/${g.people} bạn</small></div>
+    ${coming > 0 ? `<p class="gt-how">${gatherHowText(c, g)}</p>` : ""}
+    ${rows}${keep ? `<p class="gt-note is-last">${keep}</p>` : ""}</div>`;
+}
+
+// GM5: somebody who fronted money and gets it back through the gatherer.
+function sdOwedCardHtml(c, me) {
+  const g = c.session.gather;
+  const b = g.back.find((x) => Number(x.to_member_id) === Number(me));
+  const s = (c.settlements || []).find((x) => Number(x.id) === Number(b.id)) || {};
+  const from = escapeHtml(g.name);
+  const can = canMarkTo(me);
+  const btn = (act, label, cls = "btn-primary") => `<button type="button" class="btn ${cls}" data-sd-act="${act}" data-id="${b.id}">${label}</button>`;
+  const acc = s.to_bank_id && s.to_account_no ? `${escapeHtml(s.to_bank_id)} ••${escapeHtml(String(s.to_account_no).replace(/\s+/g, "").slice(-4))}` : "";
+  const into = acc ? `${from} sẽ chuyển vào ${acc}.` : `Bạn chưa có số tài khoản trong app, nhắn cho ${from} nhé.`;
+  let text;
+  let acts = "";
+  if (b.is_paid) {
+    text = sdHelperOf(s) ? sdHelperNote(s) : "<b>✓ Bạn đã nhận.</b>";
+    if (can) acts = `<button type="button" class="sd-chipbtn" data-sd-act="unpaid" data-id="${b.id}">Bỏ đánh dấu</button>`;
+  } else if (s.claim) {
+    text = `${from} báo đã chuyển lúc ${escapeHtml(formatPaidTime(s.claim.created_at))}. Bạn xem tài khoản rồi bấm nhé.`;
+    if (can) acts = btn("claim-no", "Chưa thấy tiền", "btn-secondary") + btn("claim-yes", "✓ Đã nhận");
+  } else {
+    text = `${from} đang gom, ${!b.missing ? "<b>tiền về đủ cho bạn rồi</b>" : b.missing < b.amount ? `chờ về thêm ${vnd(b.missing)} là đủ cho bạn` : "tiền chưa về đủ cho bạn"}. ${into}`;
+    if (can) acts = btn("paid", "✓ Đã nhận");
+  }
+  return `<div class="gt-card is-owed">
+    <div class="gt-top"><small>Bạn được nhận từ ${from}</small></div>
+    <div class="gt-big">${vnd(b.amount)}</div>
+    <p class="gt-note">${text}</p>
+    ${acts ? `<div class="gt-acts">${acts}</div>` : ""}${!can && !b.is_paid ? sdUnverifiedHtml(b.to_name, me) : ""}</div>`;
+}
+
+// GM2: the sheet. The server works out every choice (same maths as the evening itself).
+const gatherSheet = { sid: 0, data: null, one: true, who: 0, next: false, busy: false };
+
+async function openGatherSheet() {
+  const c = state.current;
+  if (!c) return;
+  try {
+    const data = await api(`/api/sessions/${c.session.id}/gather`);
+    if (!data.open || !data.people.length) return showToast("Buổi này không đổi cách chuyển được nữa.");
+    const has = (id) => data.people.some((p) => Number(p.member_id) === Number(id));
+    const who = Number(has(data.current) ? data.current : has(data.group) ? data.group : data.people[0].member_id);
+    Object.assign(gatherSheet, { sid: c.session.id, data, one: true, who, next: Number(data.group) === who, busy: false });
+    renderGatherSheet();
+    openModal("modal-gather");
+    trackMonetizationEvent("gather", "open");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function gatherFrontText(p) {
+  const top = Math.max(...gatherSheet.data.people.map((x) => x.paid));
+  const front = !p.paid ? "Không ứng khoản nào" : p.paid === top ? "Ứng nhiều nhất buổi này" : `Ứng ${vnd(p.paid)}`;
+  return `${front} · ${p.bank || "chưa có số tài khoản"}`;
+}
+
+function gatherFlowHtml(p) {
+  const many = p.senders.length > 6;
+  const faces = p.senders.slice(0, many ? 5 : 6).map((x) => treatFace(x)).join("") + (many ? `<span class="gt-more">+${p.senders.length - 5}</span>` : "");
+  const outs = p.back.slice(0, p.back.length > 3 ? 2 : 3);
+  const out = p.back.reduce((a, x) => a + x.amount, 0);
+  const face = treatFace({ name: p.name, id: p.member_id });
+  return `<div class="sf-h"><span>Người gom tiền</span></div>
+    <div class="sf-group"><button type="button" class="sf-row" data-gather-pick>
+      <span class="sf-ic">${face}</span>
+      <span class="sf-lbl">${escapeHtml(p.name)}<small class="gt-sub">${escapeHtml(gatherFrontText(p))}</small></span><span class="sf-chev" aria-hidden="true">›</span></button></div>
+    ${p.bank ? "" : `<p class="gt-warn">${escapeHtml(p.name)} chưa có số tài khoản trong app nên mọi người chưa quét mã được.</p>`}
+    <div class="sf-h"><span>Tiền đi như sau</span></div>
+    <div class="sf-group gt-flow">
+      <div><div class="gt-faces">${faces}</div><small>${p.senders.length} bạn, mỗi bạn chuyển 1 lần</small></div>
+      <span class="gt-arrow" aria-hidden="true">→</span>
+      <div class="gt-mid">${face}<small><b>${escapeHtml(p.name)} gom</b><br>${vnd(p.in_total)}</small></div>
+      <span class="gt-arrow" aria-hidden="true">→</span>
+      <div class="gt-outs">${outs.map((x) => `<span>${treatFace(x)}<small><b>${escapeHtml(x.name)}</b><br>${vnd(x.amount)}</small></span>`).join("")}${
+        p.back.length > outs.length ? `<small>và ${p.back.length - outs.length} bạn nữa</small>` : ""
+      }</div>
+    </div>
+    ${out > p.in_total ? `<p class="gt-foot">${escapeHtml(p.name)} góp thêm ${vnd(out - p.in_total)}, là phần của ${escapeHtml(p.name)} buổi này.</p>` : ""}`;
+}
+
+function renderGatherSheet() {
+  const g = gatherSheet;
+  const box = document.getElementById("gather-body");
+  if (!box || !g.data) return;
+  const p = g.data.people.find((x) => Number(x.member_id) === g.who) || g.data.people[0];
+  const twice = g.data.twice;
+  const eachText = twice.length ? `${g.data.current ? "" : "Như bây giờ. "}${gatherNames(twice)} chuyển ${gatherTimesText(twice)}` : "Ai ứng thì trả người đó";
+  const opt = (one, title, sub) => `<button type="button" class="sf-row${one ? " sf-line" : ""} gt-opt" role="radio" aria-checked="${g.one === one}" data-gather-way="${one ? 1 : 0}">
+      <span class="sf-lbl"><b>${title}</b><small>${escapeHtml(sub)}</small></span><span class="gt-ck" aria-hidden="true">✓</span></button>`;
+  // "Buổi sau cũng vậy" for the usual way only means something when the group gathers by default.
+  const next =
+    g.one || g.data.group
+      ? `<div class="sf-group gt-next"><label class="sf-row sf-switch-row"><span class="sf-lbl">Buổi sau cũng vậy</span><input type="checkbox" class="sf-switch" data-gather-next ${
+          g.next ? "checked" : ""
+        } /></label></div>`
+      : "";
+  box.innerHTML = `<div class="sf-group" role="radiogroup" aria-label="Cả nhóm chuyển cho ai">
+      ${opt(false, "Chuyển cho từng người ứng", eachText)}${opt(true, "Chuyển hết cho một người", `Mỗi bạn chuyển 1 lần. ${p.name} trả lại ${p.back.length} bạn`)}</div>${g.one ? gatherFlowHtml(p) : ""}${next}`;
+  const save = document.getElementById("btn-gather-save");
+  save.innerHTML = `<span class="gt-save">${g.one ? `Chuyển hết cho ${escapeHtml(p.name)}` : "Chuyển cho từng người ứng"}</span>`;
+  save.disabled = g.busy;
+}
+
+async function saveGather() {
+  const g = gatherSheet;
+  if (!g.data || g.busy || state.current?.session?.id !== g.sid) return;
+  const who = g.one ? g.who : 0;
+  g.busy = true;
+  renderGatherSheet();
+  try {
+    const full = await api(`/api/sessions/${g.sid}/gather`, { method: "PUT", body: JSON.stringify(withSessionStamp({ member_id: who, next: g.next })) });
+    closeModal("modal-gather");
+    if (state.current?.session?.id === g.sid) {
+      state.current = full;
+      sdState.payOpen = new Set();
+      renderCurrentSession();
+    }
+    showToast(`${who ? `Cả nhóm chuyển hết cho ${full.session.gather?.name || ""}` : "Chuyển cho từng người ứng"}. Link đã gửi tự đổi theo.`, "ok");
+    loadSessions();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    g.busy = false;
+    renderGatherSheet();
+  }
+}
+
+function pickGatherer(id) {
+  gatherSheet.who = Number(id);
+  gatherSheet.next = Number(gatherSheet.data.group) === gatherSheet.who;
+  renderGatherSheet();
+}
+
+function bindGatherSheet() {
+  const box = document.getElementById("gather-body");
+  box?.addEventListener("click", (e) => {
+    const way = e.target.closest("[data-gather-way]");
+    if (way) {
+      gatherSheet.one = way.dataset.gatherWay === "1";
+      gatherSheet.next = gatherSheet.one && Number(gatherSheet.data.group) === gatherSheet.who;
+      return renderGatherSheet();
+    }
+    if (!e.target.closest("[data-gather-pick]")) return;
+    openActionSheet(
+      "Ai gom tiền buổi này?",
+      gatherSheet.data.people.map((p) => ({ label: p.name, sub: gatherFrontText(p), run: () => pickGatherer(p.member_id) }))
+    );
+  });
+  box?.addEventListener("change", (e) => {
+    if (e.target.matches("[data-gather-next]")) gatherSheet.next = e.target.checked;
+  });
+  document.getElementById("btn-gather-save")?.addEventListener("click", saveGather);
 }
 
 async function sdPayAct(act, s) {
   if (act === "qr") return window.openQrModal(s.id);
-  if (act === "paid") return window.toggleSettlementPaid(s.id, true);
+  if (act === "paid" || (act === "claim-yes" && s.claim)) return sdTake(s);
   if (act === "unpaid") return openUnmark(s);
   if (act === "claim-send") return sendPayClaim(s);
-  if (act === "claim-yes" && s.claim) return window.confirmPayClaim(s.claim.id, true);
   if (act === "claim-no" && s.claim) return window.confirmPayClaim(s.claim.id, false);
   if (act === "fund-diff") return sdPaidDifferent(s);
+}
+
+// DN1–DN2: the money is here — one tap, and "Hoàn tác" for a slip. A paid row moves to the end of
+// its list, so for a moment after a tap the next name is where the finger still is: taps wait.
+const takeState = { busy: false, until: 0 };
+
+async function sdTake(s) {
+  if (takeState.busy || Date.now() < takeState.until) return;
+  takeState.busy = true;
+  const wasSettled = state.current?.session?.status === "settled";
+  const forMe = sdIsReceiver(s.to_member_id);
+  try {
+    state.current = s.claim
+      ? await api(`/api/settlement-claims/${s.claim.id}/confirm`, { method: "POST" })
+      : await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify({ is_paid: true, paid_at: new Date().toISOString() }) });
+    renderCurrentSession();
+    showUndoBar(forMe ? `Đã nhận ${vnd(s.amount)}\ncủa ${s.from_name}` : `Đã đánh dấu ${vnd(s.amount)}\n${s.from_name} → ${s.to_name}`, 12, () => sdUntake(s));
+    takeState.until = Date.now() + 500;
+    takeState.busy = false; // the next name can be tapped while the list of evenings reloads
+    await loadSessions();
+    if (!wasSettled && state.current?.session?.status === "settled" && !maybeShowSettleMoment() && !maybeOfferInstall()) maybeShowTipNudge();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    takeState.busy = false;
+  }
+}
+
+async function sdUntake(s) {
+  hideMatchUndoBar();
+  try {
+    const full = await api(`/api/settlements/${s.id}`, { method: "PATCH", body: JSON.stringify({ is_paid: false, undo: true }) });
+    // The bar outlives the screen: the person may have opened another evening meanwhile.
+    if (Number(state.current?.session?.id) === Number(full.session.id)) {
+      state.current = full;
+      renderCurrentSession();
+    }
+    loadSessions();
+    showToast(`Đã hoàn tác\n${s.from_name} lại là chưa trả`);
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 // R2: "Mình đã chuyển" from the app — the receiver sees it and answers Đã nhận / Chưa thấy.
@@ -34203,7 +34662,10 @@ function sdDockModel(c) {
   if (sdState.sendFor === c.session.id) return { act: "send", text: "Gửi vào nhóm Zalo" };
   const unpaid = (c.settlements || []).filter((s) => !s.is_paid);
   const me = getMe();
-  const all = me ? unpaid.filter((s) => Number(s.from_member_id) === me) : [];
+  const gather = c.session.gather;
+  // The person who gathers pays the others back from the card on top; the button below turns
+  // into "Trả …" once everybody has sent.
+  const all = me && !sdGatherWaits(c, me) ? unpaid.filter((s) => Number(s.from_member_id) === me) : [];
   const mine = all.filter((s) => !s.claim);
   if (all.length && !mine.length && !sdIsOwner()) {
     // Said "Mình đã chuyển": nothing left to do here but wait.
@@ -34216,9 +34678,13 @@ function sdDockModel(c) {
     return { act: "pay", text: to.length === 1 ? `Trả ${vnd(sum)} cho ${to[0]}` : `Trả ${vnd(sum)}` };
   }
   if (!sdIsOwner()) return null;
-  const waiting = [...new Map(unpaid.filter((s) => !s.claim && !s.promise).map((s) => [Number(s.from_member_id), s.from_name])).values()];
+  const waiting = [
+    ...new Map(unpaid.filter((s) => !s.claim && !s.promise && !sdPassesOn(c, s)).map((s) => [Number(s.from_member_id), s.from_name])).values(),
+  ];
   if (waiting.length)
-    return { act: "remind", text: waiting.length === 1 ? `Nhắc ${waiting[0]} chưa trả` : waiting.length === 2 ? `Nhắc ${waiting[0]}, ${waiting[1]} chưa trả` : `Nhắc ${waiting.length} bạn chưa trả` };
+    return { act: "remind", text: waiting.length <= 2 && waiting.join(", ").length <= 18 ? `Nhắc ${waiting.join(", ")} chưa trả` : `Nhắc ${waiting.length} bạn chưa trả` }; // long names ran out of the button
+  const d = sdDebtOf(c);
+  if (gather && d.paid >= d.total && d.left) return { act: "", info: true, text: `Chờ ${gather.name} trả lại`, small: `· ${d.left} bạn` };
   return unpaid.length ? { act: "send", text: "Gửi lại vào nhóm Zalo" } : null;
 }
 
@@ -35407,11 +35873,16 @@ function bindSdEvents() {
   const onPay = (e) => {
     const c = state.current;
     if (!c) return;
-    const claim = e.target.closest("[data-sd-claim]");
-    if (claim) return window.confirmPayClaim(Number(claim.dataset.sdClaim), true);
     const verify = e.target.closest("[data-sd-verify]");
     if (verify) return verify.dataset.sdVerify === "claim" ? openClaimSheet() : openLogin("mark");
     const find = (id) => (c.settlements || []).find((x) => Number(x.id) === Number(id));
+    const take = e.target.closest("[data-sd-take]");
+    if (take) {
+      const s = find(take.dataset.sdTake);
+      if (s && !takeState.busy) take.disabled = true;
+      if (s) sdTake(s).finally(() => (take.disabled = false));
+      return;
+    }
     const act = e.target.closest("[data-sd-act]");
     if (act) {
       const s = find(act.dataset.id);
@@ -35434,6 +35905,10 @@ function bindSdEvents() {
     renderSdProgress(state.current);
   });
   document.getElementById("sd-progress")?.addEventListener("click", onPay);
+  document.getElementById("sd-progress")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-gather-open]")) openGatherSheet();
+  });
+  bindGatherSheet();
   document.getElementById("sd-progress")?.addEventListener("change", (e) => {
     if (e.target.matches("[data-sd-me]") && e.target.value) {
       setMe(e.target.value);

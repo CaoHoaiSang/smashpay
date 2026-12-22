@@ -93,6 +93,8 @@ class SettlementToggle(BaseModel):
     # 19/12/2026 (R3): taking a mark back says why: not_arrived / wrong_person / other (+ note).
     reason: Optional[str] = Field(default=None, max_length=20)
     note: Optional[str] = Field(default=None, max_length=120)
+    # 21/12/2026 (DN2): the phone that marked it a moment ago takes it back, no reason needed.
+    undo: bool = False
 
 
 class SettlementsPaidIn(BaseModel):

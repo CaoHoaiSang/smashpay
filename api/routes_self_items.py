@@ -116,6 +116,12 @@ def _paid_keys(cur, session_id: int) -> set:
 def _receiver(full: Dict[str, Any], member_id: int) -> Tuple[Optional[int], str]:
     """Who this drink is owed to: the largest transfer they already have, else the biggest payer."""
     outgoing = [s for s in full["settlements"] if int(s["from_member_id"]) == int(member_id)]
+    # GM1–GM5: the person who gathers receives everybody's money, which does not mean they paid
+    # for this drink — only when they fronted something themselves.
+    gather = full["session"].get("gather") or {}
+    fronted = {int(m["member_id"]) for m in full["summary"]["member_summaries"] if int(m.get("paid") or 0) > 0}
+    if gather and int(gather["member_id"]) not in fronted:
+        outgoing = [s for s in outgoing if int(s["to_member_id"]) != int(gather["member_id"])]
     if outgoing:
         best = max(outgoing, key=lambda s: (int(s["amount"]), -int(s["to_member_id"])))
         return int(best["to_member_id"]), str(best["to_name"])

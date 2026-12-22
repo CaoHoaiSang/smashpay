@@ -7,7 +7,8 @@ The person who pays reports "Mình đã chuyển" instead, and sees who took a m
 and why. SePay and "Trừ quỹ" mark transfers by themselves and do not come through here.
 """
 
-from datetime import datetime
+import hashlib
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from fastapi import HTTPException
@@ -20,6 +21,10 @@ REASONS = {
     "wrong_person": "Đánh dấu nhầm người",
     "other": "Khác",
 }
+
+# DN2 (21/12/2026): "Hoàn tác" right after a tap. The bar shows for 12 seconds; the rest is for
+# a slow network. After that a mark is taken back with a reason, which the payer reads.
+UNDO_SECONDS = 60
 
 
 def now_vn() -> str:
@@ -92,6 +97,64 @@ def reason_text(key: str, note: str) -> str:
     if key == "other":
         return note or REASONS["other"]
     return REASONS.get(key, key) + (f" · {note}" if note else "")
+
+
+def phone_key(access: Mapping[str, Any]) -> str:
+    return hashlib.sha256(str(access["token"]).encode()).hexdigest()[:16]
+
+
+def helper_name(cur, access: Mapping[str, Any], account_id: Optional[int], role: str, to_member_id: int, says_me: str) -> str:
+    """DN3: who marked it on behalf of the receiver ('' when the receiver did). `says_me` is the
+    name picked on that phone, which proves nothing: it is believed only while no login holds
+    the receiver's name. Once somebody holds it, every other phone is a helper and is named."""
+    group_id = int(access["group_id"])
+    me = verified_member(cur, group_id, account_id)
+    if me == int(to_member_id):
+        return ""
+    if says_me == str(int(to_member_id)):
+        cur.execute("SELECT 1 FROM name_claims WHERE group_id = ? AND member_id = ? AND status = 'approved'", (group_id, int(to_member_id)))
+        if cur.fetchone() is None:
+            return ""
+    if me is not None:
+        cur.execute("SELECT name FROM members WHERE id = ?", (me,))
+        row = cur.fetchone()
+        if row:
+            return str(row["name"])[:60]
+    return "Trưởng nhóm" if role == "leader" else "Phó nhóm"
+
+
+def stamp(cur, settlement_id: int, access: Mapping[str, Any], by: str) -> None:
+    cur.execute(
+        "UPDATE settlements SET marked_key = ?, marked_at = ?, marked_by = ? WHERE id = ?",
+        (phone_key(access), now_vn(), by, settlement_id),
+    )
+
+
+def undo(cur, settlement: Mapping[str, Any], access: Mapping[str, Any]) -> None:
+    """Take back the mark this phone made a moment ago: no reason asked, nothing shown to the
+    payer, and a report it answered waits again. The money log keeps both lines."""
+    made = str(settlement["marked_at"] or "")
+    since = datetime.now(VN_TZ) - timedelta(seconds=UNDO_SECONDS)
+    if settlement["marked_key"] != phone_key(access) or made < since.strftime("%Y-%m-%d %H:%M:%S"):
+        raise HTTPException(status_code=409, detail="Quá lâu để hoàn tác rồi. Mở tên bạn đó, bấm “Bỏ đánh dấu” nhé.")
+    cur.execute(
+        "UPDATE settlements SET is_paid = 0, paid_at = NULL, marked_key = '', marked_at = '', marked_by = '' WHERE id = ?",
+        (settlement["id"],),
+    )
+    cur.execute(
+        """
+        UPDATE settlement_claims SET status = 'pending', resolved_at = NULL, by_receiver = 0
+        WHERE id = (
+            SELECT id FROM settlement_claims
+            WHERE session_id = ? AND from_member_id = ? AND to_member_id = ? AND status = 'done' AND resolved_at >= ?
+            ORDER BY id DESC LIMIT 1
+        )
+        """,
+        (
+            settlement["session_id"], settlement["from_member_id"], settlement["to_member_id"],
+            since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ),
+    )
 
 
 def record_unmark(cur, group_id: int, session_id: int, frm: int, to: int, amount: int, by: str, key: str, note: str) -> None:

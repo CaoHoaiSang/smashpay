@@ -170,3 +170,44 @@ def test_a_report_of_paying_keeps_the_amount_it_was_made_for():
         _switch(client, token, False)
         full, amounts = _amounts(client, token, sid)
         assert full["session"]["rounds"] is True and all(a == 62_000 for a, _ in amounts)
+
+
+@pytest.mark.parametrize("gather", [False, True])
+def test_the_evening_can_be_finished_after_the_costs_change(gather):
+    """21/12/2026: the few hundred đồng a payer rounded up came back as a new 1.000đ transfer,
+    over and over, once the costs changed after somebody had paid."""
+    with TestClient(app) as client:
+        token, ids = _group(client, f"Tròn rồi sửa {gather}")
+        _switch(client, token, True)
+        sid = _evening(client, token, ids)
+        people = list(ids.values())
+        more = lambda who, amount, ps: client.post(  # noqa: E731
+            f"/api/sessions/{sid}/expenses",
+            headers=_auth(token),
+            json={"category": "other", "title": "Khác", "split_type": "equal_split", "payer_id": ids[who], "total_amount": amount, "participant_ids": ps},
+        )
+        more("Tú", 125_000, people[:3])
+        if gather:
+            assert client.put(f"/api/sessions/{sid}/gather", headers=_auth(token), json={"member_id": ids["Hoàng"]}).status_code == 200
+        full = client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()
+        paid = 0
+        for turn in range(30):
+            open_ = [s for s in full["settlements"] if not s["is_paid"]]
+            if not open_:
+                break
+            client.patch(f"/api/settlements/{open_[0]['id']}", headers=_auth(token), json={"is_paid": True})
+            paid += 1
+            if turn == 1:
+                more("Minh", 91_000, people[1:])
+            full = client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()
+        assert full["session"]["status"] == "settled" and paid <= 12
+        net = {m["member_id"]: m["net"] for m in full["summary"]["member_summaries"]}
+        got = {i: 0 for i in people}
+        for s in full["settlements"]:
+            got[s["to_member_id"]] += s["amount"]
+            got[s["from_member_id"]] -= s["amount"]
+        senders = {s["from_member_id"] for s in full["settlements"]}
+        for i in people:
+            assert got[i] >= net[i] - (999 if i in senders else 0) or net[i] < 0
+        card = next(s for s in client.get("/api/sessions", headers=_auth(token)).json() if s["id"] == sid)
+        assert card["status"] == "settled" and card["total_transfers"] == len(full["settlements"])

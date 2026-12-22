@@ -21,6 +21,7 @@ from api.ledger import (
     _guard_fresh,
     _history_cards,
     _load_session_full,
+    _money_moved,
     _outstanding_debts,
     _prune_all_orphaned_expense_participants,
     _session_participant_ids,
@@ -83,8 +84,8 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
         cur.execute(
             """
             INSERT INTO sessions (title, played_at, parking_fee, guest_fee, guest_fee_female, notes, group_id,
-                                  guest_exact, start_time, end_time, price_plan)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?)
+                                  guest_exact, start_time, end_time, price_plan, gather_member_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, COALESCE((SELECT gather_member_id FROM groups WHERE id = ?), 0))
             """,
             (
                 payload.title.strip(),
@@ -97,6 +98,7 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
                 _clock(payload.start_time) or "",
                 _clock(payload.end_time) or "",
                 _plan_text(payload.price_plan),
+                access["group_id"],
             ),
         )
         session_id = cur.lastrowid
@@ -230,6 +232,14 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
                     cur.execute("SELECT member_id FROM expense_participants WHERE expense_id = ?", (expense["id"],))
                     if set(existing_guest) <= {int(r["member_id"]) for r in cur.fetchall()}:
                         full_splits.append(int(expense["id"]))
+
+            # GM1–GM5: the person holding the group's money cannot leave the evening — the app
+            # would no longer know where what people already sent has gone.
+            gatherer = int(row["gather_member_id"] or 0)
+            if gatherer and gatherer in set(existing_guest) - pids and _money_moved(cur, session_id):
+                raise HTTPException(
+                    status_code=409, detail="Người này đang gom tiền cho cả nhóm và đã có bạn chuyển, nên chưa bỏ khỏi buổi được."
+                )
 
             cur.execute("DELETE FROM session_participants WHERE session_id = ?", (session_id,))
             # Someone the host took out is no longer "checked in"; scanning again puts them back.
@@ -562,11 +572,15 @@ def mark_settlements_paid(payload: SettlementsPaidIn, request: Request, access: 
             (*ids, group_id),
         )
         rows = cur.fetchall()
+        says_me = request.headers.get("x-smashpay-me") or ""
+        helpers = {}
         for to_id, to_name in {int(row["to_member_id"]): row["to_name"] for row in rows}.items():
-            pay_marks.ensure_can_mark(cur, access, account_id, to_id, to_name)
+            role = pay_marks.ensure_can_mark(cur, access, account_id, to_id, to_name)
+            helpers[to_id] = pay_marks.helper_name(cur, access, account_id, role, to_id, says_me)
         found = [int(row["id"]) for row in rows]
         for row in rows:
             pay_marks.clear_unmark(cur, int(row["session_id"]), int(row["from_member_id"]), int(row["to_member_id"]))
+            pay_marks.stamp(cur, int(row["id"]), access, helpers[int(row["to_member_id"])])
         if found:
             cur.execute(
                 f"UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id IN ({','.join('?' for _ in found)})",
@@ -590,8 +604,8 @@ def toggle_settlement(
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT st.session_id, st.from_member_id, st.to_member_id, st.amount, st.is_paid, st.paid_at,
-                   mf.name AS from_name, mt.name AS to_name, s.title, s.played_at, s.fund_marked_ids
+            SELECT st.id, st.session_id, st.from_member_id, st.to_member_id, st.amount, st.is_paid, st.paid_at,
+                   st.marked_key, st.marked_at, mf.name AS from_name, mt.name AS to_name, s.title, s.played_at, s.fund_marked_ids
             FROM settlements st
             JOIN sessions s ON s.id = st.session_id
             JOIN members mf ON mf.id = st.from_member_id
@@ -616,6 +630,10 @@ def toggle_settlement(
                     status_code=409,
                     detail="Lượt này đã trừ quỹ nhóm. Hoàn tác “Trừ quỹ” của buổi trước rồi mới bỏ đánh dấu.",
                 )
+            if payload.undo:
+                pay_marks.undo(cur, row, access)
+                _fund_difference(cur, settlement_id, group_id, None)
+                return _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         if payload.is_paid and payload.received is not None:
             amount = int(row["amount"])
             if int(payload.received) < 1000:
@@ -644,9 +662,12 @@ def toggle_settlement(
         else:
             paid_at = None
         cur.execute(
-            "UPDATE settlements SET is_paid = ?, paid_at = ? WHERE id = ?",
+            "UPDATE settlements SET is_paid = ?, paid_at = ?, marked_key = '', marked_at = '', marked_by = '' WHERE id = ?",
             (1 if payload.is_paid else 0, paid_at, settlement_id),
         )
+        if payload.is_paid:
+            says_me = request.headers.get("x-smashpay-me") or ""
+            pay_marks.stamp(cur, settlement_id, access, pay_marks.helper_name(cur, access, account_id, role, to, says_me))
         entry_id = _fund_difference(cur, settlement_id, access["group_id"], payload.received if payload.is_paid else None)
         if entry_id:
             # Typed in by the treasurer (or a host): it waits for the payer like every fund row

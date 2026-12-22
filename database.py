@@ -1895,6 +1895,24 @@ def _ensure_level_vote_table(cur) -> None:
     # before; the Trưởng nhóm turns it off. After "Chốt" member phones never edit costs.
     if "member_costs" not in group_cols:
         cur.execute("ALTER TABLE groups ADD COLUMN member_costs INTEGER NOT NULL DEFAULT 1")
+    # 21/12/2026 (mockups GM1–GM5): "Cả nhóm chuyển hết cho một người". The person who gathers
+    # this evening's money (0 = everyone pays whoever fronted it, as before), and the group's
+    # choice copied onto each new evening ("Buổi sau cũng vậy"). See gathering.py.
+    if "gather_member_id" not in session_cols:
+        cur.execute("ALTER TABLE sessions ADD COLUMN gather_member_id INTEGER NOT NULL DEFAULT 0")
+    if "gather_member_id" not in group_cols:
+        cur.execute("ALTER TABLE groups ADD COLUMN gather_member_id INTEGER NOT NULL DEFAULT 0")
+    # 21/12/2026 (mockups DN1–DN2): which phone (hash) marked a transfer and when, so that phone
+    # can take back a slip of the finger. Empty when SePay, the fund or a debt list marked it.
+    cur.execute("PRAGMA table_info(settlements)")
+    settlement_cols = {row["name"] for row in cur.fetchall()}
+    if "marked_key" not in settlement_cols:
+        cur.execute("ALTER TABLE settlements ADD COLUMN marked_key TEXT NOT NULL DEFAULT ''")
+    if "marked_at" not in settlement_cols:
+        cur.execute("ALTER TABLE settlements ADD COLUMN marked_at TEXT NOT NULL DEFAULT ''")
+    # DN3: the name of whoever marked it for the person who receives ('' = they did it themself).
+    if "marked_by" not in settlement_cols:
+        cur.execute("ALTER TABLE settlements ADD COLUMN marked_by TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_pairing_rule_table(cur) -> None:
