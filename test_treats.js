@@ -51,6 +51,33 @@ assert.deepStrictEqual(T.fillable(fill.items, [item("Cà phê", 20000, { 1: 1, 7
 // Lines written before this ("Cà phê × 3", shared) say nothing about who had what.
 assert.deepStrictEqual(T.usable([item("Cà phê × 3", 75000, { 1: 1 }, "split_total"), item("Trà", 5000, { 1: 1 })]).map((x) => x.name), ["Trà"]);
 
+// Two friends each went to buy something (BM1-BM5): one group per payer, the usual one first.
+const bread = [{ ...item("Bánh bao", 15000, { 6: 1, 8: 1 }), payer: 6 }, item("Bánh mì", 20000, { 1: 1, 2: 1, 4: 1 }), { ...item("Xôi", 10000, {}), payer: 9 }];
+let by = T.byPayer(bread, ids, 2);
+assert.deepStrictEqual(by.map((g) => [g.payer, g.amount, g.text]), [[2, 60000, "3 bánh mì"], [6, 30000, "2 bánh bao"]]);
+assert.strictEqual(by.reduce((a, g) => a + g.amount, 0), T.total(bread, ids));
+assert.deepStrictEqual(T.payers(bread.slice(0, 2), ids, 2), [2, 6]);
+// Nobody else named: one group, and a list with nothing yet still shows the usual payer.
+assert.deepStrictEqual(T.byPayer(drinks, ids, 4).map((g) => [g.payer, g.amount]), [[4, 100000]]);
+assert.deepStrictEqual(T.payers([], ids, 4), [4]);
+assert.deepStrictEqual(T.byPayer([], ids, 4), []);
+// Somebody taken off the evening no longer pays for a dish of the draft, but stays on a written one.
+assert.deepStrictEqual(T.byPayer(bread, [1, 2, 4, 8], 2).map((g) => [g.payer, g.amount]), [[2, 75000]]);
+assert.deepStrictEqual(T.byPayer(bread, [1, 2, 4, 8], 2, [1, 2, 4, 8, 6]).map((g) => g.payer), [2, 6]);
+// All of it by the other one: the usual payer is not shown.
+assert.deepStrictEqual(T.payers([bread[0]], ids, 2), [6]);
+// "Giống buổi trước" keeps who paid for a dish already picked tonight.
+assert.strictEqual(T.fill([{ ...item("Bánh bao", 15000, { 1: 1 }), payer: 6 }], [item("Bánh bao", 15000, { 2: 1 })], ids).items[0].payer, 6);
+
+// Written expenses read as one row only when nothing is mixed up by it.
+const wrote = (title, payer, ...items) => ({ title, payer, items });
+const fams = (...list) => T.families(list).map((g) => g.map((e) => list.indexOf(e)));
+assert.deepStrictEqual(fams(wrote("Bánh", 2, bread[1]), wrote(" bánh", 6, bread[0])), [[0, 1]]);
+assert.deepStrictEqual(fams(wrote("Bánh", 2, bread[1]), wrote("Bánh", 2, bread[0])), [[0], [1]]); // the same payer twice
+assert.deepStrictEqual(fams(wrote("Bánh", 2, bread[1]), wrote("Bánh", 6, bread[1])), [[0], [1]]); // the same dish twice
+assert.deepStrictEqual(fams(wrote("Bánh", 2, bread[1]), wrote("Bia", 6, bread[0])), [[0], [1]]);
+assert.deepStrictEqual(fams(wrote("Bánh", 0, bread[1]), wrote("Bánh", 6, bread[0])), [[0], [1]]); // nobody named as the payer
+
 assert.strictEqual(T.small("Red Bull"), "Red Bull");
 assert.strictEqual(T.small("C2"), "C2");
 assert.strictEqual(T.toItems([item("Nước", 0, { 1: 1 })], ids, "drink").length, 0);

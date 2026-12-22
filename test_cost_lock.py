@@ -47,6 +47,10 @@ def _court(ids, amount=300000):
     return {"category": "court", "title": "Tiền sân", "split_type": "equal_split", "payer_id": ids["An"], "total_amount": amount, "participant_ids": list(ids.values())}
 
 
+def _treats(ids):
+    return {"kind": "snack", "title": "Bánh", "payers": [{"payer_id": ids["An"], "items": [{"item_name": "Bánh mì", "amount": 20000, "participant_ids": [ids["Chi"]]}]}]}
+
+
 def test_the_switch_is_on_by_default_and_only_the_leader_turns_it_off():
     with TestClient(app) as client:
         host, member, ids, sid = _setup(client, "Nhóm Khoá Chi Phí")
@@ -68,6 +72,7 @@ def test_the_switch_is_on_by_default_and_only_the_leader_turns_it_off():
         assert res.status_code == 403 and "Trưởng nhóm, Phó nhóm ghi" in res.json()["detail"]
         assert client.put(f"/api/expenses/{expense_id}", headers=_auth(member), json=_court(ids, 200000)).status_code == 403
         assert client.delete(f"/api/expenses/{expense_id}", headers=_auth(member)).status_code == 403
+        assert client.post(f"/api/sessions/{sid}/treats", headers=_auth(member), json=_treats(ids)).status_code == 403
         assert client.put(f"/api/sessions/{sid}/price-plan", headers=_auth(member), json={"plan": {"courts": 3}}).status_code == 403
         assert client.put(f"/api/sessions/{sid}/shuttles", headers=_auth(member), json={"count": 0}).status_code == 403
         assert client.put(f"/api/sessions/{sid}/shuttle-split", headers=_auth(member), json={"by_matches": True}).status_code == 403
@@ -93,6 +98,7 @@ def test_after_chot_member_phones_never_edit_and_the_host_reopens():
         res = client.put(f"/api/expenses/{expense_id}", headers=_auth(member), json=_court(ids, 330000))
         assert res.status_code == 403 and "Mở lại chi phí" in res.json()["detail"]
         assert client.post(f"/api/sessions/{sid}/expenses", headers=_auth(member), json=_court(ids, 1000)).status_code == 403
+        assert client.post(f"/api/sessions/{sid}/treats", headers=_auth(member), json=_treats(ids)).status_code == 403
         assert client.put(f"/api/sessions/{sid}", headers=_auth(member), json={"participant_ids": [ids["An"]]}).status_code == 403
         assert client.post(f"/api/sessions/{sid}/close", headers=_auth(member), json={"closed": False}).status_code == 403
         # Renaming the evening is not money.

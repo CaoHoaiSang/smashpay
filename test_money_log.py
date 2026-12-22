@@ -121,6 +121,7 @@ def test_old_sessions_lock_and_a_host_unlocks_with_a_reason():
             ("put", f"/api/sessions/{sid}/shuttle-split", {"by_matches": True}),
             ("put", f"/api/sessions/{sid}/shuttles", {"count": 0}),
             ("post", f"/api/sessions/{sid}/expenses", body),
+            ("post", f"/api/sessions/{sid}/treats", {"kind": "drink", "title": "Nước", "payers": [{"payer_id": ids["An"], "items": [{"item_name": "Trà đá", "amount": 5000, "participant_ids": [ids["An"]]}]}]}),
             ("put", f"/api/expenses/{expense_id}", body),
             ("delete", f"/api/expenses/{expense_id}", None),
             ("delete", f"/api/sessions/{sid}/prepayments/{prepay_id}", None),
