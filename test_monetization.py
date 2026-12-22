@@ -1018,6 +1018,7 @@ def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
             "autopay": False,
             "tiktok_shop": False,
             "group_buy": False,
+            "open_tour_fees": False,
         }
         assert not any(monetization.feature_on(k) for k in monetization.FEATURE_SWITCHES)
 

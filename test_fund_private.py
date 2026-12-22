@@ -85,6 +85,9 @@ def test_member_phone_sees_only_its_own_balance_host_and_holder_see_all():
         # The holder's own phone keeps the full view (it runs the fund).
         tu_phone = _member_token(client, owner, invite, "Tú")
         client.post("/api/fund/me", headers=_auth(tu_phone), json={"member_id": ids["Tú"], "device_key": PHONE_TU})
+        # Picking the treasurer's name is not enough (B02): the Trưởng nhóm vouches for the phone.
+        assert "private_view" in client.get("/api/fund", headers=_auth(tu_phone, PHONE_TU)).json()
+        assert client.post(f"/api/fund/viewers/{ids['Tú']}/vouch", headers=_auth(owner)).status_code == 200
         holder_view = client.get("/api/fund", headers=_auth(tu_phone, PHONE_TU)).json()
         assert "private_view" not in holder_view and len(holder_view["members"]) == 3
 

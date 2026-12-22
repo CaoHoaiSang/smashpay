@@ -689,6 +689,10 @@ FEATURE_SWITCHES = (
     "autopay",  # Đợt 8.10: new SePay connections (groups already connected keep working)
     "tiktok_shop",  # 19/12/2026: "Xem trên TikTok Shop" buttons (api/tiktok_links.py); off until ACCESSTRADE approves the campaign
     "group_buy",  # đợt 2: Mua chung cầu theo thùng (api/routes_group_buy.py); off until a lawyer says gathering orders is fine
+    # Soát tiền 20/12/2026 (D17): open tournaments that take entry fees through the app — strangers
+    # pay an organiser they do not know, which may make SmashPay an intermediary platform (Luật
+    # TMĐT 122/2025). Off until a lawyer answers; free tournaments and tours already taking fees go on.
+    "open_tour_fees",
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 # Bank apps the "Mở app ngân hàng" picker offers, most used first. Taken from VietQR's own

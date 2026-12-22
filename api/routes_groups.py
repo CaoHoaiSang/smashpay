@@ -147,6 +147,69 @@ def _delete_group_rows(cur, group_id: int) -> None:
         delete(table)
 
 
+def _vnd(amount: int) -> str:
+    return f"{int(amount):,}".replace(",", ".") + "đ"
+
+
+def money_left(cur, group_id: int) -> list:
+    """What still ties money to this group (soát tiền 20/12/2026, M01): transfers nobody has
+    paid, "Mình đã chuyển" reports waiting, money people hold in the fund, deposits and
+    open-tournament fees taken for a list that is not over. Each item is one plain sentence."""
+    left = []
+    cur.execute(
+        """
+        SELECT COUNT(*) AS n, COALESCE(SUM(st.amount), 0) AS total
+        FROM settlements st JOIN sessions s ON s.id = st.session_id
+        WHERE s.group_id = ? AND COALESCE(s.is_template, 0) = 0 AND st.is_paid = 0
+        """,
+        (group_id,),
+    )
+    row = cur.fetchone()
+    if int(row["n"] or 0):
+        left.append(f"{row['n']} lượt chuyển chưa trả ({_vnd(row['total'])})")
+    cur.execute("SELECT COUNT(*) AS n FROM settlement_claims WHERE group_id = ? AND status = 'pending'", (group_id,))
+    n = int(cur.fetchone()["n"] or 0)
+    if n:
+        left.append(f"{n} lượt báo “Mình đã chuyển” chưa ai xác nhận")
+    cur.execute(
+        "SELECT member_id, SUM(amount) AS balance FROM fund_entries WHERE group_id = ? AND member_id IS NOT NULL GROUP BY member_id HAVING SUM(amount) != 0",
+        (group_id,),
+    )
+    balances = [int(r["balance"]) for r in cur.fetchall()]
+    if balances:
+        held = sum(b for b in balances if b > 0)
+        owed = -sum(b for b in balances if b < 0)
+        parts = []
+        if held:
+            parts.append(f"còn giữ {_vnd(held)} của {sum(1 for b in balances if b > 0)} người")
+        if owed:
+            parts.append(f"{sum(1 for b in balances if b < 0)} người còn thiếu quỹ {_vnd(owed)}")
+        left.append("quỹ " + ", ".join(parts))
+    cur.execute(
+        """
+        SELECT COUNT(*) AS n, COALESCE(SUM(e.paid_amount), 0) AS total
+        FROM signup_entries e JOIN signups s ON s.id = e.signup_id
+        WHERE s.group_id = ? AND s.session_id IS NULL AND COALESCE(e.paid_amount, 0) > 0
+        """,
+        (group_id,),
+    )
+    row = cur.fetchone()
+    if int(row["n"] or 0):
+        left.append(f"{row['n']} người đã cọc {_vnd(row['total'])} cho lịch chưa thành buổi")
+    cur.execute(
+        """
+        SELECT COUNT(*) AS n, COALESCE(SUM(e.paid_amount), 0) AS total
+        FROM open_tour_entries e JOIN open_tours t ON t.id = e.tour_id
+        WHERE t.group_id = ? AND t.status != 'finished' AND COALESCE(e.paid_amount, 0) > 0
+        """,
+        (group_id,),
+    )
+    row = cur.fetchone()
+    if int(row["n"] or 0):
+        left.append(f"{row['n']} đăng ký giải đã đóng lệ phí {_vnd(row['total'])}, giải chưa kết thúc")
+    return left
+
+
 @router.delete("/api/group")
 def delete_group(payload: GroupDeleteIn, access: Dict[str, Any] = Depends(require_leader)):
     group_id = access["group_id"]
@@ -158,6 +221,19 @@ def delete_group(payload: GroupDeleteIn, access: Dict[str, Any] = Depends(requir
             raise HTTPException(status_code=401, detail="Nhóm không còn tồn tại.")
         if payload.confirm_name.strip() != group["name"].strip():
             raise HTTPException(status_code=400, detail="Gõ đúng tên nhóm để xác nhận xoá.")
+        # M01: a group where money is still open cannot vanish with its book — everyone would
+        # lose what they are owed and the proof of it. Even a group only its Trưởng nhóm has on
+        # a phone: the others pay through the pay link and read the Sổ quỹ link without being
+        # in the group. Marking paid (allowed on old evenings too) or settling the fund first
+        # is always possible; the site owner can still delete a test group from /quan-tri.
+        left = money_left(cur, group_id)
+        if left:
+            raise HTTPException(
+                status_code=409,
+                detail="Nhóm còn tiền chưa xong: " + " · ".join(left)
+                + ". Trả, hoàn tiền hoặc xác nhận xong rồi mới xoá được — xoá bây giờ thì cả nhóm mất sổ và bằng chứng. "
+                "Muốn thôi giữ nhóm thì chuyển Trưởng nhóm cho người khác rồi rời nhóm.",
+            )
         deleted = {}
         for table in ("sessions", "members", "matches"):
             cur.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE group_id = ?", (group_id,))
@@ -201,6 +277,8 @@ def admin_find_group(name: str = "", _: str = Depends(require_admin)):
                 "last_played": last or "",
                 "devices": cur.fetchone()["n"],
                 **_group_counts(cur, row["id"]),
+                # M01: the site owner sees what money is still open before deleting.
+                "money_left": money_left(cur, row["id"]),
             })
     return {"items": items}
 

@@ -96,6 +96,28 @@ def reopen_member(member_id: int, access: Dict[str, Any] = Depends(fund_access))
         return _overview(cur, access)
 
 
+@router.post("/api/fund/viewers/{member_id}/vouch")
+def vouch_member(member_id: int, access: Dict[str, Any] = Depends(fund_access)):
+    """Soát tiền 20/12/2026 (B02): "Đúng máy của Lan" — the Trưởng or Phó nhóm says the phone
+    that picked this name on the Sổ quỹ link is really that person's. For the treasurer's
+    name this is what lets that phone write the fund."""
+    if access.get("role") != "owner":
+        raise HTTPException(status_code=403, detail="Chỉ Trưởng nhóm, Phó nhóm xác nhận máy của thủ quỹ.")
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT m.name FROM fund_viewers v JOIN members m ON m.id = v.member_id WHERE v.group_id = ? AND v.member_id = ?",
+            (group_id, member_id),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Chưa có máy nào mở sổ quỹ của tên này.")
+        now = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        cur.execute("UPDATE fund_viewers SET vouched_at = ? WHERE group_id = ? AND member_id = ?", (now, group_id, member_id))
+        add_log(cur, group_id, None, "Quỹ nhóm", now[:10], actor_of(access), [f"Xác nhận máy mở sổ quỹ của {row['name']} đúng là của {row['name']}"])
+        return _overview(cur, access)
+
+
 def _pending_claim(cur, claim_id: int, group_id: int):
     cur.execute(
         "SELECT id, member_id, amount, status FROM fund_claims WHERE id = ? AND group_id = ?",

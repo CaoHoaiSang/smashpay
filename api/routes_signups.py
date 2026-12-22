@@ -43,6 +43,7 @@ from court_rates import clean_plan, clean_rates, court_cost, plan_price
 from price_book import MAX_COURTS
 
 import api.cost_lock as cost_lock
+import api.pay_marks as pay_marks
 from api import routes_passport
 from api.deps import _client_ip, _signup_entry_limiter, ensure_leader, login_account_id, require_access, require_owner
 from api.ledger import _load_session_full
@@ -973,8 +974,15 @@ def remove_signup_entry(
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
         waiting = _waiting_ids(cur, row)
-        cur.execute("SELECT name FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
+        cur.execute("SELECT name, paid_amount FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
         entry = cur.fetchone()
+        if entry and int(entry["paid_amount"] or 0) > 0 and not row["session_id"]:
+            # B40: the deposit is in the receiver's account; this line is the only trace of it.
+            raise HTTPException(
+                status_code=409,
+                detail=f"{entry['name']} đã cọc {int(entry['paid_amount']):,}đ".replace(",", ".")
+                + ". Hoàn cọc rồi bỏ đánh dấu “Đã cọc” trước khi xoá tên.",
+            )
         if entry and late and _is_owner(access) and entry_id not in waiting:
             _record_mark(cur, row, entry_id, entry["name"], "late_cancel", hours_before_start(row["starts_at"]))
         cur.execute("DELETE FROM signup_entries WHERE id = ? AND signup_id = ?", (entry_id, signup_id))
@@ -982,11 +990,28 @@ def remove_signup_entry(
         return _group_view(cur, row, _is_owner(access))
 
 
+def _ensure_deposit_marker(cur, access: Dict[str, Any], account_id, row) -> None:
+    """Soát tiền 20/12/2026 (B39, B41): who may say a deposit arrived, take that back, or drop a
+    deposit from a session — the receiver of the deposits, the Trưởng nhóm, the Phó nhóm (as for
+    a transfer of a session, R1–R4). Any other phone in the group only reads it."""
+    to_id = int(row["deposit_member_id"] or 0) if row is not None else 0
+    name = ""
+    if to_id:
+        cur.execute("SELECT name FROM members WHERE id = ?", (to_id,))
+        found = cur.fetchone()
+        name = found["name"] if found else ""
+    pay_marks.ensure_can_mark(cur, access, account_id, to_id, name)
+
+
 @router.post("/api/signups/{signup_id}/entries/{entry_id}/paid")
-def mark_signup_paid(signup_id: int, entry_id: int, payload: SignupPaidIn, access: Dict[str, Any] = Depends(require_access)):
+def mark_signup_paid(
+    signup_id: int, entry_id: int, payload: SignupPaidIn, request: Request, access: Dict[str, Any] = Depends(require_access)
+):
     """The organiser saw the deposit arrive (or ticked it by mistake)."""
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         row = _signup_for_group(cur, signup_id, access["group_id"])
+        _ensure_deposit_marker(cur, access, account_id, row)
         amount = int(row["deposit"] or 0)
         if payload.paid and not amount:
             raise HTTPException(status_code=400, detail="Lịch này không thu cọc.")
@@ -1168,11 +1193,18 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
 
 
 @router.delete("/api/sessions/{session_id}/prepayments/{prepayment_id}")
-def delete_prepayment(session_id: int, prepayment_id: int, access: Dict[str, Any] = Depends(require_access)):
+def delete_prepayment(session_id: int, prepayment_id: int, request: Request, access: Dict[str, Any] = Depends(require_access)):
     """Drop a deposit recorded by mistake (or refunded outside the app)."""
+    account_id = login_account_id(request)
     with db_cursor() as cur:
         _load_session_full(cur, session_id, access["group_id"])  # 404 for another group's session
         guard_session(cur, session_id)
+        cur.execute("SELECT p.to_member_id, m.name FROM session_prepayments p LEFT JOIN members m ON m.id = p.to_member_id WHERE p.id = ? AND p.session_id = ?", (prepayment_id, session_id))
+        prepaid = cur.fetchone()
+        if prepaid is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy khoản cọc này.")
+        # B41: dropping a deposit makes the person who paid it owe it again.
+        pay_marks.ensure_can_mark(cur, access, account_id, int(prepaid["to_member_id"] or 0), prepaid["name"] or "")
         cur.execute("DELETE FROM session_prepayments WHERE id = ? AND session_id = ?", (prepayment_id, session_id))
         if not cur.rowcount:
             raise HTTPException(status_code=404, detail="Không tìm thấy khoản cọc này.")

@@ -151,6 +151,14 @@ def test_delete_every_owned_row_and_preserve_second_group():
                 parent_id = cur.lastrowid
                 cur.execute("INSERT INTO delete_test_child (parent_id) VALUES (?)", (parent_id,))
                 cur.execute("INSERT INTO delete_test_member VALUES (?)", (person,))
+        # Soát tiền 20/12/2026 (M01): a group with money still open is not deleted — settle it.
+        blocked = client.request("DELETE", "/api/group", headers=_auth(first["token"]), json={"confirm_name": "Nhóm Xoá"})
+        assert blocked.status_code == 409
+        for sid in sessions:
+            for st in _ok(client.get(f"/api/sessions/{sid}", headers=_auth(first["token"])))["settlements"]:
+                if not st["is_paid"]:
+                    _ok(client.patch(f"/api/settlements/{st['id']}", headers=_auth(first["token"]), json={"is_paid": True}))
+        _ok(client.post("/api/fund/entries", headers=_auth(first["token"]), json={"member_id": people[0], "kind": "withdraw", "amount": 200000}), 201)
         before = _snapshot()
         try:
             result = _ok(client.request("DELETE", "/api/group", headers=_auth(first["token"]), json={"confirm_name": "  Nhóm Xoá  "}))

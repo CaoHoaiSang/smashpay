@@ -324,6 +324,9 @@ def _ensure_member_bank_columns(cur) -> None:
     for stmt in (
         "ALTER TABLE members ADD COLUMN bank_changed_at TEXT DEFAULT NULL",
         "ALTER TABLE members ADD COLUMN bank_changed_by TEXT DEFAULT NULL",
+        # Soát tiền 20/12/2026 (M02): 1 when a Phó nhóm made the last change — the Trưởng
+        # nhóm's bell shows it for 7 days.
+        "ALTER TABLE members ADD COLUMN bank_changed_deputy INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             cur.execute(stmt)
@@ -952,6 +955,22 @@ def _ensure_fund_tables(cur) -> None:
         CREATE INDEX IF NOT EXISTS idx_fund_claims_group ON fund_claims(group_id, status);
         """
     )
+    # Soát tiền 20/12/2026 (B02): picking the treasurer's name on the Sổ quỹ link no longer
+    # makes a phone the treasurer. The treasurer writes the fund from a phone the Trưởng / Phó
+    # nhóm vouched for ("Đúng máy của Lan"), or whose login holds that name. vouched_at = when.
+    # The treasurer's phone that was already writing before this change keeps its rights.
+    cur.execute("PRAGMA table_info(fund_viewers)")
+    if "vouched_at" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE fund_viewers ADD COLUMN vouched_at TEXT DEFAULT NULL")
+        cur.execute(
+            """
+            UPDATE fund_viewers SET vouched_at = claimed_at
+            WHERE EXISTS (
+                SELECT 1 FROM fund_settings f
+                WHERE f.group_id = fund_viewers.group_id AND f.holder_member_id = fund_viewers.member_id
+            )
+            """
+        )
     # 18/12/2026 (mẫu Q1–Q4): a deposit / withdrawal the treasurer, Trưởng or Phó nhóm types
     # in for someone waits for that person to say it is right (api/fund_confirm.py).
     # confirm: '' (nothing to confirm: older rows, the member's own report, SePay), 'pending',

@@ -23,6 +23,16 @@ from database import db_cursor, init_db
 from main import app
 from monetization import today_vn
 
+
+@pytest.fixture(autouse=True)
+def _open_tour_fees_on(monkeypatch):
+    # D17: paid open tournaments sit behind features.open_tour_fees (off by default).
+    import api.routes_open_tours as routes_open_tours
+    import monetization
+
+    real = monetization.feature_on
+    monkeypatch.setattr(routes_open_tours, "feature_on", lambda name: True if name == "open_tour_fees" else real(name))
+
 DAY = (today_vn() + timedelta(days=9)).isoformat()
 BANK = {"bank_id": "VCB", "account_no": "0123456789", "account_name": "NGUYEN HOANG"}
 

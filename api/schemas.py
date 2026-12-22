@@ -460,6 +460,7 @@ class FeaturesConfigIn(BaseModel):
     autopay: bool = False
     tiktok_shop: bool = False  # 19/12/2026: "Xem trên TikTok Shop" (api/tiktok_links.py)
     group_buy: bool = False  # Đợt 2 (19/12/2026): Mua chung cầu theo thùng (api/routes_group_buy.py)
+    open_tour_fees: bool = False  # Soát tiền 20/12/2026 (D17): giải mở thu lệ phí qua app, chờ luật sư
     deeplink_template: str = Field(default="", max_length=300)
 
 

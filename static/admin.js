@@ -2186,7 +2186,7 @@
       case "site":
         return cfg.site?.google_verification ? "Đã có thẻ xác minh" : "Chưa xác minh";
       case "features": {
-        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy"];
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees"];
         const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
         return `${on}/${keys.length} đang bật`;
       }
@@ -2906,6 +2906,7 @@
       <div class="admin-config-section" style="margin:0 0 8px;padding:10px 12px;">
         <div><strong>${escapeHtml(g.name)}</strong> <span class="muted small">· Nhóm #${Number(g.id)}</span></div>
         <div class="muted small" style="margin:4px 0 8px;">Tạo ${escapeHtml(String(g.created_at || "").slice(0, 10))} · ${Number(g.sessions)} buổi${g.last_played ? ` (gần nhất ${escapeHtml(String(g.last_played).slice(0, 10))})` : ""} · ${Number(g.members)} thành viên · ${Number(g.matches)} trận · ${Number(g.devices)} máy</div>
+        ${(g.money_left || []).length ? `<p class="small" style="margin:0 0 8px;color:var(--money-red);">Còn tiền chưa xong: ${g.money_left.map((t) => escapeHtml(t)).join(" · ")}. Xoá là mất sổ của những người này.</p>` : ""}
         <button type="button" class="btn btn-ghost-danger btn-xs" data-admin-group-delete="${Number(g.id)}">🗑 Xoá hẳn nhóm #${Number(g.id)}</button>
       </div>`).join("");
   }
@@ -3481,6 +3482,7 @@
           ["autopay", "Tự đánh dấu đã trả khi tiền về (SePay)", "Nhóm mới kết nối được SePay để tiền về là app tự đánh dấu. Mỗi host tự mở tài khoản SePay, tự liên kết ngân hàng và tự chấp nhận điều khoản của SePay; gói miễn phí của SePay giới hạn số giao dịch mỗi tháng (xem tài liệu bàn giao, Đợt 8.10). Tắt: nhóm đã kết nối vẫn chạy, nhóm khác trả tiền như cũ (bấm Đã trả)."],
           ["tiktok_shop", "Nút “Xem trên TikTok Shop” (Tư vấn, Đồ tập, thẻ Ưu đãi TikTok)", "Chỉ bật khi ACCESSTRADE đã duyệt chiến dịch TikTok Shop CPS cho tài khoản của bạn và đã khai báo chỗ đặt link mới (form “Xác thực cách triển khai” hoặc email support@accesstrade.vn). Bật thì: sản phẩm nào có link TikTok còn hạn (Nội dung → Link TikTok Shop) hiện thêm nút TikTok Shop cạnh nút Shopee, và thẻ Ưu đãi có link TikTok mới hiện. Tắt: chỉ có nút Shopee như cũ, link đã dán vẫn được giữ."],
           ["group_buy", "Mua chung cầu theo thùng (Kho cầu)", "Chỉ bật khi đã có hợp đồng với nhà phân phối (tên công ty, MST, chính sách đổi trả) và đã hỏi luật sư: gom đơn của nhiều nhóm có thể làm SmashPay thành bên trung gian thương mại điện tử. Bật thì: khi có đợt đang mở (Hôm nay → Mua chung cầu), tấm “Kho cầu sắp hết” có mục Mua chung với nhãn “Đối tác”. Nhóm trả thẳng cho nhà phân phối, SmashPay không thu / giữ tiền. Tắt: không nhóm nào thấy, đơn cũ vẫn giữ."],
+          ["open_tour_fees", "Giải mở thu lệ phí qua app", "Người lạ đóng lệ phí cho ban tổ chức qua trang của SmashPay có thể làm SmashPay thành sàn trung gian thương mại điện tử (Luật 122/2025, cần pháp nhân và đăng ký với Bộ Công Thương). Chỉ bật khi luật sư trả lời bằng văn bản là không phải. Tắt: giải mới không đặt được lệ phí, nội dung cũ không tăng lệ phí được; giải đang thu lệ phí vẫn chạy (người đã đóng không bị ảnh hưởng); giải không lệ phí vẫn tạo bình thường."],
           ["host_login", "Bắt host đăng nhập (Zalo / Facebook / Google)", "Chỉ bật sau khi đã đăng ký app với Zalo / Meta / Google và điền khóa ở biến môi trường máy chủ (xem tài liệu bàn giao, Đợt 7). Bật thì: tạo nhóm mới cần đăng nhập; nhóm nào host đã đăng nhập 1 lần thì việc của host (sửa buổi, đánh dấu đã thu, cài đặt) cần đăng nhập — máy chủ nhóm chưa đăng nhập tạm thành máy thành viên. Nhóm cũ chưa ai đăng nhập vẫn chạy như cũ. Người chơi không bao giờ phải đăng nhập để trả tiền."],
         ]
           .map(

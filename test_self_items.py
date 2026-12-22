@@ -257,7 +257,7 @@ def test_guards():
         assert _add(client, link, outsider).status_code == 404
 
 
-def test_adding_must_not_drop_someone_elses_paid_transfer():
+def test_adding_keeps_someone_elses_paid_transfer_and_share():
     with TestClient(app) as client:
         token = client.post("/api/groups", json={"name": "CLB Hai Người Ứng"}).json()["token"]
         ids = {}
@@ -285,17 +285,21 @@ def test_adding_must_not_drop_someone_elses_paid_transfer():
         assert paid["amount"] == 60_000
         assert client.patch(f"/api/settlements/{paid['id']}", headers=_auth(token), json={"is_paid": True}).status_code == 200
 
-        res = _add(client, link, ids["Minh"], name="Trà đá", amount=20_000, kind="snack")
-        assert res.status_code == 409, res.text
-        assert "đổi tiền" in res.json()["detail"]
+        owes = lambda data: sum(  # noqa: E731
+            s["amount"] for s in data["settlements"] if s["from_member_id"] == ids["Hà"] and not s["is_paid"]
+        )
+        before = owes(client.get(f"/api/sessions/{sid}", headers=_auth(token)).json())
+        assert before == 30_000
 
-        with db_cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM expenses WHERE session_id = ? AND added_via = 'self'", (sid,))
-            assert int(cur.fetchone()[0]) == 0
+        # Soát tiền 20/12/2026 (A13): a paid transfer stays paid whatever changes afterwards, so
+        # Minh's own snack goes in and Hà neither loses the mark nor owes anything more.
+        res = _add(client, link, ids["Minh"], name="Trà đá", amount=20_000, kind="snack")
+        assert res.status_code == 201, res.text
         again = client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()
-        assert again["summary"]["total_spent"] == 270_000
-        kept = next(s for s in again["settlements"] if s["from_member_id"] == ids["Hà"] and s["to_member_id"] == ids["Lan"])
-        assert kept["is_paid"] and kept["amount"] == 60_000
+        assert again["summary"]["total_spent"] == 290_000
+        kept = next(s for s in again["settlements"] if s["from_member_id"] == ids["Hà"] and s["to_member_id"] == ids["Lan"] and s["is_paid"])
+        assert kept["amount"] == 60_000
+        assert owes(again) == before
 
 
 def test_template_copy_skips_self_items():

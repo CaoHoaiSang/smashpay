@@ -17,7 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 
 import fund_outlook
 from api import fund_confirm
-from api.deps import ensure_leader, require_access
+from api.deps import ensure_leader, login_account_id, require_access
 from api.ledger import _load_session_full
 from api.paycodes import fund_codes
 from api.routes_pro import _selling
@@ -73,8 +73,10 @@ def _link_info(cur, group_id: int) -> Dict[str, Any]:
     "Mình đã chuyển" reports waiting for the holder."""
     cur.execute("SELECT share_token FROM fund_settings WHERE group_id = ?", (group_id,))
     row = cur.fetchone()
-    cur.execute("SELECT member_id, claimed_at FROM fund_viewers WHERE group_id = ?", (group_id,))
-    viewers = {int(r["member_id"]): r["claimed_at"] for r in cur.fetchall()}
+    cur.execute("SELECT member_id, claimed_at, vouched_at FROM fund_viewers WHERE group_id = ?", (group_id,))
+    rows = cur.fetchall()
+    viewers = {int(r["member_id"]): r["claimed_at"] for r in rows}
+    vouched = {int(r["member_id"]) for r in rows if r["vouched_at"]}
     cur.execute(
         """
         SELECT c.id, c.member_id, c.amount, c.created_at, m.name FROM fund_claims c
@@ -84,7 +86,7 @@ def _link_info(cur, group_id: int) -> Dict[str, Any]:
         (group_id,),
     )
     claims = [dict(r) for r in cur.fetchall()]
-    return {"share_token": row["share_token"] if row else None, "viewers": viewers, "claims": claims}
+    return {"share_token": row["share_token"] if row else None, "viewers": viewers, "vouched": vouched, "claims": claims}
 
 
 # ---------- Session plan ----------
@@ -215,7 +217,12 @@ def _recent_session_changes(cur, group_id: int) -> List[Dict[int, int]]:
 def fund_access(request: Request, access: Dict[str, Any] = Depends(require_access)) -> Dict[str, Any]:
     """require_access plus the phone's own key (X-Device-Key), which says whose balance a
     member phone may see (the same key the Sổ quỹ link page uses)."""
-    return {**access, "fund_device": str(request.headers.get("X-Device-Key") or "")[:64]}
+    return {
+        **access,
+        "fund_device": str(request.headers.get("X-Device-Key") or "")[:64],
+        # B02: a treasurer whose login holds the name is the treasurer on any of their phones.
+        "fund_account": login_account_id(request),
+    }
 
 
 def device_member(cur, group_id: int, device_key: Optional[str]) -> Optional[int]:
@@ -264,8 +271,10 @@ def _private_view(cur, access: Dict[str, Any], data: Dict[str, Any]) -> Dict[str
     group_id = access["group_id"]
     me = device_member(cur, group_id, access.get("fund_device"))
     holder = data.get("holder")
-    if me is not None and holder and int(holder["member_id"]) == me:
-        return {**data, "me": me}
+    if holder and fund_confirm.writer(cur, access)["role"] == "holder":
+        # B02: only the treasurer's phone that was vouched for (or whose login holds the
+        # name) sees everyone's balance — not any phone that picked the treasurer's name.
+        return {**data, "me": int(holder["member_id"])}
     cur.execute("SELECT member_id FROM fund_viewers WHERE group_id = ?", (group_id,))
     taken = {int(r["member_id"]) for r in cur.fetchall()}
     names = [
@@ -323,6 +332,7 @@ def _overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
         "me": w["me"],
         "can_write": w["can_write"],
         "writer_role": w["role"],
+        "holder_unverified": w["holder_unverified"],
         "todo": fund_confirm.todo(cur, access) if data.get("has_fund") else [],
         "confirm_days": fund_confirm.CONFIRM_DAYS,
     }
@@ -444,6 +454,7 @@ def _full_overview(cur, access: Dict[str, Any]) -> Dict[str, Any]:
     for r in rows:
         r.update(forecast["members"].get(r["member_id"], {}))
         r["viewed_at"] = link["viewers"].get(r["member_id"])
+        r["vouched"] = r["member_id"] in link["vouched"]
     forecast.pop("members")
 
     holder = None
