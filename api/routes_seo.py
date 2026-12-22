@@ -27,7 +27,9 @@ def _base(_: Request) -> str:
 
 @router.get("/vot-cau-long", response_class=HTMLResponse, include_in_schema=False)
 def racket_page(request: Request):
-    html = racket_guide(load_catalog(), _base(request), advisor_settings()["link_template"])
+    settings = advisor_settings()
+    # Rà 20/12/2026 (E3): Tư vấn turned off on /quan-tri takes the shop links off this page too.
+    html = racket_guide(load_catalog(), _base(request), settings["link_template"], shop=bool(settings.get("enabled")))
     return HTMLResponse(html, headers=CACHE)
 
 

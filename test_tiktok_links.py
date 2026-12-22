@@ -45,8 +45,36 @@ def client(monkeypatch):
     monetization.reset_monetization_config()
 
 
+@pytest.fixture(autouse=True)
+def _feed_switch_on(monkeypatch):
+    """The feed tests below run the feed itself; `_switch` decides for the player side."""
+    from api import advisor_products as _prod, tiktok_feed as _tf
+
+    for mod in (_tf, _prod):
+        monkeypatch.setattr(mod, "feature_on", lambda name: name == "tiktok_shop")
+
+
+def test_switch_off_means_no_accesstrade_call_even_with_a_key(client, monkeypatch):
+    """Rà 20/12/2026: a key in the environment is not enough — the campaign must be approved
+    and the owner must have turned the switch on."""
+    from api import tiktok_feed as _tf
+
+    monkeypatch.setenv("SMASHPAY_ACCESSTRADE_API_KEY", "test-key-not-real")
+    calls = []
+    monkeypatch.setattr(_tf, "_request", lambda *a, **k: calls.append(a) or {})
+    monkeypatch.setattr(_tf, "feature_on", lambda name: False)
+    summary = _tf.run_once()
+    assert calls == []
+    assert summary["errors"] == ["công tắc TikTok Shop đang tắt"]
+    monkeypatch.setattr(products, "feature_on", lambda name: False)
+    assert "tiktok" not in products.run_once("test", discover=False)
+
+
 def _switch(monkeypatch, on):
-    monkeypatch.setattr(tt, "feature_on", lambda name: on and name == "tiktok_shop")
+    from api import advisor_products as _prod, routes_advisor as _ra, tiktok_feed as _tf
+
+    for mod in (tt, _tf, _prod, _ra):
+        monkeypatch.setattr(mod, "feature_on", lambda name: on and name == "tiktok_shop")
 
 
 # ---------- the 100 days ----------

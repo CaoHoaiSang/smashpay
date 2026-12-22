@@ -40,6 +40,9 @@ from urllib.robotparser import RobotFileParser
 import advisor
 import advisor_feed as feed
 from database import db_cursor
+from monetization import feature_on
+
+SWITCH = "advisor_feed"  # /quan-tri → Cài đặt: off = the daily job reads nothing, asks Gemini nothing
 
 RESEARCH_PATH = Path(__file__).resolve().parent.parent / "advisor_candidates.json"
 # Every brand's product lists (19/12/2026: 66 brands, researched page by page) — the shop's
@@ -765,12 +768,19 @@ def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
             st = state(cur)
             st.update({"running": True, "started_at": now_text(), "reason": reason})
             _write(cur, STATE_KEY, st)
-            summary["added"] += import_research(cur)
             conf = settings(cur)
+            from monetization import advisor_settings
+
+            # Rà 20/12/2026 (E2): Tư vấn turned off on /quan-tri stops the whole daily job too.
+            advisor_on = bool(advisor_settings().get("enabled"))
+            feed_on = feature_on(SWITCH) and advisor_on
+            summary["feed"] = feed_on
+            if feed_on:
+                summary["added"] += import_research(cur)
         days = schedule(conf)
-        day_brands = {b for b, d in days.items() if d == weekday}
+        day_brands = {b for b, d in days.items() if d == weekday} if feed_on else set()
         summary["brands"] = sorted(day_brands)
-        if discover and api_key():
+        if feed_on and discover and api_key():
             for page in pages_for_day(conf, weekday):
                 try:
                     _discover_page(page, summary, seen)
@@ -781,7 +791,7 @@ def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
                 except FeedError as exc:
                     summary["errors"].append(f"{page['url']}: {exc}")
                     seen[page["url"]] = {"at": now_text(), "found": 0, "pages": 0, "error": str(exc)}
-        for row in _rows_to_check(day_brands, set(days)):
+        for row in (_rows_to_check(day_brands, set(days)) if feed_on else []):
             try:
                 with db_cursor() as cur:
                     result = check_one(cur, row, use_gemini=bool(api_key()))
@@ -796,7 +806,7 @@ def run_once(reason: str = "schedule", discover: bool = True) -> Dict[str, Any]:
         # TikTok Shop links: find, check, renew (api/tiktok_feed.py) — only with an ACCESSTRADE key.
         from api import tiktok_feed
 
-        if tiktok_feed.api_key():
+        if advisor_on and feature_on("tiktok_shop") and tiktok_feed.api_key():
             summary["tiktok"] = tiktok_feed.run_once()
     except Exception as exc:  # the job must never take the app down
         summary["errors"].append(f"lỗi: {type(exc).__name__}")

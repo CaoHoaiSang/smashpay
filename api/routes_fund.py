@@ -704,7 +704,7 @@ def confirm_fund_entry(entry_id: int, access: Dict[str, Any] = Depends(fund_acce
     with db_cursor() as cur:
         fund_confirm.sweep(cur, group_id)
         entry = fund_confirm.load_entry(cur, group_id, entry_id)
-        fund_confirm.check_answerer(cur, group_id, entry, access.get("fund_device"), access)
+        fund_confirm.check_answerer(cur, group_id, entry, access.get("fund_device"), access, agree=True)
         fund_confirm.confirm_entry(cur, group_id, entry)
         add_log(cur, group_id, None, "Quỹ nhóm", entry["entry_date"], actor_of(access),
                 [fund_line("Xác nhận đúng", entry["kind"], entry["member_name"] or "?", abs(int(entry["amount"])), entry["note"])])

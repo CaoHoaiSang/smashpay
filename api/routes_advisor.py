@@ -24,10 +24,16 @@ from api.schemas import (
     AdvisorTikTokSettingsIn,
 )
 from database import db_cursor
-from monetization import advisor_settings, training_settings
+from monetization import advisor_settings, feature_on, training_settings
 from training import catalog
 
 router = APIRouter()
+
+
+def _switch_on(key: str, label: str) -> None:
+    """Admin "run now" buttons of parts that have never run for real (rà 20/12/2026)."""
+    if not feature_on(key):
+        raise HTTPException(status_code=409, detail=f"Công tắc “{label}” đang tắt — bật ở Cài đặt → Công tắc trước.")
 
 
 def _advisor_gate(request: Request) -> dict:
@@ -117,6 +123,7 @@ def admin_review_product(product_id: int, payload: AdvisorProductReviewIn, _: st
 @router.post("/api/admin/advisor-products/{product_id}/check")
 def admin_check_product(product_id: int, _: str = Depends(require_admin_write)):
     """Read the brand page again now (and ask Gemini for missing specs when a key is set)."""
+    _switch_on(products.SWITCH, "Tư vấn tự cập nhật")
     with db_cursor() as cur:
         row = products._row(cur, product_id)
         if not row:
@@ -128,6 +135,7 @@ def admin_check_product(product_id: int, _: str = Depends(require_admin_write)):
 @router.post("/api/admin/advisor-feed/run")
 def admin_run_feed(_: str = Depends(require_admin_write)):
     """Run the weekly job now, in the background (it reads pages and may take a few minutes)."""
+    _switch_on(products.SWITCH, "Tư vấn tự cập nhật")
     with db_cursor() as cur:
         running = bool(products.state(cur).get("running")) and products._lock.locked()
     if not running:
@@ -200,6 +208,7 @@ def admin_tiktok_settings(payload: AdvisorTikTokSettingsIn, _: str = Depends(req
 @router.post("/api/admin/advisor-tiktok/run")
 def admin_run_tiktok(_: str = Depends(require_admin_write)):
     """Look for TikTok Shop products / renew links now, in the background."""
+    _switch_on("tiktok_shop", "Nút TikTok Shop")
     if not tiktok_feed.api_key():
         raise HTTPException(status_code=400, detail="Chưa có khoá API ACCESSTRADE (SMASHPAY_ACCESSTRADE_API_KEY).")
     started = not tiktok_feed._lock.locked()
@@ -239,6 +248,7 @@ def admin_image_brand(payload: AdvisorImageBrandIn, _: str = Depends(require_adm
 @router.post("/api/admin/advisor-images/run")
 def admin_run_images(_: str = Depends(require_admin_write)):
     """Look for photos now, in the background (only when the daily job is not running)."""
+    _switch_on(images.SWITCH, "Ảnh sản phẩm của hãng")
 
     def go():
         if not products._lock.acquire(blocking=False):

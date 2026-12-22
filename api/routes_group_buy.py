@@ -246,7 +246,7 @@ def place_order(body: OrderIn, access: Dict[str, Any] = Depends(fund_access)):
                 (*fields, body.round_id, group_id, now),
             )
         record_monetization_event(cur, "group_buy", "order" if not old else "change", group_id)
-        return {"enabled": True, "can_order": True, "round": _round_view(cur, rnd, group_id)}
+        return {"enabled": feature_on("group_buy"), "can_order": True, "round": _round_view(cur, rnd, group_id)}
 
 
 def _my_order(cur, order_id: int, group_id: int) -> Dict[str, Any]:
@@ -268,7 +268,7 @@ def cancel_order(order_id: int, access: Dict[str, Any] = Depends(fund_access)):
             raise HTTPException(status_code=409, detail="Đợt đã chốt, không huỷ trong app được — nhắn nhà phân phối.")
         cur.execute("UPDATE group_buy_orders SET status = 'cancelled', phone = '', updated_at = ? WHERE id = ?", (now_vn_text(), order_id))
         record_monetization_event(cur, "group_buy", "cancel", group_id)
-        return {"enabled": True, "can_order": True, "round": _round_view(cur, rnd, group_id)}
+        return {"enabled": feature_on("group_buy"), "can_order": True, "round": _round_view(cur, rnd, group_id)}
 
 
 @router.post("/api/group-buy/orders/{order_id}/received")

@@ -9,12 +9,15 @@ from typing import Any, Dict, Optional
 import evidence as ev
 from api import evidence_data as evd
 
-from monetization import extend_pro_until, pro_plans, pro_settings, record_monetization_event, today_vn
+from monetization import extend_pro_until, feature_on, pro_plans, pro_settings, record_monetization_event, today_vn
 from referral_gift import DEFAULT_GIFT_SESSIONS, MAX_REFERRER_GIFTS_PER_YEAR, progress
 
 
 def gift_settings() -> Dict[str, int]:
     pro = pro_settings()
+    # Rà 20/12/2026 (F05): a free PRO month that four fresh browsers can earn — off until the owner turns it on.
+    if not feature_on("referral_gift"):
+        return {"need": 0, "days": 0}
     selling = bool(pro.get("enabled")) and bool(pro_plans(pro))
     need = int(pro.get("referral_gift_sessions", DEFAULT_GIFT_SESSIONS) or 0)
     days = int(pro.get("referral_days") or 0)

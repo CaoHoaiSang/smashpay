@@ -59,6 +59,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "training_video",
         "practice_gear",  # Tư vấn → Đồ tập: open / focus / problem / item / drills / buy, and the row in Góc tập luyện
         "recycle",  # Khám phá → Tái chế: open / material / idea / video
+        "court_view",  # Đợt 3: the host opened a partner court's hold sheet (server records the holds as court_hold)
         "autopay_open",
         "autopay_copy",
         "recap_open",
@@ -693,6 +694,20 @@ FEATURE_SWITCHES = (
     # pay an organiser they do not know, which may make SmashPay an intermediary platform (Luật
     # TMĐT 122/2025). Off until a lawyer answers; free tournaments and tours already taking fees go on.
     "open_tour_fees",
+    # Rà phần chưa deploy 20/12/2026: things that have never run for real stay off until the
+    # owner has watched them once. Off = no daily job, no admin "run now", nothing shown.
+    "advisor_feed",  # Tư vấn tự cập nhật: reads shop / brand pages every day and asks Gemini
+    "advisor_images",  # brand photos copied from the brands' sites (their copyright)
+    "market_report",  # Báo cáo thị trường ẩn danh: the report the owner may sell to brands
+    "passport",  # Hộ chiếu trình độ: a player's level travels to other groups
+    "challenge",  # Thử thách tháng: a prize promotion with a sponsor (papers checked every time)
+    "referral_gift",  # Mời nhóm khác, cả hai được PRO: four fresh browsers can still earn it
+    "shuttle_points",  # Tích cầu: the points card (redeeming has its own switch)
+    "khai_xuan_pro",  # the free PRO month of the Khai xuân season
+    # Đợt 3 (20/12/2026): partner courts post empty court-hours, groups ask to hold one. Players
+    # booking a seller's service through SmashPay likely makes it an e-commerce intermediary
+    # (Luật 122/2025): off until SmashPay is a company registered with Bộ Công Thương.
+    "court_partners",
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 # Bank apps the "Mở app ngân hàng" picker offers, most used first. Taken from VietQR's own

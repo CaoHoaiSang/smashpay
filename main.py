@@ -27,6 +27,7 @@ from api import (
     routes_challenge,
     routes_group_buy,
     routes_market,
+    routes_courts,
     routes_admin_session,
     routes_auth,
     routes_items,
@@ -186,6 +187,7 @@ for module in (
     routes_challenge,
     routes_group_buy,
     routes_market,
+    routes_courts,
 ):
     app.include_router(module.router)
 

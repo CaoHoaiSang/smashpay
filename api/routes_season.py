@@ -88,6 +88,14 @@ def _gift(cur, group_id: int, season: Dict[str, Any], session, players, grant: b
     months = int(season.get("pro_gift_months") or 0)
     if months <= 0:
         return {"months": 0, "granted": False}
+    if not feature_on("khai_xuan_pro"):
+        # Rà 20/12/2026 (F13): two names and one expense were enough — off until the owner turns it on.
+        cur.execute(
+            "SELECT until FROM group_gifts WHERE group_id = ? AND kind = 'khai_xuan_pro' AND year = ?",
+            (group_id, season["year"]),
+        )
+        row = cur.fetchone()
+        return {"months": months, "granted": True, "until": row["until"]} if row else {"months": 0, "granted": False}
     cur.execute(
         "SELECT until FROM group_gifts WHERE group_id = ? AND kind = 'khai_xuan_pro' AND year = ?",
         (group_id, season["year"]),
@@ -335,6 +343,10 @@ def _points_state(cur, group_id: int, owner: bool) -> Dict[str, Any]:
 
 @router.get("/api/shuttle-points")
 def shuttle_points_state(access: Dict[str, Any] = Depends(require_access)):
+    if not feature_on("shuttle_points"):
+        # Rà 20/12/2026 (F04): four browsers on one phone still pass the check-in rule — off until
+        # the owner turns it on. Nothing is lost: points are counted again from the sessions.
+        return {"enabled": False}
     with db_cursor() as cur:
         return _points_state(cur, access["group_id"], access.get("role") == "owner")
 

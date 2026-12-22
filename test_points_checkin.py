@@ -21,7 +21,7 @@ def _fresh_state(monkeypatch):
     init_db()
     reset_limiters()
     monkeypatch.setenv("SMASHPAY_POINTS_FROM", "2020-01-01")
-    monkeypatch.setattr(season_routes, "feature_on", lambda name: False)
+    monkeypatch.setattr(season_routes, "feature_on", lambda name: name in ("shuttle_points", "khai_xuan_pro"))
     yield
     reset_limiters()
 

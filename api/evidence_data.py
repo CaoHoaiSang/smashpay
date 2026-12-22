@@ -118,13 +118,14 @@ def neighbours(cur, group_id: int, since: date) -> Dict[int, Set[str]]:
 
 
 def proven_transfers(cur, session_ids: Iterable[int]) -> Set[Tuple[int, int, int]]:
-    """(session, from, to) paid with proof: the payer's report confirmed, or SePay matched it."""
+    """(session, from, to) paid with proof: the payer's report confirmed by the receiver's own
+    login (not the Trưởng / Phó nhóm on their behalf — rà 20/12/2026, F12), or SePay matched it."""
     ids = sorted({int(s) for s in session_ids})
     out: Set[Tuple[int, int, int]] = set()
     for i in range(0, len(ids), CHUNK):
         chunk = ids[i : i + CHUNK]
         cur.execute(
-            f"SELECT session_id, from_member_id, to_member_id FROM settlement_claims WHERE status = 'done' AND session_id IN ({_marks(len(chunk))})",
+            f"SELECT session_id, from_member_id, to_member_id FROM settlement_claims WHERE status = 'done' AND by_receiver = 1 AND session_id IN ({_marks(len(chunk))})",
             tuple(chunk),
         )
         out |= {(int(r[0]), int(r[1]), int(r[2])) for r in cur.fetchall()}

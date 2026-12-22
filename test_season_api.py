@@ -24,7 +24,7 @@ def _fresh_state(monkeypatch):
     init_db()
     reset_limiters()
     monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
-    monkeypatch.setattr(season_routes, "feature_on", lambda name: False)
+    monkeypatch.setattr(season_routes, "feature_on", lambda name: name in ("shuttle_points", "khai_xuan_pro"))
     yield
     reset_limiters()
 
@@ -161,7 +161,7 @@ def test_shuttle_points_and_a_gated_redemption(monkeypatch):
 
         body = {"tube": 6, "recipient": "Anh An", "phone": "0901234567", "address": "12 Lê Lợi, Q1, TP.HCM"}
         assert client.post("/api/shuttle-points/redeem", headers=_auth(token), json=body).status_code == 403
-        monkeypatch.setattr(season_routes, "feature_on", lambda name: name == "shuttle_redeem_orders")
+        monkeypatch.setattr(season_routes, "feature_on", lambda name: name in ("shuttle_redeem_orders", "shuttle_points", "khai_xuan_pro"))
         assert client.post("/api/shuttle-points/redeem", headers=_auth(member), json=body).status_code == 403
         # The host must be logged in and hold a name in the group (approved by the host).
         refused = client.post("/api/shuttle-points/redeem", headers=_auth(token), json=body)

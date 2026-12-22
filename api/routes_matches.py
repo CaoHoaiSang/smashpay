@@ -15,7 +15,7 @@ from api.schemas import MatchIn, PairingIn
 from database import db_cursor
 import milestones
 import notices
-from monetization import VN_TZ, pro_is_active, record_monetization_event
+from monetization import VN_TZ, feature_on, pro_is_active, record_monetization_event
 from pairing import plan_round
 from level_passport import pairing_rating
 from training import PROGRESS_DAYS, coach_notes, progress_board
@@ -403,10 +403,14 @@ def plan_pairing(payload: PairingIn, access: Dict[str, Any] = Depends(require_ac
             record_monetization_event(cur, "pairing_plan", payload.mode, group_id)
         # Đợt 2: a guest who brought a Hộ chiếu trình độ starts from it until they have 5 matches here.
         passports: Dict[int, str] = {}
-        if player_ids:
+        if player_ids and feature_on("passport"):
             marks = ",".join("?" * len(player_ids))
+            # Rà 20/12/2026 (F03): turning "Gửi kèm" off stops tonight's seed too, not only the host's view.
             cur.execute(
-                f"SELECT id, passport_level FROM members WHERE group_id = ? AND id IN ({marks}) AND COALESCE(passport_level, '') != ''",
+                f"""
+                SELECT m.id, m.passport_level FROM members m JOIN account_profiles a ON a.account_id = m.passport_account
+                WHERE m.group_id = ? AND m.id IN ({marks}) AND COALESCE(m.passport_level, '') != '' AND a.passport_share = 1
+                """,
                 (group_id, *player_ids),
             )
             passports = {int(r["id"]): r["passport_level"] for r in cur.fetchall()}

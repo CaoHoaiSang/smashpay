@@ -573,6 +573,13 @@ def _create_next(cur, signup):
         new_day += timedelta(days=7)
     time_part = str(signup["starts_at"])[10:]
     old_dm, new_dm = start.strftime("%d/%m"), new_day.strftime("%d/%m")
+    # A partner court added for one evening (đợt 3, ST3) does not repeat next week.
+    try:
+        extra = len(json.loads(signup["price_plan"] or "{}").get("extra_courts") or [])
+    except (TypeError, ValueError, AttributeError, KeyError, IndexError):
+        extra = 0
+    base_courts = max(0, int(signup["courts"] or 0) - extra)
+    base_slots = max(0, int(signup["slots"] or 0) - extra * 4) if int(signup["slots"] or 0) else 0
     title = str(signup["title"]).replace(old_dm, new_dm)[:120]
     cur.execute(
         """
@@ -588,7 +595,7 @@ def _create_next(cur, signup):
             title,
             new_day.isoformat() + time_part,
             signup["venue"],
-            signup["slots"],
+            base_slots,
             signup["guest_fee"],
             signup["note"],
             int(bool(signup["repeat_weekly"])),
@@ -599,7 +606,7 @@ def _create_next(cur, signup):
             int(signup["fee_female"] or 0),
             signup["level_min"] or "",
             signup["level_max"] or "",
-            int(signup["courts"] or 0),
+            base_courts,
             signup["includes"] or "",
             signup["shuttle"] or "",
             _cancel_hours(signup),
@@ -1145,6 +1152,13 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             payer = covered.get(member_of[entry["id"]], member_of[entry["id"]])
             if receiver and entry["paid_amount"] > 0 and payer != receiver["member_id"]:
                 deposits.append({"from": payer, "amount": entry["paid_amount"]})
+    extra_courts = []
+    try:
+        sheet_plan = json.loads(signup.get("price_plan") or "{}")
+        extra_courts = [x for x in (sheet_plan.get("extra_courts") or []) if isinstance(x, dict) and int(x.get("amount") or 0) > 0][:6]
+    except (TypeError, ValueError, AttributeError):
+        extra_courts = []
+    own_courts = max(0, int(signup.get("courts") or 0) - len(extra_courts))
     full = create_session(
         SessionCreate(
             title=signup["title"],
@@ -1155,8 +1169,9 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
             guest_fee_female=int(signup.get("fee_female") or 0),
             notes=signup["venue"],
             participant_ids=participant_ids,
-            # The courts typed on the sheet are tonight's courts (the cost row prefills them).
-            price_plan={"courts": min(MAX_COURTS, int(signup.get("courts") or 0))} if int(signup.get("courts") or 0) > 0 else {},
+            # The courts typed on the sheet are tonight's courts (the cost row prefills them); a
+            # partner court added for the people waiting (đợt 3, ST3) is its own expense below.
+            price_plan={"courts": min(MAX_COURTS, own_courts)} if own_courts > 0 else {},
         ),
         access,
     )
@@ -1177,7 +1192,22 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
                 "INSERT INTO session_prepayments (session_id, from_member_id, to_member_id, amount, note) VALUES (?, ?, ?, ?, ?)",
                 [(session_id, d["from"], receiver["member_id"], d["amount"], "Cọc giữ chỗ") for d in deposits],
             )
-        if covered or deposits:
+        if extra_courts and participant_ids:
+            payer = _extra_court_payer(cur, group_id, participant_ids, extra_courts)
+            for x in extra_courts:
+                cur.execute(
+                    """
+                    INSERT INTO expenses (session_id, category, title, split_type, payer_id, total_amount, parking_mode, unit_fee)
+                    VALUES (?, 'court', ?, 'equal_split', ?, ?, NULL, 0)
+                    """,
+                    (session_id, f"Sân thêm · {str(x.get('label') or '')[:60]}", payer, int(x["amount"])),
+                )
+                expense_id = int(cur.lastrowid)
+                cur.executemany(
+                    "INSERT OR IGNORE INTO expense_participants (expense_id, member_id) VALUES (?, ?)",
+                    [(expense_id, int(mid)) for mid in participant_ids],
+                )
+        if covered or deposits or extra_courts:
             full = _load_session_full(cur, session_id, group_id, actor=actor_of(access))
         if signup.get("repeat_weekly"):
             row = _signup_for_group(cur, signup_id, group_id)
@@ -1190,6 +1220,24 @@ def signup_to_session(signup_id: int, access: Dict[str, Any] = Depends(require_a
         "next": next_view,
         "deposits": {"count": len(deposits), "total": sum(d["amount"] for d in deposits)},
     }
+
+
+def _extra_court_payer(cur, group_id: int, participant_ids, extra_courts) -> int:
+    """Who pays the partner court at the venue: the host who held it (their approved name in
+    this group), else the first person of the evening — the host fixes it like any expense."""
+    hold_ids = [int(x.get("hold_id") or 0) for x in extra_courts]
+    if hold_ids:
+        cur.execute(
+            f"""
+            SELECT c.member_id FROM court_holds h JOIN name_claims c ON c.account_id = h.account_id AND c.group_id = ? AND c.status = 'approved'
+            WHERE h.id IN ({','.join('?' * len(hold_ids))}) LIMIT 1
+            """,
+            (group_id, *hold_ids),
+        )
+        row = cur.fetchone()
+        if row and int(row["member_id"]) in {int(m) for m in participant_ids}:
+            return int(row["member_id"])
+    return int(participant_ids[0])
 
 
 @router.delete("/api/sessions/{session_id}/prepayments/{prepayment_id}")

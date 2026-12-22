@@ -40,7 +40,7 @@ import practice_gear
 import tiktok_match as tm
 from api import tiktok_links as links
 from database import db_cursor
-from monetization import VN_TZ
+from monetization import VN_TZ, feature_on
 
 API = "https://api.accesstrade.vn"
 SEARCH_PATH = "/v2/tiktokshop_product_feeds"
@@ -316,6 +316,10 @@ def _candidate_row(cur, pkey: str, product_id: str) -> Optional[Dict[str, Any]]:
 
 def run_once(catalog: Optional[Dict[str, Any]] = None, clicks: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     summary: Dict[str, Any] = {"renewed": 0, "searched": 0, "auto": 0, "queued": 0, "removed": 0, "errors": []}
+    if not feature_on("tiktok_shop"):
+        # The campaign is not approved yet: no ACCESSTRADE call at all, even with a key.
+        summary["errors"].append("công tắc TikTok Shop đang tắt")
+        return summary
     if not api_key():
         summary["errors"].append("chưa có khoá API ACCESSTRADE")
         return summary

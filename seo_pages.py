@@ -62,7 +62,7 @@ border-radius:14px;font-weight:700;text-decoration:none}.btn-main{background:#05
 .table-wrap{overflow-x:auto;border:1px solid #e2e8f0;border-radius:14px;background:#fff}
 table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #f1f5f9;vertical-align:top}
 th{background:#f8fafc;color:#475569;font-size:.8rem}td small{color:#64748b}.price{white-space:nowrap;font-weight:700;color:#be185d}
-.buy{white-space:nowrap;font-size:.82rem}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.buy{white-space:nowrap;font-size:.82rem}.ad-tag{display:block;font-size:.7rem;color:#6b7280;margin-top:2px}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
 .card{padding:12px 14px;border-radius:16px;background:#fff;border:1px solid #e2e8f0}.card strong{color:#065f46}
 .faq dt{font-weight:700;margin-top:12px}.faq dd{margin:4px 0 0}footer{padding:28px 16px 40px;color:#64748b;font-size:.85rem}
 .compare td:first-child{font-weight:700}.new{color:#be185d;font-weight:800}
@@ -118,7 +118,11 @@ def _shop_link(words: Sequence[str], link_template: str, shop: bool = True) -> s
     if not shop:
         return ""
     url = wrap_link(shop_search_url(*words), link_template)
-    return f'<a class="buy" href="{escape(url)}" rel="sponsored nofollow noopener" target="_blank">Xem giá shop</a>'
+    # Rà 20/12/2026 (E4, Luật Quảng cáo 75/2025): the label sits next to every money link.
+    return (
+        f'<a class="buy" href="{escape(url)}" rel="sponsored nofollow noopener" target="_blank">Xem giá shop</a>'
+        '<small class="ad-tag">Link tiếp thị</small>'
+    )
 
 
 def racket_guide(
@@ -286,7 +290,7 @@ def landing_page(base_url: str, links: Dict[str, str], racket_count: int, path: 
     )
 
 
-LEGAL_UPDATED = "19/12/2026"
+LEGAL_UPDATED = "20/12/2026"
 
 
 def _contact_html(contact_email: str) -> str:
@@ -312,6 +316,7 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <li><strong>Hộ chiếu trình độ (không bắt buộc, sau khi đăng nhập):</strong> app tính trình của bạn từ trận đã lưu ở nhóm bạn giữ tên và từ phiếu chấm trình của nhóm khác sau buổi bạn đi khách (phiếu của nhóm dùng chung máy với nhóm bạn không tính). Host một nhóm khác chỉ thấy khi bạn bật “Gửi kèm” trong hồ sơ và để bật lúc ghi tên; họ thấy trình, số trận, số phiếu, không thấy bạn chơi ở nhóm nào. Khi bạn vào buổi, app ghi trình đó cạnh tên khách để chia cặp.</li>
 <li><strong>Thử thách tháng (không bắt buộc):</strong> khi bạn bấm Tham gia, app đếm các lần bạn tự điểm danh QR trong tháng để biết đã đủ buổi chưa, và giữ mã quà đã phát cho bạn. Nhà tài trợ không nhận tên, số điện thoại hay nhóm của bạn — chỉ biết đã phát bao nhiêu mã.</li>
 <li><strong>Mua chung cầu (khi nhóm đặt):</strong> tên và số điện thoại người nhận, sân, ngày giao, số ống. Chỉ gửi cho nhà phân phối khi người đặt bật “Gửi tên + số điện thoại người nhận”, chỉ để giao cầu; số điện thoại tự xoá 30 ngày sau khi giao (hoặc ngay khi đơn huỷ).</li>
+<li><strong>Giữ sân giờ chót (khi host xin giữ một sân đối tác):</strong> tên và số điện thoại người giữ, chỉ gửi cho sân đó khi người giữ bật “Gửi tên + số điện thoại cho sân”. Sân thấy đủ số khi lượt giữ còn chờ hoặc đã giữ; sau giờ chơi số bị che, và xoá hẳn sau 30 ngày. Sân không thấy tên nhóm nào đã xem tin.</li>
 <li><strong>Thông báo:</strong> địa chỉ nhận thông báo do trình duyệt cấp, chỉ khi bạn bấm "Bật báo".</li>
 <li><strong>Tự đánh dấu khi tiền về (SePay, nếu chủ nhóm tự kết nối):</strong> số tiền, thời gian và mã thanh toán của giao dịch tiền vào. Không lưu nội dung chuyển khoản, số dư hay tài khoản người gửi.</li>
 <li><strong>Địa chỉ IP:</strong> giữ trong bộ nhớ máy chủ tối đa một giờ để chặn dò mã nhóm và gửi tin rác. Khi bạn báo cáo một trang trả tiền hay một tin tìm kèo, app lưu bản băm của IP (không đọc ngược ra IP được) để một người không báo cáo nhiều lần.</li>
@@ -319,9 +324,9 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 </ul>
 <p>SmashPay không giữ tiền, không hỏi mật khẩu ngân hàng, không lấy vị trí GPS. Camera chỉ mở khi bạn bấm dấu + để đăng tin, và tắt ngay khi chụp xong.</p>
 <h2>Dùng để làm gì</h2>
-<p>Chỉ để chạy các tính năng bạn thấy trong app: tính tiền, hiện số phải trả, tạo mã VietQR, nhắc trả, xếp lịch, xếp hạng. SmashPay <strong>không bán</strong> và <strong>không chuyển</strong> dữ liệu của bạn cho sân, shop hay nhà quảng cáo.</p>
+<p>Chỉ để chạy các tính năng bạn thấy trong app: tính tiền, hiện số phải trả, tạo mã VietQR, nhắc trả, xếp lịch, xếp hạng. SmashPay <strong>không bán</strong> và <strong>không chuyển</strong> dữ liệu của bạn cho sân, shop hay nhà quảng cáo. Báo cáo thị trường ở mục dưới chỉ có số tổng hợp của nhiều nhóm, không có dữ liệu của riêng ai.</p>
 <h2 id="bao-cao-thi-truong">Số liệu ẩn danh cho báo cáo thị trường</h2>
-<p>Nhóm bật “Góp số liệu ẩn danh” (bật sẵn; Trưởng nhóm, Phó nhóm tắt ở <strong>Nhóm → Cài đặt → Nhóm dùng những gì</strong>) thì SmashPay dùng giá và loại cầu nhóm mua, số quả và số người mỗi buổi để làm báo cáo thị trường theo tháng, có thể gửi hoặc bán cho hãng cầu, nhà phân phối. Báo cáo chỉ có số tổng hợp: mỗi ô cộng gộp từ ít nhất 10 nhóm (các nhóm dùng chung máy tính là một), ô ít hơn không hiện; không có tên nhóm, tên người, khu vực hay số tài khoản. Tắt thì từ tháng đó nhóm không vào báo cáo.</p>
+<p>Chỉ nhóm tự bật “Góp số liệu ẩn danh” (tắt sẵn; Trưởng nhóm, Phó nhóm bật hoặc tắt ở <strong>Nhóm → Cài đặt → Nhóm dùng những gì</strong>) thì SmashPay dùng giá và loại cầu nhóm mua, số quả và số người mỗi buổi để làm báo cáo thị trường theo tháng, có thể gửi hoặc bán cho hãng cầu, nhà phân phối. Báo cáo chỉ có số tổng hợp: mỗi ô cộng gộp từ ít nhất 10 nhóm (các nhóm dùng chung máy tính là một), ô ít hơn không hiện; không có tên nhóm, tên người, khu vực hay số tài khoản. Tắt thì từ tháng đó nhóm không vào báo cáo.</p>
 <h2>Ai xem được</h2>
 <ul>
 <li>Máy đã vào nhóm (có mã mời) xem được dữ liệu của nhóm đó. Một số thông tin chỉ chủ nhóm thấy, như số điện thoại khách và sổ hủy muộn.</li>
@@ -368,6 +373,7 @@ def terms_page(base_url: str, contact_email: str = "", links: Dict[str, str] = S
 <li><strong>Không cá cược.</strong> Không dùng Elo, giải đấu hay bất kỳ tính năng nào để cá cược bằng tiền. Giải thưởng giải đấu do ban tổ chức hoặc nhà tài trợ trao.</li>
 <li><strong>Quảng cáo và link tiếp thị</strong> luôn có nhãn "Tài trợ" hoặc "Link tiếp thị". SmashPay có thể nhận hoa hồng khi bạn mua qua link đó.</li>
 <li><strong>Thử thách tháng và mua chung.</strong> Thử thách tháng là chương trình khuyến mại của nhà tài trợ ghi trên thẻ, theo thể lệ của họ; quà do nhà tài trợ cấp và chịu trách nhiệm. Mua chung cầu là đơn giữa nhóm và nhà phân phối có tên trên trang đặt: nhóm trả tiền thẳng cho nhà phân phối khi nhận cầu, đổi trả theo chính sách của bên bán; SmashPay chỉ giới thiệu và nhận phí giới thiệu từ nhà phân phối.</li>
+<li><strong>Giữ sân giờ chót.</strong> Giờ trống trong mục "Thêm sân cho người chờ" là tin quảng cáo do sân đối tác trả phí đăng. Bên bán là sân (tên pháp lý và mã số thuế ghi trên tấm giữ sân); việc giữ sân, tiền cọc, hoàn cọc là thoả thuận giữa bạn và sân. Tiền chuyển thẳng vào tài khoản của sân, SmashPay không nhận, không giữ tiền. Tên và số điện thoại của người giữ chỉ gửi cho sân khi người đó đồng ý.</li>
 <li><strong>Ảnh sản phẩm.</strong> Ảnh sản phẩm trong mục Tư vấn là ảnh của chính hãng, lấy từ trang của hãng, luôn ghi tên hãng kèm link về trang đó; bản quyền ảnh thuộc về hãng. Hãng muốn SmashPay gỡ ảnh thì liên hệ SmashPay, ảnh được gỡ ngay.</li>
 <li><strong>Dùng đúng mục đích.</strong> Không dùng SmashPay để lừa đảo, quấy rối, đăng nội dung trái pháp luật hay dò mã nhóm của người khác. SmashPay có thể gỡ nội dung hoặc chặn truy cập khi có vi phạm.</li>
 <li><strong>Dịch vụ như hiện có.</strong> SmashPay cố gắng chạy ổn định nhưng có lúc gián đoạn. Nên xuất báo cáo hoặc chụp lại khi cần giữ số liệu quan trọng.</li>

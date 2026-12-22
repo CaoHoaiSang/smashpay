@@ -260,7 +260,10 @@ def _challenge_group(client, name, phones_for):
     """A group with 4 evenings in March and 8 in April; phones_for(i) -> [(member index, phone)]."""
     tok, gid, ids = _group(client, name, ["An", "Bình", "Chi", "Dũng", "Em", "Phương"])
     for d in (3, 10, 17, 24):
-        _session(client, tok, f"2027-03-{d:02d}", ids[:4])
+        # Rà 20/12/2026 (F06): evenings before the month count only with the player's own QR check-in.
+        day = f"2027-03-{d:02d}"
+        sid = _session(client, tok, day, ids[:4])
+        _checkins(sid, [(ids[m], f"{name}-mar-{m}") for m in range(4)], day)
     for i in range(8):
         day = f"2027-04-{i + 1:02d}"
         pairs = phones_for(i)
@@ -307,7 +310,8 @@ def test_monthly_challenge_counts_qr_evenings_and_gives_codes_or_asks_the_owner(
         fresh.setattr(challenge_routes, "login_account_id", lambda request: acc2)
         held = client.post(f"/api/challenge/{cid}/join", headers=APP).json()
         assert held["entry"]["status"] == "review" and held["codes"] == []
-        listed = client.get("/api/admin/challenges", headers=admin).json()["challenges"][0]
+        listed = client.get("/api/admin/challenges", headers=admin).json()["challenges"]
+        listed = next(c for c in listed if c["id"] == cid)
         review = listed["review"][0]
         assert [c["key"] for c in review["checks"] if not c["ok"]] == ["same_phones"]
         assert "Người Hai" not in str(listed)
@@ -383,10 +387,17 @@ def test_the_site_owner_can_switch_group_buy_on_from_the_admin_page(fresh):
         assert monetization.feature_on("group_buy") is False
 
 
-def test_market_report_reads_only_sharing_groups_and_hides_small_cells(fresh):
+def test_market_report_reads_only_sharing_groups_and_hides_small_cells(fresh, monkeypatch):
+    from api import routes_market
+
     admin = {"X-Admin-Key": ADMIN_KEY}
     month = "2026-11"
     with TestClient(app) as client:
+        # Off (the default) until a lawyer has read it: nothing is read, nothing can be downloaded.
+        assert client.get(f"/api/admin/market-report?month={month}", headers=admin).json()["off"] is True
+        assert client.get(f"/api/admin/market-report.csv?month={month}", headers=admin).status_code == 409
+        assert client.get(f"/api/admin/market-report/print?month={month}", headers=admin).status_code == 409
+        monkeypatch.setattr(routes_market, "feature_on", lambda name: name == "market_report")
         made = []
         for i in range(11):
             tok, gid, ids = _group(client, f"CLB Thị Trường {i}", ["An", "Bình"])
@@ -401,9 +412,11 @@ def test_market_report_reads_only_sharing_groups_and_hides_small_cells(fresh):
                         "INSERT INTO shuttle_batches (group_id, bought_on, brand, tubes, per_tube, price_per_tube) VALUES (?, ?, 'Yonex AS-02', 1, 12, 560000)",
                         (gid, f"{month}-06"),
                     )
-        # The last group turns "Góp số liệu ẩn danh" off.
+        # Rà 20/12/2026 (E5): off until the group turns it on — the first ten turn it on, the last one does not.
+        assert client.get("/api/group/features", headers=_auth(made[0][0])).json()["features"]["share_data"] is False
+        for tok, _gid in made[:-1]:
+            assert client.put("/api/group/features", headers=_auth(tok), json={"features": {"share_data": True}}).json()["features"]["share_data"] is True
         tok, gid = made[-1]
-        assert client.put("/api/group/features", headers=_auth(tok), json={"features": {"share_data": False}}).json()["features"]["share_data"] is False
         assert client.get("/api/admin/market-report", params={"month": month}).status_code in (401, 403)
         rep = client.get("/api/admin/market-report", headers=admin, params={"month": month}).json()
         tc = next(p for p in rep["prices"] if p["brand"].lower().startswith("thành công"))
