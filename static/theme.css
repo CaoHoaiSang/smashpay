@@ -8094,8 +8094,9 @@ html[data-theme="dark"] .rc-safe{background:rgba(250,204,21,.14);color:#fde68a}
 /* §48 Tư vấn: "Xem trên Shopee" + "Xem trên TikTok Shop" (19/12/2026, api/tiktok_links.py) —
    only when the site owner pasted a TikTok link for that product and the switch is on.
    Two equal buttons: the player picks the shop. */
-.adv-buy-shops { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-.adv-buy-shops .btn { width: 100%; min-width: 0; padding-left: 8px; padding-right: 8px; text-decoration: none; white-space: nowrap; }
+/* side by side when both labels fit, else one under the other, equally wide: no shop gets the better button */
+.adv-buy-shops { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.adv-buy-shops .btn { flex: 1 1 auto; min-width: 132px; padding-left: 14px; padding-right: 14px; text-decoration: none; white-space: nowrap; }
 .adv-row-shops { flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .adv-row-main .adv-row-shops .adv-row-buy { min-height: 30px; padding: 0 10px; font-size: 12.5px; justify-content: center; }
 @media (max-width: 360px) {
