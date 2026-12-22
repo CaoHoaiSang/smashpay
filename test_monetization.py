@@ -1036,6 +1036,7 @@ def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
             "partner_pages": False,
             "company_plan": False,
             "support_chat": False,
+            "bong_pet": False,
         }
         assert not any(monetization.feature_on(k) for k in monetization.FEATURE_SWITCHES)
         # Every switch must survive the round trip: one missing in schemas.py saves "OK" and stays off.
