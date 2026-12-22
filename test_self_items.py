@@ -91,7 +91,7 @@ def test_item_lands_on_one_share_and_is_tagged():
         assert body["self_add"]["allowed"] is True
         assert body["self_add"]["receiver_name"] == "Lan"
         assert body["self_add"]["left"] == 5
-        assert body["self_add"]["max_amount"] == 500_000
+        assert body["self_add"]["max_amount"] == 200_000
 
         after, after_m, total_after = _summary(client, token, sid)
         assert after_m[ids["Minh"]]["consumed"] == before_m[ids["Minh"]]["consumed"] + 15_000

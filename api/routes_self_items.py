@@ -19,7 +19,7 @@ from monetization import record_monetization_event
 router = APIRouter()
 
 MAX_ITEMS = 6
-MAX_AMOUNT = 500_000
+MAX_AMOUNT = 200_000  # soát 22/12/2026 (A35): one drink or snack, not a whole bill
 MIN_DEVICE = 16  # same floor as the pay page's device_key
 
 NO_PAYER = "Buổi chưa có ai ứng tiền — nhờ host thêm món giúp bạn nhé."
@@ -27,6 +27,7 @@ ALREADY = "Bạn đã chuyển / báo chuyển rồi — nhắn host để thêm
 SHIFT = "Thêm món lúc này sẽ đổi tiền của người đã trả — nhờ host thêm giúp nhé."
 TOO_MANY = "Bạn đã thêm đủ 6 món cho buổi này rồi."
 OTHER_NAME = "Máy này đã thêm món cho một tên khác trong buổi này."
+KNOWN_AS = "Máy này vẫn dùng một tên khác trong nhóm, nên không thêm món cho tên này được. Nhờ host ghi giúp nhé."
 SETTLED = "Buổi này đã trả xong — nhắn host nếu cần thêm món."
 NO_DEVICE = "Mở lại link bằng trình duyệt của điện thoại nhé."
 NOT_MEMBER = "Bạn không có trong buổi chơi này."
@@ -154,6 +155,11 @@ def _why_not(cur, full: Dict[str, Any], member_id: int, device_key: str) -> Opti
         return NO_DEVICE
     if _other_member(cur, session_id, _device_hash(key), member_id):
         return OTHER_NAME
+    from api.routes_claims import _device_use  # the pay page loads before the claims routes
+
+    use = _device_use(cur, int(session["group_id"]), _device_hash(key))
+    if use and int(member_id) not in use:
+        return KNOWN_AS
     if _count(cur, session_id, member_id) >= MAX_ITEMS:
         return TOO_MANY
     if _receiver(full, member_id)[0] is None:

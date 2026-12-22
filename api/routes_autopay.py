@@ -221,8 +221,28 @@ def _apply_session(cur, group_id: int, hook_member: int, ref: str, amount: int) 
     if amount < int(open_st["amount"]):
         return "partial", f"{label}: nhận {_vnd(amount)}, cần {_vnd(open_st['amount'])} ({where}) — chưa đánh dấu"
     cur.execute("UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id = ?", (_paid_at(), open_st["id"]))
+    extra = _extra(cur, group_id, hook_member, int(open_st["id"]), int(open_st["amount"]), amount - int(open_st["amount"]))
     _load_session_full(cur, session_id, group_id, actor=SEPAY_ACTOR)  # flips the session to "settled" when done
-    return "matched", f"{label} · {where}"
+    return "matched", f"{label} · {where}{extra}"
+
+
+def _extra(cur, group_id: int, hook_member: int, settlement_id: int, due: int, extra: int) -> str:
+    """Soát 22/12/2026 (B26): more came in than was asked. When the receiver keeps the group's
+    fund the rest goes to the payer's fund balance, as it does when the treasurer types the amount
+    received by hand; otherwise the line in "Tiền về gần đây" says how much is left over."""
+    if extra <= 0:
+        return ""
+    from api.routes_sessions import _fund_difference  # routes_sessions loads the fund routes first
+
+    holder = _settings(cur, group_id)["holder_member_id"]
+    cur.execute("SELECT plan, pro_until FROM groups WHERE id = ?", (group_id,))
+    group = cur.fetchone()
+    if holder is not None and int(holder) == hook_member and _fund_access({"plan": group["plan"], "pro_until": group["pro_until"]})["can_edit"]:
+        entry_id = _fund_difference(cur, settlement_id, group_id, due + extra)
+        if entry_id:
+            cur.execute("UPDATE fund_entries SET source = 'sepay' WHERE id = ?", (entry_id,))
+            return f" · dư {_vnd(extra)} đã cộng vào quỹ"
+    return f" · dư {_vnd(extra)}, chưa ghi vào đâu"
 
 
 def _apply_debt(cur, group_id: int, hook_member: int, ref: str, amount: int) -> Tuple[str, str]:
@@ -244,12 +264,16 @@ def _apply_debt(cur, group_id: int, hook_member: int, ref: str, amount: int) -> 
         return "partial", f"{label}: nhận {_vnd(amount)}, buổi cũ nhất cần {_vnd(first)} — chưa đánh dấu"
     marks = ",".join("?" for _ in ids)
     cur.execute(f"UPDATE settlements SET is_paid = 1, paid_at = ? WHERE id IN ({marks})", (_paid_at(), *ids))
+    left = len(pair["items"]) - len(ids)
+    if left:
+        extra = f" · dư {_vnd(amount - used)}, chưa đủ buổi sau" if amount > used else ""
+    else:
+        last = next(it for it in reversed(pair["items"]) if it["settlement_id"] in ids)
+        extra = _extra(cur, group_id, hook_member, int(last["settlement_id"]), int(last["amount"]), amount - used)
     sessions = sorted({it["session_id"] for it in pair["items"] if it["settlement_id"] in ids})
     for sid in sessions:
         _load_session_full(cur, sid, group_id, actor=SEPAY_ACTOR)
-    left = len(pair["items"]) - len(ids)
     tail = f" · còn {left} buổi ({_vnd(pair['total'] - used)})" if left else ""
-    extra = f" · dư {_vnd(amount - used)}" if amount > used and not left else ""
     return "matched", f"{label}: {_vnd(used)} cho {len(ids)} buổi{tail}{extra}"
 
 
@@ -322,7 +346,9 @@ def _apply_deposit(cur, group_id: int, hook_member: int, ref: str, amount: int) 
         (deposit, *[p["id"] for p in paid]),
     )
     record_monetization_event(cur, "signup_deposit", "paid", group_id=group_id)
-    return "matched", f"Cọc {', '.join(p['name'] for p in paid)} · {row['title']}"
+    rest = amount - deposit * count
+    extra = f" · dư {_vnd(rest)}, chưa ghi vào đâu" if rest > 0 else ""
+    return "matched", f"Cọc {', '.join(p['name'] for p in paid)} · {row['title']}{extra}"
 
 
 def _apply_entry_fee(cur, group_id: int, hook_member: int, ref: str, amount: int) -> Tuple[str, str]:

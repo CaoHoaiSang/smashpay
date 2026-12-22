@@ -330,9 +330,14 @@ def test_a_deputy_cannot_move_the_treasurers_account_and_the_leader_sees_other_c
         assert res.status_code == 403
         assert "thủ quỹ" in res.json()["detail"]
 
-        res = client.put(f"/api/members/{ids['Tú']}", headers=_auth(deputy), json={"name": "Tú", "bank_id": "TCB", "account_no": "8888888888", "account_name": "TU"})
+        # An account already there is the Trưởng nhóm's to replace (22/12/2026); a first one the
+        # deputy may type, and the Trưởng nhóm sees who typed it.
+        assert client.put(f"/api/members/{ids['Tú']}", headers=_auth(deputy), json={"name": "Tú", "bank_id": "TCB", "account_no": "8888888888", "account_name": "TU"}).status_code == 403
+        res = client.put(f"/api/members/{ids['Lan']}", headers=_auth(deputy), json={"name": "Lan", "bank_id": "TCB", "account_no": "8888888888", "account_name": "LAN"})
         assert res.status_code == 200, res.text
         assert res.json()["bank_changed_deputy"] == 1
+        res = client.put(f"/api/members/{ids['Lan']}", headers=_auth(token), json={"name": "Lan", "bank_id": "TCB", "account_no": "8888888889", "account_name": "LAN"})
+        assert res.json()["bank_changed_deputy"] == 0
         res = client.put(f"/api/members/{ids['Tú']}", headers=_auth(token), json={"name": "Tú", "bank_id": "TCB", "account_no": "7777777777", "account_name": "TU"})
         assert res.status_code == 200
         assert res.json()["bank_changed_deputy"] == 0

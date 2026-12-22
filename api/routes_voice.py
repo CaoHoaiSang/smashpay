@@ -7,6 +7,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.deps import require_access
+from monetization import feature_on
 
 router = APIRouter()
 
@@ -52,6 +53,8 @@ def _recognize_vi_pcm(pcm: bytes) -> str:
 async def transcribe_voice(request: Request, access: Dict[str, Any] = Depends(require_access)):
     """Used when the installed home-screen app cannot run the browser speech engine."""
     del access
+    if not feature_on("voice_server"):
+        raise HTTPException(status_code=403, detail="App ngoài màn hình chính chưa nghe được điểm. Mở SmashPay bằng Safari hoặc Chrome để đọc điểm.")
     pcm = await request.body()
     return {"text": _recognize_vi_pcm(pcm)}
 

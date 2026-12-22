@@ -1,7 +1,7 @@
 """Play sessions, their expenses and settlements."""
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import price_book
@@ -89,7 +89,7 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
             """,
             (
                 payload.title.strip(),
-                payload.played_at.strip(),
+                _play_day(payload.played_at),
                 payload.parking_fee,
                 payload.guest_fee,
                 payload.guest_fee_female,
@@ -125,6 +125,31 @@ def create_session(payload: SessionCreate, access: Dict[str, Any] = Depends(requ
                 raise HTTPException(status_code=404, detail="Không tìm thấy buổi dùng làm mẫu.")
             _copy_session_expenses(cur, payload.template_session_id, session_id, pids)
         return _load_session_full(cur, session_id, access["group_id"])
+
+
+def _play_day(text: str) -> str:
+    """Soát 22/12/2026 (A17): the day an evening was played, or 400. Free text used to be saved as
+    it was, and the 7-day lock and the shuttles by matches read it as a date."""
+    day = str(text or "").strip()
+    try:
+        when = date.fromisoformat(day[:10])
+    except ValueError:
+        when = None
+    if when is None or not date(2000, 1, 1) <= when <= today_vn() + timedelta(days=366):
+        raise HTTPException(status_code=400, detail="Ngày đánh chưa đúng. Chọn lại ngày của buổi.")
+    return day
+
+
+def _guard_new_day(cur, access: Dict[str, Any], row, new_day: str) -> None:
+    """Moving an evening to another day: after "Chốt" only the hosts (A21), and an evening that is
+    closed or partly paid is over, so it does not move into the future (A16)."""
+    if new_day[:10] == str(row["played_at"] or "")[:10]:
+        return
+    cost_lock.ensure_people_writer(cur, access, row["id"])
+    if new_day[:10] > today_vn().isoformat():
+        cur.execute("SELECT 1 FROM settlements WHERE session_id = ? AND is_paid = 1 LIMIT 1", (row["id"],))
+        if row["closed_at"] or cur.fetchone():
+            raise HTTPException(status_code=409, detail="Buổi đã chốt hoặc đã có người trả, nên không dời sang ngày sau hôm nay được.")
 
 
 @router.put("/api/sessions/{session_id}/template")
@@ -181,7 +206,10 @@ def update_session(session_id: int, payload: SessionUpdate, access: Dict[str, An
             cost_lock.ensure_people_writer(cur, access, session_id)
 
         title = payload.title.strip() if payload.title is not None else row["title"]
-        played_at = payload.played_at.strip() if payload.played_at is not None else row["played_at"]
+        played_at = row["played_at"]
+        if payload.played_at is not None and payload.played_at.strip() != str(row["played_at"] or ""):
+            played_at = _play_day(payload.played_at)
+            _guard_new_day(cur, access, row, played_at)
         parking_fee = payload.parking_fee if payload.parking_fee is not None else row["parking_fee"]
         guest_fee = payload.guest_fee if payload.guest_fee is not None else row["guest_fee"]
         guest_fee_female = (
@@ -658,7 +686,7 @@ def toggle_settlement(
                  + f" · {pay_marks.reason_text(key, note)}"],
             )
         if payload.is_paid:
-            paid_at = payload.paid_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            paid_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         else:
             paid_at = None
         cur.execute(

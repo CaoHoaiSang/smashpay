@@ -85,7 +85,6 @@ ALLOWED_EVENT_TYPES = frozenset(
         "signup_cancel",
         "signup_confirm",
         "khai_xuan",
-        "shuttle_points",
         "pwa",
         "cohost",
         "login",
@@ -183,12 +182,23 @@ def _safe_http_url(raw: Any) -> str:
 _LOCAL_IMAGE = re.compile(r"^/static/img/[a-z0-9_\-/]+\.(svg|png|jpe?g|webp)$")
 
 
+# Pictures on a marketplace belong to the seller or the marketplace: Shopee's affiliate rules forbid
+# them (AGENTS.md 4.6 điều 6, 10 triệu a time), and the app draws its own picture instead.
+MARKET_IMAGE_HOSTS = ("susercontent.com", "shopee.vn", "shopee.com", "shopeemobile.com", "tiktokcdn.com", "tiktokcdn-us.com",
+                      "ibyteimg.com", "slatic.net", "lazcdn.com", "lazada.vn", "tikicdn.com", "tiki.vn")
+
+
+def market_image(raw: Any) -> bool:
+    host = (urlsplit(str(raw or "").strip()).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in MARKET_IMAGE_HOSTS)
+
+
 def _safe_image_url(raw: Any) -> str:
     """Product picture: an http(s) image link, or one of the app's own /static/img/ files."""
     url = str(raw or "").strip()
     if _LOCAL_IMAGE.match(url) and ".." not in url:
         return url
-    return _safe_http_url(url)
+    return "" if market_image(url) else _safe_http_url(url)
 
 
 def today_vn() -> date:
@@ -385,6 +395,8 @@ def normalize_editable_config(raw: Dict[str, Any], strict: bool = False) -> Dict
         if not text:
             return ""  # the app then picks a built-in illustration from the product name
         safe = _safe_image_url(text)
+        if not safe and strict and market_image(text):
+            raise ValueError(f"{label}: ảnh trên sàn là của người bán, không dùng được. Để trống thì app tự chọn hình vẽ.")
         if not safe and strict:
             raise ValueError(f"{label}: link ảnh phải bắt đầu bằng https://")
         return safe
@@ -738,6 +750,10 @@ FEATURE_SWITCHES = (
     # 22/12/2026: Bông dạo chơi, the mascot playing on the Buổi chơi home (static/bong.js). Off until
     # the owner has seen him on a real phone (battery, small screens).
     "bong_pet",
+    # 22/12/2026: score by voice on phones whose browser cannot listen (the app installed on an
+    # iPhone): the recording goes through our server to a Google address SmashPay has no agreement
+    # with, and it leaves Vietnam. Off until that is settled; Chrome and Safari listen by themselves.
+    "voice_server",
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 # Bank apps the "Mở app ngân hàng" picker offers, most used first. Taken from VietQR's own

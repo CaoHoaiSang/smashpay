@@ -415,7 +415,6 @@ def _admin_group(row) -> Dict[str, Any]:
     return {
         "id": row["id"],
         "name": row["name"],
-        "invite_code": row["invite_code"],
         "plan": row["plan"],
         "pro_until": row["pro_until"] or "",
         "is_pro": pro_is_active(row["plan"], row["pro_until"]),
@@ -448,7 +447,7 @@ def admin_pro_overview(_: str = Depends(require_admin)):
     with db_cursor() as cur:
         cur.execute(
             """
-            SELECT r.*, g.invite_code AS current_invite_code, g.plan AS group_plan, g.pro_until AS group_pro_until
+            SELECT r.*, g.plan AS group_plan, g.pro_until AS group_pro_until
             FROM pro_requests r
             LEFT JOIN groups g ON g.id = r.group_id
             ORDER BY r.id DESC

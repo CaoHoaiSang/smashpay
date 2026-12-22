@@ -72,6 +72,8 @@ def share_fund(payload: FundShareIn, access: Dict[str, Any] = Depends(fund_acces
         row = cur.fetchone()
         if row and row["share_token"] and not payload.reset:
             return _overview(cur, access)
+        # B05: the link opens the fund to people outside the app, so who writes the fund opens it.
+        fund_confirm.ensure_writer(cur, access, "Chỉ thủ quỹ, Trưởng nhóm và Phó nhóm tạo link sổ quỹ.")
         token = _new_token(cur)
         cur.execute(
             """
