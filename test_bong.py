@@ -32,10 +32,20 @@ class BongTest(unittest.TestCase):
 
     def test_every_trick_has_a_way_to_play_it(self):
         gags = re.findall(r"(\w+): \{ w: [\d.]+, rest: \d+ \}", BONG)
-        self.assertGreaterEqual(len(gags), 20)
+        self.assertGreaterEqual(len(gags), 30)
         tricks = BONG[BONG.index("const TRICKS = {") : BONG.index("// Is there room for it")]
         for name in gags:
             self.assertRegex(tricks, rf"\b{name}\b", name)
+
+    def test_a_tap_on_something_in_the_air_is_not_lost(self):
+        # settle() sends it home before the click arrives, so the click lands on nothing: bong.js presses it itself
+        self.assertIn("lent = seen", BONG)
+        self.assertIn("b.click()", BONG)
+
+    def test_no_two_movements_share_a_name(self):
+        # a second `function* swing` silently replaced the racket's: every rally broke
+        names = re.findall(r"^    (?:function\*? |const )(\w+)", BONG, re.M)
+        self.assertEqual(sorted({n for n in names if names.count(n) > 1}), [])
 
     def test_he_stays_on_the_phone(self):
         for word in ("fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "localStorage", "document.cookie", "navigator."):
