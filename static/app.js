@@ -31456,7 +31456,10 @@ function openPfMore() {
         petOffered()
           ? `<label class="sf-row sf-switch-row pet-row"><img class="hb-pic" src="/static/img/bong/mat-chao.svg" alt="" />
               <span class="sf-lbl"><b>Bông dạo chơi</b><small>${petStill() ? "Máy đang bật “Giảm chuyển động” nên Bông ở yên" : "Nghịch ở trang Buổi chơi khi bạn không chạm màn hình"}</small></span>
-              <input type="checkbox" class="sf-switch" data-pet-switch ${petPref().off ? "" : "checked"} ${petStill() ? "disabled" : ""} /></label>`
+              <input type="checkbox" class="sf-switch" data-pet-switch ${petPref().off ? "" : "checked"} ${petStill() ? "disabled" : ""} /></label>
+            <label class="sf-row sf-switch-row pet-row"><span class="sf-ic sf-mint"><img src="/static/img/icons/sound.svg" alt="" /></span>
+              <span class="sf-lbl"><b>Tiếng của Bông</b><small>Tiếng nhỏ, chạm Bông rồi mới kêu</small></span>
+              <input type="checkbox" class="sf-switch" data-pet-sound ${petPref().mute ? "" : "checked"} ${petStill() || petPref().off ? "disabled" : ""} /></label>`
           : ""
       }
     </div>
@@ -43244,7 +43247,7 @@ document.addEventListener("click", (e) => {
 // The mascot lives on the Buổi chơi home (static/bong.js, fetched only when he may show himself).
 // Never on a money screen, over a sheet, or on a phone asking for less motion. What he already did
 // and the off switch stay on this phone; the server only hears that the switch was moved.
-const PET_KEY = "smashpay.bong"; // { off, seen: { trick: time } }
+const PET_KEY = "smashpay.bong"; // { off, mute, seen: { trick: time } }
 var petState = { live: null, script: null, timer: 0 }; // var: the screen may ask before this line has run
 
 function petPref() {
@@ -43306,6 +43309,7 @@ function loadPet() {
     });
   petState.script = add("bong-rig.js")
     .then(() => add("bong.js"))
+    .then(() => add("bong-sound.js").catch(() => {})) // without it he only plays in silence
     .then(() => {
       petState.live = window.BongPet.live({
         ground: () => document.querySelector(".nav-tabs-mobile").getBoundingClientRect().top - 1,
@@ -43314,6 +43318,8 @@ function loadPet() {
         allowed: petAllowed,
         load: petPref,
         save: savePetPref,
+        sound: () => window.BongSound?.create() || null,
+        muted: () => Boolean(petPref().mute),
         ask: () => (supportOn() ? () => openSupport({}, "pet") : null),
       });
     });
@@ -43333,8 +43339,19 @@ function syncPet() {
 
 document.addEventListener("visibilitychange", syncPet);
 document.addEventListener("change", (e) => {
+  const sound = e.target.closest?.("[data-pet-sound]");
+  if (sound) {
+    const pref = petPref();
+    if (sound.checked) delete pref.mute;
+    else pref.mute = true;
+    savePetPref(pref);
+    trackMonetizationEvent("bong", sound.checked ? "sound_on" : "sound_off");
+    return void showToast(sound.checked ? "Chạm Bông là nghe tiếng" : "Bông nghịch trong im lặng");
+  }
   const sw = e.target.closest?.("[data-pet-switch]");
   if (!sw) return;
+  const other = document.querySelector("[data-pet-sound]");
+  if (other) other.disabled = !sw.checked;
   const pref = petPref();
   if (sw.checked) delete pref.off;
   else pref.off = true;

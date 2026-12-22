@@ -87,15 +87,17 @@
     function* wait(s) { while (s > 0) s -= yield; }
     function* par(...gs) { let live = gs, dt = 0; live.forEach((g) => g.next()); while (live.length) { dt = yield; live = live.filter((g) => !g.next(dt).done); } }
     const bg = (g) => { g.next(); extra.push(g); };
+    // what one hears of it (static/bong-sound.js); ear is set by whoever listens — nobody, until he is touched
+    const hear = (name, x = P.x, o) => { api.ear?.(name, { pan: (x / innerWidth) * 1.4 - 0.7, ...o }); };
     const look = (x, y, d = 0.18) => to(d, { gx: x, gy: y });
     function* walk(x, speed = 62) {
       const dir = Math.sign(x - P.x) || 1, from = P.x, run = speed > 120;
       yield* to(0.12, { turn: dir, lean: dir * (run ? 9 : 4), gx: dir * 2 });
-      let ph = 0;
+      let ph = 0, foot = 0;
       while ((x - P.x) * dir > 0) {
         const dt = yield, ease = clamp(Math.min(Math.abs(P.x - from), Math.abs(x - P.x)) / 14, 0.35, 1), v = speed * ease;
         P.x += dir * v * dt; ph += (v * dt) / (run ? 9.5 : 6.2);
-        const s = Math.sin(ph), c = Math.cos(ph);
+        const s = Math.sin(ph), c = Math.cos(ph); if (run && Math.floor(ph / 3.142) > foot) { foot++; hear("step", P.x, { gain: 0.6, pitch: foot % 2 ? 1 : 1.12 }); }
         P.legL = s * (run ? 34 : 20) * dir; P.legR = -P.legL; P.liftL = Math.max(0, c) * (run ? 13 : 8); P.liftR = Math.max(0, -c) * (run ? 13 : 8);
         P.up = Math.abs(s) * (run ? 5 : 2.4); P.aL = 26 + s * (run ? 34 : 18); if (P.rk < 0.5) P.aR = 26 - s * (run ? 34 : 18);
       }
@@ -103,7 +105,7 @@
       yield* to(0.16, { legL: 0, legR: 0, liftL: 0, liftR: 0, up: 0, lean: 0, aL: 22, ...(P.rk < 0.5 ? { aR: 22 } : {}) });
     }
     function* hop(h = 26, d = 0.42, between) {
-      yield* to(0.1, { sq: -0.16 }, out);
+      yield* to(0.1, { sq: -0.16 }, out); hear("hop", P.x, { pitch: 0.9 + h / 90 });
       yield* par(tw(d, (t) => { P.up = 4 * h * t * (1 - t); }, (t) => t), to(d * 0.35, { sq: 0.12 }, out), ...(between ? [between] : []));
       P.sq = -0.17; yield* to(0.22, { sq: 0 }, back);
     }
@@ -125,16 +127,17 @@
     }
     const pop = (x, y, n = 6, big = 1) => { for (let i = 0; i < n; i++) fx.push({ kind: "ray", x, y, a: (i / n) * 6.283 + 0.3, t: 0, d: 0.26, big }); };
     const stars = (x, y, n = 5, v = 70) => { for (let i = 0; i < n; i++) fx.push({ kind: "star", x, y, vx: (i - (n - 1) / 2) * v * 0.55 + (rnd() - 0.5) * 20, vy: -v * (1.1 + rnd() * 0.6), r: rnd() * 90, c: i % 3, t: 0, d: 0.95 }); };
-    const word = (x, y, text, c = "#047857") => fx.push({ kind: "word", x: clamp(x, 34, innerWidth - 34), y, text, c, t: 0, d: 0.75, r: (rnd() - 0.5) * 16 });
+    const word = (x, y, text, c = "#047857") => { hear("say", x, { text }); fx.push({ kind: "word", x: clamp(x, 34, innerWidth - 34), y, text, c, t: 0, d: 0.75, r: (rnd() - 0.5) * 16 }); };
     const sweat = (n = 3) => { for (let i = 0; i < n; i++) fx.push({ kind: "drop", x: P.x + (n === 1 ? 23 : (i - (n - 1) / 2) * 15), y: gy() - P.up - 62, vx: (i - (n - 1) / 2) * 46, vy: -58 - rnd() * 22, t: 0, d: 0.7 }); };
-    const note = () => fx.push({ kind: "note", x: P.x + 12, y: gy() - P.up - 26, t: 0, d: 1.1, c: ["#8a7bff", "#ec6aa9", "#2f9be6"][fx.length % 3], s: rnd() });
+    let tune = 0;
+    const note = (aloud = true) => { if (aloud) hear("whistle", P.x, { pitch: [1, 1.26, 1.125, 1.5, 1.335][tune++ % 5] }); fx.push({ kind: "note", x: P.x + 12, y: gy() - P.up - 26, t: 0, d: 1.1, c: ["#8a7bff", "#ec6aa9", "#2f9be6"][fx.length % 3], s: rnd() }); };
     const finger = (x, y) => fx.push({ kind: "tap", x, y, t: 0, d: 0.55 });
     const HIT = { over: [152, 2], up: [104, 40] };
     function* swing(kind, dur = 0.11) { // ends exactly at contact
       if (kind === "up") yield* to(dur, { aR: HIT.up[0], w: HIT.up[1], lean: -5, sq: 0.05 }, inn);
       else yield* to(dur, { aR: HIT.over[0], w: HIT.over[1], lean: 6, sq: 0.06 }, inn);
     }
-    const follow = (kind) => (kind === "up" ? to(0.2, { aR: 168, w: 48, lean: -8 }, out) : to(0.17, { aR: 48, w: -46, lean: 13 }, out));
+    const follow = (kind) => { hear("racket", P.x, { pitch: kind === "up" ? 0.88 : 1 }); return (kind === "up" ? to(0.2, { aR: 168, w: 48, lean: -8 }, out) : to(0.17, { aR: 48, w: -46, lean: 13 }, out)); };
     const cock = (kind, d = 0.2) => (kind === "up" ? to(d, { aR: 26, w: -74, lean: 7 }) : to(d, { aR: 158, w: 86, lean: -9 }));
 
     function* takeRacket() {
@@ -282,13 +285,13 @@
     const move = (p, d, goal, e = io) => { const from = {}; for (const k in goal) from[k] = p[k]; return tw(d, (t) => { for (const k in goal) p[k] = mix(from[k], goal[k], t); }, e); };
     const arc = (p, d, x, y, h, spin = 0, e = (t) => t) => { const x0 = p.x, y0 = p.y, r0 = p.r; return tw(d, (t) => { p.x = mix(x0, x, t); p.y = mix(y0, y, t) - 4 * h * t * (1 - t); p.r = r0 + spin * t; }, e); };
     const puff = (x, y, n = 3, c = "#fff") => { for (let i = 0; i < n; i++) fx.push({ kind: "puff", x: x + (rnd() - 0.5) * 14, y: y + (rnd() - 0.5) * 8, vx: (rnd() - 0.5) * 60, vy: -14 - rnd() * 22, c, t: 0, d: 0.55 + rnd() * 0.25, s: 4 + rnd() * 4 }); };
-    const hearts = (n = 3) => { for (let i = 0; i < n; i++) fx.push({ kind: "heart", x: P.x + (i - (n - 1) / 2) * 17, y: gy() - P.up - 58, t: -i * 0.13, d: 1.1, s: rnd() }); };
+    const hearts = (n = 3) => { hear("heart"); for (let i = 0; i < n; i++) fx.push({ kind: "heart", x: P.x + (i - (n - 1) / 2) * 17, y: gy() - P.up - 58, t: -i * 0.13, d: 1.1, s: rnd() }); };
     const land = (text = "phịch!") => { P.sq = -0.3; word(P.x + 30, gy() - 60, text, "#b45309"); pop(P.x, gy() - 4, 6, 1.3); };
     const quake = (v) => { ["fab", "bell", "ring", "title", "tab0", "tab1", "tab2", "tab3", "tab4", ...cards().map((_, i) => "card" + i)].forEach((n) => T(n)?.kick((rnd() - 0.5) * v * 2, -v * (0.5 + rnd()), (rnd() - 0.5) * v * (n.startsWith("card") ? 0.4 : 3), 0)); };
     const smile = () => { P.eye = "open"; P.mouth = "smile"; };
     const rest = (d = 0.2) => to(d, { aL: 22, aR: 22, lean: 0, sq: 0, turn: 0, gx: 0, gy: 0, legL: 0, legR: 0, liftL: 0, liftR: 0, w: 0 });
     // leaves the floor and comes down somewhere else, turning in the air when spin is not 0
-    function* leap(x, h, d, spin = 0, e = (t) => t) { const x0 = P.x, u0 = P.up; P.turn = Math.sign(x - x0) * 0.6; yield* tw(d, (t) => { P.x = mix(x0, x, t); P.up = mix(u0, 0, t) + 4 * h * t * (1 - t); P.rot = spin * t; }, e); P.rot = 0; P.up = 0; }
+    function* leap(x, h, d, spin = 0, e = (t) => t) { const x0 = P.x, u0 = P.up; hear("hop", x0, { pitch: 0.9 + h / 90 }); P.turn = Math.sign(x - x0) * 0.6; yield* tw(d, (t) => { P.x = mix(x0, x, t); P.up = mix(u0, 0, t) + 4 * h * t * (1 - t); P.rot = spin * t; }, e); P.rot = 0; P.up = 0; }
     function* fallTo(d = 0.4, spin = 0) { const f0 = P.fl, u0 = P.up, r0 = P.rot; yield* tw(d, (t) => { P.fl = f0 * (1 - t); P.up = u0 * (1 - t); P.rot = r0 + spin * t; }, inn); P.fl = P.up = 0; P.rot = 0; }
 
     // The tab icons are piano keys.
@@ -297,7 +300,7 @@
       yield* walk(T("tab" + tune[0]).home().x, 100); yield* look(0, 4); yield* wait(0.15); P.gy = 0; P.eye = "happy"; P.mouth = "open";
       for (const i of tune) {
         const k = T("tab" + i), f = k.home(); yield* leap(f.x, 24, 0.27); P.sq = -0.16; bg(to(0.16, { sq: 0 }, back));
-        k.kick(0, 130, 0, -7); word(f.x + 5, gy() - 86, ["đô", "rê", "mi", "pha", "son"][i], ["#d6478d", "#b45309", "#047857", "#2563eb", "#6d5ef0"][i]); note(); yield* wait(0.05);
+        k.kick(0, 130, 0, -7); word(f.x + 5, gy() - 86, ["đô", "rê", "mi", "pha", "son"][i], ["#d6478d", "#b45309", "#047857", "#2563eb", "#6d5ef0"][i]); note(false); yield* wait(0.05);
       }
       const end = pick("piano", { boing: 3, bow: 2, slip: 2 });
       if (end === "boing") return yield* boing();
@@ -360,7 +363,7 @@
       else { P.eye = "ouch"; P.mouth = "wavy"; word(P.x + 40, gy() - 84, "eo ơi!", "#d6335b"); yield* to(0.2, { lean: -12, turn: -0.4 }); yield* wait(0.5); yield* par(to(0.2, { aR: 150, lean: -4 }, out), arc(thingUp, 0.75, -60, gy() - 150, 110, -800)); yield* wait(0.2); }
       props = []; yield* rest(); smile();
     }
-    const splash = (x, n = 4) => { for (let i = 0; i < n; i++) fx.push({ kind: "drop", x, y: gy() - 2, vx: (i - (n - 1) / 2) * 30, vy: -70 - rnd() * 40, t: 0, d: 0.65 }); };
+    const splash = (x, n = 4) => { hear(n < 4 ? "drip" : "splash", x); for (let i = 0; i < n; i++) fx.push({ kind: "drop", x, y: gy() - 2, vx: (i - (n - 1) / 2) * 30, vy: -70 - rnd() * 40, t: 0, d: 0.65 }); };
     function* shake() { P.eye = "closed"; for (let i = 0; i < 6; i++) { if (i % 2) sweat(3); yield* to(0.06, { lean: i % 2 ? 9 : -9, sq: 0.04 }); } yield* to(0.1, { lean: 0, sq: 0 }); P.eye = "open"; }
     // Hide and seek: into the bar, and up again wherever he likes — or down from the top, head first.
     function* hide() {
@@ -421,8 +424,8 @@
     }
     // A small cloud picks on him.
     function* cloud() {
-      const c = prop("cloud", -50, gy() - 150, { z: 1.1 }); let wet = 0, rain = false; yield* tw(1, (k) => { c.x = mix(-50, P.x - 8, k); P.gx = clamp((c.x - P.x) / 26, -4.5, 0); P.gy = -4; }); P.gx = 0; yield* wait(0.25);
-      carry = (dt) => { c.x += (P.x - c.x) * Math.min(1, dt * 2.6); c.y = gy() - 150 + Math.sin(time * 3) * 3; if (rain && (wet += dt) > 0.035) { wet = 0; fx.push({ kind: "rain", x: c.x + (rnd() - 0.5) * 46, y: c.y + 12, t: 0, d: 0.42, far: 126 }); } }; rain = true; P.eye = "ouch"; P.mouth = "wavy"; yield* wait(0.6);
+      const c = prop("cloud", -50, gy() - 150, { z: 1.1 }); let wet = 0, drum = 0, rain = false; yield* tw(1, (k) => { c.x = mix(-50, P.x - 8, k); P.gx = clamp((c.x - P.x) / 26, -4.5, 0); P.gy = -4; }); P.gx = 0; yield* wait(0.25);
+      carry = (dt) => { c.x += (P.x - c.x) * Math.min(1, dt * 2.6); c.y = gy() - 150 + Math.sin(time * 3) * 3; if (rain && (drum -= dt) < 0) { drum = 2.1; hear("rain", c.x); } if (rain && (wet += dt) > 0.035) { wet = 0; fx.push({ kind: "rain", x: c.x + (rnd() - 0.5) * 46, y: c.y + 12, t: 0, d: 0.42, far: 126 }); } }; rain = true; P.eye = "ouch"; P.mouth = "wavy"; yield* wait(0.6);
       for (const x of [P.x < innerWidth * 0.4 ? right() - 40 : 50, innerWidth * (0.3 + rnd() * 0.2)]) { P.eye = "wow"; yield* walk(x, 190); P.eye = "ouch"; yield* wait(0.75); } const end = pick("cloud", { racket: 3, bow: 3, bolt: 2 });
       if (end === "racket") { P.eye = "sly"; bg(tw(0.3, (k) => { P.rk = k; }, back)); yield* to(0.26, { aR: 164, w: -4 }, back); P.eye = "happy"; P.mouth = "smile"; yield* wait(0.8); yield* look(0, -5); P.eye = "sorry"; P.mouth = "flat"; yield* wait(0.8); rain = false; }
       if (end === "bolt") { rain = false; P.eye = "sly"; word(P.x + 30, gy() - 70, "lêu lêu", "#6d5ef0"); yield* wait(0.5); c.r = 6; fx.push({ kind: "bolt", x: c.x, y: c.y + 14, h: gy() - c.y - 70, t: 0, d: 0.3 }); word(P.x + 40, gy() - 86, "xẹt!", "#b45309"); quake(26); H.st = 0.2; H.sv = 6; P.eye = "wow"; P.mouth = "o"; for (let i = 0; i < 5; i++) { yield* to(0.05, { lean: i % 2 ? 6 : -6 }); H.st = 0.2; } puff(P.x, gy() - 66, 5, "#94a3b8"); yield* to(0.1, { lean: 0 }); yield* wait(0.6); }
@@ -444,7 +447,7 @@
     // Sweeps the bar, and the dust gets him.
     function* sweep() {
       yield* walk(56, 120); const broom = prop("broom", 0, 0, { z: 0.9 }), dust = prop("", 0, 0); let heap = 0; carry = () => { const [x, y] = handR(); broom.x = x + 3; broom.y = y + 6; broom.r = -16 + (P.aR - 60) * 0.7; dust.x = P.x + 48; dust.y = gy() - 2; dust.g = heap ? `<path d="M${-heap} 0q${heap * 0.4} ${-heap * 0.9} ${heap} ${-heap * 0.8}t${heap} ${heap * 0.8}z" fill="#cbd5e1" stroke="#17473a" stroke-width="1.800" stroke-linejoin="round"/>` : ""; }; P.mouth = "whistle"; P.turn = 0.7;
-      for (let i = 0; i < 5; i++) { yield* to(0.14, { aR: 44, lean: -3 }); const x0 = P.x; yield* par(to(0.2, { aR: 84, lean: 5 }, out), tw(0.2, (k) => { P.x = x0 + 26 * k; P.legL = Math.sin(k * 3.14) * 18; P.legR = -P.legL; })); heap += 3; puff(P.x + 44, gy() - 5, 2, "#e2e8f0"); if (i % 2) note(); }
+      for (let i = 0; i < 5; i++) { yield* to(0.14, { aR: 44, lean: -3 }); hear("broom"); const x0 = P.x; yield* par(to(0.2, { aR: 84, lean: 5 }, out), tw(0.2, (k) => { P.x = x0 + 26 * k; P.legL = Math.sin(k * 3.14) * 18; P.legR = -P.legL; })); heap += 3; puff(P.x + 44, gy() - 5, 2, "#e2e8f0"); if (i % 2) note(); }
       P.eye = "wow"; P.mouth = "o"; yield* wait(0.3); for (const s of ["hắt…", "hắt…"]) { P.eye = "closed"; word(P.x + 8, gy() - 88, s, "#64748b"); yield* to(0.26, { lean: -12, sq: 0.08 }); yield* to(0.16, { lean: -4 }); }
       P.eye = "ouch"; P.mouth = "open"; yield* to(0.07, { lean: 18, sq: -0.12 }, out); word(P.x + 52, gy() - 78, "HẮT XÌ!", "#d6335b"); quake(120); puff(P.x + 50, gy() - 10, 9, "#e2e8f0"); heap = 0; carry = null; drop(dust); bg(arc(broom, 0.7, innerWidth + 40, gy() - 190, 60, 700)); const end = pick("sweep", { away: 3, stay: 2 });
       if (end === "away") { const x0 = P.x; yield* tw(0.6, (k) => { P.x = mix(x0, -70, k); P.up = 4 * 24 * k * (1 - k); P.rot = -260 * k; }, (k) => k); P.rot = P.up = 0; yield* wait(0.9); props = []; if (chance("round", 0.5)) { P.x = innerWidth + 50; P.eye = "innocent"; P.mouth = "smile"; yield* walk(innerWidth * 0.4, 120); word(P.x + 20, gy() - 84, "?", "#6d5ef0"); yield* wait(0.4); } else { P.eye = "sorry"; P.turn = 1; yield* to(0.3, { x: 14 }); yield* wait(0.5); yield* walk(84, 70); } }
@@ -506,7 +509,7 @@
       const from = pick("three", [0, 1]), balls = [0, 1, 2].map((i) => T("tab" + (from + i))), home = balls.map((t) => t.home()); yield* walk(home[1].x, 120); yield* look(0, 4); P.eye = "sly"; yield* wait(0.25); P.gy = 0; P.eye = "happy"; P.mouth = "open";
       const t0 = time; balls.forEach((t) => { t.wake(); t.hold = true; });
       const spin = (t, i) => { const late = time - t0 - i * 0.28; if (late < 0) return; const j = io(clamp(late / 0.34, 0, 1)), a = (time - t0) * 5.4 - i * 2.094, s = Math.sin(a); t.x = mix(0, P.x + Math.cos(a) * 27 - home[i].x, j); t.y = mix(0, gy() - 58 - (s > 0 ? s * 66 : s * 12) - home[i].y, j); t.z = mix(1, 1.2, j); t.r = j * late * 260; }; carry = () => balls.forEach(spin);
-      for (let k = 0; k < 9; k++) { yield* par(to(0.17, { aL: k % 2 ? 128 : 92, aR: k % 2 ? 92 : 128, lean: k % 2 ? 3 : -3 }), wait(0.17)); if (k % 3 === 0) note(); }
+      for (let k = 0; k < 9; k++) { hear("toss", P.x, { pitch: [1, 1.26, 1.5][k % 3] }); yield* par(to(0.17, { aL: k % 2 ? 128 : 92, aR: k % 2 ? 92 : 128, lean: k % 2 ? 3 : -3 }), wait(0.17)); if (k % 3 === 0) note(); }
       carry = null; const end = pick("juggle", { heads: 3, neat: 2 });
       if (end === "neat") { for (const [i, t] of balls.entries()) { const [x, y] = [t.x, t.y]; bg((function* () { yield* wait(i * 0.16); yield* tw(0.42, (k) => { t.x = mix(x, 0, k); t.y = mix(y, 0, k) - 4 * 90 * k * (1 - k); t.z = mix(1.2, 1, k); t.r *= 0.96; }, (k) => k); t.x = t.y = 0; t.z = 1; letGo(t); t.kick(0, 60, 0, -4); if (i !== 1) word(home[i].x, gy() - 14, "cạch!"); })()); } yield* to(0.2, { aL: 150, aR: 150, lean: 0 }, back); yield* wait(0.9); }
       else { P.eye = "wow"; P.mouth = "wavy"; for (const [i, t] of balls.entries()) { const [x, y] = [t.x, t.y], hit = [P.x - home[i].x, gy() - 74 - home[i].y]; yield* tw(0.24, (k) => { t.x = mix(x, hit[0], k); t.y = mix(y, hit[1], k); }, inn); word(P.x + 26 - i * 24, gy() - 92 - i * 8, "cộc!", "#b45309"); P.eye = "ouch"; P.sq = -0.2; bg(to(0.16, { sq: 0 }, back)); t.z = 1; letGo(t); t.kick((i - 1) * 160, -140, 0, 0); } stars(P.x, gy() - 74, 5, 80); yield* rest(); yield* wait(0.5); }
@@ -530,12 +533,12 @@
       const dot = (x, y) => `M${x} ${y}h.01`, lines = pick("face", [[dot(-15, -8), dot(15, -8), "M-13 13q13 11 26 0"], ["M-22 -3a7 7 0 1 0 14 0a7 7 0 1 0 -14 0", "M22 -3a7 7 0 1 1 -14 0a7 7 0 1 1 14 0", "M-13 17q7 -8 13 -1q6 -7 13 1"], [dot(-14, -9), dot(14, -9), "M-26 4l9 2M-25 12l9 -2M26 4l-9 2M25 12l-9 -2", "M-7 14q3.500 5 7 0q3.500 5 7 0"]]), pen_ = (d) => (d.includes("h.01") ? 7.5 : 3.4);
       let done = "", up = 0;
       carry = () => { const [x, y] = handR(); pen.x = x + 5; pen.y = y - 3; pen.r = 35; face.x = f.x + t.x; face.y = f.y + t.y; face.r = t.r; };
-      for (const d of lines) { yield* tw(0.34, (k) => { face.g = done + `<path d="${d}" ${ink} stroke-width="${pen_(d)}" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 * (1 - k)}"/>`; P.aR = 86 + Math.sin(k * 14) * 11; P.lean = 5 + Math.sin(k * 11) * 3; }, (k) => k); done += `<path d="${d}" ${ink} stroke-width="${pen_(d)}"/>`; t.kick(0, 0, 40, 0.6); }
+      for (const d of lines) { hear("marker", f.x, { pitch: 0.9 + rnd() * 0.3 }); yield* tw(0.34, (k) => { face.g = done + `<path d="${d}" ${ink} stroke-width="${pen_(d)}" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 * (1 - k)}"/>`; P.aR = 86 + Math.sin(k * 14) * 11; P.lean = 5 + Math.sin(k * 11) * 3; }, (k) => k); done += `<path d="${d}" ${ink} stroke-width="${pen_(d)}"/>`; t.kick(0, 0, 40, 0.6); }
       drop(pen); yield* rest(); P.eye = "happy"; P.mouth = "open"; word(P.x, gy() - 88, "hí hí", "#d6478d"); yield* wait(0.5);
       if (pick("doodle", { alive: 3, wipe: 2 }) === "alive") { // the + hops after him
-        P.eye = "wow"; P.mouth = "wavy"; t.wake(); t.hold = true; gone = true; const hopOn = (x, h) => { const x0 = t.x; return tw(0.34, (k) => { t.x = mix(x0, x, k); t.y = -4 * h * k * (1 - k); t.r = Math.sin(k * 6.3) * 12; if (k === 1) t.vs -= 5; }, (k) => k); }; yield* hopOn(0, 22); word(f.x - 20, f.y - 46, "grừ!"); yield* wait(0.2); const run = clamp(f.x - 250, 50, 200);
+        P.eye = "wow"; P.mouth = "wavy"; t.wake(); t.hold = true; gone = true; const hopOn = (x, h) => { const x0 = t.x; hear("plop", f.x + x, { gain: 0.7, pitch: 1.25 }); return tw(0.34, (k) => { t.x = mix(x0, x, k); t.y = -4 * h * k * (1 - k); t.r = Math.sin(k * 6.3) * 12; if (k === 1) t.vs -= 5; }, (k) => k); }; yield* hopOn(0, 22); word(f.x - 20, f.y - 46, "grừ!"); yield* wait(0.2); const run = clamp(f.x - 250, 50, 200);
         yield* par(walk(run, 190), (function* () { yield* wait(0.1); for (let i = 1; i <= 3; i++) yield* hopOn(-46 * i, 30); })()); yield* to(0.1, { turn: 0.8 }); sweat(3); yield* hopOn(run + 62 - f.x, 26); yield* wait(0.35); hearts(1); P.eye = "innocent"; yield* wait(0.5); for (let i = 3; i >= 0; i--) yield* hopOn((run + 62 - f.x) * (i / 4), 24); t.x = t.y = t.r = 0; t.hold = false; gone = false; t.kick(0, 60, 0, -4); P.eye = "open"; yield* wait(0.3); }
-      else { yield* wait(0.5); P.eye = "open"; P.mouth = "whistle"; P.turn = 0.7; for (let i = 0; i < 6; i++) { yield* to(0.08, { aR: 112, lean: 7 }); yield* to(0.08, { aR: 80, lean: 4 }); up += 0.17; face.o = 1 - up; if (i % 2) t.kick(0, 0, 40, 1); } }
+      else { yield* wait(0.5); P.eye = "open"; P.mouth = "whistle"; P.turn = 0.7; for (let i = 0; i < 6; i++) { if (i % 2 === 0) hear("broom", f.x); yield* to(0.08, { aR: 112, lean: 7 }); yield* to(0.08, { aR: 80, lean: 4 }); up += 0.17; face.o = 1 - up; if (i % 2) t.kick(0, 0, 40, 1); } }
       yield* move(face, 0.3, { o: 0 }); props = []; yield* rest(); smile();
     }
     // Lifts a whole card. It is heavier than it looks.
@@ -575,11 +578,11 @@
       else { P.eye = "wow"; P.mouth = "flat"; word(P.x + 40, gy() - 70, "ơ, hết?", "#6d5ef0"); yield* to(0.2, { aR: 126, turn: 0, lean: 5 }); P.eye = "open"; yield* look(4, -1); yield* wait(0.45); word(P.x + 38, gy() - 84, "chíu!", "#2563eb"); P.eye = "ouch"; sweat(3); splash(P.x, 6); yield* to(0.08, { lean: -14 }, out); yield* wait(0.4); drop(gun); carry = null; yield* shake(); }
       props = []; yield* rest(); smile();
     }
-    const splat = (x, y) => { fx.push({ kind: "splat", x, y, t: 0, d: 1.7, s: 7 + rnd() * 6, far: 46 + rnd() * 60 }); pop(x, y, 5, 0.9); };
+    const splat = (x, y) => { hear("drip", x, { pitch: 0.8 + rnd() * 0.5 }); fx.push({ kind: "splat", x, y, t: 0, d: 1.7, s: 7 + rnd() * 6, far: 46 + rnd() * 60 }); pop(x, y, 5, 0.9); };
     // Up the side of the screen, along the top, as if it were the floor.
     function* wall() {
       const inset = 30, floor = gy() - 28.8, topY = 34, foot = '<ellipse rx="4.6" ry="2.4" fill="#34d399"/>'; let ph = 0, left = 0; P.eye = "sly"; yield* walk(inset + 6, 130); P.mouth = "whistle"; P.gx = 0; P.turn = 0;
-      const mark = (dx, dy, r) => { if ((left -= 1) < 0) { left = 8; pins.push({ g: foot, x: P.x + dx, y: gy() - P.up - 28.8 + dy, r, z: 1, o: 1, left: 1.3 }); } };
+      const mark = (dx, dy, r) => { if ((left -= 1) < 0) { left = 8; hear("step", P.x, { pitch: 0.8 + (gy() - P.up) / -2600 + 0.3 }); pins.push({ g: foot, x: P.x + dx, y: gy() - P.up - 28.8 + dy, r, z: 1, o: 1, left: 1.3 }); } };
       const crawl = function* (x0, y0, x1, y1, deg, dx, dy, speed = 215) { const d = Math.hypot(x1 - x0, y1 - y0); yield* tw(d / speed, (k) => { pose(mix(x0, x1, k), mix(y0, y1, k), deg); ph += speed / 60 / 7; steps(ph); mark(dx, dy, deg); }, (k) => k); };
       const corner = (x0, y0, x1, y1, r0, r1) => tw(0.22, (k) => pose(mix(x0, x1, k), mix(y0, y1, k), mix(r0, r1, k)));
       yield* corner(inset + 6, floor, inset, floor - 34, 0, 90); note(); yield* crawl(inset, floor - 34, inset, topY + 34, 90, -26, 0); yield* corner(inset, topY + 34, inset + 34, topY, 90, 180); const end = pick("wall", { fall: 3, round: 2 }), stopX = end === "fall" ? innerWidth * (0.42 + rnd() * 0.2) : innerWidth - inset - 34; yield* crawl(inset + 34, topY, stopX, topY, 180, 0, -26);
@@ -591,7 +594,7 @@
     function* chicks() {
       const n = 4, kids = [], gap = 25, dir = P.x < innerWidth * 0.5 ? 1 : -1, x1 = dir > 0 ? right() - 40 : 44 + n * gap, enter = dir > 0 ? -20 : innerWidth + 20; if (dir > 0 && P.x < 44 + n * gap) yield* walk(44 + n * gap, 110); yield* to(0.14, { turn: -dir }); P.mouth = "whistle"; note(); word(P.x, gy() - 88, "tập hợp!", "#6d5ef0"); yield* to(0.2, { aR: 140 }); yield* wait(0.3); yield* rest(0.16);
       for (let i = 0; i < n; i++) kids.push(prop("chick", enter - dir * i * 22, gy() - 8, { z: 1, jump: 0, ph: i * 1.7 })); carry = (dt) => kids.forEach((c, i) => { const goal = P.x - dir * (34 + i * gap), d = goal - c.x; const v = clamp(d * 6, -190, 190); c.x += v * dt; c.ph += Math.abs(v) * dt * 0.16; c.y = gy() - 8 - Math.abs(Math.sin(c.ph)) * Math.min(8, Math.abs(v) * 0.1) - (c.jump || 0); c.r = Math.sin(c.ph) * 7; }); P.turn = -dir; yield* wait(1.1); P.eye = "happy"; yield* walk(x1, 74); yield* to(0.14, { turn: -dir });
-      const wave_ = (i) => bg((function* () { yield* wait(0.1 + i * 0.12); yield* tw(0.36, (k) => { kids[i].jump = 4 * 26 * k * (1 - k); }, (k) => k); })()); yield* par(hop(24, 0.38), (function* () { kids.forEach((_, i) => wave_(i)); yield* wait(0.9); })()); hearts(2); yield* wait(0.3);
+      const wave_ = (i) => bg((function* () { yield* wait(0.1 + i * 0.12); hear("peep", kids[i].x, { pitch: 1 + i * 0.09 }); yield* tw(0.36, (k) => { kids[i].jump = 4 * 26 * k * (1 - k); }, (k) => k); })()); yield* par(hop(24, 0.38), (function* () { kids.forEach((_, i) => wave_(i)); yield* wait(0.9); })()); hearts(2); yield* wait(0.3);
       if (pick("chicks", { hair: 3, dive: 2 }) === "hair") { carry = null; P.mouth = "open"; yield* to(0.16, { aL: 96, aR: 96 }); for (const c of kids) { yield* par(arc(c, 0.26, P.x, gy() - 58, 40, 360), move(c, 0.26, { z: 0.5 })); drop(c); P.sq = -0.1; H.v += 60; bg(to(0.14, { sq: 0 }, back)); word(P.x + 24, gy() - 86, "póc!"); } yield* wait(0.3); }
       else { carry = null; P.eye = "wow"; for (const c of kids) { yield* arc(c, 0.3, c.x + 6, gy() + 20, 34, 180); splash(c.x, 3); drop(c); } P.eye = "sorry"; yield* wait(0.4); P.eye = "wow"; word(P.x + 30, gy() - 84, "đợi với!", "#d6335b"); yield* to(0.1, { sq: -0.2 }); yield* leap(P.x - dir * 34, 40, 0.34); P.up = -90; splash(P.x, 6); yield* wait(0.8); yield* to(0.3, { up: -14 }, out); yield* rise(); yield* shake(); }
       props = []; yield* rest(); smile();
@@ -711,7 +714,7 @@
       P, thing: T, can, force, busy: () => Boolean(main), hidden: () => P.up < -60,
       // is anything on screen more than breathing?
       moving: () => Boolean(main || extra.length || fx.length || props.length || pins.length || [...known.values()].some((t) => t.on && !sleep)) || Math.abs(H.v) + Math.abs(H.sv) > 1,
-      play(g) { if (main) { Object.assign(P, { legL: 0, legR: 0, liftL: 0, liftR: 0, fl: 0, z: 1, rot: 0, cut: null, off: false }); bird.on = false; bird.hot = 0; extra = []; props = []; cords = []; } main = g; g.next(); },
+      ear: null, play(g) { if (main) { Object.assign(P, { legL: 0, legR: 0, liftL: 0, liftR: 0, fl: 0, z: 1, rot: 0, cut: null, off: false }); bird.on = false; bird.hot = 0; extra = []; props = []; cords = []; } main = g; g.next(); },
       step(dt, show = true) { extra = extra.filter((g) => !g.next(dt).done); if (main && main.next(dt).done) main = null; advance(dt); if (show) draw(); },
       // Every borrowed thing home at once, no gliding: the finger that is already down must hit the real button.
       // True when he was up in the air (or off the screen): then he is gone with a puff and comes back from the bar.
@@ -757,10 +760,14 @@
   const pause = (done, rnd) => (!done ? 2 + 5 * rnd() : rnd() < 0.27 ? 2 + 2 * rnd() : 7 + 28 * rnd() ** 2 + Math.min(done, 8) * 2);
   const isNight = (d) => { const h = d.getHours() + d.getMinutes() / 60; return h >= 22.5 || h < 5; };
 
+  // sound() → BongSound.create(), or null · muted(): the switch on this phone
   // opts: ground, right, things (see create) · allowed() · load() / save(o): this phone's memory · ask(): opens Hỏi Bông, or null
   function live(opts) {
-    const pet = create(opts), later = (a, b) => a + (b - a) * rnd();
+    const pet = create(opts), voice = opts.sound?.() || null, later = (a, b) => a + (b - a) * rnd();
     let raf = 0, last = 0, on = false, checked = 0, hid = false, quiet = 0, down = null, idle = 2, next = 5, done = 0, asleep = false, alone = 0, swallow = false, opens = false, lent = null, lentTimer = 0, pokes = [], faults = 0, pill = null, pillTimer = 0;
+    // He is heard only by someone who has touched him, and only until they leave the app.
+    let heard = false; pet.ear = (name, o) => { if (heard && voice && !opts.muted?.()) voice.play(name, isNight(new Date()) ? { ...o, gain: 0.5 * (o.gain || 1) } : o); };
+    const listen = () => { if (voice && !opts.muted?.()) { heard = true; voice.wake(); } };
     const remember = (name) => { const o = opts.load(); o.seen = { ...(o.seen || {}), [name]: Date.now() }; opts.save(o); };
     const noPill = () => { clearTimeout(pillTimer); pill?.remove(); pill = null; };
     function askPill() {
@@ -768,7 +775,7 @@
       pill.addEventListener("click", () => { noPill(); opts.ask()(); }); document.body.append(pill); pillTimer = setTimeout(noPill, 4500);
     }
     // Everything back in its place at once; if he was up in the air he is gone, and comes back from the bar.
-    function settle() { asleep = false; alone = 0; if (pet.settle()) { hid = true; quiet = 0.9; } }
+    function settle() { asleep = false; alone = 0; voice?.hush(); if (pet.settle()) { hid = true; quiet = 0.9; } }
     function touched(x, y) {
       const now = Date.now(); pokes = pokes.filter((t) => now - t < 3500); pokes.push(now); next = Math.max(next, 5); idle = 2;
       if (pet.holding()) return pet.play(pet.acts.giveBack());
@@ -792,9 +799,9 @@
     function shy() { if (hid) { quiet = 0.9; return; } settle(); hid = true; quiet = 0.9; if (!pet.hidden()) pet.play(pet.acts.duck()); }
     function drag(e) { if (down && !down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 9) { down.moved = true; shy(); } }
     function openLent() { clearTimeout(lentTimer); const b = lent; lent = null; if (b?.isConnected) b.click(); }
-    function release(e) { if (!down) return; const d = down; down = null; if (lent) { clearTimeout(lentTimer); if (d.moved || e.type !== "pointerup") lent = null; else lentTimer = setTimeout(openLent, 350); } if (d.own && !d.moved && e.type === "pointerup") { swallow = true; touched(d.x, d.y); } }
+    function release(e) { if (!down) return; const d = down; down = null; if (lent) { clearTimeout(lentTimer); if (d.moved || e.type !== "pointerup") lent = null; else lentTimer = setTimeout(openLent, 350); } if (d.own && !d.moved && e.type === "pointerup") { swallow = true; listen(); touched(d.x, d.y); } }
     function click(e) {
-      if (swallow) { swallow = false; e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (swallow) { swallow = false; listen(); e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (lent) { e.preventDefault(); e.stopImmediatePropagation(); return openLent(); }
       if (opens) { opens = false; const fab = opts.things().fab; if (fab && !fab.contains(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); fab.click(); } }
     }
@@ -818,7 +825,7 @@
     function start() {
       if (on || faults > 2) return; on = true; last = checked = 0; hid = asleep = false; down = null; idle = later(1, 3); next = pause(0, rnd); scrolled.y = window.scrollY; EVENTS.forEach(([n, f]) => window.addEventListener(n, f, { capture: true, passive: n !== "click" })); pet.show(true); pet.play(isNight(new Date()) && pet.can("tease") ? ((asleep = true), pet.asleepAlready()) : pet.enter()); raf = requestAnimationFrame(loop);
     }
-    function stop() { if (!on) return; on = false; lent = null; cancelAnimationFrame(raf); noPill(); EVENTS.forEach(([n, f]) => window.removeEventListener(n, f, { capture: true })); pet.settle(); pet.show(false); }
+    function stop() { if (!on) return; on = false; lent = null; cancelAnimationFrame(raf); noPill(); EVENTS.forEach(([n, f]) => window.removeEventListener(n, f, { capture: true })); voice?.sleep(); if (document.hidden) heard = false; pet.settle(); pet.show(false); }
     // "Tiền đã về!" on screen: the coin falls out of that very message
     function payday(icon) { if (!on || hid || pet.holding()) return; setTimeout(() => { if (!on || hid || !icon.isConnected) return; settle(); if (hid) return; const q = icon.getBoundingClientRect(); if (q.width) pet.play(pet.acts.treasure([q.x + q.width / 2, q.y + q.height / 2])); }, 550); }
     return { start, stop, coin: payday, pet, running: () => on };

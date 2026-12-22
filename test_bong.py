@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BONG = (ROOT / "static" / "bong.js").read_text(encoding="utf-8")
 APP = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+SOUND = (ROOT / "static" / "bong-sound.js").read_text(encoding="utf-8")
 INDEX = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 
 
@@ -41,6 +42,23 @@ class BongTest(unittest.TestCase):
         # settle() sends it home before the click arrives, so the click lands on nothing: bong.js presses it itself
         self.assertIn("lent = seen", BONG)
         self.assertIn("b.click()", BONG)
+
+    def test_every_comic_word_has_its_sound(self):
+        said = {w for call in re.findall(r"\bword\([^;]*", BONG) for w in re.findall(r'"([^"#]*)"', call)} - {", "}
+        table = SOUND[SOUND.index("const SAY = {"):SOUND.index("const VOLUME")]
+        known = set(re.findall(r'"([^"]+)": "', table))
+        self.assertGreater(len(said), 50)
+        self.assertEqual(sorted(said - known), [])
+        made = set(re.findall(r"(\w+): (?:\[|key\()", SOUND[SOUND.index("const SOUNDS = {"):SOUND.index("const LEVEL")]))
+        self.assertEqual(sorted(set(re.findall(r'": "(\w+)"', table)) - made), [])
+        self.assertEqual(sorted(set(re.findall(r'\bhear\((?:n < 4 \? )?"(\w+)"', BONG)) - made - {"say"}), [])
+
+    def test_he_makes_no_noise_before_someone_touches_him(self):
+        self.assertIn("if (heard && voice && !opts.muted?.())", BONG)
+        self.assertIn("if (document.hidden) heard = false;", BONG)
+        self.assertNotRegex(SOUND, r"fetch\(|XMLHttpRequest|sendBeacon|localStorage|new Audio\(|https?://")
+        self.assertIn("ctx.suspend()", SOUND)
+        self.assertIn('session.type = "ambient"', SOUND)  # an iPhone on mute stays mute
 
     def test_no_two_movements_share_a_name(self):
         # a second `function* swing` silently replaced the racket's: every rally broke
@@ -73,7 +91,7 @@ class BongTest(unittest.TestCase):
         self.assertIn("bong_pet", monetization.FEATURE_SWITCHES)
         self.assertIn("bong", monetization.ALLOWED_EVENT_TYPES)
         self.assertIn("features?.bong_pet === true", APP)
-        self.assertEqual(sorted(set(re.findall(r'trackMonetizationEvent\("bong", ([^)]+)\)', APP))), ['sw.checked ? "on" : "off"'])
+        self.assertEqual(sorted(set(re.findall(r'trackMonetizationEvent\("bong", ([^)]+)\)', APP))), ['sound.checked ? "sound_on" : "sound_off"', 'sw.checked ? "on" : "off"'])
 
 
 if __name__ == "__main__":

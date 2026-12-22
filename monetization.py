@@ -58,7 +58,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "player_profile_open",
         "training_open",
         "training_video",
-        "bong",  # Bông dạo chơi: on / off (the switch of this phone)
+        "bong",  # Bông dạo chơi: on / off, sound_on / sound_off (the switches of this phone)
         "support_view",  # Hỏi Bông: open / toast / ans_ok / ans_no — never what was typed
         "practice_gear",  # Tư vấn → Đồ tập: open / focus / problem / item / drills / buy, and the row in Góc tập luyện
         "recycle",  # Khám phá → Tái chế: open / material / idea / video
