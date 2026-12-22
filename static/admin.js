@@ -40,6 +40,15 @@
   // Trang con (19/12/2026, mẫu D1, D4): "‹ Hôm nay" → Đổi ống cầu (each request with the
   // evidence checks; Thi đua awards wait here for approval), "‹ Số liệu" → Tính năng đang dùng.
   const ADMIN_PAGES = {
+    support: {
+      back: "Hôm nay",
+      title: "Hỗ trợ",
+      sub: () => {
+        const d = adminState.support;
+        if (!d) return "Tin gửi qua Hỏi Bông";
+        return `${d.waiting ? `${d.waiting} tin chờ trả lời · hẹn trong ${d.reply_days} ngày` : "Không có tin nào đang chờ"}${d.enabled ? "" : " · công tắc đang tắt"}`;
+      },
+    },
     tubes: {
       back: "Hôm nay",
       title: "Đổi ống cầu",
@@ -590,16 +599,17 @@
       loadShopsAdmin();
       loadPartnersAdmin();
       loadCompanyAdmin();
-      const [pro, ads, redemptions, keo, payReports, league] = await Promise.all([
+      const [pro, ads, redemptions, keo, payReports, league, support] = await Promise.all([
         adminFetch("/api/admin/pro"),
         adminFetch("/api/admin/ad-requests"),
         adminFetch("/api/admin/redemptions").catch(() => []),
         adminFetch("/api/admin/keo-reports").catch(() => ({ items: [] })),
         adminFetch("/api/admin/pay-reports").catch(() => ({ items: [] })),
         adminFetch("/api/admin/league-awards").catch(() => ({ months: [] })),
+        adminFetch("/api/admin/support").catch(() => adminState.support || null),
       ]);
       if (seq !== adminState.inboxSeq) return; // a newer load is on its way
-      Object.assign(adminState, { pro, adRequests: ads, redemptions: Array.isArray(redemptions) ? redemptions : [], keo, payReports, league });
+      Object.assign(adminState, { pro, adRequests: ads, redemptions: Array.isArray(redemptions) ? redemptions : [], keo, payReports, league, support });
       renderInbox();
     } catch (err) {
       if (err.status !== 401) showAdminError(err.message);
@@ -813,7 +823,7 @@
       payReports,
       urgent,
       later: setup.filter((t) => !t.urgent),
-      count: orders.length + tubes.length + leagueMonths.length + reports.length + payReports.length + urgent.length + chReview,
+      count: orders.length + tubes.length + leagueMonths.length + reports.length + payReports.length + urgent.length + chReview + Number(adminState.support?.waiting || 0),
     };
   }
 
@@ -850,6 +860,12 @@
     adminState.page = id;
     adminState.tubeOpen = 0;
     if (id === "usage") loadFeatureUsage();
+    if (id === "support") {
+      adminState.spTab = "open";
+      adminState.spOpen = Number(adminState.support?.items.find((t) => t.status === "open")?.id || 0);
+      adminState.spCompose = null;
+      loadSupportAdmin();
+    }
     if (id === "potential") {
       try { localStorage.setItem(PT_SEEN, "1"); } catch (_) {}
       if (!adminState.potential) loadPotential();
@@ -2672,9 +2688,226 @@
     }
   }
 
+  // ---------- Hỗ trợ (22/12/2026, mẫu TC7): what people sent through Hỏi Bông ----------
+  const SP_KIND = {
+    bug: ["Lỗi", "bug", "pink", "wait"],
+    scam: ["Lừa đảo", "scale", "mint", "bad"],
+    complaint: ["Khiếu nại", "scale", "mint", "wait"],
+    idea: ["Góp ý", "foryou", "mint", "grey"],
+    ask: ["Câu hỏi", "rulebook", "mint", "grey"],
+  };
+  const SP_TABS = [["open", "Chờ trả lời"], ["answered", "Đã trả lời"], ["done", "Xong"]];
+  const spBlobs = new Map();
+  const spDrafts = {}; // what is being typed survives a reload of the inbox
+  const spOneLine = (t) => String(t.messages[0]?.text || "").replace(/\s+/g, " ").trim();
+  const spWho = (t) => `${t.name ? `${t.name} · ` : ""}${t.group_id ? `nhóm số ${Number(t.group_id)}` : "Một máy ngoài nhóm"} · ${relativeTime(t.updated_at).toLowerCase()}`;
+  const spText = (s) => escapeHtml(s).replace(/\n/g, "<br>");
+
+  async function loadSupportAdmin() {
+    try {
+      adminState.support = await adminFetch("/api/admin/support");
+      renderAdminBadge();
+      if (adminState.page === "support") renderAdminPage();
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+  }
+
+  function supportJobRowHtml() {
+    const d = adminState.support;
+    if (!d || (!d.enabled && !d.items.length)) return "";
+    const late = d.items.filter((t) => t.late).length;
+    const scam = d.items.filter((t) => t.status === "open" && t.kind === "scam").length;
+    const sub = !d.waiting ? "Không có tin nào đang chờ" : [scam && `${scam} báo lừa đảo`, late && `${late} tin quá ${d.reply_days} ngày`].filter(Boolean).join(" · ") || spOneLine(d.items[0]);
+    return `<div class="ag-jobs ag-sp-job"><button type="button" class="ag-job ag-job-main" data-admin-page="support"><span class="ag-job-ico is-mint"><img src="/static/img/bong/mat-tai-nghe.svg" alt="" width="32" height="32" /></span>
+      <span class="ag-job-text"><b>${d.waiting ? `Hỗ trợ · ${d.waiting} tin chờ trả lời` : "Hỗ trợ"}</b><small>${escapeHtml(sub)}</small></span><span class="ag-job-chev" aria-hidden="true">›</span></button></div>`;
+  }
+
+  function supportItemHtml(t) {
+    const [label, icon, tone, tag] = SP_KIND[t.kind] || SP_KIND.ask;
+    const open = adminState.spOpen === t.id;
+    const head = `<button type="button" class="ag-job ag-job-main" data-sp-open="${t.id}" aria-expanded="${open}"><span class="ag-job-ico is-${tone}">${iconImg(icon)}</span>
+      <span class="ag-job-text"><b>${escapeHtml(spOneLine(t))}</b><small${t.late ? ' class="is-late"' : ""}>${escapeHtml(spWho(t))}${t.late ? " · quá hẹn" : ""}</small></span><span class="ag-tag is-${tag}">${label}</span></button>`;
+    if (!open) return head;
+    const facts = [t.info, t.photo && "có 1 ảnh"].filter(Boolean).join(" · ");
+    const talk = t.messages.length > 1 || spOneLine(t).length > 34
+      ? `<div class="ag-sp-talk">${t.messages.map((m) => `<p class="${m.who === "team" ? "is-team" : ""}"><small>${m.who === "team" ? "Bạn" : escapeHtml(t.name || "Người gửi")} · ${m.at.slice(8, 10)}/${m.at.slice(5, 7)} ${m.at.slice(11, 16)}</small>${spText(m.text)}</p>`).join("")}</div>`
+      : "";
+    const picker = adminState.spPick === t.id
+      ? `<div class="ag-sp-pick">${[...adminState.support.answers.map((x) => ({ q: x.question, a: x.answer })), ...adminState.support.ready]
+          .map((x, i) => `<button type="button" data-sp-use="${i}">${escapeHtml(x.q)}</button>`).join("")}</div>`
+      : "";
+    return `${head}<div class="ag-sp-open">
+      ${facts ? `<p class="ag-sp-facts">${escapeHtml(facts)}</p>` : ""}
+      ${t.photo ? `<img class="ag-sp-photo" data-sp-photo="${t.id}" alt="Ảnh người gửi kèm" />` : ""}
+      ${talk}
+      ${t.about ? `<button type="button" class="ag-pill" data-sp-group="${Number(t.about.id)}">Xem nhóm bị nhắc tới: ${escapeHtml(t.about.name)} · số ${Number(t.about.id)}</button>` : ""}
+      <textarea id="ag-sp-text" data-sp-draft="${t.id}" rows="3" maxlength="1500" placeholder="Viết câu trả lời" aria-label="Câu trả lời">${escapeHtml(spDrafts[t.id] || "")}</textarea>
+      <div class="ag-sp-act"><button type="button" class="ag-pill" data-sp-pick="${t.id}" aria-expanded="${adminState.spPick === t.id}">Câu soạn sẵn</button><i></i>
+        <button type="button" class="ag-pill${t.kind === "bug" ? "" : " ag-go"}" data-sp-send="${t.id}">Gửi</button>${t.kind === "bug" ? `<button type="button" class="ag-pill ag-go" data-sp-send="${t.id}" data-fixed="1">Gửi · Đã sửa</button>` : ""}</div>
+      ${picker}
+      ${t.status === "open" ? `<button type="button" class="ag-sp-link" data-sp-close="${t.id}">Đóng, không trả lời</button>` : ""}
+    </div>`;
+  }
+
+  function supportComposeHtml(c) {
+    return `<div class="ag-sp-open"><label>Câu hỏi<input id="ag-sp-q" maxlength="200" value="${escapeHtml(c.question)}" /></label>
+      <label>Câu trả lời của Bông<textarea id="ag-sp-a" rows="4" maxlength="1500">${escapeHtml(c.answer)}</textarea></label>
+      <p class="ag-sp-facts">Bông dùng đúng câu này cho mọi người hỏi giống vậy, nên đừng ghi tên hay chuyện riêng của ai.</p>
+      <div class="ag-sp-act"><button type="button" class="ag-pill" data-sp-compose-off>Thôi</button><i></i><button type="button" class="ag-pill ag-go" data-sp-save>Lưu cho Bông</button></div></div>`;
+  }
+
+  function supportPageHtml() {
+    const d = adminState.support;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const tab = adminState.spTab || "open";
+    const list = d.items.filter((t) => t.status === tab);
+    const c = adminState.spCompose;
+    const none = { open: "Không có tin nào đang chờ. Tin mới sẽ hiện ở đây và ở số đỏ trên Hôm nay.", answered: "Chưa có tin nào đang chờ người gửi trả lời lại.", done: "Chưa có tin nào xong." }[tab];
+    const row = (title, sub, btns) => `<div class="ag-job"><span class="ag-job-text"><b>${escapeHtml(title)}</b><small>${escapeHtml(sub)}</small></span>${btns}</div>`;
+    return `<div class="ag-subpage ag-sp">
+      <div class="ag-sp-seg" role="tablist">${SP_TABS.map(([k, label]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="${tab === k ? "is-on" : ""}" data-sp-tab="${k}">${label}${k === "open" && d.waiting ? ` ${d.waiting}` : ""}</button>`).join("")}</div>
+      ${list.length ? `<div class="ag-jobs">${list.map(supportItemHtml).join("")}</div>` : `<p class="ag-note">${none}</p>`}
+      ${tab !== "open" && list.length ? `<p class="ag-job-foot">${tab === "answered" ? "Người gửi không trả lời lại trong 14 ngày thì tin tự chuyển sang Xong." : `Chữ và ảnh tự xoá sau ${d.keep_days} ngày kể từ khi xong.`}</p>` : ""}
+      ${d.misses.length ? `<h3 class="ag-section-title">Câu Bông chưa trả lời được, 30 ngày</h3><div class="ag-jobs">${d.misses
+        .map((m, i) => row(m.text, `${m.n} người hỏi`, `<button type="button" class="ag-job-pill" data-sp-miss="${i}">Soạn câu trả lời</button>`) + (c && c.miss === i ? supportComposeHtml(c) : ""))
+        .join("")}</div>` : ""}
+      <h3 class="ag-section-title">Câu bạn soạn cho Bông${d.answers.length ? ` · ${d.answers.length}` : ""}</h3>
+      <div class="ag-jobs">${d.answers
+        .map((x) => row(x.question, x.answer.replace(/\s+/g, " "), `<button type="button" class="ag-job-pill" data-sp-edit="${x.id}">Sửa</button><button type="button" class="ag-job-pill" data-sp-del="${x.id}">Xoá</button>`) + (c && c.id === x.id ? supportComposeHtml(c) : ""))
+        .join("")}
+        ${c && c.miss == null && !c.id ? supportComposeHtml(c) : `<button type="button" class="ag-job ag-job-main ag-sp-add" data-sp-new><span class="ag-job-text"><b>+ Soạn câu mới</b><small>${d.ready.length} câu có sẵn đã nằm trong app</small></span></button>`}</div>
+    </div>`;
+  }
+
+  function supportPhotos() {
+    document.querySelectorAll("img[data-sp-photo]").forEach(async (img) => {
+      const id = img.dataset.spPhoto;
+      try {
+        if (!spBlobs.has(id)) {
+          const res = await fetch(`/api/admin/support/${id}/photo`, { credentials: "same-origin", headers: { "X-SmashPay-Admin": "1" } });
+          if (!res.ok) return img.remove();
+          spBlobs.set(id, URL.createObjectURL(await res.blob()));
+        }
+        img.src = spBlobs.get(id);
+      } catch (_) {
+        img.remove();
+      }
+    });
+  }
+
+  async function supportSave(btn, url, options, done) {
+    btn.disabled = true;
+    showAdminError("");
+    try {
+      adminState.support = await adminFetch(url, options);
+      if (done) showToast(done, "ok");
+      renderAdminBadge();
+      return true;
+    } catch (err) {
+      btn.disabled = false;
+      if (err.status === 404) loadSupportAdmin(); // the person deleted it meanwhile
+      if (err.status !== 401) showAdminError(err.message);
+      return false;
+    }
+  }
+
+  function onSupportAdminClick(e) {
+    if (adminState.page !== "support") return false;
+    const hit = (name) => e.target.closest(`[data-sp-${name}]`);
+    let b;
+    const draw = () => renderAdminPage();
+    if ((b = hit("group"))) return void (setAdminTab("groups") && openAdminGroup(b.dataset.spGroup));
+    if ((b = hit("tab"))) {
+      adminState.spTab = b.dataset.spTab;
+      adminState.spOpen = 0;
+      return draw();
+    }
+    if ((b = hit("open"))) {
+      const id = Number(b.dataset.spOpen);
+      adminState.spOpen = adminState.spOpen === id ? 0 : id;
+      adminState.spPick = 0;
+      return draw();
+    }
+    if ((b = hit("pick"))) {
+      const id = Number(b.dataset.spPick);
+      adminState.spPick = adminState.spPick === id ? 0 : id;
+      return draw();
+    }
+    if ((b = hit("use"))) {
+      const d = adminState.support;
+      const all = [...d.answers.map((x) => x.answer), ...d.ready.map((x) => x.a)];
+      spDrafts[adminState.spPick] = all[Number(b.dataset.spUse)];
+      adminState.spPick = 0;
+      draw();
+      document.getElementById("ag-sp-text")?.focus();
+      return;
+    }
+    if ((b = hit("send"))) {
+      const id = Number(b.dataset.spSend);
+      const text = (document.getElementById("ag-sp-text")?.value || "").trim();
+      if (!text) return document.getElementById("ag-sp-text")?.focus();
+      const body = JSON.stringify({ text, fixed: Boolean(b.dataset.fixed) });
+      return void supportSave(b, `/api/admin/support/${id}/reply`, { method: "POST", body }, "Đã gửi. Người đó thấy ở chuông khi mở app.").then((ok) => {
+        if (!ok) return;
+        delete spDrafts[id];
+        adminState.spOpen = 0;
+        draw();
+      });
+    }
+    if ((b = hit("close"))) {
+      if (!confirm("Đóng tin này mà không trả lời? Người gửi chỉ thấy tin đã xong.")) return;
+      return void supportSave(b, `/api/admin/support/${Number(b.dataset.spClose)}/close`, { method: "POST" }, "Đã đóng tin").then((ok) => ok && draw());
+    }
+    if ((b = hit("miss"))) {
+      adminState.spCompose = { miss: Number(b.dataset.spMiss), question: adminState.support.misses[Number(b.dataset.spMiss)].text, answer: "" };
+      return draw();
+    }
+    if (hit("new")) {
+      adminState.spCompose = { question: "", answer: "" };
+      return draw();
+    }
+    if ((b = hit("edit"))) {
+      const x = adminState.support.answers.find((y) => y.id === Number(b.dataset.spEdit));
+      adminState.spCompose = { ...x };
+      return draw();
+    }
+    if (hit("compose-off")) {
+      adminState.spCompose = null;
+      return draw();
+    }
+    if ((b = hit("save"))) {
+      const c = adminState.spCompose;
+      const body = JSON.stringify({ id: c.id || null, question: document.getElementById("ag-sp-q").value, answer: document.getElementById("ag-sp-a").value });
+      return void supportSave(b, "/api/admin/support/answers", { method: "POST", body }, "Đã lưu. Lần sau có người hỏi, Bông tự trả lời.").then((ok) => {
+        if (!ok) return;
+        adminState.spCompose = null;
+        draw();
+      });
+    }
+    if ((b = hit("del"))) {
+      if (!confirm("Xoá câu này? Bông sẽ không trả lời câu đó nữa.")) return;
+      return void supportSave(b, `/api/admin/support/answers/${Number(b.dataset.spDel)}`, { method: "DELETE" }, "Đã xoá câu").then((ok) => ok && draw());
+    }
+    return false;
+  }
+
+  document.addEventListener("input", (e) => {
+    if (e.target.dataset?.spDraft) spDrafts[e.target.dataset.spDraft] = e.target.value;
+    const c = adminState.spCompose;
+    if (c && e.target.id === "ag-sp-q") c.question = e.target.value;
+    if (c && e.target.id === "ag-sp-a") c.answer = e.target.value;
+  });
+
   function renderTodoPanel() {
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
+    if (adminState.page === "support") {
+      panel.innerHTML = supportPageHtml();
+      updateAdminHeading();
+      supportPhotos();
+      return;
+    }
     if (["tubes", "challenge", "groupbuy", "courts", "shops", "partners", "pages", "company", "courtphotos"].includes(adminState.page)) {
       panel.innerHTML =
         adminState.page === "tubes"
@@ -2702,6 +2935,7 @@
     // "Chờ bạn" heads the orders; with none, each kind of job below carries its own count.
     panel.innerHTML = `${orders.length ? `<h3 class="ag-section-title">Chờ bạn · ${orders.length}</h3>` : ""}
       ${orders.map((o) => orderCardHtml(o, true)).join("")}
+      ${supportJobRowHtml()}
       ${!count ? '<p class="ag-note">Không còn việc nào đang chờ. Đơn mới và báo cáo sẽ hiện ở đây.</p>' : ""}
       ${tubes.length || leagueMonths.length ? giftsRowHtml(tubes, leagueMonths) : ""}
       ${payReports.length ? `<h3 class="ag-section-title">Trang trả tiền bị báo cáo · ${payReports.length}</h3>${plainAdminText(payReportCardsHtml(payReports))}` : ""}
@@ -3442,7 +3676,7 @@
       case "sports":
         return cfg.features?.multi_sport === true ? "Đang bật · nhóm chọn được Pickleball" : "Đang tắt · chỉ có cầu lông";
       case "features": {
-        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees", "advisor_feed", "advisor_images", "market_report", "passport", "challenge", "referral_gift", "shuttle_points", "khai_xuan_pro", "court_partners", "shop_partners", "partner_pages", "company_plan"];
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees", "advisor_feed", "advisor_images", "market_report", "passport", "challenge", "referral_gift", "shuttle_points", "khai_xuan_pro", "court_partners", "shop_partners", "partner_pages", "company_plan", "support_chat"];
         const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
         return `${on}/${keys.length} đang bật`;
       }
@@ -4762,6 +4996,7 @@
           ["shop_partners", "Shop đối tác (KiotViet)", "Shop gần sân nối kho KiotViet, người chơi giữ hàng rồi tới lấy. Như sân: nhiều khả năng là sàn trung gian TMĐT (Luật 122/2025), và phải xem điều khoản API của KiotViet trước khi bật. Tắt: không ai thấy shop, không đọc kho KiotViet."],
           ["partner_pages", "Trang nhà phân phối / nhà tài trợ", "Nhà phân phối (Mua chung cầu) và nhà tài trợ (Thử thách tháng) đăng nhập xem đơn / mã quà của mình. Tắt: chỉ chủ web xem ở trang quản trị như cũ."],
           ["company_plan", "Gói doanh nghiệp", "Công ty trả gói cho CLB của nhân viên, phòng nhân sự xem báo cáo buổi chơi của người đã đồng ý. Cần hộ kinh doanh hoặc công ty để xuất hoá đơn trước khi bán. Tắt: không ai thấy gói này."],
+          ["support_chat", "Hỏi Bông (trò chuyện hỗ trợ)", "Người chơi hỏi cách dùng, báo lỗi, góp ý, khiếu nại. Bông trả lời bằng câu soạn sẵn; câu chưa có thì chuyển cho bạn ở <strong>Hôm nay → Hỗ trợ</strong>, app hẹn người chơi là thường trả lời trong 2 ngày. Bật khi bạn sẵn sàng trả lời. Tắt: không ai gửi thêm được, người đã gửi vẫn đọc được câu trả lời."],
           ["host_login", "Bắt host đăng nhập (Zalo / Facebook / Google)", "Chỉ bật sau khi đã đăng ký app với Zalo / Meta / Google và điền khóa ở biến môi trường máy chủ (xem tài liệu bàn giao, Đợt 7). Bật thì: tạo nhóm mới cần đăng nhập; nhóm nào host đã đăng nhập 1 lần thì việc của host (sửa buổi, đánh dấu đã thu, cài đặt) cần đăng nhập — máy chủ nhóm chưa đăng nhập tạm thành máy thành viên. Nhóm cũ chưa ai đăng nhập vẫn chạy như cũ. Người chơi không bao giờ phải đăng nhập để trả tiền."],
         ]
           .map(
@@ -5432,6 +5667,7 @@
       const page = e.target.closest("[data-admin-page]");
       if (page) return openAdminPage(page.dataset.adminPage);
       if (e.target.closest("[data-admin-page-back]")) return closeAdminPage();
+      if (onSupportAdminClick(e) !== false) return;
       if (onCourtsAdminClick(e) !== false) return;
       if (onShopsAdminClick(e) !== false) return;
       if (onPartnersAdminClick(e) !== false) return;

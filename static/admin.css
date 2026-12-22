@@ -584,3 +584,38 @@ html[data-theme="dark"] #admin-shell .ag-pt-bar.dim > i { background: rgba(255, 
 #admin-shell .ag-pt-why { margin: 6px 14px 12px; padding: 10px 12px; border-radius: 14px; background: var(--mint-bg); color: var(--mint-text); font-size: 12.5px; line-height: 1.45; }
 #admin-shell .ag-pt-why b { font-weight: 800; }
 #admin-shell .ag-pt-none { margin: 0; padding: 6px 14px 14px; font-size: 13px; color: var(--text-2); }
+
+/* Hỗ trợ (22/12/2026, mẫu TC7) */
+#admin-shell .ag-sp-job { margin: 12px 0 14px; }
+#admin-shell .ag-job-ico.is-pink { background: var(--pink-bg); }
+#admin-shell .ag-tag.is-bad { background: var(--pink-bg); color: var(--money-red); }
+#admin-shell .ag-tag.is-grey { background: var(--chip, rgba(15, 40, 35, .06)); color: var(--text-2); }
+#admin-shell .ag-sp-seg { display: flex; padding: 4px; margin: 0 0 12px; border-radius: 999px; background: var(--glass); }
+#admin-shell .ag-sp-seg button { flex: 1; min-height: 38px; border: 0; border-radius: 999px; background: none; color: var(--text-2); font: inherit; font-size: 14px; font-weight: 700; white-space: nowrap; }
+#admin-shell .ag-sp-seg button.is-on { background: var(--ag-group); color: var(--text); box-shadow: 0 4px 12px -6px rgba(18, 52, 45, .4); }
+#admin-shell .ag-sp-job .ag-job-ico { background: none; }
+#admin-shell .ag-job-text small.is-late { color: var(--money-red); }
+#admin-shell .ag-sp .ag-jobs .ag-job:not(:has(.ag-job-ico)) .ag-job-text b { white-space: normal; }
+#admin-shell .ag-sp button.ag-job .ag-job-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#admin-shell .ag-sp .ag-jobs > .ag-job + .ag-job::before { left: 14px; }
+#admin-shell .ag-sp-open { display: grid; gap: 10px; padding: 12px 14px 14px; border-top: 1px solid var(--hair); }
+#admin-shell .ag-sp-open + .ag-job { border-top: 1px solid var(--hair); }
+#admin-shell .ag-sp-open > * { min-width: 0; margin: 0; }
+#admin-shell .ag-sp-open > .ag-pill { justify-self: start; max-width: 100%; white-space: normal; text-align: left; }
+#admin-shell .ag-sp-open label { font-size: 12.5px; font-weight: 700; color: var(--text-2); }
+#admin-shell .ag-sp-open textarea, #admin-shell .ag-sp-open input { display: block; width: 100%; margin-top: 4px; padding: 11px 14px; border: 1.5px solid var(--hair); border-radius: 16px; box-sizing: border-box; font: inherit; font-size: 16px; font-weight: 500; line-height: 1.4; resize: vertical; }
+#admin-shell .ag-sp-open textarea:focus, #admin-shell .ag-sp-open input:focus { border-color: var(--accent); outline: 0; }
+#admin-shell .ag-sp-facts { font-size: 12.5px; line-height: 1.4; color: var(--text-2); }
+#admin-shell .ag-sp-photo { justify-self: start; width: auto; max-width: 100%; min-height: 60px; max-height: 420px; border-radius: 14px; border: 1px solid var(--hair); }
+#admin-shell .ag-sp-talk { display: grid; gap: 8px; }
+#admin-shell .ag-sp-talk p { margin: 0; padding: 9px 12px; border-radius: 14px; background: var(--chip, rgba(15, 40, 35, .06)); font-size: 14.5px; line-height: 1.45; overflow-wrap: anywhere; }
+#admin-shell .ag-sp-talk p.is-team { background: var(--sky-bg); }
+#admin-shell .ag-sp-talk small { display: block; font-size: 11.5px; font-weight: 650; color: var(--text-2); }
+#admin-shell .ag-sp-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#admin-shell .ag-sp-act > i { flex: 1; }
+#admin-shell .ag-sp-open .ag-pill:not(.ag-go) { border: 1.5px solid var(--hair); background: none; }
+#admin-shell .ag-sp-pick { display: grid; max-height: 260px; overflow-y: auto; border: 1px solid var(--hair); border-radius: 16px; }
+#admin-shell .ag-sp-pick button { padding: 11px 14px; border: 0; border-bottom: 1px solid var(--hair); background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; text-align: left; }
+#admin-shell .ag-sp-pick button:last-child { border-bottom: 0; }
+#admin-shell .ag-sp-link { justify-self: start; padding: 4px 0; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+#admin-shell .ag-sp-add b { color: var(--accent-text); }

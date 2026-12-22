@@ -35,6 +35,7 @@ from api import (
     routes_court_photos,
     routes_court_schedule,
     routes_potential,
+    routes_support,
     routes_admin_session,
     routes_auth,
     routes_items,
@@ -103,10 +104,12 @@ async def lifespan(_: FastAPI):
     shops = asyncio.create_task(routes_shops.sync_loop()) if os.environ.get("SMASHPAY_SHOP_SYNC", "on").lower() != "off" else None
     # Đợt 3 (ST7, ST8): courts' schedules every 5 minutes, posting — does nothing while court_partners is off.
     courts = asyncio.create_task(routes_court_schedule.schedule_loop()) if os.environ.get("SMASHPAY_COURT_SCHEDULE", "on").lower() != "off" else None
+    # Hỏi Bông: finished messages and their pictures are deleted after 90 days, visitors or not.
+    support = asyncio.create_task(routes_support.sweep_loop())
     try:
         yield
     finally:
-        for task in (reminders, feed, shops, courts):
+        for task in (reminders, feed, shops, courts, support):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -208,6 +211,7 @@ for module in (
     routes_court_photos,
     routes_court_schedule,
     routes_potential,
+    routes_support,
 ):
     app.include_router(module.router)
 

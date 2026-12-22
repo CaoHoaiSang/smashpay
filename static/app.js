@@ -475,7 +475,7 @@ const TOAST_OK = /^(✅|Đã|Lưu|Copy|Đã copy|Xong|Tiền đã về)/i;
 const TOAST_BAD = /^(Lỗi|Có lỗi|Mất mạng|Không (thể|được|lưu|tải|kết nối|gửi|đủ|tìm|mở|chép)|Chưa (lưu|gửi|tải|chép|mở) được|Failed to fetch|Load failed|NetworkError)/i;
 // The message api() last threw: showToast(err.message) then shows it as an error (or as info for
 // "máy khác vừa sửa") without every catch block saying so.
-const lastApiError = { msg: "", kind: "", at: 0 };
+const lastApiError = { msg: "", kind: "", at: 0, fault: false };
 
 // Thông báo nổi (Kiểu 2, 19/12/2026): one glass capsule under the island, one colour per kind.
 const TOAST_ICONS = {
@@ -524,6 +524,20 @@ function showToast(msg, kind) {
     body.append(sub);
   }
   el.append(ico, body);
+  // TC1: the app itself failed → "Báo lỗi" right there (Hỏi Bông).
+  const report = type === "bad" && supportToastFits(text);
+  el.classList.toggle("has-act", report);
+  if (report) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-act";
+    btn.textContent = "Báo lỗi";
+    btn.addEventListener("click", () => {
+      hideToast();
+      openSupport({ kind: "bug", error: text }, "toast");
+    });
+    el.append(btn);
+  }
   el.classList.remove("hidden", "is-leaving");
   // replay the grow each time, also when a toast replaces the one on screen
   el.style.animation = "none";
@@ -532,7 +546,7 @@ function showToast(msg, kind) {
   clearTimeout(showToast._t);
   clearTimeout(showToast._h);
   // an error stays a little longer: it usually asks you to do something
-  showToast._t = setTimeout(hideToast, type === "bad" ? 4000 : 2600);
+  showToast._t = setTimeout(hideToast, report ? 8000 : type === "bad" ? 4000 : 2600);
 }
 
 function hideToast() {
@@ -613,6 +627,7 @@ async function api(url, options = {}) {
     lastApiError.msg = String((err && err.message) || "").trim();
     lastApiError.kind = err && err.conflict ? "info" : "bad";
     lastApiError.at = Date.now();
+    lastApiError.fault = Number(err && err.status) >= 500; // the app broke, not "you may not do this"
     throw err;
   }
 }
@@ -666,7 +681,7 @@ async function apiCall(url, options = {}) {
       const err = await res.json();
       msg = errorDetail(err, msg);
     } catch (_) {}
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   return res.json();
 }
@@ -2536,6 +2551,7 @@ function bellItems() {
   items.push(...leaderBellItems());
   items.push(...fundBellItems());
   if (typeof courtPhotoBellItems === "function") items.push(...courtPhotoBellItems());
+  items.push(...supportBellItems());
   items.push(...gearBellItems(), ...bodyBellItems(), ...shareDataBellItems());
   (noticeState.list || []).forEach((n) => {
     const section = bellSectionOf(n);
@@ -21048,6 +21064,7 @@ async function loadMonetizationConfig() {
     state.monetization = fresh;
     renderMonetizationUi();
     renderCreateSportPick();
+    document.querySelector(".gate-help")?.classList.toggle("hidden", !supportOn());
     // 20/12/2026 (chủ web): turning Pickleball off hides every Cầu lông · Pickleball switch, also on a
     // phone that kept the app open; a pickleball game on the board ends there (the sport is gone).
     const sportsChanged = !first && sportsBefore !== multiSportOn();
@@ -22080,6 +22097,7 @@ document.addEventListener("click", (e) => {
 
 function checkAdvisorHash() {
   const hash = window.location.hash;
+  if (hash === "#hoi-bong") return void openSupport({}, "link");
   if (!(hash in ADVISOR_HASHES)) return;
   // Clear the hash so the same shared link opens the advisor again next time.
   try {
@@ -31436,6 +31454,7 @@ function openPfMore() {
   if (!loginState.account) {
     // T1: a phone that is not logged in — log in (optional) + this phone's settings
     document.getElementById("pfs-body").innerHTML = `${head}
+    ${supportRowsHtml()}
     ${
       !loginAvailable()
         ? ""
@@ -31453,6 +31472,7 @@ function openPfMore() {
   }
   document.getElementById("pfs-body").innerHTML = `
     ${head}
+    ${supportRowsHtml()}
     <div class="sf-h">Tài khoản</div>
     <div class="sf-group">
       <div class="sf-row"><span class="sf-ic pfm-mark">${mark}</span><span class="sf-lbl"><b>${escapeHtml(acc.name || profileState.data?.name || "Bạn")}</b>
@@ -31503,6 +31523,8 @@ function onPfmClick(el) {
   if (what === "logout") return void logoutLogin();
   if (what === "delete") return void deleteLoginAccount();
   closeModal("modal-pf-story");
+  if (what === "support") return openSupport({}, "settings");
+  if (what === "support-sent") return openSupport({ ticket: Number(el.dataset.ticket) || 0, view: "tickets" }, "settings");
   if (what === "add-login") openLogin("add");
   else if (what === "login") openLogin("me");
   else if (what === "install") {
@@ -43084,3 +43106,125 @@ function courtPhotoSub(ph) {
   if ((ph.old || []).length) parts.push(`${ph.old.length} ảnh sắp quá 90 ngày`);
   return parts.join(" · ");
 }
+
+// ----- Hỏi Bông (22/12/2026, mockups TC1–TC6 the owner approved): the support chat -----
+// The chat itself is static/support.js, fetched the first time it is opened. Here: the ways in
+// (Cài đặt của bạn, "Báo lỗi" on a failed toast, the gate, #hoi-bong) and the answer in the bell.
+// No floating bubble: it would sit on top of the money. Behind features.support_chat; a phone
+// that already sent something keeps its way back to the answer when the switch goes off.
+const SUPPORT_KEY = "smashpay.support"; // "1" once this phone sent a message
+const supportState = { tickets: [], at: 0, script: null };
+
+function supportOn() {
+  return state.monetization?.features?.support_chat === true;
+}
+
+function supportSent() {
+  try {
+    return localStorage.getItem(SUPPORT_KEY) === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+function supportToastFits(text) {
+  if (!supportOn() || navigator.onLine === false || location.pathname.startsWith("/quan-tri")) return false;
+  if (!document.getElementById("modal-support")?.classList.contains("hidden")) return false;
+  if (lastApiError.msg && text === lastApiError.msg && Date.now() - lastApiError.at < 8000) return lastApiError.fault;
+  return /^(Lỗi|Có lỗi|Không (lưu|tải|gửi) được|Chưa (lưu|gửi|tải) được)/i.test(text);
+}
+
+function injectSupportScript(retry) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `/static/support.js?v=${encodeURIComponent(APP_ASSET_VERSION)}${retry ? `&r=${Date.now()}` : ""}`;
+    script.onload = () => (window.SmashSupport ? resolve(window.SmashSupport) : reject(new Error("bad")));
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("net"));
+    };
+    document.head.appendChild(script);
+  });
+}
+
+function openSupport(opts = {}, source = "") {
+  trackMonetizationEvent("support_view", source || "open");
+  const body = document.getElementById("hb-body");
+  if (!window.SmashSupport && body) body.innerHTML = `<p class="hb-note" role="status">Đang gọi Bông…</p>`;
+  openModal("modal-support");
+  if (!supportState.script)
+    supportState.script = injectSupportScript(false).catch(() => new Promise((r) => setTimeout(r, 700)).then(() => injectSupportScript(true)));
+  supportState.script
+    .then((chat) => chat.open(opts))
+    .catch(() => {
+      supportState.script = null;
+      if (body)
+        body.innerHTML = `<div class="hb-m"><div class="hb-b">Chưa mở được Hỏi Bông. Bạn xem lại mạng rồi thử lại nhé.</div></div><div class="hb-pills"><button type="button" class="btn btn-sm btn-primary" id="hb-again">Thử lại</button><button type="button" class="btn btn-sm btn-secondary" data-close-modal="modal-support">Đóng</button></div>`;
+      document.getElementById("hb-again")?.addEventListener("click", () => openSupport(opts, source));
+    });
+}
+
+// Every answer of the server carries this phone's messages: keep them for the bell and settings.
+function setSupportTickets(list) {
+  supportState.tickets = Array.isArray(list) ? list : [];
+  supportState.at = Date.now();
+  try {
+    if (supportState.tickets.length) localStorage.setItem(SUPPORT_KEY, "1");
+    else localStorage.removeItem(SUPPORT_KEY);
+  } catch (_) {}
+  renderBellBadge();
+}
+
+function loadSupportMine() {
+  if (!supportSent() || Date.now() - supportState.at < 5 * 60 * 1000) return;
+  supportState.at = Date.now();
+  fetch("/api/support/mine", { headers: { "X-Device-Key": signupDeviceKey() } })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => data && setSupportTickets(data.tickets))
+    .catch(() => {});
+}
+
+const SUPPORT_KIND = { ask: "Câu hỏi", bug: "Báo lỗi", idea: "Góp ý", complaint: "Khiếu nại", scam: "Báo lừa đảo" };
+
+function supportBellItems() {
+  loadSupportMine();
+  return supportState.tickets
+    .filter((t) => t.unread)
+    .map((t) => ({
+      section: "todo",
+      counts: true,
+      icon: "chat-blue",
+      tone: "sky",
+      label: `SmashPay trả lời ${SUPPORT_KIND[t.kind].toLowerCase()} của bạn`,
+      sub: t.messages[t.messages.length - 1]?.text || "",
+      run: () => openSupport({ ticket: t.id }, "bell"),
+    }));
+}
+
+// TC1: the first box of "Cài đặt của bạn".
+function supportRowsHtml() {
+  loadSupportMine();
+  const mine = supportState.tickets;
+  if (!supportOn() && !mine.length) return "";
+  const t = mine.find((x) => x.unread) || mine[0];
+  const chip = !t ? "" : t.status === "open" ? ["Chờ trả lời", "warn"] : t.status === "done" ? ["Xong", "grey"] : t.fixed ? ["Đã sửa", "ok"] : ["Có trả lời", "ok"];
+  return `<div class="sf-h">Cần giúp?</div>
+    <div class="sf-group">
+      <button type="button" class="sf-row sf-tap hb-ask" data-pfm="support"><img class="hb-pic" src="/static/img/bong/mat-tai-nghe.svg" alt="" />
+        <span class="sf-lbl"><b>Hỏi Bông</b><small>Hỏi cách dùng, báo lỗi, góp ý, khiếu nại</small></span><span class="sf-chev" aria-hidden="true">›</span></button>
+      ${
+        t
+          ? `<button type="button" class="sf-row sf-tap" data-pfm="support-sent" data-ticket="${mine.length === 1 || t.unread ? Number(t.id) : 0}">
+              <span class="sf-lbl"><b>Tin đã gửi</b><small>${SUPPORT_KIND[t.kind]} hôm ${shortDateVi(String(t.at).slice(0, 10))}${mine.length > 1 ? ` · ${mine.length} tin` : ""}</small></span>
+              <span class="hb-chip is-${chip[1]}">${chip[0]}</span></button>`
+          : ""
+      }
+    </div>`;
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-open-support]");
+  if (!btn) return;
+  e.preventDefault();
+  openSupport({}, btn.dataset.openSupport);
+});

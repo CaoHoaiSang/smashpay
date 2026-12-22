@@ -58,6 +58,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "player_profile_open",
         "training_open",
         "training_video",
+        "support_view",  # Hỏi Bông: open / toast / ans_ok / ans_no — never what was typed
         "practice_gear",  # Tư vấn → Đồ tập: open / focus / problem / item / drills / buy, and the row in Góc tập luyện
         "recycle",  # Khám phá → Tái chế: open / material / idea / video
         "court_find",  # Đợt 3 (SS3, 20/12/2026): Khám phá → Sân trống / Tìm sân trống — open, filters, a court picked
@@ -730,6 +731,9 @@ FEATURE_SWITCHES = (
     # Đợt 3: company plan — a company pays for its employees' club (DN1–DN5); off until
     # SmashPay can issue invoices (household business or company).
     "company_plan",
+    # 22/12/2026: Hỏi Bông, the support chat (api/routes_support.py). Off until the owner is ready
+    # to answer: the chat promises a person replies within support.REPLY_DAYS.
+    "support_chat",
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 # Bank apps the "Mở app ngân hàng" picker offers, most used first. Taken from VietQR's own
