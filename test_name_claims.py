@@ -197,7 +197,7 @@ def test_after_the_yes_only_that_person_changes_the_account():
         row = _member(host, owner, ids["Hoàng"])
         assert row["account_no"] == BANK_B["account_no"] and row["bank_changed_by"] == "Hoàng (chính chủ)"
         text = _log_text(host, owner)
-        assert "Trần Minh Hoàng (h•••g@gmail.com) là Hoàng: host đã duyệt" in text
+        assert "Trần Minh Hoàng (h•••g@gmail.com) là Hoàng: đã được duyệt" in text
         assert "Hoàng xác nhận tài khoản nhận tiền là của mình" in text
         assert "Đổi tài khoản nhận tiền của Hoàng: MB ••••0001 → VCB ••••0002" in text
         # The person holds one name: another needs "Không phải tôi" first.
@@ -317,7 +317,7 @@ def test_a_host_phone_is_its_own_yes_but_not_over_someone_elses_name():
         _login(host, "code-host", tokens=[owner])
         mine = _claim(host, owner, ids["Bình"]).json()["mine"]
         assert mine["status"] == "approved"
-        assert "Anh Sang (s•••g@gmail.com) tự nhận là Bình (máy host)" in _log_text(host, owner)
+        assert "Anh Sang (s•••g@gmail.com) tự nhận là Bình (máy Trưởng nhóm)" in _log_text(host, owner)
         hoang, token = _phone(owner, group, "Máy Hoàng", "code-hoang")
         assert _claim(hoang, token, ids["Hoàng"]).status_code == 201
         _approve(host, owner, ids["Hoàng"])
@@ -494,3 +494,62 @@ def test_a_backup_carries_no_claims():
             assert con.execute("SELECT COUNT(*) FROM name_claims").fetchone()[0] == 0
         finally:
             con.close()
+
+
+def test_a_deputy_waits_for_the_leader_and_never_answers_themself():
+    """22/12/2026: a Phó nhóm became any person at once, and with that could change the bank
+    account the group pays that person on."""
+    with TestClient(app) as host:
+        owner, group, ids = _setup(host, "Phó nhóm nhận tên")
+        _login(host, "code-host", tokens=[owner])
+        deputy, dep = _phone(owner, group, "Máy Phó", "code-trang")
+        key = next(d["device_key"] for d in host.get("/api/group/devices", headers=_auth(owner)).json() if d["label"] == "Máy Phó")
+        assert host.post(f"/api/group/devices/{key}/role", headers=_auth(owner), json={"role": "owner"}).status_code == 200
+
+        # a free name: it waits, and the phone that asked cannot say yes
+        asked = _claim(deputy, dep, ids["Hoàng"])
+        assert asked.status_code == 201 and asked.json()["mine"]["status"] == "pending"
+        row = next(c for c in asked.json()["pending"] if c["member_id"] == ids["Hoàng"])
+        assert row["wait_for"] == "self"
+        for action in ("approve", "decline"):
+            assert deputy.post(f"/api/claims/{row['id']}/{action}", headers=_mine(dep)).status_code == 403
+        # nor another Phó nhóm phone that is not logged in
+        other = _member_token(TestClient(app), owner, group["invite_code"], "Máy Phó 2")
+        key2 = next(d["device_key"] for d in host.get("/api/group/devices", headers=_auth(owner)).json() if d["label"] == "Máy Phó 2")
+        host.post(f"/api/group/devices/{key2}/role", headers=_auth(owner), json={"role": "owner"})
+        with TestClient(app) as plain:
+            no = plain.post(f"/api/claims/{row['id']}/approve", headers=_auth(other))
+            assert no.status_code == 403 and "Trưởng nhóm" in no.json()["detail"]
+        mine = next(c for c in host.get("/api/claims", headers=_mine(owner)).json()["pending"] if c["id"] == row["id"])
+        assert mine["wait_for"] == ""
+        assert host.post(f"/api/claims/{row['id']}/decline", headers=_mine(owner)).status_code == 200
+
+        # an ordinary member asking for a free name: a Phó nhóm still says yes
+        hoang, token = _phone(owner, group, "Máy Hoàng", "code-hoang")
+        assert _claim(hoang, token, ids["Hoàng"], device="device-key-hoang").status_code == 201
+        ask = next(c for c in deputy.get("/api/claims", headers=_mine(dep)).json()["pending"] if c["member_id"] == ids["Hoàng"])
+        assert ask["wait_for"] == "" and deputy.post(f"/api/claims/{ask['id']}/approve", headers=_mine(dep)).status_code == 200
+
+        # a name somebody holds: asked for, never self-approved, and not taken away either
+        assert _claim(deputy, dep, ids["Hoàng"]).json()["mine"]["status"] == "pending"
+        over = next(c for c in deputy.get("/api/claims", headers=_mine(dep)).json()["pending"] if c["member_id"] == ids["Hoàng"])
+        assert deputy.post(f"/api/claims/{over['id']}/approve", headers=_mine(dep)).status_code == 403
+        held = next(c for c in deputy.get("/api/claims", headers=_mine(dep)).json()["claimed"] if c["member_id"] == ids["Hoàng"])
+        assert deputy.post(f"/api/claims/{held['id']}/remove", headers=_mine(dep)).status_code == 403
+        assert hoang.get("/api/claims", headers=_mine(token)).json()["mine"]["status"] == "approved"
+        assert host.post(f"/api/claims/{held['id']}/remove", headers=_mine(owner)).status_code == 200
+
+
+def test_the_leader_does_not_answer_their_own_dispute():
+    with TestClient(app) as host:
+        owner, group, ids = _setup(host, "Trưởng nhóm tranh tên")
+        _login(host, "code-host", tokens=[owner])
+        hoang, token = _phone(owner, group, "Máy Hoàng", "code-hoang")
+        _claim(hoang, token, ids["Hoàng"])
+        _approve(host, owner, ids["Hoàng"])
+        over = _claim(host, owner, ids["Hoàng"]).json()
+        ask = next(c for c in over["pending"] if c["member_id"] == ids["Hoàng"])
+        assert ask["wait_for"] == "self"
+        no = host.post(f"/api/claims/{ask['id']}/approve", headers=_mine(owner))
+        assert no.status_code == 403 and "chính bạn" in no.json()["detail"]
+        assert hoang.get("/api/claims", headers=_mine(token)).json()["mine"]["status"] == "approved"

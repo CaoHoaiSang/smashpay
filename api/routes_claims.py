@@ -3,9 +3,12 @@
 - `GET /api/claims`: the picker (every name, which are taken), this login's own claim, and
   for a host the people waiting with what the phone they used has done under that name.
 - `GET /api/claims/names/{id}`: the facts shown before "Đúng, là tôi".
-- `POST /api/claims {member_id}`: take a name (waits for a host; a host device is its own yes).
-  A name someone else holds can still be asked for: the host then sees both and picks one.
-- `POST /api/claims/{id}/approve | decline | remove`: hosts only.
+- `POST /api/claims {member_id}`: take a name. It waits for a yes, except on the Trưởng nhóm's
+  own phone. A name someone else holds can still be asked for: the Trưởng nhóm picks one.
+- `POST /api/claims/{id}/approve | decline`: Trưởng nhóm, or a Phó nhóm for an ordinary member
+  asking for a free name. Nobody answers their own request (22/12/2026: a Phó nhóm could make
+  themself any person in the group, and with that the account that person is paid on).
+- `POST /api/claims/{id}/remove`: Trưởng nhóm only, for the same reason.
 - `POST /api/claims/mine/release`: "Không phải tôi".
 
 A member device never learns who holds a name, only that it is taken.
@@ -18,7 +21,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from api import name_claims as nc
-from api.deps import _client_ip, _name_claim_limiter, login_account_id, require_access, require_owner
+from api.deps import _client_ip, _name_claim_limiter, login_account_id, require_access, require_leader, require_owner
 from api.money_log import actor_of, add_log, now_vn_text
 from database import db_cursor
 from monetization import record_monetization_event
@@ -185,7 +188,31 @@ def _evidence(cur, claim: Dict[str, Any], member: Dict[str, Any], who: Dict[str,
     return {"lines": lines, "warn": bool(others) or doubts >= 2}
 
 
-def _host_view(cur, group_id: int) -> Dict[str, Any]:
+def _cannot_answer(cur, access: Dict[str, Any], account_id: Optional[int], claim: Dict[str, Any], held: bool) -> str:
+    """'' when this phone may answer the request, else who has to: 'self' (somebody else, it is
+    their own) or 'leader'."""
+    asker = int(claim["account_id"])
+    if asker in {int(a) for a in (account_id, access.get("account_id")) if a}:
+        return "self"
+    if access.get("is_leader"):
+        return ""
+    if held:
+        return "leader"
+    cur.execute(
+        "SELECT 1 FROM access_tokens WHERE group_id = ? AND account_id = ? AND role = 'owner' AND status = 'active' LIMIT 1",
+        (int(access["group_id"]), asker),
+    )
+    return "leader" if cur.fetchone() else ""
+
+
+CANNOT_ANSWER = {
+    "self": "Đây là yêu cầu của chính bạn, phải người khác duyệt mới được.",
+    "leader": "Yêu cầu này chỉ Trưởng nhóm trả lời được.",
+}
+
+
+def _host_view(cur, access: Dict[str, Any], account_id: Optional[int]) -> Dict[str, Any]:
+    group_id = int(access["group_id"])
     cur.execute(
         """
         SELECT c.*, m.name AS member_name, m.is_regular, m.is_active
@@ -220,6 +247,7 @@ def _host_view(cur, group_id: int) -> Dict[str, Any]:
             {
                 **base,
                 "created_at": row["created_at"],
+                "wait_for": _cannot_answer(cur, access, account_id, row, holder is not None),
                 **_evidence(cur, row, member, who, names),
                 "holder": (
                     {
@@ -260,7 +288,7 @@ def _view(cur, access: Dict[str, Any], account_id: Optional[int]) -> Dict[str, A
         "names": _names(cur, group_id, account_id),
     }
     if access["role"] == "owner":
-        body.update(_host_view(cur, group_id))
+        body.update(_host_view(cur, access, account_id))
     return body
 
 
@@ -347,13 +375,12 @@ def take_name(
             (group_id, account_id, payload.member_id, nc.device_hash(x_device_key), joined["created_at"] if joined else None, now),
         )
         claim_id = int(cur.lastrowid)
-        # A host is the one who would say yes anyway. Never over someone else's claim: that
-        # one goes through the two-people question like anybody's.
-        if access["role"] == "owner" and not holder:
+        # The Trưởng nhóm is the one who would say yes anyway. Never over someone else's claim.
+        # A Phó nhóm waits like everybody: the name decides whose bank account gets the money.
+        own = bool(access.get("is_leader")) and not holder
+        if own:
             _approve(cur, group_id, claim_id, actor_of(access), own=True)
-        record_monetization_event(
-            cur, "name_claim", "dispute" if holder else ("host" if access["role"] == "owner" else "ask"), group_id
-        )
+        record_monetization_event(cur, "name_claim", "dispute" if holder else ("host" if own else "ask"), group_id)
         return _view(cur, access, account_id)
 
 
@@ -379,7 +406,7 @@ def _approve(cur, group_id: int, claim_id: int, actor: str, own: bool = False) -
     cur.execute("SELECT name FROM members WHERE id = ?", (member_id,))
     name = cur.fetchone()["name"]
     who = nc.person_text(nc.person(cur, claim["account_id"]))
-    line = f"{who} tự nhận là {name} (máy host)" if own else f"{who} là {name}: host đã duyệt"
+    line = f"{who} tự nhận là {name} (máy Trưởng nhóm)" if own else f"{who} là {name}: đã được duyệt"
     add_log(cur, group_id, None, nc.LOG_TITLE, now[:10], actor, [line, f"Từ giờ chỉ người này đổi được tài khoản nhận tiền của {name}"])
     # The phone's remembered name follows, so a new phone opens as the same person.
     cur.execute(
@@ -388,9 +415,17 @@ def _approve(cur, group_id: int, claim_id: int, actor: str, own: bool = False) -
     )
 
 
+def _ensure_may_answer(cur, request: Request, access: Dict[str, Any], claim: Dict[str, Any]) -> None:
+    held = nc.approved_for_member(cur, int(access["group_id"]), int(claim["member_id"])) is not None
+    why = _cannot_answer(cur, access, login_account_id(request), claim, held)
+    if why:
+        raise HTTPException(status_code=403, detail=CANNOT_ANSWER[why])
+
+
 @router.post("/api/claims/{claim_id}/approve")
 def approve_claim(claim_id: int, request: Request, access: Dict[str, Any] = Depends(require_owner)):
     with db_cursor() as cur:
+        _ensure_may_answer(cur, request, access, _claim(cur, int(access["group_id"]), claim_id, "pending"))
         _approve(cur, int(access["group_id"]), claim_id, actor_of(access))
         record_monetization_event(cur, "name_claim", "approve")
         return _view(cur, access, _optional_login(request))
@@ -400,14 +435,16 @@ def approve_claim(claim_id: int, request: Request, access: Dict[str, Any] = Depe
 def decline_claim(claim_id: int, request: Request, access: Dict[str, Any] = Depends(require_owner)):
     with db_cursor() as cur:
         claim = _claim(cur, int(access["group_id"]), claim_id, "pending")
+        _ensure_may_answer(cur, request, access, claim)
         nc.close_claim(cur, claim, actor_of(access), "Host từ chối", status="declined")
         record_monetization_event(cur, "name_claim", "decline")
         return _view(cur, access, _optional_login(request))
 
 
 @router.post("/api/claims/{claim_id}/remove")
-def remove_claim(claim_id: int, request: Request, access: Dict[str, Any] = Depends(require_owner)):
-    """"Gỡ": the host's way to undo a yes given to the wrong person."""
+def remove_claim(claim_id: int, request: Request, access: Dict[str, Any] = Depends(require_leader)):
+    """"Gỡ": undoes a yes given to the wrong person. Trưởng nhóm only: a free name's bank
+    account can be typed by a host, so taking a name away is as good as taking its money."""
     with db_cursor() as cur:
         claim = _claim(cur, int(access["group_id"]), claim_id, "approved")
         done = nc.close_claim(cur, claim, actor_of(access), "Host gỡ")

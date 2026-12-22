@@ -15270,7 +15270,7 @@ function memberMeLineHtml() {
   const mine = data.mine;
   if (mine && mine.status === "approved") return "";
   if (mine && mine.status === "pending") {
-    return `<div class="member-me-line">${iconImg("key")}<span>Đang chờ host duyệt: <b>${escapeHtml(mine.member_name)}</b></span>
+    return `<div class="member-me-line">${iconImg("key")}<span>Đang chờ Trưởng nhóm duyệt: <b>${escapeHtml(mine.member_name)}</b></span>
       <button type="button" class="btn btn-secondary btn-xs" data-claim-release>Huỷ</button></div>`;
   }
   return `<div class="member-me-line">${iconImg("key")}<span>Bạn là ai trong nhóm?</span>
@@ -29710,15 +29710,15 @@ function claimConfirmHtml() {
   const data = claimData();
   const n = (data?.names || []).find((x) => x.id === claimState.picked);
   if (!n) return claimPickHtml();
-  const host = state.group.role === "owner";
+  const host = Boolean(state.group.is_leader); // a Phó nhóm waits for the Trưởng nhóm like everybody
   const what = n.taken
     ? `<div class="ck-what is-amber">${iconImg("key")}<div><strong>Tên này đang có người khác nhận</strong>
-        <ul><li>Host sẽ thấy cả hai người cạnh nhau và chọn một.</li><li>Trong lúc chờ, chưa có gì thay đổi.</li></ul></div></div>`
-    : `<div class="ck-what">${iconImg("key")}<div><strong>${host ? "Khi bạn nhận tên này" : "Sau khi host duyệt"}</strong>
-        <ul><li>Chỉ bạn sửa được số tài khoản nhận tiền của tên này. Host cũng không sửa được.</li>
+        <ul><li>Trưởng nhóm sẽ thấy cả hai người cạnh nhau và chọn một.</li><li>Trong lúc chờ, chưa có gì thay đổi.</li></ul></div></div>`
+    : `<div class="ck-what">${iconImg("key")}<div><strong>${host ? "Khi bạn nhận tên này" : "Sau khi được duyệt"}</strong>
+        <ul><li>Chỉ bạn sửa được số tài khoản nhận tiền của tên này. Trưởng nhóm cũng không sửa được.</li>
         <li>Máy nào bạn đăng nhập cũng tự biết bạn là ${escapeHtml(n.name)}.</li>
         <li>Chọn nhầm vẫn đổi lại được ở Nhóm → Cài đặt.</li></ul></div></div>`;
-  const foot = n.taken || !host ? "Chưa có gì thay đổi cho tới khi host duyệt." : "Máy này là host nên tên được nhận ngay, không cần chờ duyệt.";
+  const foot = n.taken || !host ? "Chưa có gì thay đổi cho tới khi Trưởng nhóm duyệt." : "Bạn là Trưởng nhóm nên tên được nhận ngay, không cần chờ duyệt.";
   return `<h3 class="ck-h">Đây có phải là bạn?</h3>
     <div class="ck-id"><div class="ck-id-head">${claimAvatar(n.name, n.id, "lg")}<div><strong>${escapeHtml(n.name)}</strong><small>${escapeHtml(
       state.group.name
@@ -29748,8 +29748,8 @@ function claimDoneHtml() {
         <button type="button" class="btn btn-ghost" data-close-modal="modal-claim">Xong</button>
       </div>`;
   }
-  return `<div class="ck-done">${claimAvatar(mine.member_name, mine.member_id, "lg")}<h3 class="ck-h">Đã gửi cho host</h3></div>
-    <p class="ck-lead">Đang chờ host xác nhận bạn là <strong>${escapeHtml(mine.member_name)}</strong>. Nhắn host một tiếng cho nhanh. Trong lúc chờ, bạn vẫn xem nhóm và trả tiền như thường.</p>
+  return `<div class="ck-done">${claimAvatar(mine.member_name, mine.member_id, "lg")}<h3 class="ck-h">Đã gửi cho Trưởng nhóm</h3></div>
+    <p class="ck-lead">Đang chờ Trưởng nhóm xác nhận bạn là <strong>${escapeHtml(mine.member_name)}</strong>. Nhắn Trưởng nhóm một tiếng cho nhanh. Trong lúc chờ, bạn vẫn xem nhóm và trả tiền như thường.</p>
     <div class="ck-actions"><button type="button" class="btn btn-primary" data-close-modal="modal-claim">Xong</button></div>`;
 }
 
@@ -29899,9 +29899,12 @@ function claimRequestHtml(c) {
   const holder = c.holder
     ? `<p class="ck-holder">Tên này đang gắn với <strong>${escapeHtml(c.holder.person.name)}</strong>${
         c.holder.person.hint ? ` · ${escapeHtml(c.holder.person.hint)}` : ""
-      }${c.holder.since ? ` từ ${shortDateVi(c.holder.since)}` : ""}. Chọn một trong hai người: duyệt người mới thì người cũ rời tên này.</p>`
+      }${c.holder.since ? ` từ ${shortDateVi(c.holder.since)}` : ""}.${c.wait_for ? "" : " Chọn một trong hai người: duyệt người mới thì người cũ rời tên này."}</p>`
     : "";
-  const buttons = c.warn
+  // The Trưởng nhóm's own request over a name somebody holds: not theirs to answer.
+  const buttons = c.wait_for
+    ? `<p class="ck-ask">Đây là yêu cầu của chính bạn nên bạn không tự duyệt được. Nhờ ${escapeHtml(c.holder?.person.name || "người đang giữ tên")} bấm “Không phải tôi” trên máy của họ.</p>`
+    : c.warn
     ? `<p class="ck-ask">Nên hỏi lại người này trước khi duyệt.</p>
        <div class="ck-actions"><button type="button" class="btn btn-secondary" data-claim-decline="${c.id}">Không phải</button>
        <button type="button" class="btn btn-ghost" data-claim-approve="${c.id}">Vẫn duyệt</button></div>`
@@ -29918,10 +29921,12 @@ function claimRequestHtml(c) {
 function renderClaimsCard() {
   const card = document.getElementById("claims-card");
   const banner = document.getElementById("claims-banner");
-  const pending = state.group?.role === "owner" ? claimData()?.pending || [] : [];
+  // A Phó nhóm only gets what they can answer; the rest waits for the Trưởng nhóm.
+  const pending = state.group?.role === "owner" ? (claimData()?.pending || []).filter((c) => !c.wait_for || state.group.is_leader) : [];
+  const todo = pending.filter((c) => !c.wait_for);
   if (banner) {
-    banner.classList.toggle("hidden", !pending.length);
-    banner.textContent = pending.length === 1 ? `${pending[0].person.name} chờ xác nhận tên` : `${pending.length} người chờ xác nhận tên`;
+    banner.classList.toggle("hidden", !todo.length);
+    banner.textContent = todo.length === 1 ? `${todo[0].person.name} chờ xác nhận tên` : `${todo.length} người chờ xác nhận tên`;
   }
   if (!card) return;
   card.classList.toggle("hidden", !pending.length);
@@ -29930,9 +29935,9 @@ function renderClaimsCard() {
     return;
   }
   card.innerHTML = `<h3 class="ck-h">${pending.length} người chờ xác nhận tên</h3>
-    <p class="ck-lead">Chỉ host thấy. Duyệt là cho người này tự giữ số tài khoản nhận tiền của tên đó.</p>
+    <p class="ck-lead">Chỉ Trưởng nhóm, Phó nhóm thấy. Duyệt là cho người này tự giữ số tài khoản nhận tiền của tên đó.</p>
     ${pending.map(claimRequestHtml).join("")}
-    <p class="ck-foot">Duyệt nhầm vẫn gỡ được: Nhóm → Thành viên → bấm Gỡ cạnh tên.</p>`;
+    <p class="ck-foot">Duyệt nhầm vẫn gỡ được: ${state.group.is_leader ? "Nhóm → Thành viên → bấm Gỡ cạnh tên" : "nhờ Trưởng nhóm bấm Gỡ cạnh tên"}.</p>`;
 }
 
 // The row inside the account card (Nhóm → Cài đặt).
@@ -29947,14 +29952,14 @@ function claimAccountRowHtml() {
   }
   const av = claimAvatar(mine.member_name, mine.member_id);
   if (mine.status === "pending") {
-    return `<div class="ck-mini">${av}<div><strong>Đang chờ host duyệt: ${escapeHtml(mine.member_name)}</strong>
+    return `<div class="ck-mini">${av}<div><strong>Đang chờ Trưởng nhóm duyệt: ${escapeHtml(mine.member_name)}</strong>
         <small>Gửi ${shortDateVi(String(mine.created_at || "").slice(0, 10))} · chưa có gì thay đổi</small></div>
       <button type="button" class="btn btn-secondary btn-xs" data-claim-release>Huỷ</button></div>`;
   }
   const m = state.members.find((x) => Number(x.id) === Number(mine.member_id));
   const bank = m && m.account_no ? `${m.bank_id || ""} •••• ${String(m.account_no).slice(-4)}` : "chưa có số tài khoản";
   return `<div class="ck-mini">${av}<div><strong>Bạn đang là ${escapeHtml(mine.member_name)}</strong>
-      <small>Host duyệt ${shortDateVi(String(mine.decided_at || "").slice(0, 10))} · ${escapeHtml(bank)}</small></div>
+      <small>Duyệt ngày ${shortDateVi(String(mine.decided_at || "").slice(0, 10))} · ${escapeHtml(bank)}</small></div>
     <button type="button" class="btn btn-secondary btn-xs" data-claim-release>Không phải tôi</button></div>
     <button type="button" class="btn btn-secondary btn-sm ck-bank-btn" data-claim-bank>${iconImg("bank")} ${
       m && m.account_no ? "Sửa số tài khoản nhận tiền" : "Thêm số tài khoản nhận tiền"
@@ -29987,8 +29992,8 @@ function memberBankLockHtml(m) {
       return {
         locked: true,
         html: `${iconImg("key")}<div><strong>Gắn với ${escapeHtml(c.person.name)}</strong>
-          <small>${c.person.hint ? `${escapeHtml(c.person.hint)} · ` : ""}từ ${shortDateVi(c.since)} · số tài khoản do chính người này giữ, host không sửa thay được</small></div>
-          <button type="button" class="btn btn-secondary btn-xs" data-claim-remove="${c.id}">Gỡ</button>`,
+          <small>${c.person.hint ? `${escapeHtml(c.person.hint)} · ` : ""}từ ${shortDateVi(c.since)} · số tài khoản do chính người này giữ, không ai sửa thay được</small></div>
+          ${state.group.is_leader ? `<button type="button" class="btn btn-secondary btn-xs" data-claim-remove="${c.id}">Gỡ</button>` : ""}`,
       };
     }
     return {
@@ -30029,7 +30034,7 @@ function memberClaimLineHtml(m) {
   return `<div class="member-claim-line">
     <span class="member-claim-ico">${iconImg("key")}</span>
     <span class="member-claim-text"><span>Gắn với <strong>${escapeHtml(c.person.name)}</strong></span><small>${hint}từ ${shortDateVi(c.since)}</small></span>
-    <button type="button" class="btn btn-secondary btn-sm" data-claim-remove="${c.id}">Gỡ</button>
+    ${state.group.is_leader ? `<button type="button" class="btn btn-secondary btn-sm" data-claim-remove="${c.id}">Gỡ</button>` : ""}
   </div>`;
 }
 
@@ -31390,7 +31395,7 @@ function pfmClaimLine() {
   const mine = myClaim();
   const group = state.group?.name || "Nhóm này";
   if (!mine) return `${group}: chưa chọn tên`;
-  if (mine.status === "pending") return `${group}: ${mine.member_name} · đang chờ host duyệt`;
+  if (mine.status === "pending") return `${group}: ${mine.member_name} · đang chờ Trưởng nhóm duyệt`;
   return `${group}: ${mine.member_name} ✓`;
 }
 
