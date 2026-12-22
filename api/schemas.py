@@ -482,6 +482,7 @@ class FeaturesConfigIn(BaseModel):
     shop_partners: bool = False  # đợt 3: shop đối tác + KiotViet
     partner_pages: bool = False  # đợt 3: trang nhà phân phối / nhà tài trợ
     company_plan: bool = False  # đợt 3: gói doanh nghiệp, chờ xuất hoá đơn
+    support_chat: bool = False  # Hỏi Bông (22/12/2026)
     deeplink_template: str = Field(default="", max_length=300)
 
 

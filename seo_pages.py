@@ -290,7 +290,7 @@ def landing_page(base_url: str, links: Dict[str, str], racket_count: int, path: 
     )
 
 
-LEGAL_UPDATED = "20/12/2026"
+LEGAL_UPDATED = "22/12/2026"
 
 
 def _contact_html(contact_email: str) -> str:
@@ -320,6 +320,7 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <li><strong>Đặt sân (khi host gửi yêu cầu đặt một sân đối tác):</strong> tên và số điện thoại người đặt, chỉ gửi cho sân đó khi người đặt bật “Gửi tên + số điện thoại cho sân”. Sân thấy đủ số khi yêu cầu còn chờ hoặc đã đặt; sau giờ chơi số bị che, và xoá hẳn sau 30 ngày. Sân không thấy tên nhóm nào đã xem tin.</li>
 <li><strong>Giữ cầu ở shop (khi kho cầu của nhóm sắp hết):</strong> tên và số điện thoại người lấy, chỉ gửi cho shop đó khi người lấy bật “Gửi tên + số điện thoại cho shop”. Sau ngày lấy số bị xoá, lượt giữ xoá hẳn sau 30 ngày. Với shop nối KiotViet, SmashPay chỉ đọc tên món, giá bán và số tồn kho của shop — không đọc khách hàng, hoá đơn, công nợ hay nhân viên của shop.</li>
 <li><strong>Công ty hỗ trợ tiền sân (gói doanh nghiệp):</strong> chỉ khi chính bạn bấm “Mình là nhân viên”, phòng nhân sự của công ty đó xem được tên đăng nhập của bạn, số buổi bạn đi trong tháng (buổi nào có điểm danh QR) và phần công ty trả cho bạn — qua một link chỉ xem do Trưởng nhóm gửi. Phòng nhân sự không thấy số tài khoản, công nợ, trận đấu, trình độ hay Tin của nhóm. Bấm “Mình là khách” thì từ buổi sau tên bạn không còn trong báo cáo.</li>
+<li><strong>Hỏi Bông (trò chuyện hỗ trợ, không bắt buộc):</strong> câu bạn gõ được so với các câu trả lời soạn sẵn ngay trên máy bạn, chưa gửi đi đâu. Chỉ khi bạn bấm Gửi, người làm SmashPay mới nhận: chữ bạn viết, ảnh màn hình nếu bạn chọn kèm (máy vẽ lại ảnh nên không mang theo vị trí chụp), loại máy và bản app khi báo lỗi (tắt được), tên bạn đang chọn và số nhóm để trả lời đúng người. Không ai trong nhóm thấy. Bạn xoá được tin của mình bất cứ lúc nào.</li>
 <li><strong>Thông báo:</strong> địa chỉ nhận thông báo do trình duyệt cấp, chỉ khi bạn bấm "Bật báo".</li>
 <li><strong>Tự đánh dấu khi tiền về (SePay, nếu chủ nhóm tự kết nối):</strong> số tiền, thời gian và mã thanh toán của giao dịch tiền vào. Không lưu nội dung chuyển khoản, số dư hay tài khoản người gửi.</li>
 <li><strong>Địa chỉ IP:</strong> giữ trong bộ nhớ máy chủ tối đa một giờ để chặn dò mã nhóm và gửi tin rác. Khi bạn báo cáo một trang trả tiền hay một tin tìm kèo, app lưu bản băm của IP (không đọc ngược ra IP được) để một người không báo cáo nhiều lần.</li>
@@ -356,6 +357,7 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <li>Dữ liệu nhóm còn tới khi chủ nhóm xoá. Chủ nhóm xoá hẳn nhóm ở <strong>Nhóm → Cài đặt → Vùng cẩn thận</strong>.</li>
 <li>Xoá tài khoản đăng nhập ở thẻ <strong>Tài khoản → Xóa tài khoản</strong>; nhóm và tiền bạc của nhóm không bị xoá theo.</li>
 <li>Ảnh Tin của nhóm tự xoá sau 24 giờ, hoặc ngay khi người đăng hay chủ nhóm gỡ; bản sao lưu nhóm không chứa tin.</li>
+<li>Tin gửi qua Hỏi Bông và ảnh kèm theo tự xoá 90 ngày sau khi xong việc, hoặc ngay khi bạn bấm “Xoá tin này”; bản sao lưu nhóm không chứa các tin này.</li>
 <li>Bản sao lưu hằng ngày được giữ 14 ngày rồi tự xoá.</li>
 <li>Muốn sửa hoặc xoá tên, số tài khoản của mình trong một nhóm: nhờ chủ nhóm sửa trong app.</li>
 </ul>
@@ -363,7 +365,7 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <p>Theo Luật Bảo vệ dữ liệu cá nhân (Luật 91/2025/QH15), bạn có quyền biết SmashPay lưu gì về bạn, xem và nhận bản sao, sửa, xoá, hạn chế việc dùng, phản đối, và rút lại đồng ý đã cho (rút lại không làm sai những gì đã làm trước đó).</p>
 <ul>
 <li><strong>Tự làm ngay trong app:</strong> tắt thông báo, tắt và xoá Hồ sơ cầu lông trong mục Tư vấn, xoá tài khoản đăng nhập, bỏ nhận tên trong nhóm; chủ nhóm sửa, xoá tên và số tài khoản của thành viên, tải bản sao lưu của nhóm, xoá hẳn nhóm.</li>
-<li><strong>Gửi yêu cầu cho SmashPay:</strong> ghi rõ bạn muốn gì (xem, sửa, xoá…), tên nhóm và tên của bạn trong nhóm. SmashPay trả lời trong 2 ngày làm việc kể từ khi nhận yêu cầu, và làm xong trong thời hạn luật cho phép. Để không ai mạo danh bạn, SmashPay có thể hỏi thêm một điều chỉ bạn biết (ví dụ ngày buổi chơi gần nhất) trước khi làm.</li>
+<li><strong>Gửi yêu cầu cho SmashPay</strong> (qua mục Liên hệ bên dưới, hoặc Hỏi Bông trong app khi mục này đang mở): ghi rõ bạn muốn gì (xem, sửa, xoá…), tên nhóm và tên của bạn trong nhóm. SmashPay trả lời trong 2 ngày làm việc kể từ khi nhận yêu cầu, và làm xong trong thời hạn luật cho phép. Để không ai mạo danh bạn, SmashPay có thể hỏi thêm một điều chỉ bạn biết (ví dụ ngày buổi chơi gần nhất) trước khi làm.</li>
 <li>Dữ liệu tiền bạc của cả nhóm (ai trả ai, bao nhiêu) còn là sổ sách của những người khác trong nhóm: SmashPay xoá phần của riêng bạn được thì xoá, phần nào phải giữ cho người khác thì nói rõ lý do.</li>
 </ul>
 <h2>Liên hệ</h2>

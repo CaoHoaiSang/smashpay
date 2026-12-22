@@ -235,6 +235,7 @@ def init_db() -> None:
         _ensure_court_photo_tables(cur)
         _ensure_court_place_tables(cur)
         _ensure_potential_tables(cur)
+        _ensure_support_tables(cur)
         _ensure_anonymous_events(cur)
         _attach_legacy_rows(cur)
 
@@ -524,6 +525,51 @@ def _ensure_potential_tables(cur) -> None:
         cur.execute("ALTER TABLE groups ADD COLUMN came_from TEXT NOT NULL DEFAULT ''")
     if have and "owner_invited" not in have:
         cur.execute("ALTER TABLE groups ADD COLUMN owner_invited INTEGER NOT NULL DEFAULT 0")
+
+
+def _ensure_support_tables(cur) -> None:
+    """Hỏi Bông (22/12/2026, mẫu TC1–TC7): what a phone sent to SmashPay and the answers. A
+    message belongs to the phone that sent it (device_hash), not to a group: `from_group` is only
+    the group's number, on purpose without a foreign key — a group that deletes itself must not
+    delete the scam report about it, and a group's backup never carries any of this."""
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS support_tickets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            fixed INTEGER NOT NULL DEFAULT 0,
+            device_hash TEXT NOT NULL,
+            from_group INTEGER,
+            name TEXT NOT NULL DEFAULT '',
+            info TEXT NOT NULL DEFAULT '',
+            photo TEXT NOT NULL DEFAULT '',
+            unread INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            closed_at TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_support_device ON support_tickets(device_hash, id)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_support_status ON support_tickets(status, updated_at)")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS support_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+            who TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )"""
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_support_messages ON support_messages(ticket_id, id)")
+    # What the owner wrote in /quan-tri → Hỗ trợ; Bông's other answers are in support.py.
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS support_answers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )"""
+    )
 
 
 def _ensure_court_place_tables(cur) -> None:

@@ -129,6 +129,12 @@ def files():
     for name, (eye, mo) in FACES.items():
         disc = '<circle cx="120" cy="164" r="74" fill="#d3f5e8"/><clipPath id="f"><circle cx="120" cy="164" r="74"/></clipPath>'
         out[name] = (f'{disc}<g clip-path="url(#f)">{shuttle(eye, mo, "none")}</g>', "46 90 148 148")
+    # the chat's own picture: the headset, a little of the hair
+    out["mat-tai-nghe"] = (
+        '<circle cx="120" cy="164" r="78" fill="#d3f5e8"/><clipPath id="f"><circle cx="120" cy="164" r="78"/></clipPath>'
+        f'<g clip-path="url(#f)">{shuttle(arms="none", headphones=True)}</g>',
+        "42 86 156 156",
+    )
     return {f"{name}.svg": _svg(*v) for name, v in out.items()}
 
 

@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.69" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.69" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.69" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.69" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.70" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.70" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.70" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.70" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -93,6 +93,7 @@
         <button type="button" class="btn btn-gate-advisor" data-open-advisor="gate">
           <img class="ico" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /> Tư vấn chọn vợt &amp; luật cầu lông
         </button>
+        <button type="button" class="link-btn gate-help hidden" data-open-support="gate">Không vào được nhóm? Hỏi Bông</button>
       </div>
     </div>
   </div>
@@ -3855,6 +3856,22 @@
       <div class="modal-body" id="bell-body"></div>
     </div>
   </div>
+  <!-- Hỏi Bông: the support chat (22/12/2026, mockups TC2–TC6). static/support.js draws it. -->
+  <div id="modal-support" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hb-title">
+    <div class="hb-screen">
+      <div class="hb-head">
+        <button type="button" class="hb-back" data-hb="back" aria-label="Quay lại"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <img class="hb-pic" src="/static/img/bong/mat-tai-nghe.svg" alt="" />
+        <div><b id="hb-title">Bông</b><small>Trợ lý tự động · không phải người thật</small></div>
+      </div>
+      <div class="hb-body" id="hb-body" aria-live="polite"></div>
+      <form class="hb-bar hidden" id="hb-bar" autocomplete="off">
+        <textarea id="hb-input" rows="1" maxlength="1000" enterkeyhint="send" aria-label="Viết cho Bông" placeholder="Gõ câu hỏi của bạn"></textarea>
+        <button type="submit" class="hb-go" aria-label="Gửi"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.500 11.500L12 5l6.500 6.500"/></svg></button>
+      </form>
+      <input type="file" id="hb-file" accept="image/*" hidden />
+    </div>
+  </div>
   <div id="modal-streak" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="streak-detail-title">
     <div class="modal-card streak-card">
       <div class="modal-head">
@@ -3872,10 +3889,10 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.69"></script>
-  <script src="/static/taste.js?v=5.69"></script>
-  <script src="/static/pickleball.js?v=5.69"></script>
-  <script src="/static/treats.js?v=5.69"></script>
-  <script src="/static/app.js?v=5.69"></script>
+  <script src="/static/vietqr.js?v=5.70"></script>
+  <script src="/static/taste.js?v=5.70"></script>
+  <script src="/static/pickleball.js?v=5.70"></script>
+  <script src="/static/treats.js?v=5.70"></script>
+  <script src="/static/app.js?v=5.70"></script>
 </body>
 </html>

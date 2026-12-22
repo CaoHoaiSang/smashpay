@@ -15,7 +15,7 @@ class MascotTest(unittest.TestCase):
 
     def test_each_file_is_small_plain_svg(self):
         files = sorted((ROOT / "static" / "img" / "bong").glob("*.svg"))
-        self.assertEqual(len(files), 10)
+        self.assertEqual(len(files), 11)
         for f in files + [ROOT / "static" / "img" / "icons" / "bug.svg"]:
             text = f.read_text(encoding="utf-8")
             ET.fromstring(text)

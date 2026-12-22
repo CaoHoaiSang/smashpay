@@ -895,6 +895,10 @@ _BACKUP_EMPTY_TABLES = (
     "company_members",
     # Tiềm năng: the Trưởng nhóm's answer to the Sean Ellis question is for the site owner only.
     "group_surveys",
+    # Hỏi Bông: what one phone wrote to SmashPay is between that person and the site owner.
+    "support_tickets",
+    "support_messages",
+    "support_answers",
 )
 _BACKUP_SECRET_COLUMNS = (
     "access_token",  # join_requests: the sign-in token handed to an approved phone

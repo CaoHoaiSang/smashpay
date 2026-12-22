@@ -364,6 +364,9 @@ def test_ad_requests_flow_throttle_and_admin_review(monkeypatch):
     monkeypatch.delenv("SMASHPAY_MONETIZATION_FILE", raising=False)
     monkeypatch.setenv("SMASHPAY_ADMIN_KEY", ADMIN_KEY)
     with TestClient(app) as client:
+        with db_cursor() as cur:  # other test files share this database and leave their own orders
+            cur.execute("DELETE FROM ad_requests")
+            cur.execute("DELETE FROM monetization_events WHERE event_type = 'ads_request'")
         ip = {"X-Forwarded-For": "192.0.2.10"}
         res = client.post(
             "/api/monetization/ad-requests",
@@ -1032,8 +1035,14 @@ def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
             "shop_partners": False,
             "partner_pages": False,
             "company_plan": False,
+            "support_chat": False,
         }
         assert not any(monetization.feature_on(k) for k in monetization.FEATURE_SWITCHES)
+        # Every switch must survive the round trip: one missing in schemas.py saves "OK" and stays off.
+        cfg = _full_config()
+        cfg["features"] = {k: True for k in monetization.FEATURE_SWITCHES}
+        assert client.put("/api/admin/monetization", headers=ADMIN, json=cfg).status_code == 200
+        assert [k for k in monetization.FEATURE_SWITCHES if not monetization.feature_on(k)] == []
 
         cfg = _full_config()
         cfg["features"] = {"bank_deeplink": True}
