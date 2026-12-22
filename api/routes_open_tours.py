@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional, Set
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Header, Query, Request
 from fastapi.responses import Response
 
+from api import consents
 from api.deps import (
     _client_ip,
     _open_tour_entry_limiter,
@@ -1461,6 +1462,7 @@ def public_register(token: str, payload: OpenTourEntryIn, request: Request):
         tour = _public_tour(cur, token)
         if not _reg_open(tour):
             raise HTTPException(status_code=409, detail="Giải đã đóng đăng ký.")
+        consents.require(cur, request, payload.device_key)
         if not _open_tour_entry_limiter.hit(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Máy này đã đăng ký nhiều lần trong 1 giờ. Thử lại sau.")
         result = _add_entry(cur, tour, payload, payload.device_key, public=True)

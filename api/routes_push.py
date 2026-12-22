@@ -21,6 +21,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 import push_notify
+from api import consents
 from api.deps import _client_ip, require_access
 from api.schemas import PushEndpointIn, PushSubscribeIn
 from database import db_cursor
@@ -133,6 +134,8 @@ def push_subscribe(
                 access.get("device_key") or "",
             ),
         )
+        if (consents.latest(cur, device, "push") or {}).get("action") != "give":
+            consents.note(cur, device, "push", "give", "settings")
         record_monetization_event(cur, "push", "subscribe" if payload.topic == "turn" else f"subscribe_{payload.topic}", group_id=group_id)
     return {"subscribed": topics["turn"], "stock": topics["stock"], "fund": topics["fund"], "fund_note": fund_note, "member_id": payload.member_id}
 
@@ -171,6 +174,9 @@ def push_unsubscribe(
         cur.execute(f"DELETE FROM push_subscriptions WHERE {where} AND turn = 0 AND stock = 0 AND fund = 0", args)
         cur.execute(f"SELECT MAX(turn) AS turn, MAX(stock) AS stock, MAX(fund) AS fund FROM push_subscriptions WHERE {where}", args)
         left = cur.fetchone()
+        cur.execute("SELECT 1 FROM push_subscriptions WHERE device_hash = ? LIMIT 1", (device,))
+        if not cur.fetchone() and (consents.latest(cur, device, "push") or {}).get("action") == "give":
+            consents.note(cur, device, "push", "withdraw", "settings")
     return {"subscribed": bool(left and left["turn"]), "stock": bool(left and left["stock"]), "fund": bool(left and left["fund"])}
 
 

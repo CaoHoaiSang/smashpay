@@ -31,6 +31,16 @@ def _new_switches_on(monkeypatch):
         monkeypatch.setattr(mod, "feature_on", lambda key, _b=base: key in ON_IN_TESTS or _b(key))
 
 
+# Asking for consent first (DL1–DL3, 22/12/2026) has its own tests; everywhere else a group is made
+# and a number typed as before.
+@pytest.fixture(autouse=True)
+def _consent_not_asked(request, monkeypatch):
+    if request.module.__name__ != "test_data_rights":
+        import api.consents
+
+        monkeypatch.setattr(api.consents, "ENFORCE", False)
+
+
 # Sign-up sheets in these files are dated 18–20/12/2026 by hand. A sheet whose evening is over takes
 # no more names (and a weekly one rolls on), so "today" for the sign-up code is pinned before them.
 # A test that needs another day patches routes_signups.today_vn itself (the later patch wins).

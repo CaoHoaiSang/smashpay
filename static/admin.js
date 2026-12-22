@@ -49,6 +49,8 @@
         return `${d.waiting ? `${d.waiting} tin chờ trả lời · hẹn trong ${d.reply_days} ngày` : "Không có tin nào đang chờ"}${d.enabled ? "" : " · công tắc đang tắt"}`;
       },
     },
+    data: { back: "Hôm nay", title: "Yêu cầu dữ liệu", sub: () => "Hôm nay · Cần xử lý" }, // mẫu DL6 (22/12/2026)
+    consents: { back: "Yêu cầu dữ liệu", title: "Sổ đồng ý", sub: () => "20 lượt mới nhất · tải sổ để có đủ" },
     tubes: {
       back: "Hôm nay",
       title: "Đổi ống cầu",
@@ -599,7 +601,7 @@
       loadShopsAdmin();
       loadPartnersAdmin();
       loadCompanyAdmin();
-      const [pro, ads, redemptions, keo, payReports, league, support] = await Promise.all([
+      const [pro, ads, redemptions, keo, payReports, league, support, dataReq] = await Promise.all([
         adminFetch("/api/admin/pro"),
         adminFetch("/api/admin/ad-requests"),
         adminFetch("/api/admin/redemptions").catch(() => []),
@@ -607,9 +609,10 @@
         adminFetch("/api/admin/pay-reports").catch(() => ({ items: [] })),
         adminFetch("/api/admin/league-awards").catch(() => ({ months: [] })),
         adminFetch("/api/admin/support").catch(() => adminState.support || null),
+        adminFetch("/api/admin/data-requests").catch(() => adminState.dataReq || null),
       ]);
       if (seq !== adminState.inboxSeq) return; // a newer load is on its way
-      Object.assign(adminState, { pro, adRequests: ads, redemptions: Array.isArray(redemptions) ? redemptions : [], keo, payReports, league, support });
+      Object.assign(adminState, { pro, adRequests: ads, redemptions: Array.isArray(redemptions) ? redemptions : [], keo, payReports, league, support, dataReq });
       renderInbox();
     } catch (err) {
       if (err.status !== 401) showAdminError(err.message);
@@ -823,7 +826,7 @@
       payReports,
       urgent,
       later: setup.filter((t) => !t.urgent),
-      count: orders.length + tubes.length + leagueMonths.length + reports.length + payReports.length + urgent.length + chReview + Number(adminState.support?.waiting || 0),
+      count: orders.length + tubes.length + leagueMonths.length + reports.length + payReports.length + urgent.length + chReview + Number(adminState.support?.waiting || 0) + Number(adminState.dataReq?.waiting || 0),
     };
   }
 
@@ -865,6 +868,10 @@
       adminState.spOpen = Number(adminState.support?.items.find((t) => t.status === "open")?.id || 0);
       adminState.spCompose = null;
       loadSupportAdmin();
+    }
+    if (id === "data") {
+      adminState.dataOpen = Number(adminState.dataReq?.items.find((r) => r.status !== "done")?.id || 0);
+      loadDataAdmin();
     }
     if (id === "potential") {
       try { localStorage.setItem(PT_SEEN, "1"); } catch (_) {}
@@ -915,6 +922,7 @@
 
   function closeAdminPage() {
     if (["pages", "courtphotos"].includes(adminState.page)) return openAdminPage("partners");
+    if (adminState.page === "consents") return openAdminPage("data");
     adminState.page = null;
     renderAdminPage();
     document.getElementById("modal-admin-stats").scrollTop = 0;
@@ -2713,6 +2721,134 @@
     }
   }
 
+  // ---------- Yêu cầu dữ liệu + Sổ đồng ý (22/12/2026, mẫu DL6) ----------
+  const drDrafts = {};
+  const drShort = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+  const drSent = (r) => relativeDay(r.at).toLowerCase();
+  const drLeft = (r) => (r.status === "done" ? "Đã trả lời" : r.days_left < 0 ? "Quá hạn" : r.days_left === 0 ? "Hạn hôm nay" : `Còn ${r.days_left} ngày`);
+
+  async function loadDataAdmin() {
+    try {
+      adminState.dataReq = await adminFetch("/api/admin/data-requests");
+      renderAdminBadge();
+      if (["data", "consents"].includes(adminState.page)) renderAdminPage();
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+  }
+
+  // Waiting requests sit in "Cần xử lý"; with none, the row stays as the way to the consent book.
+  function dataJobRowHtml() {
+    const d = adminState.dataReq;
+    if (!d) return "";
+    const next = d.items.find((r) => r.status !== "done");
+    const sub = next ? `${drLeft(next)} · ${next.text.replace(/\s+/g, " ")}` : `Không có yêu cầu nào · đã lưu ${Number(d.consents).toLocaleString("vi-VN")} lượt đồng ý`;
+    return `<div class="ag-jobs ag-sp-job"><button type="button" class="ag-job ag-job-main" data-admin-page="data"><span class="ag-job-ico is-${next ? "amber" : "mint"}">${iconImg(next ? "clock" : "shield")}</span>
+      <span class="ag-job-text"><b>${d.waiting ? `Yêu cầu dữ liệu · ${d.waiting}` : "Yêu cầu dữ liệu"}</b><small>${escapeHtml(sub)}</small></span><span class="ag-job-chev" aria-hidden="true">›</span></button></div>`;
+  }
+
+  function dataItemHtml(r) {
+    const open = adminState.dataOpen === r.id;
+    const who = [r.name, r.group_id && `nhóm số ${Number(r.group_id)}`, r.status === "done" ? `trả lời ${drShort(r.answered_at)}` : `gửi ${drSent(r)}`].filter(Boolean).join(" · ");
+    const waiting = r.status !== "done";
+    const head = `<button type="button" class="ag-job ag-job-main" data-dr-open="${r.id}" aria-expanded="${open}"><span class="ag-job-ico is-${waiting ? "amber" : "mint"}">${iconImg("clock")}</span>
+      <span class="ag-job-text"><b>${escapeHtml(r.text.replace(/\s+/g, " "))}</b><small>${escapeHtml(who)}</small></span><span class="ag-tag is-${!waiting ? "ok" : r.days_left < 0 ? "bad" : "wait"}">${drLeft(r)}</span></button>`;
+    if (!open) return head;
+    return `${head}<div class="ag-sp-open">
+      <p class="ag-dr-quote">“${escapeHtml(r.text)}”</p>
+      <p class="ag-sp-facts">Muốn: ${escapeHtml(r.label.toLowerCase())}${waiting ? ` · ${r.status === "more" ? "đã xin thêm giờ, " : ""}làm xong trước ${drShort(r.due)}` : ""}</p>
+      ${r.more_reason ? `<p class="ag-sp-facts">Lý do cần thêm giờ: ${escapeHtml(r.more_reason)}</p>` : ""}
+      ${
+        waiting
+          ? `<textarea id="ag-dr-text" data-dr-draft="${r.id}" rows="2" maxlength="1500" placeholder="Viết câu trả lời" aria-label="Câu trả lời">${escapeHtml(drDrafts[r.id] || "")}</textarea>
+      <div class="ag-sp-act">${r.can_extend ? `<button type="button" class="ag-pill" data-dr-send="more" data-id="${r.id}">Cần thêm giờ</button>` : ""}<i></i><button type="button" class="ag-pill ag-go" data-dr-send="reply" data-id="${r.id}">Trả lời · Đã làm xong</button></div>`
+          : `<p class="ag-dr-quote">${escapeHtml(r.reply)}</p>`
+      }</div>`;
+  }
+
+  function dataPageHtml() {
+    const d = adminState.dataReq;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const waiting = d.items.filter((r) => r.status !== "done");
+    const done = d.items.filter((r) => r.status === "done");
+    return `<div class="ag-subpage ag-sp">
+      ${waiting.length ? `<div class="ag-jobs">${waiting.map(dataItemHtml).join("")}</div>` : '<p class="ag-note">Không có yêu cầu nào đang chờ. Yêu cầu mới sẽ hiện ở đây và ở số đỏ trên Hôm nay.</p>'}
+      <h3 class="ag-section-title">Hạn theo luật, app tự đếm</h3>
+      <div class="ag-jobs">${d.terms.map(([k, v]) => `<div class="ag-job ag-dr-term"><span class="ag-job-text"><b>${escapeHtml(k)}</b></span><b>${escapeHtml(v)}</b></div>`).join("")}</div>
+      <h3 class="ag-section-title">Sổ đồng ý</h3>
+      <div class="ag-jobs"><button type="button" class="ag-job ag-job-main" data-admin-page="consents"><span class="ag-job-ico is-mint">${iconImg("rulebook")}</span><span class="ag-job-text"><b>Đã lưu ${Number(d.consents).toLocaleString("vi-VN")} lượt đồng ý</b><small>Máy nào, lúc nào, đồng ý điều gì</small></span><span class="ag-job-chev" aria-hidden="true">›</span></button>
+        <button type="button" class="ag-job ag-job-main" data-dr-csv><span class="ag-job-ico is-mint">${iconImg("copy")}</span><span class="ag-job-text"><b>Tải sổ để nộp kèm hồ sơ</b></span><span class="ag-job-chev" aria-hidden="true">›</span></button></div>
+      ${done.length ? `<h3 class="ag-section-title">Đã trả lời · ${done.length}</h3><div class="ag-jobs">${done.map(dataItemHtml).join("")}</div>` : ""}
+    </div>`;
+  }
+
+  function consentsPageHtml() {
+    const d = adminState.dataReq;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    return `<div class="ag-subpage ag-sp">${
+      d.recent.length
+        ? `<div class="ag-jobs">${d.recent.map((r) => `<div class="ag-job"><span class="ag-job-text"><b>${escapeHtml(r.action)} · ${escapeHtml(r.what)}</b><small>Máy ${escapeHtml(r.phone)} · ${drShort(r.at)} ${r.at.slice(11, 16)}${r.age ? ` · ${escapeHtml(r.age)}` : ""} · bản ${drShort(r.version)}</small></span></div>`).join("")}</div>`
+        : '<p class="ag-note">Chưa có lượt nào. Người chơi trả lời lần đầu thì hiện ở đây.</p>'
+    }<p class="ag-job-foot">Mỗi máy là một mã, không có tên người. Tên người giám hộ của bạn dưới 16 tuổi chỉ có trong tệp tải về.</p></div>`;
+  }
+
+  async function onDataAdminTap(e) {
+    let b;
+    if ((b = e.target.closest("[data-dr-open]"))) {
+      const id = Number(b.dataset.drOpen);
+      adminState.dataOpen = adminState.dataOpen === id ? 0 : id;
+      return renderAdminPage();
+    }
+    if ((b = e.target.closest("[data-dr-csv]"))) {
+      b.disabled = true;
+      try {
+        const res = await adminRaw("/api/admin/consents.csv");
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(await res.blob());
+        link.download = "smashpay-so-dong-y.csv";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+      } catch (err) {
+        if (err.status !== 401) showAdminError(err.message);
+      }
+      b.disabled = false;
+      return;
+    }
+    if ((b = e.target.closest("[data-dr-send]"))) {
+      const id = Number(b.dataset.id);
+      const more = b.dataset.drSend === "more";
+      const box = document.getElementById("ag-dr-text");
+      const text = (box?.value || "").trim();
+      if (!text) {
+        showToast(more ? "Viết lý do cần thêm giờ vào ô trên nhé." : "Viết câu trả lời trước nhé.");
+        return box?.focus();
+      }
+      if (more && !confirm("Xin thêm giờ cho yêu cầu này? Người gửi thấy lý do bạn viết, và chỉ xin được một lần.")) return;
+      b.disabled = true;
+      showAdminError("");
+      try {
+        adminState.dataReq = await adminFetch(`/api/admin/data-requests/${id}/${b.dataset.drSend}`, { method: "POST", body: JSON.stringify({ text }) });
+        delete drDrafts[id];
+        if (!more) adminState.dataOpen = 0;
+        showToast(more ? "Đã xin thêm giờ. Người gửi thấy lý do ở chuông" : "Đã trả lời. Người gửi thấy ở chuông khi mở app", "ok");
+        renderAdminBadge();
+        renderAdminPage();
+      } catch (err) {
+        b.disabled = false;
+        if (err.status !== 401) showAdminError(err.message);
+      }
+    }
+  }
+
+  document.addEventListener("click", (e) => {
+    if (adminState.page === "data" && e.target.closest?.("#admin-shell")) onDataAdminTap(e);
+  });
+  document.addEventListener("input", (e) => {
+    if (e.target.dataset?.drDraft) drDrafts[e.target.dataset.drDraft] = e.target.value;
+  });
+
   function supportJobRowHtml() {
     const d = adminState.support;
     if (!d || (!d.enabled && !d.items.length)) return "";
@@ -2908,6 +3044,10 @@
       supportPhotos();
       return;
     }
+    if (["data", "consents"].includes(adminState.page)) {
+      panel.innerHTML = adminState.page === "data" ? dataPageHtml() : consentsPageHtml();
+      return updateAdminHeading();
+    }
     if (["tubes", "challenge", "groupbuy", "courts", "shops", "partners", "pages", "company", "courtphotos"].includes(adminState.page)) {
       panel.innerHTML =
         adminState.page === "tubes"
@@ -2932,15 +3072,17 @@
       return;
     }
     const { orders, tubes, leagueMonths, reports, payReports, urgent, later, count } = adminTodoParts();
+    const dataWaiting = Number(adminState.dataReq?.waiting || 0);
     // "Chờ bạn" heads the orders; with none, each kind of job below carries its own count.
     panel.innerHTML = `${orders.length ? `<h3 class="ag-section-title">Chờ bạn · ${orders.length}</h3>` : ""}
       ${orders.map((o) => orderCardHtml(o, true)).join("")}
       ${supportJobRowHtml()}
+      ${dataWaiting ? "" : dataJobRowHtml()}
       ${!count ? '<p class="ag-note">Không còn việc nào đang chờ. Đơn mới và báo cáo sẽ hiện ở đây.</p>' : ""}
       ${tubes.length || leagueMonths.length ? giftsRowHtml(tubes, leagueMonths) : ""}
       ${payReports.length ? `<h3 class="ag-section-title">Trang trả tiền bị báo cáo · ${payReports.length}</h3>${plainAdminText(payReportCardsHtml(payReports))}` : ""}
       ${reports.length ? `<h3 class="ag-section-title">Tin Tìm kèo bị báo cáo · ${reports.length}</h3>${plainAdminText(keoReportCardsHtml(reports))}` : ""}
-      ${urgent.length ? `<h3 class="ag-section-title">Cần xử lý · ${urgent.length}</h3>${todoListHtml(urgent)}` : ""}
+      ${urgent.length || dataWaiting ? `<h3 class="ag-section-title">Cần xử lý · ${urgent.length + dataWaiting}</h3>${dataWaiting ? dataJobRowHtml() : ""}${urgent.length ? todoListHtml(urgent) : ""}` : ""}
       ${partnersRowsHtml()}
       ${overviewHtml()}
       ${later.length ? laterJobsHtml(later) : ""}`;

@@ -24,10 +24,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.73" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.73" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.73" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.73" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.74" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.74" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.74" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.74" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -1879,6 +1879,19 @@
             </span>
             <label class="sf-lbl" for="input-member-accname">Tên chủ TK (không dấu)</label>
             <input type="text" id="input-member-accname" placeholder="VD: NGUYEN VAN TUAN" style="text-transform: uppercase;">
+          </div>
+        </div>
+        <!-- DL3: a number typed for somebody else needs their yes -->
+        <div id="member-bank-ok" class="member-bank-ok hidden">
+          <div class="sf-group">
+            <label class="sf-row md-tick">
+              <input type="checkbox" class="md-ck" id="input-member-bank-ok">
+              <span class="sf-lbl"><b><span data-bank-ok-name>Người này</span> đã đồng ý cho ghi số này</b><small>Bạn đang nhập giúp người khác. <span data-bank-ok-name>Người này</span> sẽ thấy ai nhập và xoá được.</small></span>
+            </label>
+          </div>
+          <div class="hb-safe">
+            <img src="/static/img/icons/shield.svg" alt="">
+            <span>Cả nhóm thấy số này khi cần chuyển tiền cho <span data-bank-ok-name>người này</span>. Người ngoài nhóm chỉ thấy khi có link trả tiền.</span>
           </div>
         </div>
         <details class="sf-more">
@@ -3872,6 +3885,38 @@
       <input type="file" id="hb-file" accept="image/*" hidden />
     </div>
   </div>
+  <!-- Dữ liệu của người chơi (22/12/2026, mockups DL1, DL2, DL4, DL5). static/mydata.js draws it. -->
+  <div id="modal-mydata" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="md-title">
+    <div class="hb-screen">
+      <div class="hb-head">
+        <button type="button" class="hb-back" data-md="back" aria-label="Quay lại"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <div><b id="md-title"></b><small id="md-sub" class="hidden"></small></div>
+      </div>
+      <div class="hb-body md-body" id="md-body"></div>
+    </div>
+  </div>
+  <!-- DL7: báo cáo Tin, and what a host sees of a reported one -->
+  <div id="modal-tin-report" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tin-report-title">
+    <div class="modal-card sheet-form sf-managed">
+      <div class="modal-head">
+        <h3 id="tin-report-title">Báo cáo Tin này</h3>
+        <button class="icon-close" data-close-modal="modal-tin-report" aria-label="Đóng">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="sf-group" id="tin-report-rows"></div>
+        <p class="md-txt is-small">Tin ẩn ngay trên máy bạn. Nếu là ảnh của bạn thì ẩn với cả nhóm cho tới khi Trưởng nhóm xem. Người đăng không biết ai báo.</p>
+      </div>
+    </div>
+  </div>
+  <div id="modal-tin-review" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tin-review-title">
+    <div class="modal-card sheet-form sf-managed">
+      <div class="modal-head">
+        <h3 id="tin-review-title">Tin bị báo</h3>
+        <button class="icon-close" data-close-modal="modal-tin-review" aria-label="Đóng">×</button>
+      </div>
+      <div class="modal-body" id="tin-review-body"></div>
+    </div>
+  </div>
   <div id="modal-streak" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="streak-detail-title">
     <div class="modal-card streak-card">
       <div class="modal-head">
@@ -3889,10 +3934,10 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.73"></script>
-  <script src="/static/taste.js?v=5.73"></script>
-  <script src="/static/pickleball.js?v=5.73"></script>
-  <script src="/static/treats.js?v=5.73"></script>
-  <script src="/static/app.js?v=5.73"></script>
+  <script src="/static/vietqr.js?v=5.74"></script>
+  <script src="/static/taste.js?v=5.74"></script>
+  <script src="/static/pickleball.js?v=5.74"></script>
+  <script src="/static/treats.js?v=5.74"></script>
+  <script src="/static/app.js?v=5.74"></script>
 </body>
 </html>

@@ -45,7 +45,7 @@ from price_book import MAX_COURTS
 
 import api.cost_lock as cost_lock
 import api.pay_marks as pay_marks
-from api import routes_passport
+from api import consents, routes_passport
 from api.deps import _client_ip, _signup_entry_limiter, ensure_leader, login_account_id, login_required_error, require_access, require_owner
 from api.ledger import _load_session_full
 from api.paycodes import deposit_codes
@@ -1385,6 +1385,7 @@ def public_add_entry(token: str, payload: SignupEntryIn, request: Request):
             raise HTTPException(status_code=409, detail="Lịch này đã đóng đăng ký.")
         if _is_past(row):
             raise HTTPException(status_code=409, detail="Buổi này đã qua, không ghi tên được nữa. Hỏi trưởng nhóm link buổi tới nhé.")
+        consents.require(cur, request, payload.device_key)
         if not _signup_entry_limiter.hit(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Máy này đã đăng ký nhiều tên trong 1 giờ. Thử lại sau.")
         result = _add_entry(cur, row, payload.name, payload.device_key, payload.gender, payload.level)

@@ -30,7 +30,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from api import name_claims
+import data_rights as dr
+from api import consents, name_claims
 from api.deps import _client_ip, login_account_id, require_access
 from api.shuttle_alerts import now_vn
 from database import DATA_DIR, db_cursor
@@ -126,6 +127,23 @@ def ensure_tables(cur) -> None:
         cur.execute("ALTER TABLE group_stories ADD COLUMN pinned_at TEXT DEFAULT NULL")
     if "pinned_account" not in cols:
         cur.execute("ALTER TABLE group_stories ADD COLUMN pinned_account INTEGER DEFAULT NULL")
+    # DL7 (22/12/2026): "Có ảnh của tôi" hides a Tin from the group until a host has looked at it.
+    # hidden_at = when; kept_at = a host said it may stay, after which one more report does not
+    # hide it again (nobody can switch other people's Tin off by reporting them over and over).
+    for column in ("hidden_at", "kept_at"):
+        if column not in cols:
+            cur.execute(f"ALTER TABLE group_stories ADD COLUMN {column} TEXT DEFAULT NULL")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS story_reports (
+            story_id INTEGER NOT NULL REFERENCES group_stories(id) ON DELETE CASCADE,
+            group_id INTEGER NOT NULL,
+            device_hash TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            settled_at TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (story_id, device_hash)
+        )"""
+    )
     _tables_ready[0] = True
 
 
@@ -274,9 +292,11 @@ def list_stories(access: Dict[str, Any] = Depends(require_access)):
         cur.execute(
             """
             SELECT s.*, m.name AS member_name FROM group_stories s JOIN members m ON m.id = s.member_id
-            WHERE s.group_id = ? AND s.expires_at > ? ORDER BY s.created_at, s.id
+            WHERE s.group_id = ? AND s.expires_at > ? AND (s.hidden_at IS NULL OR s.device_hash = ?)
+              AND NOT EXISTS (SELECT 1 FROM story_reports r WHERE r.story_id = s.id AND r.device_hash = ?)
+            ORDER BY s.created_at, s.id
             """,
-            (gid, _stamp(now_vn())),
+            (gid, _stamp(now_vn()), phone, phone),
         )
         stories = [dict(r) for r in cur.fetchall()]
         ids = [s["id"] for s in stories]
@@ -323,7 +343,7 @@ def list_stories(access: Dict[str, Any] = Depends(require_access)):
             "height": s["height"],
             "mine": mine,
             "seen": mine or any(v["device_hash"] == phone for v in seen_by),
-            "viewers": names,
+            "viewers": [] if s["hidden_at"] else names,  # a hidden Tin: one name here would tell who spoke up
             "viewer_count": len(others),
             "reactions": {k: sum(1 for r in rs if r["kind"] == k) for k in REACTIONS},
             "reacted": {k: any(r["kind"] == k and r["device_hash"] == phone for r in rs) for k in REACTIONS},
@@ -334,6 +354,7 @@ def list_stories(access: Dict[str, Any] = Depends(require_access)):
                 if mine or r["device_hash"] == phone
             ],
             "can_delete": mine or host,
+            "hidden": bool(s["hidden_at"]),  # only the poster ever sees this one: a host is looking at it
         }
         p = people.setdefault(s["member_id"], {"member_id": s["member_id"], "name": s["member_name"], "mine": False, "stories": []})
         p["stories"].append(item)
@@ -365,6 +386,7 @@ def post_story(body: StoryIn, request: Request, access: Dict[str, Any] = Depends
         raise HTTPException(status_code=400, detail="Chỉ đăng được ảnh JPEG.")
     with db_cursor() as cur:
         ensure_tables(cur)
+        consents.ensure_adult(cur, request)
         sweep(cur)
         member = _member(cur, gid, body.member_id)
         if not member:
@@ -399,6 +421,8 @@ def story_photo(story_id: int, access: Dict[str, Any] = Depends(require_access))
     with db_cursor() as cur:
         ensure_tables(cur)
         story = _story(cur, gid, story_id)
+    if story["hidden_at"] and access.get("role") != "owner" and story["device_hash"] != _phone(access):
+        raise HTTPException(status_code=404, detail="Tin này đang được Trưởng nhóm xem lại.")
     path = _photo_path(gid, story["photo"])
     if not path.exists():
         raise HTTPException(status_code=404, detail="Ảnh không còn.")
@@ -490,6 +514,67 @@ def delete_story(story_id: int, access: Dict[str, Any] = Depends(require_access)
         cur.execute("DELETE FROM group_stories WHERE id = ?", (story_id,))
         _remove_file(gid, story["photo"])
     return {"ok": True}
+
+
+# ---------- DL7: báo cáo Tin ----------
+@router.post("/api/stories/{story_id}/report")
+def report_story(story_id: int, body: StoryActIn, request: Request, access: Dict[str, Any] = Depends(require_access)):
+    """The Tin leaves the reporter's phone at once. "Có ảnh của tôi" hides it from the whole group
+    until a host has looked. The poster is never told who reported it."""
+    _limited(_story_act_limiter, request)
+    gid = int(access["group_id"])
+    phone = _phone(access)
+    if body.kind not in dr.REPORT_REASONS:
+        raise HTTPException(status_code=400, detail="Chọn lý do báo cáo nhé.")
+    with db_cursor() as cur:
+        ensure_tables(cur)
+        story = _story(cur, gid, story_id)
+        if story["device_hash"] == phone:
+            raise HTTPException(status_code=400, detail="Tin của bạn thì bấm Xoá tin là xong.")
+        cur.execute(
+            """INSERT INTO story_reports (story_id, group_id, device_hash, reason, created_at) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(story_id, device_hash) DO NOTHING""",
+            (story_id, gid, phone, body.kind, _stamp(now_vn())),
+        )
+        hide = body.kind == "me" and not story["kept_at"]
+        if hide:
+            cur.execute("UPDATE group_stories SET hidden_at = COALESCE(hidden_at, ?) WHERE id = ?", (_stamp(now_vn()), story_id))
+        record_monetization_event(cur, "story", f"report_{body.kind}", group_id=gid)
+    return {"ok": True, "hidden_for_all": hide}
+
+
+def reported(cur, group_id: int, phone: str = "") -> List[Dict[str, Any]]:
+    """What the hosts still have to look at. Their own Tin is left out: another host decides."""
+    ensure_tables(cur)
+    cur.execute(
+        """SELECT s.id, s.caption, s.hidden_at, s.device_hash, m.name, r.reason FROM story_reports r
+           JOIN group_stories s ON s.id = r.story_id JOIN members m ON m.id = s.member_id
+           WHERE r.group_id = ? AND r.settled_at = '' AND s.expires_at > ? ORDER BY r.created_at""",
+        (group_id, _stamp(now_vn())),
+    )
+    out: Dict[int, Dict[str, Any]] = {}
+    for r in cur.fetchall():
+        if phone and r["device_hash"] == phone:
+            continue
+        item = out.setdefault(r["id"], {"id": r["id"], "name": r["name"], "caption": r["caption"], "hidden": bool(r["hidden_at"]), "reasons": []})
+        label = dr.REPORT_REASONS.get(r["reason"], "")
+        if label and label not in item["reasons"]:
+            item["reasons"].append(label)
+    return list(out.values())
+
+
+def settle_report(cur, group_id: int, story_id: int, keep: bool, access: Dict[str, Any]) -> None:
+    ensure_tables(cur)
+    story = _story(cur, group_id, story_id)
+    if not keep:
+        cur.execute("DELETE FROM group_stories WHERE id = ?", (story_id,))
+        _remove_file(group_id, story["photo"])
+        return
+    if story["device_hash"] == _phone(access):
+        raise HTTPException(status_code=403, detail="Tin này do máy bạn đăng: gỡ thì được, còn để lại thì nhờ Trưởng nhóm hoặc Phó nhóm khác xem.")
+    now = _stamp(now_vn())
+    cur.execute("UPDATE group_stories SET hidden_at = NULL, kept_at = ? WHERE id = ?", (now, story_id))
+    cur.execute("UPDATE story_reports SET settled_at = ? WHERE story_id = ?", (now, story_id))
 
 
 def reset_limiters() -> None:

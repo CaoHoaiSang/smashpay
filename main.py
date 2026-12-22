@@ -36,6 +36,7 @@ from api import (
     routes_court_schedule,
     routes_potential,
     routes_support,
+    routes_data,
     routes_admin_session,
     routes_auth,
     routes_items,
@@ -212,6 +213,7 @@ for module in (
     routes_court_schedule,
     routes_potential,
     routes_support,
+    routes_data,
 ):
     app.include_router(module.router)
 

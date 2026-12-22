@@ -42,6 +42,8 @@ ALLOWED_KEYS = {
     "smashpay.savedGroups",
     "smashpay.me",
     "smashpay.signupDevice",
+    "smashpay.consent",
+    "smashpay.aboutSeen",
     "smashpay.signupMine",
     "smashpay.signupProfile",
     "smashpay.openTourMine",
@@ -126,7 +128,8 @@ def create_handoff(
     for key, value in body.data.items():
         if key not in ALLOWED_KEYS or not isinstance(value, str) or len(value) > MAX_VALUE:
             continue
-        if kind == "browser" and key == PHONE_KEY:
+        # The yes belongs to the phone key: without the key the other browser is asked itself.
+        if kind == "browser" and key in (PHONE_KEY, "smashpay.consent"):
             continue
         total += len(key) + len(value)
         if total > MAX_TOTAL:

@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 import login_providers
-from api import accounts, name_claims, profiles
+from api import accounts, consents, name_claims, profiles
 from api.deps import (
     LOGIN_COOKIE,
     LOGIN_COOKIE_PATH,
@@ -185,6 +185,7 @@ def auth_start(payload: AuthStartIn, request: Request):
     now = time.time()
     current = login_account_id(request)
     with db_cursor() as cur:
+        consents.ensure_adult(cur, request)
         cur.execute("DELETE FROM auth_states WHERE created_at < ?", (now - STATE_SECONDS,))
         cur.execute("DELETE FROM auth_merges WHERE created_at < ?", (now - STATE_SECONDS,))
         hint = None if current else _device_account(cur, payload.tokens)
