@@ -109,6 +109,10 @@ class GroupCreate(BaseModel):
     ref: Optional[str] = Field(default=None, max_length=16)
     # Where that ?ref= link was opened from (pay page, QR picture, recap cards…), for the stats.
     ref_src: Optional[str] = Field(default=None, max_length=16)
+    # Tiềm năng (20/12/2026): how the maker reached the app, remembered on the phone — "owner" =
+    # the site owner's invite link (/?moi=<invite>), "page" = a public page of another group.
+    came: Optional[Literal["owner", "page"]] = None
+    invite: Optional[str] = Field(default=None, max_length=16)
 
 
 class GroupJoin(BaseModel):

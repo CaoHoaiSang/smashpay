@@ -234,6 +234,7 @@ def init_db() -> None:
         _ensure_company_tables(cur)
         _ensure_court_photo_tables(cur)
         _ensure_court_place_tables(cur)
+        _ensure_potential_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -484,6 +485,30 @@ def _ensure_court_photo_tables(cur) -> None:
     cols = {r[1] for r in cur.fetchall()}
     if cols and "amenities" not in cols:
         cur.execute("ALTER TABLE partners ADD COLUMN amenities TEXT NOT NULL DEFAULT ''")
+
+
+def _ensure_potential_tables(cur) -> None:
+    """Tiềm năng (20/12/2026, mẫu TN1–TN5 bản 2). groups.came_from: how the group's maker reached
+    the app ('ref' another group's referral link, 'page' a public page of another group, 'owner'
+    the site owner's invite link, '' unknown). groups.owner_invited: counted as "Bạn mời" (set by
+    the owner's invite link or the owner's switch in /quan-tri). group_surveys: the Sean Ellis
+    question asked once to the Trưởng nhóm — one row per group, no names, not in group backups."""
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS group_surveys (
+            group_id INTEGER PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+            answer TEXT NOT NULL DEFAULT '',
+            benefit TEXT NOT NULL DEFAULT '',
+            answered_at TEXT NOT NULL DEFAULT '',
+            skips INTEGER NOT NULL DEFAULT 0,
+            snooze_until TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    cur.execute("PRAGMA table_info(groups)")
+    have = {r[1] for r in cur.fetchall()}
+    if have and "came_from" not in have:
+        cur.execute("ALTER TABLE groups ADD COLUMN came_from TEXT NOT NULL DEFAULT ''")
+    if have and "owner_invited" not in have:
+        cur.execute("ALTER TABLE groups ADD COLUMN owner_invited INTEGER NOT NULL DEFAULT 0")
 
 
 def _ensure_court_place_tables(cur) -> None:

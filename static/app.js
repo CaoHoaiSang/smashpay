@@ -1427,7 +1427,7 @@ function bindGroupEvents() {
         const res = await fetch("/api/groups", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }), sport: createSportPick() }),
+          body: JSON.stringify({ ...(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }), sport: createSportPick(), ...pendingCameFrom() }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -1435,6 +1435,7 @@ function bindGroupEvents() {
           return;
         }
         if (ref) localStorage.removeItem(REFERRAL_KEY);
+        localStorage.removeItem(CAME_KEY);
         await acceptGroupLogin(data);
         openOwnerCodeModal(true);
       } catch (err) {
@@ -2140,6 +2141,7 @@ function renderSessionHome() {
   document.getElementById("session-empty")?.classList.toggle("hidden", !hasGroup || sessions.length > 0 || Boolean(sdTonight()));
   // H1 (18/12/2026): Tối nay · Cần làm · Gần đây
   renderTonight();
+  renderAskCard();
   renderSignupsCard();
   renderHistory(false);
   renderNavDot();
@@ -4311,6 +4313,7 @@ async function initApp() {
   checkAdminStatsHash();
   checkAdvisorHash();
   captureReferralFromUrl();
+  captureCameFrom();
   const signupToken = new URLSearchParams(window.location.search).get("dk");
   if (signupToken) openPublicSignup(signupToken);
   const tourToken = new URLSearchParams(window.location.search).get("giai");
@@ -22162,6 +22165,153 @@ function updateMemberBankOffer() {
   const html = accNo ? "" : bankOfferHtml("member");
   box.innerHTML = html;
   box.classList.toggle("hidden", !html);
+}
+
+// ----- Tiềm năng (20/12/2026, mẫu TN4 bản 2): the Sean Ellis question, once, to the Trưởng nhóm -----
+// Shown on the Buổi chơi home only after a recent session whose money is all collected (never while
+// people still pay). The server decides who may be asked (used 2 weeks, played in the last 2 weeks,
+// not answered, not snoozed); × asks again in 7 days, at most 3 times. No names go with the answer.
+const askState = { gid: 0, ask: false, loading: false, pick: "", benefit: "", busy: false };
+const ASK_ANSWERS = [["very", "Rất thất vọng"], ["somewhat", "Hơi thất vọng"], ["not", "Không thất vọng"]];
+const ASK_BENEFITS = [["split", "Chia tiền nhanh"], ["ask", "Đỡ ngại đòi tiền"], ["signup", "Ghi tên, chống bùng kèo"], ["fund", "Quỹ nhóm"], ["stock", "Kho cầu"], ["rank", "Xếp hạng, chia cặp"], ["other", "Phần khác"]];
+
+async function loadAskState() {
+  const gid = Number(state.group?.id || 0);
+  if (!gid || !state.group.is_leader || askState.loading) return;
+  askState.loading = true;
+  let ask = false;
+  try {
+    ask = Boolean((await api("/api/group/survey")).ask);
+  } catch (_) {
+    ask = false;
+  }
+  askState.loading = false;
+  if (Number(state.group?.id || 0) !== gid) return;
+  Object.assign(askState, { gid, ask, pick: "", benefit: "" });
+  renderAskCard();
+}
+
+// A session of the last 3 days with costs, closed, and everyone who owed has paid.
+function askMoment() {
+  const today = sdVnDate(0);
+  const since = sdVnDate(-3);
+  return (state.sessions || []).some((s) => {
+    const day = String(s.played_at || "").slice(0, 10);
+    if (Number(s.is_template) === 1 || day < since || day > today) return false;
+    const c = sdCurrentFor(s.id);
+    if (!sdClosed(s, c)) return false;
+    const debt = c ? sdDebtors(c.settlements) : { total: Number(s.debtors) || 0, paid: Number(s.paid_debtors) || 0 };
+    const spent = c ? Number(c.summary?.total_spent || 0) : Number(s.total_spent) || 0;
+    return spent > 0 && debt.paid >= debt.total;
+  });
+}
+
+function renderAskCard() {
+  const box = document.getElementById("ask-card");
+  if (!box) return;
+  bindAskCard(box);
+  const gid = Number(state.group?.id || 0);
+  const leader = Boolean(gid && state.group.is_leader);
+  if (leader && askState.gid !== gid) loadAskState();
+  const show = leader && askState.gid === gid && askState.ask && askMoment();
+  box.classList.toggle("hidden", !show);
+  if (!show) {
+    box.innerHTML = "";
+    return;
+  }
+  const opts = ASK_ANSWERS.map(([k, t]) => `<button type="button" class="${askState.pick === k ? "on" : ""}" data-ask-answer="${k}" aria-pressed="${askState.pick === k}">${askState.pick === k ? "✓ " : ""}${t}</button>`).join("");
+  const chips = ASK_BENEFITS.map(([k, t]) => `<button type="button" class="${askState.benefit === k ? "on" : ""}" data-ask-benefit="${k}" aria-pressed="${askState.benefit === k}">${askState.benefit === k ? "✓ " : ""}${t}</button>`).join("");
+  box.innerHTML = `
+    <div class="ask-top"><span class="ask-ico">${iconImg("chat-lilac", "")}</span><span class="sd-kick">Một câu hỏi · chỉ hỏi một lần</span><button type="button" class="ask-x" data-ask-later aria-label="Để sau">×</button></div>
+    <b class="ask-q">Nếu không thể dùng SmashPay nữa, bạn sẽ thấy thế nào?</b>
+    <div class="ask-opts">${opts}</div>
+    ${
+      askState.pick
+        ? `<div class="ask-more"><b>Lợi ích chính SmashPay mang lại cho bạn là gì?</b><small>Chọn một · không bắt buộc</small>
+            <div class="ask-chips">${chips}</div>
+            <div class="ask-btns"><button type="button" class="btn btn-secondary" data-ask-send="skip">Bỏ qua</button><button type="button" class="btn btn-primary" data-ask-send="send">Gửi</button></div></div>`
+        : `<button type="button" class="ask-na" data-ask-answer="na">Mình không còn dùng SmashPay</button>
+           <p class="ask-note">Chỉ người làm SmashPay xem câu trả lời, để biết nên giữ và sửa phần nào. Không ai trong nhóm thấy.</p>`
+    }`;
+}
+
+function bindAskCard(box) {
+  if (box.dataset.bound) return;
+  box.dataset.bound = "1";
+  box.addEventListener("click", (e) => {
+    const ans = e.target.closest("[data-ask-answer]");
+    if (ans) {
+      if (ans.dataset.askAnswer === "na") return sendAsk("na", "");
+      askState.pick = ans.dataset.askAnswer;
+      return renderAskCard();
+    }
+    const ben = e.target.closest("[data-ask-benefit]");
+    if (ben) {
+      askState.benefit = askState.benefit === ben.dataset.askBenefit ? "" : ben.dataset.askBenefit;
+      return renderAskCard();
+    }
+    const send = e.target.closest("[data-ask-send]");
+    if (send && askState.pick) return sendAsk(askState.pick, send.dataset.askSend === "send" ? askState.benefit : "");
+    if (e.target.closest("[data-ask-later]")) return laterAsk();
+  });
+}
+
+async function sendAsk(answer, benefit) {
+  if (askState.busy) return;
+  askState.busy = true;
+  try {
+    await api("/api/group/survey", { method: "POST", body: JSON.stringify({ answer, benefit }) });
+    askState.ask = false;
+    renderAskCard();
+    showToast("Cảm ơn bạn đã trả lời!");
+  } catch (err) {
+    showToast(err.message);
+    askState.ask = false;
+    renderAskCard();
+  } finally {
+    askState.busy = false;
+  }
+}
+
+async function laterAsk() {
+  askState.ask = false;
+  renderAskCard();
+  try {
+    await api("/api/group/survey/later", { method: "POST", body: "{}" });
+  } catch (_) {}
+}
+
+// Tiềm năng: how this phone reached the app, sent once when it makes a group — the site owner's
+// invite link (/?moi=) or a public page of another group. Only the kind is kept, never which page.
+const CAME_KEY = "smashpay.came";
+const CAME_PAGES = ["tra", "dk", "giai", "quy", "diemdanh", "trongtai"];
+
+function captureCameFrom() {
+  const url = new URL(window.location.href);
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(CAME_KEY) || "null");
+  } catch (_) {}
+  if (url.searchParams.has("moi")) {
+    const code = (url.searchParams.get("moi") || "").replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 16);
+    if (code) localStorage.setItem(CAME_KEY, JSON.stringify({ kind: "owner", code, at: Date.now() }));
+    url.searchParams.delete("moi");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    return;
+  }
+  const ownerFresh = saved && saved.kind === "owner" && Date.now() - Number(saved.at || 0) < REFERRAL_MAX_AGE_MS;
+  if (!ownerFresh && CAME_PAGES.some((k) => url.searchParams.has(k))) localStorage.setItem(CAME_KEY, JSON.stringify({ kind: "page", at: Date.now() }));
+}
+
+function pendingCameFrom() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CAME_KEY) || "null");
+    if (saved && saved.kind && Date.now() - Number(saved.at || 0) < REFERRAL_MAX_AGE_MS) {
+      return saved.kind === "owner" ? { came: "owner", invite: String(saved.code || "").slice(0, 16) } : { came: "page" };
+    }
+  } catch (_) {}
+  localStorage.removeItem(CAME_KEY);
+  return {};
 }
 
 function captureReferralFromUrl() {

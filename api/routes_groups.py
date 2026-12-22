@@ -421,16 +421,21 @@ def create_group(payload: GroupCreate, request: Request):
     with db_cursor() as cur:
         if _legacy_unclaimed(cur):
             raise HTTPException(status_code=409, detail="Hãy nhận sổ cũ trước khi tạo nhóm mới.")
+        referrer = resolve_referrer(cur, payload.ref)
         cur.execute(
             "INSERT INTO groups (name, invite_code, owner_code, referred_by) VALUES (?, ?, ?, ?)",
             (
                 name,
                 _fresh_code(cur, "invite_code", 6),
                 _fresh_code(cur, "owner_code", 10),
-                resolve_referrer(cur, payload.ref),
+                referrer,
             ),
         )
         new_id = cur.lastrowid
+        from api.routes_potential import creation_source
+
+        came_from, owner_invited = creation_source(cur, bool(referrer), payload.came, payload.invite)
+        cur.execute("UPDATE groups SET came_from = ?, owner_invited = ? WHERE id = ?", (came_from, owner_invited, new_id))
         from api.routes_sports import set_first_sport
 
         set_first_sport(cur, new_id, payload.sport)
@@ -888,6 +893,8 @@ _BACKUP_EMPTY_TABLES = (
     "shop_holds",
     # Gói doanh nghiệp: which login said "Mình là nhân viên" (names reach HR only from here).
     "company_members",
+    # Tiềm năng: the Trưởng nhóm's answer to the Sean Ellis question is for the site owner only.
+    "group_surveys",
 )
 _BACKUP_SECRET_COLUMNS = (
     "access_token",  # join_requests: the sign-in token handed to an approved phone
