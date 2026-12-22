@@ -8,7 +8,7 @@ the group reads them, the host keeps the list.
 
 from typing import Any, Dict, List, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from api.deps import require_access, require_owner
@@ -69,3 +69,57 @@ def save_presets(payload: ItemPresetsIn, access: Dict[str, Any] = Depends(requir
     with db_cursor() as cur:
         replace_presets(cur, group_id, payload.items)
         return {"items": _list(cur, group_id), "max": MAX_PRESETS}
+
+
+@router.get("/api/sessions/{session_id}/last-items")
+def last_items(
+    session_id: int,
+    kind: Literal["snack", "drink"] = Query(...),
+    access: Dict[str, Any] = Depends(require_access),
+):
+    """"Giống buổi trước": who had what in the group's latest earlier evening with a Bánh / Nước
+    expense. Read only; the phone keeps the people who came tonight and lets the host change it."""
+    group_id = access["group_id"]
+    with db_cursor() as cur:
+        cur.execute("SELECT played_at FROM sessions WHERE id = ? AND group_id = ?", (session_id, group_id))
+        this = cur.fetchone()
+        if not this:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi chơi.")
+        cur.execute(
+            """
+            SELECT s.id, s.title, s.played_at FROM sessions s
+            WHERE s.group_id = ? AND s.id <> ? AND COALESCE(s.is_template, 0) = 0
+              AND substr(s.played_at, 1, 10) <= substr(?, 1, 10)
+              AND EXISTS (SELECT 1 FROM expenses e JOIN expense_items i ON i.expense_id = e.id
+                          WHERE e.session_id = s.id AND e.category = ? AND e.split_type = 'itemized')
+            ORDER BY substr(s.played_at, 1, 10) DESC, s.id DESC LIMIT 1
+            """,
+            (group_id, session_id, this["played_at"], kind),
+        )
+        last = cur.fetchone()
+        if not last:
+            return {"session_id": None, "played_at": "", "title": "", "payer_id": None, "items": []}
+        cur.execute(
+            """
+            SELECT e.payer_id, i.id, i.item_name, i.amount, i.pricing_mode FROM expenses e
+            JOIN expense_items i ON i.expense_id = e.id
+            WHERE e.session_id = ? AND e.category = ? AND e.split_type = 'itemized' ORDER BY e.id, i.id
+            """,
+            (last["id"], kind),
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+        items = []
+        for r in rows:
+            cur.execute("SELECT member_id FROM expense_item_participants WHERE item_id = ? ORDER BY member_id", (r["id"],))
+            people = [int(x["member_id"]) for x in cur.fetchall()]
+            if people:
+                items.append(
+                    {"item_name": r["item_name"], "amount": r["amount"], "pricing_mode": r["pricing_mode"], "participant_ids": people}
+                )
+        return {
+            "session_id": last["id"],
+            "played_at": last["played_at"],
+            "title": last["title"],
+            "payer_id": rows[0]["payer_id"] if rows else None,
+            "items": items,
+        }
