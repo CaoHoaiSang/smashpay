@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
+import api.company_cover as company_cover
 import api.cost_lock as cost_lock
 import api.pay_marks as pay_marks
 from api.paycodes import attach_settlement_codes
@@ -120,7 +121,7 @@ def session_match_counts(cur, group_id: int, sessions: List[Dict[str, Any]]) -> 
         day = str(s.get("played_at") or "")[:10]
         counts: Dict[int, int] = {}
         cur.execute(
-            "SELECT a1_id, a2_id, b1_id, b2_id FROM matches WHERE group_id = ? AND substr(played_at, 1, 10) = ?",
+            "SELECT a1_id, a2_id, b1_id, b2_id FROM matches WHERE group_id = ? AND substr(played_at, 1, 10) = ? AND sport = 'badminton'",
             (group_id, day),
         )
         for row in cur.fetchall():
@@ -275,6 +276,7 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
     else:
         passes_here = session_pass_uses(cur, group_id, [session_id]).get(session_id, [])
         shuttle_counts = session_match_counts(cur, group_id, [session]).get(session_id)
+    company_in = company_cover.company_input(cur, group_id, session, participants, expenses)
     summary = calculate_session_summary(
         participants,
         expenses,
@@ -284,9 +286,13 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
         guest_exact=bool(session.get("guest_exact")),
         pass_uses=passes_here,
         shuttle_matches=shuttle_counts,
+        company=company_in,
     )
 
-    rounds = session_rounding(cur, session, group_rounds(cur, group_id), _money_moved(cur, session_id), locked)
+    money_moved = _money_moved(cur, session_id)
+    company_cover.pin(cur, session, summary.get("company"), money_moved or locked or bool(session.get("closed_at")) or bool(session.get("fund_applied_at")))
+    session["company"] = company_cover.view(cur, group_id, summary.get("company"), {int(p["id"]): p.get("name", "") for p in participants}, session)
+    rounds = session_rounding(cur, session, group_rounds(cur, group_id), money_moved, locked)
     exact_amounts = round_transfers(summary["transfers"], rounds)
     session["rounds"] = rounds
 
@@ -330,6 +336,7 @@ def _load_session_full(cur, session_id: int, group_id: int, actor: Optional[str]
             guest_exact=bool(session.get("guest_exact")),
             pass_uses=passes_here,
             shuttle_matches=shuttle_counts,
+            company=company_in,
         )
         exact_amounts = round_transfers(rest["transfers"], rounds)
         want = Counter((tr["from_member_id"], tr["to_member_id"], tr["amount"]) for tr in rest["transfers"])
@@ -700,6 +707,10 @@ def _history_cards(cur, group_id: int) -> List[Dict[str, Any]]:
             shuttle_matches=frozen_matches(frozen_by_session[session_id])
             if session_id in frozen_by_session
             else shuttle_counts.get(session_id),
+            company=company_cover.company_input(cur, group_id, session, participants.get(session_id, []), session_expenses),
+        )
+        company_cover.pin(
+            cur, session, summary.get("company"), session_id in moved or is_locked(session) or bool(session.get("closed_at")) or bool(session.get("fund_applied_at"))
         )
         rounds = session_rounding(cur, session, group_round, session_id in moved, is_locked(session))
         round_transfers(summary["transfers"], rounds)
@@ -769,6 +780,8 @@ def _copy_session_expenses(cur, source_id: int, dest_id: int, participant_ids: s
     # expense would charge the new session without taking anything from the stock.
     cur.execute("SELECT DISTINCT expense_id FROM shuttle_usage WHERE session_id = ?", (source_id,))
     from_stock = {row["expense_id"] for row in cur.fetchall()}
+    cur.execute("SELECT DISTINCT expense_id FROM ball_usage WHERE session_id = ?", (source_id,))
+    from_stock |= {row["expense_id"] for row in cur.fetchall()}  # đợt 3: balls lost that evening only
     cur.execute("SELECT * FROM expenses WHERE session_id = ? ORDER BY id ASC", (source_id,))
     expenses = [dict(row) for row in cur.fetchall()]
     for exp in expenses:

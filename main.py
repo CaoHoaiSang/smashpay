@@ -28,6 +28,10 @@ from api import (
     routes_group_buy,
     routes_market,
     routes_courts,
+    routes_sports,
+    routes_shops,
+    routes_partner_pages,
+    routes_company,
     routes_admin_session,
     routes_auth,
     routes_items,
@@ -91,10 +95,12 @@ async def lifespan(_: FastAPI):
     reminders = asyncio.create_task(shuttle_alerts.reminder_loop()) if push_notify.enabled() else None
     # Tư vấn: new products, checked against brand pages, weekly (api/advisor_products.py).
     feed = asyncio.create_task(advisor_products.feed_loop()) if advisor_products.loop_enabled() else None
+    # Đợt 3: shops' KiotViet stock every 5 minutes — does nothing while shop_partners is off.
+    shops = asyncio.create_task(routes_shops.sync_loop()) if os.environ.get("SMASHPAY_SHOP_SYNC", "on").lower() != "off" else None
     try:
         yield
     finally:
-        for task in (reminders, feed):
+        for task in (reminders, feed, shops):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -188,6 +194,10 @@ for module in (
     routes_group_buy,
     routes_market,
     routes_courts,
+    routes_sports,
+    routes_shops,
+    routes_partner_pages,
+    routes_company,
 ):
     app.include_router(module.router)
 

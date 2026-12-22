@@ -1427,7 +1427,7 @@ function bindGroupEvents() {
         const res = await fetch("/api/groups", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }),
+          body: JSON.stringify({ ...(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }), sport: createSportPick() }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -1752,6 +1752,9 @@ const NO_HISTORY_MODALS = new Set([
   "modal-checkin-public",
   "modal-fund-public",
   "modal-court-page",
+  "modal-shop-page",
+  "modal-partner-page",
+  "modal-company-report",
 ]);
 {
   // Other code rewrites the address with replaceState({}): keep this entry's depth.
@@ -2661,7 +2664,10 @@ function setGroupSub(sub, opts = {}) {
     .querySelectorAll("[data-group-sub]")
     .forEach((b) => b.setAttribute("aria-selected", b.dataset.groupSub === navState.groupSub ? "true" : "false"));
   GROUP_SUBS.forEach((s) => document.getElementById(`group-pane-${s}`)?.classList.toggle("hidden", !all && s !== navState.groupSub));
-  if (navState.groupSub === "setup" && state.group) renderMovedNote();
+  if (navState.groupSub === "setup" && state.group) {
+    renderMovedNote();
+    loadCompany();
+  }
   if (opts.toTop) {
     // Scrolled down inside one tab: the next one starts at its top, right under the tab bar.
     const pane = document.getElementById(`group-pane-${navState.groupSub}`);
@@ -4316,6 +4322,12 @@ async function initApp() {
   if (checkinToken) openPublicCheckin(checkinToken);
   const courtToken = new URLSearchParams(window.location.search).get("san");
   if (courtToken) openCourtPage(courtToken);
+  const shopToken = new URLSearchParams(window.location.search).get("shop");
+  if (shopToken) openShopPage(shopToken);
+  const partnerToken = new URLSearchParams(window.location.search).get("doitac");
+  if (partnerToken) openPartnerPage(partnerToken);
+  const companyToken = new URLSearchParams(window.location.search).get("congty");
+  if (companyToken) openCompanyReport(companyToken);
   const joinCode = new URLSearchParams(window.location.search).get("join");
   if (joinCode) {
     await enterWithJoinCode(joinCode);
@@ -6517,6 +6529,9 @@ function renderShuttleCard() {
   card.classList.remove("hidden");
   // Đợt 2 (mockup O3): the group-buy order sits above the stock while it is on its way.
   renderGroupBuyOrder();
+  // Đợt 3 (SH4): tubes held at a shop near the courts.
+  renderShopHolds();
+  if (shopOn() && loginState.account && Date.now() - shopState.mineAt > 120000) loadMyShopHolds().then(renderShopHolds);
   if (buyState.groupId !== state.group.id || Date.now() - buyState.at > 120000) loadGroupBuy();
   const d = shuttleData();
   const head = (sub) => `
@@ -6718,11 +6733,13 @@ function renderShuttleLowModal() {
       </div>
     </div>
     ${groupBuyLowHtml(d)}
+    ${shopNearHtml()}
     ${facts.length ? `<div class="sf-h">Chuẩn bị buổi tới</div><ul class="shuttle-low-facts ios-list">${facts.map((f) => `<li class="ios-row">${f}</li>`).join("")}</ul>` : ""}
     <p class="sf-note">Ghi số ống và giá lần này (giá đổi thì sửa luôn) để kho và tiền cầu các buổi sau đúng.</p>
     <div class="shuttle-low-more">
       ${
-        shop
+        // A paying shop nearby replaces the online link (mẫu SH3).
+        shop && !(shopOn() && (shopState.near || []).length)
           ? `<span class="shuttle-low-shop"><a class="btn btn-secondary btn-sm" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">Mua cầu online ↗</a><small class="ad-label">Link tiếp thị</small></span>`
           : ""
       }
@@ -6738,6 +6755,7 @@ function openShuttleLowModal(source) {
   renderShuttleLowModal();
   openModal("modal-shuttle-low");
   loadGroupBuy().then(() => renderShuttleLowModal());
+  if (shopOn()) loadShopsNear(true).then(() => renderShuttleLowModal());
   trackMonetizationEvent("shuttle_alert", `show_${source || "card"}`);
 }
 
@@ -17375,6 +17393,9 @@ function scoreSnapshot() {
     isSwapped: scoreState.isSwapped,
     isMatchOver: scoreState.isMatchOver,
     setScores: scoreState.setScores.map((pair) => pair.slice()),
+    pb: scoreState.pb ? { ...scoreState.pb } : null,
+    pbPos: scoreState.pbPos ? { A: [...scoreState.pbPos.A], B: [...scoreState.pbPos.B] } : null,
+    pbFirst: scoreState.pbFirst,
   };
 }
 
@@ -17551,6 +17572,7 @@ function renderScoreboard() {
       pointBannerEl.classList.add("hidden");
     }
   }
+  renderPbBoard();
 }
 
 // Hard cap per game length: BWF 3x21 caps at 30, the 3x15 system (from 4 Jan 2027) at 21.
@@ -17574,6 +17596,7 @@ function isPointPotentialWin(leaderScore, followerScore, maxPoints) {
 }
 
 function maybeAnnounceInterval() {
+  if (pbMode()) return;
   const at = gameInterval(scoreState.maxPoints);
   const hi = Math.max(scoreState.teamA.score, scoreState.teamB.score);
   const lo = Math.min(scoreState.teamA.score, scoreState.teamB.score);
@@ -17603,8 +17626,10 @@ function addScore(side) {
     !scoreState.trackedStart
   ) {
     scoreState.trackedStart = true;
-    trackMonetizationEvent("scoreboard_start", "match");
+    trackMonetizationEvent("scoreboard_start", pbMode() ? "pickleball" : "match");
   }
+  // Đợt 3 (PB3): a tap is the team that won the rally; pickleball works out who scores.
+  if (pbMode()) return pbRally(side);
 
   // Push state to history for undo
   scoreState.history.push(scoreSnapshot());
@@ -17637,7 +17662,8 @@ function checkSetWinner() {
   let winner = null;
 
   // Win condition: reach maxPoints and lead by >= 2, or reach the hard cap (30 for 21, 21 for 15).
-  const cap = gameCap(max);
+  // Pickleball has no cap.
+  const cap = pbMode() ? Infinity : gameCap(max);
   if ((sA >= max && sA - sB >= 2) || sA >= cap) {
     winner = "A";
   } else if ((sB >= max && sB - sA >= 2) || sB >= cap) {
@@ -17684,9 +17710,12 @@ function undoScore() {
   if (prev.isSwapped !== undefined) scoreState.isSwapped = prev.isSwapped;
   scoreState.isMatchOver = prev.isMatchOver || false;
   scoreState.setScores = Array.isArray(prev.setScores) ? prev.setScores : [];
+  if (prev.pb) scoreState.pb = prev.pb;
+  if (prev.pbPos) scoreState.pbPos = prev.pbPos;
+  if (prev.pbFirst) scoreState.pbFirst = prev.pbFirst;
   syncBoardOrder();
   renderScoreboard();
-  showToast("Đã hoàn tác 1 điểm.");
+  showToast(pbMode() ? "Đã hoàn tác 1 pha." : "Đã hoàn tác 1 điểm.");
 }
 
 function swapSides() {
@@ -17703,6 +17732,7 @@ function resetSet() {
   scoreState.history.push(scoreSnapshot());
   scoreState.teamA.score = 0;
   scoreState.teamB.score = 0;
+  if (pbMode()) pbStartGame(scoreState.pbFirst || "A");
   renderScoreboard();
   showToast("Đã thiết lập lại ván đấu (0 - 0).");
 }
@@ -17720,6 +17750,7 @@ function resetMatch() {
   scoreState.trackedStart = false;
   scoreState.setScores = [];
   scoreState.savedSignature = "";
+  pbStartGame("A");
   if (scoreState.tournamentLink?.saved) unlinkTournamentMatch(false);
   syncBoardOrder();
   renderScoreboard();
@@ -17793,6 +17824,7 @@ function openScoreboardSettings() {
   if (selWin) selWin.value = scoreSoundSettings.winSound;
   if (selVol) selVol.value = scoreSoundSettings.volume;
   if (selVib) selVib.value = scoreSoundSettings.vibrate;
+  syncSbSettingsSport();
 
   openModal("modal-scoreboard-settings");
 }
@@ -17810,6 +17842,7 @@ function submitScoreboardSettings(e) {
   if (selectPts) scoreState.maxPoints = Number(selectPts.value) || 21;
   if (selectSets) scoreState.targetSets = Number(selectSets.value) || 3;
   scoreState.serving = firstServe;
+  readSbSettingsSport();
 
   const selPt = document.getElementById("select-sound-point");
   const selWin = document.getElementById("select-sound-win");
@@ -18226,7 +18259,9 @@ function showSetWin(winningName, setNum, finalScore, winnerSide) {
     scoreState.currentSet++;
     scoreState.teamA.score = 0;
     scoreState.teamB.score = 0;
-    scoreState.serving = winnerSide;
+    // Pickleball: the team that received first in the last game serves first in this one.
+    if (pbMode()) pbStartGame(scoreState.pbFirst === "A" ? "B" : "A");
+    else scoreState.serving = winnerSide;
     renderScoreboard();
   };
 
@@ -18409,6 +18444,7 @@ function renderSaveMatchSides(picks) {
 // A finished game to `target` points (same rule as rating.game_valid): reach the target with a
 // 2-point lead, or win by 2 after deuce, or reach the cap (30 for 21, 21 for 15, 15 for 11).
 function gameScoreProblem(a, b, target) {
+  if (currentSport() === "pickleball") return pbScoreProblem(a, b, target);
   const w = Math.max(a, b);
   const l = Math.min(a, b);
   const cap = gameCap(target);
@@ -18610,6 +18646,7 @@ async function submitSaveMatch(e) {
         played_on: playedOn,
         points: manual ? manualMatchTarget() : Number(scoreState.maxPoints) || 0,
         friendly,
+        sport: currentSport(),
       }),
     });
     writeMatchLineup({ mode, a: sideA, b: sideB });
@@ -18673,7 +18710,7 @@ async function loadRanking() {
   rankingState.error = "";
   renderRanking();
   try {
-    const data = await api(`/api/matches?limit=${rankingState.limit}`);
+    const data = await api(`/api/matches?limit=${rankingState.limit}&sport=${currentSport()}`);
     if (state.group && state.group.id === groupId) {
       rankingState.data = data;
       rankingState.loadedAt = Date.now();
@@ -18833,7 +18870,7 @@ async function openPlayerProfile(memberId) {
     });
   }
   try {
-    const data = await api(`/api/matches/players/${memberId}`);
+    const data = await api(`/api/matches/players/${memberId}?sport=${currentSport()}`);
     if (seq === playerState.seq) playerState.data = data;
   } catch (err) {
     if (seq === playerState.seq) playerState.error = err.message;
@@ -19206,6 +19243,7 @@ async function handleLevelAnchorChange(e) {
 document.addEventListener("change", handleLevelAnchorChange);
 
 function renderRanking() {
+  renderRankingSport();
   const body = document.getElementById("ranking-body");
   const refreshBtn = document.getElementById("btn-ranking-refresh");
   if (!body) return;
@@ -20157,6 +20195,7 @@ async function requestPairing(seed) {
       method: "POST",
       body: JSON.stringify({
         player_ids: data.present,
+        sport: currentSport(),
         courts: data.courts,
         mode: data.mode,
         sat_out: data.sat_out,
@@ -20919,6 +20958,8 @@ async function loadMonetizationConfig() {
     if (!res.ok) return;
     state.monetization = await res.json();
     renderMonetizationUi();
+    renderCreateSportPick();
+    if (state.group) applySportUi(false);
   } catch (_) {}
 }
 
@@ -28736,6 +28777,9 @@ const LOGIN_REASONS = {
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
   court: "Giữ sân cần đăng nhập: sân biết ai đang giữ, và chỉ bạn huỷ hay báo đã chuyển được.",
   courtOwner: "Trang của sân chỉ mở bằng tài khoản của chủ sân. Đăng nhập một lần, SmashPay xác nhận là xong.",
+  shopOwner: "Trang của shop chỉ mở bằng tài khoản của chủ shop. Đăng nhập một lần, SmashPay xác nhận là xong.",
+  shopHold: "Đăng nhập để xin giữ cầu ở shop — shop cần biết ai tới lấy.",
+  partnerOwner: "Trang đối tác chỉ mở bằng tài khoản của nhà phân phối / nhà tài trợ. Đăng nhập một lần, SmashPay xác nhận là xong.",
 };
 const loginState = { loaded: false, providers: [], hostLogin: false, account: null, groups: [], reason: "", linkTimer: null };
 
@@ -32325,6 +32369,7 @@ function renderSdCost(c) {
   const slots = Object.fromEntries(SD_CAT_ORDER.map((k) => [k, []]));
   for (const e of c.expenses || []) {
     if (e.category === "shuttle") continue; // all of it goes in the one "Tiền cầu" row
+    if (isBallExpense(e)) continue; // đợt 3: the one "Tiền bóng" row
     const k = sdCatOf(e);
     const [icon, tone] = SD_CAT_ICON[k] || SD_CAT_ICON.other;
     slots[k].push(sdRowHtml({ icon, tone, title: e.title, sub: sdExpenseSub(e, c), amount: vnd(e.computed_total), attrs: `data-sd-expense="${e.id}"`, view: !can }));
@@ -32349,8 +32394,12 @@ function renderSdCost(c) {
       if (row) slots[k].push(row);
     });
   }
-  const shuttleRow = sdShuttleRowHtml(c, m, open && m.people.length > 0, !can);
+  // Đợt 3: a pickleball-only group has no "Tiền cầu" row (unless a shuttle cost is already there).
+  const playsBadminton = groupSports().includes("badminton") || (c.expenses || []).some((e) => e.category === "shuttle");
+  const shuttleRow = playsBadminton ? sdShuttleRowHtml(c, m, open && m.people.length > 0, !can) : "";
   if (shuttleRow) slots.shuttle.push(shuttleRow);
+  const ballRow = sdBallRowHtml(c, open && m.people.length > 0, !can);
+  if (ballRow) slots.shuttle.push(ballRow);
   const rows = SD_CAT_ORDER.flatMap((k) => slots[k]);
   if (closed && !locked && s.closed_at && sdIsOwner() && Number(s.is_template) !== 1)
     rows.push(`<button type="button" class="ios-row sd-cost-row sd-add-row" data-sd-reopen>
@@ -32899,12 +32948,15 @@ function renderSdCollectMore(c) {
   const box = document.getElementById("sd-collect-more");
   if (!box) return;
   const fund = groupFeatureOn("fund") && sdSheetHasContent("session-fund-box");
-  box.innerHTML = fund
-    ? `<button type="button" class="ios-row sd-cost-row" data-sd-fund>
+  const company = companySessionRowHtml(c);
+  box.innerHTML =
+    company +
+    (fund
+      ? `<button type="button" class="ios-row sd-cost-row" data-sd-fund>
         <span class="ios-ico is-rose">${iconImg("piggy")}</span>
         <span class="ios-text"><b>Quỹ nhóm</b><small>Trừ quỹ cho buổi này</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`
-    : "";
-  box.classList.toggle("hidden", !fund);
+      : "");
+  box.classList.toggle("hidden", !fund && !company);
 }
 
 function sdPayStatusHtml(s, viaFund, can = canMarkTo(s.to_member_id)) {
@@ -33340,10 +33392,12 @@ function sdDockModel(c) {
     // L5: a member phone that cannot write costs only reads where the evening stands.
     const total = can ? sdPlanned(c) : Number(c.summary?.total_spent || 0);
     if (!total || !people) return null;
-    const per = Math.round(total / people / 1000) * 1000;
-    if (!can) return { act: "", info: true, text: "Chưa chốt", small: `· dự tính ~${vnd(per)}/người` };
+    let per = `~${vnd(Math.round(total / people / 1000) * 1000)}/người`;
+    // Gói doanh nghiệp: employees pay less than guests, so one figure per head would mislead.
+    if (c.session.company) per = `công ty trả ${vndShort(c.session.company.total)}`;
+    if (!can) return { act: "", info: true, text: "Chưa chốt", small: `· dự tính ${per}` };
     const again = c.session.chot_total != null; // "Mở lại chi phí" earlier: the group was told once
-    return { act: "chot", text: sdState.busy ? "Đang chốt…" : again ? "Chốt lại & gửi vào Zalo" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ~${vnd(per)}/người` };
+    return { act: "chot", text: sdState.busy ? "Đang chốt…" : again ? "Chốt lại & gửi vào Zalo" : "Chốt & gửi vào Zalo", small: sdState.busy ? "" : `· ${per}` };
   }
   if (sdState.sendFor === c.session.id) return { act: "send", text: "Gửi vào nhóm Zalo" };
   const unpaid = (c.settlements || []).filter((s) => !s.is_paid);
@@ -33982,6 +34036,7 @@ async function renderFeaturesPage() {
     const can = sdIsOwner();
     box.innerHTML =
       subpageHead("Nhóm dùng những gì", "Tắt mục nào thì cả nhóm không thấy mục đó") +
+      sportsSectionHtml(can) +
       GROUP_FEATURES.map(
         ([title, rows]) => `<div class="ios-sec sd-sec"><span>${escapeHtml(title)}</span></div><div class="ios-list">${rows
           .map(([key, label, icon, tone, sub]) => {
@@ -34530,6 +34585,7 @@ function bindSdEvents() {
     const k = row.dataset.sdRow;
     if (k === "shuttle" || k === "stock") return openShuttlePick();
     if (k === "batch") return openShuttleBatchModal();
+    if (k === "balls") return openBallSheet();
     openCostRow(k);
   });
   // K4 / K4b: a person's row opens in place; the chips inside act on it.
@@ -36773,6 +36829,13 @@ function challengeCodeHtml(code, entry) {
           }</div>`
         : ""
     }
+    ${
+      state.monetization?.features?.partner_pages
+        ? code.reported_at
+          ? `<p class="sf-note">Bạn đã báo mã này không dùng được — nhà tài trợ sẽ kiểm.</p>`
+          : `<button type="button" class="btn btn-ghost btn-sm ch-report" data-ch-report="${Number(code.challenge_id)}">Mã không dùng được?</button>`
+        : ""
+    }
     <p class="sf-note">Mã do ${escapeHtml(code.sponsor)} cấp, SmashPay chỉ chuyển tới bạn. Hỏi về quà thì liên hệ ${escapeHtml(code.sponsor)}.</p>`;
 }
 
@@ -38349,4 +38412,1698 @@ document.addEventListener("change", (e) => {
     courtState.post.out.clear();
     return renderCourtPost();
   }
+});
+
+// =========================================
+// Đợt 3 — Pickleball (mẫu PB1–PB5, công tắc multi_sport)
+// =========================================
+// Off: the server answers badminton only, so nothing below shows and the scoreboard is the
+// badminton one. The pickleball rules themselves are in static/pickleball.js (node-tested).
+
+const SPORT_PICK_KEY = "smashpay.sport";
+const SPORT_LABELS = { badminton: "Cầu lông", pickleball: "Pickleball" };
+const SPORT_ICONS = { badminton: "racket", pickleball: "pball" };
+const PB_TARGETS = [11, 15, 21];
+
+function multiSportOn() {
+  return Boolean(state.monetization?.features?.multi_sport);
+}
+window.smashMultiSport = () => multiSportOn();
+
+function groupSports() {
+  const list = state.group && Array.isArray(state.group.sports) ? state.group.sports.filter((s) => SPORT_LABELS[s]) : [];
+  return multiSportOn() && list.length ? list : ["badminton"];
+}
+
+function currentSport() {
+  const list = groupSports();
+  if (list.length === 1) return list[0];
+  let saved = "";
+  try {
+    saved = localStorage.getItem(`${SPORT_PICK_KEY}.${state.group?.id || 0}`) || "";
+  } catch (_) {}
+  return list.includes(saved) ? saved : list[0];
+}
+
+function pbMode() {
+  return currentSport() === "pickleball" && typeof window.SmashPB === "object";
+}
+
+function pbOpts() {
+  return { doubles: scoreState.pbDoubles !== false, rally: Boolean(scoreState.pbRally) };
+}
+
+// ----- PB1: the sport of a new group -----
+
+const createSportState = { pick: "badminton", touched: false };
+
+function renderCreateSportPick() {
+  const box = document.getElementById("group-create-sport");
+  if (!box) return;
+  box.classList.toggle("hidden", !multiSportOn());
+  box.querySelectorAll("[data-create-sport]").forEach((b) => {
+    const on = b.dataset.createSport === createSportState.pick;
+    b.classList.toggle("is-on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+}
+
+function createSportPick() {
+  return multiSportOn() ? createSportState.pick : "badminton";
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-create-sport]");
+  if (!b) return;
+  createSportState.pick = b.dataset.createSport;
+  createSportState.touched = true;
+  renderCreateSportPick();
+});
+document.addEventListener("input", (e) => {
+  // A name with "pickleball" in it picks the sport, until someone taps a chip.
+  if (e.target.id !== "group-create-name" || createSportState.touched || !multiSportOn()) return;
+  createSportState.pick = /pickle/i.test(e.target.value) ? "pickleball" : "badminton";
+  renderCreateSportPick();
+});
+
+// ----- PB2: Nhóm chơi môn gì (Nhóm → Cài đặt → Nhóm dùng những gì) -----
+
+function sportsSectionHtml(can) {
+  if (!multiSportOn()) return "";
+  const on = groupSports();
+  const both = on.length > 1;
+  const row = (key, label, sub, tone, isNew) => `<label class="ios-row gs-row has-sub"><span class="ios-ico ${tone}">${iconImg(SPORT_ICONS[key])}</span>
+    <span class="ios-text"><b>${escapeHtml(label)}${isNew ? ` <span class="gs-new">MỚI</span>` : ""}</b><small>${escapeHtml(sub)}</small></span>
+    <input type="checkbox" class="sf-switch gs-switch" data-sport-switch="${key}" ${on.includes(key) ? "checked" : ""} ${can ? "" : "disabled"} aria-label="${escapeHtml(label)}" /></label>`;
+  return `<div class="ios-sec sd-sec"><span>Nhóm chơi môn gì</span></div><div class="ios-list">
+      ${row("badminton", "Cầu lông", on.includes("badminton") && on[0] === "badminton" ? "Môn chính · bảng điểm, luật, kho cầu" : "Bảng điểm, luật, kho cầu", "is-mint", false)}
+      ${row("pickleball", "Pickleball", "Bảng điểm pickleball, luật, kho bóng", "is-lilac", true)}
+    </div>
+    <div class="gs-box pb-two${both ? " is-on" : ""}"><b>Nhóm chơi 2 môn thì</b><ul>
+      <li>Trên sân có nút chọn Cầu lông · Pickleball, mỗi trận lưu theo môn.</li>
+      <li>Xếp hạng, chia cặp: điểm Elo tính riêng từng môn.</li>
+      <li>Bảng giá, chi phí buổi: có cả cầu và bóng.</li>
+      <li>Giữ nguyên: tiền, quỹ, ghi tên, điểm danh.</li>
+    </ul></div>`;
+}
+
+async function saveGroupSports(key, on) {
+  const now = groupSports();
+  const next = on ? [...new Set([...now, key])] : now.filter((s) => s !== key);
+  if (!next.length) {
+    showToast("Nhóm cần chơi ít nhất một môn.");
+    renderFeaturesPage();
+    return;
+  }
+  try {
+    const d = await api("/api/group/sports", { method: "PUT", body: JSON.stringify({ sports: next }) });
+    state.group = { ...state.group, sports: d.sports };
+    applySportUi(true);
+    showToast(on ? `Đã bật ${SPORT_LABELS[key]} cho cả nhóm` : `Đã tắt ${SPORT_LABELS[key]}\nTrận và bóng đã lưu vẫn giữ`);
+  } catch (err) {
+    showToast(err.message);
+  }
+  if (document.getElementById("group-subpage")?.dataset.kind === "features") renderFeaturesPage();
+}
+
+document.addEventListener("change", (e) => {
+  const sw = e.target.closest("[data-sport-switch]");
+  if (sw) saveGroupSports(sw.dataset.sportSwitch, sw.checked);
+});
+
+// ----- PB3: Trên sân — Cầu lông · Pickleball -----
+
+function setCurrentSport(sport) {
+  if (sport === currentSport()) return;
+  const busy = !scoreState.isMatchOver && (scoreState.teamA.score || scoreState.teamB.score || scoreState.teamA.sets || scoreState.teamB.sets);
+  if (busy && !confirm("Đổi môn sẽ làm mới bảng điểm đang đánh. Đổi không?")) return;
+  try {
+    localStorage.setItem(`${SPORT_PICK_KEY}.${state.group?.id || 0}`, sport);
+  } catch (_) {}
+  trackMonetizationEvent("sport_pick", sport);
+  applySportUi(true);
+}
+
+// The board, its settings and the ranking follow the sport picked here.
+function applySportUi(reset) {
+  const sport = currentSport();
+  if (scoreState.sport !== sport) {
+    if (sport === "pickleball") {
+      scoreState.bmPrev = { maxPoints: scoreState.maxPoints, targetSets: scoreState.targetSets };
+      scoreState.maxPoints = PB_TARGETS.includes(Number(scoreState.pbPoints)) ? Number(scoreState.pbPoints) : 11;
+      scoreState.targetSets = scoreState.pbSets || 1;
+    } else if (scoreState.sport === "pickleball") {
+      scoreState.pbPoints = scoreState.maxPoints;
+      scoreState.pbSets = scoreState.targetSets;
+      scoreState.maxPoints = scoreState.bmPrev?.maxPoints || 21;
+      scoreState.targetSets = scoreState.bmPrev?.targetSets || 3;
+    }
+    scoreState.sport = sport;
+    if (reset) quietResetMatch();
+  }
+  renderScoreboard();
+  if (reset && state.group) loadRanking();
+}
+
+function quietResetMatch() {
+  scoreState.teamA.score = 0;
+  scoreState.teamA.sets = 0;
+  scoreState.teamB.score = 0;
+  scoreState.teamB.sets = 0;
+  scoreState.currentSet = 1;
+  scoreState.history = [];
+  scoreState.serving = "A";
+  scoreState.isMatchOver = false;
+  scoreState.trackedStart = false;
+  scoreState.setScores = [];
+  scoreState.savedSignature = "";
+  pbStartGame("A");
+  hideMatchWin();
+}
+
+function pbTeamNames(team, side) {
+  const parts = String(team.name || "")
+    .split(/\s*(?:&|\+|,|\/|\svà\s)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (scoreState.pbDoubles === false) return [parts.length === 1 ? parts[0] : String(team.name || side)];
+  return parts.length >= 2 ? [parts[0], parts[1]] : [`${side}1`, `${side}2`];
+}
+
+function pbStartGame(serving) {
+  const side = serving === "B" ? "B" : "A";
+  scoreState.pbFirst = side;
+  scoreState.serving = side;
+  scoreState.pbPos = { A: pbTeamNames(scoreState.teamA, "A"), B: pbTeamNames(scoreState.teamB, "B") };
+  scoreState.pb = window.SmashPB ? window.SmashPB.start(side, pbOpts()) : { serving: side, server: 1, court: "R" };
+}
+
+function pbState() {
+  if (!scoreState.pb) pbStartGame(scoreState.serving || "A");
+  return { ...scoreState.pb, a: scoreState.teamA.score, b: scoreState.teamB.score };
+}
+
+function pbPlayers() {
+  const pb = pbState();
+  if (!scoreState.pbPos) pbStartGame(pb.serving);
+  const pos = scoreState.pbPos;
+  const at = (side) => (pos[side].length > 1 ? pos[side][pb.court === "R" ? 0 : 1] : pos[side][0]);
+  const other = pb.serving === "A" ? "B" : "A";
+  return { pb, server: at(pb.serving), receiver: at(other), other };
+}
+
+function pbRally(side) {
+  scoreState.history.push(scoreSnapshot());
+  const before = pbState();
+  const res = window.SmashPB.rally(before, side, pbOpts());
+  if (res.scored) {
+    if (side === "A") scoreState.teamA.score++;
+    else scoreState.teamB.score++;
+    // The serving team's players change places after a point on their serve.
+    if (side === before.serving && scoreState.pbDoubles !== false && scoreState.pbPos?.[side]?.length > 1) scoreState.pbPos[side] = scoreState.pbPos[side].slice().reverse();
+  }
+  scoreState.pb = { serving: res.state.serving, server: res.state.server, court: res.state.court };
+  scoreState.serving = res.state.serving;
+  playVoiceChime();
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate(res.scored ? [80, 40, 100] : [40]);
+    } catch (_) {}
+  }
+  if (!res.scored) showToast(res.sideOut ? `Đổi giao · ${(res.state.serving === "A" ? scoreState.teamA : scoreState.teamB).name} giao` : "Người giao thứ hai");
+  checkSetWinner();
+  renderScoreboard();
+}
+
+function pbCourtSvg() {
+  const { pb, server, receiver, other } = pbPlayers();
+  const left = scoreState.isSwapped ? "B" : "A";
+  const pos = scoreState.pbPos;
+  const doubles = scoreState.pbDoubles !== false;
+  // The left team faces right: its right court is the bottom one. The right team's is the top one.
+  const spot = (side, court) => {
+    const isLeft = side === left;
+    const x = isLeft ? 61 : 259;
+    const y = isLeft ? (court === "R" ? 107 : 42) : court === "R" ? 42 : 107;
+    return { x, y };
+  };
+  const people = [];
+  ["A", "B"].forEach((side) => {
+    const list = pos[side] || [];
+    if (doubles && list.length > 1) {
+      people.push({ side, name: list[0], ...spot(side, "R") }, { side, name: list[1], ...spot(side, "L") });
+    } else {
+      // Singles: the receiver stands diagonal, so on the court with the same letter.
+      people.push({ side, name: list[0] || side, ...spot(side, pb.court) });
+    }
+  });
+  const sv = spot(pb.serving, pb.court);
+  const rc = spot(other, pb.court);
+  const short = (n) => (String(n).length > 6 ? `${String(n).slice(0, 5)}…` : String(n));
+  const dots = people
+    .map(
+      (p) => `<g class="pbc-p ${p.side === "A" ? "is-a" : "is-b"}"><circle cx="${p.x}" cy="${p.y}" r="17"/><text x="${p.x}" y="${p.y + 4}" text-anchor="middle">${escapeHtml(short(p.name))}</text></g>`
+    )
+    .join("");
+  const midX = (sv.x + rc.x) / 2;
+  const midY = (sv.y + rc.y) / 2 + (sv.y < rc.y ? 22 : -22);
+  return `<svg class="pbc-svg" viewBox="0 0 320 150" role="img" aria-label="${escapeHtml(`${server} giao chéo sang ${receiver}`)}">
+    <rect class="pbc-court" x="10" y="10" width="300" height="130" rx="4"/>
+    <rect class="pbc-kitchen" x="112" y="10" width="96" height="130"/>
+    <line class="pbc-line" x1="10" y1="75" x2="112" y2="75"/><line class="pbc-line" x1="208" y1="75" x2="310" y2="75"/>
+    <line class="pbc-line" x1="112" y1="10" x2="112" y2="140"/><line class="pbc-line" x1="208" y1="10" x2="208" y2="140"/>
+    <line class="pbc-net" x1="160" y1="4" x2="160" y2="146"/>
+    <text class="pbc-k" x="136" y="80" text-anchor="middle">BẾP</text><text class="pbc-k" x="184" y="80" text-anchor="middle">BẾP</text>
+    <path class="pbc-path" d="M${sv.x} ${sv.y} Q${midX} ${midY} ${rc.x} ${rc.y}"/>
+    ${dots}
+    <circle class="pbc-ball" cx="${sv.x + (sv.x < 160 ? 15 : -15)}" cy="${sv.y - 13}" r="5"/>
+  </svg>`;
+}
+
+function renderPbBoard() {
+  const arena = document.getElementById("scoreboard-arena");
+  if (!arena) return;
+  const on = pbMode();
+  arena.classList.toggle("is-pb", on);
+  const sports = groupSports();
+  const chips = document.getElementById("sb-sport-chips");
+  if (chips) {
+    chips.classList.toggle("hidden", sports.length < 2);
+    chips.innerHTML = sports
+      .map((s) => `<button type="button" class="sb-sport-chip${s === currentSport() ? " is-on" : ""}" data-sb-sport="${s}" aria-pressed="${s === currentSport()}">${iconImg(SPORT_ICONS[s])}${escapeHtml(SPORT_LABELS[s])}</button>`)
+      .join("");
+  }
+  const title = document.getElementById("sb-match-title");
+  const badge = document.getElementById("sb-set-badge");
+  const court = document.getElementById("sb-pb-court");
+  const help = document.getElementById("sb-pb-help");
+  const setTitle = arena.querySelector(".sb-set-title");
+  const ratio = document.getElementById("sb-sets-ratio");
+  const courtText = document.getElementById("sb-service-court-text");
+  if (title) title.textContent = on ? "Trận pickleball" : "Trận đấu cầu lông";
+  court?.classList.toggle("hidden", !on);
+  help?.classList.toggle("hidden", !on);
+  arena.querySelectorAll(".sb-tap-hint").forEach((el) => (el.textContent = on ? "Chạm = thắng pha" : "Chạm để +1 điểm"));
+  arena.querySelectorAll(".sb-serve-badge").forEach((el) => {
+    const icon = el.querySelector(".sb-shuttle-icon");
+    if (icon) icon.innerHTML = on ? iconImg("pball") : "🏸";
+  });
+  if (!on) {
+    if (setTitle) setTitle.textContent = "SET ĐẤU";
+    arena.querySelectorAll(".sb-serve-text").forEach((el) => (el.textContent = "Giao cầu"));
+    return;
+  }
+  const { pb, server, receiver } = pbPlayers();
+  const opts = pbOpts();
+  const doubles = opts.doubles && !opts.rally;
+  if (badge) badge.textContent = `Ván ${scoreState.currentSet} · tới ${scoreState.maxPoints}`;
+  if (setTitle) setTitle.textContent = "HÔ ĐIỂM";
+  if (ratio) ratio.textContent = window.SmashPB.call(pbState(), opts);
+  const side = pb.court === "R" ? "ô phải" : "ô trái";
+  if (courtText) courtText.textContent = `${server} giao · ${side}`;
+  arena.querySelectorAll(".sb-serve-text").forEach((el) => (el.textContent = doubles ? `Giao ${pb.server}` : "Giao bóng"));
+  const servingTeam = (pb.serving === "A" ? scoreState.teamA : scoreState.teamB).name;
+  if (court) {
+    const tail = opts.rally ? "mỗi pha đều có điểm" : opts.doubles ? `${servingTeam} đổi chỗ sau mỗi điểm thắng` : "điểm chẵn giao ô phải, lẻ giao ô trái";
+    court.innerHTML = `${pbCourtSvg()}<p class="pbc-cap">${escapeHtml(`${server} giao từ ${side}, chéo sang ${receiver}`)} · ${escapeHtml(tail)}</p>`;
+  }
+  if (help) {
+    help.innerHTML = opts.rally
+      ? `<b>Chạm vào đội thắng pha bóng</b>, mỗi pha đều có điểm và đội thắng pha giao tiếp. Ván tới ${scoreState.maxPoints}, hơn 2 điểm. Cài đặt → “Chỉ đội giao được điểm” để về cách tính thường.`
+      : `<b>Chạm vào đội thắng pha bóng</b>, app tự tính: đội đang giao thắng thì +1 điểm và người giao đổi ô; đội nhận thắng thì chuyển sang người giao thứ hai hoặc đổi giao. Ván tới ${scoreState.maxPoints}, hơn 2 điểm. Cài đặt → “Mỗi pha đều có điểm” nếu giải dùng cách tính đó.`;
+  }
+  const banner = document.getElementById("sb-point-banner");
+  if (banner && !scoreState.isMatchOver) {
+    const st = pbState();
+    const hit = ["A", "B"].find((s) => window.SmashPB.gamePoint(st, s, scoreState.maxPoints, opts));
+    if (hit) {
+      const need = Math.ceil(scoreState.targetSets / 2);
+      const team = hit === "A" ? scoreState.teamA : scoreState.teamB;
+      banner.textContent = `${team.sets === need - 1 ? "MATCH POINT" : "GAME POINT"} - ${team.name.toUpperCase()}`;
+      banner.classList.remove("hidden");
+    } else banner.classList.add("hidden");
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sb-sport]");
+  if (b) setCurrentSport(b.dataset.sbSport);
+  const r = e.target.closest("[data-rank-sport]");
+  if (r) setCurrentSport(r.dataset.rankSport);
+});
+
+// Settings (Cài đặt / Âm thanh): pickleball has its own lengths and scoring.
+function syncSbSettingsSport() {
+  const on = pbMode();
+  const select = document.getElementById("select-sb-points");
+  if (select) {
+    if (!select.dataset.bm) select.dataset.bm = select.innerHTML;
+    select.innerHTML = on
+      ? PB_TARGETS.map((p) => `<option value="${p}">${p} điểm${p === 11 ? " (quen thuộc)" : " (giải dài hơn)"} · hơn 2 điểm, không chạm trần</option>`).join("")
+      : select.dataset.bm;
+    select.value = String(scoreState.maxPoints);
+  }
+  const box = document.getElementById("sb-pb-settings");
+  if (box) {
+    box.classList.toggle("hidden", !on);
+    const rally = document.getElementById("select-pb-scoring");
+    const fmt = document.getElementById("select-pb-format");
+    if (rally) rally.value = scoreState.pbRally ? "rally" : "sideout";
+    if (fmt) fmt.value = scoreState.pbDoubles === false ? "singles" : "doubles";
+  }
+  const serveTitle = document.querySelector("#form-scoreboard-settings .sf-h-serve");
+  if (serveTitle) serveTitle.textContent = on ? "Bên giao bóng mở màn" : "Bên giao cầu mở màn";
+}
+
+function readSbSettingsSport() {
+  if (!pbMode()) return;
+  const rally = document.getElementById("select-pb-scoring")?.value === "rally";
+  const doubles = document.getElementById("select-pb-format")?.value !== "singles";
+  const changed = rally !== Boolean(scoreState.pbRally) || doubles !== (scoreState.pbDoubles !== false);
+  scoreState.pbRally = rally;
+  scoreState.pbDoubles = doubles;
+  const fresh = !scoreState.teamA.score && !scoreState.teamB.score;
+  if (changed || fresh) pbStartGame(scoreState.serving);
+}
+
+// ----- Ranking per sport -----
+
+function renderRankingSport() {
+  const body = document.getElementById("ranking-body");
+  if (!body) return;
+  let row = document.getElementById("ranking-sport");
+  const sports = groupSports();
+  if (sports.length < 2) {
+    row?.remove();
+    return;
+  }
+  if (!row) {
+    row = document.createElement("div");
+    row.id = "ranking-sport";
+    row.className = "sb-sport-row rank-sport";
+    body.parentNode.insertBefore(row, body);
+  }
+  row.innerHTML = sports
+    .map((s) => `<button type="button" class="sb-sport-chip${s === currentSport() ? " is-on" : ""}" data-rank-sport="${s}" aria-pressed="${s === currentSport()}">${iconImg(SPORT_ICONS[s])}${escapeHtml(SPORT_LABELS[s])}</button>`)
+    .join("");
+}
+
+// A typed-in pickleball game: to the target, win by 2, no cap.
+function pbScoreProblem(a, b, target) {
+  const w = Math.max(a, b);
+  const l = Math.min(a, b);
+  if (w >= target && w - l >= 2 && (w === target || w - l === 2)) return "";
+  return `Tỷ số ${a}–${b} không hợp lệ: ván pickleball ${target} điểm kết thúc ở ${target} (đội thua tối đa ${target - 2}), hoặc hơn đúng 2 điểm sau ${target - 1}–${target - 1}.`;
+}
+
+// ----- PB5: Tiền bóng buổi này -----
+
+const BALL_TITLE = "Bóng nứt, mất";
+const ballState = { data: null, count: 0, mode: "stock", adding: false, busy: false };
+
+function isBallExpense(e) {
+  return e && e.category === "other" && String(e.title || "").startsWith(BALL_TITLE);
+}
+
+function sdBallRowHtml(c, open, view) {
+  if (!groupSports().includes("pickleball")) return "";
+  const rows = (c.expenses || []).filter(isBallExpense);
+  const total = rows.reduce((t, e) => t + Number(e.computed_total || e.total_amount || 0), 0);
+  if (!rows.length && !open) return "";
+  const count = rows.reduce((t, e) => t + (Number((String(e.title).match(/(\d+)\s*quả/) || [])[1]) || 0), 0);
+  const payers = [...new Set(rows.map((e) => e.payer_name).filter(Boolean))];
+  const sub = rows.length ? `${count} quả nứt, mất${payers.length ? ` · trả cho ${payers.join(", ")}` : ""}` : "Bóng nứt, mất trong buổi · chạm để ghi";
+  return sdRowHtml({ icon: "pball", tone: "is-amber", title: "Tiền bóng", sub, amount: rows.length ? vnd(total) : "—", attrs: `data-sd-row="balls"`, muted: !rows.length, view });
+}
+
+async function openBallSheet() {
+  const c = state.current;
+  if (!c) return;
+  ballState.data = null;
+  ballState.adding = false;
+  openModal("modal-balls");
+  renderBallSheet();
+  try {
+    const d = await api(`/api/sessions/${c.session.id}/balls`);
+    ballState.data = d;
+    ballState.count = d.applied ? Number(d.applied.count) : 0;
+    ballState.mode = "stock";
+    if (!(d.batches || []).length && !d.applied) ballState.adding = true;
+  } catch (err) {
+    ballState.data = { error: err.message };
+  }
+  renderBallSheet();
+}
+
+function ballPlan() {
+  const d = ballState.data || {};
+  let left = ballState.mode === "court" ? 0 : ballState.count;
+  const parts = [];
+  for (const b of d.batches || []) {
+    if (left <= 0) break;
+    const n = Math.min(left, Number(b.remaining));
+    if (n <= 0) continue;
+    const amount = shuttleCostOfFirst(Number(b.used) + n, Number(b.price_per_box), Number(b.per_box)) - shuttleCostOfFirst(Number(b.used), Number(b.price_per_box), Number(b.per_box));
+    parts.push({ batch: b, count: n, amount });
+    left -= n;
+  }
+  return { parts, total: parts.reduce((t, p) => t + p.amount, 0), short: left };
+}
+
+function renderBallSheet() {
+  const body = document.getElementById("balls-body");
+  const foot = document.getElementById("balls-foot");
+  if (!body || !foot) return;
+  const d = ballState.data;
+  if (!d) {
+    body.innerHTML = `<p class="muted small">Đang tải kho bóng…</p>`;
+    foot.innerHTML = "";
+    return;
+  }
+  if (d.error) {
+    body.innerHTML = `<p class="muted small">${escapeHtml(d.error)}</p>`;
+    foot.innerHTML = "";
+    return;
+  }
+  const stock = ballState.mode === "stock";
+  const seg = `<div class="pb-seg" role="radiogroup" aria-label="Bóng của buổi này">
+    <button type="button" class="pb-seg-chip${stock ? " is-on" : ""}" data-ball-mode="stock">Kho bóng</button>
+    <button type="button" class="pb-seg-chip${stock ? "" : " is-on"}" data-ball-mode="court">Sân gồm bóng</button></div>`;
+  if (!stock) {
+    body.innerHTML = `${seg}<p class="pb-note">Sân đã tính bóng vào tiền sân — buổi này không có tiền bóng. Bấm Lưu để bỏ tiền bóng đã ghi (nếu có).</p>`;
+    foot.innerHTML = `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-ball-save>Lưu · không tính tiền bóng</button>`;
+    return;
+  }
+  const people = Number(d.participants || 0);
+  const tones = ["is-amber", "is-sky", "is-lilac", "is-mint"];
+  const plan = ballPlan();
+  const taken = Object.fromEntries(plan.parts.map((p) => [p.batch.id, p.count]));
+  const list = (d.batches || [])
+    .map((b, i) => {
+      const when = b.bought_on ? b.bought_on.slice(5).split("-").reverse().join("/") : "";
+      return `<div class="ios-row pb-ball-row"><span class="ios-ico ${tones[i % tones.length]}">${iconImg("pball")}</span>
+        <span class="ios-text"><b>${escapeHtml(`${b.brand || "Bóng"} · hộp ${b.per_box} quả`)}</b><small>${escapeHtml([b.payer_name ? `${b.payer_name} mua ${when}` : when, b.price_per_box ? vnd(b.price_per_box) : "", b.price_per_box ? `${vnd(b.unit_price)}/quả` : ""].filter(Boolean).join(" · "))}</small></span>
+        <span class="pb-left">còn ${Number(b.remaining) - (taken[b.id] || 0)}</span></div>`;
+    })
+    .join("");
+  const adder = ballState.adding
+    ? ballAddFormHtml()
+    : `<button type="button" class="ios-row sd-add-row" data-ball-add><span class="ios-ico sd-plus" aria-hidden="true">+</span><span class="ios-text"><b>Ghi hộp bóng mới</b><small>Ai mua, mấy hộp, giá mỗi hộp</small></span></button>`;
+  const max = (d.batches || []).reduce((t, b) => t + Number(b.remaining), 0);
+  const summary = plan.parts.length
+    ? `<div class="pb-sum"><b>Tiền bóng ${vnd(plan.total)}</b> = ${plan.parts
+        .map((p) => `${p.count} quả ${escapeHtml(String(p.batch.brand || "bóng").split(" ")[0])} × ${vnd(p.batch.unit_price)}`)
+        .join(" + ")} · trả cho ${escapeHtml([...new Set(plan.parts.map((p) => p.batch.payer_name).filter(Boolean))].join(", ") || "người mua hộp")} (người mua hộp)${people ? ` · chia đều ${people} người` : ""}</div>`
+    : "";
+  body.innerHTML = `${seg}
+    <div class="sf-h">Bóng trong kho</div>
+    <div class="ios-list">${list || ""}${adder}</div>
+    ${(d.batches || []).length ? `<div class="sf-h">Hôm nay</div>
+    <div class="ios-list"><div class="ios-row pb-ball-row"><span class="ios-ico is-rose">${iconImg("pball")}</span>
+      <span class="ios-text"><b>${BALL_TITLE}</b><small>Lấy quả trong hộp cũ trước</small></span>
+      <span class="court-stepper"><button type="button" class="court-step" data-ball-step="-1" aria-label="Bớt 1 quả" ${ballState.count <= 0 ? "disabled" : ""}>−</button><strong>${ballState.count}</strong><button type="button" class="court-step" data-ball-step="1" aria-label="Thêm 1 quả" ${ballState.count >= max ? "disabled" : ""}>+</button></span></div></div>
+    ${summary}` : ""}
+    <p class="pb-note">Bóng pickleball dùng được nhiều buổi, nên app chỉ tính quả nứt hoặc mất trong buổi. Quả còn tốt ở lại kho cho buổi sau.</p>`;
+  const applied = d.applied ? Number(d.applied.count) : 0;
+  foot.innerHTML = (d.batches || []).length || applied
+    ? `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-ball-save ${ballState.busy || (!ballState.count && !applied) ? "disabled" : ""}>${ballState.count ? `Lưu · ${vnd(plan.total)}` : "Lưu · bỏ tiền bóng"}</button>`
+    : "";
+}
+
+function ballAddFormHtml() {
+  const people = (state.members || []).filter((m) => Number(m.is_regular) !== 0);
+  const me = Number(getMe() || 0);
+  return `<form class="pb-add" data-ball-form>
+    <label class="sf-row sf-stack"><small>Loại bóng</small><input name="brand" maxlength="60" placeholder="VD: Joola Gen 2" /></label>
+    <div class="pb-add-row">
+      <label class="sf-row sf-stack"><small>Số hộp</small><input name="boxes" type="number" min="1" max="50" value="1" inputmode="numeric" /></label>
+      <label class="sf-row sf-stack"><small>Quả mỗi hộp</small><input name="per_box" type="number" min="1" max="100" value="3" inputmode="numeric" /></label>
+    </div>
+    <label class="sf-row sf-stack"><small>Giá mỗi hộp (đ)</small><input name="price" inputmode="numeric" placeholder="VD: 150.000" data-money /></label>
+    <label class="sf-row sf-stack"><small>Ai bỏ tiền</small><select name="payer">${people
+      .map((m) => `<option value="${m.id}" ${Number(m.id) === me ? "selected" : ""}>${escapeHtml(m.name)}</option>`)
+      .join("")}</select></label>
+    <div class="pb-add-actions"><button type="button" class="btn btn-secondary btn-sm" data-ball-add-cancel>Huỷ</button><button type="submit" class="btn btn-primary btn-sm btn-gradient">Ghi vào kho</button></div>
+  </form>`;
+}
+
+async function saveBalls() {
+  const c = state.current;
+  if (!c || ballState.busy) return;
+  const plan = ballPlan();
+  ballState.busy = true;
+  renderBallSheet();
+  try {
+    const d = await api(`/api/sessions/${c.session.id}/balls`, {
+      method: "PUT",
+      body: JSON.stringify({ picks: plan.parts.map((p) => ({ batch_id: p.batch.id, count: p.count })), base_updated_at: c.session.updated_at }),
+    });
+    state.current = d.session;
+    closeModal("modal-balls");
+    renderCurrentSession();
+    showToast(plan.total ? `Đã ghi tiền bóng ${vnd(plan.total)}` : "Đã bỏ tiền bóng của buổi này");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    ballState.busy = false;
+    renderBallSheet();
+  }
+}
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#modal-balls")) return;
+  const mode = e.target.closest("[data-ball-mode]");
+  if (mode) {
+    ballState.mode = mode.dataset.ballMode;
+    return renderBallSheet();
+  }
+  const step = e.target.closest("[data-ball-step]");
+  if (step) {
+    ballState.count = Math.max(0, ballState.count + Number(step.dataset.ballStep));
+    return renderBallSheet();
+  }
+  if (e.target.closest("[data-ball-add]")) {
+    ballState.adding = true;
+    return renderBallSheet();
+  }
+  if (e.target.closest("[data-ball-add-cancel]")) {
+    ballState.adding = false;
+    return renderBallSheet();
+  }
+  if (e.target.closest("[data-ball-save]")) saveBalls();
+});
+
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest("[data-ball-form]");
+  if (!form) return;
+  e.preventDefault();
+  const f = new FormData(form);
+  try {
+    const d = await api("/api/balls/batches", {
+      method: "POST",
+      body: JSON.stringify({
+        brand: String(f.get("brand") || ""),
+        boxes: Number(f.get("boxes")) || 1,
+        per_box: Number(f.get("per_box")) || 3,
+        price_per_box: moneyDigits(String(f.get("price") || "")),
+        payer_id: Number(f.get("payer")) || null,
+      }),
+    });
+    ballState.adding = false;
+    if (ballState.data) ballState.data = { ...ballState.data, batches: (d.batches || []).filter((b) => b.remaining > 0) };
+    showToast("Đã ghi hộp bóng vào kho");
+    // Reload so "còn N" leaves out what this session already took.
+    await openBallSheet();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.matches("[data-ball-form] [data-money]")) formatMoneyField(e.target);
+});
+
+// =========================================
+// Đợt 3 — Shop gần sân + KiotViet (mẫu SH1–SH4, công tắc shop_partners)
+// =========================================
+// Players pay the shop at the counter; SmashPay never takes money. Stock comes from the shop's
+// own KiotViet (read only) and is not shown once it is 30 minutes old.
+
+const shopState = { near: null, nearAt: 0, groupId: null, mine: [], mineAt: 0, hold: null, page: null, token: "", kvBusy: false, addService: false };
+const SHOP_TONES = ["is-amber", "is-rose", "is-sky", "is-mint"];
+
+function shopOn() {
+  return Boolean(state.monetization?.features?.shop_partners);
+}
+
+async function loadShopsNear(force = false) {
+  if (!shopOn() || !state.group) return null;
+  if (!force && shopState.groupId === state.group.id && Date.now() - shopState.nearAt < 120000) return shopState.near;
+  try {
+    const d = await api("/api/shops/near");
+    shopState.near = d.enabled ? d.shops || [] : [];
+    shopState.groupId = state.group.id;
+    shopState.nearAt = Date.now();
+  } catch (_) {
+    shopState.near = [];
+  }
+  await loadMyShopHolds();
+  return shopState.near;
+}
+
+async function loadMyShopHolds() {
+  if (!shopOn() || !loginState.account) {
+    shopState.mine = [];
+    return [];
+  }
+  try {
+    const d = await loginApi("/api/shops/holds/mine");
+    shopState.mine = d.holds || [];
+    shopState.mineAt = Date.now();
+  } catch (_) {
+    shopState.mine = [];
+  }
+  return shopState.mine;
+}
+
+function shopHoldsHtml() {
+  const open = (shopState.mine || []).filter((h) => h.status === "pending" || h.status === "held" || (h.status === "out" && h.day === localIsoDate()));
+  if (!open.length) return "";
+  const rows = open
+    .map((h) => {
+      const what = `${h.count} ${h.kind === "shuttle" || !h.kind ? "ống" : ""} ${h.item_name}`.replace(/\s+/g, " ");
+      if (h.status === "pending")
+        return `${w2Row("shop", "sf-warn", `${escapeHtml(h.shop_name)} · chờ shop xác nhận`, `${escapeHtml(what)} · lấy trước ${escapeHtml(h.pick_before)} · ${vnd(h.total)}`, w2St("wait", "Đang chờ"))}
+          <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-shop-mine="${h.id}:cancel">Huỷ</button></div>`;
+      if (h.status === "held")
+        return `${w2Row("shop", "sf-mint", `${escapeHtml(h.shop_name)} đã giữ`, `${escapeHtml(what)} · lấy trước ${escapeHtml(h.pick_before)} · trả ${vnd(h.total)} ở quầy`, w2St("ok", "Đã giữ"))}
+          <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-shop-mine="${h.id}:cancel">Huỷ</button><button type="button" class="btn btn-primary btn-sm" data-shop-mine="${h.id}:picked">Đã lấy cầu</button></div>`;
+      return w2Row("shop", "sf-pink", `${escapeHtml(h.shop_name)} báo hết hàng`, escapeHtml(what), w2St("no", "Hết hàng"));
+    })
+    .join("");
+  return `<div class="sf-h">Giữ cầu ở shop</div><div class="sf-group">${rows}</div>`;
+}
+
+// SH3 — inside "Kho cầu sắp hết".
+function shopNearHtml() {
+  if (!shopOn()) return "";
+  const mine = shopHoldsHtml();
+  const shops = shopState.near || [];
+  if (!shops.length) return mine;
+  const ago = Math.max(...shops.map((s) => Number(s.minutes_ago || 0)));
+  const rows = shops
+    .map((s, i) => {
+      const it = s.items[0];
+      return `<button type="button" class="ios-row sh-row" data-shop-open="${s.id}"><span class="ios-ico ${SHOP_TONES[i % SHOP_TONES.length]}">${iconImg("shop")}</span>
+        <span class="ios-text"><b>${escapeHtml(s.name)}</b><small>${escapeHtml([s.near_note || s.address, `${it.name} còn ${it.on_hand} ${it.unit || "ống"}`].filter(Boolean).join(" · "))}</small></span>
+        <span class="sh-price">${vnd(it.price)}</span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+    })
+    .join("");
+  return `${mine}<div class="sf-h sh-h">Shop gần sân còn hàng <span class="sh-ad">Quảng cáo</span></div>
+    <div class="ios-list">${rows}</div>
+    <p class="sf-note">Giá một ống. Shop trả phí để hiện ở đây. Số ống còn lấy từ phần mềm bán hàng của shop, cập nhật ${ago <= 1 ? "vừa xong" : `${ago} phút trước`}. Shop gần sân nhóm hay đánh xếp trước.</p>`;
+}
+
+// SH4 — Giữ cầu ở shop.
+function openShopHold(shopId) {
+  const s = (shopState.near || []).find((x) => Number(x.id) === Number(shopId));
+  if (!s) return;
+  if (!loginState.account) return openLogin("shopHold");
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem("smashpay.courtPhone") || "{}") || {};
+  } catch (_) {}
+  const me = (state.members || []).find((m) => Number(m.id) === Number(getMe() || 0));
+  shopState.hold = {
+    shop: s,
+    counts: Object.fromEntries(s.items.map((it, i) => [it.id, i === 0 ? Math.min(2, it.on_hand) : 0])),
+    pick: s.picks[0] || "",
+    name: saved.name || me?.name || "",
+    phone: saved.phone || "",
+    share: true,
+    editWho: !saved.phone,
+    busy: false,
+  };
+  trackMonetizationEvent("shop_view", "hold_open");
+  openModal("modal-shop-hold");
+  renderShopHold();
+}
+
+function shopHoldPick() {
+  const h = shopState.hold;
+  const it = h && h.shop.items.find((x) => (h.counts[x.id] || 0) > 0);
+  return it ? { item: it, count: h.counts[it.id] } : null;
+}
+
+function renderShopHold() {
+  const h = shopState.hold;
+  const body = document.getElementById("shop-hold-body");
+  const foot = document.getElementById("shop-hold-foot");
+  if (!h || !body || !foot) return;
+  const s = h.shop;
+  const items = s.items
+    .map((it) => {
+      const n = h.counts[it.id] || 0;
+      return `<div class="ios-row sh-item"><span class="ios-ico is-mint">${iconImg("tube")}</span>
+        <span class="ios-text"><b>${escapeHtml(it.name)}</b><small>${vnd(it.price)}/${escapeHtml(it.unit || "ống")} · còn ${it.on_hand} ${escapeHtml(it.unit || "ống")}</small></span>
+        <span class="court-stepper"><button type="button" class="court-step" data-shop-step="${it.id}" data-d="-1" aria-label="Bớt 1" ${n <= 0 ? "disabled" : ""}>−</button><strong>${n}</strong><button type="button" class="court-step" data-shop-step="${it.id}" data-d="1" aria-label="Thêm 1" ${n >= Math.min(it.on_hand, 10) ? "disabled" : ""}>+</button></span></div>`;
+    })
+    .join("");
+  const picks = s.picks.map((p) => `<option value="${p}" ${p === h.pick ? "selected" : ""}>${p} hôm nay</option>`).join("");
+  const who = h.editWho
+    ? `<div class="sh-who"><label class="sf-row sf-stack"><small>Tên người lấy</small><input data-shop-who="name" maxlength="40" value="${escapeHtml(h.name)}" placeholder="VD: Hoàng" /></label>
+        <label class="sf-row sf-stack"><small>Số điện thoại</small><input data-shop-who="phone" type="tel" inputmode="tel" maxlength="16" value="${escapeHtml(h.phone)}" placeholder="09…" /></label></div>`
+    : `<button type="button" class="ios-row" data-shop-who-edit><span class="ios-ico is-rose">${iconImg("phone")}</span>
+        <span class="ios-text"><b>${escapeHtml(h.name)} · ${escapeHtml(shopMask(h.phone))}</b><small>Shop gọi số này nếu cần</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+  const pick = shopHoldPick();
+  body.innerHTML = `
+    <div class="sh-card"><span class="sh-card-ico">${iconImg("shop")}</span><div>
+      <b>${escapeHtml(s.name)}</b><small>${escapeHtml([s.address, s.near_note, s.open_until ? `mở tới ${s.open_until}` : ""].filter(Boolean).join(" · "))}</small>
+      <em>Quảng cáo · shop trả phí đăng</em>${s.legal_name ? `<small class="sh-seller">Bên bán: ${escapeHtml(s.legal_name)}</small>` : ""}</div></div>
+    <div class="ios-list">${items}
+      <label class="ios-row sh-pick"><span class="ios-ico is-lilac">${iconImg("clock")}</span><span class="ios-text"><b>Lấy trước</b></span>
+        <select data-shop-pick aria-label="Lấy trước">${picks}</select><span class="ios-chev" aria-hidden="true">›</span></label></div>
+    <div class="sf-h">Người lấy</div>
+    <div class="ios-list">${who}
+      <label class="ios-row"><span class="ios-ico is-lilac">${iconImg("shield")}</span><span class="ios-text"><b>Gửi tên + số điện thoại cho shop</b><small>Chỉ để giữ hàng hôm nay</small></span>
+        <input type="checkbox" class="sf-switch" data-shop-share ${h.share ? "checked" : ""} aria-label="Gửi tên và số điện thoại cho shop" /></label></div>
+    <div class="pb-sum"><b>Trả tiền thẳng cho shop khi lấy cầu.</b> SmashPay không thu tiền. Shop không xác nhận trong 1 giờ thì yêu cầu tự huỷ. Lấy xong bấm “Đã lấy cầu” — app điền sẵn lần mua vào Kho cầu.</div>`;
+  foot.innerHTML = `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-shop-ask ${!pick || h.busy ? "disabled" : ""}>${
+    pick ? `Xin giữ ${pick.count} ${escapeHtml(pick.item.unit || "ống")} · ${vnd(pick.count * pick.item.price)}` : "Chọn số lượng"
+  }</button>`;
+}
+
+function shopMask(phone) {
+  const d = String(phone || "").replace(/\D/g, "");
+  return d.length >= 7 ? `${d.slice(0, 2)}•• ••• ${d.slice(-3)}` : "";
+}
+
+async function submitShopHold() {
+  const h = shopState.hold;
+  const pick = shopHoldPick();
+  if (!h || !pick || h.busy) return;
+  const phone = String(h.phone || "").replace(/\D/g, "");
+  if (!h.name.trim() || !/^0\d{9}$/.test(phone)) {
+    h.editWho = true;
+    renderShopHold();
+    return showToast("Ghi tên và số điện thoại (10 số) của người lấy.");
+  }
+  h.busy = true;
+  renderShopHold();
+  try {
+    const d = await api("/api/shops/holds", {
+      method: "POST",
+      body: JSON.stringify({ item_id: pick.item.id, count: pick.count, pick_before: h.pick, name: h.name.trim(), phone, share_ok: h.share }),
+    });
+    try {
+      localStorage.setItem("smashpay.courtPhone", JSON.stringify({ name: h.name.trim(), phone }));
+    } catch (_) {}
+    shopState.mine = d.holds || [];
+    closeModal("modal-shop-hold");
+    showToast(`Đã gửi cho ${h.shop.name}\nShop xác nhận giữ thì app báo ở Kho cầu`);
+    if (!document.getElementById("modal-shuttle-low")?.classList.contains("hidden")) renderShuttleLowModal();
+    renderShopHolds();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    h.busy = false;
+    renderShopHold();
+  }
+}
+
+async function shopMineAct(id, action) {
+  try {
+    const d = await loginApi(`/api/shops/holds/${id}/${action}`, { method: "POST" });
+    const h = (shopState.mine || []).find((x) => Number(x.id) === Number(id));
+    shopState.mine = d.holds || [];
+    renderShopHolds();
+    if (!document.getElementById("modal-shuttle-low")?.classList.contains("hidden")) renderShuttleLowModal();
+    if (action === "picked" && h) {
+      // Fill in the purchase in Kho cầu from what was picked up.
+      closeModal("modal-shuttle-low");
+      openShuttleBatchModal();
+      const set = (id2, v) => {
+        const el = document.getElementById(id2);
+        if (el) el.value = v;
+      };
+      set("input-shuttle-brand", h.item_name);
+      set("input-shuttle-tubes", String(h.count));
+      const price = document.getElementById("input-shuttle-price");
+      if (price) {
+        price.value = String(h.unit_price);
+        formatMoneyField(price);
+      }
+      updateShuttleBatchHint();
+    } else showToast(action === "cancel" ? "Đã huỷ giữ cầu ở shop" : "Đã cập nhật");
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderShopHolds() {
+  const box = document.getElementById("shop-holds-box");
+  if (!box) return;
+  const html = shopOn() ? shopHoldsHtml() : "";
+  box.classList.toggle("hidden", !html);
+  box.innerHTML = html;
+}
+
+// SH2 — the shop's own page (/?shop=<token>), only for the owner's approved login.
+async function openShopPage(token) {
+  shopState.token = String(token || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (!shopState.token) return;
+  openModal("modal-shop-page");
+  document.getElementById("shop-page-body").innerHTML = `<p class="muted small">Đang mở…</p>`;
+  await loadShopPage();
+}
+
+async function loadShopPage() {
+  const body = document.getElementById("shop-page-body");
+  try {
+    if (!loginState.loaded) await loadLoginState().catch(() => null);
+    shopState.page = await loginApi(`/api/shop/${shopState.token}`);
+    renderShopPage();
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function shopTime(text) {
+  return String(text || "").slice(11, 16);
+}
+
+function renderShopPage() {
+  const d = shopState.page;
+  const body = document.getElementById("shop-page-body");
+  if (!d || !body) return;
+  document.getElementById("modal-shop-page-title").textContent = d.name || "Trang của shop";
+  if (!d.owner) {
+    body.innerHTML = !d.logged_in
+      ? `<p class="sf-note" style="margin-top:0">Trang này mở bằng tài khoản của chủ shop. Đăng nhập một lần, SmashPay xác nhận là xong.</p>
+         <button type="button" class="btn btn-primary w2-full" data-sp-login>Đăng nhập</button>`
+      : d.asked
+      ? `<div class="w2-pay"><b>Đã gửi.</b> SmashPay sẽ xác nhận đây là shop của bạn rồi trang mở ra.</div>`
+      : `<p class="sf-note" style="margin-top:0">Bạn là chủ ${escapeHtml(d.name)}? Bấm để SmashPay xác nhận tài khoản này là của shop. Chưa xác nhận thì trang chưa mở.</p>
+         <button type="button" class="btn btn-primary w2-full" data-sp-claim>Đây là shop của tôi</button>`;
+    return;
+  }
+  const holds = (d.holds || [])
+    .map((h) => {
+      const sub = `${h.group_name ? `Nhóm ${escapeHtml(h.group_name)} · ` : ""}${h.count} ${escapeHtml(h.item_name)} · lấy trước ${escapeHtml(h.pick_before)}`;
+      const who = `${escapeHtml(h.name)}${h.phone ? ` · ${escapeHtml(ctPhone(h.phone))}` : " · không gửi số"}`;
+      if (h.status === "pending")
+        return `${w2Row("phone", "sf-pink", who, sub, w2St("wait", `còn ${Math.max(1, h.confirm_left)}′`))}
+          <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-sp-act="${h.id}:out">Hết hàng</button><button type="button" class="btn btn-primary btn-sm" data-sp-act="${h.id}:confirm">Xác nhận giữ</button></div>`;
+      return `${w2Row("phone", "sf-mint", who, sub, w2St("ok", "Đã giữ"))}
+        <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-sp-act="${h.id}:no_show">Không tới</button><button type="button" class="btn btn-secondary btn-sm" data-sp-act="${h.id}:done">Đã lấy</button></div>`;
+    })
+    .join("");
+  const tones = { shuttle: "is-mint", grip: "is-rose", string: "is-lilac", service: "is-lilac", other: "is-sky" };
+  const icons = { shuttle: "tube", grip: "gear-overgrip", string: "racket", service: "racket", other: "shop" };
+  const items = (d.items || [])
+    .map((it) => {
+      const sub =
+        it.kind === "service"
+          ? ["Dịch vụ", vnd(it.price), it.note].filter(Boolean).join(" · ")
+          : `${vnd(it.price)}${it.unit ? `/${it.unit}` : ""}${it.on_hand != null ? ` · còn ${it.on_hand} ${it.unit || ""}` : " · chưa đọc được tồn kho"}`;
+      return `<label class="ios-row"><span class="ios-ico ${tones[it.kind] || "is-sky"}">${iconImg(icons[it.kind] || "shop")}</span>
+        <span class="ios-text"><b>${escapeHtml(it.name)}</b><small>${escapeHtml(sub.trim())}</small></span>
+        <input type="checkbox" class="sf-switch" data-sp-item="${it.id}" ${it.shown ? "checked" : ""} aria-label="Hiện ${escapeHtml(it.name)} cho người chơi" /></label>`;
+    })
+    .join("");
+  const kv = d.kiotviet;
+  const kvRow = kv
+    ? `${w2Row(
+        "plug",
+        "sf-lilac",
+        `KiotViet · ${escapeHtml(kv.retailer)}`,
+        kv.last_ok_at ? `Đọc tồn kho lúc ${escapeHtml(shopTime(kv.last_ok_at))} · ${kv.every} phút một lần${kv.last_error ? ` · ${escapeHtml(kv.last_error)}` : ""}` : escapeHtml(kv.last_error || "Chưa đọc được"),
+        kv.status !== "ok" ? w2St("bad", "Lỗi") : kv.fresh ? w2St("ok", "Đang chạy") : w2St("wait", "Số cũ")
+      )}
+      <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-sp-kv-off>Ngắt</button><button type="button" class="btn btn-secondary btn-sm" data-sp-sync>Đọc lại ngay</button></div>`
+    : w2Row("plug", "sf-lilac", "Kết nối KiotViet", "Số tồn kho tự cập nhật, đỡ gõ tay", "", "data-sp-kv");
+  const hidden = !d.visible ? `<div class="ct-warn"><b>Shop đang ẩn với người chơi.</b> ${d.status !== "active" ? "SmashPay chưa bật shop." : "Gói của shop đã hết hạn."}</div>` : "";
+  const add = shopState.addService
+    ? `<form class="pb-add" data-sp-service><label class="sf-row sf-stack"><small>Tên dịch vụ</small><input name="name" maxlength="60" placeholder="VD: Đan cước" required /></label>
+        <div class="pb-add-row"><label class="sf-row sf-stack"><small>Giá (đ)</small><input name="price" inputmode="numeric" placeholder="80.000" data-money required /></label>
+        <label class="sf-row sf-stack"><small>Ghi chú</small><input name="note" maxlength="60" placeholder="lấy trong ngày" /></label></div>
+        <div class="pb-add-actions"><button type="button" class="btn btn-secondary btn-sm" data-sp-service-cancel>Huỷ</button><button type="submit" class="btn btn-primary btn-sm btn-gradient">Thêm</button></div></form>`
+    : `<button type="button" class="ios-row sd-add-row" data-sp-service-add><span class="ios-ico sd-plus" aria-hidden="true">+</span><span class="ios-text"><b>Thêm dịch vụ</b><small>VD: Đan cước · lấy trong ngày</small></span></button>`;
+  body.innerHTML = `<p class="sf-note" style="margin-top:0">Trang của shop · link riêng, đừng gửi cho khách.</p>${hidden}
+    <div class="sf-h">Giữ hàng · ${(d.holds || []).length}</div>
+    <div class="sf-group">${holds || `<p class="sf-note sh-empty">Chưa có ai xin giữ hàng.</p>`}</div>
+    <div class="sf-h">Món hiện cho người chơi${kv ? " · từ KiotViet" : ""}</div>
+    <div class="ios-list">${items || ""}${add}</div>
+    <div class="sf-h">Kết nối</div>
+    <div class="sf-group">${kvRow}</div>
+    <p class="sf-note">Người chơi trả tiền thẳng cho shop ở quầy — SmashPay không thu tiền. Shop chỉ thấy số điện thoại người giữ đồng ý gửi.</p>`;
+}
+
+// SH1 — Kết nối KiotViet.
+function openShopKv() {
+  openModal("modal-shop-kv");
+  const step = (n, t, s) => `<div class="ios-row"><span class="sh-num">${n}</span><span class="ios-text"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span></div>`;
+  document.getElementById("shop-kv-body").innerHTML = `
+    <div class="sf-h">Lấy mã trong KiotViet</div>
+    <div class="ios-list">${step(1, "Đăng nhập KiotViet", "Bằng tài khoản chủ cửa hàng")}${step(2, "Thiết lập cửa hàng → Thiết lập kết nối API", "Tạo kết nối mới, đặt tên “SmashPay”")}${step(3, "Chép Client ID và Mã bảo mật vào đây", "")}</div>
+    <div class="sf-h">Dán vào SmashPay</div>
+    <form class="sf-group sh-kv-form" id="form-shop-kv" autocomplete="off">
+      <label class="sf-row sf-stack"><small>Tên gian hàng</small><input name="retailer" maxlength="60" placeholder="VD: haiyensport" required /></label>
+      <label class="sf-row sf-stack"><small>Client ID</small><input name="client_id" maxlength="80" required /></label>
+      <label class="sf-row sf-stack"><small>Mã bảo mật</small><input name="client_secret" type="password" maxlength="200" required /></label>
+    </form>
+    <div class="sf-h">SmashPay chỉ đọc</div>
+    <div class="ios-list">
+      <div class="ios-row"><span class="sh-num is-ok">✓</span><span class="ios-text"><b>Tên món, giá bán, tồn kho</b><small>Chỉ những món bạn chọn mới hiện cho người chơi</small></span></div>
+      <div class="ios-row"><span class="sh-num is-no">✕</span><span class="ios-text"><b>Khách hàng, hoá đơn, công nợ, nhân viên</b><small>Không đọc, không lưu</small></span></div>
+    </div>
+    <p class="sf-note">Mã bảo mật chỉ nằm trên máy chủ SmashPay, không hiện lại ở đâu. Muốn ngắt: bấm Ngắt ở trang này, hoặc xoá kết nối “SmashPay” trong KiotViet.</p>`;
+  document.getElementById("shop-kv-foot").innerHTML = `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-sp-kv-save>Kết nối</button>`;
+}
+
+async function saveShopKv() {
+  const form = document.getElementById("form-shop-kv");
+  if (!form || shopState.kvBusy) return;
+  if (!form.reportValidity()) return;
+  const f = new FormData(form);
+  shopState.kvBusy = true;
+  try {
+    shopState.page = await loginApi(`/api/shop/${shopState.token}/kiotviet`, {
+      method: "PUT",
+      body: JSON.stringify({ retailer: String(f.get("retailer") || "").trim(), client_id: String(f.get("client_id") || "").trim(), client_secret: String(f.get("client_secret") || "") }),
+    });
+    form.reset();
+    closeModal("modal-shop-kv");
+    renderShopPage();
+    showToast("Đã kết nối KiotViet\nỐng cầu đã hiện cho người chơi — bật thêm món ở dưới");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    shopState.kvBusy = false;
+  }
+}
+
+async function shopPageCall(url, options, done) {
+  try {
+    shopState.page = await loginApi(url, options);
+    renderShopPage();
+    if (done) showToast(done);
+  } catch (err) {
+    showToast(err.message);
+    loadShopPage();
+  }
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target;
+  const open = t.closest("[data-shop-open]");
+  if (open) return openShopHold(Number(open.dataset.shopOpen));
+  const mine = t.closest("[data-shop-mine]");
+  if (mine) {
+    const [id, action] = mine.dataset.shopMine.split(":");
+    return shopMineAct(Number(id), action);
+  }
+  if (t.closest("#modal-shop-hold")) {
+    const h = shopState.hold;
+    const step = t.closest("[data-shop-step]");
+    if (step && h) {
+      const id = Number(step.dataset.shopStep);
+      const it = h.shop.items.find((x) => x.id === id);
+      const next = Math.max(0, Math.min((h.counts[id] || 0) + Number(step.dataset.d), Math.min(it.on_hand, 10)));
+      Object.keys(h.counts).forEach((k) => (h.counts[k] = 0)); // one kind per hold
+      h.counts[id] = next;
+      return renderShopHold();
+    }
+    if (t.closest("[data-shop-who-edit]") && h) {
+      h.editWho = true;
+      return renderShopHold();
+    }
+    if (t.closest("[data-shop-ask]")) return submitShopHold();
+  }
+  if (t.closest("#modal-shop-page")) {
+    if (t.closest("[data-sp-login]")) return openLogin("shopOwner");
+    if (t.closest("[data-sp-claim]")) return shopPageCall(`/api/shop/${shopState.token}/claim`, { method: "POST" }, "Đã gửi — SmashPay sẽ xác nhận");
+    if (t.closest("[data-sp-kv]")) return openShopKv();
+    if (t.closest("[data-sp-sync]")) return shopPageCall(`/api/shop/${shopState.token}/sync`, { method: "POST" }, "Đã đọc lại tồn kho");
+    if (t.closest("[data-sp-kv-off]")) {
+      if (!confirm("Ngắt KiotViet? SmashPay xoá mã bảo mật, số tồn kho thôi hiện cho người chơi.")) return;
+      return shopPageCall(`/api/shop/${shopState.token}/kiotviet`, { method: "DELETE" }, "Đã ngắt KiotViet");
+    }
+    const act = t.closest("[data-sp-act]");
+    if (act) {
+      const [id, a] = act.dataset.spAct.split(":");
+      return shopPageCall(`/api/shop/${shopState.token}/holds/${id}/${a}`, { method: "POST" }, { confirm: "Đã xác nhận giữ", out: "Đã báo hết hàng", done: "Đã lấy hàng", no_show: "Đã ghi không tới" }[a]);
+    }
+    if (t.closest("[data-sp-service-add]")) {
+      shopState.addService = true;
+      return renderShopPage();
+    }
+    if (t.closest("[data-sp-service-cancel]")) {
+      shopState.addService = false;
+      return renderShopPage();
+    }
+  }
+  if (t.closest("[data-sp-kv-save]")) return saveShopKv();
+});
+
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.matches("[data-sp-item]")) {
+    shopPageCall(`/api/shop/${shopState.token}/items/${t.dataset.spItem}`, { method: "PUT", body: JSON.stringify({ shown: t.checked }) });
+  } else if (t.matches("[data-shop-pick]") && shopState.hold) {
+    shopState.hold.pick = t.value;
+  } else if (t.matches("[data-shop-share]") && shopState.hold) {
+    shopState.hold.share = t.checked;
+  }
+});
+
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (t.matches("[data-shop-who]") && shopState.hold) shopState.hold[t.dataset.shopWho] = t.value;
+  if (t.matches("[data-sp-service] [data-money]")) formatMoneyField(t);
+});
+
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-sp-service]");
+  if (!form) return;
+  e.preventDefault();
+  const f = new FormData(form);
+  shopState.addService = false;
+  shopPageCall(
+    `/api/shop/${shopState.token}/items`,
+    { method: "POST", body: JSON.stringify({ name: String(f.get("name") || ""), price: moneyDigits(String(f.get("price") || "")), note: String(f.get("note") || "") }) },
+    "Đã thêm dịch vụ"
+  );
+});
+
+// =========================================
+// Đợt 3 — Trang nhà phân phối / nhà tài trợ (mẫu NP1, TT1, công tắc partner_pages)
+// =========================================
+// /?doitac=<token>: opens only for the partner's login the site owner confirmed. The distributor
+// sees name + phone only for orders that ship; the sponsor sees counts, never a person.
+
+const partnerState = { token: "", page: null, busy: false };
+
+async function openPartnerPage(token) {
+  partnerState.token = String(token || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (!partnerState.token) return;
+  openModal("modal-partner-page");
+  document.getElementById("partner-page-body").innerHTML = `<p class="muted small">Đang mở…</p>`;
+  await loadPartnerPage();
+}
+
+async function loadPartnerPage() {
+  const body = document.getElementById("partner-page-body");
+  try {
+    if (!loginState.loaded) await loadLoginState().catch(() => null);
+    partnerState.page = await loginApi(`/api/partner/${partnerState.token}`);
+    renderPartnerPage();
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function npTile(label, value, sub) {
+  return `<div class="np-tile"><small>${escapeHtml(label)}</small><b>${escapeHtml(value)}</b><em>${escapeHtml(sub)}</em></div>`;
+}
+
+function npCloseText(closeAt) {
+  const t = String(closeAt || "");
+  return t ? `${t.slice(11, 16)} ${sdShortDay(t)}` : "";
+}
+
+function renderPartnerPage() {
+  const d = partnerState.page;
+  const body = document.getElementById("partner-page-body");
+  if (!d || !body) return;
+  const dist = d.kind === "distributor";
+  document.getElementById("modal-partner-page-title").textContent = d.name || "Trang đối tác";
+  const ico = document.getElementById("partner-page-ico");
+  if (ico) ico.src = `/static/img/icons/${dist ? "tube" : "cup"}.svg`;
+  if (!d.owner) {
+    body.innerHTML = !d.logged_in
+      ? `<p class="sf-note" style="margin-top:0">Trang này mở bằng tài khoản của ${dist ? "nhà phân phối" : "nhà tài trợ"}. Đăng nhập một lần, SmashPay xác nhận là xong.</p>
+         <button type="button" class="btn btn-primary w2-full" data-np-login>Đăng nhập</button>`
+      : d.asked
+      ? `<div class="w2-pay"><b>Đã gửi.</b> SmashPay sẽ xác nhận tài khoản này rồi trang mở ra.</div>`
+      : `<p class="sf-note" style="margin-top:0">Bạn là ${escapeHtml(d.name)}? Bấm để SmashPay xác nhận tài khoản này. Chưa xác nhận thì trang chưa mở.</p>
+         <button type="button" class="btn btn-primary w2-full" data-np-claim>Đây là trang của tôi</button>`;
+    return;
+  }
+  body.innerHTML = dist ? distributorPageHtml(d) : sponsorPageHtml(d);
+}
+
+function distributorPageHtml(d) {
+  const r = d.round;
+  if (!r) return `<p class="sf-note" style="margin-top:0">Trang của nhà phân phối · Mua chung cầu · link riêng.</p><div class="w2-pay">Chưa có đợt mua chung nào gắn với trang này — SmashPay sẽ gắn khi mở đợt.</div>`;
+  const open = r.status === "open";
+  const tiles = r.items
+    .map((i) => npTile(i.brand, `${i.tubes}/${i.box_tubes}`, `ống · ${i.full ? (open ? "đủ thùng, giao" : "đủ thùng, giao") : open ? "chưa đủ, tự huỷ khi chốt" : "không đủ thùng, đã huỷ"}`))
+    .join("");
+  const list = d.deliveries || [];
+  const brands = [...new Set(list.map((x) => x.brand))];
+  const rows = list
+    .map(
+      (x) => `<div class="sf-row np-del"><span class="sf-ic sf-pink">${iconImg("phone")}</span><span class="sf-lbl">${escapeHtml(x.recipient)} · ${escapeHtml(ctPhone(x.phone) || "đã xoá số")}<small>${escapeHtml(
+        [x.venue, x.deliver_on ? sdShortDay(x.deliver_on) : "", `${x.tubes} ống`, brands.length > 1 ? x.brand : ""].filter(Boolean).join(" · ")
+      )}</small></span>${x.status === "done" ? w2St("ok", "Đã giao") : `<button type="button" class="btn btn-primary btn-sm np-go" data-np-done="${x.id}">Giao xong</button>`}</div>`
+    )
+    .join("");
+  const head = `Giao · ${list.length} nhóm${brands.length === 1 ? ` · ${brands[0]}` : ""}`;
+  return `<p class="sf-note" style="margin-top:0">Trang của nhà phân phối · Mua chung cầu · link riêng.${r.close_at ? ` ${open ? "Đợt chốt" : "Đã chốt"} ${escapeHtml(npCloseText(r.close_at))}.` : ""}</p>
+    <div class="np-tiles">${tiles}</div>
+    ${
+      list.length
+        ? `<div class="sf-h">${escapeHtml(head)}</div><div class="sf-group">${rows}</div>
+           <div class="ct-btn2 np-btns"><button type="button" class="btn btn-secondary btn-sm" data-np-copy>Chép gửi người giao</button><button type="button" class="btn btn-secondary btn-sm" data-np-csv="deliveries">Tải danh sách</button></div>`
+        : `<div class="w2-pay">${open ? "Chốt đợt xong mới có danh sách giao — chỉ loại cầu đủ thùng." : "Đợt này không có nhóm nào cần giao."}</div>`
+    }
+    <p class="sf-note">Chỉ có tên + số điện thoại người nhận đã đồng ý gửi cho bạn. Số điện thoại tự xoá ${d.keep_days || 30} ngày sau khi giao. Nhóm trả tiền thẳng cho bạn khi nhận cầu.</p>`;
+}
+
+function sponsorPageHtml(d) {
+  const c = d.challenge;
+  if (!c) return `<p class="sf-note" style="margin-top:0">Trang của nhà tài trợ · link riêng.</p><div class="w2-pay">Chưa có thử thách nào gắn với trang này — SmashPay sẽ gắn khi mở thử thách.</div>`;
+  const tiles = [
+    npTile("Tham gia", String(c.joined), "người"),
+    npTile("Đã đạt", String(c.given), "mã đã phát"),
+    npTile("Mã còn", String(c.codes_left), `trên ${c.codes} mã`),
+    npTile("Còn lại", String(c.days_left), `ngày · đóng ${dmText(c.ends)}`),
+  ].join("");
+  return `<p class="sf-note" style="margin-top:0">Trang của nhà tài trợ · Thử thách tháng ${c.month_no} · ${escapeHtml(c.title)}.</p>
+    <div class="np-tiles">${tiles}</div>
+    <div class="sf-h">Mã quà</div>
+    <form class="sf-group np-codes" data-np-codes>
+      <label class="sf-row sf-stack"><small>Dán thêm mã (mỗi dòng một mã)</small><textarea name="codes" rows="3" maxlength="200000" placeholder="PHG-…" required></textarea></label>
+      <div class="np-codes-act"><button type="submit" class="btn btn-primary btn-sm btn-gradient" ${partnerState.busy ? "disabled" : ""}>Thêm mã</button></div>
+    </form>
+    <div class="sf-group w2-gap">
+      ${w2Row("ticket", "sf-warn", "Người chơi báo mã lỗi", `${c.reports} lượt tháng này`)}
+      ${w2Row("chart", "sf-lilac", "Tải báo cáo tháng", "Chỉ số người, số mã — không có tên", "", 'data-np-csv="report"')}
+    </div>
+    <p class="sf-note">Bạn không thấy tên, số điện thoại hay nhóm của người chơi. Mã nào đã dùng ở cửa hàng thì đối chiếu trong hệ thống bán hàng của bạn.</p>`;
+}
+
+async function partnerCall(url, options, done) {
+  if (partnerState.busy) return;
+  partnerState.busy = true;
+  try {
+    const res = await loginApi(url, options);
+    partnerState.page = res;
+    renderPartnerPage();
+    if (done) showToast(typeof done === "function" ? done(res) : done);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    partnerState.busy = false;
+  }
+}
+
+async function partnerCsv(what) {
+  try {
+    const res = await fetch(`/api/partner/${partnerState.token}/${what === "report" ? "report" : "deliveries"}.csv`, { credentials: "same-origin" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return showToast(errorDetail(data, "Không tải được."));
+    }
+    const blob = await res.blob();
+    const link = document.createElement("a");
+    const named = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+    link.href = URL.createObjectURL(blob);
+    link.download = named ? named[1] : "smashpay.csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+  } catch (_) {
+    showToast("Không tải được. Kiểm tra mạng rồi thử lại.");
+  }
+}
+
+function partnerCopyText() {
+  const d = partnerState.page;
+  const todo = (d?.deliveries || []).filter((x) => x.status !== "done");
+  const lines = todo.map((x, i) => `${i + 1}. ${x.recipient} · ${ctPhone(x.phone)} · ${[x.venue, x.deliver_on ? sdShortDay(x.deliver_on) : ""].filter(Boolean).join(" · ")} · ${x.tubes} ống ${x.brand}`);
+  return [`Giao cầu — ${d?.name || ""}`, ...lines].join("\n");
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (!t.closest("#modal-partner-page")) return;
+  if (t.closest("[data-np-login]")) return openLogin("partnerOwner");
+  if (t.closest("[data-np-claim]")) return partnerCall(`/api/partner/${partnerState.token}/claim`, { method: "POST" }, "Đã gửi — SmashPay sẽ xác nhận");
+  const done = t.closest("[data-np-done]");
+  if (done) return partnerCall(`/api/partner/${partnerState.token}/orders/${done.dataset.npDone}/delivered`, { method: "POST" }, "Đã ghi giao xong");
+  if (t.closest("[data-np-copy]")) {
+    copySilently(partnerCopyText());
+    return showToast("Đã chép danh sách giao");
+  }
+  const csvBtn = t.closest("[data-np-csv]");
+  if (csvBtn) return partnerCsv(csvBtn.dataset.npCsv);
+});
+
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-np-codes]");
+  if (!form) return;
+  e.preventDefault();
+  const codes = String(new FormData(form).get("codes") || "");
+  partnerCall(`/api/partner/${partnerState.token}/codes`, { method: "POST", body: JSON.stringify({ codes }) }, (res) => (res.added ? `Đã thêm ${res.added} mã` : "Các mã này đã có rồi"));
+});
+
+// TT1 — a player whose gift code did not work tells the sponsor (counted, never named).
+async function reportChallengeCode(challengeId) {
+  if (!confirm("Báo mã này không dùng được? Nhà tài trợ chỉ thấy số lượt báo, không thấy bạn là ai.")) return;
+  try {
+    await loginApi(`/api/challenge/${challengeId}/code-report`, { method: "POST" });
+    trackMonetizationEvent("challenge", "code_report");
+    showToast("Đã báo nhà tài trợ\nSmashPay sẽ liên hệ nếu cần");
+    loadChallenge(true).then(() => renderChallenge());
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-ch-report]");
+  if (b) reportChallengeCode(Number(b.dataset.chReport));
+});
+
+// =========================================
+// Đợt 3 — Gói doanh nghiệp: công ty hỗ trợ tiền sân (mẫu DN1–DN4, công tắc company_plan)
+// =========================================
+// The company pays part of the court for employees who said so themselves (DN2, login + their
+// name approved in the group). That part is owed to one club member at the end of the month and
+// paid by HR from a read-only report (DN4) — nobody transfers it in the app, SmashPay never holds it.
+
+const companyState = { data: null, gid: 0, at: 0, draft: null, busy: false, report: null, token: "", month: "" };
+const COMPANY_MODES = [
+  ["half_court", "50% tiền sân"],
+  ["per_session", "Số tiền / buổi"],
+  ["full_court", "Cả tiền sân"],
+];
+
+function companyOn() {
+  return Boolean(state.monetization?.features?.company_plan);
+}
+
+async function loadCompany(force = false) {
+  if (!companyOn() || !state.group) {
+    companyState.data = null;
+    renderCompanyRow();
+    return null;
+  }
+  if (!force && companyState.gid === state.group.id && Date.now() - companyState.at < 60000) return companyState.data;
+  try {
+    const d = await api("/api/group/company");
+    companyState.data = d.enabled ? d : null;
+    companyState.gid = state.group.id;
+    companyState.at = Date.now();
+  } catch (_) {
+    companyState.data = null;
+  }
+  renderCompanyRow();
+  maybeAskCompany();
+  return companyState.data;
+}
+
+function companyAnswerText(a) {
+  return a === "employee" ? "Bạn: nhân viên" : a === "guest" ? "Bạn: khách" : "Bạn chưa trả lời";
+}
+
+function renderCompanyRow() {
+  const box = document.getElementById("company-row");
+  if (!box) return;
+  const d = companyState.data;
+  const p = d?.plan;
+  const show = d && (d.can_edit || (p && p.on));
+  box.classList.toggle("hidden", !show);
+  if (!show) return (box.innerHTML = "");
+  const sub = p
+    ? d.can_edit
+      ? `${p.company} · ${p.mode_text} · ${p.employees}/${p.regulars} nhân viên`
+      : `${p.company} trả ${p.mode_text} cho nhân viên · ${companyAnswerText(d.me?.answer)}`
+    : "Công ty trả một phần tiền sân cho nhân viên chơi trong CLB";
+  box.innerHTML = `<button type="button" class="ios-row" data-company-open><span class="ios-ico is-sky">${iconImg("office")}</span>
+    <span class="ios-text"><b>${p && !d.can_edit ? `${escapeHtml(p.company)} hỗ trợ` : "Công ty hỗ trợ"}</b><small>${escapeHtml(sub)}</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+}
+
+function maybeAskCompany() {
+  const d = companyState.data;
+  const p = d?.plan;
+  if (!p || !p.on || !d.me?.member_id || d.me.answer) return;
+  const key = `smashpay.companyAsk.${state.group?.id}`;
+  try {
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, "1");
+  } catch (_) {
+    return;
+  }
+  if (document.querySelector(".modal-backdrop:not(.hidden)")) return;
+  openCompanyMe();
+}
+
+function openCompany() {
+  const d = companyState.data;
+  if (!d) return;
+  if (!d.can_edit) return openCompanyMe();
+  const p = d.plan || {};
+  companyState.draft = {
+    company: p.company || "",
+    mode: p.mode || "half_court",
+    amount: p.amount || 0,
+    month_cap: p.month_cap || 0,
+    receiver_member_id: p.receiver_member_id || (state.members || []).find((m) => m.is_regular)?.id || null,
+    enabled: p.enabled !== false,
+  };
+  openModal("modal-company");
+  renderCompany();
+}
+
+function renderCompany() {
+  const d = companyState.data;
+  const p = d?.plan;
+  const f = companyState.draft;
+  const body = document.getElementById("company-body");
+  const foot = document.getElementById("company-foot");
+  if (!d || !f || !body) return;
+  const members = (state.members || []).filter((m) => m.is_active !== 0);
+  const chips = COMPANY_MODES.map(([k, label]) => `<button type="button" class="advisor-chip${f.mode === k ? " active" : ""}" data-co-mode="${k}">${label}</button>`).join("");
+  const status = !p
+    ? ""
+    : p.status === "trial"
+    ? w2Row("office", "sf-sky", `Dùng thử tới ${dmText(p.trial_until)}`, `Sau đó ${vnd(p.price)}/tháng · công ty trả, có hoá đơn`, w2St("ok", "Đang dùng"))
+    : p.status === "active"
+    ? w2Row("office", "sf-sky", "Gói doanh nghiệp", `${vnd(p.price)}/tháng · công ty trả, có hoá đơn`, w2St("ok", "Đang dùng"))
+    : p.status === "off"
+    ? w2Row("office", "sf-sky", "Gói doanh nghiệp đã tắt", "Nhắn SmashPay để bật lại", w2St("no", "Đã tắt"))
+    : w2Row("office", "sf-sky", "Chờ SmashPay báo giá", `${vnd(p.price)}/tháng · công ty trả, có hoá đơn · SmashPay sẽ liên hệ`, w2St("wait", "Báo giá"));
+  body.innerHTML = `
+    <div class="sh-card co-card"><span class="sh-card-ico co-ico">${iconImg("office")}</span><div>
+      <label class="co-name"><input data-co-field="company" maxlength="80" value="${escapeHtml(f.company)}" placeholder="Tên công ty, VD: Công ty ABC" /></label>
+      <small>Hỗ trợ tiền sân cho nhân viên chơi trong CLB</small></div></div>
+    <div class="sf-h">Công ty trả</div>
+    <div class="advisor-chips co-chips">${chips}</div>
+    <div class="ios-list">
+      ${
+        f.mode === "per_session"
+          ? `<label class="ios-row"><span class="ios-ico is-mint">${iconImg("court-clock")}</span><span class="ios-text"><b>Mỗi buổi, mỗi nhân viên</b><small>Không quá phần sân của người đó</small></span>
+              <input class="co-money" data-co-field="amount" inputmode="numeric" value="${f.amount ? Number(f.amount).toLocaleString("vi-VN") : ""}" placeholder="40.000" /><span class="co-unit">đ</span></label>`
+          : ""
+      }
+      <label class="ios-row"><span class="ios-ico is-rose">${iconImg("piggy")}</span><span class="ios-text"><b>Tối đa mỗi tháng</b><small>Quá mức thì nhân viên chia như thường</small></span>
+        <input class="co-money" data-co-field="month_cap" inputmode="numeric" value="${f.month_cap ? Number(f.month_cap).toLocaleString("vi-VN") : ""}" placeholder="Không giới hạn" /><span class="co-unit">đ</span></label>
+      ${p ? `<div class="ios-row"><span class="ios-ico is-mint">${iconImg("pairs")}</span><span class="ios-text"><b>Nhân viên đã xác nhận</b><small>${p.employees} người · khách trả đủ như thường</small></span><span class="co-val">${p.employees}/${p.regulars}</span></div>` : ""}
+      <label class="ios-row sh-pick"><span class="ios-ico is-sky">${iconImg("bank")}</span><span class="ios-text"><b>Tiền công ty trả về cho</b><small>Người ứng tiền sân · cuối tháng</small></span>
+        <select data-co-field="receiver_member_id" aria-label="Người nhận tiền công ty">${members
+          .map((m) => `<option value="${m.id}" ${Number(f.receiver_member_id) === Number(m.id) ? "selected" : ""}>${escapeHtml(m.name)}</option>`)
+          .join("")}</select><span class="ios-chev" aria-hidden="true">›</span></label>
+    </div>
+    ${
+      p
+        ? `<div class="sf-h">Phòng nhân sự</div><div class="ios-list">
+            ${w2Row("chart", "sf-lilac", "Link báo cáo tháng", "Chỉ xem: buổi, nhân viên đi, phần công ty trả", "", "data-co-link")}
+            ${w2Row("replay", "sf-warn", "Đổi link", "Link cũ hết dùng ngay", "", "data-co-rotate")}
+          </div>
+          <div class="sf-h">Gói doanh nghiệp</div><div class="sf-group">${status}</div>
+          <label class="ios-row co-toggle"><span class="ios-text"><b>Bật “Công ty hỗ trợ”</b><small>Tắt thì từ buổi sau mọi người chia như thường</small></span>
+            <input type="checkbox" class="sf-switch" data-co-field="enabled" ${f.enabled ? "checked" : ""} /></label>`
+        : ""
+    }
+    <p class="sf-note">Chỉ Trưởng nhóm sửa được. Tắt “Công ty hỗ trợ” thì từ buổi sau mọi người chia như thường; buổi đã chốt giữ nguyên. Chỉ nhân viên tự bấm “Mình là nhân viên” mới có tên trong báo cáo.</p>`;
+  foot.innerHTML = `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-co-save ${companyState.busy ? "disabled" : ""}>${p ? "Lưu" : "Gửi SmashPay báo giá"}</button>`;
+}
+
+async function saveCompany() {
+  const f = companyState.draft;
+  if (!f || companyState.busy) return;
+  if (f.company.trim().length < 2) return showToast("Ghi tên công ty trước nhé");
+  companyState.busy = true;
+  renderCompany();
+  try {
+    const d = await api("/api/group/company", {
+      method: "PUT",
+      body: JSON.stringify({ ...f, company: f.company.trim(), amount: Number(f.amount) || 0, month_cap: Number(f.month_cap) || 0, receiver_member_id: Number(f.receiver_member_id) || null }),
+    });
+    const first = !companyState.data?.plan;
+    companyState.data = d;
+    companyState.at = Date.now();
+    renderCompanyRow();
+    if (first) {
+      closeModal("modal-company");
+      showToast("Đã gửi SmashPay\nSmashPay báo giá rồi bật dùng thử cho nhóm");
+    } else {
+      showToast("Đã lưu");
+      if (state.current) reloadCurrentSessionQuietly();
+    }
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    companyState.busy = false;
+    renderCompany();
+  }
+}
+
+// DN2 — "Bạn có phải nhân viên ABC?"
+function openCompanyMe() {
+  const d = companyState.data;
+  if (!d?.plan) return;
+  openModal("modal-company-me");
+  renderCompanyMe();
+}
+
+function renderCompanyMe() {
+  const d = companyState.data;
+  const p = d?.plan;
+  const body = document.getElementById("company-me-body");
+  const foot = document.getElementById("company-me-foot");
+  if (!p || !body) return;
+  const me = d.me || {};
+  const yes = (t, s) => `<div class="ios-row"><span class="sh-num is-ok">✓</span><span class="ios-text"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span></div>`;
+  const no = (t) => `<div class="ios-row"><span class="sh-num is-no">✕</span><span class="ios-text"><b>${t}</b></span></div>`;
+  body.innerHTML = `
+    <div class="sh-card co-card"><span class="sh-card-ico co-ico">${iconImg("office")}</span><div>
+      <b>${escapeHtml(p.company)} trả ${escapeHtml(p.mode_text)} cho nhân viên</b><small>Bạn có phải nhân viên ${escapeHtml(p.company)}?</small></div></div>
+    <div class="sf-h">Phòng nhân sự ${escapeHtml(p.company)} sẽ thấy</div>
+    <div class="ios-list">
+      ${yes(`Tên bạn: ${escapeHtml(me.login_name || "tên đăng nhập của bạn")}`, "Đổi ở Hồ sơ của tôi")}
+      ${yes("Số buổi bạn đi trong tháng", "Và buổi nào có điểm danh QR")}
+      ${yes("Phần công ty trả cho bạn", "")}
+    </div>
+    <div class="sf-h">Không thấy</div>
+    <div class="ios-list">${no("Số tài khoản, tiền bạn nợ ai")}${no("Trận đấu, điểm, trình độ, Tin của nhóm")}</div>
+    ${
+      !me.logged_in
+        ? `<div class="w2-pay">Đăng nhập trước nhé — phòng nhân sự cần biết đúng là bạn.</div>`
+        : !me.member_id
+        ? `<div class="w2-pay">Nhận tên của bạn trong nhóm trước (Trưởng nhóm duyệt) rồi trả lời nhé.</div>`
+        : me.answer
+        ? `<p class="sf-note">Bạn đang trả lời: <b>${me.answer === "employee" ? "Mình là nhân viên" : "Mình là khách"}</b>.</p>`
+        : ""
+    }
+    <p class="sf-note">Đổi ý lúc nào cũng được ở Nhóm → Cài đặt → ${escapeHtml(p.company)} hỗ trợ. Từ buổi sau bạn trả đủ phần sân, tên bạn không còn trong báo cáo.</p>`;
+  foot.innerHTML = !me.logged_in
+    ? `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-co-login>Đăng nhập</button>`
+    : !me.member_id
+    ? `<button type="button" class="btn btn-primary btn-gradient sf-submit" data-co-claim>Nhận tên trong nhóm</button>`
+    : `<div class="ct-btn2 co-answer"><button type="button" class="btn btn-secondary" data-co-answer="guest">Mình là khách</button><button type="button" class="btn btn-primary btn-gradient" data-co-answer="employee">Mình là nhân viên</button></div>`;
+}
+
+async function answerCompany(answer) {
+  if (companyState.busy) return;
+  companyState.busy = true;
+  try {
+    companyState.data = await api("/api/group/company/me", { method: "POST", body: JSON.stringify({ answer }) });
+    companyState.at = Date.now();
+    renderCompanyRow();
+    closeModal("modal-company-me");
+    showToast(answer === "employee" ? "Đã ghi: bạn là nhân viên\nTừ buổi tới công ty trả phần của bạn" : "Đã ghi: bạn là khách");
+    if (state.current) reloadCurrentSessionQuietly();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    companyState.busy = false;
+  }
+}
+
+// DN3 — "Phần công ty trả" in an evening.
+function companySessionRowHtml(c) {
+  const co = c?.session?.company;
+  if (!co) return "";
+  return `<button type="button" class="ios-row sd-cost-row" data-co-part><span class="ios-ico is-sky">${iconImg("office")}</span>
+    <span class="ios-text"><b>${escapeHtml(co.company)} → ${escapeHtml(co.to_name)} ${vnd(co.total)}</b><small>Cuối tháng · không ai phải chuyển phần này</small></span><span class="ios-chev" aria-hidden="true">›</span></button>`;
+}
+
+function openCompanyPart() {
+  const c = state.current;
+  const co = c?.session?.company;
+  if (!co) return;
+  const sums = c.summary?.member_summaries || [];
+  const covered = sums.filter((m) => Number(co.covers[String(m.member_id)] || 0) > 0);
+  const others = sums.filter((m) => !co.covers[String(m.member_id)] && Number(m.consumed || 0) > 0);
+  const avg = (list, f) => (list.length ? Math.round(list.reduce((a, m) => a + f(m), 0) / list.length / 1000) * 1000 : 0);
+  const empNow = avg(covered, (m) => Number(m.consumed) - Number(co.covers[String(m.member_id)] || 0));
+  const empWas = avg(covered, (m) => Number(m.consumed));
+  const guestAvg = avg(others, (m) => Number(m.consumed));
+  const cats = c.summary?.category_totals || {};
+  const parts = [["court", "sân"], ["shuttle", "cầu"], ["drink", "nước"], ["snack", "bánh"]]
+    .filter(([k]) => Number(cats[k] || 0) > 0)
+    .map(([k, l]) => `${l} ${vndShort(cats[k])}`)
+    .join(" · ");
+  const paidCourt = (c.expenses || []).some((e) => e.category === "court" && Number(e.payer_id) === Number(co.to));
+  const cap = Number(co.month_cap || 0);
+  const pct = cap ? Math.min(100, Math.round((Number(co.month_used || 0) / cap) * 100)) : 0;
+  openModal("modal-company-part");
+  document.getElementById("company-part-body").innerHTML = `
+    <div class="np-tiles">
+      <div class="np-tile"><small>Tổng chi buổi</small><b>${vnd(c.summary?.total_spent || 0)}</b><em>${escapeHtml(parts)}</em></div>
+      <div class="np-tile"><small>Công ty trả</small><b>${vnd(co.total)}</b><em>${escapeHtml(`${companyModeText(co)} của ${covered.length} nhân viên`)}</em></div>
+    </div>
+    <div class="sf-h">Mỗi người</div>
+    <div class="ios-list">
+      <div class="ios-row"><span class="co-count">${covered.length}</span><span class="ios-text"><b>Nhân viên · ${covered.length} người</b><small>Mỗi người ~${vnd(empNow)} thay vì ~${vnd(empWas)}</small></span><span class="co-val">−${vnd(empWas - empNow)}</span></div>
+      ${others.length ? `<div class="ios-row"><span class="co-count is-guest">${others.length}</span><span class="ios-text"><b>${others.every((m) => m.is_guest) ? "Khách" : "Không phải nhân viên"} · ${others.length} người</b><small>Trả đủ ~${vnd(guestAvg)} như thường</small></span></div>` : ""}
+    </div>
+    <div class="sf-h">Công ty trả lại cho</div>
+    <div class="sf-group">
+      ${w2Row("bank", "sf-mint", `${escapeHtml(co.to_name)}${paidCourt ? " (ứng tiền sân)" : ""}`, "Cuối tháng, phòng nhân sự chuyển theo báo cáo", `<span class="co-val">${vnd(co.total)}</span>`)}
+      ${cap ? `<div class="co-month"><small>Tháng ${Number(String(co.month).slice(5, 7))}: ${vnd(co.month_used)} / ${vnd(cap)}</small><span class="sf-bar"><i style="width:${pct}%"></i></span></div>` : ""}
+    </div>
+    <p class="sf-note">Phần công ty trả là một dòng trong Thu tiền: “${escapeHtml(co.company)} → ${escapeHtml(co.to_name)} ${vnd(co.total)} · cuối tháng”. Không ai phải chuyển phần đó.</p>`;
+}
+
+function companyModeText(co) {
+  return co.mode === "full_court" ? "Cả tiền sân" : co.mode === "per_session" ? `${vnd(co.amount)}/buổi` : "50% tiền sân";
+}
+
+// DN4 — HR's read-only report (/?congty=<token>).
+async function openCompanyReport(token) {
+  companyState.token = String(token || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (!companyState.token) return;
+  openModal("modal-company-report");
+  document.getElementById("company-report-body").innerHTML = `<p class="muted small">Đang mở…</p>`;
+  await loadCompanyReport();
+}
+
+async function loadCompanyReport() {
+  const body = document.getElementById("company-report-body");
+  try {
+    const q = companyState.month ? `?month=${encodeURIComponent(companyState.month)}` : "";
+    const res = await fetch(`/api/public/company/${companyState.token}${q}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(errorDetail(data, "Không mở được báo cáo."));
+    companyState.report = data;
+    renderCompanyReport();
+  } catch (err) {
+    body.innerHTML = `<p class="warning-banner">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function renderCompanyReport() {
+  const r = companyState.report;
+  const body = document.getElementById("company-report-body");
+  if (!r || !body) return;
+  const [y, m] = r.month.split("-");
+  const pays = r.pay_to
+    .map((p, i) => {
+      const bank = [p.bank_id, p.account_no ? `••${String(p.account_no).slice(-4)}` : ""].filter(Boolean).join(" ");
+      return `${w2Row("bank", "sf-mint", escapeHtml(p.name), escapeHtml([`Thủ quỹ CLB`, bank, `ND: ${p.note}`].filter(Boolean).join(" · ")), `<span class="co-val">${vnd(p.amount)}</span>`)}
+        <div class="ct-btn2"><button type="button" class="btn btn-secondary btn-sm" data-cr-copy="${i}">Chép thông tin</button>${
+          p.account_no && p.bank_id ? `<button type="button" class="btn btn-primary btn-sm" data-cr-qr="${i}">Mã QR chuyển khoản</button>` : ""
+        }</div>`;
+    })
+    .join("");
+  const people = r.people
+    .map(
+      (p, i) => `<div class="ios-row"><span class="co-init co-sq${i % 5}">${escapeHtml(initials(p.name))}</span><span class="ios-text"><b>${escapeHtml(p.name)}</b><small>${p.sessions} buổi · ${p.qr} có điểm danh QR</small></span><span class="co-val">${vnd(p.amount)}</span></div>`
+    )
+    .join("");
+  body.innerHTML = `
+    <p class="co-kicker">${escapeHtml(r.company)} · gửi phòng nhân sự</p>
+    <h2 class="co-month-title">Tháng ${Number(m)}/${y}</h2>
+    <p class="co-sub">CLB ${escapeHtml(r.group)}</p>
+    <div class="np-tiles">
+      <div class="np-tile"><small>Buổi chơi</small><b>${r.sessions}</b><em>${escapeHtml(r.usual_days.length ? `${r.usual_days.join(", ")} hằng tuần` : "trong tháng")}</em></div>
+      <div class="np-tile"><small>Nhân viên đi</small><b>${r.employees}</b><em>đã đồng ý có tên</em></div>
+      <div class="np-tile"><small>Tổng tiền sân</small><b>${vnd(r.court_total)}</b><em>${r.sessions} buổi</em></div>
+      <div class="np-tile"><small>Công ty trả</small><b>${vnd(r.total)}</b><em>${r.month_cap ? `tối đa ${vnd(r.month_cap)}` : escapeHtml(r.mode_text)}</em></div>
+    </div>
+    ${pays ? `<div class="sf-h">Chuyển cho</div><div class="sf-group">${pays}</div>` : ""}
+    <div class="sf-h">Nhân viên · ${r.employees}</div>
+    <div class="ios-list">${people || '<p class="sf-note sh-empty">Tháng này chưa có buổi nào công ty trả.</p>'}</div>
+    <div class="ct-btn2 np-btns"><button type="button" class="btn btn-secondary btn-sm" data-cr-csv>Tải Excel</button><button type="button" class="btn btn-secondary btn-sm" data-cr-print>Tải PDF</button></div>
+    <p class="sf-note">Chỉ nhân viên đã đồng ý có tên ở đây. Không có số tài khoản, công nợ hay tiền riêng của nhân viên. Link chỉ xem, Trưởng nhóm đổi được.</p>`;
+}
+
+function initials(name) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] || "") + (parts.length > 1 ? parts[parts.length - 1][0] : parts[0]?.[1] || "")).toUpperCase();
+}
+
+function companyReportQr(i) {
+  const p = companyState.report?.pay_to?.[i];
+  if (!p) return;
+  const url = buildVietQrUrl({ bankId: p.bank_id, accountNo: p.account_no, amount: p.amount, addInfo: p.note });
+  const box = document.querySelector(`#modal-company-report [data-cr-qr="${i}"]`)?.closest(".ct-btn2");
+  if (!box || box.nextElementSibling?.classList.contains("co-qr")) return;
+  box.insertAdjacentHTML("afterend", `<div class="co-qr"><img src="${url}" alt="Mã QR chuyển khoản" />${nameCheckHtml(p.account_name || p.name)}</div>`);
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (t.closest("[data-company-open]")) return openCompany();
+  if (t.closest("[data-co-part]")) return openCompanyPart();
+  if (t.closest("#modal-company")) {
+    const mode = t.closest("[data-co-mode]");
+    if (mode && companyState.draft) {
+      companyState.draft.mode = mode.dataset.coMode;
+      return renderCompany();
+    }
+    if (t.closest("[data-co-save]")) return saveCompany();
+    if (t.closest("[data-co-link]")) {
+      const link = `${location.origin}/?congty=${companyState.data?.plan?.hr_token}`;
+      copySilently(link);
+      return showToast("Đã chép link báo cáo\nChỉ gửi cho phòng nhân sự");
+    }
+    if (t.closest("[data-co-rotate]")) {
+      if (!confirm("Đổi link báo cáo? Link cũ hết dùng ngay.")) return;
+      return api("/api/group/company/rotate", { method: "POST" })
+        .then((d) => {
+          companyState.data = d;
+          renderCompany();
+          showToast("Đã đổi link — gửi link mới cho phòng nhân sự");
+        })
+        .catch((err) => showToast(err.message));
+    }
+  }
+  if (t.closest("#modal-company-me")) {
+    const a = t.closest("[data-co-answer]");
+    if (a) return answerCompany(a.dataset.coAnswer);
+    if (t.closest("[data-co-login]")) {
+      closeModal("modal-company-me");
+      return openLogin("account");
+    }
+    if (t.closest("[data-co-claim]")) {
+      closeModal("modal-company-me");
+      return offerClaim(true);
+    }
+  }
+  if (t.closest("#modal-company-report")) {
+    const copy = t.closest("[data-cr-copy]");
+    if (copy) {
+      const p = companyState.report.pay_to[Number(copy.dataset.crCopy)];
+      copySilently([`Ngân hàng: ${p.bank_id}`, `Số tài khoản: ${p.account_no}`, `Chủ tài khoản: ${p.account_name}`, `Số tiền: ${vnd(p.amount)}`, `Nội dung: ${p.note}`].join("\n"));
+      return showToast("Đã chép thông tin chuyển khoản");
+    }
+    const qr = t.closest("[data-cr-qr]");
+    if (qr) return companyReportQr(Number(qr.dataset.crQr));
+    if (t.closest("[data-cr-csv]")) {
+      const q = companyState.month ? `?month=${encodeURIComponent(companyState.month)}` : "";
+      window.location.href = `/api/public/company/${companyState.token}/report.csv${q}`;
+      return;
+    }
+    if (t.closest("[data-cr-print]")) {
+      // "Tải PDF": the phone's own print sheet saves it as PDF; only the report is printed.
+      document.body.classList.add("co-printing");
+      window.print();
+      setTimeout(() => document.body.classList.remove("co-printing"), 800);
+      return;
+    }
+  }
+});
+
+document.addEventListener("input", (e) => {
+  const t = e.target;
+  if (!t.matches("[data-co-field]") || !companyState.draft) return;
+  const k = t.dataset.coField;
+  if (k === "amount" || k === "month_cap") {
+    formatMoneyField(t);
+    companyState.draft[k] = moneyDigits(t.value);
+  } else if (k === "company") companyState.draft.company = t.value;
+});
+
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (!t.matches("[data-co-field]") || !companyState.draft) return;
+  const k = t.dataset.coField;
+  if (k === "receiver_member_id") companyState.draft.receiver_member_id = Number(t.value) || null;
+  if (k === "enabled") companyState.draft.enabled = t.checked;
 });

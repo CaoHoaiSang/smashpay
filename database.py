@@ -228,6 +228,10 @@ def init_db() -> None:
         _ensure_evidence_columns(cur)
         _ensure_wave2_tables(cur)
         _ensure_court_partner_tables(cur)
+        _ensure_sport_tables(cur)
+        _ensure_shop_tables(cur)
+        _ensure_partner_page_columns(cur)
+        _ensure_company_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -392,6 +396,187 @@ def _ensure_evidence_columns(cur) -> None:
         cur.execute("ALTER TABLE league_awards ADD COLUMN approved_at TEXT DEFAULT NULL")
         cur.execute("UPDATE league_awards SET approved_at = created_at")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_checkins_device_hash ON session_checkins(device_hash)")
+
+
+def _ensure_company_tables(cur) -> None:
+    """Đợt 3 (mẫu DN1–DN5): gói doanh nghiệp, behind features.company_plan (off).
+
+    company_plans: one per group — the company, how much of the court it pays, the monthly cap,
+    which club member it pays back, HR's read-only link, and SmashPay's side (asked → trial →
+    active). company_members: each player's own answer "Mình là nhân viên" (login needed; only
+    those names reach HR). sessions.company_cover: the parts pinned when the evening was closed."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS company_plans (
+            group_id INTEGER PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+            company TEXT NOT NULL DEFAULT '',
+            mode TEXT NOT NULL DEFAULT 'half_court',
+            amount INTEGER NOT NULL DEFAULT 0,
+            month_cap INTEGER NOT NULL DEFAULT 0,
+            receiver_member_id INTEGER DEFAULT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            hr_token TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL DEFAULT 'asked',
+            starts_on TEXT NOT NULL DEFAULT '',
+            trial_until TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS company_members (
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+            account_id INTEGER NOT NULL,
+            answer TEXT NOT NULL DEFAULT 'employee',
+            answered_at TEXT NOT NULL,
+            PRIMARY KEY (group_id, member_id)
+        );
+        """
+    )
+    cur.execute("PRAGMA table_info(sessions)")
+    if "company_cover" not in {r[1] for r in cur.fetchall()}:
+        cur.execute("ALTER TABLE sessions ADD COLUMN company_cover TEXT NOT NULL DEFAULT ''")
+
+
+def _ensure_partner_page_columns(cur) -> None:
+    """Đợt 3 (mẫu NP1, TT1): a distributor's / sponsor's own page. The partner is a row of
+    `partners` (kind 'distributor' / 'sponsor'); a group-buy round or a monthly challenge points
+    at it. challenge_codes.reported_at = a player said the code did not work (TT1 counts them)."""
+    for table, column, ddl in (
+        ("group_buy_rounds", "partner_id", "ALTER TABLE group_buy_rounds ADD COLUMN partner_id INTEGER DEFAULT NULL"),
+        ("challenges", "partner_id", "ALTER TABLE challenges ADD COLUMN partner_id INTEGER DEFAULT NULL"),
+        ("challenge_codes", "reported_at", "ALTER TABLE challenge_codes ADD COLUMN reported_at TEXT NOT NULL DEFAULT ''"),
+    ):
+        cur.execute(f"PRAGMA table_info({table})")
+        if column not in {r[1] for r in cur.fetchall()}:
+            cur.execute(ddl)
+
+
+def _ensure_shop_tables(cur) -> None:
+    """Đợt 3 (mẫu SH1–SH4): shops near the courts, behind features.shop_partners (off).
+
+    A shop is a row of `partners` with kind = 'shop' (same paperwork as a court). shop_links holds
+    its KiotViet connection — the secret sealed with SMASHPAY_PARTNER_SECRET_KEY, read only.
+    shop_items: what the shop shows players (stock from KiotViet, or typed in for a service).
+    shop_holds: "Giữ cầu ở shop" — paid at the counter, SmashPay never takes money.
+    """
+    for column, ddl in (
+        ("near_note", "ALTER TABLE partners ADD COLUMN near_note TEXT NOT NULL DEFAULT ''"),
+        ("open_until", "ALTER TABLE partners ADD COLUMN open_until TEXT NOT NULL DEFAULT '21:00'"),
+    ):
+        cur.execute("PRAGMA table_info(partners)")
+        if column not in {r[1] for r in cur.fetchall()}:
+            cur.execute(ddl)
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS shop_links (
+            partner_id INTEGER PRIMARY KEY,
+            provider TEXT NOT NULL DEFAULT 'kiotviet',
+            retailer TEXT NOT NULL,
+            client_id TEXT NOT NULL,
+            secret_sealed TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'ok',
+            last_try_at TEXT NOT NULL DEFAULT '',
+            last_ok_at TEXT NOT NULL DEFAULT '',
+            last_error TEXT NOT NULL DEFAULT '',
+            fails INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS shop_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            partner_id INTEGER NOT NULL,
+            ext_id TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'other',
+            unit TEXT NOT NULL DEFAULT '',
+            price INTEGER NOT NULL DEFAULT 0,
+            on_hand INTEGER DEFAULT NULL,
+            shown INTEGER NOT NULL DEFAULT 0,
+            note TEXT NOT NULL DEFAULT '',
+            synced_at TEXT NOT NULL DEFAULT '',
+            gone INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_shop_items_ext ON shop_items(partner_id, ext_id) WHERE ext_id != '';
+        CREATE TABLE IF NOT EXISTS shop_holds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            partner_id INTEGER NOT NULL,
+            item_id INTEGER NOT NULL,
+            group_id INTEGER DEFAULT NULL,
+            account_id INTEGER NOT NULL,
+            item_name TEXT NOT NULL,
+            count INTEGER NOT NULL,
+            unit_price INTEGER NOT NULL,
+            day TEXT NOT NULL,
+            pick_before TEXT NOT NULL,
+            name TEXT NOT NULL,
+            phone TEXT NOT NULL DEFAULT '',
+            share_ok INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            decided_at TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE,
+            FOREIGN KEY (item_id) REFERENCES shop_items(id) ON DELETE CASCADE,
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_shop_holds_partner ON shop_holds(partner_id, status, day);
+        CREATE INDEX IF NOT EXISTS idx_shop_holds_account ON shop_holds(account_id, status);
+        """
+    )
+
+
+def _ensure_sport_tables(cur) -> None:
+    """Đợt 3 (mẫu PB1–PB5): a second sport, behind features.multi_sport (off).
+
+    groups.sports: '' = badminton only (every group before this), else "badminton,pickleball".
+    matches.sport: each saved match belongs to one sport; Elo is worked out per sport.
+    ball_batches / ball_usage: the pickleball ball stock. Balls last many evenings, so a
+    session only pays for the balls that cracked or got lost (PB5); same arithmetic as the
+    shuttle stock (shuttle_stock.allocate), its own tables so a session's shuttle usage and
+    ball usage never replace each other.
+    """
+    for table, column, ddl in (
+        ("groups", "sports", "ALTER TABLE groups ADD COLUMN sports TEXT NOT NULL DEFAULT ''"),
+        ("matches", "sport", "ALTER TABLE matches ADD COLUMN sport TEXT NOT NULL DEFAULT 'badminton'"),
+    ):
+        cur.execute(f"PRAGMA table_info({table})")
+        if column not in {r[1] for r in cur.fetchall()}:
+            cur.execute(ddl)
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ball_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            bought_on TEXT NOT NULL,
+            brand TEXT NOT NULL DEFAULT '',
+            boxes INTEGER NOT NULL,
+            per_box INTEGER NOT NULL DEFAULT 3,
+            price_per_box INTEGER NOT NULL,
+            payer_id INTEGER DEFAULT NULL,
+            closed_at TEXT DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (payer_id) REFERENCES members(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ball_batches_group ON ball_batches(group_id, bought_on, id);
+        CREATE TABLE IF NOT EXISTS ball_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL,
+            session_id INTEGER NOT NULL,
+            batch_id INTEGER NOT NULL,
+            count INTEGER NOT NULL,
+            amount INTEGER NOT NULL,
+            expense_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (batch_id) REFERENCES ball_batches(id) ON DELETE CASCADE,
+            FOREIGN KEY (expense_id) REFERENCES expenses(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_ball_usage_session ON ball_usage(session_id);
+        CREATE INDEX IF NOT EXISTS idx_matches_sport ON matches(group_id, sport, played_at);
+        """
+    )
 
 
 def _ensure_court_partner_tables(cur) -> None:

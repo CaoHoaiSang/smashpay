@@ -256,7 +256,7 @@ def _my_codes(cur, account_id: int) -> List[Dict[str, Any]]:
     since = (today_vn() - timedelta(days=CODE_DAYS)).strftime("%Y-%m")
     cur.execute(
         """
-        SELECT k.code, k.given_at, c.id AS challenge_id, c.month, c.sponsor, c.prize, c.use_at, c.valid_until, c.sponsor_url
+        SELECT k.code, k.given_at, k.reported_at, c.id AS challenge_id, c.month, c.sponsor, c.prize, c.use_at, c.valid_until, c.sponsor_url
         FROM challenge_codes k JOIN challenge_entries e ON e.id = k.entry_id JOIN challenges c ON c.id = k.challenge_id
         WHERE e.account_id = ? AND c.month >= ? ORDER BY k.given_at DESC
         """,

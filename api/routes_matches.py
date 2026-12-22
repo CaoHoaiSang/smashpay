@@ -17,6 +17,7 @@ import milestones
 import notices
 from monetization import VN_TZ, feature_on, pro_is_active, record_monetization_event
 from pairing import plan_round
+from sports import BADMINTON, PICKLEBALL, clean_sport, clean_sports
 from level_passport import pairing_rating
 from training import PROGRESS_DAYS, coach_notes, progress_board
 from rating import (
@@ -58,14 +59,17 @@ def _side(row, first: str, second: str) -> List[int]:
     return [int(row[first])] + ([int(row[second])] if row[second] is not None else [])
 
 
-def _load_matches(cur, group_id: int) -> List[Dict[str, Any]]:
+def _load_matches(cur, group_id: int, sport: str = BADMINTON) -> List[Dict[str, Any]]:
+    """One sport's matches (đợt 3): Elo, streaks and profiles are worked out per sport, so a
+    pickleball match never moves anyone's badminton rating. Every caller that does not say
+    otherwise gets badminton, as before."""
     cur.execute(
         """
         SELECT id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner, friendly
-        FROM matches WHERE group_id = ?
+        FROM matches WHERE group_id = ? AND sport = ?
         ORDER BY played_at ASC, id ASC
         """,
-        (group_id,),
+        (group_id, clean_sport(sport)),
     )
     matches = []
     for row in cur.fetchall():
@@ -137,14 +141,16 @@ def _public_match(match: Dict[str, Any], delta: Dict[str, Any], members: Dict[in
 @router.get("/api/matches")
 def list_matches(
     limit: int = Query(default=50, ge=1, le=500),
+    sport: str = Query(default=BADMINTON, max_length=20),
     access: Dict[str, Any] = Depends(require_access),
 ):
     group_id = access["group_id"]
+    sport = clean_sport(sport)
     from api.routes_levels import group_anchor
     from guest_levels import level_from_elo
 
     with db_cursor() as cur:
-        matches = _load_matches(cur, group_id)
+        matches = _load_matches(cur, group_id, sport)
         members = _member_names(cur, group_id)
         undo = _undoable(cur, group_id, access.get("device_key"))
         anchor = group_anchor(cur, group_id)
@@ -170,6 +176,7 @@ def list_matches(
         older_hidden = len(matches) - len(visible)
     newest = list(reversed(visible))[:limit]
     return {
+        "sport": sport,
         "ratings": ratings,
         "progress": progress,
         "progress_days": PROGRESS_DAYS,
@@ -191,14 +198,14 @@ def list_matches(
 
 
 @router.get("/api/matches/players/{member_id}")
-def get_player_profile(member_id: int, access: Dict[str, Any] = Depends(require_access)):
+def get_player_profile(member_id: int, sport: str = Query(default=BADMINTON, max_length=20), access: Dict[str, Any] = Depends(require_access)):
     """One member's rating line, partners, opponents and recent matches (group only)."""
     group_id = access["group_id"]
     with db_cursor() as cur:
         members = _member_names(cur, group_id)
         if member_id not in members:
             raise HTTPException(status_code=404, detail="Không tìm thấy thành viên trong nhóm.")
-        matches = rated_only(_load_matches(cur, group_id))  # giao hữu is not part of a profile
+        matches = rated_only(_load_matches(cur, group_id, sport))  # giao hữu is not part of a profile
     result = compute_ratings(matches)
     profile = player_profile(matches, result["deltas"], member_id)
     stats = result["players"].get(member_id)
@@ -246,7 +253,7 @@ def get_player_profile(member_id: int, access: Dict[str, Any] = Depends(require_
 
 
 def _find_recent_duplicate(
-    cur, group_id: int, side_a: List[int], side_b: List[int], set_scores_json: str, played_at: str = ""
+    cur, group_id: int, side_a: List[int], side_b: List[int], set_scores_json: str, played_at: str = "", sport: str = BADMINTON
 ) -> Optional[int]:
     """Same people and same scores: within 2 minutes, or on the same back-dated time."""
     if played_at:
@@ -256,10 +263,10 @@ def _find_recent_duplicate(
     cur.execute(
         f"""
         SELECT id, a1_id, a2_id, b1_id, b2_id FROM matches
-        WHERE group_id = ? AND {where} AND set_scores = ?
+        WHERE group_id = ? AND {where} AND set_scores = ? AND sport = ?
         ORDER BY id DESC
         """,
-        (group_id, value, set_scores_json),
+        (group_id, value, set_scores_json, clean_sport(sport)),
     )
     for row in cur.fetchall():
         if sorted(_side(row, "a1_id", "a2_id")) == sorted(side_a) and sorted(_side(row, "b1_id", "b2_id")) == sorted(side_b):
@@ -267,8 +274,29 @@ def _find_recent_duplicate(
     return None
 
 
+def group_sports(cur, group_id: int) -> List[str]:
+    """The sports a group plays; badminton only while the multi_sport switch is off."""
+    if not feature_on("multi_sport"):
+        return [BADMINTON]
+    cur.execute("SELECT sports FROM groups WHERE id = ?", (group_id,))
+    row = cur.fetchone()
+    return clean_sports(row["sports"] if row else "")
+
+
+def ensure_sport(cur, group_id: int, sport: str) -> None:
+    if sport not in group_sports(cur, group_id):
+        raise HTTPException(status_code=403, detail="Nhóm chưa bật môn này (Nhóm → Cài đặt → Nhóm dùng những gì).")
+
+
+def _match_sport(cur, match_id: int) -> str:
+    cur.execute("SELECT sport FROM matches WHERE id = ?", (match_id,))
+    row = cur.fetchone()
+    return clean_sport(row["sport"] if row else "")
+
+
 def _match_response(cur, group_id: int, match_id: int, device_key: Optional[str] = None) -> Dict[str, Any]:
-    matches = _load_matches(cur, group_id)
+    sport = _match_sport(cur, match_id)
+    matches = _load_matches(cur, group_id, sport)
     members = _member_names(cur, group_id)
     result = compute_ratings(matches)
     match = next(m for m in matches if m["id"] == match_id)
@@ -301,8 +329,9 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
         raise HTTPException(status_code=400, detail="Hai đội phải cùng số người: đánh đơn 1–1 hoặc đánh đôi 2–2.")
     if len(set(side_a + side_b)) != len(side_a) + len(side_b):
         raise HTTPException(status_code=400, detail="Mỗi người chỉ được chọn một lần trong trận.")
+    sport = clean_sport(payload.sport)
     try:
-        summary = summarize_sets(payload.set_scores, payload.points)
+        summary = summarize_sets(payload.set_scores, payload.points, sport)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     set_scores_json = json.dumps(summary["set_scores"], separators=(",", ":"))
@@ -322,8 +351,10 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
 
     device_key = access.get("device_key")
     with db_cursor() as cur:
+        if sport != BADMINTON:
+            ensure_sport(cur, group_id, sport)
         _assert_members_in_group(cur, side_a + side_b, group_id)
-        duplicate = _find_recent_duplicate(cur, group_id, side_a, side_b, set_scores_json, backdated)
+        duplicate = _find_recent_duplicate(cur, group_id, side_a, side_b, set_scores_json, backdated, sport)
         if duplicate is not None:
             return JSONResponse(
                 {**_match_response(cur, group_id, duplicate, device_key), "duplicate": True}, status_code=200
@@ -331,8 +362,8 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
         cur.execute(
             """
             INSERT INTO matches (group_id, played_at, a1_id, a2_id, b1_id, b2_id, sets_a, sets_b, set_scores, winner,
-                                 saved_by, saved_at, friendly)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 saved_by, saved_at, friendly, sport)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 group_id,
@@ -348,13 +379,14 @@ def create_match(payload: MatchIn, access: Dict[str, Any] = Depends(require_acce
                 device_key or None,
                 now.strftime(_TIME_FMT),
                 1 if payload.friendly else 0,
+                sport,
             ),
         )
         match_id = int(cur.lastrowid)
-        kind = "doubles" if len(side_a) == 2 else "singles"
+        kind = ("pb_" if sport == PICKLEBALL else "") + ("doubles" if len(side_a) == 2 else "singles")
         record_monetization_event(cur, "match_save", f"{kind}_friendly" if payload.friendly else kind, group_id=group_id)
         response = _match_response(cur, group_id, match_id, device_key)
-        moments = [] if backdated else _match_moments(cur, group_id, match_id, summary["set_scores"], payload.points)
+        moments = [] if backdated or sport != BADMINTON else _match_moments(cur, group_id, match_id, summary["set_scores"], payload.points)
         return {**response, "duplicate": False, "moments": moments}
 
 
@@ -397,7 +429,7 @@ def plan_pairing(payload: PairingIn, access: Dict[str, Any] = Depends(require_ac
     player_ids = list(dict.fromkeys(int(pid) for pid in payload.player_ids))
     with db_cursor() as cur:
         _assert_members_in_group(cur, player_ids, group_id)
-        matches = _load_matches(cur, group_id)
+        matches = _load_matches(cur, group_id, payload.sport)
         members = _member_names(cur, group_id)
         if payload.seed is None:
             record_monetization_event(cur, "pairing_plan", payload.mode, group_id)

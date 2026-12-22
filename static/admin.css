@@ -465,3 +465,8 @@ html[data-theme="dark"] #admin-shell .ag-checks li.w::before { background: var(-
 .ag-ct-btns { margin: 12px 0 0; }
 .ag-ct-btns .ag-pill { flex: 1; justify-content: center; }
 html[data-theme="dark"] .ag-ct-checks li.is-w::before { background: rgba(255, 196, 70, 0.18); color: #ffd98a; }
+/* Đợt 3 DN5: "Trước khi bán" — a step not ready yet gets ✗. */
+.ag-ct-checks li.is-x::before { content: "✗"; background: #ffe1dc; color: #b3261e; }
+html[data-theme="dark"] .ag-ct-checks li.is-x::before { background: rgba(255, 111, 145, 0.16); color: #fda4af; }
+.ag-w2-pad .ag-ct-checks { padding-left: 14px; }
+#admin-shell .ag-w2-pad .ag-ct-checks { padding-left: 14px; }
