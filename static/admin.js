@@ -51,7 +51,7 @@
     courts: {
       back: "Hôm nay",
       title: "Sân đối tác",
-      sub: () => `Sân trống giờ chót · tháng ${Number((adminState.today || vnToday()).slice(5, 7))}${adminState.courts && !adminState.courts.enabled ? " · công tắc đang tắt" : ""}`,
+      sub: () => `Giờ trống · đặt sân · tháng ${Number((adminState.today || vnToday()).slice(5, 7))}${adminState.courts && !adminState.courts.enabled ? " · công tắc đang tắt" : ""}`,
     },
     company: {
       back: "Hôm nay",
@@ -62,6 +62,11 @@
       back: "Hôm nay",
       title: "Đối tác",
       sub: () => "Kết nối tự động · chỉ báo chỗ có vấn đề",
+    },
+    courtphotos: {
+      back: "Đối tác",
+      title: "Ảnh sân",
+      sub: () => "Duyệt theo lưới · chỉ bấm ảnh sai",
     },
     pages: {
       back: "Đối tác",
@@ -852,6 +857,11 @@
       adminState.pgNew = "";
       adminState.pgEdit = 0;
       loadPartnersAdmin();
+      loadCourtPhotosAdmin();
+    }
+    if (id === "courtphotos") {
+      adminState.cphActive = 0;
+      loadCourtPhotosAdmin();
     }
     if (id === "shops") {
       adminState.shopNew = false;
@@ -864,7 +874,7 @@
   }
 
   function closeAdminPage() {
-    if (adminState.page === "pages") return openAdminPage("partners");
+    if (["pages", "courtphotos"].includes(adminState.page)) return openAdminPage("partners");
     adminState.page = null;
     renderAdminPage();
     document.getElementById("modal-admin-stats").scrollTop = 0;
@@ -1367,7 +1377,7 @@
     } catch (err) {
       if (err.status !== 401) showAdminError(err.message);
     }
-    if (["partners", "pages"].includes(adminState.page) || adminState.tab === "todo") renderTodoPanel();
+    if (["partners", "pages", "courtphotos"].includes(adminState.page) || adminState.tab === "todo") renderTodoPanel();
   }
 
   function partnersJobRowHtml() {
@@ -1416,6 +1426,7 @@
     return `<div class="ag-subpage">
       ${review ? `<h3 class="ag-section-title">Cần bạn xem · ${d.review.length}</h3><div class="ag-jobs">${review}</div>` : ""}
       <h3 class="ag-section-title">Đang chạy tốt · ${d.running_count}</h3><div class="ag-jobs">${running}</div>
+      <div class="ag-jobs">${courtPhotosRowHtml()}</div>
       <div class="ag-w2-btns ag-ct-btns ag-pt-btns"><button type="button" class="ag-pill" data-pt-rotate-open>Đổi link một đối tác</button><button type="button" class="ag-pill" data-pt-new>+ Đối tác mới</button></div>
       ${rotate}${adding}
       <p class="ag-job-foot">Mỗi đối tác có một link riêng, chỉ thấy phần của họ. Kết nối lỗi thì app tự ẩn tin của đối tác đó, nhắn cho đối tác cách sửa và chỉ báo bạn khi quá 1 ngày chưa sửa — không hiện số liệu cũ cho người chơi.</p>
@@ -1692,6 +1703,148 @@
       const id = Number(row.dataset.coOpen);
       adminState.coOpen = adminState.coOpen === id ? 0 : id;
       return renderTodoPanel();
+    }
+    return false;
+  }
+
+  // ----- Đợt 3: Ảnh sân (AS7) — duyệt theo lưới, chỉ bấm ảnh sai -----
+  // Images need the admin header, so they are fetched and shown as blob URLs (an <img> cannot send it).
+  const cphBlobs = new Map();
+
+  async function loadCourtPhotosAdmin() {
+    try {
+      adminState.cphotos = await adminFetch("/api/admin/court-photos");
+    } catch (err) {
+      if (err.status !== 401) showAdminError(err.message);
+    }
+    if (["partners", "courtphotos"].includes(adminState.page)) renderTodoPanel();
+  }
+
+  function cphAdminImgs() {
+    document.querySelectorAll("img[data-cph-admin-img]").forEach(async (img) => {
+      const id = img.dataset.cphAdminImg;
+      if (cphBlobs.has(id)) {
+        img.src = cphBlobs.get(id);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/admin/court-photos/${id}/img`, { credentials: "same-origin", headers: { "X-SmashPay-Admin": "1" } });
+        if (!res.ok) return;
+        const url = URL.createObjectURL(await res.blob());
+        cphBlobs.set(id, url);
+        img.src = url;
+      } catch (_) {}
+    });
+  }
+
+  function cphWhen(photos) {
+    const last = photos.map((p) => String(p.taken_at || "").slice(0, 10)).sort().pop() || "";
+    if (last === (adminState.today || vnToday())) return "hôm nay";
+    return last ? `${last.slice(8, 10)}/${last.slice(5, 7)}` : "";
+  }
+
+  function courtPhotosRowHtml() {
+    const d = adminState.cphotos;
+    if (!d) return "";
+    const n = d.pending.reduce((a, p) => a + p.photos.length, 0);
+    const sub = [`${n} ảnh chờ duyệt`, d.reports.length ? `${d.reports.length} sân bị báo khác ảnh` : "", d.old.length ? `${d.old.length} sân sắp quá 90 ngày` : ""].filter(Boolean).join(" · ");
+    return `<button type="button" class="ag-job" data-admin-page="courtphotos"><span class="ag-job-ico is-sky">${iconImg("picture")}</span>
+      <span class="ag-job-text"><b>Ảnh sân</b><small>${escapeHtml(sub)}</small></span>${n ? `<span class="ag-tag is-wait">Chờ duyệt ${n}</span>` : ""}<span class="ag-job-chev" aria-hidden="true">›</span></button>`;
+  }
+
+  function courtPhotosPageHtml() {
+    const d = adminState.cphotos;
+    if (!d) return '<div class="ag-subpage"><p class="ag-note">Đang tải…</p></div>';
+    const rej = adminState.cphReject || (adminState.cphReject = {});
+    const reasons = d.reject_reasons || [];
+    const reasonLabel = (k) => (reasons.find((r) => r.key === k) || {}).label || k;
+    const groups = d.pending
+      .map((g) => {
+        const tiles = g.photos
+          .map(
+            (p) => `<button type="button" class="ag-cph-tile${rej[p.id] ? " is-bad" : ""}" data-cph-pick="${p.id}"><span class="ag-cph-pic"><img data-cph-admin-img="${p.id}" alt="" />${
+              rej[p.id] ? `<span class="ag-cph-tag">Không duyệt</span>` : ""
+            }</span><small>${escapeHtml(p.label)}</small></button>`
+          )
+          .join("");
+        const active = g.photos.find((p) => p.id === adminState.cphActive && rej[p.id]);
+        const chips = active
+          ? `<div class="ag-cph-why">${reasons.map((r) => `<button type="button" class="${rej[active.id] === r.key ? "is-on" : ""}" data-cph-reason="${r.key}">${escapeHtml(r.label)}</button>`).join("")}</div>`
+          : "";
+        const bad = g.photos.filter((p) => rej[p.id]);
+        const good = g.photos.length - bad.length;
+        const label = [good ? `Duyệt ${good} ảnh` : "", bad.length ? `trả lại ${bad.map((p) => p.label).join(", ")}` : ""].filter(Boolean).join(" · ");
+        return `<div class="ag-jobs">
+          <div class="ag-job"><span class="ag-sqav ag-sq${g.partner_id % 5}" aria-hidden="true">${escapeHtml(w2Initials(g.name))}</span><span class="ag-job-text"><b>${escapeHtml(g.name)}</b><small>${g.photos.length} ảnh mới · chụp ${cphWhen(g.photos)}</small></span><span class="ag-tag is-wait">Chờ duyệt</span></div>
+          <div class="ag-cph-grid">${tiles}</div>${chips}
+          <ul class="ag-ct-checks"><li>Chụp trong app bằng tài khoản chủ sân, có số sân và ngày</li><li class="is-w">Bạn xem: số trên biển có khớp số sân đã chọn? có người? có chữ?</li></ul>
+          <div class="ag-check-act ag-ct-act"><button type="button" class="ag-pill ag-go" data-cph-decide="${g.partner_id}">${escapeHtml(label || "Duyệt")}</button></div>
+        </div>`;
+      })
+      .join("");
+    const reports = d.reports
+      .map(
+        (r) => `<div class="ag-jobs"><div class="ag-job"><span class="ag-sqav ag-sq${r.partner_id % 5}" aria-hidden="true">${escapeHtml(w2Initials(r.name))}</span>
+          <span class="ag-job-text"><b>${escapeHtml(r.name)} · ${escapeHtml(r.court)}</b><small>${r.count} người báo · 30 ngày qua</small></span>${r.hidden ? '<span class="ag-tag is-wait">Đã ẩn ảnh</span>' : ""}</div>
+          <p class="ag-job-foot ag-cph-foot">${escapeHtml(r.reasons.join(" · "))}. ${r.hidden ? `Chỉ ẩn ảnh ${escapeHtml(r.court)}, sân khác giữ nguyên. Đã nhắc sân chụp lại.` : `Đủ ${d.hide_reports} người khác nhau thì ảnh tự ẩn.`}</p></div>`
+      )
+      .join("");
+    const old = d.old
+      .map(
+        (o) => `<div class="ag-job"><span class="ag-sqav ag-sq${o.partner_id % 5}" aria-hidden="true">${escapeHtml(w2Initials(o.name))}</span><span class="ag-job-text"><b>${escapeHtml(o.name)}</b><small>${o.count} ảnh · ${o.age} ngày · sân thấy nhắc từ 75 ngày</small></span><span class="ag-cph-num">${o.days_left}<small>ngày còn</small></span></div>`
+      )
+      .join("");
+    const off = d.enabled ? "" : '<p class="ag-note">Công tắc “Sân đối tác” đang tắt — người chơi chưa thấy ảnh nào.</p>';
+    return `<div class="ag-subpage">${off}
+      <h3 class="ag-section-title">Chờ duyệt · ${d.pending.reduce((a, p) => a + p.photos.length, 0)} ảnh</h3>
+      ${groups || '<div class="ag-jobs"><p class="ag-note">Không có ảnh nào chờ.</p></div>'}
+      ${reports ? `<h3 class="ag-section-title">Người chơi báo khác ảnh · ${d.reports.length}</h3>${reports}` : ""}
+      ${old ? `<h3 class="ag-section-title">Sắp quá 90 ngày · ${d.old.length}</h3><div class="ag-jobs">${old}</div>` : ""}
+      <p class="ag-job-foot">Ảnh quá 90 ngày tự ẩn, không cần bạn làm gì. Ảnh bị trả lại thì sân thấy lý do và chụp lại. Tin của một sân chỉ hiện ảnh của đúng sân đó.</p>
+    </div>`;
+  }
+
+  function onCourtPhotosAdminClick(e) {
+    if (adminState.page !== "courtphotos") return false;
+    const t = e.target;
+    const rej = adminState.cphReject || (adminState.cphReject = {});
+    const pick = t.closest("[data-cph-pick]");
+    if (pick) {
+      const id = Number(pick.dataset.cphPick);
+      if (rej[id] && adminState.cphActive === id) {
+        delete rej[id];
+        adminState.cphActive = 0;
+      } else {
+        rej[id] = rej[id] || "people";
+        adminState.cphActive = id;
+      }
+      return renderTodoPanel();
+    }
+    const reason = t.closest("[data-cph-reason]");
+    if (reason && adminState.cphActive) {
+      rej[adminState.cphActive] = reason.dataset.cphReason;
+      return renderTodoPanel();
+    }
+    const decide = t.closest("[data-cph-decide]");
+    if (decide) {
+      const g = (adminState.cphotos?.pending || []).find((x) => x.partner_id === Number(decide.dataset.cphDecide));
+      if (!g) return;
+      const approve = g.photos.filter((p) => !rej[p.id]).map((p) => p.id);
+      const reject = {};
+      g.photos.filter((p) => rej[p.id]).forEach((p) => (reject[p.id] = rej[p.id]));
+      decide.disabled = true;
+      adminFetch("/api/admin/court-photos/decide", { method: "POST", body: JSON.stringify({ approve, reject }) })
+        .then((d) => {
+          adminState.cphotos = d;
+          g.photos.forEach((p) => delete rej[p.id]);
+          adminState.cphActive = 0;
+          renderTodoPanel();
+        })
+        .catch((err) => {
+          decide.disabled = false;
+          showAdminError(err.message);
+        });
+      return;
     }
     return false;
   }
@@ -2287,7 +2440,7 @@
   function renderTodoPanel() {
     const panel = document.getElementById("admin-todo-panel");
     if (!panel || !adminState.pro) return;
-    if (["tubes", "challenge", "groupbuy", "courts", "shops", "partners", "pages", "company"].includes(adminState.page)) {
+    if (["tubes", "challenge", "groupbuy", "courts", "shops", "partners", "pages", "company", "courtphotos"].includes(adminState.page)) {
       panel.innerHTML =
         adminState.page === "tubes"
           ? tubesPageHtml()
@@ -2303,8 +2456,11 @@
           ? pagesPageHtml()
           : adminState.page === "company"
           ? companyPageHtml()
+          : adminState.page === "courtphotos"
+          ? courtPhotosPageHtml()
           : groupBuyPageHtml();
       updateAdminHeading();
+      if (adminState.page === "courtphotos") cphAdminImgs();
       return;
     }
     const { orders, tubes, leagueMonths, reports, payReports, urgent, later, count } = adminTodoParts();
@@ -5022,6 +5178,7 @@
       if (onShopsAdminClick(e) !== false) return;
       if (onPartnersAdminClick(e) !== false) return;
       if (onCompanyAdminClick(e) !== false) return;
+      if (onCourtPhotosAdminClick(e) !== false) return;
       if (onWave2AdminClick(e) !== false) return;
       const tubeBtn = e.target.closest("[data-tube-act]");
       if (tubeBtn) return tubeAct(tubeBtn);

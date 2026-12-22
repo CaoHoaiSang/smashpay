@@ -232,6 +232,7 @@ def init_db() -> None:
         _ensure_shop_tables(cur)
         _ensure_partner_page_columns(cur)
         _ensure_company_tables(cur)
+        _ensure_court_photo_tables(cur)
         _attach_legacy_rows(cur)
 
 
@@ -435,6 +436,53 @@ def _ensure_company_tables(cur) -> None:
     cur.execute("PRAGMA table_info(sessions)")
     if "company_cover" not in {r[1] for r in cur.fetchall()}:
         cur.execute("ALTER TABLE sessions ADD COLUMN company_cover TEXT NOT NULL DEFAULT ''")
+
+
+def _ensure_court_photo_tables(cur) -> None:
+    """Đợt 3 (mẫu AS1–AS7 bản 3): ảnh sân, behind features.court_partners (off).
+
+    court_photos: one row per photo the court owner took in the app — `slot` is a court label
+    ("Sân 5") or an amenity (hall, wc, seats, parking); status pending → ok | rejected, and a newer
+    approved photo of the same slot marks the older one `replaced`; `hidden_at` when players said
+    it does not match. court_photo_checks: one answer per evening booked through the app and per
+    phone that checked in by QR (device hash only). partners.amenities: the facts the court ticks."""
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS court_photos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            partner_id INTEGER NOT NULL,
+            slot TEXT NOT NULL,
+            file TEXT NOT NULL,
+            width INTEGER NOT NULL DEFAULT 0,
+            height INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            reason TEXT NOT NULL DEFAULT '',
+            taken_at TEXT NOT NULL,
+            decided_at TEXT NOT NULL DEFAULT '',
+            hidden_at TEXT NOT NULL DEFAULT '',
+            account_id INTEGER DEFAULT NULL,
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_court_photos_partner ON court_photos(partner_id, slot, status);
+        CREATE TABLE IF NOT EXISTS court_photo_checks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hold_id INTEGER NOT NULL,
+            partner_id INTEGER NOT NULL,
+            court TEXT NOT NULL,
+            device_hash TEXT NOT NULL,
+            verdict TEXT NOT NULL,
+            reasons TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL,
+            UNIQUE (hold_id, device_hash),
+            FOREIGN KEY (partner_id) REFERENCES partners(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_court_photo_checks_partner ON court_photo_checks(partner_id, court, created_at);
+        """
+    )
+    cur.execute("PRAGMA table_info(partners)")
+    cols = {r[1] for r in cur.fetchall()}
+    if cols and "amenities" not in cols:
+        cur.execute("ALTER TABLE partners ADD COLUMN amenities TEXT NOT NULL DEFAULT ''")
 
 
 def _ensure_partner_page_columns(cur) -> None:

@@ -71,7 +71,7 @@ def _login(request: Request, write: bool) -> int:
         raise HTTPException(status_code=403, detail="Yêu cầu không đến từ SmashPay.")
     account_id = login_account_id(request)
     if not account_id:
-        raise HTTPException(status_code=403, detail="Đăng nhập rồi mới giữ sân được — sân cần biết ai giữ.")
+        raise HTTPException(status_code=403, detail="Đăng nhập rồi mới đặt sân được — sân cần biết ai đặt.")
     return int(account_id)
 
 
@@ -539,7 +539,15 @@ def court_page(token: str, request: Request):
                 "hours": round(sum(stats.get(k, (0, 0))[1] for k in ("held", "done")) / 60, 1),
             },
             "today": today,
+            "photos": _photo_counts(cur, p),
         }
+
+
+def _photo_counts(cur, p) -> Dict[str, Any]:
+    from api.routes_court_photos import owner_summary  # imported late: it imports this module
+
+    s = owner_summary(cur, p)
+    return {"have": s["have"], "total": s["total"], "missing": s["missing"], "old": s["old"], "waiting": sum(1 for c in s["courts"] + s["amenities"] if c["waiting"])}
 
 
 @router.post("/api/court/{token}/claim")
@@ -788,7 +796,9 @@ def court_offers(signup_id: int = Query(...), access: Dict[str, Any] = Depends(r
             f"SELECT * FROM court_slots WHERE day = ? AND status = 'open' AND partner_id IN ({','.join('?' * len(partners))})",
             (day, *partners),
         )
-        slots = co.offers_for([dict(r) for r in cur.fetchall()], day, start, now_vn())[:8]
+        from api.routes_court_photos import offer_photos  # imported late: it imports this module
+
+        slots = co.offers_for([dict(r) for r in cur.fetchall()], day, start, now_vn())
         out = []
         for slot in slots:
             p = partners[int(slot["partner_id"])]
@@ -800,7 +810,11 @@ def court_offers(signup_id: int = Query(...), access: Dict[str, Any] = Depends(r
             view["pay"] = co.payment(booking, view["amount"], _is_new(cur, p))
             view["cancel_hours"] = booking["cancel_hours"]
             view["refund"] = booking["refund"]
+            # Ảnh sân (AS4/AS5): only this court's own photo; offers with one come first.
+            view["photos"] = offer_photos(cur, p, slot["court"])
             out.append(view)
+        out.sort(key=lambda o: o["photos"]["rank"])  # stable: earliest first within each rank
+        out = out[:8]
         if out:
             marks = ",".join("?" * len(out))
             cur.execute(f"UPDATE court_slots SET views = views + 1 WHERE id IN ({marks})", tuple(o["id"] for o in out))
