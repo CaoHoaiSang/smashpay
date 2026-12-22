@@ -547,6 +547,7 @@ function showToast(msg, kind) {
   clearTimeout(showToast._h);
   // an error stays a little longer: it usually asks you to do something
   showToast._t = setTimeout(hideToast, report ? 8000 : type === "bad" ? 4000 : 2600);
+  if (type === "coin") petState?.live?.coin(ico);
 }
 
 function hideToast() {
@@ -1759,6 +1760,7 @@ function updateBodyScrollLock() {
       window.scrollTo(0, scrollY);
     }
   }
+  syncPet();
 }
 
 // iPhone: typing in a popup pans the page under the locked body, and when the keyboard goes away
@@ -2202,6 +2204,7 @@ function renderSessionChrome() {
   // An empty group already has the big "+ Tạo buổi đánh mới" button: no second one floating.
   document.getElementById("fab-new-session")?.classList.toggle("hidden", !(onSession && !detail && state.group && state.sessions.length));
   renderSessionActbar();
+  syncPet();
   if (onSession && !detail) maybeCelebrateStreak();
 }
 
@@ -21069,6 +21072,7 @@ async function loadMonetizationConfig() {
     // phone that kept the app open; a pickleball game on the board ends there (the sport is gone).
     const sportsChanged = !first && sportsBefore !== multiSportOn();
     if (state.group) applySportUi(sportsChanged);
+    syncPet();
     if (sportsChanged && state.current) renderCurrentSession(); // the "Bóng nứt, mất" row of an open evening
   } catch (_) {}
 }
@@ -31446,6 +31450,16 @@ function openPfMore() {
         canInstall
           ? `<button type="button" class="sf-row sf-tap" data-pfm="install" data-how="${platform === "prompt" ? "prompt" : "sheet"}"><span class="sf-ic sf-mint"><img src="/static/img/icons/phone.svg" alt="" /></span>
               <span class="sf-lbl"><b>Cài SmashPay lên màn hình</b></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+          : ""
+      }
+      ${
+        petOffered()
+          ? `<label class="sf-row sf-switch-row pet-row"><img class="hb-pic" src="/static/img/bong/mat-chao.svg" alt="" />
+              <span class="sf-lbl"><b>Bông dạo chơi</b><small>${petStill() ? "Máy đang bật “Giảm chuyển động” nên Bông ở yên" : "Nghịch ở trang Buổi chơi khi bạn không chạm màn hình"}</small></span>
+              <input type="checkbox" class="sf-switch" data-pet-switch ${petPref().off ? "" : "checked"} ${petStill() ? "disabled" : ""} /></label>
+            <label class="sf-row sf-switch-row pet-row"><span class="sf-ic sf-mint"><img src="/static/img/icons/sound.svg" alt="" /></span>
+              <span class="sf-lbl"><b>Tiếng của Bông</b><small>Tiếng nhỏ, chạm Bông rồi mới kêu</small></span>
+              <input type="checkbox" class="sf-switch" data-pet-sound ${petPref().mute ? "" : "checked"} ${petStill() || petPref().off ? "disabled" : ""} /></label>`
           : ""
       }
     </div>
@@ -43227,4 +43241,122 @@ document.addEventListener("click", (e) => {
   if (!btn) return;
   e.preventDefault();
   openSupport({}, btn.dataset.openSupport);
+});
+
+// ---------- Bông dạo chơi (22/12/2026) ----------
+// The mascot lives on the Buổi chơi home (static/bong.js, fetched only when he may show himself).
+// Never on a money screen, over a sheet, or on a phone asking for less motion. What he already did
+// and the off switch stay on this phone; the server only hears that the switch was moved.
+const PET_KEY = "smashpay.bong"; // { off, mute, seen: { trick: time } }
+var petState = { live: null, script: null, timer: 0 }; // var: the screen may ask before this line has run
+
+function petPref() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PET_KEY) || "{}");
+    return saved && typeof saved === "object" ? saved : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function savePetPref(pref) {
+  try {
+    localStorage.setItem(PET_KEY, JSON.stringify(pref));
+  } catch (_) {}
+}
+
+function petOffered() {
+  return state.monetization?.features?.bong_pet === true;
+}
+
+function petStill() {
+  return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+}
+
+function petAllowed() {
+  if (!petOffered() || document.hidden || currentActiveTab !== "session" || navState.sessionView !== "home") return false;
+  const body = document.body.classList;
+  if (["modal-open", "gate-open", "group-locked", "in-fullscreen", "on-scoreboard"].some((c) => body.contains(c))) return false;
+  const fab = document.getElementById("fab-new-session");
+  const bar = document.querySelector(".nav-tabs-mobile"); // he stands on the tab bar: phones only
+  return Boolean(fab?.offsetWidth && bar?.offsetHeight && bar.getBoundingClientRect().top > 300) && !petStill() && !petPref().off;
+}
+
+function petThings() {
+  const el = (id) => document.getElementById(id);
+  return {
+    fab: el("fab-new-session"),
+    bell: document.querySelector("#btn-top-bell svg"),
+    ring: document.querySelector("#history-list .sd-ring"),
+    title: document.querySelector("#session-home .large-title"),
+    tabs: document.querySelectorAll(".nav-tabs-mobile .nav-tab svg"),
+    cards: [el("tonight-card"), el("signups-list"), el("history-list")],
+  };
+}
+
+function loadPet() {
+  if (petState.script) return petState.script;
+  const add = (name) =>
+    new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = `/static/${name}?v=${encodeURIComponent(APP_ASSET_VERSION)}`;
+      s.onload = resolve;
+      s.onerror = () => {
+        s.remove();
+        reject(new Error("net"));
+      };
+      document.head.appendChild(s);
+    });
+  petState.script = add("bong-rig.js")
+    .then(() => add("bong.js"))
+    .then(() => add("bong-sound.js").catch(() => {})) // without it he only plays in silence
+    .then(() => {
+      petState.live = window.BongPet.live({
+        ground: () => document.querySelector(".nav-tabs-mobile").getBoundingClientRect().top - 1,
+        right: () => document.getElementById("fab-new-session").getBoundingClientRect().left || innerWidth - 76,
+        things: petThings,
+        allowed: petAllowed,
+        load: petPref,
+        save: savePetPref,
+        sound: () => window.BongSound?.create() || null,
+        muted: () => Boolean(petPref().mute),
+        ask: () => (supportOn() ? () => openSupport({}, "pet") : null),
+      });
+    });
+  return petState.script;
+}
+
+// Called whenever the screen changes: he leaves at once, and comes when things have settled.
+function syncPet() {
+  if (!petState) return;
+  clearTimeout(petState.timer);
+  if (!petAllowed()) return void petState.live?.stop();
+  if (petState.live?.running()) return;
+  petState.timer = setTimeout(() => {
+    if (petAllowed()) loadPet().then(() => petAllowed() && petState.live.start(), () => {}); // no network: no Bông, nothing to say
+  }, 1300);
+}
+
+document.addEventListener("visibilitychange", syncPet);
+document.addEventListener("change", (e) => {
+  const sound = e.target.closest?.("[data-pet-sound]");
+  if (sound) {
+    const pref = petPref();
+    if (sound.checked) delete pref.mute;
+    else pref.mute = true;
+    savePetPref(pref);
+    trackMonetizationEvent("bong", sound.checked ? "sound_on" : "sound_off");
+    return void showToast(sound.checked ? "Chạm Bông là nghe tiếng" : "Bông nghịch trong im lặng");
+  }
+  const sw = e.target.closest?.("[data-pet-switch]");
+  if (!sw) return;
+  const other = document.querySelector("[data-pet-sound]");
+  if (other) other.disabled = !sw.checked;
+  const pref = petPref();
+  if (sw.checked) delete pref.off;
+  else pref.off = true;
+  savePetPref(pref);
+  trackMonetizationEvent("bong", sw.checked ? "on" : "off");
+  showToast(sw.checked ? "Bông ra chơi rồi nè" : "Bông nghỉ rồi. Bật lại ở đây lúc nào cũng được");
+  syncPet();
 });

@@ -3676,7 +3676,7 @@
       case "sports":
         return cfg.features?.multi_sport === true ? "Đang bật · nhóm chọn được Pickleball" : "Đang tắt · chỉ có cầu lông";
       case "features": {
-        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees", "advisor_feed", "advisor_images", "market_report", "passport", "challenge", "referral_gift", "shuttle_points", "khai_xuan_pro", "court_partners", "shop_partners", "partner_pages", "company_plan", "support_chat"];
+        const keys = ["bank_deeplink", "prize_draw", "shuttle_redeem_orders", "open_discovery", "host_login", "autopay", "tiktok_shop", "group_buy", "open_tour_fees", "advisor_feed", "advisor_images", "market_report", "passport", "challenge", "referral_gift", "shuttle_points", "khai_xuan_pro", "court_partners", "shop_partners", "partner_pages", "company_plan", "support_chat", "bong_pet"];
         const on = keys.filter((k) => (cfg.features || {})[k] === true).length;
         return `${on}/${keys.length} đang bật`;
       }
@@ -4997,6 +4997,7 @@
           ["partner_pages", "Trang nhà phân phối / nhà tài trợ", "Nhà phân phối (Mua chung cầu) và nhà tài trợ (Thử thách tháng) đăng nhập xem đơn / mã quà của mình. Tắt: chỉ chủ web xem ở trang quản trị như cũ."],
           ["company_plan", "Gói doanh nghiệp", "Công ty trả gói cho CLB của nhân viên, phòng nhân sự xem báo cáo buổi chơi của người đã đồng ý. Cần hộ kinh doanh hoặc công ty để xuất hoá đơn trước khi bán. Tắt: không ai thấy gói này."],
           ["support_chat", "Hỏi Bông (trò chuyện hỗ trợ)", "Người chơi hỏi cách dùng, báo lỗi, góp ý, khiếu nại. Bông trả lời bằng câu soạn sẵn; câu chưa có thì chuyển cho bạn ở <strong>Hôm nay → Hỗ trợ</strong>, app hẹn người chơi là thường trả lời trong 2 ngày. Bật khi bạn sẵn sàng trả lời. Tắt: không ai gửi thêm được, người đã gửi vẫn đọc được câu trả lời."],
+          ["bong_pet", "Bông dạo chơi", "Linh vật Bông đi lại và nghịch ở trang Buổi chơi trên điện thoại: giấu nút +, câu cá, thổi bóng bay lên… Người chơi chạm vào màn hình là mọi thứ về chỗ ngay; Bông không vào màn trả tiền, thu tiền. Mỗi người tự tắt được trong Cài đặt của bạn. Tắt ở đây: không ai thấy Bông."],
           ["host_login", "Bắt host đăng nhập (Zalo / Facebook / Google)", "Chỉ bật sau khi đã đăng ký app với Zalo / Meta / Google và điền khóa ở biến môi trường máy chủ (xem tài liệu bàn giao, Đợt 7). Bật thì: tạo nhóm mới cần đăng nhập; nhóm nào host đã đăng nhập 1 lần thì việc của host (sửa buổi, đánh dấu đã thu, cài đặt) cần đăng nhập — máy chủ nhóm chưa đăng nhập tạm thành máy thành viên. Nhóm cũ chưa ai đăng nhập vẫn chạy như cũ. Người chơi không bao giờ phải đăng nhập để trả tiền."],
         ]
           .map(

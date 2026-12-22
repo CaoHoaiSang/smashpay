@@ -58,6 +58,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "player_profile_open",
         "training_open",
         "training_video",
+        "bong",  # Bông dạo chơi: on / off, sound_on / sound_off (the switches of this phone)
         "support_view",  # Hỏi Bông: open / toast / ans_ok / ans_no — never what was typed
         "practice_gear",  # Tư vấn → Đồ tập: open / focus / problem / item / drills / buy, and the row in Góc tập luyện
         "recycle",  # Khám phá → Tái chế: open / material / idea / video
@@ -734,6 +735,9 @@ FEATURE_SWITCHES = (
     # 22/12/2026: Hỏi Bông, the support chat (api/routes_support.py). Off until the owner is ready
     # to answer: the chat promises a person replies within support.REPLY_DAYS.
     "support_chat",
+    # 22/12/2026: Bông dạo chơi, the mascot playing on the Buổi chơi home (static/bong.js). Off until
+    # the owner has seen him on a real phone (battery, small screens).
+    "bong_pet",
 )
 DEFAULT_DEEPLINK_TEMPLATE = "https://dl.vietqr.io/pay?app={app}&ba={account}@{bank}&am={amount}&tn={note}"
 # Bank apps the "Mở app ngân hàng" picker offers, most used first. Taken from VietQR's own

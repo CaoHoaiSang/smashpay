@@ -8964,6 +8964,7 @@ html[data-theme="dark"] .tp-c5 { --c: rgba(255, 150, 96, 0.2); --t: #ffc6a6; }
 .hb-head small { display: block; font-size: 12.5px; color: var(--text-2); }
 .hb-back { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; color: var(--text); background: var(--glass-strong); cursor: pointer; }
 .hb-pic { flex: none; width: 46px; height: 46px; }
+.pet-row .sf-ic { margin: 0 8px; }
 .hb-body { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 14px 14px 18px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .hb-body > * { flex: none; }
 .hb-hero { align-self: center; width: 158px; height: 166px; margin: -2px 0 -4px; }
@@ -9011,3 +9012,7 @@ html[data-theme="dark"] .tp-c5 { --c: rgba(255, 150, 96, 0.2); --t: #ffc6a6; }
   .hb-tile { padding: 10px; font-size: 13.5px; }
   .hb-rows, .hb-pills { margin-left: 0 !important; }
 }
+
+/* 63. Bông dạo chơi (22/12/2026): the pill over his head after a tap */
+.bong-ask { position: fixed; z-index: 99995; translate: -50% 0; height: 38px; padding: 0 18px; border: 1px solid var(--glass-edge); border-radius: 999px; font: inherit; font-size: 14px; font-weight: 750; white-space: nowrap; color: var(--mint-text); background: var(--sheet); box-shadow: 0 12px 26px -12px rgba(18, 52, 45, 0.55); cursor: pointer; animation: bongAsk 0.22s ease-out; }
+@keyframes bongAsk { from { opacity: 0; transform: translateY(8px) scale(0.9); } }
