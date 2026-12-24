@@ -8,6 +8,7 @@ if "DATA_DIR" not in os.environ:
 
 from fastapi.testclient import TestClient
 
+import seo_pages
 from advisor import load_catalog
 from database import init_db
 from main import app
@@ -104,3 +105,20 @@ def test_privacy_and_terms_pages(monkeypatch):
     monkeypatch.setenv("SMASHPAY_CONTACT_EMAIL", "<script>@x")
     assert "<script>" not in client.get("/quyen-rieng-tu").text
     assert 'href="/quyen-rieng-tu"' in client.get("/vot-cau-long").text
+
+
+def test_a_pasted_link_shows_a_picture_and_what_the_app_does():
+    """Facebook and Zalo read the page without running it: full addresses, a real 1200×630 picture."""
+    import struct
+
+    page = open("static/index.html", encoding="utf-8").read()
+    assert f'property="og:image" content="{seo_pages.SHARE_IMAGE}"' in page
+    for tag in ("og:title", "og:description", "og:image:width"):
+        assert f'property="{tag}"' in page
+    raw = open("static/img/chia-se.jpg", "rb").read()
+    assert raw[:3] == b"\xff\xd8\xff" and len(raw) < 300_000
+    at = raw.index(b"\xff\xc0")
+    assert struct.unpack(">HH", raw[at + 5:at + 9]) == (630, 1200)
+    with TestClient(app) as client:
+        assert client.get("/static/img/chia-se.jpg").headers["content-type"] == "image/jpeg"
+        assert seo_pages.SHARE_IMAGE in client.get("/luat-cau-long-3x15").text

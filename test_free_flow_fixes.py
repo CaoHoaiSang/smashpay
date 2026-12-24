@@ -175,3 +175,10 @@ def test_fee_words_are_marked_so_they_hide_while_fees_are_off():
             before = line[: hit.start()]
             assert "data-fees=" in before or "Người nhận" in line, line.strip()[:160]
     assert "đang hỏi luật sư" not in APP
+
+
+def test_the_first_names_of_a_new_group_are_members_not_guests():
+    """25/12/2026: a new group was told to press "+ Khách", so everybody in it became a drop-in."""
+    js = open("static/app.js", encoding="utf-8").read()
+    assert "is_regular: sessionAddsRegulars" in js
+    assert "Bấm + Khách để thêm tên người đi" not in js

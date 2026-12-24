@@ -15734,12 +15734,19 @@ function openEditSessionModal() {
   openModal("modal-session");
 }
 
+// A group without one regular member is a new group: the names typed in its first session are the
+// group itself, not drop-ins (25/12/2026). Decided when the sheet opens, so the second name typed
+// is treated like the first.
+let sessionAddsRegulars = false;
+
 function renderSessionParticipantChips() {
   keepGuestFeeRow();
   const wrap = document.getElementById("session-participants-chips");
-  const addGuest = `<button type="button" class="sf-pp add" data-sf-add-guest>+ Khách</button>`;
+  if (!state.members.some((m) => m.is_regular)) sessionAddsRegulars = true;
+  document.getElementById("input-quick-guest").placeholder = sessionAddsRegulars ? "Tên người chơi" : "Tên khách vãng lai";
+  const addGuest = `<button type="button" class="sf-pp add" data-sf-add-guest>${sessionAddsRegulars ? "+ Người" : "+ Khách"}</button>`;
   if (!state.members.length) {
-    wrap.innerHTML = `<span class="muted small">Nhóm chưa có ai. Bấm + Khách để thêm tên người đi hôm nay.</span>${addGuest}`;
+    wrap.innerHTML = `<span class="muted small">Nhóm mới chưa có ai. Bấm + Người, gõ tên từng bạn, kể cả bạn.</span>${addGuest}`;
     syncSessionSheet();
     return;
   }
@@ -15873,6 +15880,11 @@ function openSessionSheetExtras() {
   document.getElementById("guest-fee-fields")?.classList.toggle("hidden", !fee);
   document.getElementById("btn-guest-fee-toggle")?.setAttribute("aria-expanded", String(Boolean(fee)));
   document.getElementById("quick-guest-row")?.classList.add("hidden");
+  const fresh = !state.members.some((m) => m.is_regular);
+  if (sessionAddsRegulars !== fresh) {
+    sessionAddsRegulars = fresh;
+    renderSessionParticipantChips();
+  }
 }
 
 // Who counts as a drop-in in the session form: people already in the session keep the
@@ -17469,7 +17481,7 @@ function bindEvents() {
     try {
       const m = await api("/api/members", {
         method: "POST",
-        body: JSON.stringify({ name, is_regular: false }),
+        body: JSON.stringify({ name, is_regular: sessionAddsRegulars }),
       });
       input.value = "";
       await loadMembers();

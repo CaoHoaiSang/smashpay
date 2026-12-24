@@ -17,6 +17,8 @@ from typing import Any, Dict, Iterable, List, Sequence
 from advisor import BALANCE_LABEL, FLEX_LABEL, shop_search_url, wrap_link
 
 SITE_NAME = "SmashPay"
+# The picture Facebook and Zalo show for a link; the same full address is in static/index.html.
+SHARE_IMAGE = "https://smashpay.bot-keep.xyz/static/img/chia-se.jpg"
 LEVEL_ORDER = ("new", "casual", "intermediate", "advanced")
 LEVEL_TITLE = {
     "new": "Vợt cho người mới chơi",
@@ -94,6 +96,7 @@ def _page(base_url: str, path: str, title: str, description: str, body: str, lin
 <meta property="og:description" content="{escape(description)}" />
 <meta property="og:url" content="{escape(canonical)}" />
 <meta property="og:site_name" content="{SITE_NAME}" />
+<meta property="og:image" content="{SHARE_IMAGE}" />
 <link rel="icon" type="image/svg+xml" href="{L['favicon']}" />
 <style>{PAGE_CSS}</style>
 </head>
