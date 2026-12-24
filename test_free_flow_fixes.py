@@ -182,3 +182,18 @@ def test_the_first_names_of_a_new_group_are_members_not_guests():
     js = open("static/app.js", encoding="utf-8").read()
     assert "is_regular: sessionAddsRegulars" in js
     assert "Bấm + Khách để thêm tên người đi" not in js
+
+
+def test_an_advice_link_is_not_covered_by_the_group_gate():
+    """25/12/2026: /#tu-van-vot (Google pages, shared links) showed "Tạo nhóm" to anyone without a group."""
+    js = open("static/app.js", encoding="utf-8").read()
+    start = js[js.index("async function initApp()"):]
+    start = start[: start.index("async function loadMembers()")]
+    assert "if (!NO_GROUP_TABS.has(currentActiveTab)) await openGroupGate();" in start
+    assert start.index("checkAdvisorHash();") < start.index("NO_GROUP_TABS.has(currentActiveTab)")
+
+
+def test_back_after_an_advice_link_closes_the_page_it_opened():
+    js = open("static/app.js", encoding="utf-8").read()
+    entry = js[js.index("function pushEntry("):]
+    assert "backNav.hash = location.hash;" in entry[: entry.index("function pushLayer(")]
