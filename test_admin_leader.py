@@ -128,6 +128,23 @@ def test_needs_the_admin_key(monkeypatch):
         assert client.post(path, headers={"X-Admin-Key": "short-key"}, json=body).status_code == 403
 
 
+def test_a_logged_in_phone_is_shown_as_its_person():
+    with TestClient(app) as client:
+        owner, group, phone, token, member = _setup(client, "Máy Của Ai")
+        rows = client.get("/api/group/devices", headers=_auth(owner)).json()
+        known = [d for d in rows if d["logged_in"]]
+        assert [(d["name"], d["member_id"], d["login"]) for d in known] == [("Minh Hoàng", member, "Google")]
+        # Nobody logged in on the other phone: no name, no member whose photo could show there.
+        assert [(d["name"], d["member_id"], d["login"]) for d in rows if not d["logged_in"]] == [("", None, "")]
+
+
+def test_the_app_never_uses_a_row_number_as_a_member():
+    import re
+
+    js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "app.js"), encoding="utf-8").read()
+    assert not re.findall(r"getAvatarStyle\([^()]*,\s*(?:i|n|idx|index)\s*(?:\+\s*1)?\)", js)
+
+
 def test_a_template_evening_is_not_an_evening_played():
     with TestClient(app) as client:
         owner, group, phone, token, member = _setup(client, "Đếm Buổi")
