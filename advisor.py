@@ -5,6 +5,7 @@ only validates input, loads the catalog and turns product names into shop links.
 """
 
 import json
+from base64 import b64encode
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, quote_plus
@@ -346,10 +347,13 @@ def shop_search_url(*words: str) -> str:
 
 
 def wrap_link(url: str, link_template: str = "") -> str:
-    """Pass a shop URL through the owner's affiliate deep-link template ('...{url}...') if set."""
+    """Pass a shop URL through the owner's affiliate deep-link template, if one is set: {url} takes
+    the address URL-encoded, {url_b64} takes it in base64."""
     template = (link_template or "").strip()
-    if template and "{url}" in template and template.startswith("https://"):
+    if template.startswith("https://") and "{url}" in template:
         return template.replace("{url}", quote(url, safe=""))
+    if template.startswith("https://") and "{url_b64}" in template:  # ACCESSTRADE's v6 links: url_enc=<base64>
+        return template.replace("{url_b64}", quote(b64encode(url.encode("utf-8")).decode("ascii"), safe="="))
     return url
 
 

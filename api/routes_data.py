@@ -53,6 +53,7 @@ class ConsentIn(BaseModel):
     guardian_ok: bool = False
     guardian: str = Field("", max_length=80)
     place: str = Field("", max_length=20)
+    terms: str = Field("", max_length=12)  # the date of the terms the first screen showed (GD1)
 
 
 class NameIn(BaseModel):
@@ -117,6 +118,8 @@ def give_consent(payload: ConsentIn, request: Request):
     place = payload.place if payload.place in dr.PLACES else ""
     with db_cursor() as cur:
         consents.note(cur, device, "core", "give", place, payload.age, guardian if payload.age == dr.CHILD else "")
+        if payload.terms:
+            consents.note(cur, device, "terms", "give", place, version=dr.clean_name(payload.terms, 12))
         return consents.view(cur, device)
 
 
@@ -275,6 +278,9 @@ def export_my_data(member_id: int, request: Request, access: Dict[str, Any] = De
         if things:  # kept with this login, seen by nobody else
             rows += [[], ["TỦ ĐỒ CỦA TÔI"], ["Loại", "Tên", "Cước", "Độ căng (kg)", "Từ ngày"]]
             rows += [[gear.KIND_NAMES[i["kind"]], i["name"], i["strings"], i["tension"] or "", dr.vn_day(i["since"])] for i in things]
+        style = gear.taste_rows(gear.read_taste(cur, login)["profile"]) if login else []
+        if style:
+            rows += [[], ["LỐI ĐÁNH CỦA TÔI"], *style]
         cur.execute("SELECT * FROM consents WHERE device_hash = ? ORDER BY id DESC", (device,))
         rows += [[], ["ĐỒNG Ý TRÊN MÁY NÀY"], ["Lúc", "Việc", "Trả lời", "Bản chính sách"]]
         rows += [[r["at"], dr.PURPOSES.get(r["purpose"], r["purpose"]), "Đồng ý" if r["action"] == "give" else "Rút lại", r["version"]] for r in cur.fetchall()]

@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 import evidence as ev
 import level_passport as lp
-from api import evidence_data
+from api import consents, evidence_data
 from api.deps import login_account_id, require_owner
 from database import db_cursor
 from guest_levels import CROWD_DAYS, LEVEL_SCALE, level_from_elo
@@ -174,6 +174,7 @@ def set_passport_share(body: PassportShareIn, request: Request):
         cur.execute("INSERT OR IGNORE INTO account_profiles (account_id) VALUES (?)", (account_id,))
         cur.execute("UPDATE account_profiles SET passport_share = ? WHERE account_id = ?", (1 if body.share else 0, account_id))
         record_monetization_event(cur, "passport", "share_on" if body.share else "share_off", None)
+        consents.note_switch(cur, request, "level", body.share)
         return {**passport(cur, account_id), "enabled": True}
 
 

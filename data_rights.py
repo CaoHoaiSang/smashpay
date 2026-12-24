@@ -25,10 +25,22 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "số tài khoản, nếu bạn nhận tiền. Chỉ để chia tiền. Rút lại lúc nào cũng được.",
         "guardian": "Tôi là ba, mẹ hoặc người giám hộ và đồng ý cho con dùng SmashPay để chia tiền sân.",
         "push": "Thông báo trên máy này: bật ở trang Thông báo và cho phép trong hộp hỏi của điện thoại.",
+        # GD1–GD5 (25/12/2026). The core text above is unchanged, so nobody is asked again.
+        "terms": "Bấm nút ở màn hình lần đầu là đồng ý Điều khoản sử dụng.",
+        "gear": "Lưu tủ đồ vào tài khoản: tên vợt, cước, giày và ngày thay. Chỉ bạn thấy.",
+        "taste": "Lưu lối đánh vào tài khoản: lối đánh, trình độ, hãng, ngân sách, để gợi ý vợt, cước. Chỉ bạn thấy.",
+        "level": "Gửi trình độ kèm tên khi ghi tên ở nhóm khác: nhóm đó thấy trình, số trận, số phiếu.",
     }
 }
 
-PURPOSES = {"core": "Lưu tên và tiền để chia tiền", "push": "Thông báo trên máy"}
+PURPOSES = {
+    "core": "Lưu tên và tiền để chia tiền",
+    "push": "Thông báo trên máy",
+    "terms": "Điều khoản sử dụng",
+    "gear": "Tủ đồ đi theo tài khoản",
+    "taste": "Lối đánh đi theo tài khoản",
+    "level": "Gửi trình độ khi ghi tên nhóm khác",
+}
 PLACES = {"create", "join", "signup", "tour", "keo", "settings"}
 
 REQUEST_KINDS: Dict[str, Dict[str, Any]] = {

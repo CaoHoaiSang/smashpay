@@ -121,3 +121,60 @@ def test_the_diary_of_aches_never_leaves_the_phone():
     cloud = app_js[app_js.index("// ----- the account's copy -----") : app_js.index("function gearEvery(kind)")]
     assert "BODY_KEY" not in cloud and "bodyData" not in cloud
     assert "BODY_KEY" in app_js
+
+
+KEY = {**APP, "X-Device-Key": "phone-of-lan-000001"}
+STYLE = {"values": {"style": "attack", "level": "intermediate", "brand": "yonex"}, "at": "2026-12-25", "via": "ask"}
+
+
+def test_the_play_style_goes_with_the_account_and_only_the_saved_answers():
+    first, second, other = _phone("Mai"), _phone("Mai"), _phone("Tuấn")
+    assert first.get("/api/profile/taste").json()["profile"] is None
+    extra = {**STYLE, "values": {**STYLE["values"], "visits": "12", "foot": "<b>", "pain": "1"}}
+    kept = first.put("/api/profile/taste", headers=KEY, json=extra).json()
+    assert kept["profile"] == STYLE  # unknown keys, strange values and anything about health are not kept
+    assert gear.taste_rows(kept["profile"])[:2] == [["Lối đánh", "Tấn công"], ["Trình độ", "Khá"]]
+    assert second.get("/api/profile/taste").json() == kept and other.get("/api/profile/taste").json()["profile"] is None
+    second.put("/api/profile/taste", headers=KEY, json={**STYLE, "values": {"style": "defense"}})
+    assert first.get("/api/profile/taste").json()["profile"]["values"] == {"style": "defense"}
+    assert first.delete("/api/profile/taste", headers=KEY).json()["profile"] is None
+    assert second.get("/api/profile/taste").json()["profile"] is None
+
+
+def test_a_guest_keeps_nothing_and_a_foreign_page_cannot_write():
+    guest, mai = _phone(), _phone("Mai")
+    assert guest.get("/api/profile/taste").json() == {"logged_in": False}
+    for method, body in (("PUT", STYLE), ("DELETE", None)):
+        assert guest.request(method, "/api/profile/taste", headers=KEY, json=body).status_code == 403
+        assert mai.request(method, "/api/profile/taste", json=body).status_code == 403  # no app header
+    assert mai.delete("/api/profile/gear").status_code == 403
+
+
+def test_switching_a_thing_off_deletes_it_and_the_book_says_when():
+    phone = {**APP, "X-Device-Key": "phone-of-quan-00001"}
+    quan = _phone("Quân")
+    _save(quan, [RACKET], 0)
+    quan.put("/api/profile/gear", headers=phone, json={"items": [RACKET], "every": {}, "rev": 1})
+    quan.put("/api/profile/gear", headers=phone, json={"items": [RACKET], "every": {}, "rev": 2})
+    gone = quan.delete("/api/profile/gear", headers=phone).json()
+    assert gone["items"] == [] and gone["rev"] == 0
+    quan.delete("/api/profile/gear", headers=phone)
+    from api import consents
+
+    with db_cursor() as cur:
+        cur.execute("SELECT purpose, action FROM consents WHERE device_hash = ? ORDER BY id", (consents.device_hash("phone-of-quan-00001"),))
+        assert [tuple(r) for r in cur.fetchall()] == [("gear", "give"), ("gear", "withdraw")]  # said once, not at every save
+
+
+def test_the_style_goes_with_a_deleted_account_and_joins_a_merged_one():
+    with db_cursor() as cur:
+        ids = []
+        for name in ("a", "b"):
+            cur.execute("INSERT INTO accounts (created_at) VALUES ('2026-12-25')")
+            ids.append(cur.lastrowid)
+        keep, gone = ids
+        gear.write_taste(cur, gone, STYLE, "2026-12-25")
+        gear.account_merged(cur, keep, gone, "2026-12-25")
+        assert gear.read_taste(cur, keep)["profile"] == STYLE
+        gear.account_deleted(cur, keep)
+        assert gear.read_taste(cur, keep)["profile"] is None

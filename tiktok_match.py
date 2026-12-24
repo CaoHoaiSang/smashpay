@@ -39,6 +39,7 @@ VARIANT_WORDS = {
     "ti", "speed", "feel", "force", "tec", "tech", "ii", "iii", "iv", "v", "x", "xx", "z", "zz",
     "s", "k", "f", "d", "e", "m", "lcw", "ltd", "sp", "nf", "ax", "arc", "duora", "nanoray",
     "ultimax", "boost", "aero", "sonic", "nano", "neo", "hyper", "super", "extra", "wide", "slim",
+    "jr", "junior", "mini", "r", "c",  # seen on the first real run, 25/12/2026: "Axforce 80 JR"
 }
 # Grip / weight codes and sizes a title carries beside the model ("4U G5", "0.70mm", "200m").
 _NOISE = re.compile(
@@ -158,6 +159,26 @@ def shop_check(brand: str, shop: str, trusted: Iterable[str]) -> Tuple[bool, str
     return False, f"Shop {shop or '?'} chưa phải shop hãng / shop bạn tin"
 
 
+def commission_percent(comm: Any, price: int) -> float:
+    """The API writes the rate more than one way (324, "3.24", 0.0324); the money it promises on
+    this price says which. Shown to the site owner and used as the last tie-breaker only."""
+    comm = comm if isinstance(comm, dict) else {}
+
+    def num(key: str) -> float:
+        try:
+            return max(0.0, float(str(comm.get(key) or 0).strip().rstrip("%")))
+        except ValueError:
+            return 0.0
+
+    rate, paid = num("rate"), num("amount")
+    real = paid / price * 100 if paid and price > 0 else 0.0
+    if not rate:
+        return round(real, 2) if real <= 80 else 0.0
+    if real:
+        return round(min((rate, rate / 100, rate * 100), key=lambda r: abs(r - real)), 2)
+    return round(rate / 100 if rate >= 100 else rate if rate >= 1 else rate * 100, 2)
+
+
 def normalize(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """One product of ACCESSTRADE's TikTok Shop search, in our words. None when unusable."""
     if not isinstance(raw, dict):
@@ -175,11 +196,6 @@ def normalize(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return 0
 
     sale = raw.get("sales_price") or {}
-    comm = raw.get("commission") or {}
-    try:
-        rate = int(comm.get("rate") or 0) / 100.0  # hundredths of a percent
-    except (TypeError, ValueError):
-        rate = 0.0
     sold = raw.get("units_sold")
     image = str(raw.get("main_image_url") or "")
     return {
@@ -189,7 +205,7 @@ def normalize(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "shop": str((raw.get("shop") or {}).get("name") or "")[:120],
         "price_min": amount(sale, "minimum_amount"),
         "price_max": amount(sale, "maximum_amount"),
-        "commission": round(rate, 2),
+        "commission": commission_percent(raw.get("commission"), amount(sale, "minimum_amount")),
         "in_stock": bool(raw.get("has_inventory")),
         "sold": int(sold) if isinstance(sold, (int, float)) else None,
         "image": image[:600] if image.startswith("https://") else "",

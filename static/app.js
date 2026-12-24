@@ -1844,6 +1844,7 @@ function layerIsOpen(layer) {
   if (layer.kind === "moneysub") return Boolean(document.getElementById("group-pane-money")?.classList.contains("is-sub"));
   if (layer.kind === "dpage") return discoverPage.open;
   if (layer.kind === "advisor") return Boolean(advisorPage.visit);
+  if (layer.kind === "mdpage") return Boolean(window.SmashData?.deeper());
   return false;
 }
 
@@ -1922,6 +1923,7 @@ function closeLayerFromHistory(layer) {
   else if (layer.kind === "moneysub") closeMoneySubpage(true);
   else if (layer.kind === "dpage") closeDiscoverPage(true);
   else if (layer.kind === "advisor") returnFromAdvisor(true);
+  else if (layer.kind === "mdpage") window.SmashData?.stepBack(true);
 }
 
 window.addEventListener("popstate", (e) => {
@@ -3648,8 +3650,9 @@ function renderTasteCard() {
           <summary>Vì sao tôi thấy các gợi ý này?</summary>
           <p>Vì bạn đã lưu hồ sơ này${saved ? ` ngày ${saved}` : ""} (${
             profile.via === "ask" ? "bạn bấm “Đúng, nhớ giúp mình”" : profile.via === "save" ? "bạn tự lưu trong Tư vấn" : "bạn tự sửa"
-          }).${assumed} Hồ sơ chỉ nằm trên máy này. Khi lấy gợi ý, app chỉ gửi các lựa chọn, không kèm tên, nhóm hay mã máy, và máy chủ không lưu lại.</p>
+          }).${assumed} ${tasteLink().key ? "Hồ sơ lưu theo tài khoản, chỉ bạn thấy." : "Hồ sơ chỉ nằm trên máy này."} Khi lấy gợi ý, app chỉ gửi các lựa chọn, không kèm tên, nhóm hay mã máy, và máy chủ không lưu lại.</p>
           <div class="taste-actions">
+            ${loginState.account && !tasteLink().key ? `<button type="button" class="btn btn-mint btn-xs" data-taste="keep">Lưu vào tài khoản</button>` : ""}
             <button type="button" class="btn btn-ghost btn-xs" data-taste="forget">Xoá hồ sơ</button>
             <button type="button" class="btn btn-ghost btn-xs" data-taste="off">Tắt ghi nhớ</button>
           </div>
@@ -3692,8 +3695,9 @@ function tasteKeepFromAdvisor(answers) {
   t.agree(t.valuesFrom("racket", answers), "save");
   tasteState.editing = false;
   trackMonetizationEvent("taste", "save");
-  showToast("Đã lưu làm hồ sơ của bạn, chỉ trên máy này. Gợi ý nằm ở Khám phá → Tư vấn.");
+  showToast("Đã lưu làm hồ sơ của bạn. Gợi ý nằm ở Khám phá → Tư vấn.");
   refreshTaste();
+  tasteChanged(true);
 }
 
 function tasteOpenAdvisor(tab, gearKind) {
@@ -3719,7 +3723,10 @@ function onTasteClick(e) {
     const values = q.kind === "confirm" ? q.values : Object.fromEntries(tasteVisibleChanges(q).map((c) => [c.attr, c.to]));
     t.agree(values, "ask");
     trackMonetizationEvent("taste", q.kind === "confirm" ? "yes" : "update_yes");
-    showToast(q.kind === "confirm" ? "Đã nhớ, chỉ trên máy này. Gợi ý hợp với bạn nằm ở Khám phá → Tư vấn." : "Đã cập nhật hồ sơ của bạn.");
+    showToast(q.kind === "confirm" ? "Đã nhớ. Gợi ý hợp với bạn nằm ở Khám phá → Tư vấn." : "Đã cập nhật hồ sơ của bạn.");
+    tasteChanged(q.kind === "confirm");
+  } else if (action === "keep") {
+    return void keepTasteInAccount();
   } else if (action === "no") {
     t.notNow();
     trackMonetizationEvent("taste", q && q.kind === "update" ? "update_no" : "no");
@@ -3735,19 +3742,22 @@ function onTasteClick(e) {
     t.agree({ ...base, ...tasteState.draft }, "edit");
     tasteState.editing = false;
     trackMonetizationEvent("taste", "edit");
-    showToast("Đã lưu hồ sơ, chỉ trên máy này.");
+    showToast("Đã lưu hồ sơ của bạn.");
+    tasteChanged(true);
   } else if (action === "cancel") {
     tasteState.editing = false;
   } else if (action === "forget") {
-    if (!confirm("Xoá hồ sơ cầu lông trên máy này? Các gợi ý “Hợp với bạn” sẽ biến mất.")) return;
+    if (!confirm(`Xoá hồ sơ cầu lông${tasteLink().key ? " trên máy và trong tài khoản" : " trên máy này"}? Các gợi ý “Hợp với bạn” sẽ biến mất.`)) return;
     t.forget();
+    tasteChanged();
     tasteState.rec = null;
     tasteState.recKey = "";
     trackMonetizationEvent("taste", "forget");
-    showToast("Đã xoá hồ sơ trên máy này.");
+    showToast("Đã xoá hồ sơ cầu lông.");
   } else if (action === "off") {
     if (!confirm("Tắt ghi nhớ? App xoá hồ sơ và không ghi lại lựa chọn ở Tư vấn trên máy này nữa.")) return;
     t.setOff(true);
+    tasteChanged();
     trackMonetizationEvent("taste", "off");
   } else if (action === "on") {
     t.setOff(false);
@@ -19980,6 +19990,10 @@ async function pushSubscribe(topic, target = null, ctx = null) {
   // ctx (T3): another group on this phone — its own token and the name this phone holds there
   const me = ctx ? ctx.me : getMe();
   const serverKey = target ? target.key : (ctx && ctx.key) || pushState.publicKey;
+  // GD3: say what it is once, before the phone's own question
+  if (Notification.permission === "default" && !(await askOption("push"))) {
+    throw Object.assign(new Error("Chưa bật thông báo trên máy này."), { later: true });
+  }
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
     trackMonetizationEvent("push", "denied");
@@ -29344,6 +29358,7 @@ async function loadLoginState() {
   loginState.loaded = true;
   renderLoginUi();
   syncGear();
+  syncTaste();
 }
 
 function openLogin(reason = "account") {
@@ -29510,7 +29525,7 @@ async function answerMerge(accept) {
 
 async function logoutLogin(quiet = false) {
   if (quiet !== true && !confirm("Đăng xuất tài khoản trên máy này? Các nhóm trên máy vẫn còn như cũ.")) return;
-  await leaveGearBehind(true);
+  await leaveAccountThings(true);
   try {
     await loginApi("/api/auth/logout", { method: "POST" });
   } catch (_) {}
@@ -29533,7 +29548,7 @@ async function deleteLoginAccount() {
   if (!ok) return;
   try {
     await loginApi("/api/account", { method: "DELETE" });
-    await leaveGearBehind(false);
+    await leaveAccountThings(false);
     loginState.account = null;
     resetProfileCache();
     loginState.groups = [];
@@ -37159,6 +37174,7 @@ async function notifyToggle(key, on) {
         try {
           await notifyTurnOn(k, notes);
         } catch (err) {
+          if (err.later) return; // "Để sau": nothing went wrong, nothing to say
           failed = err.message || "Chưa bật được.";
           if (key !== "all" || /cho phép/i.test(failed)) break;
         }
@@ -37602,7 +37618,7 @@ function pushGear() {
       const res = await fetch("/api/profile/gear", {
         method: "PUT",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-SmashPay-App": "1" },
+        headers: { "Content-Type": "application/json", "X-SmashPay-App": "1", "X-Device-Key": signupDeviceKey() },
         body: JSON.stringify({ items: d.items, every: d.every, rev: d.rev }),
       });
       const body = await res.json().catch(() => ({}));
@@ -37640,7 +37656,10 @@ async function syncGear() {
   gearCloud.mine = mine;
   const d = gearData();
   if (d.key === mine.key && d.dirty) await pushGear();
-  else if (d.key || !d.items.length) takeGear(mine);
+  else if (mine.rev) {
+    if (d.key || !d.items.length) takeGear(mine);
+  } else if (d.key === mine.key) writeLocal(GEAR_KEY, { items: d.items, every: d.every }); // switched off on another phone
+  else if (d.key) localStorage.removeItem(GEAR_KEY); // another person's copy
   gearChanged();
 }
 
@@ -37650,27 +37669,164 @@ function gearWaiting() {
 }
 
 async function keepGearInAccount() {
+  if (!(await askOption("gear"))) return false;
   if (!gearCloud.mine) await syncGear();
   const mine = gearCloud.mine;
   const d = gearData();
-  if (!mine) return showToast("Chưa nối được máy chủ. Thử lại sau nhé.", "bad");
+  if (!mine) {
+    showToast("Chưa nối được máy chủ. Thử lại sau nhé.", "bad");
+    return false;
+  }
   const have = new Set(mine.items.map((it) => it.id));
   const items = [...mine.items, ...d.items.filter((it) => !have.has(it.id))];
-  if (items.length > 12) return showToast("Tủ đồ giữ tối đa 12 món. Xoá bớt rồi lưu nhé.");
+  if (items.length > 12) {
+    showToast("Tủ đồ giữ tối đa 12 món. Xoá bớt rồi lưu nhé.");
+    return false;
+  }
   writeLocal(GEAR_KEY, { items, every: { ...d.every, ...mine.every }, key: mine.key, rev: mine.rev, dirty: true });
   const ok = await pushGear();
   trackMonetizationEvent("gear", "keep");
   gearChanged();
   showToast(ok ? "Đã lưu vào tài khoản" : "Đã ghi trên máy, có mạng app tự lưu lên tài khoản.", ok ? "ok" : "info");
+  return true;
+}
+
+// GD4: "Tủ đồ đi theo tài khoản" off = the server forgets it, the phone keeps its copy.
+async function takeGearOffAccount() {
+  gearCloud.mine = await loginApi("/api/profile/gear", { method: "DELETE", headers: { "X-Device-Key": signupDeviceKey() } });
+  const d = gearData();
+  writeLocal(GEAR_KEY, { items: d.items, every: d.every });
+  gearChanged();
 }
 
 // Logging out takes the account's things off this phone, saving the last change first.
-async function leaveGearBehind(save) {
-  if (!gearData().key) return;
-  if (save) await pushGear();
-  localStorage.removeItem(GEAR_KEY);
+async function leaveAccountThings(save) {
+  if (gearData().key) {
+    if (save) await pushGear();
+    localStorage.removeItem(GEAR_KEY);
+  }
   gearCloud.mine = null;
+  if (tasteLink().key) {
+    if (save) await pushTaste();
+    taste()?.adopt(null);
+    localStorage.removeItem(TASTE_LINK_KEY);
+  }
+  tasteCloud.mine = null;
 }
+
+// ----- the play style of "Hợp với bạn", the same way -----
+// Only the saved answers go; what the phone noticed on the way (taste.js visits) stays here.
+const TASTE_LINK_KEY = "smashpay.tasteLink"; // {key: whose account, dirty: not sent yet}
+const tasteCloud = { mine: null };
+
+function tasteLink() {
+  const d = readLocal(TASTE_LINK_KEY, {});
+  return { key: String(d.key || ""), dirty: d.dirty === true };
+}
+
+async function pushTaste() {
+  const link = tasteLink();
+  if (!link.key || !link.dirty || !loginState.account || tasteCloud.mine?.key !== link.key) return false;
+  const p = taste()?.profile();
+  if (p) delete p.values.pain; // health: stays on the phone, like the body diary
+  const headers = { "X-Device-Key": signupDeviceKey() };
+  try {
+    tasteCloud.mine = await loginApi("/api/profile/taste", p ? { method: "PUT", headers, body: JSON.stringify(p) } : { method: "DELETE", headers });
+    writeLocal(TASTE_LINK_KEY, { key: link.key });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// After every change of the saved style: a linked one follows by itself; a first one asks (GD3).
+async function tasteChanged(ask = false) {
+  const link = tasteLink();
+  if (link.key) {
+    writeLocal(TASTE_LINK_KEY, { key: link.key, dirty: true });
+    await pushTaste();
+  } else if (ask && loginState.account && tasteCloud.mine && taste()?.profile()) await keepTasteInAccount();
+  refreshTaste();
+}
+
+async function keepTasteInAccount() {
+  if (!(await askOption("taste"))) return false;
+  if (!tasteCloud.mine) await syncTaste();
+  if (!tasteCloud.mine) {
+    showToast("Chưa nối được máy chủ. Thử lại sau nhé.", "bad");
+    return false;
+  }
+  writeLocal(TASTE_LINK_KEY, { key: tasteCloud.mine.key, dirty: true });
+  const ok = await pushTaste();
+  trackMonetizationEvent("taste", "keep");
+  showToast(ok ? "Đã lưu vào tài khoản" : "Đã ghi trên máy, có mạng app tự lưu lên tài khoản.", ok ? "ok" : "info");
+  refreshTaste();
+  return true;
+}
+
+async function syncTaste() {
+  const t = taste();
+  if (!t || !loginState.account) return;
+  let mine;
+  try {
+    mine = await loginApi("/api/profile/taste", { method: "GET" });
+  } catch (_) {
+    return;
+  }
+  if (!mine.logged_in) return;
+  tasteCloud.mine = mine;
+  const link = tasteLink();
+  if (link.key === mine.key && link.dirty) await pushTaste();
+  else if (mine.profile && (link.key || !t.profile()) && !t.isOff()) {
+    t.adopt(mine.profile);
+    writeLocal(TASTE_LINK_KEY, { key: mine.key });
+  } else if (link.key && !mine.profile) {
+    if (link.key !== mine.key) t.adopt(null); // another person's
+    localStorage.removeItem(TASTE_LINK_KEY); // switched off on another phone: this one keeps its copy
+  }
+  refreshTaste();
+}
+
+// ----- GD3 (25/12/2026): one way of asking for everything optional -----
+// [icon, title, one line, what is kept, who sees it (pill kind, pill, text), how to undo]
+const OPTION_ASK = {
+  push: ["bell", "Bật thông báo?", "App báo khi tới lượt bạn, khi có khoản quỹ chờ bạn.", "Địa chỉ nhận báo của máy này, tên bạn", ["is-kept", "SmashPay lưu", "Chỉ để gửi báo"], "Tắt từng loại ở trang Thông báo"],
+  taste: ["foryou", "Lưu lối đánh vào tài khoản?", "Đổi điện thoại vẫn còn gợi ý vợt, cước hợp với bạn.", "Lối đánh, trình độ, hãng, ngân sách", ["is-kept", "SmashPay lưu", "Chỉ bạn thấy"], "Tắt ở Dữ liệu của bạn, xoá luôn"],
+  body: ["shield", "Bật theo dõi cơ thể?", "Sau buổi app hỏi 1 câu: tay, gối thế nào.", "Ổn, mỏi, đau ở đâu", ["is-phone", "Chỉ ở máy", "Chỉ mình bạn"], "Tắt ở Dữ liệu của bạn, xoá luôn nhật ký"],
+  gear: ["racket", "Lưu tủ đồ vào tài khoản?", "Đổi điện thoại vẫn còn vợt, giày và ngày đan cước.", "Tên vợt, cước, giày, ngày thay", ["is-kept", "SmashPay lưu", "Chỉ bạn thấy"], "Tắt ở Dữ liệu của bạn, đồ trên máy vẫn còn"],
+  level: ["medal", "Gửi trình độ khi ghi tên?", "Nhóm khác biết trình của bạn để xếp cặp vừa sức.", "Trình độ, số trận, số phiếu chấm", ["is-others", "Nhóm khác thấy", "Nơi bạn ghi tên"], "Tắt ở Dữ liệu của bạn, họ không thấy nữa"],
+};
+const optionAsk = { done: null };
+
+function optionPill([kind, label, text]) {
+  return `<i class="gd-at ${kind}">${label}</i>${text}`;
+}
+
+// → true when the person taps "Bật". Closing the sheet any other way is a no.
+function askOption(key) {
+  const [icon, title, line, what, who, undo] = OPTION_ASK[key];
+  const row = (ico, label, text) => `<div class="sf-row"><span class="sf-ic sf-mint">${iconImg(ico)}</span><span class="sf-lbl"><b>${label}</b><small>${text}</small></span></div>`;
+  document.getElementById("option-body").innerHTML = `<div class="gd-ask">${iconImg(icon)}<h3 id="option-title">${title}</h3><p>${line}</p></div>
+    <div class="sf-group">${row("copy", "Lưu gì", what)}${row("key", "Ai thấy", optionPill(who))}${row("replay", "Đổi ý", undo)}</div>
+    <div class="gd-two"><button type="button" class="btn btn-secondary" data-option="no">Để sau</button><button type="button" class="btn btn-primary" data-option="yes">Bật</button></div>`;
+  optionAsk.done?.(false);
+  return new Promise((resolve) => {
+    optionAsk.done = (ok) => {
+      optionAsk.done = null;
+      resolve(ok);
+    };
+    openModal("modal-option");
+    whenModalCloses("modal-option", () => optionAsk.done?.(false));
+  });
+}
+
+document.getElementById("modal-option").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-option]");
+  if (!btn) return;
+  const done = optionAsk.done;
+  closeModal("modal-option");
+  done?.(btn.dataset.option === "yes");
+});
 
 function gearEvery(kind) {
   return Number(gearData().every[kind]) || GEAR_KINDS[kind].every;
@@ -38017,6 +38173,7 @@ function submitGearEdit(e) {
   closeModal("modal-gear-edit");
   trackMonetizationEvent("gear", old ? "edit" : "add");
   renderGear();
+  if (!old && items.length === 1 && gearWaiting()) keepGearInAccount();
   playSince(since).then(() => {
     renderGear();
     renderBellBadge();
@@ -38165,7 +38322,7 @@ function renderBodyCard() {
   box.classList.remove("hidden");
   if (d.on === null) {
     box.innerHTML = `<div class="bd-q"><img src="/static/img/icons/shield.svg" alt="" aria-hidden="true" /><div>
-      <b>Theo dõi cơ thể sau mỗi buổi?</b><small>Sau buổi app hỏi 1 câu: tay, gối thế nào. Đau lặp lại thì gợi ý cách giảm. <b class="bd-inline">Chỉ lưu trên máy này</b>, không gửi đi đâu.</small></div></div>
+      <b>Theo dõi cơ thể sau mỗi buổi?</b><small>Sau buổi app hỏi 1 câu: tay, gối thế nào. Đau lặp lại thì gợi ý cách giảm.</small></div></div>
       <div class="pt-btns"><button type="button" class="btn btn-secondary btn-sm" data-body-consent="no">Không, cảm ơn</button><button type="button" class="btn btn-primary btn-sm" data-body-consent="yes">Bật</button></div>`;
     return;
   }
@@ -38236,6 +38393,14 @@ function bodyBellItems() {
   return [{ section: "todo", counts: false, icon: "shield", tone: "amber", label: a.title, sub: "Mấy cách giảm, và khi nào nên đi khám", run: () => openBodyTips(hit.area) }];
 }
 
+const BODY_OFF_ASK = "Tắt theo dõi cơ thể? Nhật ký trên máy này sẽ bị xoá.";
+
+async function switchBody(on) {
+  if (on && !(await askOption("body"))) return false;
+  setBodyOn(on, !on);
+  return true;
+}
+
 function setBodyOn(on, wipe = false) {
   const d = bodyData();
   saveBody({ ...d, on, entries: wipe ? [] : d.entries, shown: wipe ? {} : d.shown });
@@ -38277,11 +38442,11 @@ function onGearBodyClick(e) {
   }
   if (t.closest("[data-body-toggle]")) {
     const on = bodyData().on === true;
-    if (on && !confirm("Tắt theo dõi cơ thể? Nhật ký trên máy này sẽ bị xoá.")) return;
-    return setBodyOn(!on, on);
+    if (on && !confirm(BODY_OFF_ASK)) return;
+    return void switchBody(!on);
   }
   const consent = t.closest("[data-body-consent]");
-  if (consent) return setBodyOn(consent.dataset.bodyConsent === "yes");
+  if (consent) return consent.dataset.bodyConsent === "yes" ? void switchBody(true) : setBodyOn(false);
   const feel = t.closest("[data-body-feel]");
   if (feel) {
     bodyDraft.feel = feel.dataset.bodyFeel;
@@ -38433,8 +38598,12 @@ function renderPassport() {
 }
 
 async function setPassportShare(on, input) {
+  if (on && !(await askOption("level"))) {
+    if (input) input.checked = false;
+    return;
+  }
   try {
-    passportState.mine = await loginApi("/api/profile/passport", { method: "PUT", body: JSON.stringify({ share: Boolean(on) }) });
+    passportState.mine = await loginApi("/api/profile/passport", { method: "PUT", headers: { "X-Device-Key": signupDeviceKey() }, body: JSON.stringify({ share: Boolean(on) }) });
     passportState.at = Date.now();
     renderPassport();
     renderProfilePage();

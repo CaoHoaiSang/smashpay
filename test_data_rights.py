@@ -384,3 +384,34 @@ def test_a_group_backup_carries_none_of_it():
         for table in ("consents", "data_requests", "member_wishes"):
             assert con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
         con.close()
+
+
+# ---------- GD1–GD5 (25/12/2026): terms and choices in one place ----------
+def test_pressing_the_first_button_writes_down_the_terms_too():
+    key = "phone-reads-terms-01"
+    with TestClient(app) as client:
+        _agree(client, key, terms="25/12/2026")
+        _agree(client, "phone-old-version-01")  # a page from before today sends no terms
+        with db_cursor() as cur:
+            cur.execute("SELECT purpose, version FROM consents WHERE purpose = 'terms'")
+            assert [tuple(r) for r in cur.fetchall()] == [("terms", "25/12/2026")]
+            cur.execute("SELECT DISTINCT version FROM consents WHERE purpose = 'core'")
+            assert dr.VERSION in [r["version"] for r in cur.fetchall()]
+
+
+def test_every_optional_thing_has_its_words_and_one_way_of_asking():
+    import seo_pages
+
+    js, page = (open(f"static/{f}", encoding="utf-8").read() for f in ("app.js", "mydata.js"))
+    assert re.search(r'LEGAL_DATE = "([^"]+)"', page).group(1) == seo_pages.LEGAL_UPDATED
+    for purpose in ("push", "gear", "taste", "level"):
+        assert purpose in dr.TEXTS[dr.VERSION] and purpose in dr.PURPOSES
+        assert f'askOption("{purpose}")' in js
+    assert 'askOption("body")' in js and "body" not in dr.PURPOSES  # the diary never leaves the phone
+    # nothing is chosen for the person: every switch on the page mirrors what is stored
+    assert "D.agree" in page and "agree: true" not in page
+    # a fixed table must not say a thing is kept on the phone when the server keeps it
+    assert 'pill(tasteLink().key ? "kept" : "phone"' in page
+    for url in ("/dieu-khoan", "/quyen-rieng-tu"):
+        with TestClient(app) as client:
+            assert "<main>" in client.get(url).text

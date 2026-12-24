@@ -34,14 +34,23 @@ def latest(cur, device: str, purpose: str = "core") -> Optional[Dict[str, Any]]:
     return dict(row) if row else None
 
 
-def note(cur, device: str, purpose: str, action: str, place: str = "", age: str = "", guardian: str = "") -> None:
+def note(cur, device: str, purpose: str, action: str, place: str = "", age: str = "", guardian: str = "", version: str = "") -> None:
     if not device:
         return
     cur.execute(
         """INSERT INTO consents (device_hash, purpose, action, age, guardian, version, place, at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (device, purpose, action, age, guardian, dr.VERSION, place, now_vn_text()),
+        (device, purpose, action, age, guardian, version or dr.VERSION, place, now_vn_text()),
     )
+
+
+def note_switch(cur, request: Request, purpose: str, on: bool) -> None:
+    """One of the optional things (GD4) went on or off on this phone; nothing new = no row."""
+    device = phone(request)
+    before = latest(cur, device, purpose)
+    was = bool(before) and before["action"] == "give"
+    if device and was != on:
+        note(cur, device, purpose, "give" if on else "withdraw", "settings")
 
 
 def given(cur, device: str) -> Optional[Dict[str, Any]]:

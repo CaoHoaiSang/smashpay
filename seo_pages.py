@@ -290,7 +290,7 @@ def landing_page(base_url: str, links: Dict[str, str], racket_count: int, path: 
     )
 
 
-LEGAL_UPDATED = "22/12/2026"
+LEGAL_UPDATED = "25/12/2026"
 
 
 def _contact_html(contact_email: str) -> str:
@@ -363,7 +363,7 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <li><strong>Link mua hàng</strong> (Shopee, TikTok Shop…) là link tiếp thị và luôn có nhãn. Shop biết bạn đến từ SmashPay; SmashPay không gửi tên hay dữ liệu nhóm.</li>
 </ul>
 <h2>Cookie và dữ liệu trên máy</h2>
-<p>App lưu trên điện thoại của bạn: nhóm đã vào, tên đã chọn, cài đặt. Nếu bạn dùng mục Tư vấn, máy còn nhớ các lựa chọn của bạn ở đó (lối đánh, trình độ, ngân sách…) để gợi ý hợp hơn: phần này chỉ nằm trên máy, app chỉ dùng sau khi bạn bấm đồng ý, và bạn sửa, xoá hoặc tắt được ở <strong>Khám phá → Tư vấn</strong>. Nếu đăng nhập, app dùng một cookie đăng nhập (180 ngày, trình duyệt không cho trang khác đọc). SmashPay không dùng cookie quảng cáo hay công cụ theo dõi của bên thứ ba.</p>
+<p>App lưu trên điện thoại của bạn: nhóm đã vào, tên đã chọn, cài đặt. Nếu bạn dùng mục Tư vấn, máy còn nhớ các lựa chọn của bạn ở đó (lối đánh, trình độ, ngân sách…) để gợi ý hợp hơn: phần này nằm trên máy, app chỉ dùng sau khi bạn bấm đồng ý. Đã đăng nhập và bấm “Lưu vào tài khoản” thì riêng lối đánh bạn đã lưu được giữ theo tài khoản để đổi điện thoại vẫn còn, chỉ bạn xem được; những lần bấm thử và mục “hay đau tay” không gửi đi đâu. Bạn sửa, xoá hoặc tắt được ở <strong>Khám phá → Tư vấn</strong> và ở <strong>Dữ liệu của bạn</strong>. Nếu đăng nhập, app dùng một cookie đăng nhập (180 ngày, trình duyệt không cho trang khác đọc). SmashPay không dùng cookie quảng cáo hay công cụ theo dõi của bên thứ ba.</p>
 <h2>Lưu bao lâu, xoá thế nào</h2>
 <ul>
 <li>Dữ liệu nhóm còn tới khi chủ nhóm xoá. Chủ nhóm xoá hẳn nhóm ở <strong>Nhóm → Cài đặt → Vùng cẩn thận</strong>.</li>
@@ -377,7 +377,7 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <h2 id="quyen-cua-ban">Quyền của bạn với dữ liệu của mình</h2>
 <p>Theo Luật Bảo vệ dữ liệu cá nhân (Luật 91/2025/QH15), bạn có quyền biết SmashPay lưu gì về bạn, xem và nhận bản sao, sửa, xoá, hạn chế việc dùng, phản đối, và rút lại đồng ý đã cho (rút lại không làm sai những gì đã làm trước đó).</p>
 <ul>
-<li><strong>Tự làm ngay trong app</strong>, ở <strong>Cài đặt của bạn → Dữ liệu của bạn</strong> (nút tròn góc trên): xem nhóm đang lưu gì về bạn, ai đã ghi số tài khoản của bạn, tải bản sao, sửa tên, xoá số tài khoản, xoá mình khỏi nhóm, rút lại đồng ý. Máy chỉ mới chọn tên mà chưa đăng nhập thì Trưởng nhóm duyệt trước, để không ai xoá hộ người khác; còn nợ hoặc còn quỹ thì xong khoản đó mới xoá tên được. Bạn cũng có thể tắt thông báo, tắt và xoá Hồ sơ cầu lông trong mục Tư vấn, xoá tài khoản đăng nhập, bỏ nhận tên trong nhóm; chủ nhóm sửa, xoá tên và số tài khoản của thành viên, tải bản sao lưu của nhóm, xoá hẳn nhóm.</li>
+<li><strong>Tự làm ngay trong app</strong>, ở <strong>Cài đặt của bạn → Dữ liệu của bạn</strong> (nút tròn góc trên): xem nhóm đang lưu gì về bạn, ai đã ghi số tài khoản của bạn, tải bản sao, sửa tên, xoá số tài khoản, xoá mình khỏi nhóm, rút lại đồng ý, và bật tắt từng mục tự chọn (thông báo, gợi ý theo lối đánh, theo dõi cơ thể, tủ đồ, gửi trình độ) hoặc “Tắt hết”. Máy chỉ mới chọn tên mà chưa đăng nhập thì Trưởng nhóm duyệt trước, để không ai xoá hộ người khác; còn nợ hoặc còn quỹ thì xong khoản đó mới xoá tên được. Bạn cũng có thể tắt thông báo, tắt và xoá Hồ sơ cầu lông trong mục Tư vấn, xoá tài khoản đăng nhập, bỏ nhận tên trong nhóm; chủ nhóm sửa, xoá tên và số tài khoản của thành viên, tải bản sao lưu của nhóm, xoá hẳn nhóm.</li>
 <li><strong>Gửi yêu cầu cho SmashPay:</strong> cũng ở trang đó, bấm “Gửi yêu cầu khác” (hoặc qua mục Liên hệ bên dưới) và ghi rõ bạn muốn gì. SmashPay trả lời trong 2 ngày làm việc kể từ khi nhận, rồi làm xong trong 10 ngày với yêu cầu xem hoặc sửa, 15 ngày với phản đối hoặc rút đồng ý, 20 ngày với yêu cầu xoá; cần thêm giờ thì nói rõ lý do và chỉ xin một lần. Để không ai mạo danh bạn, SmashPay có thể hỏi thêm một điều chỉ bạn biết (ví dụ ngày buổi chơi gần nhất) trước khi làm.</li>
 <li>Dữ liệu tiền bạc của cả nhóm (ai trả ai, bao nhiêu) còn là sổ sách của những người khác trong nhóm: SmashPay xoá phần của riêng bạn được thì xoá, phần nào phải giữ cho người khác thì nói rõ lý do.</li>
 </ul>

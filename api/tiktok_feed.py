@@ -16,8 +16,9 @@ The day's job (run_once, at the end of the advisor's daily job, or "Chạy ngay"
    listing is judged by tiktok_match.judge; the best one that passes every check goes up on its own
    (switch "Tự duyệt", on by default), the others wait in the site owner's queue with the reasons;
 3. check: a link put up by the app is looked up again every week; gone twice or out of stock or
-   its price left the band → taken down, the product is searched again.
-At most DAILY_CALLS calls a day, CALL_GAP seconds apart; 429 → stop for the day; 401 / 403 →
+   its price left the band → taken down, the product is searched again;
+4. a listing waiting in the queue whose shop the site owner trusts by now goes up by itself.
+At most DAILY_CALLS calls a day (counted in the database, a restart does not reset it), CALL_GAP seconds apart; 429 → stop for the day; 401 / 403 →
 stop and tell the site owner the key is wrong.
 
 What the API sends besides the link (title, price, shop, sales, commission, image) is used to
@@ -58,6 +59,7 @@ _last_call = {"at": 0.0}
 # Calls made today, in memory (one process): never touches the database, so a call can be made
 # while a caller holds no write lock and none is opened behind its back.
 _calls = {"day": "", "n": 0}
+CALLS_KEY = "advisor_tiktok_calls"  # today's count, so a restart does not start it over
 
 
 class FeedError(Exception):
@@ -160,13 +162,33 @@ def save_settings(cur, auto_approve: Optional[bool] = None, trusted_shops: Optio
 
 # ---------- the two API calls ----------
 
-def _count_call() -> None:
+def _calls_today(cur) -> int:
+    """How many calls were made today. A day whose count was never written down but already had a
+    run counts as used up: the owner told ACCESSTRADE "at most 80 a day"."""
     day = today().isoformat()
     if _calls["day"] != day:
-        _calls.update(day=day, n=0)
-    if _calls["n"] >= daily_calls():
-        raise StopToday("đã dùng hết lượt gọi hôm nay")
-    _calls["n"] += 1
+        cur.execute("SELECT value FROM app_settings WHERE key = ?", (CALLS_KEY,))
+        row = cur.fetchone()
+        try:
+            kept = json.loads(row["value"]) if row else None
+            n = int(kept["n"]) if kept and kept["day"] == day else 0
+        except (TypeError, ValueError, KeyError):
+            kept, n = None, 0
+        if kept is None and str(_read_state(cur).get("last_run") or "").startswith(day):
+            n = daily_calls()
+        _calls.update(day=day, n=n)
+    return _calls["n"]
+
+
+def _count_call() -> None:
+    with db_cursor() as cur:
+        if _calls_today(cur) >= daily_calls():
+            raise StopToday("đã dùng hết lượt gọi hôm nay")
+        _calls["n"] += 1
+        cur.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (CALLS_KEY, json.dumps(_calls)),
+        )
 
 
 def _request(method: str, path: str, params: Optional[Dict[str, Any]] = None, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -375,7 +397,10 @@ def run_once(catalog: Optional[Dict[str, Any]] = None, clicks: Optional[Dict[str
                             links.remove(cur, pkey)
                             summary["removed"] += 1
                             st["searched"].pop(pkey, None)
-            # 3. find products without a live link, most clicked first
+            # 3. listings already in the queue from a shop the site owner trusts by now
+            if st["auto_approve"] and st["trusted_shops"]:
+                summary["auto"] += _approve_trusted_shop(st["trusted_shops"])
+            # 4. find products without a live link, most clicked first
             with db_cursor() as cur:
                 live = links.live_links(cur)
             todo = [k for k in wanted if k not in live]
@@ -463,18 +488,22 @@ def decide(cand_id: int, action: str, trust_shop: bool = False) -> int:
             save_settings(cur, trusted_shops=st["trusted_shops"] + [row["shop"]])
     if not _approve(row["pkey"], {"url": row["url"], "product_id": row["product_id"], "title": row["title"], "shop": row["shop"]}, "approved"):
         raise FeedError("ACCESSTRADE báo sản phẩm này không còn trong chiến dịch")
-    return _approve_trusted_shop(row["shop"]) if trust_shop and row["shop"] else 0
+    return _approve_trusted_shop([row["shop"]]) if trust_shop and row["shop"] else 0
 
 
-def _approve_trusted_shop(shop: str) -> int:
-    """A shop the site owner just trusted: its other listings in the queue that failed only
-    the shop check go up now, without another tap each."""
+def _approve_trusted_shop(shops: List[str]) -> int:
+    """Shops the site owner trusts: their listings in the queue that failed only the shop check go
+    up without another tap each, the best seller first; the day's calls used up = the rest go up
+    on the next day's run."""
+    names = {"".join(tm.fold_words(s)) for s in shops if s} - {""}
     with db_cursor() as cur:
         live = links.live_links(cur)
-        cur.execute("SELECT * FROM advisor_tiktok_candidates WHERE status = 'candidate' AND shop = ? ORDER BY id", (shop,))
+        cur.execute("SELECT * FROM advisor_tiktok_candidates WHERE status = 'candidate' ORDER BY score DESC, COALESCE(sold, 0) DESC, id")
         rows = [dict(r) for r in cur.fetchall()]
     done, seen = 0, set()
     for r in rows:
+        if "".join(tm.fold_words(r["shop"])) not in names:
+            continue
         if r["pkey"] in live or r["pkey"] in seen or done >= MAX_TRUST_FOLLOWUPS:
             continue
         try:
@@ -487,7 +516,7 @@ def _approve_trusted_shop(shop: str) -> int:
             if _approve(r["pkey"], {"url": r["url"], "product_id": r["product_id"], "title": r["title"], "shop": r["shop"]}, "auto"):
                 done += 1
                 seen.add(r["pkey"])
-        except StopToday:
+        except FeedError:
             break
     return done
 
@@ -500,7 +529,7 @@ def overview(cur) -> Dict[str, Any]:
         "trusted_shops": list(st["trusted_shops"]),
         "last_run": st.get("last_run") or "",
         "last": st.get("last") or {},
-        "calls_today": _calls["n"] if _calls["day"] == today().isoformat() else 0,
+        "calls_today": _calls_today(cur),
         "daily_calls": daily_calls(),
         "running": _lock.locked(),
     }

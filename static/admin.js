@@ -5125,15 +5125,15 @@
           advisorOpens ? ` · 👀 ${advisorOpens} lượt mở · 👆 ${advisorClicks} lượt bấm` : ""
         }</p>
         ${adminInput("advisor.link_template", advisorCfg.link_template, {
-          label: "Mẫu link affiliate (tùy chọn) — chứa {url}",
+          label: "Mẫu link affiliate (tùy chọn), chứa {url} hoặc {url_b64}",
           type: "url",
-          placeholder: "https://go.isclix.com/deep_link/<mã của bạn>?url={url}",
+          placeholder: "https://go.isclix.com/deep_link/v6/<mã của bạn>/<chiến dịch>?url_enc={url_b64}",
           maxlength: 400,
           extra: 'inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"',
         })}
         <p class="admin-link-hint is-${advisorCfg.link_template ? "good" : "muted"}">${
           advisorCfg.link_template
-            ? "✅ Mọi link mua trong Tư vấn đi qua mẫu này ({url} = link Shopee đã mã hóa)."
+            ? "✅ Mọi link mua trong Tư vấn đi qua mẫu này."
             : "⚪ Chưa có mẫu — link mua là trang tìm kiếm Shopee thường (chưa có hoa hồng). Lấy mẫu deep link trên ACCESSTRADE (Shopee) rồi dán vào đây."
         }</p>
       </section>
