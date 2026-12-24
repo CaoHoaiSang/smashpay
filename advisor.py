@@ -5,6 +5,7 @@ only validates input, loads the catalog and turns product names into shop links.
 """
 
 import json
+from base64 import b64encode
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, quote_plus
@@ -196,6 +197,44 @@ def _brand_label(pref: str) -> str:
     return next((n for n in advisor_feed.BRANDS if advisor_feed.fold(n) == pref), pref)
 
 
+def _brand_first(ranked: List[Dict[str, Any]], pref: str) -> List[Dict[str, Any]]:
+    """25/12/2026: the brand a player picks always leads (`ranked` is best first). Its best model
+    comes first whatever the score — the ring and the note say how well it fits — then its other
+    models that fit decently, then the other brands, marked so the page can head them apart."""
+    if pref == "any":
+        return ranked
+    own = [r for r in ranked if _brand_matches(r.get("brand", ""), pref)]
+    others = [r for r in ranked if not _brand_matches(r.get("brand", ""), pref)]
+    for r in others:
+        r["other_brand"] = True
+    return own[:1] + [r for r in own[1:] if r["score"] >= BRAND_MIN_SCORE] + others
+
+
+def _vnd_text(amount: int) -> str:
+    if amount >= 1_000_000:
+        return f"{amount / 1_000_000:.2f}".rstrip("0").rstrip(".").replace(".", ",") + " triệu"
+    return f"{round(amount / 1000)}k"
+
+
+def _brand_note(picks: List[Dict[str, Any]], pref: str, items: List[Dict[str, Any]], price_key: str, kind_text: str) -> str:
+    """One honest line when the chosen brand has nothing here, or when another brand fits better."""
+    if pref == "any" or not picks:
+        return ""
+    label = _brand_label(pref)
+    if picks[0].get("other_brand"):
+        own = [i for i in items if _brand_matches(i.get("brand", ""), pref)]
+        if not own:
+            return f"Danh sách của app chưa có {kind_text} {label}. Đây là lựa chọn hợp nhất của hãng khác."
+        prices = [p[0] for p in ((i.get(price_key) or [0])[:1] for i in own) if p and p[0]]
+        low = min(prices) if prices else 0
+        cheap = f" {label} rẻ nhất từ khoảng {_vnd_text(low)}." if low else ""
+        return f"Chưa có {kind_text} {label} trong tầm giá này.{cheap} Đây là lựa chọn hợp nhất của hãng khác."
+    better = max((p for p in picks if p.get("other_brand")), key=lambda p: p["score"], default=None)
+    if better and better["score"] >= picks[0]["score"] + 15:
+        return f"Trong tầm giá này {label} chưa có mẫu thật hợp với bạn. {better['brand']} {better['model']} hợp hơn, nằm ngay bên dưới."
+    return ""
+
+
 def _closeness(value: Optional[str], order: List[str], target: float, span: float) -> Optional[float]:
     if value not in order:
         return None
@@ -308,10 +347,13 @@ def shop_search_url(*words: str) -> str:
 
 
 def wrap_link(url: str, link_template: str = "") -> str:
-    """Pass a shop URL through the owner's affiliate deep-link template ('...{url}...') if set."""
+    """Pass a shop URL through the owner's affiliate deep-link template, if one is set: {url} takes
+    the address URL-encoded, {url_b64} takes it in base64."""
     template = (link_template or "").strip()
-    if template and "{url}" in template and template.startswith("https://"):
+    if template.startswith("https://") and "{url}" in template:
         return template.replace("{url}", quote(url, safe=""))
+    if template.startswith("https://") and "{url_b64}" in template:  # ACCESSTRADE's v6 links: url_enc=<base64>
+        return template.replace("{url_b64}", quote(b64encode(url.encode("utf-8")).decode("ascii"), safe="="))
     return url
 
 
@@ -339,10 +381,11 @@ def _string_pick(strings: List[Dict[str, Any]], answers: Dict[str, Any], profile
             continue
         gauge = item.get("gauge_mm") or 0
         thin_penalty = 1 if (answers["pain"] or answers["level"] == "new") and gauge and gauge < 0.66 else 0
-        ranked.append((hits - thin_penalty, -(price[0] if price else 0), item))
-    ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        own = answers["brand"] != "any" and _brand_matches(item.get("brand", ""), answers["brand"])
+        ranked.append((own, hits - thin_penalty, -(price[0] if price else 0), item))
+    ranked.sort(key=lambda row: row[:3], reverse=True)  # the chosen brand's strings first, then the best fit
     picks = []
-    for _, _, item in ranked[:2]:
+    for _, _, _, item in ranked[:2]:
         picks.append(
             {
                 "id": item.get("id"),
@@ -416,26 +459,20 @@ def recommend(raw_answers: Optional[Dict[str, Any]], catalog: Dict[str, Any], li
 
     brand_pref = answers["brand"]
 
-    def brand_first(r: Dict[str, Any]) -> int:
-        # Only a decent fit jumps the queue: a poor fit of the right brand is not a good pick.
-        if brand_pref == "any":
-            return 1
-        return 1 if _brand_matches(r.get("brand", ""), brand_pref) and r["score"] >= BRAND_MIN_SCORE else 0
-
     # A chosen brand goes first; other brands only fill the list when that brand runs short.
     # On a tie the cheaper racket first; an unknown price (new product) goes after the known ones.
-    fitting.sort(key=lambda r: (brand_first(r), r["score"], -((r.get("price_vnd") or [0])[0] or 10**9)), reverse=True)
-    upgrades.sort(key=lambda r: (brand_first(r), r["score"]), reverse=True)
+    fitting.sort(key=lambda r: (r["score"], -((r.get("price_vnd") or [0])[0] or 10**9)), reverse=True)
+    upgrades.sort(key=lambda r: r["score"], reverse=True)
+    fitting, upgrades = _brand_first(fitting, brand_pref), _brand_first(upgrades, brand_pref)
+    if brand_pref != "any" and upgrades and not upgrades[0].get("other_brand") and (not fitting or fitting[0].get("other_brand")):
+        # The brand starts just above the budget: show its nearest model, badged as dearer.
+        fitting.insert(0, upgrades.pop(0))
     picks = _diverse(fitting, limit, same_brand_cap=limit if answers["brand"] != "any" else 2)
     best_now = picks[0]["score"] if picks else 0
     if upgrades and (not picks or upgrades[0]["score"] >= best_now + 5):
         picks.append(upgrades[0])
-
-    brand_note = ""
-    if brand_pref != "any" and not any(_brand_matches(r.get("brand", ""), brand_pref) for r in picks):
-        brand_note = f"Chưa có mẫu {_brand_label(brand_pref)} nào hợp trong tầm giá này — đây là lựa chọn hợp nhất của hãng khác."
-    elif brand_pref != "any" and any(not _brand_matches(r.get("brand", ""), brand_pref) for r in picks):
-        brand_note = f"Ưu tiên {_brand_label(brand_pref)}; thêm vài mẫu hãng khác hợp với bạn để so sánh."
+    picks.sort(key=lambda r: bool(r.get("other_brand")))  # stable: only an upgrade of the chosen brand moves up
+    brand_note = _brand_note(picks, brand_pref, catalog.get("rackets") or [], "price_vnd", "vợt")
 
     strings = _string_pick(catalog.get("strings") or [], answers, profile)
     for item in strings:
@@ -553,9 +590,10 @@ def _fit_budget(price: List[int], bounds: Tuple[int, Optional[int]]) -> str:
     return "in"
 
 
-def _good_first(picks: List[Dict[str, Any]], limit: int = 4, floor: int = 45) -> List[Dict[str, Any]]:
-    """Drop weak matches, but never leave the list nearly empty."""
-    good = [p for p in picks if p["score"] >= floor]
+def _good_first(picks: List[Dict[str, Any]], brand: str = "any", limit: int = 4, floor: int = 45) -> List[Dict[str, Any]]:
+    """Drop weak matches, but never leave the list nearly empty nor lose the chosen brand."""
+    picks = _brand_first(picks, brand)
+    good = [p for i, p in enumerate(picks) if p["score"] >= floor or (i == 0 and brand != "any" and not p.get("other_brand"))]
     return (good if len(good) >= 2 else picks[: max(2, len(good))])[:limit]
 
 
@@ -578,20 +616,12 @@ def _gear_brand(raw: Dict[str, Any]) -> str:
 
 
 def _apply_brand(picks: List[Dict[str, Any]], brand: str) -> None:
-    """19/12/2026: a chosen brand lifts its models (a poor fit still stays below a good one)."""
+    """Say why the chosen brand is here. Its place comes from _brand_first; the score stays the fit alone."""
     if brand == "any":
         return
     for pick in picks:
         if _brand_matches(pick.get("brand", ""), brand):
-            pick["score"] = min(100, pick["score"] + 12)
             pick["reasons"] = (["Đúng hãng bạn thích"] + list(pick.get("reasons") or []))[:2]
-
-
-def _brand_note(picks: List[Dict[str, Any]], brand: str) -> str:
-    """Why another brand's name shows after picking one (rackets say it in recommend())."""
-    if brand == "any" or not picks or any(_brand_matches(p.get("brand", ""), brand) for p in picks):
-        return ""
-    return f"Chưa có mẫu {_brand_label(brand)} nào hợp trong tầm giá này — đây là lựa chọn hợp nhất của hãng khác."
 
 
 def _recommend_shoes(raw: Dict[str, Any], catalog: Dict[str, Any], link_template: str) -> Dict[str, Any]:
@@ -643,7 +673,7 @@ def _recommend_shoes(raw: Dict[str, Any], catalog: Dict[str, Any], link_template
         "Thử giày vào buổi chiều (chân hơi nở) và mang tất thể thao; mũi giày nên dư khoảng một đầu ngón tay.",
         "Đế mòn trơn hoặc đệm xẹp thì nên thay — giày cũ là nguyên nhân hay gặp của trượt ngã, đau gối.",
     ]
-    return {"kind": "shoes", "answers": {"foot": foot, "priority": priority, "budget": budget, "brand": brand}, "picks": _good_first(picks), "tips": tips}
+    return {"kind": "shoes", "answers": {"foot": foot, "priority": priority, "budget": budget, "brand": brand}, "picks": _good_first(picks, brand), "tips": tips}
 
 
 def _recommend_strings(raw: Dict[str, Any], catalog: Dict[str, Any], link_template: str) -> Dict[str, Any]:
@@ -704,7 +734,7 @@ def _recommend_strings(raw: Dict[str, Any], catalog: Dict[str, Any], link_templa
         "kind": "strings",
         "answers": {"feel": feel, "level": level, "breaks": breaks, "pain": pain, "brand": brand},
         "tension": [low, high],
-        "picks": _good_first(picks),
+        "picks": _good_first(picks, brand),
         "tips": tips,
     }
 
@@ -742,19 +772,19 @@ def _recommend_shuttles(raw: Dict[str, Any], catalog: Dict[str, Any], link_templ
         "Thử tốc: đứng ở vạch cuối sân đánh một cú thấp tay hết lực, cầu rơi cách vạch cuối bên kia khoảng nửa mét đến một mét là vừa.",
         "Cất ống cầu nơi thoáng mát, tránh nắng; trời hanh khô lông cầu giòn và dễ gãy hơn.",
     ]
-    return {"kind": "shuttles", "answers": {"use": use, "budget": budget, "brand": brand}, "picks": _good_first(picks), "tips": tips}
+    return {"kind": "shuttles", "answers": {"use": use, "budget": budget, "brand": brand}, "picks": _good_first(picks, brand), "tips": tips}
 
 
 def recommend_gear(kind: str, raw: Optional[Dict[str, Any]], catalog: Dict[str, Any], link_template: str = "") -> Dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
     if kind == "shoes":
-        return _with_brand_note(_recommend_shoes(raw, catalog, link_template))
+        return _with_brand_note(_recommend_shoes(raw, catalog, link_template), catalog.get("shoes"), "price_vnd", "giày")
     if kind == "strings":
-        return _with_brand_note(_recommend_strings(raw, catalog, link_template))
+        return _with_brand_note(_recommend_strings(raw, catalog, link_template), catalog.get("strings"), "price_vnd_per_set", "cước")
     if kind == "shuttles":
-        return _with_brand_note(_recommend_shuttles(raw, catalog, link_template))
+        return _with_brand_note(_recommend_shuttles(raw, catalog, link_template), catalog.get("shuttles"), "price_vnd_per_tube", "cầu")
     raise ValueError("unknown gear kind")
 
 
-def _with_brand_note(out: Dict[str, Any]) -> Dict[str, Any]:
-    return {**out, "brand_note": _brand_note(out["picks"], out["answers"]["brand"])}
+def _with_brand_note(out: Dict[str, Any], items: Optional[List[Dict[str, Any]]], price_key: str, kind_text: str) -> Dict[str, Any]:
+    return {**out, "brand_note": _brand_note(out["picks"], out["answers"]["brand"], items or [], price_key, kind_text)}

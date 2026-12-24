@@ -5,10 +5,11 @@ import os
 import re
 import sqlite3
 import unicodedata
+from base64 import b64decode
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from database import db_cursor
 from referrals import collect_referral_stats
@@ -209,13 +210,23 @@ def today_vn() -> date:
 def affiliate_platform(url: str) -> str:
     """Which marketplace a product link opens, shown as a small badge on the card."""
     try:
-        host = (urlsplit(url).hostname or "").lower()
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
     except ValueError:
         return "other"
 
     def on(domain: str) -> bool:
         return host == domain or host.endswith("." + domain)
 
+    if on("isclix.com"):  # an ACCESSTRADE link: the shop is the address inside it
+        inside = parse_qs(parts.query)
+        target = (inside.get("url") or [""])[0]
+        if not target and inside.get("url_enc"):
+            try:
+                target = b64decode(inside["url_enc"][0] + "==").decode("utf-8")
+            except ValueError:
+                target = ""
+        return affiliate_platform(target) if target and "isclix.com" not in target else "other"
     if on("shopee.vn") or host == "shope.ee":
         return "shopee"
     if on("tiktok.com"):
@@ -872,13 +883,15 @@ def _normalize_advisor(raw: Any, strict: bool = False) -> Dict[str, Any]:
     """Badminton advisor (/#tu-van): on/off and the owner's affiliate deep-link template.
 
     link_template wraps every shop link the advisor shows, e.g. an ACCESSTRADE deep link
-    "https://go.isclix.com/deep_link/<id>?url={url}" ({url} = the URL-encoded Shopee link).
+    "https://go.isclix.com/deep_link/<id>?url={url}" ({url} = the URL-encoded Shopee link) or the
+    v6 links its site makes now: ".../v6/<id>/<campaign>?url_enc={url_b64}" (the link in base64).
     """
     raw = raw if isinstance(raw, dict) else {}
     template = _text(raw.get("link_template"), 400)
-    if template and not (template.startswith("https://") and "{url}" in template and _safe_http_url(template.replace("{url}", "x"))):
+    slots = template.count("{url}") + template.count("{url_b64}")
+    if template and not (template.startswith("https://") and slots == 1 and _safe_http_url(re.sub(r"\{url(_b64)?\}", "x", template))):
         if strict:
-            raise ValueError("Tư vấn - mẫu link affiliate phải bắt đầu bằng https:// và chứa {url}")
+            raise ValueError("Tư vấn - mẫu link affiliate phải bắt đầu bằng https:// và chứa {url} hoặc {url_b64}")
         template = ""
     return {"enabled": _as_bool(raw.get("enabled"), True), "link_template": template}
 

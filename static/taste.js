@@ -375,6 +375,16 @@
     return load().profile;
   }
 
+  /** The profile kept with the account (app.js asks the server) replaces this phone's own.
+      "Hay đau tay" is about health and never goes up, so the phone keeps its own answer. */
+  function adopt(kept) {
+    const store = load();
+    const pain = store.profile && store.profile.values.pain;
+    store.profile = clean({ profile: kept }).profile;
+    if (store.profile && pain !== undefined) store.profile.values.pain = pain;
+    save(store);
+  }
+
   function agree(values, via) {
     save(confirm(load(), values, via, today()));
   }
@@ -452,6 +462,7 @@
     end,
     ask,
     profile,
+    adopt,
     agree,
     notNow,
     forget,

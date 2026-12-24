@@ -1842,6 +1842,9 @@ function layerIsOpen(layer) {
   if (layer.kind === "session") return navState.sessionView === "detail";
   if (layer.kind === "groupsub") return Boolean(document.getElementById("group-pane-setup")?.classList.contains("is-sub"));
   if (layer.kind === "moneysub") return Boolean(document.getElementById("group-pane-money")?.classList.contains("is-sub"));
+  if (layer.kind === "dpage") return discoverPage.open;
+  if (layer.kind === "advisor") return Boolean(advisorPage.visit);
+  if (layer.kind === "mdpage") return Boolean(window.SmashData?.deeper());
   return false;
 }
 
@@ -1918,6 +1921,9 @@ function closeLayerFromHistory(layer) {
   else if (layer.kind === "session") showSessionHome(true);
   else if (layer.kind === "groupsub") closeGroupSubpage(true);
   else if (layer.kind === "moneysub") closeMoneySubpage(true);
+  else if (layer.kind === "dpage") closeDiscoverPage(true);
+  else if (layer.kind === "advisor") returnFromAdvisor(true);
+  else if (layer.kind === "mdpage") window.SmashData?.stepBack(true);
 }
 
 window.addEventListener("popstate", (e) => {
@@ -1997,7 +2003,6 @@ function closeModal(id, fromHistory = false) {
     el.style.removeProperty("z-index");
     delete el.dataset.stackZ;
   }
-  if (id === "modal-advisor" && wasOpen) leaveAdvisor();
   if (el.classList.contains("as-ring") || id === "modal-story" || id === "modal-story-new") leaveRingSheet(el);
   el.classList.add("hidden");
   if (wasOpen && fromHistory !== true) dropLayer((l) => l.kind === "modal" && l.id === id);
@@ -2139,6 +2144,8 @@ function switchTab(tabName, opts = {}) {
   }
   if (!document.getElementById(`tab-${tabName}`)) return;
   if (tabName !== "members") closeGroupSubpage(); // a Cài đặt sub-page does not wait in another tab
+  closeDiscoverPage(); // nor does an idea or a racket opened in Khám phá
+  if (tabName !== "discover") hideAdvisor();
   if (currentActiveTab) {
     tabScrollPositions[scrollKeyFor(currentActiveTab)] = window.scrollY || window.pageYOffset || 0;
   }
@@ -2877,9 +2884,52 @@ function discoverSubs() {
     { id: "dua", on: Boolean(features.open_discovery) }, // Thi đua giữa các nhóm (Đợt 9), same switch as Tìm kèo
     { id: "tin", on: true },
     { id: "tuvan", on: advisorEnabled() },
-    { id: "taiche", on: true }, // Tái chế (19/12/2026, mẫu T1–T2): ideas + ready TikTok searches, nothing sold
+    { id: "taiche", on: true }, // Tái chế (19/12/2026, mẫu T1–T2): ideas + ready video searches, nothing sold
     { id: "uu", on: !groupIsPro() && !isChildPhone() },
   ].filter((s) => s.on).map((s) => s.id);
+}
+
+// ---------- A page inside Khám phá (25/12/2026, mẫu TC2, TV3) ----------
+// The owner: too many popups, it does not feel like an app. One idea or one product opened from a
+// list is a page: the list steps aside, ‹ (or the phone's Back) returns to the same spot in it.
+const discoverPage = { open: false, scroll: 0, onClick: null, onClose: null };
+
+function jumpTo(y) {
+  try {
+    window.scrollTo({ top: y || 0, left: 0, behavior: "instant" });
+  } catch (_) {
+    window.scrollTo(0, y || 0);
+  }
+}
+
+function openDiscoverPage({ title, html, onClick = null, onClose = null }) {
+  const box = document.getElementById("discover-page");
+  if (!box) return;
+  if (!discoverPage.open) {
+    discoverPage.scroll = window.scrollY || 0;
+    discoverPage.open = true;
+    pushLayer({ kind: "dpage" });
+  }
+  Object.assign(discoverPage, { onClick, onClose });
+  document.getElementById("discover-page-title").textContent = title;
+  document.getElementById("discover-page-body").innerHTML = html;
+  box.classList.remove("hidden");
+  document.getElementById("tab-discover")?.classList.add("has-page");
+  jumpTo(0);
+}
+
+function closeDiscoverPage(fromHistory = false) {
+  if (!discoverPage.open) return;
+  discoverPage.open = false;
+  const done = discoverPage.onClose;
+  discoverPage.onClick = discoverPage.onClose = null;
+  document.getElementById("discover-page")?.classList.add("hidden");
+  document.getElementById("tab-discover")?.classList.remove("has-page");
+  document.getElementById("discover-page-body").innerHTML = "";
+  if (fromHistory !== true) dropLayer((l) => l.kind === "dpage");
+  if (done) done();
+  moveDiscoverInk();
+  jumpTo(discoverPage.scroll);
 }
 
 function setDiscoverSub(sub) {
@@ -2903,6 +2953,8 @@ function setDiscoverSub(sub) {
       p.classList.add(step > 0 ? "pane-in-right" : "pane-in-left");
     }
   });
+  if (before !== navState.discoverSub) closeDiscoverPage();
+  if (navState.discoverSub !== "tuvan") hideAdvisor();
   moveDiscoverInk();
   // Many sections on a narrow phone: keep the open one in the middle of the bar.
   const bar = document.querySelector(".discover-tabs");
@@ -2945,40 +2997,79 @@ function moveDiscoverInk(pull = 0) {
   ink.classList.toggle("is-dragging", pull !== 0);
 }
 
+// Khám phá → Tư vấn (25/12/2026, mẫu TV1–TV3): the advisor itself is on the page; it used to be a
+// popup behind a list of cards. static/advisor.js draws into #advisor-body.
+// next: what an "open the advisor" tap asked for. visit: where that tap came from (tab, sheets),
+// so ‹ and the phone's Back return there.
+const advisorPage = { shown: false, next: null, visit: null };
+
 function renderDiscoverAdvisor() {
   const pane = document.getElementById("discover-pane-tuvan");
   if (!pane) return;
-  if (pane.dataset.ready) return renderTasteCard();
-  pane.dataset.ready = "1";
-  const card = (icon, tab, title, body, tint) => `
-    <button type="button" class="advice-card advice-${tint}" data-open-advisor="discover" data-advisor-tab="${tab}">
-      <span class="advice-bubble">${iconImg(icon, "ico-lg")}</span>
-      <span class="advice-text"><strong>${title}</strong><small>${body}</small></span>
-      <span class="advice-go" aria-hidden="true">›</span>
-    </button>`;
-  pane.innerHTML = `
-    <div id="taste-card"></div>
-    <p class="discover-note">Miễn phí, không cần vào nhóm. Trả lời vài câu là có gợi ý hợp tay, hợp túi tiền.</p>
-    <div class="advice-list">
-      ${card("racket", "racket", "Chọn vợt", "Theo trình độ, lối đánh, sức tay và ngân sách", "mint")}
-      ${card("shoe", "gear", "Giày · Cước · Cầu", "Giày hợp bàn chân, cước và độ căng, loại cầu", "peach")}
-      ${card("coach", "practice", "Đồ tập", "Đồ tập nhỏ cho đúng phần bạn đang tập, kèm bài tập", "sky")}
-      <button type="button" class="advice-card advice-mint" data-gear-open>
-        <span class="advice-bubble">${iconImg("racket", "ico-lg")}</span>
-        <span class="advice-text"><strong>Tủ đồ của tôi</strong><small>Nhắc đan cước, thay quấn cán, xem lại giày theo số buổi bạn chơi</small></span>
-        <span class="advice-go" aria-hidden="true">›</span>
-      </button>
-      ${card("rulebook", "rules", "Luật cầu lông", "Giao cầu, sân và vạch, lỗi hay gặp, luật 3×15", "lilac")}
-    </div>`;
+  if (!pane.dataset.ready) {
+    pane.dataset.ready = "1";
+    pane.innerHTML = `
+      <button type="button" id="advisor-return" class="dp-back av-return hidden"><span class="dp-back-ico" aria-hidden="true"></span><span>Quay lại chỗ vừa xem</span></button>
+      <div id="advisor-body" class="advisor-body"><p class="muted small">Đang tải…</p></div>
+      <div id="taste-card"></div>`;
+    document.getElementById("advisor-return").addEventListener("click", () => returnFromAdvisor());
+  }
+  document.getElementById("advisor-return").classList.toggle("hidden", !advisorPage.visit);
+  const next = advisorPage.next;
+  advisorPage.next = null;
+  if (advisorPage.shown && !next) return;
+  if (!next) trackMonetizationEvent("advisor_open", "discover");
+  advisorPage.shown = true;
   renderTasteCard();
+  loadAdvisorScript()
+    .then((advisor) => advisorPage.shown && advisor.open(next?.tab || "", next?.opts || null))
+    .catch((err) => {
+      advisorPage.shown = false;
+      const body = document.getElementById("advisor-body");
+      body.innerHTML = `<div class="advisor-load-error"><p>${escapeHtml(err.message)}</p><button type="button" class="btn btn-primary btn-sm" id="btn-advisor-retry">Thử lại</button></div>`;
+      delete body.dataset.ready;
+      document.getElementById("btn-advisor-retry").addEventListener("click", () => {
+        advisorPage.next = next;
+        renderDiscoverAdvisor();
+      });
+    });
+}
+
+// The advisor is no longer on screen: end the visit static/taste.js is counting, and forget the
+// way back (another tab was tapped).
+function hideAdvisor() {
+  if (advisorPage.visit) {
+    advisorPage.visit = null;
+    dropLayer((l) => l.kind === "advisor");
+  }
+  if (!advisorPage.shown) return;
+  advisorPage.shown = false;
+  leaveAdvisor();
+}
+
+function returnFromAdvisor(fromHistory = false) {
+  const from = advisorPage.visit;
+  if (!from) return;
+  advisorPage.visit = null;
+  if (fromHistory !== true) dropLayer((l) => l.kind === "advisor");
+  if (from.tab !== "discover") {
+    switchTab(from.tab);
+    tabScrollPositions[scrollKeyFor(from.tab)] = from.scroll; // the rAF in switchTab scrolls there
+  } else {
+    setDiscoverSub(from.sub);
+    jumpTo(from.scroll);
+  }
+  document.getElementById("advisor-return")?.classList.add("hidden");
+  // Once the Back that brought us here is dealt with, or it would close them again.
+  setTimeout(() => from.sheets.forEach((id) => openModal(id)), 0);
 }
 
 // ---------- Khám phá → Tái chế (19/12/2026, chủ web duyệt mẫu T1–T2) ----------
 // A broken racket, old shuttles, empty tubes, snapped strings: ideas with what they need,
-// three steps, a safety line and ready TikTok / YouTube searches (GET /api/recycle,
+// three steps, a safety line and chosen TikTok videos + a search (GET /api/recycle,
 // recycle.py). Nothing is sold here: no shop link, no affiliate.
 
-const recycleState = { data: null, busy: false, error: "", material: "all", open: "" };
+const recycleState = { data: null, busy: false, error: "", material: "all", cols: 0 };
 
 async function loadRecycle() {
   if (recycleState.busy) return;
@@ -2997,30 +3088,34 @@ async function loadRecycle() {
   renderDiscoverRecycle();
 }
 
-function recycleIdeaHtml(idea) {
-  const open = recycleState.open === idea.id;
-  const links = idea.searches && idea.searches.length ? coachDrillLinksHtml({ searches: idea.searches, youtube: idea.searches[0].youtube }) : "";
-  const body = open
-    ? `<div class="rc-body">
-        <ol class="rc-steps">${idea.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol>
-        ${idea.safety ? `<div class="rc-safe"><span aria-hidden="true">⚠</span><span>${escapeHtml(idea.safety)}</span></div>` : ""}
-        ${links}
-      </div>`
-    : "";
-  return `
-    <div class="taste-row is-fold${open ? " is-open" : ""}${idea.season ? " rc-season" : ""}" data-recycle-row="${escapeHtml(idea.id)}">
-      <button type="button" class="taste-row-open" data-recycle-idea="${escapeHtml(idea.id)}" aria-expanded="${open ? "true" : "false"}">
-        <span class="taste-row-ico"><img class="ico" src="/static/img/icons/${escapeHtml(idea.icon)}.svg" alt="" aria-hidden="true" /></span>
-        <span class="taste-row-main">
-          <small>${escapeHtml(idea.kicker)}</small>
-          <strong>${escapeHtml(idea.title)}</strong>
-          ${idea.line ? `<em>${escapeHtml(idea.line)}</em>` : ""}
-        </span>
-        <span class="taste-row-go" aria-hidden="true">›</span>
-      </button>
-      ${body}
-    </div>`;
+// 25/12/2026, mẫu TC1–TC2 (chủ web: "nhìn giống danh sách khi làm trong Công ty"): a wall of
+// colourful cards, each with its own picture and colour, Bông in between, one idea = one page.
+const RC_PIC = { tree: [118, 0], keychain: [124, -8], frame: [112, 4], crochet: [112, 0], lights: [128, 0], pot: [92, 0], bracelet: [104, -6], hanger: [104, 0], give: [88, 0] };
+const RC_SAYS = ["Hỏng rồi mới vui!", "Rụng lông vẫn xài được nha!", "Đừng vứt, để Bông chỉ cho!", "Cầu cũ mà xinh lắm đó!"];
+
+function recycleImg(idea, cls) {
+  const [w, turn] = RC_PIC[idea.id] || [104, 0];
+  return `<img class="${cls}" style="--w:${w}px;--r:${turn}deg" src="/static/img/icons/${escapeHtml(idea.icon)}.svg" alt="" aria-hidden="true" />`;
 }
+
+function recycleCardHtml(idea) {
+  return `<button type="button" class="rc-card rc-${escapeHtml(idea.tint)}" data-recycle-idea="${escapeHtml(idea.id)}">${recycleImg(idea, "rc-pic")}<b>${escapeHtml(
+    idea.short
+  )}</b><small>${escapeHtml(idea.time || idea.line)}</small></button>`;
+}
+
+function recycleHeroHtml(idea) {
+  const sub = [idea.time, (idea.needs[0] || "").toLowerCase()].filter(Boolean).join(" · ") || idea.line;
+  return `<button type="button" class="rc-hero" data-recycle-idea="${escapeHtml(idea.id)}">${recycleImg(idea, "rc-hero-pic")}<span class="rc-tag">${
+    idea.season ? "Mùa này" : idea.time ? "Gợi ý cho bạn" : "Còn đánh được"
+  }</span><b>${escapeHtml(idea.short)}</b><small>${escapeHtml(sub)}</small></button>`;
+}
+
+function recycleSayHtml(text, mood) {
+  return `<div class="rc-say"><img src="/static/img/bong/${mood}.svg" alt="Bông" /><p>${escapeHtml(text)}</p></div>`;
+}
+
+const recycleCols = () => (window.innerWidth >= 1000 ? 4 : window.innerWidth >= 700 ? 3 : 2);
 
 function renderDiscoverRecycle() {
   const pane = document.getElementById("discover-pane-taiche");
@@ -3028,6 +3123,9 @@ function renderDiscoverRecycle() {
   if (!pane.dataset.bound) {
     pane.dataset.bound = "1";
     pane.addEventListener("click", onRecycleClick);
+    window.addEventListener("resize", () => {
+      if (navState.discoverSub === "taiche" && recycleState.cols && recycleState.cols !== recycleCols()) renderDiscoverRecycle();
+    });
   }
   if (!recycleState.data) {
     pane.innerHTML = recycleState.error
@@ -3039,16 +3137,51 @@ function renderDiscoverRecycle() {
   const { materials = [], ideas = [] } = recycleState.data;
   const pick = recycleState.material;
   const shown = ideas.filter((i) => pick === "all" || i.material === pick);
+  const rest = shown.slice(1);
+  // Cards go to the shorter column (picture + words), so the wall stays uneven but balanced.
+  recycleState.cols = recycleCols();
+  const cols = Array.from({ length: Math.min(recycleState.cols, Math.max(2, rest.length)) }, () => ({ h: 0, html: "" }));
+  const put = (html, h, at) => {
+    const col = at || cols.reduce((a, b) => (b.h < a.h ? b : a));
+    col.html += html;
+    col.h += h + 12;
+  };
+  rest.forEach((idea, n) => {
+    put(recycleCardHtml(idea), 78 + (RC_PIC[idea.id] || [104])[0]);
+    if (n === 1) put(recycleSayHtml(RC_SAYS[new Date().getDate() % RC_SAYS.length], "vui"), 80, cols[1]);
+  });
+  const chips = materials
+    .map(
+      (m) =>
+        `<button type="button" class="rc-chip${m.id === pick ? " active" : ""}" data-recycle-material="${escapeHtml(m.id)}" aria-pressed="${m.id === pick}">${escapeHtml(m.name)}</button>`
+    )
+    .join("");
+  const left = pane.querySelector(".rc-chips")?.scrollLeft || 0;
   pane.innerHTML = `
-    <p class="rc-intro">Vợt gãy, cầu hỏng đừng vội vứt — làm thành đồ kỷ niệm của nhóm. Bấm là TikTok tìm sẵn video hướng dẫn.</p>
-    <div class="rc-chips" role="group" aria-label="Đồ cũ">${materials
-      .map(
-        (m) =>
-          `<button type="button" class="advisor-chip${m.id === pick ? " active" : ""}" data-recycle-material="${escapeHtml(m.id)}" aria-pressed="${m.id === pick}">${escapeHtml(m.name)}</button>`
-      )
-      .join("")}</div>
-    <div class="taste-rows">${shown.map(recycleIdeaHtml).join("")}</div>
-    <p class="acc-note">SmashPay không bán đồ ở mục này — chỉ là ý tưởng và video tìm sẵn.</p>`;
+    ${shown[0] ? recycleHeroHtml(shown[0]) : ""}
+    <div class="rc-chips" role="group" aria-label="Đồ cũ">${chips}</div>
+    ${rest.length ? `<div class="rc-wall">${cols.map((c) => `<div class="rc-col">${c.html}</div>`).join("")}</div>` : recycleSayHtml("Mới có một ý thôi, Bông đang nghĩ thêm nha!", "tim")}
+    <p class="acc-note">SmashPay không bán đồ ở mục này, chỉ có ý tưởng và video.</p>`;
+  pane.querySelector(".rc-chips").scrollLeft = left;
+}
+
+function openRecycleIdea(idea) {
+  trackMonetizationEvent("recycle", `idea_${idea.id}`.slice(0, 40));
+  const needs = [idea.time, ...idea.needs].filter(Boolean);
+  openDiscoverPage({
+    title: "Tái chế",
+    html: `
+      <div class="dp-big rc-${escapeHtml(idea.season ? "season" : idea.tint)}">${recycleImg(idea, "rc-big-pic")}</div>
+      <h2 class="dp-title">${escapeHtml(idea.title)}</h2>
+      ${needs.length ? `<ul class="rc-needs">${needs.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>` : ""}
+      <ol class="rc-steps">${idea.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol>
+      ${idea.safety ? recycleSayHtml(idea.safety, "chao") : ""}
+      ${idea.searches.length ? coachDrillLinksHtml(idea) : ""}`,
+    onClick: (e) => {
+      const video = e.target.closest("[data-train-video]");
+      if (video) trackMonetizationEvent("recycle", video.dataset.trainVideo === "youtube" ? "video_youtube" : "video_tiktok");
+    },
+  });
 }
 
 function onRecycleClick(e) {
@@ -3059,23 +3192,12 @@ function onRecycleClick(e) {
   const chip = e.target.closest("[data-recycle-material]");
   if (chip) {
     recycleState.material = chip.dataset.recycleMaterial;
-    recycleState.open = "";
     trackMonetizationEvent("recycle", `material_${recycleState.material}`.slice(0, 40));
     return renderDiscoverRecycle();
   }
-  const row = e.target.closest("[data-recycle-idea]");
-  if (row) {
-    const id = row.dataset.recycleIdea;
-    recycleState.open = recycleState.open === id ? "" : id;
-    if (recycleState.open) trackMonetizationEvent("recycle", `idea_${id}`.slice(0, 40));
-    renderDiscoverRecycle();
-    if (recycleState.open) {
-      document.querySelector(`#discover-pane-taiche [data-recycle-row="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-    return;
-  }
-  const video = e.target.closest("[data-train-video]");
-  if (video) trackMonetizationEvent("recycle", video.dataset.trainVideo === "youtube" ? "video_youtube" : "video_tiktok");
+  const card = e.target.closest("[data-recycle-idea]");
+  const idea = card && recycleState.data.ideas.find((i) => i.id === card.dataset.recycleIdea);
+  if (idea) openRecycleIdea(idea);
 }
 
 // ---------- Hồ sơ cầu lông của tôi (static/taste.js) ----------
@@ -3528,8 +3650,9 @@ function renderTasteCard() {
           <summary>Vì sao tôi thấy các gợi ý này?</summary>
           <p>Vì bạn đã lưu hồ sơ này${saved ? ` ngày ${saved}` : ""} (${
             profile.via === "ask" ? "bạn bấm “Đúng, nhớ giúp mình”" : profile.via === "save" ? "bạn tự lưu trong Tư vấn" : "bạn tự sửa"
-          }).${assumed} Hồ sơ chỉ nằm trên máy này. Khi lấy gợi ý, app chỉ gửi các lựa chọn, không kèm tên, nhóm hay mã máy, và máy chủ không lưu lại.</p>
+          }).${assumed} ${tasteLink().key ? "Hồ sơ lưu theo tài khoản, chỉ bạn thấy." : "Hồ sơ chỉ nằm trên máy này."} Khi lấy gợi ý, app chỉ gửi các lựa chọn, không kèm tên, nhóm hay mã máy, và máy chủ không lưu lại.</p>
           <div class="taste-actions">
+            ${loginState.account && !tasteLink().key ? `<button type="button" class="btn btn-mint btn-xs" data-taste="keep">Lưu vào tài khoản</button>` : ""}
             <button type="button" class="btn btn-ghost btn-xs" data-taste="forget">Xoá hồ sơ</button>
             <button type="button" class="btn btn-ghost btn-xs" data-taste="off">Tắt ghi nhớ</button>
           </div>
@@ -3540,7 +3663,7 @@ function renderTasteCard() {
   if (q) tasteAskSeen();
 }
 
-// The slot at the top of the advisor popup: only the question (or the edit form it opened).
+// The slot above the advisor's answers: only the question (or the edit form it opened).
 function renderAdvisorTaste() {
   const box = document.getElementById("advisor-taste");
   const t = taste();
@@ -3572,8 +3695,9 @@ function tasteKeepFromAdvisor(answers) {
   t.agree(t.valuesFrom("racket", answers), "save");
   tasteState.editing = false;
   trackMonetizationEvent("taste", "save");
-  showToast("Đã lưu làm hồ sơ của bạn, chỉ trên máy này. Gợi ý nằm ở Khám phá → Tư vấn.");
+  showToast("Đã lưu làm hồ sơ của bạn. Gợi ý nằm ở Khám phá → Tư vấn.");
   refreshTaste();
+  tasteChanged(true);
 }
 
 function tasteOpenAdvisor(tab, gearKind) {
@@ -3599,7 +3723,10 @@ function onTasteClick(e) {
     const values = q.kind === "confirm" ? q.values : Object.fromEntries(tasteVisibleChanges(q).map((c) => [c.attr, c.to]));
     t.agree(values, "ask");
     trackMonetizationEvent("taste", q.kind === "confirm" ? "yes" : "update_yes");
-    showToast(q.kind === "confirm" ? "Đã nhớ, chỉ trên máy này. Gợi ý hợp với bạn nằm ở Khám phá → Tư vấn." : "Đã cập nhật hồ sơ của bạn.");
+    showToast(q.kind === "confirm" ? "Đã nhớ. Gợi ý hợp với bạn nằm ở Khám phá → Tư vấn." : "Đã cập nhật hồ sơ của bạn.");
+    tasteChanged(q.kind === "confirm");
+  } else if (action === "keep") {
+    return void keepTasteInAccount();
   } else if (action === "no") {
     t.notNow();
     trackMonetizationEvent("taste", q && q.kind === "update" ? "update_no" : "no");
@@ -3615,19 +3742,22 @@ function onTasteClick(e) {
     t.agree({ ...base, ...tasteState.draft }, "edit");
     tasteState.editing = false;
     trackMonetizationEvent("taste", "edit");
-    showToast("Đã lưu hồ sơ, chỉ trên máy này.");
+    showToast("Đã lưu hồ sơ của bạn.");
+    tasteChanged(true);
   } else if (action === "cancel") {
     tasteState.editing = false;
   } else if (action === "forget") {
-    if (!confirm("Xoá hồ sơ cầu lông trên máy này? Các gợi ý “Hợp với bạn” sẽ biến mất.")) return;
+    if (!confirm(`Xoá hồ sơ cầu lông${tasteLink().key ? " trên máy và trong tài khoản" : " trên máy này"}? Các gợi ý “Hợp với bạn” sẽ biến mất.`)) return;
     t.forget();
+    tasteChanged();
     tasteState.rec = null;
     tasteState.recKey = "";
     trackMonetizationEvent("taste", "forget");
-    showToast("Đã xoá hồ sơ trên máy này.");
+    showToast("Đã xoá hồ sơ cầu lông.");
   } else if (action === "off") {
     if (!confirm("Tắt ghi nhớ? App xoá hồ sơ và không ghi lại lựa chọn ở Tư vấn trên máy này nữa.")) return;
     t.setOff(true);
+    tasteChanged();
     trackMonetizationEvent("taste", "off");
   } else if (action === "on") {
     t.setOff(false);
@@ -4154,9 +4284,18 @@ function bindDiscoverEvents() {
     const newsBtn = e.target.closest("[data-news-cta]");
     if (newsBtn) runNewsCta((discoverState.news || [])[Number(newsBtn.dataset.newsCta)]);
   });
+  document.getElementById("btn-discover-page-back")?.addEventListener("click", () => closeDiscoverPage());
+  document.getElementById("discover-page-body")?.addEventListener("click", (e) => discoverPage.onClick?.(e));
   tab.addEventListener("change", handleLeagueMonthChange);
   // Swipe left / right between the sections, like the top tabs of a video app: the bar and
   // the section follow the finger, then settle on the neighbour or spring back.
+  // A row that scrolls sideways itself (chips, cards, a bracket) keeps the finger.
+  const inSideScroller = (el, stop) => {
+    for (let n = el; n && n !== stop; n = n.parentElement) {
+      if (n.scrollWidth > n.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
+    }
+    return false;
+  };
   const openPane = () => document.getElementById(`discover-pane-${navState.discoverSub}`);
   const springBack = () => {
     const pane = openPane();
@@ -4171,8 +4310,8 @@ function bindDiscoverEvents() {
     "touchstart",
     (e) => {
       const t = e.touches[0];
-      const busy = e.target.closest(".aff-carousel, input, textarea, select, .discover-tabs, .ot-bracket, .table-wrap");
-      navState.touchX = busy ? null : t.clientX;
+      const busy = e.target.closest("input, textarea, select") || inSideScroller(e.target, tab);
+      navState.touchX = busy || discoverPage.open ? null : t.clientX;
       navState.touchY = t.clientY;
       navState.swiping = false;
     },
@@ -17161,6 +17300,7 @@ function bindEvents() {
     btn.addEventListener("click", () => {
       // Tapping Buổi chơi again while a session is open goes back to its home.
       if (btn.dataset.tab === "session" && currentActiveTab === "session" && navState.sessionView === "detail") showSessionHome();
+      else if (btn.dataset.tab === currentActiveTab && discoverPage.open) closeDiscoverPage();
       else if (btn.dataset.tab === currentActiveTab) scrollPageTop();
       else switchTab(btn.dataset.tab);
     });
@@ -19191,7 +19331,7 @@ function playerCoachHtml(d) {
         <p class="coach-why"><strong>${escapeHtml(focus.name)}:</strong> ${escapeHtml(focus.why)}</p>
         ${focus.drills.map((dr, i) => coachDrillCardHtml(dr, i)).join("")}
         ${practiceGearRowHtml(focus.id, "coach")}
-        <p class="muted small coach-foot">Không cần biết bài đó tên gì: bấm là TikTok tìm sẵn đúng tên kỹ thuật. Xem 2–3 clip ngắn, chọn người hướng dẫn chậm và rõ nhất. Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần.</p>
+        <p class="muted small coach-foot">Không cần biết bài đó tên gì: video đã chọn sẵn đúng tên kỹ thuật. Xem 2–3 clip ngắn, chọn người hướng dẫn chậm và rõ nhất. Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần.</p>
       </div>`
     : `<p class="muted small coach-pick-hint">Chọn một phần ở trên để xem 2 bài tập ngắn kèm video.</p>`;
   const channel = training.channel
@@ -19210,28 +19350,40 @@ function playerCoachHtml(d) {
     </section>`;
 }
 
-// Ready TikTok searches for one drill: the technique's right name, so a beginner does not
-// need to know what it is called. A video the owner pinned (admin) comes first.
+// Videos of one drill or idea (25/12/2026, mẫu VD: one main button, the rest behind "Video khác",
+// opened in place). The main one is the owner's own pin, else the first of the TikTok videos picked
+// for it (tiktok_videos.json): a link to one video opens on every phone and the TikTok app takes it
+// over. Last comes a search with the technique's right name, so a beginner does not need to know
+// what it is called: on YouTube for phones, where TikTok's search only opens an empty box or its
+// home feed (24/12/2026), on TikTok for computers, where it works. The words "TikTok" say where the
+// link goes; its logo needs TikTok's written permission, also a redrawn one, so the icon is ours.
 function coachDrillLinksHtml(dr) {
-  const searches = Array.isArray(dr.searches) && dr.searches.length ? dr.searches : [{ label: "Tìm video", query: "", tiktok: dr.tiktok_search || dr.tiktok }];
-  const pinned = dr.tiktok_chosen
-    ? `<a class="btn btn-xs coach-tiktok" href="${escapeHtml(dr.tiktok)}" target="_blank" rel="noopener" data-train-video="tiktok_pin">
-        <span class="coach-tiktok-mark" aria-hidden="true">♪</span> Video nhóm chọn</a>`
-    : "";
-  const chips = searches
-    .map((s, k) => {
-      const primary = k === 0 && !dr.tiktok_chosen;
-      return `<a class="${primary ? "btn btn-xs coach-tiktok" : "coach-search-chip"}" href="${escapeHtml(s.tiktok)}" target="_blank" rel="noopener" data-train-video="tiktok_${k}"${
-        s.query ? ` title="Tìm trên TikTok: ${escapeHtml(s.query)}"` : ""
-      }>${primary ? `<span class="coach-tiktok-mark" aria-hidden="true">♪</span> ` : ""}${escapeHtml(s.label)}</a>`;
-    })
-    .join("");
-  return `<div class="coach-drill-links">
-      <span class="coach-search-lead">Tìm sẵn trên TikTok</span>
-      ${pinned}${chips}
-      <a class="coach-yt" href="${escapeHtml(dr.youtube)}" target="_blank" rel="noopener" data-train-video="youtube">▶ ${dr.youtube_chosen ? "Video YouTube" : "YouTube"}</a>
+  const search = (Array.isArray(dr.searches) ? dr.searches : []).find((s) => s && s.query);
+  const videos = Array.isArray(dr.videos) ? dr.videos.filter((v) => v && /^https:\/\/www\.tiktok\.com\/@/.test(v.url)) : [];
+  const phone = /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent || "");
+  const all = [];
+  if (dr.tiktok_chosen) all.push({ url: dr.tiktok, kind: "tiktok_pin", label: "Video SmashPay chọn", where: "TikTok" });
+  videos.forEach((v, k) => all.push({ url: v.url, kind: `tiktok_${k}`, label: v.label, where: "TikTok" }));
+  if (dr.youtube_chosen) all.push({ url: dr.youtube, kind: "youtube", label: "Video SmashPay chọn", where: "YouTube" });
+  if (search) all.push({ url: phone ? search.youtube : search.tiktok, kind: phone ? "youtube" : "tiktok", label: `Tìm trên ${phone ? "YouTube" : "TikTok"}`, where: "nhiều kiểu khác" });
+  if (!all.length) return "";
+  const link = (b, cls, inner) => `<a${cls} href="${escapeHtml(b.url)}" target="_blank" rel="noopener" data-train-video="${b.kind}">${inner}</a>`;
+  const [main, ...rest] = all;
+  return `<div class="vd">
+      <div class="vd-row">${link(main, ' class="vd-main"', `<i class="vd-play" aria-hidden="true"></i>${main.where === "nhiều kiểu khác" ? "Tìm video" : `Xem video ${main.where}`}`)}${
+        rest.length ? `<button type="button" class="vd-alt" data-more-videos aria-expanded="false">Video khác</button>` : ""
+      }</div>
+      ${rest.length ? `<div class="vd-more hidden">${rest.map((b) => link(b, "", `<b>${escapeHtml(b.label)}</b><em>${b.where}</em>`)).join("")}</div>` : ""}
     </div>`;
 }
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-more-videos]");
+  if (!btn) return;
+  const list = btn.closest(".vd")?.querySelector(".vd-more");
+  if (!list) return;
+  btn.setAttribute("aria-expanded", list.classList.toggle("hidden") ? "false" : "true");
+});
 
 function selectCoachFocus(focusId, scroll) {
   const memberId = playerState.data?.member_id;
@@ -19838,6 +19990,10 @@ async function pushSubscribe(topic, target = null, ctx = null) {
   // ctx (T3): another group on this phone — its own token and the name this phone holds there
   const me = ctx ? ctx.me : getMe();
   const serverKey = target ? target.key : (ctx && ctx.key) || pushState.publicKey;
+  // GD3: say what it is once, before the phone's own question
+  if (Notification.permission === "default" && !(await askOption("push"))) {
+    throw Object.assign(new Error("Chưa bật thông báo trên máy này."), { later: true });
+  }
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
     trackMonetizationEvent("push", "denied");
@@ -22123,30 +22279,40 @@ function advisorEnabled() {
   return !cfg || !cfg.advisor || cfg.advisor.enabled !== false;
 }
 
-// Closing the advisor (or leaving the page) ends the visit the on-device profile is counting.
+// Leaving the advisor (or the app) ends the visit the on-device profile is counting.
 function leaveAdvisor() {
   window.SmashAdvisor?.leave?.();
   tasteState.editing = false;
   renderTasteCard();
 }
 
+// Every "Tư vấn" tap in the app: goes to Khám phá → Tư vấn. Sheets that were open (Kho cầu, a
+// player's page…) close now and come back with ‹.
 function openAdvisor(source = "", tab = "", opts = null) {
   if (!advisorEnabled()) {
     showToast("Mục tư vấn đang tạm tắt.");
     return;
   }
-  openModal("modal-advisor");
   trackMonetizationEvent("advisor_open", source);
-  const body = document.getElementById("advisor-body");
-  if (!window.SmashAdvisor && body) body.innerHTML = `<p class="muted small">Đang tải…</p>`;
-  loadAdvisorScript()
-    .then((advisor) => advisor.open(tab, opts))
-    .catch((err) => {
-      // Say it inside the popup (not only a toast) and offer a retry right there.
-      if (!body) return showToast(err.message);
-      body.innerHTML = `<div class="advisor-load-error"><p>${escapeHtml(err.message)}</p><button type="button" class="btn btn-primary btn-sm" id="btn-advisor-retry">Thử lại</button></div>`;
-      document.getElementById("btn-advisor-retry")?.addEventListener("click", () => openAdvisor(source, tab));
-    });
+  const sheets = [...document.querySelectorAll(".modal-backdrop:not(.hidden):not(.admin-page)")]
+    .sort((a, b) => (Number(getComputedStyle(a).zIndex) || 0) - (Number(getComputedStyle(b).zIndex) || 0))
+    .map((el) => el.id);
+  const here = currentActiveTab === "discover" && navState.discoverSub === "tuvan" && !discoverPage.open;
+  const visit = (here && !sheets.length) || source === "link" ? null : { tab: currentActiveTab, sub: navState.discoverSub, scroll: window.scrollY || 0, sheets };
+  sheets.forEach((id) => closeModal(id));
+  advisorPage.next = { tab, opts };
+  if (here) renderDiscoverAdvisor();
+  else {
+    navState.discoverSub = "tuvan";
+    tabScrollPositions.discover = 0;
+    switchTab("discover");
+  }
+  if (visit) {
+    advisorPage.visit = visit;
+    pushLayer({ kind: "advisor" });
+    document.getElementById("advisor-return")?.classList.remove("hidden");
+  }
+  jumpTo(0);
 }
 
 const ADVISOR_HASHES = { "#tu-van": "", "#tu-van-vot": "racket", "#do-tap": "practice", "#luat": "rules", "#luat-cau-long": "rules" };
@@ -29136,6 +29302,7 @@ const LOGIN_REASONS = {
   create: "Tạo nhóm mới cần đăng nhập để nhóm không mất khi đổi máy.",
   stats: "Đổi điện thoại vẫn giữ thành tích, điểm và tích cầu của bạn.",
   me: "Đăng nhập để có hồ sơ của bạn (ảnh, trình độ, giờ rảnh) và giữ tên, thành tích khi đổi máy. Trả tiền, ghi tên đi đánh không cần đăng nhập.",
+  gear: "Đăng nhập để Tủ đồ đi theo bạn khi đổi điện thoại. Đăng nhập xong, mở Tủ đồ và bấm “Lưu vào tài khoản”.",
   mark: "Đăng nhập rồi nhận tên của bạn trong nhóm: Trưởng nhóm duyệt một lần là máy này tự đánh dấu được tiền người khác chuyển cho bạn.",
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
   court: "Đặt sân cần đăng nhập: sân biết ai đặt, và chỉ bạn huỷ hay báo đã chuyển được.",
@@ -29190,6 +29357,8 @@ async function loadLoginState() {
   } catch (_) {}
   loginState.loaded = true;
   renderLoginUi();
+  syncGear();
+  syncTaste();
 }
 
 function openLogin(reason = "account") {
@@ -29356,6 +29525,7 @@ async function answerMerge(accept) {
 
 async function logoutLogin(quiet = false) {
   if (quiet !== true && !confirm("Đăng xuất tài khoản trên máy này? Các nhóm trên máy vẫn còn như cũ.")) return;
+  await leaveAccountThings(true);
   try {
     await loginApi("/api/auth/logout", { method: "POST" });
   } catch (_) {}
@@ -29373,11 +29543,12 @@ async function logoutLogin(quiet = false) {
 
 async function deleteLoginAccount() {
   const ok = confirm(
-    "Xóa tài khoản đăng nhập? SmashPay xóa tên và mã tài khoản Zalo / Facebook / Google đã lưu. Nhóm, tên trong nhóm, tiền và trận đấu vẫn giữ nguyên; máy này vẫn ở trong các nhóm như cũ."
+    "Xóa tài khoản đăng nhập? SmashPay xóa tên và mã tài khoản Zalo / Facebook / Google đã lưu, cả hồ sơ và Tủ đồ. Nhóm, tên trong nhóm, tiền và trận đấu vẫn giữ nguyên; máy này vẫn ở trong các nhóm như cũ."
   );
   if (!ok) return;
   try {
     await loginApi("/api/account", { method: "DELETE" });
+    await leaveAccountThings(false);
     loginState.account = null;
     resetProfileCache();
     loginState.groups = [];
@@ -31198,6 +31369,7 @@ function renderProfilePage() {
         : ""
     }
     ${pfPassportRowHtml()}
+    ${pfGearRowHtml()}
     <div class="pf-tabs" role="tablist">
       <button type="button" role="tab" data-pf-tab="tin" aria-label="Tin" aria-selected="${pfState.tab === "tin"}">${PF_ICON.grid}</button>
       <button type="button" role="tab" data-pf-tab="loi" aria-label="Lối chơi" aria-selected="${pfState.tab === "loi"}">${PF_ICON.racket}</button>
@@ -31586,6 +31758,7 @@ function openPfMore() {
     </div>
     <p class="pfm-free">Trả tiền, xem nhóm, nhận thông báo <b>không cần đăng nhập</b>.</p>`
     }
+    <div id="pfm-gear">${pfmGearHtml()}</div>
     ${machine}`;
     openModal("modal-pf-story");
     trackMonetizationEvent("profile_view", "settings_guest");
@@ -37001,6 +37174,7 @@ async function notifyToggle(key, on) {
         try {
           await notifyTurnOn(k, notes);
         } catch (err) {
+          if (err.later) return; // "Để sau": nothing went wrong, nothing to say
           failed = err.message || "Chưa bật được.";
           if (key !== "all" || /cho phép/i.test(failed)) break;
         }
@@ -37351,7 +37525,8 @@ function bindScanner() {
 }
 
 // ---------- Tủ đồ của tôi + theo dõi cơ thể (19/12/2026, chủ web duyệt mẫu D2, D3) ----------
-// Both live only on this phone (localStorage). The server only answers "how many sessions did
+// Tủ đồ: logged in = kept with the account (25/12/2026, the owner; api/routes_gear.py), the phone
+// holds a copy; not logged in = this phone only. The server also answers "how many sessions did
 // this name play since a day" (GET /api/me/play) in each group saved on this phone, so a
 // reminder comes after N sessions, not after N days. Reminders show in the bell only: no push,
 // no shop link (Tư vấn is one tap away and carries its own "Link tiếp thị" label). Nothing
@@ -37403,8 +37578,255 @@ function writeLocal(key, value) {
 
 function gearData() {
   const d = readLocal(GEAR_KEY, {});
-  return { items: Array.isArray(d.items) ? d.items : [], every: d.every && typeof d.every === "object" ? d.every : {} };
+  return {
+    items: Array.isArray(d.items) ? d.items : [],
+    every: d.every && typeof d.every === "object" ? d.every : {},
+    key: String(d.key || ""), // whose account this copy belongs to; "" = written before logging in
+    rev: Number(d.rev) || 0,
+    dirty: d.dirty === true, // changed here, not on the account yet
+  };
 }
+
+// ----- the account's copy -----
+const gearCloud = { mine: null, queue: Promise.resolve() };
+
+function writeGear(change) {
+  const d = { ...gearData(), ...change };
+  writeLocal(GEAR_KEY, d.key ? { ...d, dirty: true } : d);
+  if (d.key) pushGear();
+}
+
+function takeGear(mine) {
+  gearCloud.mine = mine;
+  const every = Object.keys(mine.every || {}).length ? mine.every : gearData().every;
+  writeLocal(GEAR_KEY, { items: mine.items || [], every, key: mine.key, rev: mine.rev, dirty: false });
+}
+
+function gearChanged() {
+  renderGear();
+  renderBellBadge();
+}
+
+// One save at a time, each with the newest list. No network → "dirty" stays and the next
+// opening of the app saves it.
+function pushGear() {
+  gearCloud.queue = gearCloud.queue.then(async () => {
+    const d = gearData();
+    if (!d.dirty || !loginState.account || gearCloud.mine?.key !== d.key) return false;
+    const sent = JSON.stringify([d.items, d.every]);
+    try {
+      const res = await fetch("/api/profile/gear", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-SmashPay-App": "1", "X-Device-Key": signupDeviceKey() },
+        body: JSON.stringify({ items: d.items, every: d.every, rev: d.rev }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 409 && body.gear) {
+        takeGear(body.gear);
+        showToast("Tủ đồ vừa đổi ở máy khác\nXem lại rồi sửa nhé.", "info");
+        gearChanged();
+        return false;
+      }
+      if (!res.ok) return false;
+      gearCloud.mine = body;
+      const now = gearData();
+      const same = JSON.stringify([now.items, now.every]) === sent;
+      writeLocal(GEAR_KEY, { ...now, rev: body.rev, dirty: !same });
+      redrawGearRows();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  });
+  return gearCloud.queue;
+}
+
+// After logging in, and whenever the wardrobe is opened. Things written before logging in stay
+// on the phone until the person taps "Lưu vào tài khoản".
+async function syncGear() {
+  if (!loginState.account) return;
+  let mine;
+  try {
+    mine = await loginApi("/api/profile/gear", { method: "GET" });
+  } catch (_) {
+    return;
+  }
+  if (!mine.logged_in) return;
+  gearCloud.mine = mine;
+  const d = gearData();
+  if (d.key === mine.key && d.dirty) await pushGear();
+  else if (mine.rev) {
+    if (d.key || !d.items.length) takeGear(mine);
+  } else if (d.key === mine.key) writeLocal(GEAR_KEY, { items: d.items, every: d.every }); // switched off on another phone
+  else if (d.key) localStorage.removeItem(GEAR_KEY); // another person's copy
+  gearChanged();
+}
+
+function gearWaiting() {
+  const d = gearData();
+  return Boolean(loginState.account) && !d.key && d.items.length > 0;
+}
+
+async function keepGearInAccount() {
+  if (!(await askOption("gear"))) return false;
+  if (!gearCloud.mine) await syncGear();
+  const mine = gearCloud.mine;
+  const d = gearData();
+  if (!mine) {
+    showToast("Chưa nối được máy chủ. Thử lại sau nhé.", "bad");
+    return false;
+  }
+  const have = new Set(mine.items.map((it) => it.id));
+  const items = [...mine.items, ...d.items.filter((it) => !have.has(it.id))];
+  if (items.length > 12) {
+    showToast("Tủ đồ giữ tối đa 12 món. Xoá bớt rồi lưu nhé.");
+    return false;
+  }
+  writeLocal(GEAR_KEY, { items, every: { ...d.every, ...mine.every }, key: mine.key, rev: mine.rev, dirty: true });
+  const ok = await pushGear();
+  trackMonetizationEvent("gear", "keep");
+  gearChanged();
+  showToast(ok ? "Đã lưu vào tài khoản" : "Đã ghi trên máy, có mạng app tự lưu lên tài khoản.", ok ? "ok" : "info");
+  return true;
+}
+
+// GD4: "Tủ đồ đi theo tài khoản" off = the server forgets it, the phone keeps its copy.
+async function takeGearOffAccount() {
+  gearCloud.mine = await loginApi("/api/profile/gear", { method: "DELETE", headers: { "X-Device-Key": signupDeviceKey() } });
+  const d = gearData();
+  writeLocal(GEAR_KEY, { items: d.items, every: d.every });
+  gearChanged();
+}
+
+// Logging out takes the account's things off this phone, saving the last change first.
+async function leaveAccountThings(save) {
+  if (gearData().key) {
+    if (save) await pushGear();
+    localStorage.removeItem(GEAR_KEY);
+  }
+  gearCloud.mine = null;
+  if (tasteLink().key) {
+    if (save) await pushTaste();
+    taste()?.adopt(null);
+    localStorage.removeItem(TASTE_LINK_KEY);
+  }
+  tasteCloud.mine = null;
+}
+
+// ----- the play style of "Hợp với bạn", the same way -----
+// Only the saved answers go; what the phone noticed on the way (taste.js visits) stays here.
+const TASTE_LINK_KEY = "smashpay.tasteLink"; // {key: whose account, dirty: not sent yet}
+const tasteCloud = { mine: null };
+
+function tasteLink() {
+  const d = readLocal(TASTE_LINK_KEY, {});
+  return { key: String(d.key || ""), dirty: d.dirty === true };
+}
+
+async function pushTaste() {
+  const link = tasteLink();
+  if (!link.key || !link.dirty || !loginState.account || tasteCloud.mine?.key !== link.key) return false;
+  const p = taste()?.profile();
+  if (p) delete p.values.pain; // health: stays on the phone, like the body diary
+  const headers = { "X-Device-Key": signupDeviceKey() };
+  try {
+    tasteCloud.mine = await loginApi("/api/profile/taste", p ? { method: "PUT", headers, body: JSON.stringify(p) } : { method: "DELETE", headers });
+    writeLocal(TASTE_LINK_KEY, { key: link.key });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// After every change of the saved style: a linked one follows by itself; a first one asks (GD3).
+async function tasteChanged(ask = false) {
+  const link = tasteLink();
+  if (link.key) {
+    writeLocal(TASTE_LINK_KEY, { key: link.key, dirty: true });
+    await pushTaste();
+  } else if (ask && loginState.account && tasteCloud.mine && taste()?.profile()) await keepTasteInAccount();
+  refreshTaste();
+}
+
+async function keepTasteInAccount() {
+  if (!(await askOption("taste"))) return false;
+  if (!tasteCloud.mine) await syncTaste();
+  if (!tasteCloud.mine) {
+    showToast("Chưa nối được máy chủ. Thử lại sau nhé.", "bad");
+    return false;
+  }
+  writeLocal(TASTE_LINK_KEY, { key: tasteCloud.mine.key, dirty: true });
+  const ok = await pushTaste();
+  trackMonetizationEvent("taste", "keep");
+  showToast(ok ? "Đã lưu vào tài khoản" : "Đã ghi trên máy, có mạng app tự lưu lên tài khoản.", ok ? "ok" : "info");
+  refreshTaste();
+  return true;
+}
+
+async function syncTaste() {
+  const t = taste();
+  if (!t || !loginState.account) return;
+  let mine;
+  try {
+    mine = await loginApi("/api/profile/taste", { method: "GET" });
+  } catch (_) {
+    return;
+  }
+  if (!mine.logged_in) return;
+  tasteCloud.mine = mine;
+  const link = tasteLink();
+  if (link.key === mine.key && link.dirty) await pushTaste();
+  else if (mine.profile && (link.key || !t.profile()) && !t.isOff()) {
+    t.adopt(mine.profile);
+    writeLocal(TASTE_LINK_KEY, { key: mine.key });
+  } else if (link.key && !mine.profile) {
+    if (link.key !== mine.key) t.adopt(null); // another person's
+    localStorage.removeItem(TASTE_LINK_KEY); // switched off on another phone: this one keeps its copy
+  }
+  refreshTaste();
+}
+
+// ----- GD3 (25/12/2026): one way of asking for everything optional -----
+// [icon, title, one line, what is kept, who sees it (pill kind, pill, text), how to undo]
+const OPTION_ASK = {
+  push: ["bell", "Bật thông báo?", "App báo khi tới lượt bạn, khi có khoản quỹ chờ bạn.", "Địa chỉ nhận báo của máy này, tên bạn", ["is-kept", "SmashPay lưu", "Chỉ để gửi báo"], "Tắt từng loại ở trang Thông báo"],
+  taste: ["foryou", "Lưu lối đánh vào tài khoản?", "Đổi điện thoại vẫn còn gợi ý vợt, cước hợp với bạn.", "Lối đánh, trình độ, hãng, ngân sách", ["is-kept", "SmashPay lưu", "Chỉ bạn thấy"], "Tắt ở Dữ liệu của bạn, xoá luôn"],
+  body: ["shield", "Bật theo dõi cơ thể?", "Sau buổi app hỏi 1 câu: tay, gối thế nào.", "Ổn, mỏi, đau ở đâu", ["is-phone", "Chỉ ở máy", "Chỉ mình bạn"], "Tắt ở Dữ liệu của bạn, xoá luôn nhật ký"],
+  gear: ["racket", "Lưu tủ đồ vào tài khoản?", "Đổi điện thoại vẫn còn vợt, giày và ngày đan cước.", "Tên vợt, cước, giày, ngày thay", ["is-kept", "SmashPay lưu", "Chỉ bạn thấy"], "Tắt ở Dữ liệu của bạn, đồ trên máy vẫn còn"],
+  level: ["medal", "Gửi trình độ khi ghi tên?", "Nhóm khác biết trình của bạn để xếp cặp vừa sức.", "Trình độ, số trận, số phiếu chấm", ["is-others", "Nhóm khác thấy", "Nơi bạn ghi tên"], "Tắt ở Dữ liệu của bạn, họ không thấy nữa"],
+};
+const optionAsk = { done: null };
+
+function optionPill([kind, label, text]) {
+  return `<i class="gd-at ${kind}">${label}</i>${text}`;
+}
+
+// → true when the person taps "Bật". Closing the sheet any other way is a no.
+function askOption(key) {
+  const [icon, title, line, what, who, undo] = OPTION_ASK[key];
+  const row = (ico, label, text) => `<div class="sf-row"><span class="sf-ic sf-mint">${iconImg(ico)}</span><span class="sf-lbl"><b>${label}</b><small>${text}</small></span></div>`;
+  document.getElementById("option-body").innerHTML = `<div class="gd-ask">${iconImg(icon)}<h3 id="option-title">${title}</h3><p>${line}</p></div>
+    <div class="sf-group">${row("copy", "Lưu gì", what)}${row("key", "Ai thấy", optionPill(who))}${row("replay", "Đổi ý", undo)}</div>
+    <div class="gd-two"><button type="button" class="btn btn-secondary" data-option="no">Để sau</button><button type="button" class="btn btn-primary" data-option="yes">Bật</button></div>`;
+  optionAsk.done?.(false);
+  return new Promise((resolve) => {
+    optionAsk.done = (ok) => {
+      optionAsk.done = null;
+      resolve(ok);
+    };
+    openModal("modal-option");
+    whenModalCloses("modal-option", () => optionAsk.done?.(false));
+  });
+}
+
+document.getElementById("modal-option").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-option]");
+  if (!btn) return;
+  const done = optionAsk.done;
+  closeModal("modal-option");
+  done?.(btn.dataset.option === "yes");
+});
 
 function gearEvery(kind) {
   return Number(gearData().every[kind]) || GEAR_KINDS[kind].every;
@@ -37500,12 +37922,14 @@ function gearRowHtml(item) {
 }
 
 function renderGear() {
+  redrawGearRows(); // the line on the profile says the same thing
   const box = document.getElementById("gear-body");
   if (!box) return;
   const { items } = gearData();
   const body = bodyData();
   box.innerHTML = `
-    <p class="pb-intro">Chỉ lưu trên máy này. App đếm số buổi có tên bạn ở các nhóm trên máy để nhắc đúng lúc.</p>
+    <p class="pb-intro">${gearPlaceText()} App đếm số buổi có tên bạn ở các nhóm trên máy để nhắc đúng lúc.</p>
+    ${gearKeepHtml()}
     ${playGroups().length ? "" : `<p class="sf-note gr-warn">Chưa đếm được buổi: mở nhóm của bạn, chọn “Bạn là ai” trước.</p>`}
     <div class="sf-group">
       ${items.map(gearRowHtml).join("")}
@@ -37525,7 +37949,65 @@ function renderGear() {
       <span class="sd-tg${body.on === true ? " is-on" : ""}" aria-hidden="true"></span></button></div>`;
 }
 
+// Tủ đồ belongs to the person, not to a group or to the shop advice, so its way in is the
+// profile (25/12/2026, the owner). A phone that is not logged in has no profile page: there it
+// sits in "Cài đặt của bạn". One line says what needs doing first.
+function gearLine() {
+  const { items } = gearData();
+  if (!items.length) return { text: "Nhắc đan cước, thay quấn cán, xem giày", due: false };
+  const rows = items.map((item) => ({ item, ...gearStatus(item) })).sort((a, b) => Number(b.due) - Number(a.due) || b.ratio - a.ratio);
+  const top = rows[0];
+  const name = top.item.name || top.kind.label;
+  if (top.due) return { text: `${top.item.broken ? "Vừa đứt cước" : top.kind.due}: ${name}`, due: true };
+  return { text: top.n === null ? name : `${name} · ${top.n}/${top.limit} buổi`, due: false };
+}
+
+function redrawGearRows() {
+  renderProfilePage();
+  const box = document.getElementById("pfm-gear");
+  if (box) box.innerHTML = pfmGearHtml();
+}
+
+// The numbers come from the groups on this phone; draw again once they are known.
+function loadGearCounts() {
+  const wait = gearData().items.filter((it) => it.since && !playKnown(it.since));
+  if (wait.length) Promise.all(wait.map((it) => playSince(it.since))).then(redrawGearRows);
+}
+
+function pfGearRowHtml() {
+  loadGearCounts();
+  const line = gearLine();
+  return `<button type="button" class="pf-passport pf-gear${line.due ? " is-due" : ""}" data-gear-open><span class="pp-lv">${iconImg("racket")}</span>
+    <span class="pp-text"><b>Tủ đồ của tôi</b><small>${escapeHtml(line.text)}</small></span><span class="pf-chev" aria-hidden="true">›</span></button>`;
+}
+
+function pfmGearHtml() {
+  loadGearCounts();
+  const line = gearLine();
+  return `<div class="sf-h">Đồ của bạn</div>
+    <div class="sf-group"><button type="button" class="sf-row sf-tap pf-gear${line.due ? " is-due" : ""}" data-gear-open><span class="sf-ic sf-mint">${iconImg("racket")}</span>
+      <span class="sf-lbl"><b>Tủ đồ của tôi</b><small>${escapeHtml(line.text)}</small></span><span class="sf-chev" aria-hidden="true">›</span></button></div>`;
+}
+
+function gearPlaceText() {
+  const d = gearData();
+  if (d.key && d.dirty) return "Chỉ bạn thấy. Thay đổi mới còn trên máy này, có mạng app tự lưu lên tài khoản.";
+  if (loginState.account && !gearWaiting()) return "Chỉ bạn thấy. Lưu theo tài khoản, đổi điện thoại vẫn còn.";
+  return "Chỉ bạn thấy, chỉ lưu trên máy này.";
+}
+
+function gearKeepHtml() {
+  if (gearWaiting()) {
+    return `<div class="sf-group gr-keep"><div class="sf-row"><span class="sf-lbl">${gearData().items.length} món chỉ ở máy này<small>Chưa lưu thì đổi điện thoại là mất</small></span>
+      <button type="button" class="btn btn-primary btn-xs" data-gear-keep>Lưu vào tài khoản</button></div></div>`;
+  }
+  if (loginState.account || !loginAvailable()) return "";
+  return `<div class="sf-group gr-keep"><div class="sf-row"><span class="sf-lbl">Đổi điện thoại vẫn còn?<small>Đăng nhập để tủ đồ đi theo bạn</small></span>
+    <button type="button" class="btn btn-secondary btn-xs" data-gear-login>Đăng nhập</button></div></div>`;
+}
+
 function openGear() {
+  syncGear();
   renderGear();
   openModal("modal-gear");
   trackMonetizationEvent("gear", "open");
@@ -37590,7 +38072,7 @@ function openGearItem(id) {
 }
 
 function saveGearItems(items) {
-  writeLocal(GEAR_KEY, { ...gearData(), items });
+  writeGear({ items });
 }
 
 function gearAct(act) {
@@ -37691,6 +38173,7 @@ function submitGearEdit(e) {
   closeModal("modal-gear-edit");
   trackMonetizationEvent("gear", old ? "edit" : "add");
   renderGear();
+  if (!old && items.length === 1 && gearWaiting()) keepGearInAccount();
   playSince(since).then(() => {
     renderGear();
     renderBellBadge();
@@ -37706,7 +38189,7 @@ function pickGearEvery(kind) {
       toggle: n === cur,
       run: () => {
         const d = gearData();
-        writeLocal(GEAR_KEY, { ...d, every: { ...d.every, [kind]: n } });
+        writeGear({ every: { ...d.every, [kind]: n } });
         renderGear();
         renderBellBadge();
       },
@@ -37750,42 +38233,42 @@ const BODY_FEELS = [
   ["tired", "Hơi mỏi"],
   ["pain", "Đau"],
 ];
-const bodyTt = (q) => ({ tiktok: q });
+const bodyVideo = (path) => ({ video: `https://www.tiktok.com/@${path}` }); // one chosen TikTok video each
 const bodyAdv = (tab, opts = null) => ({ advisor: tab, opts });
 const BODY_TIPS = {
   elbow: [
     { icon: "racket", kicker: "Cước", tension: true, title: "Hạ độ căng 0,5–1 kg", why: "cước căng dồn nhiều lực lên khuỷu hơn", go: bodyAdv("gear", { gearKind: "strings" }) },
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động vai – khuỷu 5 phút", why: "cơ ấm thì khớp đỡ chịu lực", go: bodyTt("khởi động khuỷu tay vai cầu lông") },
+    { icon: "coach", kicker: "Trước buổi", side: "video TikTok", title: "Khởi động vai – khuỷu 5 phút", why: "cơ ấm thì khớp đỡ chịu lực", go: bodyVideo("nini.badminton/video/7518255247962148103") },
     { icon: "gear-elbow", kicker: "Đồ tập", side: "50–150k", title: "Đai khuỷu tay", why: "đỡ bớt lực dội lên khuỷu khi đánh", go: bodyAdv("practice", { practiceProblem: "pain" }) },
     { icon: "racket", kicker: "Khi đổi vợt", title: "Vợt nhẹ đầu, thân dẻo hơn", why: "vợt nặng đầu, thân cứng làm khuỷu chịu nhiều", go: bodyAdv("racket") },
   ],
   wrist: [
     { icon: "racket", kicker: "Cước", tension: true, title: "Hạ độ căng 0,5–1 kg", why: "cước căng làm cổ tay chịu lực dội nhiều hơn", go: bodyAdv("gear", { gearKind: "strings" }) },
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động cổ tay 5 phút", why: "cổ tay ấm thì đỡ bị căng, bị lật", go: bodyTt("khởi động cổ tay cầu lông") },
+    { icon: "coach", kicker: "Trước buổi", side: "video TikTok", title: "Khởi động cổ tay 5 phút", why: "cổ tay ấm thì đỡ bị căng, bị lật", go: bodyVideo("ducthaobadminton/video/7479046238877289735") },
     { icon: "gear-overgrip", kicker: "Đồ tập", side: "10–25k", title: "Quấn cán dày hơn nếu cán nhỏ", why: "cán nhỏ phải bóp chặt, cổ tay mỏi nhanh", go: bodyAdv("practice", { practiceProblem: "thin" }) },
-    { icon: "coach", kicker: "Kỹ thuật", side: "tìm sẵn trên TikTok", title: "Cầm vợt lỏng tay, siết lúc chạm cầu", why: "bóp chặt cán cả buổi dồn lực lên cổ tay", go: bodyTt("cách cầm vợt cầu lông thả lỏng") },
+    { icon: "coach", kicker: "Kỹ thuật", side: "video TikTok", title: "Cầm vợt lỏng tay, siết lúc chạm cầu", why: "bóp chặt cán cả buổi dồn lực lên cổ tay", go: bodyVideo("trungtamcaulongducthao/video/7287171648581586194") },
   ],
   shoulder: [
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động vai 5 phút", why: "vai lạnh mà đập mạnh dễ bị căng", go: bodyTt("khởi động vai cầu lông") },
-    { icon: "coach", kicker: "Kỹ thuật", side: "tìm sẵn trên TikTok", title: "Đập cầu bằng cả thân người", why: "xoay hông, vai cùng lúc thì vai không phải gánh hết lực", go: bodyTt("kỹ thuật đập cầu xoay người cầu lông") },
+    { icon: "coach", kicker: "Trước buổi", side: "video TikTok", title: "Khởi động vai 5 phút", why: "vai lạnh mà đập mạnh dễ bị căng", go: bodyVideo("congdongvnbadminton/video/7463335385456708884") },
+    { icon: "coach", kicker: "Kỹ thuật", side: "video TikTok", title: "Đập cầu bằng cả thân người", why: "xoay hông, vai cùng lúc thì vai không phải gánh hết lực", go: bodyVideo("kynangcaulong/video/7674137271800663316") },
     { icon: "gear-band", kicker: "Đồ tập", side: "40–120k", title: "Dây kháng lực tập vai", why: "vai khoẻ thì chịu được nhiều cú đánh cao", go: bodyAdv("practice") },
     { icon: "racket", kicker: "Khi đổi vợt", title: "Vợt nhẹ đầu, thân dẻo hơn", why: "vợt nặng đầu làm vai chịu nhiều mỗi cú đánh", go: bodyAdv("racket") },
   ],
   back: [
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động lưng – hông 5 phút", why: "lưng, hông ấm thì đỡ bị căng khi cúi cứu cầu", go: bodyTt("khởi động lưng hông trước khi chơi cầu lông") },
-    { icon: "coach", kicker: "Ngoài sân", side: "tìm sẵn trên TikTok", title: "Tập cơ bụng, cơ lưng (plank)", why: "cơ giữa thân khoẻ thì lưng đỡ phải gánh", go: bodyTt("bài tập plank cho người chơi cầu lông") },
+    { icon: "coach", kicker: "Trước buổi", side: "video TikTok", title: "Khởi động lưng – hông 5 phút", why: "lưng, hông ấm thì đỡ bị căng khi cúi cứu cầu", go: bodyVideo("khaiminh_66/video/7550590032495643911") },
+    { icon: "coach", kicker: "Ngoài sân", side: "video TikTok", title: "Tập cơ bụng, cơ lưng (plank)", why: "cơ giữa thân khoẻ thì lưng đỡ phải gánh", go: bodyVideo("nobitabeo97/video/7589484379991280917") },
     { icon: "gear-roller", kicker: "Đồ tập", side: "80–250k", title: "Con lăn giãn cơ", why: "giãn lưng, đùi sau buổi đỡ mỏi hôm sau", go: bodyAdv("practice") },
   ],
   knee: [
     { icon: "shoe", kicker: "Giày", title: "Giày đế êm, còn bám sân", why: "đế mòn hoặc cứng làm gối chịu lực dội nhiều hơn", go: bodyAdv("gear", { gearKind: "shoes" }) },
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động gối – đùi 5 phút", why: "cơ đùi ấm thì đỡ cho gối khi bật, khi lao lên lưới", go: bodyTt("khởi động đầu gối cầu lông") },
-    { icon: "coach", kicker: "Kỹ thuật", side: "tìm sẵn trên TikTok", title: "Lên lưới: hạ trọng tâm, gối không vượt mũi chân", why: "lao lên bằng gối thẳng dễ đau", go: bodyTt("bước chân lên lưới cầu lông đúng cách") },
+    { icon: "coach", kicker: "Trước buổi", side: "video TikTok", title: "Khởi động gối – đùi 5 phút", why: "cơ đùi ấm thì đỡ cho gối khi bật, khi lao lên lưới", go: bodyVideo("hyfaday/video/7638249586909318421") },
+    { icon: "coach", kicker: "Kỹ thuật", side: "video TikTok", title: "Lên lưới: hạ trọng tâm, gối không vượt mũi chân", why: "lao lên bằng gối thẳng dễ đau", go: bodyVideo("xbsports.vn/video/7688670380826955026") },
     { icon: "gear-insole", kicker: "Đồ tập", side: "80–200k", title: "Lót giày êm", why: "đỡ bớt lực dội lên gối khi bật nhảy", go: bodyAdv("practice") },
   ],
   ankle: [
     { icon: "shoe", kicker: "Giày", title: "Giày ôm cổ chân, đế còn bám", why: "giày trơn, lỏng dễ làm lật cổ chân", go: bodyAdv("gear", { gearKind: "shoes" }) },
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động cổ chân 5 phút", why: "cổ chân ấm thì đỡ bị lật khi đổi hướng", go: bodyTt("khởi động cổ chân cầu lông") },
-    { icon: "coach", kicker: "Ngoài sân", side: "tìm sẵn trên TikTok", title: "Tập thăng bằng một chân", why: "cổ chân vững thì ít bị lật khi dừng gấp", go: bodyTt("bài tập thăng bằng cổ chân") },
+    { icon: "coach", kicker: "Trước buổi", side: "video TikTok", title: "Khởi động cổ chân 5 phút", why: "cổ chân ấm thì đỡ bị lật khi đổi hướng", go: bodyVideo("nini.badminton/video/7511574886071029000") },
+    { icon: "coach", kicker: "Ngoài sân", side: "video TikTok", title: "Tập thăng bằng một chân", why: "cổ chân vững thì ít bị lật khi dừng gấp", go: bodyVideo("tranhuytho20/video/7407994573844122896") },
   ],
 };
 const bodyDraft = { day: "", feel: "", areas: [] };
@@ -37839,7 +38322,7 @@ function renderBodyCard() {
   box.classList.remove("hidden");
   if (d.on === null) {
     box.innerHTML = `<div class="bd-q"><img src="/static/img/icons/shield.svg" alt="" aria-hidden="true" /><div>
-      <b>Theo dõi cơ thể sau mỗi buổi?</b><small>Sau buổi app hỏi 1 câu: tay, gối thế nào. Đau lặp lại thì gợi ý cách giảm. <b class="bd-inline">Chỉ lưu trên máy này</b>, không gửi đi đâu.</small></div></div>
+      <b>Theo dõi cơ thể sau mỗi buổi?</b><small>Sau buổi app hỏi 1 câu: tay, gối thế nào. Đau lặp lại thì gợi ý cách giảm.</small></div></div>
       <div class="pt-btns"><button type="button" class="btn btn-secondary btn-sm" data-body-consent="no">Không, cảm ơn</button><button type="button" class="btn btn-primary btn-sm" data-body-consent="yes">Bật</button></div>`;
     return;
   }
@@ -37910,6 +38393,14 @@ function bodyBellItems() {
   return [{ section: "todo", counts: false, icon: "shield", tone: "amber", label: a.title, sub: "Mấy cách giảm, và khi nào nên đi khám", run: () => openBodyTips(hit.area) }];
 }
 
+const BODY_OFF_ASK = "Tắt theo dõi cơ thể? Nhật ký trên máy này sẽ bị xoá.";
+
+async function switchBody(on) {
+  if (on && !(await askOption("body"))) return false;
+  setBodyOn(on, !on);
+  return true;
+}
+
 function setBodyOn(on, wipe = false) {
   const d = bodyData();
   saveBody({ ...d, on, entries: wipe ? [] : d.entries, shown: wipe ? {} : d.shown });
@@ -37935,6 +38426,8 @@ function onGearBodyClick(e) {
   const t = e.target;
   if (!(t instanceof Element)) return;
   if (t.closest("[data-gear-open]")) return openGear();
+  if (t.closest("[data-gear-keep]")) return void keepGearInAccount();
+  if (t.closest("[data-gear-login]")) return openLogin("gear");
   if (t.closest("[data-gear-add]")) return openGearEdit("");
   const item = t.closest("[data-gear-item]");
   if (item) return openGearItem(item.dataset.gearItem);
@@ -37949,11 +38442,11 @@ function onGearBodyClick(e) {
   }
   if (t.closest("[data-body-toggle]")) {
     const on = bodyData().on === true;
-    if (on && !confirm("Tắt theo dõi cơ thể? Nhật ký trên máy này sẽ bị xoá.")) return;
-    return setBodyOn(!on, on);
+    if (on && !confirm(BODY_OFF_ASK)) return;
+    return void switchBody(!on);
   }
   const consent = t.closest("[data-body-consent]");
-  if (consent) return setBodyOn(consent.dataset.bodyConsent === "yes");
+  if (consent) return consent.dataset.bodyConsent === "yes" ? void switchBody(true) : setBodyOn(false);
   const feel = t.closest("[data-body-feel]");
   if (feel) {
     bodyDraft.feel = feel.dataset.bodyFeel;
@@ -37974,7 +38467,7 @@ function onGearBodyClick(e) {
   if (tip) {
     const it = bodyTips[Number(tip.dataset.bodyTip)];
     if (!it) return;
-    if (it.go.tiktok) return void window.open(`https://www.tiktok.com/search?q=${encodeURIComponent(it.go.tiktok)}`, "_blank", "noopener");
+    if (it.go.video) return void window.open(it.go.video, "_blank", "noopener");
     closeModal("modal-body-tips");
     return openAdvisor("body", it.go.advisor, it.go.opts);
   }
@@ -38105,8 +38598,12 @@ function renderPassport() {
 }
 
 async function setPassportShare(on, input) {
+  if (on && !(await askOption("level"))) {
+    if (input) input.checked = false;
+    return;
+  }
   try {
-    passportState.mine = await loginApi("/api/profile/passport", { method: "PUT", body: JSON.stringify({ share: Boolean(on) }) });
+    passportState.mine = await loginApi("/api/profile/passport", { method: "PUT", headers: { "X-Device-Key": signupDeviceKey() }, body: JSON.stringify({ share: Boolean(on) }) });
     passportState.at = Date.now();
     renderPassport();
     renderProfilePage();

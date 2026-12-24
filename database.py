@@ -2469,6 +2469,17 @@ def _ensure_profile_tables(cur) -> None:
             cover_photo TEXT NOT NULL DEFAULT '',
             cover_at TEXT NOT NULL DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS account_taste (
+            account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+            data TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS account_gear (
+            account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+            data TEXT NOT NULL DEFAULT '',
+            rev INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL DEFAULT ''
+        );
         CREATE TABLE IF NOT EXISTS profile_photo_reports (
             account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
             group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,

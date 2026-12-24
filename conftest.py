@@ -31,6 +31,16 @@ def _new_switches_on(monkeypatch):
         monkeypatch.setattr(mod, "feature_on", lambda key, _b=base: key in ON_IN_TESTS or _b(key))
 
 
+# The advisor's daily job ends with the brands' photos, read from the brands' real sites. Its tests are
+# about the products, so that part stays at home (25/12/2026: three of them spent 90 s each online).
+@pytest.fixture(autouse=True)
+def _no_brand_sites(request, monkeypatch):
+    if request.module.__name__ == "test_advisor_feed":
+        import api.advisor_images
+
+        monkeypatch.setattr(api.advisor_images, "run_once", lambda *_a, **_k: {"off": True})
+
+
 # Asking for consent first (DL1–DL3, 22/12/2026) has its own tests; everywhere else a group is made
 # and a number typed as before.
 @pytest.fixture(autouse=True)
@@ -55,3 +65,16 @@ def _signup_today_pinned(request, monkeypatch):
         import api.routes_signups as routes_signups
 
         monkeypatch.setattr(routes_signups, "today_vn", lambda: date(2026, 12, 12))
+    elif request.module.__name__ in ("test_reliability", "test_checkin"):
+        # These two open a sheet that began up to an hour ago. Run just after midnight, that is
+        # yesterday's evening and it would take no names, so a sheet is only over two hours later.
+        from datetime import datetime, timedelta
+
+        import api.routes_signups as routes_signups
+        from monetization import VN_TZ
+
+        monkeypatch.setattr(
+            routes_signups,
+            "_is_past",
+            lambda row: routes_signups._sheet_date(row) < (datetime.now(VN_TZ) - timedelta(hours=2)).date(),
+        )

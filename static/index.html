@@ -24,10 +24,11 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.76" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.76" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.76" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.76" />
+  <link rel="preload" as="script" href="/static/app.js?v=5.77" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.77" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.77" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.77" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.77" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -385,6 +386,11 @@
         <button type="button" role="tab" data-discover="uu" aria-selected="false">Ưu đãi</button>
         <span class="discover-ink" aria-hidden="true"></span>
       </div>
+      <!-- One idea / one product opened from a list: a page with ‹, not a popup (25/12/2026, mẫu TC2, TV3) -->
+      <section id="discover-page" class="discover-page hidden" aria-labelledby="discover-page-title">
+        <div class="dp-bar subnav"><button type="button" id="btn-discover-page-back" class="dp-back"><span class="dp-back-ico" aria-hidden="true"></span><span id="discover-page-title"></span></button></div>
+        <div id="discover-page-body"></div>
+      </section>
       <div id="discover-pane-san" class="discover-pane hidden" aria-live="polite"></div>
       <div id="discover-pane-keo" class="discover-pane hidden" aria-live="polite"></div>
       <div id="discover-pane-giai" class="discover-pane hidden" aria-live="polite"></div>
@@ -1228,18 +1234,6 @@
         <button class="icon-close" data-close-modal="modal-autopay" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body"><div id="autopay-card" class="card autopay-card hidden" aria-live="polite"></div></div>
-    </div>
-  </div>
-
-  <div id="modal-advisor" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tư vấn cầu lông">
-    <div class="modal-card modal-lg advisor-card">
-      <div class="modal-head">
-        <h3><img class="ico ico-title" src="/static/img/icons/racket.svg" alt="" aria-hidden="true" /> Tư vấn cầu lông</h3>
-        <button class="icon-close" data-close-modal="modal-advisor" aria-label="Đóng">&times;</button>
-      </div>
-      <div id="advisor-body" class="advisor-body">
-        <p class="muted small">Đang tải…</p>
-      </div>
     </div>
   </div>
 
@@ -3895,6 +3889,10 @@
       <div class="hb-body md-body" id="md-body"></div>
     </div>
   </div>
+  <!-- GD3 (25/12/2026): the one sheet that asks for anything optional (askOption in app.js) -->
+  <div id="modal-option" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="option-title">
+    <div class="modal-card sheet-form sf-managed"><div class="modal-body" id="option-body"></div></div>
+  </div>
   <!-- DL7: báo cáo Tin, and what a host sees of a reported one -->
   <div id="modal-tin-report" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tin-report-title">
     <div class="modal-card sheet-form sf-managed">
@@ -3934,10 +3932,10 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.76"></script>
-  <script src="/static/taste.js?v=5.76"></script>
-  <script src="/static/pickleball.js?v=5.76"></script>
-  <script src="/static/treats.js?v=5.76"></script>
-  <script src="/static/app.js?v=5.76"></script>
+  <script src="/static/vietqr.js?v=5.77"></script>
+  <script src="/static/taste.js?v=5.77"></script>
+  <script src="/static/pickleball.js?v=5.77"></script>
+  <script src="/static/treats.js?v=5.77"></script>
+  <script src="/static/app.js?v=5.77"></script>
 </body>
 </html>

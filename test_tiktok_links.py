@@ -439,3 +439,95 @@ def test_trusting_a_shop_puts_up_its_other_checked_listings(at, client):
     with db_cursor() as cur:
         live = tt.live_links(cur)
     assert tt.catalog_key(a) in live and tt.catalog_key(b) in live
+
+
+# ---------- 25/12/2026: what the first real run taught ----------
+
+def test_the_commission_is_read_whichever_way_the_api_writes_it():
+    price = 932_727
+    for rate in (324, "324", 3.24, "3.24", 0.0324):
+        assert tm.commission_percent({"rate": rate, "amount": 30_220}, price) == 3.24
+    assert tm.commission_percent({"rate": "3.24"}, price) == 3.24
+    assert tm.commission_percent({"rate": 324}, 0) == 3.24
+    assert tm.commission_percent({"amount": "30220"}, price) == 3.24
+    for junk in (None, {}, "x", {"rate": "abc"}, {"rate": None}):
+        assert tm.commission_percent(junk, price) == 0.0
+
+
+def test_a_junior_racket_is_another_model():
+    assert not tm.name_check("Li-Ning", "Axforce 80", "Vợt cầu lông Li-ning Thunder Axforce 80 JR (5U) AYPT297-5")[0]
+    assert not tm.name_check("Victor", "Jetspeed S 12 II", "Vợt Cầu Lông Victor Jetspeed S12 II R")[0]
+    assert tm.name_check("Li-Ning", "Axforce 80", "Vợt cầu lông Lining Axforce 80 ChenLong Xanh")[0]
+
+
+def test_the_days_calls_survive_a_restart(monkeypatch):
+    monkeypatch.setattr(feedtt, "daily_calls", lambda: 3)
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM app_settings WHERE key IN (?, ?)", (feedtt.CALLS_KEY, feedtt.STATE_KEY))
+    restart = lambda: feedtt._calls.update(day="", n=0)
+    restart()
+    feedtt._count_call()
+    feedtt._count_call()
+    restart()
+    feedtt._count_call()
+    restart()
+    with pytest.raises(feedtt.StopToday):
+        feedtt._count_call()
+    # a run today by a version that did not write the count down: unknown = used up
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM app_settings WHERE key = ?", (feedtt.CALLS_KEY,))
+        feedtt._write_state(cur, {"last_run": feedtt.now_text()})
+    restart()
+    with pytest.raises(feedtt.StopToday):
+        feedtt._count_call()
+    with db_cursor() as cur:
+        cur.execute("DELETE FROM app_settings WHERE key IN (?, ?)", (feedtt.CALLS_KEY, feedtt.STATE_KEY))
+    restart()
+
+
+def test_the_nightly_run_puts_up_what_a_trusted_shop_left_in_the_queue(at, monkeypatch):
+    fake = at
+    with db_cursor() as cur:
+        feedtt.ensure_tables(cur)
+        cur.execute("DELETE FROM advisor_tiktok_candidates")
+        cur.execute("DELETE FROM advisor_tiktok_links")
+        cur.execute("DELETE FROM app_settings WHERE key IN (?, ?)", (feedtt.CALLS_KEY, feedtt.STATE_KEY))
+    feedtt._calls.update(day="", n=0)
+    catalog = {"rackets": [{"brand": "Yonex", "model": "Astrox 77 Play", "price_vnd": [1_040_000, 1_190_000]}]}
+    fake.listings["Yonex Astrox 77 Play"] = [
+        _listing("901", "Vợt cầu lông Yonex Astrox 77 Play chính hãng", "Shop Quen", 1_100_000, sold=5),
+        _listing("902", "Vợt cầu lông Yonex Astrox 77 Play", "Shop Quen", 1_150_000, sold=400),
+        _listing("903", "Vợt cầu lông Yonex Astrox 77 Play", "Shop Lạ", 1_120_000, sold=900),
+    ]
+    monkeypatch.setattr(feedtt.practice_gear, "GEAR", [])
+    first = feedtt.run_once(catalog, {})
+    assert first["queued"] == 1 and first["auto"] == 0
+    with db_cursor() as cur:
+        feedtt.save_settings(cur, trusted_shops=["shop quen"])
+    again = feedtt.run_once(catalog, {})
+    assert again["auto"] == 1 and again["searched"] == 0
+    with db_cursor() as cur:
+        cur.execute("SELECT product_id, shop FROM advisor_tiktok_links")
+        assert [tuple(r) for r in cur.fetchall()] == [("902", "Shop Quen")]
+        cur.execute("DELETE FROM app_settings WHERE key IN (?, ?)", (feedtt.CALLS_KEY, feedtt.STATE_KEY))
+
+
+def test_accesstrade_v6_links_carry_the_shop_address_in_base64():
+    from base64 import b64decode
+    from urllib.parse import parse_qs, urlsplit
+
+    from advisor import shop_search_url, wrap_link
+    from monetization import _normalize_advisor, affiliate_platform
+
+    template = "https://go.isclix.com/deep_link/v6/1/2?sub4=oneatweb&url_enc={url_b64}"
+    shop = shop_search_url("vợt", "Yonex", "Astrox 88D Pro??>>", "chính hãng")
+    link = wrap_link(shop, template)
+    inside = parse_qs(urlsplit(link).query)["url_enc"][0]
+    assert b64decode(inside).decode() == shop
+    assert affiliate_platform(link) == "shopee"
+    assert affiliate_platform(wrap_link(shop, "https://go.isclix.com/deep_link/1?url={url}")) == "shopee"
+    assert affiliate_platform("https://go.isclix.com/deep_link/v6/1/2?url_enc=%%%") == "other"
+    assert _normalize_advisor({"link_template": template}, strict=True)["link_template"] == template
+    for bad in ("https://go.isclix.com/x", "http://go.isclix.com/x?u={url}", "https://a.vn/{url}{url_b64}"):
+        with pytest.raises(ValueError):
+            _normalize_advisor({"link_template": bad}, strict=True)

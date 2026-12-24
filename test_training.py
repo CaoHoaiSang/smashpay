@@ -21,7 +21,7 @@ class CatalogTests(unittest.TestCase):
         for focus in catalog():
             self.assertEqual(len(focus["drills"]), 2, focus["id"])
             for drill in focus["drills"]:
-                self.assertTrue(drill["tiktok"].startswith("https://www.tiktok.com/search?q="))
+                self.assertTrue(drill["tiktok"].startswith("https://www.tiktok.com/search/video?q="))
                 self.assertTrue(drill["youtube"].startswith("https://www.youtube.com/results?search_query="))
                 self.assertFalse(drill["tiktok_chosen"])
                 self.assertTrue(drill["how"] and drill["title"])
@@ -35,7 +35,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(drill["searches"][-1]["label"], "Video quốc tế")
                 self.assertTrue(drill["searches"][-1]["query"].startswith("badminton "))
                 for s in drill["searches"]:
-                    self.assertTrue(s["tiktok"].startswith("https://www.tiktok.com/search?q="))
+                    self.assertTrue(s["tiktok"].startswith("https://www.tiktok.com/search/video?q="))
                     self.assertTrue(s["youtube"].startswith("https://www.youtube.com/results?search_query="))
                 self.assertEqual(drill["tiktok_search"], drill["searches"][0]["tiktok"])
         queries = [s["query"] for f in catalog() for d in f["drills"] for s in d["searches"]]

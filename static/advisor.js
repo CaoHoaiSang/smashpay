@@ -1,6 +1,8 @@
-/* SmashPay badminton advisor (#tu-van): racket picker today, more topics as tabs.
+/* SmashPay badminton advisor (#tu-van): the page Khám phá → Tư vấn (25/12/2026, mẫu TV1–TV3; it
+ * was a popup before). One row of pictures picks the topic, the answers are pills that open in
+ * place, the results are cards, one product opens as a page (app.js openDiscoverPage).
  * Lazy-loaded by app.js (loadAdvisorScript) the first time someone opens the advisor.
- * Uses app.js globals: escapeHtml, vnd, showToast, trackMonetizationEvent, iconImg.
+ * Uses app.js globals: escapeHtml, vnd, showToast, trackMonetizationEvent, openDiscoverPage.
  * Tabs: racket picker and shoes/strings/shuttles (API-scored), rules explainer (static, searchable).
  * Exposes window.SmashAdvisor.open(tab, opts), .leave() and .answers().
  * Tells window.SmashTaste (static/taste.js, on this phone only) which answers were really
@@ -80,13 +82,17 @@
     pain: false,
   };
 
-  // Topics shown as tabs. Each one renders itself into its own panel the first time it opens.
-  const TABS = [
-    { id: "racket", label: "Vợt", icon: "racket", render: renderRacketPanel },
-    { id: "gear", label: "Giày · Cước · Cầu", icon: "shoe", render: renderGearPanel },
-    { id: "practice", label: "Đồ tập", icon: "coach", render: renderPracticePanel },
-    { id: "rules", label: "Luật", icon: "rulebook", render: renderRulesPanel },
+  // The row of pictures at the top. Vợt, Đồ tập and Luật have a panel each; Giày, Cước and Cầu
+  // share one (gear.kind says which).
+  const KINDS = [
+    { id: "racket", label: "Vợt", img: "/static/img/icons/racket.svg", panel: "racket" },
+    { id: "shoes", label: "Giày", img: "/static/img/icons/shoe.svg", panel: "gear" },
+    { id: "strings", label: "Cước", img: "/static/img/aff/string.svg", panel: "gear" },
+    { id: "shuttles", label: "Cầu", img: "/static/img/icons/tube.svg", panel: "gear" },
+    { id: "practice", label: "Đồ tập", img: "/static/img/icons/coach.svg", panel: "practice" },
+    { id: "rules", label: "Luật", img: "/static/img/icons/rulebook.svg", panel: "rules" },
   ];
+  const PANELS = { racket: renderRacketPanel, gear: renderGearPanel, practice: renderPracticePanel, rules: renderRulesPanel };
 
   const adv = {
     tab: "racket",
@@ -96,8 +102,10 @@
     timer: null,
     rendered: {},
     info: null, // GET /api/advisor/info: brands per kind, counts, new products
-    openRow: null, // the result row opened in place
-    compare: [], // up to 2 racket ids side by side
+    openQ: "", // the answer pill whose choices are open
+    page: "", // the product open as a page
+    comparing: false, // "So với cây nào?" is open on that page
+    against: "", // the racket it is compared with
   };
 
   function loadAnswers() {
@@ -139,52 +147,50 @@
     const root = body();
     if (!root || root.dataset.ready === "1") return;
     root.dataset.ready = "1";
-    const tabs = `<div class="adv-seg-wrap"><div class="adv-seg" role="tablist" aria-label="Chủ đề tư vấn">${TABS.map(
-      (t) =>
-        `<button type="button" class="adv-seg-btn" role="tab" data-advisor-tab="${t.id}" aria-selected="false">${iconImg(t.icon)}<span>${escapeHtml(
-          t.label
-        )}</span></button>`
-    ).join("")}</div></div>`;
-    root.innerHTML = `${tabs}<div id="advisor-taste" class="advisor-taste"></div>${TABS.map(
-      (t) => `<div class="advisor-panel hidden" id="advisor-panel-${t.id}" role="tabpanel"></div>`
-    ).join("")}`;
+    root.innerHTML = `
+      <div class="av-kinds" role="tablist" aria-label="Bạn cần tư vấn gì?">${KINDS.map(
+        (k) =>
+          `<button type="button" role="tab" data-av-kind="${k.id}" aria-selected="false"><i><img src="${k.img}" alt="" aria-hidden="true" /></i>${escapeHtml(k.label)}</button>`
+      ).join("")}</div>
+      <div id="advisor-taste" class="advisor-taste"></div>
+      ${Object.keys(PANELS)
+        .map((id) => `<div class="advisor-panel hidden" id="advisor-panel-${id}" role="tabpanel"></div>`)
+        .join("")}`;
     root.addEventListener("click", onClick);
-    root.addEventListener("change", onChange);
-    // A photo that does not load (taken down meanwhile): the drawing in the tile, nothing in
-    // the open row. `error` does not bubble, so listen while it goes down.
-    root.addEventListener(
-      "error",
-      (e) => {
-        const img = e.target;
-        if (!(img instanceof HTMLImageElement)) return;
-        if (img.dataset.advArt) {
-          img.src = img.dataset.advArt;
-          delete img.dataset.advArt;
-          img.closest(".adv-thumb")?.classList.add("is-drawn");
-        } else if (img.closest(".adv-photo")) {
-          img.closest(".adv-photo").remove();
-        }
-      },
-      true
-    );
+    root.addEventListener("error", onPhotoError, true);
+    document.getElementById("discover-page-body")?.addEventListener("error", onPhotoError, true);
   }
 
-  function switchTab(id) {
-    const tab = TABS.find((t) => t.id === id) || TABS[0];
-    adv.tab = tab.id;
-    document.querySelectorAll("#advisor-body [data-advisor-tab]").forEach((btn) => {
-      const on = btn.dataset.advisorTab === tab.id;
-      btn.classList.toggle("active", on);
+  // A photo that does not load (taken down meanwhile): the drawing instead. `error` does not
+  // bubble, so it is listened to on the way down.
+  function onPhotoError(e) {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.dataset.advArt) return;
+    img.src = img.dataset.advArt;
+    delete img.dataset.advArt;
+    img.closest(".is-photo")?.classList.remove("is-photo");
+    img.closest(".adv-thumb")?.classList.add("is-drawn");
+  }
+
+  const kindNow = () => (adv.tab === "gear" ? gear.kind : adv.tab);
+
+  // `id`: a kind (racket, shoes, strings, shuttles, practice, rules) or "gear" = the gear last seen.
+  function switchKind(id) {
+    const kind = KINDS.find((k) => k.id === (id === "gear" ? gear.kind : id)) || KINDS[0];
+    adv.openQ = "";
+    adv.tab = kind.panel;
+    if (kind.panel === "gear") gear.kind = kind.id;
+    document.querySelectorAll("#advisor-body [data-av-kind]").forEach((btn) => {
+      const on = btn.dataset.avKind === kind.id;
       btn.setAttribute("aria-selected", on ? "true" : "false");
+      const row = btn.parentElement;
+      if (on && row.scrollWidth > row.clientWidth) row.scrollTo({ left: Math.max(0, btn.offsetLeft - (row.clientWidth - btn.offsetWidth) / 2), behavior: "smooth" });
     });
-    TABS.forEach((t) => {
-      const panel = document.getElementById(`advisor-panel-${t.id}`);
-      if (panel) panel.classList.toggle("hidden", t.id !== tab.id);
-    });
-    if (!adv.rendered[tab.id]) {
-      adv.rendered[tab.id] = true;
-      tab.render(document.getElementById(`advisor-panel-${tab.id}`));
-    }
+    Object.keys(PANELS).forEach((p) => document.getElementById(`advisor-panel-${p}`)?.classList.toggle("hidden", p !== kind.panel));
+    if (kind.panel === "gear" || !adv.rendered[kind.panel]) {
+      adv.rendered[kind.panel] = true;
+      PANELS[kind.panel](document.getElementById(`advisor-panel-${kind.panel}`));
+    } else if (kind.panel === "racket") renderYou();
     beginTaste();
   }
 
@@ -223,11 +229,12 @@
     if (typeof window.renderAdvisorTaste !== "function") return;
     window.renderAdvisorTaste();
     adv.tasteTimer = setTimeout(() => {
-      if (!document.getElementById("modal-advisor")?.classList.contains("hidden")) window.renderAdvisorTaste();
+      if (adv.shown) window.renderAdvisorTaste();
     }, TASTE_LOOK_MS);
   }
 
   function leave() {
+    adv.shown = false;
     clearTimeout(adv.tasteTimer);
     taste()?.end();
   }
@@ -244,6 +251,7 @@
 
   function open(tab, opts) {
     renderShell();
+    adv.shown = true;
     // 20/12/2026: the Pickleball switch was turned on / off since Luật was drawn: draw it again so
     // the Cầu lông · Pickleball chips come and go with the switch.
     if (adv.rendered.rules && adv.rulesSportOn !== multiSportNow()) adv.rendered.rules = false;
@@ -264,13 +272,7 @@
       practice.openItem = "";
       if (adv.rendered.practice) renderPracticeBody();
     }
-    switchTab(tab || adv.tab);
-    if (opts && opts.practiceFocus) {
-      // Opened from "Đồ tập hỗ trợ phần này": start at the top, the chosen part showing.
-      let el = body();
-      while (el && el !== document.body && el.scrollHeight <= el.clientHeight + 2) el = el.parentElement;
-      if (el && el !== document.body) el.scrollTop = 0;
-    }
+    switchKind(tab || (opts && opts.gearKind) || kindNow());
   }
 
   // ---------- shared pieces (19/12/2026 redesign: compact rows, "Vì …", Mới, any brand) ----------
@@ -282,7 +284,7 @@
       const res = await fetch("/api/advisor/info");
       if (res.ok) {
         adv.info = await res.json();
-        refreshBrandRows();
+        renderYou(); // the brands of this kind
         document.querySelectorAll("[data-adv-count]").forEach((el) => {
           el.textContent = catalogLine(el.dataset.advCount);
         });
@@ -294,6 +296,7 @@
     }
   }
 
+  const WEIGHT_GRAMS = { "6U": "70–74g", "5U": "75–79g", "4U": "80–84g", "3U": "85–89g", "2U": "90–94g" };
   const KIND_OF = { racket: "racket", shoes: "shoe", strings: "string", shuttles: "shuttle" };
   const KIND_WORD = { racket: "mẫu vợt", shoe: "mẫu giày", string: "loại cước", shuttle: "loại cầu" };
 
@@ -303,76 +306,107 @@
     const n = Number(info.counts[kind] || 0);
     const brands = (info.brands && info.brands[kind]) || [];
     if (!n) return "";
-    return `${n} ${KIND_WORD[kind]} từ ${brands.length} hãng · cập nhật hằng tuần`;
+    return `${n} ${KIND_WORD[kind]} từ ${brands.length} hãng, cập nhật hằng tuần.`;
   }
 
   function brandOptions(kind) {
     const list = (adv.info && adv.info.brands && adv.info.brands[kind]) || null;
-    const out = [["any", "Tất cả"]];
+    const out = [["any", "Hãng nào cũng được"]];
     if (list) list.forEach((b) => out.push([b.key, b.name]));
     else if (kind === "racket") out.push(["yonex", "Yonex"], ["lining", "Li-Ning"], ["victor", "Victor"]);
     if (kind === "racket") out.push(["budget", "Hãng giá tốt"]);
     return out;
   }
 
-  function brandQuestion(kind) {
-    return { key: "brand", label: "Hãng", options: brandOptions(kind) };
-  }
+  // ---------- the answers (mẫu TV1–TV2) ----------
+  // One pill per question, showing the answer; a tap opens its choices in the same box and a
+  // choice closes them again, so the result right below is always in reach.
 
-  function refreshBrandRows() {
-    document.querySelectorAll("[data-brand-row]").forEach((row) => {
-      const kind = row.dataset.brandRow;
-      const attr = row.dataset.attr;
-      const current = attr === "q" ? adv.answers.brand : (gear.answers[gear.kind] || {}).brand || "any";
-      row.outerHTML = questionRow(brandQuestion(kind), current, attr, kind);
-    });
-  }
+  // Answers that need their question to make sense on their own.
+  const PILL_WORDS = {
+    strength: { weak: "Tay hơi yếu", normal: "Tay bình thường", strong: "Tay khoẻ" },
+    format: { both: "Đơn và đôi" },
+    foot: { normal: "Chân bình thường", wide: "Chân bè / mu cao" },
+    brand: { any: "Mọi hãng" },
+    budget: { any: "Giá nào cũng được" },
+  };
 
-  function questionRow(q, current, attr, brandKind) {
-    const active = q.options.find((o) => o[0] === current);
-    const brandAttrs = brandKind ? ` data-brand-row="${brandKind}" data-attr="${attr}"` : "";
-    return `
-      <div class="adv-q" data-qrow="${q.key}"${brandAttrs}>
-        <div class="adv-q-head"><span>${escapeHtml(q.label)}</span><small>${active && active[2] ? escapeHtml(active[2]) : ""}</small></div>
-        <div class="adv-chips" role="group" aria-label="${escapeHtml(q.label)}">${q.options
-          .map(
-            ([value, label, hint]) =>
-              `<button type="button" class="advisor-chip${current === value ? " active" : ""}" data-${attr}="${q.key}" data-v="${escapeHtml(
-                value
-              )}"${hint ? ` data-hint="${escapeHtml(hint)}"` : ""} aria-pressed="${current === value ? "true" : "false"}">${escapeHtml(label)}</button>`
-          )
-          .join("")}</div>
-      </div>`;
-  }
-
-  // After a tap: mark the chip, show its hint, keep it in view inside the scrolling row.
-  function markChip(chip) {
-    const row = chip.closest(".adv-q");
-    chip.parentElement.querySelectorAll(".advisor-chip").forEach((el) => {
-      const on = el === chip;
-      el.classList.toggle("active", on);
-      el.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-    const hint = row?.querySelector(".adv-q-head small");
-    if (hint) hint.textContent = chip.dataset.hint || "";
-    const strip = chip.parentElement;
-    if (strip.scrollWidth > strip.clientWidth) {
-      const left = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
-      strip.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+  function youModel() {
+    const kind = kindNow();
+    if (kind === "racket") {
+      return {
+        title: "Bạn là người chơi",
+        answers: adv.answers,
+        questions: [...RACKET_QUESTIONS.filter((q) => q.key !== "brand"), { key: "brand", label: "Hãng", options: brandOptions("racket") }],
+        toggles: [["pain", "Hay đau tay"]],
+      };
     }
+    const f = GEAR_FORMS[kind];
+    if (!f) return null;
+    return { title: f.ask, answers: gear.answers[kind], questions: [...f.questions, { key: "brand", label: "Hãng", options: brandOptions(KIND_OF[kind]) }], toggles: f.toggles };
   }
 
-  function switchRow(id, title, small, on, attrs) {
+  function youHtml() {
+    const m = youModel();
+    if (!m) return "";
+    const label = (q, v) => (PILL_WORDS[q.key] || {})[v] || (q.options.find((o) => o[0] === v) || q.options[0])[1];
+    const value = (q) => m.answers[q.key] || (q.key === "brand" ? "any" : "");
+    const open = m.questions.find((q) => q.key === adv.openQ);
     return `
-      <label class="adv-switch-row" for="${id}">
-        <span><strong>${escapeHtml(title)}</strong>${small ? `<small>${escapeHtml(small)}</small>` : ""}</span>
-        <input type="checkbox" class="adv-switch" id="${id}" ${attrs || ""} ${on ? "checked" : ""} />
-      </label>`;
+      <p>${escapeHtml(m.title)}</p>
+      <div class="av-ans">${m.questions
+        .map((q) => {
+          const on = q === open;
+          return `<button type="button" class="av-pill" data-av-q="${q.key}" aria-expanded="${on}" aria-label="${escapeHtml(`${q.label}: ${label(q, value(q))}`)}">${escapeHtml(
+            label(q, value(q))
+          )}</button>`;
+        })
+        .join("")}${m.toggles
+      .map(([key, text]) => `<button type="button" class="av-pill is-toggle" data-av-toggle="${key}" aria-pressed="${m.answers[key] ? "true" : "false"}">${escapeHtml(text)}</button>`)
+      .join("")}</div>
+      ${
+        open
+          ? `<div class="av-opts" role="group" aria-label="${escapeHtml(open.label)}">${open.options
+              .map(
+                ([v, text, hint]) =>
+                  `<button type="button" class="av-opt" data-av-pick="${escapeHtml(v)}" aria-pressed="${v === value(open) ? "true" : "false"}">${escapeHtml(text)}${
+                    hint ? `<small>${escapeHtml(hint)}</small>` : ""
+                  }</button>`
+              )
+              .join("")}</div>`
+          : ""
+      }`;
   }
 
-  function lowerFirst(text) {
-    const t = String(text || "");
-    return t ? t.charAt(0).toLowerCase() + t.slice(1) : "";
+  function renderYou() {
+    const box = document.querySelector(`#advisor-panel-${adv.tab} .av-you`);
+    if (box) box.innerHTML = youHtml();
+  }
+
+  function onYouClick(e) {
+    const pill = e.target.closest("[data-av-q]");
+    if (pill) {
+      adv.openQ = adv.openQ === pill.dataset.avQ ? "" : pill.dataset.avQ;
+      renderYou();
+      return true;
+    }
+    const racket = adv.tab === "racket";
+    const topic = kindNow();
+    const answers = racket ? adv.answers : gear.answers[topic];
+    const pick = e.target.closest("[data-av-pick]");
+    const flip = e.target.closest("[data-av-toggle]");
+    if (!pick && !flip) return false;
+    const key = pick ? adv.openQ : flip.dataset.avToggle;
+    const same = pick && answers[key] === pick.dataset.avPick;
+    if (!same) answers[key] = pick ? pick.dataset.avPick : !answers[key];
+    if (pick) adv.openQ = "";
+    renderYou();
+    if (same) return true;
+    saveAnswers();
+    if (key !== "brand") touchTaste(topic, key);
+    if (racket) requestRacket();
+    else requestGear();
+    return true;
   }
 
   function hasPrice(range) {
@@ -385,12 +419,10 @@
     return lo === hi ? shortVnd(lo) : `${shortVnd(lo)}–${shortVnd(hi)}`;
   }
 
-  function scoreRing(score) {
-    const s = Math.max(0, Math.min(100, Math.round(Number(score) || 0)));
-    return `<span class="adv-ring" style="--p:${s}" aria-label="${s}% hợp với bạn"><b>${s}<i>%</i></b></span>`;
-  }
+  const percent = (p) => Math.max(0, Math.min(100, Math.round(Number(p.score) || 0)));
 
   function badgeHtml(p) {
+    if (p.fresh) return `<i class="adv-new">Mới</i>`;
     if (p.upgrade) return `<i class="adv-badge is-up">Nhỉnh hơn ngân sách</i>`;
     if (p.cheaper) return `<i class="adv-badge is-save">Tiết kiệm</i>`;
     return "";
@@ -402,27 +434,16 @@
     return p && typeof p.tiktok_url === "string" && /^https:\/\//.test(p.tiktok_url) ? p.tiktok_url : "";
   }
 
-  function buyHtml(p, words) {
+  // One shop: "Xem giá trên Shopee" (+ So sánh next to it). Two shops: two equal buttons.
+  function buyHtml(p, compare) {
     const tt = ttHref(p);
-    if (tt) {
-      return `
-      <div class="adv-buy">
-        <div class="adv-buy-price"><small>Giá tham khảo</small><strong>${escapeHtml(hasPrice(p.price_vnd) ? priceRange(p.price_vnd) : "Chưa có — xem ở shop")}</strong></div>
-      </div>
-      <div class="adv-buy-shops">
-        <a class="btn btn-primary btn-sm" href="${escapeHtml(p.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(p.id || "")}">Xem trên Shopee</a>
-        <a class="btn btn-primary btn-sm" href="${escapeHtml(tt)}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(`tt_${p.id || ""}`.slice(0, 40))}">Xem trên TikTok Shop</a>
-      </div>
-      <p class="adv-aff"><span class="ad-label">Link tiếp thị</span> Mua ở sàn nào là do bạn chọn · giá bạn trả không đổi</p>`;
-    }
+    const shop = (href, id, text) =>
+      `<a class="btn btn-primary" href="${escapeHtml(href || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(String(id || "").slice(0, 40))}">${text}</a>`;
+    const vs = compare ? `<button type="button" class="btn btn-secondary" data-av-compare aria-expanded="${adv.comparing ? "true" : "false"}">So sánh</button>` : "";
+    const price = hasPrice(p.price_vnd) ? `${priceRange(p.price_vnd)}, giá tham khảo` : "chưa có giá tham khảo";
     return `
-      <div class="adv-buy">
-        <div class="adv-buy-price"><small>Giá tham khảo</small><strong>${escapeHtml(hasPrice(p.price_vnd) ? priceRange(p.price_vnd) : "Chưa có — xem ở shop")}</strong></div>
-        <a class="btn btn-primary btn-sm" href="${escapeHtml(p.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(
-          p.id || ""
-        )}">${escapeHtml(words || "Xem giá trên Shopee")}</a>
-      </div>
-      <p class="adv-aff"><span class="ad-label">Link tiếp thị</span> Mở trang tìm kiếm Shopee · giá bạn trả không đổi</p>`;
+      <div class="av-buy${tt ? " is-two" : ""}">${shop(p.buy_url, p.id, tt ? "Xem trên Shopee" : "Xem giá trên Shopee")}${tt ? shop(tt, `tt_${p.id || ""}`, "Xem trên TikTok Shop") : ""}${vs}</div>
+      <p class="adv-aff"><span class="ad-label">Link tiếp thị</span> ${escapeHtml(price)} · giá bạn trả không đổi</p>`;
   }
 
   // The "Vì …" line says what sets this pick apart: a reason every row shares says nothing.
@@ -438,11 +459,10 @@
   // site. A list where some product has a photo gives every row a tile, the app's drawing when
   // there is none, so the rows stay aligned.
   const KIND_ART = {
-    rackets: "/static/img/icons/racket.svg",
-    racket: "/static/img/icons/racket.svg",
-    shoes: "/static/img/icons/shoe.svg",
+    racket: "/static/img/aff/racket.svg",
+    shoes: "/static/img/aff/shoe.svg",
     strings: "/static/img/aff/string.svg",
-    shuttles: "/static/img/icons/tube.svg",
+    shuttles: "/static/img/aff/shuttle.svg",
   };
 
   function hasPhoto(p) {
@@ -454,83 +474,177 @@
   }
 
   function photoTile(p, kind, small) {
-    const art = KIND_ART[kind] || KIND_ART.rackets;
+    const art = KIND_ART[kind] || KIND_ART.racket;
     return hasPhoto(p)
       ? `<span class="adv-thumb${small ? " is-small" : ""}"><img src="${escapeHtml(p.image.src)}" alt="" loading="lazy" decoding="async" data-adv-art="${escapeHtml(art)}" /></span>`
       : `<span class="adv-thumb is-drawn${small ? " is-small" : ""}"><img src="${escapeHtml(art)}" alt="" aria-hidden="true" /></span>`;
   }
 
-  // The big photo at the top of an open row, with whose photo it is and a link to its page.
-  function photoHtml(p) {
-    if (!hasPhoto(p)) return "";
-    const page = typeof p.image.page === "string" && p.image.page.startsWith("https://") ? p.image.page : "";
-    return `
-      <figure class="adv-photo">
-        <span class="adv-photo-frame"><img src="${escapeHtml(p.image.src)}" alt="${escapeHtml(`${p.brand || ""} ${p.model || ""}`.trim())}" loading="lazy" decoding="async" /></span>
-        <figcaption>${escapeHtml(p.image.credit || `Ảnh: ${p.brand || "hãng"}`)}${
-          page ? ` · <a href="${escapeHtml(page)}" target="_blank" rel="noopener noreferrer">Xem trên trang hãng ↗</a>` : ""
-        }</figcaption>
-      </figure>`;
+  // No photo here (a brand's photos are the brand's: they stay off until SmashPay may show
+  // them): a tap away on Google Images instead, so the shape and colours can still be seen.
+  const PHOTO_WORDS = { racket: "vợt cầu lông", shoes: "giày cầu lông", strings: "cước cầu lông", shuttles: "quả cầu lông" };
+
+  function photoSearchHtml(p, kind) {
+    const name = `${p.brand || ""} ${p.model || ""}`.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+    if (!name) return "";
+    const url = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${PHOTO_WORDS[kind] || PHOTO_WORDS.racket} ${name}`)}`;
+    return `<a class="adv-seephoto" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-adv-seephoto="1">
+        <img src="/static/img/icons/picture.svg" alt="" aria-hidden="true" />
+        <span><strong>Xem ảnh thật</strong><small>Mở Google Hình ảnh</small></span><span class="sf-chev" aria-hidden="true"></span>
+      </a>`;
   }
 
-  function pickRow(p, i, opts) {
-    const id = String(p.id || `${p.brand}-${p.model}`);
-    const open = adv.openRow === id;
-    const reason = distinctReason(p, opts && opts.all);
-    const why = reason ? `Vì ${lowerFirst(reason)}` : p.note || "";
-    p._noteShown = !reason; // the detail does not repeat the note
-    const photos = !!(opts && opts.photos);
+  function pictureHtml(p, kind, cls) {
+    const art = KIND_ART[kind] || KIND_ART.racket;
+    return hasPhoto(p)
+      ? `<span class="${cls} is-photo"><img src="${escapeHtml(p.image.src)}" alt="" decoding="async" data-adv-art="${escapeHtml(art)}" /></span>`
+      : `<span class="${cls}"><img src="${escapeHtml(art)}" alt="" aria-hidden="true" /></span>`;
+  }
+
+  // Whose photo it is and a link to its page; without a photo, a tap away on Google Images.
+  function photoLineHtml(p, kind) {
+    if (!hasPhoto(p)) return photoSearchHtml(p, kind);
+    const page = typeof p.image.page === "string" && p.image.page.startsWith("https://") ? p.image.page : "";
+    return `<p class="av-credit">${escapeHtml(p.image.credit || `Ảnh: ${p.brand || "hãng"}`)}${
+      page ? ` · <a href="${escapeHtml(page)}" target="_blank" rel="noopener noreferrer">Xem trên trang hãng ↗</a>` : ""
+    }</p>`;
+  }
+
+  // ---------- the results: one big card, then two by two (mẫu TV1) ----------
+
+  function cardsHtml(list, kind, extra) {
+    const name = (p) => {
+      // the brand stands on its own line above the name
+      const brand = String(p.brand || "").trim();
+      const model = String(p.model || "").trim();
+      return model.toLowerCase().startsWith(`${brand.toLowerCase()} `) ? model.slice(brand.length + 1) : model;
+    };
+    const open = (p) => `data-av-open="${escapeHtml(p.id || "")}"`;
+    const [top, ...rest] = list;
+    const reason = distinctReason(top, list) || (top.reasons || [])[0] || "";
+    const small = (p) => `
+      <button type="button" class="av-card" ${open(p)}>
+        ${pictureHtml(p, kind, "av-pic")}
+        <span class="av-card-top"><small>${escapeHtml(p.brand || "")}</small><u>${percent(p)}%</u></span>
+        <b>${escapeHtml(name(p))}</b>
+        <em>${escapeHtml(priceShort(p.price_vnd))}${extra ? `<small>${escapeHtml(extra(p))}</small>` : ""}</em>
+        ${badgeHtml(p)}
+      </button>`;
     return `
-      <div class="adv-row${open ? " is-open" : ""}${i === 0 ? " is-top" : ""}${photos ? " has-photo" : ""}" data-row="${escapeHtml(id)}">
-        <button type="button" class="adv-row-main" data-adv-row="${escapeHtml(id)}" aria-expanded="${open ? "true" : "false"}">
-          ${photos ? photoTile(p, opts.kind) : scoreRing(p.score)}
-          <span class="adv-row-text">
-            <span class="adv-row-top"><small>${escapeHtml(p.brand || "")}</small>${p.fresh ? `<i class="adv-new">Mới</i>` : ""}${badgeHtml(p)}</span>
-            <strong>${escapeHtml(opts && opts.display ? displayName(p.brand, p.model) : p.model || "")}</strong>
-            ${why ? `<span class="adv-why">${escapeHtml(why)}</span>` : ""}
-          </span>
-          <span class="adv-row-side">${photos ? scoreRing(p.score) : ""}<span class="adv-price">${escapeHtml(priceShort(p.price_vnd))}</span>${
-            opts && opts.extra ? `<small class="adv-row-extra">${escapeHtml(opts.extra(p))}</small>` : ""
-          }</span>
-          <span class="sf-chev" aria-hidden="true"></span>
-        </button>
-        ${open ? `<div class="adv-detail">${photoHtml(p)}${opts && opts.detail ? opts.detail(p) : ""}</div>` : ""}
-      </div>`;
+      <button type="button" class="av-top${top.other_brand ? " is-other" : ""}" ${open(top)}>
+        <span class="av-fit">Hợp ${percent(top)}%</span>
+        <span class="av-top-text">
+          <small>${escapeHtml(top.brand || "")}</small>
+          <b>${escapeHtml(name(top))}</b>
+          <span>${escapeHtml(top.note || reason)}</span>
+          ${badgeHtml(top)}
+          <em>${escapeHtml(hasPrice(top.price_vnd) ? priceRange(top.price_vnd) : "Xem giá ở shop")}${extra ? `<small>${escapeHtml(extra(top))}</small>` : ""}</em>
+        </span>
+        ${pictureHtml(top, kind, "av-pic")}
+      </button>
+      ${
+        rest.length
+          ? `<div class="av-grid">${rest
+              .map((p, i) => (p.other_brand && !(i ? rest[i - 1] : top).other_brand ? `<h4 class="adv-h av-others">Hãng khác để so sánh</h4>` : "") + small(p))
+              .join("")}</div>`
+          : ""
+      }`;
+  }
+
+  // ---------- one product as a page (mẫu TV3) ----------
+
+  function productList() {
+    return adv.tab === "gear" ? (gear.result && gear.result.picks) || [] : (adv.result && adv.result.rackets) || [];
+  }
+
+  function productHtml(p) {
+    const kind = kindNow();
+    const racket = kind === "racket";
+    const cost = kind === "shuttles" ? perNight(p) : null;
+    const specs = racket
+      ? [
+          ["Trọng lượng", (p.weights || []).length === 1 && WEIGHT_GRAMS[p.weights[0]] ? `${p.weights[0]} · ${WEIGHT_GRAMS[p.weights[0]]}` : (p.weights || []).join(" / ")],
+          ["Cân bằng", p.balance_text],
+          ["Độ cứng", p.flex_text],
+          ["Căng tối đa", p.max_tension_lbs ? `${p.max_tension_lbs} lbs` : ""],
+        ]
+      : cost
+        ? [
+            [`Mỗi buổi (${gear.answers.shuttles.perNight} quả)`, vnd(cost.night)],
+            ["Mỗi người", vnd(cost.each)],
+          ]
+        : [];
+    const tags = [...(p.tags || []), p.arm_friendly ? "Êm tay" : ""].filter(Boolean);
+    const others = racket ? productList().filter((x) => x.id !== p.id) : [];
+    const rival = others.find((x) => x.id === adv.against);
+    return `
+      ${pictureHtml(p, kind, "dp-big av-big")}
+      ${photoLineHtml(p, kind)}
+      <h2 class="dp-title">${escapeHtml(displayName(p.brand, p.model))}</h2>
+      ${badgeHtml(p)}
+      <ul class="av-why">${(p.reasons || []).map((t) => `<li>${escapeHtml(t)}</li>`).join("")}${(p.cautions || []).map((t) => `<li class="is-warn">${escapeHtml(t)}</li>`).join("")}${
+        p.note ? `<li class="is-note">${escapeHtml(p.note)}</li>` : ""
+      }</ul>
+      ${tags.length ? `<div class="adv-tags">${tags.map((t) => `<span>${escapeHtml(t)}</span>`).join("")}</div>` : ""}
+      ${specs.some(([, v]) => v) ? `<div class="av-specs">${specs.filter(([, v]) => v).map(([k, v]) => `<div>${escapeHtml(k)}<b>${escapeHtml(v)}</b></div>`).join("")}</div>` : ""}
+      ${buyHtml(p, others.length > 0)}
+      ${
+        adv.comparing && others.length
+          ? `<div class="adv-vs" role="group" aria-label="So với cây nào?"><p>So với cây nào?</p>${others
+              .map(
+                (x) =>
+                  `<button type="button" class="av-opt" data-av-with="${escapeHtml(x.id)}" aria-pressed="${x.id === adv.against ? "true" : "false"}">${escapeHtml(`${x.brand} ${x.model}`)}</button>`
+              )
+              .join("")}</div>`
+          : ""
+      }
+      ${rival ? compareCard(p, rival) : ""}`;
+  }
+
+  function openProduct(id) {
+    const p = productList().find((x) => String(x.id) === id);
+    if (!p || typeof window.openDiscoverPage !== "function") return;
+    Object.assign(adv, { page: id, comparing: false, against: "" });
+    window.openDiscoverPage({ title: "Tư vấn", html: productHtml(p), onClick: onPageClick, onClose: () => (adv.page = "") });
+  }
+
+  function onPageClick(e) {
+    const p = productList().find((x) => String(x.id) === adv.page);
+    if (!p) return;
+    const vs = e.target.closest("[data-av-with]");
+    if (vs) {
+      adv.against = vs.dataset.avWith;
+      trackMonetizationEvent("advisor_open", "compare");
+    } else if (e.target.closest("[data-av-compare]")) {
+      adv.comparing = !adv.comparing;
+      if (!adv.comparing) adv.against = "";
+    } else {
+      if (e.target.closest("[data-adv-seephoto]")) trackMonetizationEvent("advisor_open", "photo");
+      onShopClick(e);
+      return;
+    }
+    document.getElementById("discover-page-body").innerHTML = productHtml(p);
+    document.querySelector(vs ? "#adv-compare" : ".adv-vs")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function onShopClick(e) {
+    const buy = e.target.closest("[data-advisor-click]");
+    if (!buy) return false;
+    // Opening a shop link is the strongest sign the answers on screen are the real ones.
+    taste()?.engage();
+    trackMonetizationEvent("advisor_click", buy.dataset.advisorClick);
+    return true;
   }
 
   // ---------- racket picker ----------
 
   function renderRacketPanel(panel) {
     if (!panel) return;
-    const a = adv.answers;
     panel.innerHTML = `
-      <p class="adv-lead"><img src="/static/img/aff/racket.svg" alt="" aria-hidden="true" /><span><strong>Chạm vài ý — gợi ý đổi ngay</strong><small data-adv-count="racket">${escapeHtml(
-        catalogLine("racket") || "So thông số vợt với lối chơi của bạn"
-      )}</small></span></p>
-      <section class="adv-block">
-        <div class="adv-group">
-          ${RACKET_QUESTIONS.filter((q) => q.key !== "brand")
-            .map((q) => questionRow(q, a[q.key], "q"))
-            .join("")}
-          ${questionRow(brandQuestion("racket"), a.brand, "q", "racket")}
-          ${switchRow("advisor-pain", "Hay đau cổ tay / khuỷu tay", "Ưu tiên vợt êm, nhẹ, căng cước thấp", a.pain)}
-        </div>
-      </section>
+      <section class="av-you">${youHtml()}</section>
       <div id="advisor-result" class="advisor-result" aria-live="polite">
         <p class="muted small advisor-loading">Đang tìm vợt hợp với bạn…</p>
-      </div>
-      <button type="button" class="advisor-peek hidden" id="advisor-peek" data-advisor-peek="1"></button>
-    `;
-    const result = document.getElementById("advisor-result");
-    if (result && "IntersectionObserver" in window) {
-      new IntersectionObserver(
-        (entries) => {
-          adv.resultsInView = entries.some((en) => en.isIntersecting);
-          document.getElementById("advisor-peek")?.classList.toggle("is-away", adv.resultsInView);
-        },
-        { root: document.querySelector("#modal-advisor .modal-card"), threshold: 0.05 }
-      ).observe(result);
-    }
+      </div>`;
     loadInfo();
     requestRacket();
   }
@@ -554,9 +668,6 @@
       if (seq !== adv.seq) return;
       if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Chưa lấy được gợi ý, thử lại sau.");
       adv.result = data;
-      const ids = (data.rackets || []).map((r) => r.id);
-      adv.compare = adv.compare.filter((id) => ids.includes(id));
-      if (adv.openRow && !ids.includes(adv.openRow) && !(data.strings || []).some((s) => s.id === adv.openRow)) adv.openRow = null;
       renderRacketResult(data);
     } catch (err) {
       if (seq !== adv.seq) return;
@@ -576,43 +687,7 @@
     return tiles.map(([k, v]) => `<div class="adv-spec"><small>${escapeHtml(k)}</small><strong>${escapeHtml(v)}</strong></div>`).join("");
   }
 
-  function racketDetail(r) {
-    const tags = [
-      r.weights && r.weights.length ? r.weights.join(" / ") : "",
-      r.balance_text,
-      r.flex_text,
-      r.max_tension_lbs ? `căng tối đa ${r.max_tension_lbs} lbs` : "",
-      r.arm_friendly ? "êm tay" : "",
-    ].filter(Boolean);
-    const picked = adv.compare.includes(r.id);
-    return `
-      ${tags.length ? `<div class="adv-tags">${tags.map((t) => `<span>${escapeHtml(t)}</span>`).join("")}</div>` : ""}
-      ${r.note && !r._noteShown ? `<p class="adv-note">${escapeHtml(r.note)}</p>` : ""}
-      ${
-        (r.reasons || []).length || (r.cautions || []).length
-          ? `<ul class="adv-reasons">${(r.reasons || []).map((t) => `<li class="is-ok">${escapeHtml(t)}</li>`).join("")}${(r.cautions || [])
-              .map((t) => `<li class="is-warn">${escapeHtml(t)}</li>`)
-              .join("")}</ul>`
-          : ""
-      }
-      ${buyHtml(r)}
-      <button type="button" class="adv-compare-toggle${picked ? " is-on" : ""}" data-adv-compare="${escapeHtml(r.id)}" aria-pressed="${picked ? "true" : "false"}">${
-        picked ? "✓ Đang so sánh" : "So sánh với vợt khác"
-      }</button>`;
-  }
-
-  function compareCard(rackets) {
-    if (adv.compare.length < 2) {
-      if (adv.compare.length === 1) {
-        const one = rackets.find((r) => r.id === adv.compare[0]);
-        return one
-          ? `<p class="adv-compare-hint">Đã chọn <strong>${escapeHtml(`${one.brand} ${one.model}`)}</strong> — mở thêm một vợt và bấm "So sánh" để đặt cạnh nhau.</p>`
-          : "";
-      }
-      return "";
-    }
-    const [a, b] = adv.compare.map((id) => rackets.find((r) => r.id === id));
-    if (!a || !b) return "";
+  function compareCard(a, b) {
     const rows = [
       ["Hợp với bạn", `${Math.round(a.score)}%`, `${Math.round(b.score)}%`],
       ["Giá", priceShort(a.price_vnd), priceShort(b.price_vnd)],
@@ -621,7 +696,7 @@
       ["Độ cứng", a.flex_text || "—", b.flex_text || "—"],
       ["Căng tối đa", a.max_tension_lbs ? `${a.max_tension_lbs} lbs` : "—", b.max_tension_lbs ? `${b.max_tension_lbs} lbs` : "—"],
       ["Êm tay", a.arm_friendly ? "Có" : "—", b.arm_friendly ? "Có" : "—"],
-    ];
+    ].filter(([, x, y]) => x !== "—" || y !== "—");
     const better = a.score === b.score ? "" : a.score > b.score ? a : b;
     return `
       <div class="adv-compare" id="adv-compare">
@@ -632,15 +707,14 @@
         </div>
         <table>${rows
           .map(
-            ([k, x, y]) => `<tr><td>${escapeHtml(x)}</td><th>${escapeHtml(k)}</th><td>${escapeHtml(y)}</td></tr>`
+            ([k, x, y]) => `<tr${x === y ? ` class="is-same"` : ""}><td>${escapeHtml(x)}</td><th>${escapeHtml(k)}</th><td>${escapeHtml(y)}</td></tr>`
           )
           .join("")}</table>
         <p class="adv-compare-verdict">${
           better
             ? `Với lựa chọn của bạn, <strong>${escapeHtml(`${better.brand} ${better.model}`)}</strong> hợp hơn ${Math.abs(Math.round(a.score - b.score))} điểm.`
-            : "Hai cây hợp với bạn ngang nhau — chọn theo giá hoặc cảm giác cầm thử."
+            : "Hai cây hợp với bạn ngang nhau, chọn theo giá hoặc cảm giác cầm thử."
         }</p>
-        <button type="button" class="btn btn-secondary btn-sm" data-adv-compare-clear="1">Bỏ so sánh</button>
       </div>`;
   }
 
@@ -677,27 +751,19 @@
     const p = data.profile;
     const rackets = data.rackets || [];
     box.innerHTML = `
-      <section class="adv-block adv-profile">
-        <h4 class="adv-h">Cây vợt hợp với bạn</h4>
+      <h4 class="adv-h">Hợp với bạn nhất</h4>
+      ${data.brand_note ? `<p class="adv-brand-note">${escapeHtml(data.brand_note)}</p>` : ""}
+      ${
+        rackets.length
+          ? cardsHtml(rackets, "racket")
+          : `<p class="adv-empty">Chưa có mẫu nào khớp ngân sách này. Thử nới ngân sách hoặc chọn "Hãng nào cũng được".</p>`
+      }
+      <details class="adv-fold av-fold">
+        <summary><span>Vì sao gợi ý như vậy?</span><span class="sf-chev" aria-hidden="true"></span></summary>
         <div class="adv-spec-grid">${specTiles(p)}</div>
-        <details class="adv-fold">
-          <summary><span>Vì sao gợi ý như vậy?</span><span class="sf-chev" aria-hidden="true"></span></summary>
-          <ul class="adv-dots">${(p.why || []).map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>
-          ${p.grip ? `<p class="adv-note">${escapeHtml(p.grip)}</p>` : ""}
-        </details>
-      </section>
-      <section class="adv-block" id="adv-picks">
-        <div class="adv-h-row"><h4 class="adv-h">Gợi ý cho bạn</h4>${rackets.length ? `<small>Chạm để xem chi tiết</small>` : ""}</div>
-        ${data.brand_note ? `<p class="adv-brand-note">${escapeHtml(data.brand_note)}</p>` : ""}
-        ${compareCard(rackets)}
-        ${
-          rackets.length
-            ? `<div class="adv-list">${rackets
-                .map((r, i) => pickRow(r, i, { detail: racketDetail, all: rackets, photos: anyPhoto(rackets), kind: "rackets" }))
-                .join("")}</div>`
-            : `<p class="adv-empty">Chưa có mẫu nào khớp ngân sách này — thử nới ngân sách hoặc chọn "Tất cả" ở Hãng.</p>`
-        }
-      </section>
+        <ul class="adv-dots">${(p.why || []).map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>
+        ${p.grip ? `<p class="adv-note">${escapeHtml(p.grip)}</p>` : ""}
+      </details>
       ${
         (data.strings || []).length
           ? `<section class="adv-block">
@@ -727,20 +793,10 @@
             : ""
         }
       </div>
-      <p class="advisor-disclaimer">Giá tham khảo, thay đổi theo shop và thời điểm. Sản phẩm mới được máy kiểm tên và thông số trên trang sản phẩm trước khi vào gợi ý. ${
-        anyPhoto(rackets) ? "Ảnh sản phẩm là ảnh của hãng, lấy từ trang chính hãng — mở một mẫu để xem nguồn. " : ""
+      <p class="advisor-disclaimer"><span data-adv-count="${KIND_OF[kindNow()]}">${escapeHtml(catalogLine(KIND_OF[kindNow()]))}</span> Giá tham khảo, thay đổi theo shop và thời điểm. Sản phẩm mới được máy kiểm tên và thông số trên trang sản phẩm trước khi vào gợi ý. ${
+        anyPhoto(rackets) ? "Ảnh sản phẩm là ảnh của hãng, lấy từ trang chính hãng. " : ""
       }SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua link — giá bạn trả không đổi.</p>
     `;
-    const peek = document.getElementById("advisor-peek");
-    if (peek) {
-      const top = rackets[0];
-      peek.classList.toggle("hidden", !top);
-      if (top) {
-        peek.innerHTML = `<span>Hợp nhất: <strong>${escapeHtml(`${top.brand} ${top.model}`)}</strong> · ${Math.round(
-          top.score
-        )}%</span><span class="advisor-peek-cta">Xem</span>`;
-      }
-    }
   }
 
   function summaryText() {
@@ -1325,10 +1381,7 @@
 
   const GEAR_FORMS = {
     shoes: {
-      label: "Giày",
-      icon: "shoe",
-      art: "shoe",
-      intro: "Giày đúng loại giúp bám sân, đỡ lật cổ chân và đỡ đau gối.",
+      ask: "Bạn cần đôi giày",
       questions: [
         { key: "foot", label: "Bàn chân của bạn", options: [["normal", "Bình thường"], ["wide", "Bè / mu cao"]] },
         {
@@ -1347,10 +1400,7 @@
       defaults: { foot: "normal", priority: "cushion", budget: "1000_2000" },
     },
     strings: {
-      label: "Cước",
-      icon: "racket",
-      art: "string",
-      intro: "Cước quyết định độ nảy và cảm giác cầu không kém gì cây vợt.",
+      ask: "Bạn cần loại cước",
       questions: [
         {
           key: "feel",
@@ -1364,16 +1414,13 @@
         },
       ],
       toggles: [
-        ["breaks", "Hay bị đứt cước"],
-        ["pain", "Hay đau cổ tay / khuỷu tay"],
+        ["breaks", "Hay đứt cước"],
+        ["pain", "Hay đau tay"],
       ],
       defaults: { feel: "durable", level: "casual", breaks: false, pain: false },
     },
     shuttles: {
-      label: "Cầu",
-      icon: "tube",
-      art: "shuttle",
-      intro: "Chọn cầu cho nhóm: đúng tốc, đủ bền, giá hợp lý mỗi buổi.",
+      ask: "Nhóm cần cầu",
       questions: [
         { key: "use", label: "Dùng để", options: [["training", "Tập luyện"], ["club", "Đánh phong trào"], ["tournament", "Thi đấu / giải"]] },
         { key: "budget", label: "Giá mỗi ống", options: [["u260", "Dưới 260k"], ["260_320", "260k – 320k"], ["any", "Không giới hạn"]] },
@@ -1406,16 +1453,12 @@
   function renderGearPanel(panel) {
     if (!panel) return;
     panel.innerHTML = `
-      <div class="adv-subseg" role="group" aria-label="Chọn đồ cần tư vấn" style="--seg-n:${Object.keys(GEAR_FORMS).length}">
-        ${Object.entries(GEAR_FORMS)
-          .map(([kind, f]) => `<button type="button" class="adv-subseg-btn" data-gear-kind="${kind}">${iconImg(f.icon)}<span>${escapeHtml(f.label)}</span></button>`)
-          .join("")}
-      </div>
-      <div id="gear-form"></div>
-      <div id="gear-result" class="advisor-result" aria-live="polite"></div>
-    `;
+      <section class="av-you">${youHtml()}</section>
+      <div id="gear-night"></div>
+      <div id="gear-result" class="advisor-result" aria-live="polite"></div>`;
     loadInfo();
-    renderGearForm();
+    renderNight();
+    requestGear();
   }
 
   // Shuttles: how many a night, how many people — the advisor turns tube prices into "per night".
@@ -1442,41 +1485,20 @@
       </div>`;
   }
 
-  function renderGearForm() {
-    const form = document.getElementById("gear-form");
-    if (!form) return;
-    const f = GEAR_FORMS[gear.kind];
-    const a = gear.answers[gear.kind];
-    const kind = KIND_OF[gear.kind];
-    document.querySelectorAll("[data-gear-kind]").forEach((btn) => {
-      const on = btn.dataset.gearKind === gear.kind;
-      btn.classList.toggle("active", on);
-      btn.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-    if (gear.kind === "shuttles" && !a.perNight) Object.assign(a, nightDefaults());
-    form.innerHTML = `
-      <p class="adv-lead"><img src="/static/img/aff/${f.art}.svg" alt="" aria-hidden="true" /><span><strong>${escapeHtml(f.intro)}</strong><small data-adv-count="${kind}">${escapeHtml(
-        catalogLine(kind) || ""
-      )}</small></span></p>
-      <section class="adv-block">
-        <div class="adv-group">
-          ${f.questions.map((q) => questionRow(q, a[q.key], "gear-q")).join("")}
-          ${questionRow(brandQuestion(kind), a.brand || "any", "gear-q", kind)}
-          ${f.toggles.map(([key, label]) => switchRow(`gear-${key}`, label, "", a[key], `data-gear-toggle="${key}"`)).join("")}
-        </div>
-      </section>
-      ${
-        gear.kind === "shuttles"
-          ? `<section class="adv-block">
-              <div class="adv-h-row"><h4 class="adv-h">Tiền cầu mỗi buổi</h4>${a.fromStock ? `<small>theo Kho cầu của nhóm</small>` : ""}</div>
-              <div class="adv-group adv-steps">
-                ${stepper("perNight", a.perNight, "Mỗi buổi dùng (quả)", 1, 60)}
-                ${stepper("people", a.people, "Số người chia", 1, 40)}
-              </div>
-            </section>`
-          : ""
-      }`;
-    requestGear();
+  function renderNight() {
+    const box = document.getElementById("gear-night");
+    if (!box) return;
+    const a = gear.answers.shuttles;
+    if (gear.kind !== "shuttles") {
+      box.innerHTML = "";
+      return;
+    }
+    if (!a.perNight) Object.assign(a, nightDefaults());
+    box.innerHTML = `
+      <section class="av-you">
+        <p>Tính tiền cầu mỗi buổi${a.fromStock ? " · theo Kho cầu của nhóm" : ""}</p>
+        <div class="adv-steps">${stepper("perNight", a.perNight, "Mỗi buổi dùng (quả)", 1, 60)}${stepper("people", a.people, "Số người chia", 1, 40)}</div>
+      </section>`;
   }
 
   function requestGear() {
@@ -1517,46 +1539,18 @@
     return { night, each };
   }
 
-  function gearDetail(p) {
-    const cost = gear.kind === "shuttles" ? perNight(p) : null;
-    return `
-      ${(p.tags || []).length ? `<div class="adv-tags">${p.tags.map((t) => `<span>${escapeHtml(t)}</span>`).join("")}</div>` : ""}
-      ${p.note && !p._noteShown ? `<p class="adv-note">${escapeHtml(p.note)}</p>` : ""}
-      ${(p.reasons || []).length ? `<ul class="adv-reasons">${p.reasons.map((t) => `<li class="is-ok">${escapeHtml(t)}</li>`).join("")}</ul>` : ""}
-      ${
-        cost
-          ? `<p class="adv-cost">≈ <strong>${escapeHtml(vnd(cost.night))}</strong> mỗi buổi (${gear.answers.shuttles.perNight} quả) · <strong>${escapeHtml(
-              vnd(cost.each)
-            )}</strong> mỗi người</p>`
-          : ""
-      }
-      ${buyHtml(p)}`;
-  }
-
   function renderGearResult(data) {
     const box = document.getElementById("gear-result");
     if (!box) return;
     const picks = data.picks || [];
     const unit = { shoes: "", strings: "giá mỗi vỉ", shuttles: "giá mỗi ống" }[data.kind] || "";
-    const extra = data.kind === "shuttles" ? (p) => (perNight(p) ? `${shortVnd(perNight(p).each)}/người` : "") : null;
+    const extra = data.kind === "shuttles" ? (p) => (perNight(p) ? ` · ${shortVnd(perNight(p).each)}/người` : "") : null;
     box.innerHTML = `
-      ${
-        data.tension
-          ? `<section class="adv-block"><div class="adv-spec-grid is-one"><div class="adv-spec"><small>Độ căng hợp với bạn</small><strong>${data.tension[0]}–${data.tension[1]} lbs</strong></div></div></section>`
-          : ""
-      }
-      <section class="adv-block">
-        <div class="adv-h-row"><h4 class="adv-h">Gợi ý cho bạn</h4>${unit ? `<small>${escapeHtml(unit)}</small>` : ""}</div>
-        ${data.brand_note ? `<p class="adv-brand-note">${escapeHtml(data.brand_note)}</p>` : ""}
-        ${
-          picks.length
-            ? `<div class="adv-list">${picks
-                .map((p, i) => pickRow(p, i, { display: true, detail: gearDetail, extra, all: picks, photos: anyPhoto(picks), kind: gear.kind }))
-                .join("")}</div>`
-            : `<p class="adv-empty">Chưa có mẫu nào trong tầm giá này — thử nới ngân sách hoặc chọn "Tất cả" ở Hãng.</p>`
-        }
-        ${picks.length === 1 ? `<p class="adv-empty">Tầm giá này mới có 1 mẫu — nới ngân sách để xem thêm.</p>` : ""}
-      </section>
+      ${data.tension ? `<p class="av-tension">Nên căng <b>${data.tension[0]}–${data.tension[1]} lbs</b></p>` : ""}
+      <h4 class="adv-h">Hợp với bạn nhất${unit ? ` <small>${escapeHtml(unit)}</small>` : ""}</h4>
+      ${data.brand_note ? `<p class="adv-brand-note">${escapeHtml(data.brand_note)}</p>` : ""}
+      ${picks.length ? cardsHtml(picks, data.kind, extra) : `<p class="adv-empty">Chưa có mẫu nào trong tầm giá này. Thử nới ngân sách hoặc chọn "Hãng nào cũng được".</p>`}
+      ${picks.length === 1 ? `<p class="adv-empty">Tầm giá này mới có 1 mẫu, nới ngân sách để xem thêm.</p>` : ""}
       ${
         (data.tips || []).length
           ? `<details class="adv-fold adv-tips"><summary><span>Mẹo nhỏ</span><span class="sf-chev" aria-hidden="true"></span></summary><ul class="adv-dots">${data.tips
@@ -1564,55 +1558,23 @@
               .join("")}</ul></details>`
           : ""
       }
-      <p class="advisor-disclaimer">Giá tham khảo, thay đổi theo shop. ${
-        anyPhoto(picks) ? "Ảnh sản phẩm là ảnh của hãng, lấy từ trang chính hãng — mở một mẫu để xem nguồn. " : ""
+      <p class="advisor-disclaimer"><span data-adv-count="${KIND_OF[kindNow()]}">${escapeHtml(catalogLine(KIND_OF[kindNow()]))}</span> Giá tham khảo, thay đổi theo shop. ${
+        anyPhoto(picks) ? "Ảnh sản phẩm là ảnh của hãng, lấy từ trang chính hãng. " : ""
       }SmashPay có thể nhận hoa hồng nhỏ khi bạn mua qua link — giá bạn trả không đổi.</p>
     `;
   }
 
-  function onGearClick(e) {
-    const kindBtn = e.target.closest("[data-gear-kind]");
-    if (kindBtn) {
-      if (gear.kind !== kindBtn.dataset.gearKind) {
-        gear.kind = kindBtn.dataset.gearKind;
-        adv.openRow = null;
-        renderGearForm();
-        beginTaste();
-      }
-      return true;
-    }
-    const chip = e.target.closest("[data-gear-q]");
-    if (chip) {
-      const answers = gear.answers[gear.kind];
-      if (answers[chip.dataset.gearQ] === chip.dataset.v) return true;
-      answers[chip.dataset.gearQ] = chip.dataset.v;
-      markChip(chip);
-      saveAnswers();
-      if (chip.dataset.gearQ !== "brand") touchTaste(gear.kind, chip.dataset.gearQ);
-      requestGear();
-      return true;
-    }
+  function onNightClick(e) {
     const step = e.target.closest("[data-adv-step]");
-    if (step) {
-      const a = gear.answers.shuttles;
-      const key = step.dataset.advStep;
-      const max = key === "perNight" ? 60 : 40;
-      a[key] = Math.max(1, Math.min(max, (Number(a[key]) || 1) + Number(step.dataset.d)));
-      if (key === "perNight") a.fromStock = false;
-      saveAnswers();
-      renderGearForm();
-      return true;
-    }
-    return false;
-  }
-
-  function onGearChange(e) {
-    const key = e.target && e.target.dataset ? e.target.dataset.gearToggle : "";
-    if (!key) return false;
-    gear.answers[gear.kind][key] = Boolean(e.target.checked);
+    if (!step) return false;
+    const a = gear.answers.shuttles;
+    const key = step.dataset.advStep;
+    const max = key === "perNight" ? 60 : 40;
+    a[key] = Math.max(1, Math.min(max, (Number(a[key]) || 1) + Number(step.dataset.d)));
+    if (key === "perNight") a.fromStock = false;
     saveAnswers();
-    touchTaste(gear.kind, key);
-    requestGear();
+    renderNight();
+    if (gear.result) renderGearResult(gear.result);
     return true;
   }
 
@@ -1734,7 +1696,7 @@
             drills.length
               ? `<button type="button" class="acc-fold" aria-expanded="${practice.drillsOpen ? "true" : "false"}" data-practice-drills>
                   <span class="acc-ico"><img class="ico" src="/static/img/icons/coach.svg" alt="" aria-hidden="true" /></span>
-                  <span class="acc-fold-text"><b>${drills.length} bài tập ${escapeHtml(focus.name)}</b><small>Giống Góc tập luyện · tìm sẵn trên TikTok</small></span>
+                  <span class="acc-fold-text"><b>${drills.length} bài tập ${escapeHtml(focus.name)}</b><small>Giống Góc tập luyện · có video TikTok</small></span>
                   <span class="sf-chev" aria-hidden="true"></span>
                 </button>
                 ${
@@ -1897,60 +1859,12 @@
   // ---------- events ----------
 
   function onClick(e) {
-    const tabBtn = e.target.closest("[data-advisor-tab]");
-    if (tabBtn) {
-      switchTab(tabBtn.dataset.advisorTab);
-      return;
-    }
-    if (onRulesClick(e) || onGearClick(e) || onPracticeClick(e)) return;
-    const chip = e.target.closest(".advisor-chip[data-q]");
-    if (chip) {
-      const { q, v } = chip.dataset;
-      if (adv.answers[q] === v) return;
-      adv.answers[q] = v;
-      markChip(chip);
-      saveAnswers();
-      if (q !== "brand") touchTaste("racket", q);
-      requestRacket();
-      return;
-    }
-    const row = e.target.closest("[data-adv-row]");
-    if (row) {
-      const id = row.dataset.advRow;
-      adv.openRow = adv.openRow === id ? null : id;
-      const holder = row.closest(".adv-row");
-      if (adv.tab === "gear" && gear.result) renderGearResult(gear.result);
-      else if (adv.result) renderRacketResult(adv.result);
-      if (adv.openRow) {
-        const again = document.querySelector(`.adv-row[data-row="${CSS.escape(id)}"]`);
-        again?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-      void holder;
-      return;
-    }
-    const cmp = e.target.closest("[data-adv-compare]");
-    if (cmp) {
-      const id = cmp.dataset.advCompare;
-      if (adv.compare.includes(id)) adv.compare = adv.compare.filter((x) => x !== id);
-      else adv.compare = [...adv.compare, id].slice(-2);
-      if (adv.compare.length === 2) adv.openRow = null;
-      trackMonetizationEvent("advisor_open", "compare");
-      renderRacketResult(adv.result);
-      if (adv.compare.length === 2) document.getElementById("adv-compare")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      return;
-    }
-    if (e.target.closest("[data-adv-compare-clear]")) {
-      adv.compare = [];
-      renderRacketResult(adv.result);
-      return;
-    }
-    const buy = e.target.closest("[data-advisor-click]");
-    if (buy) {
-      // Opening a shop link is the strongest sign the answers on screen are the real ones.
-      taste()?.engage();
-      trackMonetizationEvent("advisor_click", buy.dataset.advisorClick);
-      return;
-    }
+    const kindBtn = e.target.closest("[data-av-kind]");
+    if (kindBtn) return switchKind(kindBtn.dataset.avKind);
+    if (onYouClick(e) || onNightClick(e) || onRulesClick(e) || onPracticeClick(e)) return;
+    const card = e.target.closest("[data-av-open]");
+    if (card) return openProduct(card.dataset.avOpen);
+    if (onShopClick(e)) return;
     if (e.target.closest("[data-advisor-keep]")) {
       if (typeof window.tasteKeepFromAdvisor === "function") window.tasteKeepFromAdvisor({ ...adv.answers });
       if (adv.result) renderRacketResult(adv.result);
@@ -1966,19 +1880,6 @@
       taste()?.engage();
       shareLink();
       return;
-    }
-    if (e.target.closest("[data-advisor-peek]")) {
-      document.getElementById("adv-picks")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }
-
-  function onChange(e) {
-    if (onGearChange(e)) return;
-    if (e.target && e.target.id === "advisor-pain") {
-      adv.answers.pain = Boolean(e.target.checked);
-      saveAnswers();
-      touchTaste("racket", "pain");
-      requestRacket();
     }
   }
 

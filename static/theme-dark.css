@@ -1622,19 +1622,6 @@
 :where(html[data-theme="dark"]) .coach-drill-term em {
   color: rgba(160, 169, 183, 1);
 }
-:where(html[data-theme="dark"]) .coach-search-lead {
-  color: rgba(160, 169, 183, 1);
-}
-:where(html[data-theme="dark"]) .coach-search-chip {
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(217, 220, 226, 1);
-}
-:where(html[data-theme="dark"]) .coach-search-chip:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-:where(html[data-theme="dark"]) .coach-yt {
-  color: rgba(241, 161, 161, 1);
-}
 :where(html[data-theme="dark"]) .coach-channel {
   color: rgba(243, 159, 194, 1);
 }
@@ -2738,20 +2725,6 @@
   background: linear-gradient(135deg, rgba(159, 231, 181, 0.12) 0%, rgba(228, 146, 191, 0.12) 100%);
   color: rgba(180, 250, 230, 1);
 }
-:where(html[data-theme="dark"]) .advisor-tabs {
-  background: rgba(255, 255, 255, 0.06);
-}
-:where(html[data-theme="dark"]) .advisor-tab.active {
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(180, 250, 230, 1);
-  box-shadow: 0 2px 8px -3px rgba(0, 0, 0, 0.396);
-}
-:where(html[data-theme="dark"]) .advisor-intro {
-  background: linear-gradient(135deg, rgba(177, 236, 208, 0.12) 0%, rgba(194, 221, 240, 0.12) 100%);
-}
-:where(html[data-theme="dark"]) .advisor-intro strong {
-  color: rgba(180, 250, 230, 1);
-}
 :where(html[data-theme="dark"]) .advisor-chip {
   background: rgba(255, 255, 255, 0.06);
 }
@@ -2763,107 +2736,12 @@
 :where(html[data-theme="dark"]) .advisor-chip.active small {
   color: rgba(173, 251, 229, 1);
 }
-:where(html[data-theme="dark"]) .advisor-pain {
-  background: rgba(240, 194, 197, 0.12);
-  border: 1.5px solid rgba(235, 173, 181, 0.35);
-}
-:where(html[data-theme="dark"]) .advisor-pain input {
-  accent-color: rgba(241, 150, 170, 1);
-}
-:where(html[data-theme="dark"]) .advisor-pain strong {
-  color: rgba(245, 166, 188, 1);
-}
-:where(html[data-theme="dark"]) .advisor-pain small {
-  color: rgba(246, 157, 179, 1);
-}
 :where(html[data-theme="dark"]) .advisor-result h4 {
   color: rgba(180, 250, 230, 1);
-}
-:where(html[data-theme="dark"]) .advisor-profile {
-  background: linear-gradient(135deg, rgba(159, 231, 181, 0.12) 0%, rgba(194, 237, 240, 0.12) 100%);
-  border: 1px solid rgba(173, 235, 203, 0.35);
-}
-:where(html[data-theme="dark"]) .advisor-spec {
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(180, 250, 230, 1);
-  box-shadow: 0 2px 6px -4px rgba(0, 0, 0, 0.55);
-}
-:where(html[data-theme="dark"]) .advisor-why {
-  color: rgba(199, 209, 222, 1);
-}
-:where(html[data-theme="dark"]) .advisor-brand-note {
-  background: rgba(194, 221, 240, 0.12);
-  color: rgba(170, 222, 251, 1);
-}
-:where(html[data-theme="dark"]) .advisor-racket {
-  background: rgba(255, 255, 255, 0.06);
-}
-:where(html[data-theme="dark"]) .advisor-racket.is-top {
-  background: linear-gradient(180deg, rgba(159, 231, 181, 0.12) 0%, rgba(255, 255, 255, 0.06) 60%);
-  box-shadow: 0 10px 24px -18px rgba(5, 150, 105, 0.64);
-}
-:where(html[data-theme="dark"]) .advisor-rank {
-  background: rgba(255, 255, 255, 0.06);
-}
-:where(html[data-theme="dark"]) .advisor-racket.is-top .advisor-rank {
-  background: linear-gradient(135deg, rgba(240, 231, 194, 0.28) 0%, #facc15 100%);
-  color: rgba(245, 201, 176, 1);
-}
-:where(html[data-theme="dark"]) .advisor-badge.is-upgrade {
-  background: rgba(240, 231, 194, 0.18);
-  color: rgba(247, 198, 168, 1);
-}
-:where(html[data-theme="dark"]) .advisor-badge.is-saver {
-  background: rgba(194, 221, 240, 0.18);
-  color: rgba(170, 222, 251, 1);
-}
-:where(html[data-theme="dark"]) .advisor-match-bar {
-  background: rgba(255, 255, 255, 0.06);
-}
-:where(html[data-theme="dark"]) .advisor-match span {
-  color: rgba(173, 251, 229, 1);
-}
-:where(html[data-theme="dark"]) .advisor-tags span {
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(179, 187, 198, 1);
-}
-:where(html[data-theme="dark"]) .advisor-note {
-  color: rgba(199, 209, 222, 1);
-}
-:where(html[data-theme="dark"]) .advisor-reasons li.is-ok {
-  color: rgba(173, 251, 229, 1);
-}
-:where(html[data-theme="dark"]) .advisor-reasons li.is-warn {
-  color: rgba(250, 198, 158, 1);
-}
-:where(html[data-theme="dark"]) .advisor-price {
-  color: rgba(243, 159, 194, 1);
-}
-:where(html[data-theme="dark"]) .advisor-string {
-  background: rgba(255, 255, 255, 0.06);
-}
-:where(html[data-theme="dark"]) .advisor-string p {
-  color: rgba(179, 187, 198, 1);
-}
-:where(html[data-theme="dark"]) .advisor-tips {
-  background: rgba(240, 231, 194, 0.12);
-  border: 1px solid rgba(235, 222, 173, 0.35);
-}
-:where(html[data-theme="dark"]) .advisor-tips h4 {
-  color: rgba(247, 198, 168, 1) !important;
-}
-:where(html[data-theme="dark"]) .advisor-tips ul {
-  color: rgba(245, 201, 176, 1);
 }
 :where(html[data-theme="dark"]) .advisor-error {
   background: rgba(240, 194, 194, 0.12);
   color: rgba(241, 161, 161, 1);
-}
-:where(html[data-theme="dark"]) .advisor-peek {
-  box-shadow: 0 -6px 20px -10px rgba(6, 95, 70, 0.48);
-}
-:where(html[data-theme="dark"]) .advisor-peek-cta {
-  background: rgba(255, 255, 255, 0.01);
 }
 :where(html[data-theme="dark"]) .open-tour-intro {
   background: rgba(240, 231, 194, 0.12);

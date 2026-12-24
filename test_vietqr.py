@@ -187,6 +187,9 @@ class FontsServedByTheAppTest(unittest.TestCase):
         for name in files:
             data = (ROOT / "static" / "fonts" / name).read_bytes()
             self.assertEqual(data[:4], b"wOF2", name)
+        # ă đ ơ ư are in both parts and the later rule wins: Vietnamese last, or 83 KB more on every phone
+        for family in ("inter", "jakarta"):
+            self.assertLess(files.index(f"{family}-latin-ext.woff2"), files.index(f"{family}-vietnamese.woff2"))
         for licence in ("OFL-Inter.txt", "OFL-PlusJakartaSans.txt"):
             self.assertIn("SIL Open Font License", (ROOT / "static" / "fonts" / licence).read_text(encoding="utf-8"))
 
