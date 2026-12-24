@@ -37,7 +37,7 @@ class TreatsFileTest(unittest.TestCase):
         for word in ("fetch(", "XMLHttpRequest", "localStorage", "sendBeacon"):
             self.assertNotIn(word, text, word)
         index = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertLess(index.index("/static/treats.js"), index.index("/static/app.js"))
+        self.assertLess(index.index("/static/treats.js"), index.index('<script src="/static/app.js'))
         self.assertEqual(len(set(re.findall(r"/static/(?:treats|app)\.js\?v=([\d.]+)", index))), 1)
 
 

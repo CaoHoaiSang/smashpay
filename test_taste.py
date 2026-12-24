@@ -66,7 +66,9 @@ class TasteRulesTest(unittest.TestCase):
 
     def test_advisor_reports_real_choices_not_defaults(self):
         # A chip the person tapped is a touch; rendering the form with its defaults is not.
-        self.assertGreaterEqual(ADVISOR.count("touchTaste("), 5)
+        tap = ADVISOR[ADVISOR.index("function onYouClick(e)") : ADVISOR.index("const percent =")]
+        self.assertIn("if (same) return true;", tap[: tap.index("touchTaste(")])  # the same answer again is not a choice
+        self.assertEqual(ADVISOR.count("touchTaste("), 2)  # the function and that one tap
         render = ADVISOR[ADVISOR.index("function renderRacketPanel(panel)") : ADVISOR.index("function requestRacket()")]
         self.assertNotIn("touchTaste", render)
         self.assertIn("taste()?.engage()", ADVISOR)

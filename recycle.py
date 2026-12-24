@@ -1,8 +1,9 @@
 """Khám phá → Tái chế (19/12/2026, chủ web duyệt mẫu T1–T2). Pure data and helpers.
 
 Ideas for a broken racket, old shuttles, empty tubes and snapped strings, each with what it
-needs, three short steps, a safety line where it matters and ready YouTube / TikTok searches
-(the same kind of links as Góc tập luyện). Nothing is sold here: no shop link, no affiliate.
+needs, three short steps, a safety line where it matters (Bông says it on the page) and chosen
+TikTok videos plus a search (the same links as Góc tập luyện). Nothing is sold here: no shop
+link, no affiliate. `short` + `tint` are the picture card (25/12/2026, mẫu TC1–TC2).
 """
 
 from datetime import date
@@ -24,18 +25,20 @@ MATERIAL_NAMES = dict(MATERIALS)
 IDEAS: List[Dict[str, Any]] = [
     {
         "id": "tree",
+        "short": "Cây thông từ quả cầu cũ",
+        "tint": "leaf",
         "material": "shuttle",
         "icon": "recycle-tree",
         "title": "Cây thông Noel từ quả cầu cũ",
         "time": "1 giờ",
-        "needs": "30–40 quả cầu, súng bắn keo, nơ",
+        "needs": "30–40 quả cầu, súng bắn keo, nơ, đèn LED nhỏ",
         "season": ((11, 15), (12, 31)),
         "steps": [
             "Xếp một vòng quả cầu, đầu cầu quay vào trong, dán keo thành tầng dưới cùng.",
             "Mỗi tầng trên ít hơn 2–3 quả, dán chồng lên tầng dưới thành hình nón.",
             "Gắn nơ, dây đèn LED nhỏ; ngôi sao giấy trên đỉnh.",
         ],
-        "safety": "Súng bắn keo rất nóng — trẻ em làm cùng người lớn. Chỉ dùng đèn LED, lông cầu dễ cháy.",
+        "safety": "Keo nóng lắm nha, bé nào làm thì rủ người lớn theo. Chỉ dùng đèn LED, lông cầu dễ cháy.",
         "searches": [
             ("Cách làm", "cây thông noel từ quả cầu lông"),
             ("Ý tưởng khác", "đồ handmade từ quả cầu lông cũ"),
@@ -44,6 +47,8 @@ IDEAS: List[Dict[str, Any]] = [
     },
     {
         "id": "keychain",
+        "short": "Móc khoá vợt gãy",
+        "tint": "peach",
         "material": "racket",
         "icon": "recycle-keychain",
         "title": "Móc khoá từ thân vợt gãy",
@@ -54,7 +59,7 @@ IDEAS: List[Dict[str, Any]] = [
             "Mài nhẵn hai đầu bằng giấy nhám, quấn lại bằng quấn cán cũ.",
             "Khoan lỗ nhỏ, gắn khoen; viết tên nhóm hay ngày giải lên đó.",
         ],
-        "safety": "Khung vợt là sợi carbon: cưa ngoài trời, đeo khẩu trang và găng tay, lau sạch bụi. Trẻ em không tự cưa.",
+        "safety": "Khung vợt là sợi carbon: cưa ngoài trời, đeo khẩu trang và găng tay, lau sạch bụi nha. Các bé đừng tự cưa.",
         "searches": [
             ("Cách làm", "làm móc khoá từ vợt cầu lông gãy"),
             ("Ý tưởng khác", "tái chế vợt cầu lông gãy"),
@@ -63,6 +68,8 @@ IDEAS: List[Dict[str, Any]] = [
     },
     {
         "id": "frame",
+        "short": "Khung vợt kỷ niệm",
+        "tint": "leaf",
         "material": "racket",
         "icon": "recycle-frame",
         "title": "Đóng khung vợt kỷ niệm treo tường",
@@ -81,6 +88,8 @@ IDEAS: List[Dict[str, Any]] = [
     },
     {
         "id": "crochet",
+        "short": "Quả cầu mặc áo len",
+        "tint": "lilac",
         "material": "shuttle",
         "icon": "recycle-yarn",
         "title": "Móc len bọc quả cầu làm móc khoá",
@@ -99,6 +108,8 @@ IDEAS: List[Dict[str, Any]] = [
     },
     {
         "id": "lights",
+        "short": "Dây đèn quả cầu",
+        "tint": "sun",
         "material": "shuttle",
         "icon": "recycle-lights",
         "title": "Dây đèn trang trí từ quả cầu cũ",
@@ -109,7 +120,7 @@ IDEAS: List[Dict[str, Any]] = [
             "Lồng mỗi bóng LED vào trong một quả cầu, giữ bằng chút keo ở đế.",
             "Treo dọc rèm hoặc kệ sách.",
         ],
-        "safety": "Chỉ dùng đèn LED không nóng; lông cầu dễ cháy.",
+        "safety": "Chỉ dùng đèn LED không nóng thôi nha, lông cầu dễ cháy lắm.",
         "searches": [
             ("Cách làm", "đèn trang trí từ quả cầu lông"),
             ("Ý tưởng khác", "decor từ quả cầu lông cũ"),
@@ -118,6 +129,8 @@ IDEAS: List[Dict[str, Any]] = [
     },
     {
         "id": "pot",
+        "short": "Ống cầu thành chậu",
+        "tint": "sky",
         "material": "tube",
         "icon": "recycle-pot",
         "title": "Ống cầu thành chậu cây, hộp bút",
@@ -136,6 +149,8 @@ IDEAS: List[Dict[str, Any]] = [
     },
     {
         "id": "bracelet",
+        "short": "Vòng tay từ cước",
+        "tint": "pink",
         "material": "string",
         "icon": "recycle-bracelet",
         "title": "Vòng tay tết từ cước đứt",
@@ -146,7 +161,7 @@ IDEAS: List[Dict[str, Any]] = [
             "Tết 3 hoặc 4 sợi kiểu bím, thắt nút hai đầu.",
             "Hơ nhẹ đầu sợi cho khỏi tưa.",
         ],
-        "safety": "Hơ lửa thì người lớn làm, xa vật dễ cháy.",
+        "safety": "Hơ lửa thì để người lớn làm, tránh xa đồ dễ cháy nha.",
         "searches": [
             ("Cách làm", "làm vòng tay từ dây cước cầu lông", "cách thắt vòng tay dây đơn giản"),
             ("Ý tưởng khác", "tái chế dây cước vợt cầu lông", "4 kiểu thắt vòng tay handmade đơn giản"),
@@ -155,6 +170,8 @@ IDEAS: List[Dict[str, Any]] = [
     },
     {
         "id": "hanger",
+        "short": "Dây treo chậu cây",
+        "tint": "mint",
         "material": "string",
         "icon": "recycle-hanger",
         "title": "Dây treo chậu cây từ cước cũ",
@@ -173,6 +190,8 @@ IDEAS: List[Dict[str, Any]] = [
     },
     {
         "id": "give",
+        "short": "Còn đánh được thì tặng",
+        "tint": "pink",
         "material": "",
         "icon": "recycle-heart",
         "kicker": "Còn đánh được",
@@ -218,6 +237,10 @@ def ideas(today: date) -> List[Dict[str, Any]]:
                 "icon": idea["icon"],
                 "kicker": idea.get("kicker") or " · ".join(parts),
                 "title": idea["title"],
+                "short": idea["short"],
+                "tint": idea["tint"],
+                "time": idea.get("time", ""),
+                "needs": [n.strip()[:1].upper() + n.strip()[1:] for n in idea.get("needs", "").split(",") if n.strip()],
                 "line": idea.get("line") or (f"Cần: {idea['needs']}" if idea.get("needs") else ""),
                 "steps": list(idea["steps"]),
                 "safety": idea.get("safety", ""),

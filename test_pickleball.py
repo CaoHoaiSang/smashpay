@@ -39,7 +39,7 @@ class ScoreboardRulesTest(unittest.TestCase):
         for word in ("fetch(", "XMLHttpRequest", "localStorage", "sendBeacon"):
             self.assertNotIn(word, text, word)
         index = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertLess(index.index("pickleball.js"), index.index("/static/app.js"))
+        self.assertLess(index.index("pickleball.js"), index.index('<script src="/static/app.js'))
 
 
 class PureRulesTest(unittest.TestCase):

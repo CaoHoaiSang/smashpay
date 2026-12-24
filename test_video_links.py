@@ -51,14 +51,24 @@ class VideoButtonsTest(unittest.TestCase):
 
     def test_more_is_searched_where_searching_works(self):
         phone, desktop = self.html(PHONE, self.drill()), self.html(DESKTOP, self.drill())
-        self.assertIn("Tìm thêm trên YouTube", phone)
+        self.assertIn("Tìm trên YouTube", phone)
         self.assertNotIn("tiktok.com/search", phone)
-        self.assertIn("Tìm thêm trên TikTok", desktop)
+        self.assertIn("Tìm trên TikTok", desktop)
         self.assertIn("tiktok.com/search/video?q=", desktop)
+
+    def test_one_button_shows_the_rest_wait_behind_another(self):
+        """25/12/2026, the owner: why so many buttons? One video, "Video khác" opens the rest."""
+        page = self.html(PHONE, self.drill())
+        shown, hidden = page.split('<div class="vd-more hidden">')
+        self.assertEqual(shown.count("<a "), 1)
+        self.assertIn("Xem video TikTok", shown)
+        self.assertIn("data-more-videos", shown)
+        self.assertEqual(hidden.count("<a "), 3)
+        self.assertNotIn("♪", page)  # nothing that looks like TikTok's logo: it needs their permission
 
     def test_the_owners_pin_is_the_main_button(self):
         page = self.html(PHONE, self.drill(tiktok_chosen=True, tiktok="https://vt.tiktok.com/ZSpin/"))
-        self.assertIn("vt.tiktok.com/ZSpin", re.search(r'class="btn btn-xs coach-tiktok" href="([^"]+)"', page).group(1))
+        self.assertIn("vt.tiktok.com/ZSpin", re.search(r'class="vd-main" href="([^"]+)"', page).group(1))
 
 
 class ChosenVideosTest(unittest.TestCase):
@@ -99,7 +109,7 @@ class LinkFormTest(unittest.TestCase):
 class AdvisorButtonsTest(unittest.TestCase):
     def test_compare_asks_which_racket_right_there(self):
         self.assertIn("So với cây nào?", ADVISOR)
-        self.assertIn("data-adv-with", ADVISOR)
+        self.assertIn("data-av-with", ADVISOR)
         # The old way (one chosen, a hint hidden behind the tab bar) does not come back.
         self.assertNotIn("Đang so sánh", ADVISOR)
         self.assertNotIn("adv-compare-hint", ADVISOR)
@@ -107,6 +117,31 @@ class AdvisorButtonsTest(unittest.TestCase):
     def test_no_photo_means_a_way_to_see_one(self):
         self.assertIn("Xem ảnh thật", ADVISOR)
         self.assertTrue(re.search(r"google\.com/search\?tbm=isch", ADVISOR))
+
+
+class PagesNotPopupsTest(unittest.TestCase):
+    """25/12/2026, the owner: too many popups. Tư vấn and Tái chế are pages of Khám phá."""
+
+    INDEX = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+
+    def test_the_advisor_is_not_a_popup(self):
+        self.assertNotIn("modal-advisor", self.INDEX + APP + ADVISOR)
+        self.assertIn('id="discover-page"', self.INDEX)
+        self.assertIn("window.openDiscoverPage(", ADVISOR)
+
+    def test_back_leaves_the_page_and_returns_to_the_sheet_it_came_from(self):
+        for kind in ("dpage", "advisor"):
+            self.assertIn(f'layer.kind === "{kind}"', APP)
+            self.assertIn(f'pushLayer({{ kind: "{kind}" }})', APP)
+        back = js_function(APP, "returnFromAdvisor")
+        self.assertIn("setTimeout(() => from.sheets.forEach", back)
+
+    def test_every_idea_has_its_card(self):
+        tints = set(re.findall(r"^\.rc-([a-z]+) \{ --a:", (ROOT / "static" / "theme.css").read_text(encoding="utf-8"), re.M))
+        for idea in recycle.ideas(date(2026, 12, 24)):
+            self.assertIn(idea["tint"], tints, idea["id"])
+            self.assertLessEqual(len(idea["short"]), 26, idea["short"])
+            self.assertIn(f"{idea['id']}: [", APP[APP.index("const RC_PIC") : APP.index("const RC_SAYS")])
 
 
 class StartupTablesTest(unittest.TestCase):
