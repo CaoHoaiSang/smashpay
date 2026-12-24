@@ -172,8 +172,9 @@ def test_only_a_host_changes_the_receiving_account_and_it_is_logged():
         assert client.put(f"/api/members/{hoang['id']}", headers=_auth(member), json={"name": "Hoàng", **BANK, "bank_id": "TCB"}).status_code == 403
         assert client.get("/api/members", headers=_auth(token)).json()[0]["account_no"] == "0123456789"
 
-        # The same device still renames a member when the account is sent back unchanged.
-        renamed = client.put(f"/api/members/{hoang['id']}", headers=_auth(member), json={"name": "Hoàng Anh", **BANK})
+        # Nor rename the one who receives money: people check that name against their bank app.
+        assert client.put(f"/api/members/{hoang['id']}", headers=_auth(member), json={"name": "Hoàng Anh", **BANK}).status_code == 403
+        renamed = client.put(f"/api/members/{hoang['id']}", headers=_auth(token), json={"name": "Hoàng Anh", **BANK})
         assert renamed.status_code == 200 and renamed.json()["name"] == "Hoàng Anh"
 
         # The app re-types the holder's name without accents on every save: not a change.

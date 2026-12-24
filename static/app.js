@@ -6368,7 +6368,7 @@ function renderSessionFund() {
         </div>
       </div>
       ${
-        !st.outdated && f.outlook && f.outlook.low && f.outlook.avg_session_cost
+        !st.outdated && !f.private_view && f.outlook && f.outlook.low && f.outlook.avg_session_cost
           ? `<div class="fund-low fund-low-session" role="status">
               ${iconImg("piggy")}
               <div class="fund-low-text">
@@ -20884,7 +20884,23 @@ function floatToPcm16(samples) {
   return pcm;
 }
 
+function voiceServerOn() {
+  return state.monetization?.features?.voice_server === true;
+}
+
+function voiceElsewhereText() {
+  return isIosDevice() && isHomeScreenApp()
+    ? "App ngoài màn hình chính chưa nghe được điểm. Mở SmashPay bằng Safari để đọc điểm nhé."
+    : "Trình duyệt này chưa nghe được điểm. Mở SmashPay bằng Chrome hoặc Safari để đọc điểm nhé.";
+}
+
 function startRecorderFallback(stream) {
+  if (!voiceServerOn()) {
+    stream.getTracks().forEach((track) => track.stop());
+    stopVoiceListening();
+    showToast(voiceElsewhereText(), "info");
+    return;
+  }
   const ctx = getScoreAudioCtx();
   if (!ctx) {
     alert("Máy không mở được micro trong ứng dụng này.");
@@ -20977,6 +20993,12 @@ async function toggleVoiceListening() {
   if (scoreVoiceState.isListening) {
     stopVoiceListening();
     showToast("Đã tắt nhận diện giọng nói qua Micro.");
+    return;
+  }
+  // The app on an iPhone's home screen cannot listen by itself; sending the recording through our
+  // server is behind a switch (voice_server, 22/12/2026), so say where it works before asking.
+  if (shouldRecordForSpeech() && !voiceServerOn()) {
+    showToast(voiceElsewhereText(), "info");
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -30030,7 +30052,22 @@ function memberBankLockHtml(m) {
         <small>${loginAvailable() ? "Là tên của bạn? Đăng nhập rồi nhận tên này ở Nhóm → Cài đặt để tự giữ số của mình." : "Nhờ host sửa giúp nhé."}</small></div>`,
     };
   }
+  // 22/12/2026: a Phó nhóm adds the first account of a name; one already there is changed by the
+  // Trưởng nhóm or by the person (the server lets the Phó nhóm fix their own typo for a day).
+  if (m && m.account_no && !state.group?.is_leader && !freshOwnBankEntry(m)) {
+    return {
+      locked: true,
+      html: `${iconImg("key")}<div><strong>Số tài khoản đã có: chỉ Trưởng nhóm thay được</strong>
+        <small>Hoặc chính ${escapeHtml(m.name)} sau khi đăng nhập và nhận tên này.</small></div>`,
+    };
+  }
   return { locked: false, html: "" };
+}
+
+function freshOwnBankEntry(m) {
+  if (Number(m.bank_first) !== 1 || Number(m.bank_changed_deputy) !== 1 || !m.bank_changed_at) return false;
+  const when = new Date(String(m.bank_changed_at).replace(" ", "T") + "+07:00");
+  return !Number.isNaN(when.getTime()) && Date.now() - when.getTime() < 86400000;
 }
 
 function applyMemberBankLock(m) {

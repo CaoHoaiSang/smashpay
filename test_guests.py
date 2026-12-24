@@ -13,6 +13,12 @@ from database import db_cursor
 from main import app
 
 
+def _paid_on(settlement_id, when):
+    """The server stamps its own clock when a transfer is marked; these tests need past days."""
+    with db_cursor() as cur:
+        cur.execute("UPDATE settlements SET paid_at = ? WHERE id = ?", (when, settlement_id))
+
+
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
@@ -54,7 +60,8 @@ def test_guest_book_counts_visits_payments_and_stays_with_the_host():
         # Mai pays the first evening the next day; Tú never pays.
         for st in first["settlements"]:
             if st["from_member_id"] == mai:
-                client.patch(f"/api/settlements/{st['id']}", headers=_auth(owner), json={"is_paid": True, "paid_at": "2026-12-02T12:00:00Z"})
+                client.patch(f"/api/settlements/{st['id']}", headers=_auth(owner), json={"is_paid": True})
+                _paid_on(st["id"], "2026-12-02T12:00:00Z")
         member = _member_token(client, owner, group["invite_code"], "Máy Lan")
         assert client.get("/api/guests", headers=_auth(member)).status_code == 403
         assert client.put(f"/api/guests/{mai}", headers=_auth(member), json={"contact": "0912345678"}).status_code == 403
@@ -91,7 +98,8 @@ def test_invite_list_and_the_open_sheet(monkeypatch):
         old = client.post("/api/members", headers=_auth(owner), json={"name": "Cũ", "is_regular": False}).json()["id"]
         full = _session(client, owner, "2026-12-03", [host, ha], host)
         for st in full["settlements"]:
-            client.patch(f"/api/settlements/{st['id']}", headers=_auth(owner), json={"is_paid": True, "paid_at": "2026-12-03T14:00:00Z"})
+            client.patch(f"/api/settlements/{st['id']}", headers=_auth(owner), json={"is_paid": True})
+            _paid_on(st["id"], "2026-12-03T14:00:00Z")
         _session(client, owner, "2026-01-05", [host, old], host)
         res = client.post("/api/signups", headers=_auth(owner), json={"title": "Cầu thứ 7", "date": (date.today() + timedelta(days=7)).isoformat(), "time": "19:00", "slots": 8})
         assert res.status_code in (200, 201), res.text

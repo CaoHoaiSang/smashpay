@@ -23,6 +23,7 @@ from fastapi import HTTPException
 
 from monetization import VN_TZ, today_vn
 
+PLAN_DAYS = 60
 LOCK_DAYS = 7
 UNLOCK_HOURS = 24
 AUTO_ACTOR = "Tự tính lại"
@@ -53,6 +54,10 @@ def is_locked(session: Mapping[str, Any]) -> bool:
             days.append(date.fromisoformat(str(session[key] or "")[:10]) if key in keys else None)
         except ValueError:
             days.append(None)
+    if days[0] and days[1]:
+        # Soát 22/12/2026 (A16): an evening is planned at most PLAN_DAYS ahead; a later day typed
+        # in would have kept its money open for ever.
+        days[0] = min(days[0], days[1] + timedelta(days=PLAN_DAYS))
     known = [d for d in days if d]
     if not known or max(known) >= today_vn() - timedelta(days=LOCK_DAYS):
         return False

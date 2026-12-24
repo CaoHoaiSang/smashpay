@@ -1,6 +1,7 @@
 """Members of a group."""
 
 import json
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -108,6 +109,12 @@ def _bank_change(
                     detail=f"{name} đang là {role}: chỉ Trưởng nhóm đổi được số tài khoản nhận tiền của {name} "
                     f"(hoặc chính {name} sau khi đăng nhập và nhận tên).",
                 )
+            if old[1] and not _own_fresh_entry(cur, member_id, actor_of(access)):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"{name} đã có số tài khoản: chỉ Trưởng nhóm thay hoặc xoá được "
+                    f"(hoặc chính {name} sau khi đăng nhập và nhận tên).",
+                )
         actor = actor_of(access)
     if not old[1]:
         line = f"Thêm tài khoản nhận tiền cho {name}: {_bank_text(new)}"
@@ -117,6 +124,29 @@ def _bank_change(
         line = f"Đổi tài khoản nhận tiền của {name}: {_bank_text(old)} → {_bank_text(new)}"
     add_log(cur, group_id, None, "Tài khoản nhận tiền", now_vn_text()[:10], actor, [line])
     return actor
+
+
+def _own_fresh_entry(cur, member_id: int, actor: str) -> bool:
+    """A Phó nhóm fixes a typo in the first account they typed themselves, within a day. Any other
+    account already there is changed by the Trưởng nhóm or by the person (22/12/2026)."""
+    cur.execute("SELECT bank_changed_at, bank_changed_by, bank_first, bank_changed_deputy FROM members WHERE id = ?", (member_id,))
+    row = cur.fetchone()
+    if not row or not int(row["bank_first"] or 0) or not int(row["bank_changed_deputy"] or 0) or row["bank_changed_by"] != actor:
+        return False
+    try:
+        typed = datetime.fromisoformat(str(row["bank_changed_at"]))
+    except ValueError:
+        return False
+    return datetime.fromisoformat(now_vn_text()) - typed <= timedelta(days=1)
+
+
+def _guard_rename(cur, access: Dict[str, Any], member_id: int, old: str, new: str, account_no: str) -> None:
+    """People compare the name in the app with the name their bank shows, so the name of someone
+    who receives money is not a member phone's to change (A43). The rename is logged."""
+    if new == old or not account_no:
+        return
+    ensure_host(access, f"{old} đang nhận tiền qua số tài khoản trong nhóm: chỉ Trưởng nhóm, Phó nhóm đổi được tên này.")
+    add_log(cur, int(access["group_id"]), None, "Đổi tên thành viên", now_vn_text()[:10], actor_of(access), [f"{old} → {new}"])
 
 
 def _money_role(cur, group_id: int, member_id: int) -> str:
@@ -195,10 +225,13 @@ def update_member(member_id: int, payload: MemberIn, request: Request, access: D
         if default_payer is not None:
             _assert_members_in_group(cur, [default_payer], access["group_id"])
         cur.execute(
-            "SELECT bank_id, account_no, account_name FROM members WHERE id = ? AND group_id = ?",
+            "SELECT name, bank_id, account_no, account_name FROM members WHERE id = ? AND group_id = ?",
             (member_id, access["group_id"]),
         )
         saved = cur.fetchone()
+        claim = name_claims.approved_for_member(cur, int(access["group_id"]), member_id)
+        if not (claim and login_account_id(request) == claim["account_id"]):
+            _guard_rename(cur, access, member_id, saved["name"], payload.name.strip(), saved["account_no"])
         bank_changed = _bank_change(
             cur,
             access,

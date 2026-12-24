@@ -44,7 +44,8 @@ def _contact() -> str:
 
 @router.get("/quyen-rieng-tu", response_class=HTMLResponse, include_in_schema=False)
 def privacy(request: Request):
-    return HTMLResponse(privacy_page(_base(request), _contact()), headers=CACHE)
+    on = {"voice_server"} if feature_on("voice_server") else set()
+    return HTMLResponse(privacy_page(_base(request), _contact(), on=on), headers=CACHE)
 
 
 @router.get("/dieu-khoan", response_class=HTMLResponse, include_in_schema=False)

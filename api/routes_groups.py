@@ -916,6 +916,15 @@ _BACKUP_SECRET_COLUMNS = (
     "checkin_secret",  # makes the 30-second check-in codes
     "passport_account",  # which logged-in account a guest is (Hộ chiếu trình độ)
     "hr_token",  # gói doanh nghiệp: HR's read-only report link
+    # Soát 22/12/2026: a Phó nhóm may download the backup, and the owner code makes whoever types
+    # it a Trưởng nhóm. The public links open without joining the group, so they stay out too.
+    "owner_code",
+    "pay_token",
+    "checkin_token",
+    "share_token",
+    "keo_token",
+    "ref_token",
+    "token",  # signups, open_tours (access_tokens and the account tables come out empty)
 )
 
 

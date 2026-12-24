@@ -9,6 +9,8 @@ from monetization import MAX_AD_PACKAGES, MAX_AFFILIATES
 # Trình độ theo thang các nhóm hay dùng khi tuyển vãng lai, từ yếu tới khá.
 LEVEL_SCALE = ("Y", "TBY", "TB", "TB+", "TBK", "K")
 LevelCode = Literal["", "Y", "TBY", "TB", "TB+", "TBK", "K"]
+# Soát 22/12/2026 (A57): no court evening costs more; a zero too many is refused, not shared out.
+MAX_COST = 100_000_000
 Gender = Literal["", "m", "f"]
 
 
@@ -25,7 +27,7 @@ class MemberIn(BaseModel):
 class SessionCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     played_at: str = Field(..., min_length=4, max_length=30)
-    parking_fee: int = Field(default=5000, ge=0)
+    parking_fee: int = Field(default=5000, ge=0, le=MAX_COST)
     guest_fee: int = Field(default=0, ge=0, le=10_000_000)
     guest_fee_female: int = Field(default=0, ge=0, le=10_000_000)  # 0 = same price as guest_fee
     notes: str = Field(default="", max_length=500)
@@ -46,7 +48,7 @@ class TemplateFlag(BaseModel):
 class SessionUpdate(BaseModel):
     title: Optional[str] = Field(default=None, min_length=1, max_length=120)
     played_at: Optional[str] = Field(default=None, min_length=4, max_length=30)
-    parking_fee: Optional[int] = Field(default=None, ge=0)
+    parking_fee: Optional[int] = Field(default=None, ge=0, le=MAX_COST)
     guest_fee: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     guest_fee_female: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     notes: Optional[str] = Field(default=None, max_length=500)
@@ -67,7 +69,7 @@ class ParticipantPayerUpdate(BaseModel):
 
 class ExpenseItemIn(BaseModel):
     item_name: str = Field(default="", max_length=120)
-    amount: int = Field(default=0, ge=0)
+    amount: int = Field(default=0, ge=0, le=MAX_COST)
     pricing_mode: str = Field(default="per_person", pattern="^(per_person|split_total)$")
     participant_ids: List[int] = Field(default_factory=list)
 
@@ -77,9 +79,9 @@ class ExpenseIn(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     split_type: str = Field(..., pattern="^(equal_split|parking|itemized)$")
     payer_id: Optional[int] = None
-    total_amount: int = Field(default=0, ge=0)
+    total_amount: int = Field(default=0, ge=0, le=MAX_COST)
     parking_mode: Optional[str] = Field(default=None, pattern="^(separate_payer|included_in_court)$")
-    unit_fee: int = Field(default=5000, ge=0)
+    unit_fee: int = Field(default=5000, ge=0, le=MAX_COST)
     participant_ids: List[int] = Field(default_factory=list)
     items: List[ExpenseItemIn] = Field(default_factory=list)
     base_updated_at: Optional[str] = None
@@ -87,7 +89,7 @@ class ExpenseIn(BaseModel):
 
 class SettlementToggle(BaseModel):
     is_paid: bool
-    paid_at: Optional[str] = None
+    paid_at: Optional[str] = None  # older apps send it; the server's own clock is what is kept (A56)
     # 8.1: what the fund holder actually received, when it differs from the amount.
     received: Optional[int] = Field(default=None, ge=0, le=100_000_000)
     # 19/12/2026 (R3): taking a mark back says why: not_arrived / wrong_person / other (+ note).
@@ -484,6 +486,7 @@ class FeaturesConfigIn(BaseModel):
     company_plan: bool = False  # đợt 3: gói doanh nghiệp, chờ xuất hoá đơn
     support_chat: bool = False  # Hỏi Bông (22/12/2026)
     bong_pet: bool = False  # Bông dạo chơi (22/12/2026)
+    voice_server: bool = False  # nhập điểm bằng giọng nói qua máy chủ (22/12/2026)
     deeplink_template: str = Field(default="", max_length=300)
 
 

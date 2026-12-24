@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.deps import reset_limiters
-from database import init_db
+from database import db_cursor, init_db
 from main import app
 from monetization import today_vn
 
@@ -162,7 +162,9 @@ def test_year_story_cards_fastest_payer_and_companions():
             full = client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()
             for st in full["settlements"]:
                 paid_at = f"{day}T13:00:00Z"  # 20:00 the same evening in Vietnam
-                res = client.patch(f"/api/settlements/{st['id']}", headers=_auth(token), json={"is_paid": True, "paid_at": paid_at})
+                res = client.patch(f"/api/settlements/{st['id']}", headers=_auth(token), json={"is_paid": True})
+                with db_cursor() as cur:  # the server stamps its own clock (22/12/2026)
+                    cur.execute("UPDATE settlements SET paid_at = ? WHERE id = ?", (paid_at, st["id"]))
                 assert res.status_code == 200, res.text
         story = client.get(f"/api/group/recap?period={today.year}", headers=_auth(token)).json()["story"]
         fast = story["fastest_payer"]

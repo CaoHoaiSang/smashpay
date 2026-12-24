@@ -300,7 +300,15 @@ def _contact_html(contact_email: str) -> str:
     return "Gửi câu hỏi về quyền riêng tư qua email hỗ trợ hiện trên màn hình đăng nhập Google của SmashPay."
 
 
-def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] = SERVER_LINKS, path: str = "/quyen-rieng-tu") -> str:
+def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] = SERVER_LINKS, path: str = "/quyen-rieng-tu",
+                 on: Iterable[str] = ()) -> str:
+    """`on` = the switches that are on: a sentence about the voice recordings appears only while
+    they really pass through the server (22/12/2026)."""
+    voice = (
+        "<li><strong>Google:</strong> khi bạn đọc điểm bằng giọng nói trong app đã cài ra màn hình chính của iPhone, đoạn ghi âm đi qua máy chủ SmashPay tới Google để đổi thành chữ. SmashPay không lưu đoạn ghi âm.</li>\n"
+        if "voice_server" in set(on)
+        else ""
+    )
     body = f"""
 <h1>Chính sách quyền riêng tư</h1>
 <p class="lead">SmashPay là ứng dụng miễn phí giúp nhóm cầu lông chia tiền sân, cầu sau mỗi buổi. Trang này nói rõ SmashPay lưu gì, dùng để làm gì, ai xem được và cách xoá. Cập nhật {LEGAL_UPDATED}.</p>
@@ -335,15 +343,15 @@ def privacy_page(base_url: str, contact_email: str = "", links: Dict[str, str] =
 <h2>Ai xem được</h2>
 <ul>
 <li>Máy đã vào nhóm (có mã mời) xem được dữ liệu của nhóm đó. Một số thông tin chỉ chủ nhóm thấy, như số điện thoại khách và sổ hủy muộn.</li>
-<li>Link công khai (ghi tên, trả tiền, giải đấu, sổ quỹ) chỉ hiện phần cần thiết. Link trả tiền và sổ quỹ chỉ hiện phần của người đã chọn tên trên máy đó.</li>
+<li>Link công khai (ghi tên, trả tiền, giải đấu, sổ quỹ) chỉ hiện phần cần thiết, không có danh sách ai chưa trả. Ai có link trả tiền cũng chọn được một tên trong buổi để xem tên đó phải chuyển bao nhiêu và chuyển tới số tài khoản nào, nên chỉ gửi link trong nhóm của bạn. Ở sổ quỹ, mỗi tên chỉ mở được trên một máy.</li>
 </ul>
 <h2>Dịch vụ bên ngoài SmashPay dùng</h2>
 <ul>
 <li><strong>Botkeep:</strong> máy chủ chạy SmashPay và lưu cơ sở dữ liệu.</li>
 <li><strong>Mã VietQR</strong> do chính SmashPay vẽ trên máy bạn, không gửi số tài khoản đi đâu. Chỉ khi bạn bấm nút mở app ngân hàng, trang chuyển tiếp của VietQR (dl.vietqr.io, Công ty Casso) mới nhận ngân hàng, số tài khoản, số tiền và nội dung để mở đúng app. Logo các app ngân hàng tải từ cdn.vietqr.io.</li>
 <li><strong>Zalo, Facebook, Google:</strong> chỉ khi bạn chọn đăng nhập bằng họ.</li>
-<li><strong>Google:</strong> nhận đoạn ghi âm khi bạn dùng nhập điểm bằng giọng nói trên Bảng điểm.</li>
-<li><strong>Dịch vụ thông báo của trình duyệt</strong> (Google, Mozilla, Apple, Microsoft): khi bạn bật báo.</li>
+<li><strong>Nhập điểm bằng giọng nói</strong> (chỉ khi bạn bấm micro trên Bảng điểm): trình duyệt của bạn tự đổi giọng nói thành chữ, thường bằng dịch vụ của Google (Chrome) hoặc Apple (Safari). SmashPay chỉ nhận chữ ngay trên máy bạn, không nhận và không lưu đoạn ghi âm.</li>
+{voice}<li><strong>Dịch vụ thông báo của trình duyệt</strong> (Google, Mozilla, Apple, Microsoft): khi bạn bật báo.</li>
 <li><strong>SePay:</strong> khi chủ nhóm tự kết nối tài khoản của mình. SePay thấy mọi giao dịch của tài khoản đã kết nối, nên app khuyên dùng một tài khoản riêng cho tiền nhóm.</li>
 <li><strong>Google Gemini</strong> (khi chủ web bật): máy chủ SmashPay hỏi Gemini về sản phẩm cầu lông mới trên trang của các hãng, để mục Tư vấn có mẫu mới. Chỉ gửi nội dung trang sản phẩm, không bao giờ gửi dữ liệu của bạn, nhóm hay người chơi.</li>
 <li><strong>Nhà phân phối mua chung cầu</strong> (khi chủ web mở một đợt, có nhãn “Đối tác”): nhận tên, số điện thoại người nhận, sân, ngày và số ống của đơn đã đồng ý gửi. Nhóm trả tiền thẳng cho nhà phân phối khi nhận cầu.</li>

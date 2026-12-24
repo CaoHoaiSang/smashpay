@@ -150,12 +150,12 @@ def test_a_phone_that_only_picked_a_name_cannot_say_yes_for_that_person():
         client.post("/api/fund/me", headers=_auth(holder, holder_key), json={"member_id": ids["Hoàng"], "device_key": holder_key})
         client.post("/api/fund/me", headers=_auth(other, tu_key), json={"member_id": ids["Tú"], "device_key": tu_key})
         client.post(f"/api/fund/viewers/{ids['Hoàng']}/vouch", headers=_auth(owner))
-        res = client.post("/api/fund/entries", headers=_auth(holder, holder_key), json={"member_id": ids["Tú"], "amount": 200000, "kind": "withdraw", "note": "rút"})
+        res = client.post("/api/fund/entries", headers=_auth(holder, holder_key), json={"member_id": ids["Tú"], "amount": 200000, "kind": "deposit", "note": "nộp"})
         assert res.status_code == 201, res.text
         eid = max(h["id"] for h in res.json()["history"] if h.get("id"))
         res = client.post(f"/api/fund/entries/{eid}/confirm", headers=_auth(other, tu_key))
         assert res.status_code == 403 and "chưa chắc máy này là của Tú" in res.json()["detail"]
-        assert client.post(f"/api/fund/entries/{eid}/dispute", headers=_auth(other, tu_key), json={"amount": 0, "note": "không rút"}).status_code == 200
+        assert client.post(f"/api/fund/entries/{eid}/dispute", headers=_auth(other, tu_key), json={"amount": 0, "note": "chưa nộp"}).status_code == 200
         with db_cursor() as cur:
             assert fund_confirm.member_device_trusted(cur, created["group"]["id"], tu_key, None, ids["Tú"]) is False
 

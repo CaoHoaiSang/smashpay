@@ -614,7 +614,7 @@ def test_affiliate_images_accept_https_or_own_static_files_only(monkeypatch):
 
         good = _full_config(
             affiliates=[
-                {"id": "a", "title": "Ảnh thật", "url": "https://s.shopee.vn/a", "image_url": "https://down-vn.img.susercontent.com/file/x.jpg"},
+                {"id": "a", "title": "Ảnh thật", "url": "https://s.shopee.vn/a", "image_url": "https://anh.example.com/file/x.jpg"},
                 {"id": "b", "title": "Hình có sẵn", "url": "https://s.shopee.vn/b", "image_url": "/static/img/aff/racket.svg"},
                 {"id": "c", "title": "Không hình", "url": "https://s.shopee.vn/c"},
             ]
@@ -622,11 +622,12 @@ def test_affiliate_images_accept_https_or_own_static_files_only(monkeypatch):
         saved = client.put("/api/admin/monetization", headers=ADMIN, json=good)
         assert saved.status_code == 200, saved.text
         assert [a["image_url"] for a in saved.json()["public"]["affiliates"]] == [
-            "https://down-vn.img.susercontent.com/file/x.jpg",
+            "https://anh.example.com/file/x.jpg",
             "/static/img/aff/racket.svg",
             "",
         ]
-        for bad in ("javascript:alert(1)", "data:image/svg+xml,<svg>", "/static/img/../../data/badminton.db", "/etc/passwd"):
+        # The last one: pictures on Shopee are not ours to use (AGENTS.md 4.6).
+        for bad in ("javascript:alert(1)", "data:image/svg+xml,<svg>", "/static/img/../../data/badminton.db", "/etc/passwd", "https://down-vn.img.susercontent.com/file/x.jpg"):
             cfg = _full_config(affiliates=[{"id": "x", "title": "X", "url": "https://s.shopee.vn/x", "image_url": bad}])
             assert client.put("/api/admin/monetization", headers=ADMIN, json=cfg).status_code == 400, bad
 
@@ -1037,6 +1038,7 @@ def test_gated_features_stay_off_until_the_owner_switches_them_on(monkeypatch):
             "company_plan": False,
             "support_chat": False,
             "bong_pet": False,
+            "voice_server": False,
         }
         assert not any(monetization.feature_on(k) for k in monetization.FEATURE_SWITCHES)
         # Every switch must survive the round trip: one missing in schemas.py saves "OK" and stays off.

@@ -10,7 +10,7 @@ The cash therefore always equals the sum of all member balances.
 """
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -578,6 +578,7 @@ def add_fund_entry(payload: FundEntryIn, background: BackgroundTasks, access: Di
     with db_cursor() as cur:
         w = fund_confirm.ensure_writer(cur, access)
         person = _member(cur, payload.member_id, group_id)
+        _check_entry(cur, group_id, payload, person["name"])
         amount = payload.amount if payload.kind == "deposit" else -payload.amount
         cur.execute(
             """
@@ -599,6 +600,32 @@ def add_fund_entry(payload: FundEntryIn, background: BackgroundTasks, access: Di
         record_monetization_event(cur, "fund_entry", payload.kind, group_id=group_id)
         add_log(cur, group_id, None, "Quỹ nhóm", payload.entry_date or today_vn().isoformat(), actor_of(access), [fund_line("Ghi", payload.kind, person["name"], payload.amount, payload.note)])
         return _overview(cur, access)
+
+
+def _check_entry(cur, group_id: int, payload: FundEntryIn, name: str) -> None:
+    """Soát 22/12/2026 (B10): a day that has not come, or taking out more than there is. Paying a
+    person back their own balance stays possible when the treasurer has fronted the money."""
+    if payload.entry_date:
+        try:
+            day = date.fromisoformat(payload.entry_date)
+        except ValueError:
+            day = None
+        # One day of slack: the phone's clock may be ahead of Vietnam's date.
+        if day is None or not date(2000, 1, 1) <= day <= today_vn() + timedelta(days=1):
+            raise HTTPException(status_code=400, detail="Ngày ghi quỹ chưa đúng: chọn hôm nay hoặc một ngày đã qua.")
+    if payload.kind != "withdraw":
+        return
+    cur.execute(
+        "SELECT COALESCE(SUM(amount), 0) AS cash, COALESCE(SUM(CASE WHEN member_id = ? THEN amount ELSE 0 END), 0) AS own "
+        "FROM fund_entries WHERE group_id = ?",
+        (payload.member_id, group_id),
+    )
+    row = cur.fetchone()
+    cash, own = int(row["cash"]), int(row["own"])
+    if payload.amount > max(cash, own, 0):
+        held = f"{max(cash, 0):,}đ".replace(",", ".")
+        mine = f"{own:,}đ".replace(",", ".")
+        raise HTTPException(status_code=400, detail=f"Quỹ đang có {held}, số dư của {name} là {mine}, nên chưa rút được số này.")
 
 
 @router.delete("/api/fund/entries/{entry_id}")

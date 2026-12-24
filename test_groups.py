@@ -211,7 +211,7 @@ def test_groups_isolate_ledgers_and_backup():
                 headers=_auth(token_a),
                 content=b"\x00" * 100,
             ).status_code
-            == 400
+            == 403  # recordings go through the server only while voice_server is on
         )
 
     backups = list((DATA_DIR / "backups").glob("badminton-*.db"))
