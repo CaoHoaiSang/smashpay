@@ -7945,6 +7945,8 @@ html[data-theme="dark"] .sf-st.is-bad { background: rgba(255, 110, 120, 0.16); c
 .sf-ic.gr-tick { font-weight: 800; font-size: 16px; color: var(--mint-text); }
 .sf-ic.sf-warn.gr-tick { color: var(--warn-text); }
 .sf-note.gr-warn { color: var(--warn-text); }
+.gr-keep { background: var(--mint-bg); }
+.gr-keep .btn { flex: none; }
 /* D3 thẻ hỏi trên trang chủ Buổi chơi + tấm gợi ý khi đau lặp lại */
 .bd-card { margin: 4px 0 14px; padding: 14px 14px 12px; border-radius: 22px; background: var(--glass-strong, #fff); box-shadow: var(--glass-shadow); }
 .bd-card.hidden { display: none; }

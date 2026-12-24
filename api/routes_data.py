@@ -26,7 +26,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 import data_rights as dr
-from api import consents, name_claims, pay_marks
+from api import consents, gear, name_claims, pay_marks
 from api.deps import _client_ip, _optional_group_id, ensure_host, login_account_id, require_access, require_admin, require_admin_write
 from api.ledger import _load_session_full
 from api.money_log import actor_of, add_log, now_vn_text
@@ -270,6 +270,11 @@ def export_my_data(member_id: int, request: Request, access: Dict[str, Any] = De
             kinds = {"deposit": "Nộp quỹ", "withdraw": "Rút quỹ"}
             rows += [[], ["QUỸ NHÓM"], ["Ngày", "Loại", "Số tiền (đ)", "Ghi chú"]]
             rows += [[dr.vn_day(r["entry_date"]), kinds.get(r["kind"], "Trừ quỹ cho buổi"), int(r["amount"]), r["note"] or ""] for r in cur.fetchall()]
+        login = login_account_id(request)
+        things = gear.read(cur, login)["items"] if login else []
+        if things:  # kept with this login, seen by nobody else
+            rows += [[], ["TỦ ĐỒ CỦA TÔI"], ["Loại", "Tên", "Cước", "Độ căng (kg)", "Từ ngày"]]
+            rows += [[gear.KIND_NAMES[i["kind"]], i["name"], i["strings"], i["tension"] or "", dr.vn_day(i["since"])] for i in things]
         cur.execute("SELECT * FROM consents WHERE device_hash = ? ORDER BY id DESC", (device,))
         rows += [[], ["ĐỒNG Ý TRÊN MÁY NÀY"], ["Lúc", "Việc", "Trả lời", "Bản chính sách"]]
         rows += [[r["at"], dr.PURPOSES.get(r["purpose"], r["purpose"]), "Đồng ý" if r["action"] == "give" else "Rút lại", r["version"]] for r in cur.fetchall()]

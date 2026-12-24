@@ -29288,6 +29288,7 @@ const LOGIN_REASONS = {
   create: "Tạo nhóm mới cần đăng nhập để nhóm không mất khi đổi máy.",
   stats: "Đổi điện thoại vẫn giữ thành tích, điểm và tích cầu của bạn.",
   me: "Đăng nhập để có hồ sơ của bạn (ảnh, trình độ, giờ rảnh) và giữ tên, thành tích khi đổi máy. Trả tiền, ghi tên đi đánh không cần đăng nhập.",
+  gear: "Đăng nhập để Tủ đồ đi theo bạn khi đổi điện thoại. Đăng nhập xong, mở Tủ đồ và bấm “Lưu vào tài khoản”.",
   mark: "Đăng nhập rồi nhận tên của bạn trong nhóm: Trưởng nhóm duyệt một lần là máy này tự đánh dấu được tiền người khác chuyển cho bạn.",
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
   court: "Đặt sân cần đăng nhập: sân biết ai đặt, và chỉ bạn huỷ hay báo đã chuyển được.",
@@ -29342,6 +29343,7 @@ async function loadLoginState() {
   } catch (_) {}
   loginState.loaded = true;
   renderLoginUi();
+  syncGear();
 }
 
 function openLogin(reason = "account") {
@@ -29508,6 +29510,7 @@ async function answerMerge(accept) {
 
 async function logoutLogin(quiet = false) {
   if (quiet !== true && !confirm("Đăng xuất tài khoản trên máy này? Các nhóm trên máy vẫn còn như cũ.")) return;
+  await leaveGearBehind(true);
   try {
     await loginApi("/api/auth/logout", { method: "POST" });
   } catch (_) {}
@@ -29525,11 +29528,12 @@ async function logoutLogin(quiet = false) {
 
 async function deleteLoginAccount() {
   const ok = confirm(
-    "Xóa tài khoản đăng nhập? SmashPay xóa tên và mã tài khoản Zalo / Facebook / Google đã lưu. Nhóm, tên trong nhóm, tiền và trận đấu vẫn giữ nguyên; máy này vẫn ở trong các nhóm như cũ."
+    "Xóa tài khoản đăng nhập? SmashPay xóa tên và mã tài khoản Zalo / Facebook / Google đã lưu, cả hồ sơ và Tủ đồ. Nhóm, tên trong nhóm, tiền và trận đấu vẫn giữ nguyên; máy này vẫn ở trong các nhóm như cũ."
   );
   if (!ok) return;
   try {
     await loginApi("/api/account", { method: "DELETE" });
+    await leaveGearBehind(false);
     loginState.account = null;
     resetProfileCache();
     loginState.groups = [];
@@ -37505,7 +37509,8 @@ function bindScanner() {
 }
 
 // ---------- Tủ đồ của tôi + theo dõi cơ thể (19/12/2026, chủ web duyệt mẫu D2, D3) ----------
-// Both live only on this phone (localStorage). The server only answers "how many sessions did
+// Tủ đồ: logged in = kept with the account (25/12/2026, the owner; api/routes_gear.py), the phone
+// holds a copy; not logged in = this phone only. The server also answers "how many sessions did
 // this name play since a day" (GET /api/me/play) in each group saved on this phone, so a
 // reminder comes after N sessions, not after N days. Reminders show in the bell only: no push,
 // no shop link (Tư vấn is one tap away and carries its own "Link tiếp thị" label). Nothing
@@ -37557,7 +37562,114 @@ function writeLocal(key, value) {
 
 function gearData() {
   const d = readLocal(GEAR_KEY, {});
-  return { items: Array.isArray(d.items) ? d.items : [], every: d.every && typeof d.every === "object" ? d.every : {} };
+  return {
+    items: Array.isArray(d.items) ? d.items : [],
+    every: d.every && typeof d.every === "object" ? d.every : {},
+    key: String(d.key || ""), // whose account this copy belongs to; "" = written before logging in
+    rev: Number(d.rev) || 0,
+    dirty: d.dirty === true, // changed here, not on the account yet
+  };
+}
+
+// ----- the account's copy -----
+const gearCloud = { mine: null, queue: Promise.resolve() };
+
+function writeGear(change) {
+  const d = { ...gearData(), ...change };
+  writeLocal(GEAR_KEY, d.key ? { ...d, dirty: true } : d);
+  if (d.key) pushGear();
+}
+
+function takeGear(mine) {
+  gearCloud.mine = mine;
+  const every = Object.keys(mine.every || {}).length ? mine.every : gearData().every;
+  writeLocal(GEAR_KEY, { items: mine.items || [], every, key: mine.key, rev: mine.rev, dirty: false });
+}
+
+function gearChanged() {
+  renderGear();
+  renderBellBadge();
+}
+
+// One save at a time, each with the newest list. No network → "dirty" stays and the next
+// opening of the app saves it.
+function pushGear() {
+  gearCloud.queue = gearCloud.queue.then(async () => {
+    const d = gearData();
+    if (!d.dirty || !loginState.account || gearCloud.mine?.key !== d.key) return false;
+    const sent = JSON.stringify([d.items, d.every]);
+    try {
+      const res = await fetch("/api/profile/gear", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-SmashPay-App": "1" },
+        body: JSON.stringify({ items: d.items, every: d.every, rev: d.rev }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 409 && body.gear) {
+        takeGear(body.gear);
+        showToast("Tủ đồ vừa đổi ở máy khác\nXem lại rồi sửa nhé.", "info");
+        gearChanged();
+        return false;
+      }
+      if (!res.ok) return false;
+      gearCloud.mine = body;
+      const now = gearData();
+      const same = JSON.stringify([now.items, now.every]) === sent;
+      writeLocal(GEAR_KEY, { ...now, rev: body.rev, dirty: !same });
+      redrawGearRows();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  });
+  return gearCloud.queue;
+}
+
+// After logging in, and whenever the wardrobe is opened. Things written before logging in stay
+// on the phone until the person taps "Lưu vào tài khoản".
+async function syncGear() {
+  if (!loginState.account) return;
+  let mine;
+  try {
+    mine = await loginApi("/api/profile/gear", { method: "GET" });
+  } catch (_) {
+    return;
+  }
+  if (!mine.logged_in) return;
+  gearCloud.mine = mine;
+  const d = gearData();
+  if (d.key === mine.key && d.dirty) await pushGear();
+  else if (d.key || !d.items.length) takeGear(mine);
+  gearChanged();
+}
+
+function gearWaiting() {
+  const d = gearData();
+  return Boolean(loginState.account) && !d.key && d.items.length > 0;
+}
+
+async function keepGearInAccount() {
+  if (!gearCloud.mine) await syncGear();
+  const mine = gearCloud.mine;
+  const d = gearData();
+  if (!mine) return showToast("Chưa nối được máy chủ. Thử lại sau nhé.", "bad");
+  const have = new Set(mine.items.map((it) => it.id));
+  const items = [...mine.items, ...d.items.filter((it) => !have.has(it.id))];
+  if (items.length > 12) return showToast("Tủ đồ giữ tối đa 12 món. Xoá bớt rồi lưu nhé.");
+  writeLocal(GEAR_KEY, { items, every: { ...d.every, ...mine.every }, key: mine.key, rev: mine.rev, dirty: true });
+  const ok = await pushGear();
+  trackMonetizationEvent("gear", "keep");
+  gearChanged();
+  showToast(ok ? "Đã lưu vào tài khoản" : "Đã ghi trên máy, có mạng app tự lưu lên tài khoản.", ok ? "ok" : "info");
+}
+
+// Logging out takes the account's things off this phone, saving the last change first.
+async function leaveGearBehind(save) {
+  if (!gearData().key) return;
+  if (save) await pushGear();
+  localStorage.removeItem(GEAR_KEY);
+  gearCloud.mine = null;
 }
 
 function gearEvery(kind) {
@@ -37660,7 +37772,8 @@ function renderGear() {
   const { items } = gearData();
   const body = bodyData();
   box.innerHTML = `
-    <p class="pb-intro">Chỉ bạn thấy, chỉ lưu trên máy này. App đếm số buổi có tên bạn ở các nhóm trên máy để nhắc đúng lúc.</p>
+    <p class="pb-intro">${gearPlaceText()} App đếm số buổi có tên bạn ở các nhóm trên máy để nhắc đúng lúc.</p>
+    ${gearKeepHtml()}
     ${playGroups().length ? "" : `<p class="sf-note gr-warn">Chưa đếm được buổi: mở nhóm của bạn, chọn “Bạn là ai” trước.</p>`}
     <div class="sf-group">
       ${items.map(gearRowHtml).join("")}
@@ -37720,7 +37833,25 @@ function pfmGearHtml() {
       <span class="sf-lbl"><b>Tủ đồ của tôi</b><small>${escapeHtml(line.text)}</small></span><span class="sf-chev" aria-hidden="true">›</span></button></div>`;
 }
 
+function gearPlaceText() {
+  const d = gearData();
+  if (d.key && d.dirty) return "Chỉ bạn thấy. Thay đổi mới còn trên máy này, có mạng app tự lưu lên tài khoản.";
+  if (loginState.account && !gearWaiting()) return "Chỉ bạn thấy. Lưu theo tài khoản, đổi điện thoại vẫn còn.";
+  return "Chỉ bạn thấy, chỉ lưu trên máy này.";
+}
+
+function gearKeepHtml() {
+  if (gearWaiting()) {
+    return `<div class="sf-group gr-keep"><div class="sf-row"><span class="sf-lbl">${gearData().items.length} món chỉ ở máy này<small>Chưa lưu thì đổi điện thoại là mất</small></span>
+      <button type="button" class="btn btn-primary btn-xs" data-gear-keep>Lưu vào tài khoản</button></div></div>`;
+  }
+  if (loginState.account || !loginAvailable()) return "";
+  return `<div class="sf-group gr-keep"><div class="sf-row"><span class="sf-lbl">Đổi điện thoại vẫn còn?<small>Đăng nhập để tủ đồ đi theo bạn</small></span>
+    <button type="button" class="btn btn-secondary btn-xs" data-gear-login>Đăng nhập</button></div></div>`;
+}
+
 function openGear() {
+  syncGear();
   renderGear();
   openModal("modal-gear");
   trackMonetizationEvent("gear", "open");
@@ -37785,7 +37916,7 @@ function openGearItem(id) {
 }
 
 function saveGearItems(items) {
-  writeLocal(GEAR_KEY, { ...gearData(), items });
+  writeGear({ items });
 }
 
 function gearAct(act) {
@@ -37901,7 +38032,7 @@ function pickGearEvery(kind) {
       toggle: n === cur,
       run: () => {
         const d = gearData();
-        writeLocal(GEAR_KEY, { ...d, every: { ...d.every, [kind]: n } });
+        writeGear({ every: { ...d.every, [kind]: n } });
         renderGear();
         renderBellBadge();
       },
@@ -38130,6 +38261,8 @@ function onGearBodyClick(e) {
   const t = e.target;
   if (!(t instanceof Element)) return;
   if (t.closest("[data-gear-open]")) return openGear();
+  if (t.closest("[data-gear-keep]")) return void keepGearInAccount();
+  if (t.closest("[data-gear-login]")) return openLogin("gear");
   if (t.closest("[data-gear-add]")) return openGearEdit("");
   const item = t.closest("[data-gear-item]");
   if (item) return openGearItem(item.dataset.gearItem);

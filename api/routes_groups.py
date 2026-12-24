@@ -921,6 +921,7 @@ _BACKUP_EMPTY_TABLES = (
     "story_replies",
     "app_handoffs",
     "account_profiles",
+    "account_gear",
     "profile_photo_reports",
     # V6: who offered Trưởng nhóm to whom — the rows name phones by their group token.
     "leader_offers",
