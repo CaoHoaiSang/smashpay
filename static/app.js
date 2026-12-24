@@ -2877,7 +2877,7 @@ function discoverSubs() {
     { id: "dua", on: Boolean(features.open_discovery) }, // Thi đua giữa các nhóm (Đợt 9), same switch as Tìm kèo
     { id: "tin", on: true },
     { id: "tuvan", on: advisorEnabled() },
-    { id: "taiche", on: true }, // Tái chế (19/12/2026, mẫu T1–T2): ideas + ready TikTok searches, nothing sold
+    { id: "taiche", on: true }, // Tái chế (19/12/2026, mẫu T1–T2): ideas + ready video searches, nothing sold
     { id: "uu", on: !groupIsPro() && !isChildPhone() },
   ].filter((s) => s.on).map((s) => s.id);
 }
@@ -2999,7 +2999,7 @@ async function loadRecycle() {
 
 function recycleIdeaHtml(idea) {
   const open = recycleState.open === idea.id;
-  const links = idea.searches && idea.searches.length ? coachDrillLinksHtml({ searches: idea.searches, youtube: idea.searches[0].youtube }) : "";
+  const links = idea.searches && idea.searches.length ? coachDrillLinksHtml({ searches: idea.searches }) : "";
   const body = open
     ? `<div class="rc-body">
         <ol class="rc-steps">${idea.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol>
@@ -3040,7 +3040,7 @@ function renderDiscoverRecycle() {
   const pick = recycleState.material;
   const shown = ideas.filter((i) => pick === "all" || i.material === pick);
   pane.innerHTML = `
-    <p class="rc-intro">Vợt gãy, cầu hỏng đừng vội vứt — làm thành đồ kỷ niệm của nhóm. Bấm là TikTok tìm sẵn video hướng dẫn.</p>
+    <p class="rc-intro">Vợt gãy, cầu hỏng đừng vội vứt — làm thành đồ kỷ niệm của nhóm. Bấm là có video hướng dẫn tìm sẵn.</p>
     <div class="rc-chips" role="group" aria-label="Đồ cũ">${materials
       .map(
         (m) =>
@@ -19191,7 +19191,7 @@ function playerCoachHtml(d) {
         <p class="coach-why"><strong>${escapeHtml(focus.name)}:</strong> ${escapeHtml(focus.why)}</p>
         ${focus.drills.map((dr, i) => coachDrillCardHtml(dr, i)).join("")}
         ${practiceGearRowHtml(focus.id, "coach")}
-        <p class="muted small coach-foot">Không cần biết bài đó tên gì: bấm là TikTok tìm sẵn đúng tên kỹ thuật. Xem 2–3 clip ngắn, chọn người hướng dẫn chậm và rõ nhất. Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần.</p>
+        <p class="muted small coach-foot">Không cần biết bài đó tên gì: bấm là YouTube tìm sẵn đúng tên kỹ thuật. Xem 2–3 clip ngắn, chọn người hướng dẫn chậm và rõ nhất. Tập 10–15 phút trước giờ đánh hiệu quả hơn tập dồn một lần.</p>
       </div>`
     : `<p class="muted small coach-pick-hint">Chọn một phần ở trên để xem 2 bài tập ngắn kèm video.</p>`;
   const channel = training.channel
@@ -19210,26 +19210,49 @@ function playerCoachHtml(d) {
     </section>`;
 }
 
-// Ready TikTok searches for one drill: the technique's right name, so a beginner does not
-// need to know what it is called. A video the owner pinned (admin) comes first.
+// Where a ready search leads (tried on both kinds of machine, 24/12/2026). YouTube lists the
+// videos within a second or two on a phone and on a computer, so it carries the main buttons.
+// TikTok does not on a phone: /search opens an empty box, /search/video and mostly /discover
+// too end on the home feed. /discover stays for phones because it is the form the TikTok app
+// takes over on an iPhone; on a computer only /search/video works.
+function youtubeSearchUrl(query) {
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(String(query || "").trim())}&sp=EgIYAQ%253D%253D`;
+}
+
+function tiktokSearchUrl(query) {
+  const q = String(query || "").trim();
+  if (/Android|iPhone|iPod|Mobile/i.test(navigator.userAgent || "")) {
+    const words = q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
+    return `https://www.tiktok.com/discover/${encodeURIComponent(words)}`;
+  }
+  return `https://www.tiktok.com/search/video?q=${encodeURIComponent(q)}`;
+}
+
+// Ready video searches for one drill: the technique's right name, so a beginner does not need
+// to know what it is called. A video the owner pinned (admin) comes first.
 function coachDrillLinksHtml(dr) {
-  const searches = Array.isArray(dr.searches) && dr.searches.length ? dr.searches : [{ label: "Tìm video", query: "", tiktok: dr.tiktok_search || dr.tiktok }];
-  const pinned = dr.tiktok_chosen
-    ? `<a class="btn btn-xs coach-tiktok" href="${escapeHtml(dr.tiktok)}" target="_blank" rel="noopener" data-train-video="tiktok_pin">
-        <span class="coach-tiktok-mark" aria-hidden="true">♪</span> Video nhóm chọn</a>`
-    : "";
+  const searches = Array.isArray(dr.searches) ? dr.searches.filter((s) => s && s.query) : [];
+  const link = (url, kind, mark, label, primary, title) =>
+    `<a class="${primary ? "btn btn-xs coach-tiktok" : "coach-search-chip"}" href="${escapeHtml(url)}" target="_blank" rel="noopener" data-train-video="${kind}"${
+      title ? ` title="${escapeHtml(title)}"` : ""
+    }>${mark ? `<span class="${mark === "♪" ? "coach-tiktok-mark" : "coach-yt-mark"}" aria-hidden="true">${mark}</span> ` : ""}${escapeHtml(label)}</a>`;
+  const pinned = [
+    dr.tiktok_chosen ? link(dr.tiktok, "tiktok_pin", "♪", "Video nhóm chọn", true) : "",
+    dr.youtube_chosen ? link(dr.youtube, "youtube", "▶", "Video YouTube", !dr.tiktok_chosen) : "",
+  ].join("");
   const chips = searches
     .map((s, k) => {
-      const primary = k === 0 && !dr.tiktok_chosen;
-      return `<a class="${primary ? "btn btn-xs coach-tiktok" : "coach-search-chip"}" href="${escapeHtml(s.tiktok)}" target="_blank" rel="noopener" data-train-video="tiktok_${k}"${
-        s.query ? ` title="Tìm trên TikTok: ${escapeHtml(s.query)}"` : ""
-      }>${primary ? `<span class="coach-tiktok-mark" aria-hidden="true">♪</span> ` : ""}${escapeHtml(s.label)}</a>`;
+      const primary = k === 0 && !pinned;
+      return link(s.youtube || youtubeSearchUrl(s.query), "youtube", primary ? "▶" : "", s.label, primary, `Tìm trên YouTube: ${s.query}`);
     })
     .join("");
+  const tiktok = searches.length
+    ? `<a class="coach-tt" href="${escapeHtml(tiktokSearchUrl(searches[0].query))}" target="_blank" rel="noopener" data-train-video="tiktok_0">♪ TikTok</a>`
+    : "";
   return `<div class="coach-drill-links">
-      <span class="coach-search-lead">Tìm sẵn trên TikTok</span>
+      <span class="coach-search-lead">Tìm sẵn trên YouTube</span>
       ${pinned}${chips}
-      <a class="coach-yt" href="${escapeHtml(dr.youtube)}" target="_blank" rel="noopener" data-train-video="youtube">▶ ${dr.youtube_chosen ? "Video YouTube" : "YouTube"}</a>
+      ${tiktok}
     </div>`;
 }
 
@@ -37750,42 +37773,42 @@ const BODY_FEELS = [
   ["tired", "Hơi mỏi"],
   ["pain", "Đau"],
 ];
-const bodyTt = (q) => ({ tiktok: q });
+const bodyVideo = (q) => ({ video: q });
 const bodyAdv = (tab, opts = null) => ({ advisor: tab, opts });
 const BODY_TIPS = {
   elbow: [
     { icon: "racket", kicker: "Cước", tension: true, title: "Hạ độ căng 0,5–1 kg", why: "cước căng dồn nhiều lực lên khuỷu hơn", go: bodyAdv("gear", { gearKind: "strings" }) },
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động vai – khuỷu 5 phút", why: "cơ ấm thì khớp đỡ chịu lực", go: bodyTt("khởi động khuỷu tay vai cầu lông") },
+    { icon: "coach", kicker: "Trước buổi", side: "video tìm sẵn", title: "Khởi động vai – khuỷu 5 phút", why: "cơ ấm thì khớp đỡ chịu lực", go: bodyVideo("bài tập khởi động khuỷu tay") },
     { icon: "gear-elbow", kicker: "Đồ tập", side: "50–150k", title: "Đai khuỷu tay", why: "đỡ bớt lực dội lên khuỷu khi đánh", go: bodyAdv("practice", { practiceProblem: "pain" }) },
     { icon: "racket", kicker: "Khi đổi vợt", title: "Vợt nhẹ đầu, thân dẻo hơn", why: "vợt nặng đầu, thân cứng làm khuỷu chịu nhiều", go: bodyAdv("racket") },
   ],
   wrist: [
     { icon: "racket", kicker: "Cước", tension: true, title: "Hạ độ căng 0,5–1 kg", why: "cước căng làm cổ tay chịu lực dội nhiều hơn", go: bodyAdv("gear", { gearKind: "strings" }) },
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động cổ tay 5 phút", why: "cổ tay ấm thì đỡ bị căng, bị lật", go: bodyTt("khởi động cổ tay cầu lông") },
+    { icon: "coach", kicker: "Trước buổi", side: "video tìm sẵn", title: "Khởi động cổ tay 5 phút", why: "cổ tay ấm thì đỡ bị căng, bị lật", go: bodyVideo("bài khởi động cổ tay") },
     { icon: "gear-overgrip", kicker: "Đồ tập", side: "10–25k", title: "Quấn cán dày hơn nếu cán nhỏ", why: "cán nhỏ phải bóp chặt, cổ tay mỏi nhanh", go: bodyAdv("practice", { practiceProblem: "thin" }) },
-    { icon: "coach", kicker: "Kỹ thuật", side: "tìm sẵn trên TikTok", title: "Cầm vợt lỏng tay, siết lúc chạm cầu", why: "bóp chặt cán cả buổi dồn lực lên cổ tay", go: bodyTt("cách cầm vợt cầu lông thả lỏng") },
+    { icon: "coach", kicker: "Kỹ thuật", side: "video tìm sẵn", title: "Cầm vợt lỏng tay, siết lúc chạm cầu", why: "bóp chặt cán cả buổi dồn lực lên cổ tay", go: bodyVideo("cách cầm vợt cầu lông thả lỏng") },
   ],
   shoulder: [
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động vai 5 phút", why: "vai lạnh mà đập mạnh dễ bị căng", go: bodyTt("khởi động vai cầu lông") },
-    { icon: "coach", kicker: "Kỹ thuật", side: "tìm sẵn trên TikTok", title: "Đập cầu bằng cả thân người", why: "xoay hông, vai cùng lúc thì vai không phải gánh hết lực", go: bodyTt("kỹ thuật đập cầu xoay người cầu lông") },
+    { icon: "coach", kicker: "Trước buổi", side: "video tìm sẵn", title: "Khởi động vai 5 phút", why: "vai lạnh mà đập mạnh dễ bị căng", go: bodyVideo("bài khởi động vai") },
+    { icon: "coach", kicker: "Kỹ thuật", side: "video tìm sẵn", title: "Đập cầu bằng cả thân người", why: "xoay hông, vai cùng lúc thì vai không phải gánh hết lực", go: bodyVideo("kỹ thuật đập cầu xoay người cầu lông") },
     { icon: "gear-band", kicker: "Đồ tập", side: "40–120k", title: "Dây kháng lực tập vai", why: "vai khoẻ thì chịu được nhiều cú đánh cao", go: bodyAdv("practice") },
     { icon: "racket", kicker: "Khi đổi vợt", title: "Vợt nhẹ đầu, thân dẻo hơn", why: "vợt nặng đầu làm vai chịu nhiều mỗi cú đánh", go: bodyAdv("racket") },
   ],
   back: [
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động lưng – hông 5 phút", why: "lưng, hông ấm thì đỡ bị căng khi cúi cứu cầu", go: bodyTt("khởi động lưng hông trước khi chơi cầu lông") },
-    { icon: "coach", kicker: "Ngoài sân", side: "tìm sẵn trên TikTok", title: "Tập cơ bụng, cơ lưng (plank)", why: "cơ giữa thân khoẻ thì lưng đỡ phải gánh", go: bodyTt("bài tập plank cho người chơi cầu lông") },
+    { icon: "coach", kicker: "Trước buổi", side: "video tìm sẵn", title: "Khởi động lưng – hông 5 phút", why: "lưng, hông ấm thì đỡ bị căng khi cúi cứu cầu", go: bodyVideo("khởi động cầu lông") },
+    { icon: "coach", kicker: "Ngoài sân", side: "video tìm sẵn", title: "Tập cơ bụng, cơ lưng (plank)", why: "cơ giữa thân khoẻ thì lưng đỡ phải gánh", go: bodyVideo("bài tập plank cho người chơi cầu lông") },
     { icon: "gear-roller", kicker: "Đồ tập", side: "80–250k", title: "Con lăn giãn cơ", why: "giãn lưng, đùi sau buổi đỡ mỏi hôm sau", go: bodyAdv("practice") },
   ],
   knee: [
     { icon: "shoe", kicker: "Giày", title: "Giày đế êm, còn bám sân", why: "đế mòn hoặc cứng làm gối chịu lực dội nhiều hơn", go: bodyAdv("gear", { gearKind: "shoes" }) },
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động gối – đùi 5 phút", why: "cơ đùi ấm thì đỡ cho gối khi bật, khi lao lên lưới", go: bodyTt("khởi động đầu gối cầu lông") },
-    { icon: "coach", kicker: "Kỹ thuật", side: "tìm sẵn trên TikTok", title: "Lên lưới: hạ trọng tâm, gối không vượt mũi chân", why: "lao lên bằng gối thẳng dễ đau", go: bodyTt("bước chân lên lưới cầu lông đúng cách") },
+    { icon: "coach", kicker: "Trước buổi", side: "video tìm sẵn", title: "Khởi động gối – đùi 5 phút", why: "cơ đùi ấm thì đỡ cho gối khi bật, khi lao lên lưới", go: bodyVideo("bài khởi động đầu gối") },
+    { icon: "coach", kicker: "Kỹ thuật", side: "video tìm sẵn", title: "Lên lưới: hạ trọng tâm, gối không vượt mũi chân", why: "lao lên bằng gối thẳng dễ đau", go: bodyVideo("bước chân lên lưới cầu lông đúng cách") },
     { icon: "gear-insole", kicker: "Đồ tập", side: "80–200k", title: "Lót giày êm", why: "đỡ bớt lực dội lên gối khi bật nhảy", go: bodyAdv("practice") },
   ],
   ankle: [
     { icon: "shoe", kicker: "Giày", title: "Giày ôm cổ chân, đế còn bám", why: "giày trơn, lỏng dễ làm lật cổ chân", go: bodyAdv("gear", { gearKind: "shoes" }) },
-    { icon: "coach", kicker: "Trước buổi", side: "tìm sẵn trên TikTok", title: "Khởi động cổ chân 5 phút", why: "cổ chân ấm thì đỡ bị lật khi đổi hướng", go: bodyTt("khởi động cổ chân cầu lông") },
-    { icon: "coach", kicker: "Ngoài sân", side: "tìm sẵn trên TikTok", title: "Tập thăng bằng một chân", why: "cổ chân vững thì ít bị lật khi dừng gấp", go: bodyTt("bài tập thăng bằng cổ chân") },
+    { icon: "coach", kicker: "Trước buổi", side: "video tìm sẵn", title: "Khởi động cổ chân 5 phút", why: "cổ chân ấm thì đỡ bị lật khi đổi hướng", go: bodyVideo("bài tập khởi động cổ chân") },
+    { icon: "coach", kicker: "Ngoài sân", side: "video tìm sẵn", title: "Tập thăng bằng một chân", why: "cổ chân vững thì ít bị lật khi dừng gấp", go: bodyVideo("bài tập thăng bằng cổ chân") },
   ],
 };
 const bodyDraft = { day: "", feel: "", areas: [] };
@@ -37974,7 +37997,7 @@ function onGearBodyClick(e) {
   if (tip) {
     const it = bodyTips[Number(tip.dataset.bodyTip)];
     if (!it) return;
-    if (it.go.tiktok) return void window.open(`https://www.tiktok.com/search?q=${encodeURIComponent(it.go.tiktok)}`, "_blank", "noopener");
+    if (it.go.video) return void window.open(youtubeSearchUrl(it.go.video), "_blank", "noopener");
     closeModal("modal-body-tips");
     return openAdvisor("body", it.go.advisor, it.go.opts);
   }

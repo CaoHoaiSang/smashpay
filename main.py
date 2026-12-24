@@ -75,6 +75,7 @@ from api import (
     routes_signups,
     routes_tournaments,
     routes_voice,
+    tiktok_feed,
 )
 import push_notify
 from api import advisor_products, shuttle_alerts
@@ -92,6 +93,11 @@ def startup() -> None:
     init_db()
     with db_cursor() as cur:
         _prune_all_orphaned_expense_participants(cur)
+    # Made here, before anyone can ask: two phones opening at the first second after an update
+    # used to add the same column twice, and one of them got a server error.
+    with db_cursor() as cur:
+        routes_stories.ensure_tables(cur)
+        tiktok_feed.ensure_tables(cur)
     backup_db_daily()
 
 

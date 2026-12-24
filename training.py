@@ -23,7 +23,9 @@ HEAVY_GAP = 10  # a game lost by 10 points or more
 STRONGER_GAP = 30  # opponents rated this much higher on average
 MAX_NOTES = 4
 
-TIKTOK_SEARCH = "https://www.tiktok.com/search?q="
+# The Video tab: TikTok's plain /search page often answers "Đã xảy ra lỗi" on a computer, and on a
+# phone it opens an empty search box (24/12/2026). app.js tiktokSearchUrl() swaps the phone form in.
+TIKTOK_SEARCH = "https://www.tiktok.com/search/video?q="
 YOUTUBE_SEARCH = "https://www.youtube.com/results?search_query="
 YOUTUBE_SHORT_FILTER = "&sp=EgIYAQ%253D%253D"  # YouTube's "under 4 minutes" filter
 
@@ -146,7 +148,7 @@ FOCUS: List[Dict[str, Any]] = [
                 "term_en": "drive return · block",
                 "searches": [
                     ("Cách làm", "đỡ đập tạt ngang cầu lông"),
-                    ("Lỗi hay gặp", "lỗi đỡ đập trái tay cầu lông"),
+                    ("Lỗi hay gặp", "lỗi phòng thủ trái tay cầu lông"),
                     ("Video quốc tế", "badminton defence drive return smash"),
                 ],
             },
@@ -196,7 +198,7 @@ FOCUS: List[Dict[str, Any]] = [
                 "term_en": "overhead clear",
                 "searches": [
                     ("Cách làm", "cách phông cầu cao sâu cầu lông"),
-                    ("Lỗi hay gặp", "phông cầu không tới cuối sân nguyên nhân"),
+                    ("Lỗi hay gặp", "phông cầu không tới cuối sân"),
                     ("Video quốc tế", "badminton overhead clear tutorial"),
                 ],
             },
@@ -270,7 +272,7 @@ FOCUS: List[Dict[str, Any]] = [
                 "term_en": "safe shots at deuce",
                 "searches": [
                     ("Cách làm", "chiến thuật cầu lông khi điểm sát"),
-                    ("Lỗi hay gặp", "tự đánh hỏng cuối ván cầu lông cách khắc phục"),
+                    ("Lỗi hay gặp", "sửa lỗi tự đánh hỏng cầu lông"),
                     ("Video quốc tế", "badminton tactics at deuce"),
                 ],
             },
@@ -313,9 +315,8 @@ FOCUS_IDS = [f["id"] for f in FOCUS]
 DRILL_IDS = [d["id"] for f in FOCUS for d in f["drills"]]
 
 
-def search_links(query: str) -> Dict[str, str]:
-    q = quote(query)
-    return {"tiktok": TIKTOK_SEARCH + q, "youtube": YOUTUBE_SEARCH + q + YOUTUBE_SHORT_FILTER}
+def search_links(query: str, youtube_query: str = "") -> Dict[str, str]:
+    return {"tiktok": TIKTOK_SEARCH + quote(query), "youtube": YOUTUBE_SEARCH + quote(youtube_query or query) + YOUTUBE_SHORT_FILTER}
 
 
 def catalog(overrides: Optional[Dict[str, Dict[str, str]]] = None) -> List[Dict[str, Any]]:

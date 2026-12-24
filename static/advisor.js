@@ -97,7 +97,8 @@
     rendered: {},
     info: null, // GET /api/advisor/info: brands per kind, counts, new products
     openRow: null, // the result row opened in place
-    compare: [], // up to 2 racket ids side by side
+    compare: [], // the 2 racket ids side by side
+    comparing: null, // the racket whose "So với cây nào?" list is open
   };
 
   function loadAnswers() {
@@ -460,9 +461,23 @@
       : `<span class="adv-thumb is-drawn${small ? " is-small" : ""}"><img src="${escapeHtml(art)}" alt="" aria-hidden="true" /></span>`;
   }
 
+  // No photo here (a brand's photos are the brand's: they stay off until SmashPay may show
+  // them): a tap away on Google Images instead, so the shape and colours can still be seen.
+  const PHOTO_WORDS = { rackets: "vợt cầu lông", racket: "vợt cầu lông", shoes: "giày cầu lông", strings: "cước cầu lông", shuttles: "quả cầu lông" };
+
+  function photoSearchHtml(p, kind) {
+    const name = `${p.brand || ""} ${p.model || ""}`.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+    if (!name) return "";
+    const url = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${PHOTO_WORDS[kind] || PHOTO_WORDS.rackets} ${name}`)}`;
+    return `<a class="adv-seephoto" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-adv-seephoto="1">
+        <img src="/static/img/icons/picture.svg" alt="" aria-hidden="true" />
+        <span><strong>Xem ảnh thật</strong><small>Mở Google Hình ảnh</small></span><span class="sf-chev" aria-hidden="true"></span>
+      </a>`;
+  }
+
   // The big photo at the top of an open row, with whose photo it is and a link to its page.
-  function photoHtml(p) {
-    if (!hasPhoto(p)) return "";
+  function photoHtml(p, kind) {
+    if (!hasPhoto(p)) return photoSearchHtml(p, kind);
     const page = typeof p.image.page === "string" && p.image.page.startsWith("https://") ? p.image.page : "";
     return `
       <figure class="adv-photo">
@@ -494,7 +509,7 @@
           }</span>
           <span class="sf-chev" aria-hidden="true"></span>
         </button>
-        ${open ? `<div class="adv-detail">${photoHtml(p)}${opts && opts.detail ? opts.detail(p) : ""}</div>` : ""}
+        ${open ? `<div class="adv-detail">${photoHtml(p, opts && opts.kind)}${opts && opts.detail ? opts.detail(p) : ""}</div>` : ""}
       </div>`;
   }
 
@@ -584,7 +599,8 @@
       r.max_tension_lbs ? `căng tối đa ${r.max_tension_lbs} lbs` : "",
       r.arm_friendly ? "êm tay" : "",
     ].filter(Boolean);
-    const picked = adv.compare.includes(r.id);
+    const others = ((adv.result && adv.result.rackets) || []).filter((x) => x.id !== r.id);
+    const picking = adv.comparing === r.id;
     return `
       ${tags.length ? `<div class="adv-tags">${tags.map((t) => `<span>${escapeHtml(t)}</span>`).join("")}</div>` : ""}
       ${r.note && !r._noteShown ? `<p class="adv-note">${escapeHtml(r.note)}</p>` : ""}
@@ -596,21 +612,22 @@
           : ""
       }
       ${buyHtml(r)}
-      <button type="button" class="adv-compare-toggle${picked ? " is-on" : ""}" data-adv-compare="${escapeHtml(r.id)}" aria-pressed="${picked ? "true" : "false"}">${
-        picked ? "✓ Đang so sánh" : "So sánh với vợt khác"
-      }</button>`;
+      ${
+        others.length
+          ? `<button type="button" class="adv-compare-toggle${picking ? " is-on" : ""}" data-adv-compare="${escapeHtml(r.id)}" aria-expanded="${picking ? "true" : "false"}">So sánh với vợt khác<span class="sf-chev" aria-hidden="true"></span></button>
+      ${
+        picking
+          ? `<div class="adv-vs" role="group" aria-label="So với cây nào?"><p>So với cây nào?</p>${others
+              .map((x) => `<button type="button" class="advisor-chip" data-adv-with="${escapeHtml(x.id)}">${escapeHtml(`${x.brand} ${x.model}`)}</button>`)
+              .join("")}</div>`
+          : ""
+      }`
+          : ""
+      }`;
   }
 
   function compareCard(rackets) {
-    if (adv.compare.length < 2) {
-      if (adv.compare.length === 1) {
-        const one = rackets.find((r) => r.id === adv.compare[0]);
-        return one
-          ? `<p class="adv-compare-hint">Đã chọn <strong>${escapeHtml(`${one.brand} ${one.model}`)}</strong> — mở thêm một vợt và bấm "So sánh" để đặt cạnh nhau.</p>`
-          : "";
-      }
-      return "";
-    }
+    if (adv.compare.length < 2) return "";
     const [a, b] = adv.compare.map((id) => rackets.find((r) => r.id === id));
     if (!a || !b) return "";
     const rows = [
@@ -621,7 +638,7 @@
       ["Độ cứng", a.flex_text || "—", b.flex_text || "—"],
       ["Căng tối đa", a.max_tension_lbs ? `${a.max_tension_lbs} lbs` : "—", b.max_tension_lbs ? `${b.max_tension_lbs} lbs` : "—"],
       ["Êm tay", a.arm_friendly ? "Có" : "—", b.arm_friendly ? "Có" : "—"],
-    ];
+    ].filter(([, x, y]) => x !== "—" || y !== "—");
     const better = a.score === b.score ? "" : a.score > b.score ? a : b;
     return `
       <div class="adv-compare" id="adv-compare">
@@ -632,7 +649,7 @@
         </div>
         <table>${rows
           .map(
-            ([k, x, y]) => `<tr><td>${escapeHtml(x)}</td><th>${escapeHtml(k)}</th><td>${escapeHtml(y)}</td></tr>`
+            ([k, x, y]) => `<tr${x === y ? ` class="is-same"` : ""}><td>${escapeHtml(x)}</td><th>${escapeHtml(k)}</th><td>${escapeHtml(y)}</td></tr>`
           )
           .join("")}</table>
         <p class="adv-compare-verdict">${
@@ -1734,7 +1751,7 @@
             drills.length
               ? `<button type="button" class="acc-fold" aria-expanded="${practice.drillsOpen ? "true" : "false"}" data-practice-drills>
                   <span class="acc-ico"><img class="ico" src="/static/img/icons/coach.svg" alt="" aria-hidden="true" /></span>
-                  <span class="acc-fold-text"><b>${drills.length} bài tập ${escapeHtml(focus.name)}</b><small>Giống Góc tập luyện · tìm sẵn trên TikTok</small></span>
+                  <span class="acc-fold-text"><b>${drills.length} bài tập ${escapeHtml(focus.name)}</b><small>Giống Góc tập luyện · có video tìm sẵn</small></span>
                   <span class="sf-chev" aria-hidden="true"></span>
                 </button>
                 ${
@@ -1918,6 +1935,7 @@
     if (row) {
       const id = row.dataset.advRow;
       adv.openRow = adv.openRow === id ? null : id;
+      adv.comparing = null;
       const holder = row.closest(".adv-row");
       if (adv.tab === "gear" && gear.result) renderGearResult(gear.result);
       else if (adv.result) renderRacketResult(adv.result);
@@ -1931,12 +1949,23 @@
     const cmp = e.target.closest("[data-adv-compare]");
     if (cmp) {
       const id = cmp.dataset.advCompare;
-      if (adv.compare.includes(id)) adv.compare = adv.compare.filter((x) => x !== id);
-      else adv.compare = [...adv.compare, id].slice(-2);
-      if (adv.compare.length === 2) adv.openRow = null;
+      adv.comparing = adv.comparing === id ? null : id;
+      renderRacketResult(adv.result);
+      if (adv.comparing) document.querySelector(".adv-vs")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    const vs = e.target.closest("[data-adv-with]");
+    if (vs && adv.comparing) {
+      adv.compare = [adv.comparing, vs.dataset.advWith];
+      adv.comparing = null;
+      adv.openRow = null;
       trackMonetizationEvent("advisor_open", "compare");
       renderRacketResult(adv.result);
-      if (adv.compare.length === 2) document.getElementById("adv-compare")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById("adv-compare")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (e.target.closest("[data-adv-seephoto]")) {
+      trackMonetizationEvent("advisor_open", "photo");
       return;
     }
     if (e.target.closest("[data-adv-compare-clear]")) {

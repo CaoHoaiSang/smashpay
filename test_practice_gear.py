@@ -84,7 +84,7 @@ class RecycleData(unittest.TestCase):
             self.assertTrue(idea["material"] == "" or idea["material"] in materials)
             self.assertTrue((ICONS / f"{idea['icon']}.svg").is_file(), idea["icon"])
             for s in idea["searches"]:
-                self.assertTrue(s["tiktok"].startswith("https://www.tiktok.com/search?q="))
+                self.assertTrue(s["tiktok"].startswith("https://www.tiktok.com/search/video?q="))
                 self.assertTrue(s["youtube"].startswith("https://www.youtube.com/results?search_query="))
         # Every material chip has at least one idea.
         for m in materials - {"all"}:

@@ -1,7 +1,7 @@
 """Khám phá → Tái chế (19/12/2026, chủ web duyệt mẫu T1–T2). Pure data and helpers.
 
 Ideas for a broken racket, old shuttles, empty tubes and snapped strings, each with what it
-needs, three short steps, a safety line where it matters and ready TikTok / YouTube searches
+needs, three short steps, a safety line where it matters and ready YouTube / TikTok searches
 (the same kind of links as Góc tập luyện). Nothing is sold here: no shop link, no affiliate.
 """
 
@@ -19,6 +19,8 @@ MATERIALS = [
 ]
 MATERIAL_NAMES = dict(MATERIALS)
 
+# searches: (label, words) or (label, words for TikTok, words for YouTube) — YouTube finds nothing
+# useful for some of the Vietnamese words, so those have their own.
 IDEAS: List[Dict[str, Any]] = [
     {
         "id": "tree",
@@ -72,9 +74,9 @@ IDEAS: List[Dict[str, Any]] = [
             "Thêm ảnh nhóm, ngày giải hay chữ ký của đồng đội.",
         ],
         "searches": [
-            ("Cách làm", "đóng khung vợt cầu lông treo tường"),
-            ("Ý tưởng khác", "trang trí phòng bằng vợt cầu lông cũ"),
-            ("Video quốc tế", "badminton racket shadow box frame"),
+            ("Cách làm", "đóng khung vợt cầu lông treo tường", "diy badminton racket display frame"),
+            ("Ý tưởng khác", "trang trí phòng bằng vợt cầu lông cũ", "old racket home decor diy"),
+            ("Video quốc tế", "badminton racket shadow box frame", "racket shadow box diy"),
         ],
     },
     {
@@ -128,8 +130,8 @@ IDEAS: List[Dict[str, Any]] = [
         ],
         "searches": [
             ("Cách làm", "tái chế ống cầu lông làm chậu cây"),
-            ("Ý tưởng khác", "tái chế ống đựng cầu lông"),
-            ("Video quốc tế", "shuttlecock tube recycle ideas"),
+            ("Ý tưởng khác", "tái chế ống đựng cầu lông", "tái chế ống giấy làm hộp đựng bút"),
+            ("Video quốc tế", "shuttlecock tube recycle ideas", "reuse shuttlecock tube diy"),
         ],
     },
     {
@@ -146,8 +148,8 @@ IDEAS: List[Dict[str, Any]] = [
         ],
         "safety": "Hơ lửa thì người lớn làm, xa vật dễ cháy.",
         "searches": [
-            ("Cách làm", "làm vòng tay từ dây cước cầu lông"),
-            ("Ý tưởng khác", "tái chế dây cước vợt cầu lông"),
+            ("Cách làm", "làm vòng tay từ dây cước cầu lông", "cách thắt vòng tay dây đơn giản"),
+            ("Ý tưởng khác", "tái chế dây cước vợt cầu lông", "4 kiểu thắt vòng tay handmade đơn giản"),
             ("Video quốc tế", "badminton string bracelet diy"),
         ],
     },
@@ -165,7 +167,7 @@ IDEAS: List[Dict[str, Any]] = [
         ],
         "searches": [
             ("Cách làm", "làm dây treo chậu cây macrame đơn giản"),
-            ("Ý tưởng khác", "tái chế dây cước vợt cầu lông"),
+            ("Ý tưởng khác", "tái chế dây cước vợt cầu lông", "macrame móc treo chậu cây"),
             ("Video quốc tế", "macrame plant hanger easy"),
         ],
     },
@@ -220,7 +222,7 @@ def ideas(today: date) -> List[Dict[str, Any]]:
                 "steps": list(idea["steps"]),
                 "safety": idea.get("safety", ""),
                 "season": season,
-                "searches": [{"label": label, "query": q, **search_links(q)} for label, q in idea["searches"]],
+                "searches": [{"label": label, "query": q, **search_links(q, *more)} for label, q, *more in idea["searches"]],
             }
         )
     seasonal = {i["id"] for i in IDEAS if i.get("season")}

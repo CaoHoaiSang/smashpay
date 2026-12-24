@@ -8972,11 +8972,23 @@ body.is-pro-group .tip-nudge {
   border-radius: 999px;
 }
 
-.coach-yt {
+.coach-tt {
   margin-left: auto;
+  padding: 6px 0;
   font-size: 0.8rem;
   font-weight: 700;
-  color: #b91c1c;
+  color: #475569;
+}
+
+.coach-yt-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: #ff0033;
+  color: #fff;
+  font-size: 0.6rem;
 }
 
 .coach-tiktok {
