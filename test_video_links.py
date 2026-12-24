@@ -136,6 +136,13 @@ class PagesNotPopupsTest(unittest.TestCase):
         back = js_function(APP, "returnFromAdvisor")
         self.assertIn("setTimeout(() => from.sheets.forEach", back)
 
+    def test_the_wardrobe_belongs_to_the_person(self):
+        """25/12/2026, the owner: Tủ đồ is about me, so it sits on my profile, not in Khám phá."""
+        self.assertNotIn("data-gear-open", js_function(APP, "renderDiscoverAdvisor"))
+        self.assertIn("pfGearRowHtml()", js_function(APP, "renderProfilePage"))
+        self.assertIn("pfmGearHtml()", js_function(APP, "openPfMore"))  # a phone that is not logged in
+        self.assertIn("redrawGearRows()", js_function(APP, "renderGear"))
+
     def test_every_idea_has_its_card(self):
         tints = set(re.findall(r"^\.rc-([a-z]+) \{ --a:", (ROOT / "static" / "theme.css").read_text(encoding="utf-8"), re.M))
         for idea in recycle.ideas(date(2026, 12, 24)):

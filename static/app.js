@@ -3009,12 +3009,7 @@ function renderDiscoverAdvisor() {
     pane.innerHTML = `
       <button type="button" id="advisor-return" class="dp-back av-return hidden"><span class="dp-back-ico" aria-hidden="true"></span><span>Quay lại chỗ vừa xem</span></button>
       <div id="advisor-body" class="advisor-body"><p class="muted small">Đang tải…</p></div>
-      <div id="taste-card"></div>
-      <button type="button" class="advice-card advice-mint" data-gear-open>
-        <span class="advice-bubble">${iconImg("racket", "ico-lg")}</span>
-        <span class="advice-text"><strong>Tủ đồ của tôi</strong><small>Nhắc đan cước, thay quấn cán, xem lại giày theo số buổi bạn chơi</small></span>
-        <span class="advice-go" aria-hidden="true">›</span>
-      </button>`;
+      <div id="taste-card"></div>`;
     document.getElementById("advisor-return").addEventListener("click", () => returnFromAdvisor());
   }
   document.getElementById("advisor-return").classList.toggle("hidden", !advisorPage.visit);
@@ -31355,6 +31350,7 @@ function renderProfilePage() {
         : ""
     }
     ${pfPassportRowHtml()}
+    ${pfGearRowHtml()}
     <div class="pf-tabs" role="tablist">
       <button type="button" role="tab" data-pf-tab="tin" aria-label="Tin" aria-selected="${pfState.tab === "tin"}">${PF_ICON.grid}</button>
       <button type="button" role="tab" data-pf-tab="loi" aria-label="Lối chơi" aria-selected="${pfState.tab === "loi"}">${PF_ICON.racket}</button>
@@ -31743,6 +31739,7 @@ function openPfMore() {
     </div>
     <p class="pfm-free">Trả tiền, xem nhóm, nhận thông báo <b>không cần đăng nhập</b>.</p>`
     }
+    <div id="pfm-gear">${pfmGearHtml()}</div>
     ${machine}`;
     openModal("modal-pf-story");
     trackMonetizationEvent("profile_view", "settings_guest");
@@ -37657,12 +37654,13 @@ function gearRowHtml(item) {
 }
 
 function renderGear() {
+  redrawGearRows(); // the line on the profile says the same thing
   const box = document.getElementById("gear-body");
   if (!box) return;
   const { items } = gearData();
   const body = bodyData();
   box.innerHTML = `
-    <p class="pb-intro">Chỉ lưu trên máy này. App đếm số buổi có tên bạn ở các nhóm trên máy để nhắc đúng lúc.</p>
+    <p class="pb-intro">Chỉ bạn thấy, chỉ lưu trên máy này. App đếm số buổi có tên bạn ở các nhóm trên máy để nhắc đúng lúc.</p>
     ${playGroups().length ? "" : `<p class="sf-note gr-warn">Chưa đếm được buổi: mở nhóm của bạn, chọn “Bạn là ai” trước.</p>`}
     <div class="sf-group">
       ${items.map(gearRowHtml).join("")}
@@ -37680,6 +37678,46 @@ function renderGear() {
       <span class="sf-ic sf-warn">${iconImg("shield")}</span>
       <span class="sf-lbl">Theo dõi cơ thể sau mỗi buổi<small>Hỏi 1 câu sau buổi · chỉ lưu trên máy này</small></span>
       <span class="sd-tg${body.on === true ? " is-on" : ""}" aria-hidden="true"></span></button></div>`;
+}
+
+// Tủ đồ belongs to the person, not to a group or to the shop advice, so its way in is the
+// profile (25/12/2026, the owner). A phone that is not logged in has no profile page: there it
+// sits in "Cài đặt của bạn". One line says what needs doing first.
+function gearLine() {
+  const { items } = gearData();
+  if (!items.length) return { text: "Nhắc đan cước, thay quấn cán, xem giày", due: false };
+  const rows = items.map((item) => ({ item, ...gearStatus(item) })).sort((a, b) => Number(b.due) - Number(a.due) || b.ratio - a.ratio);
+  const top = rows[0];
+  const name = top.item.name || top.kind.label;
+  if (top.due) return { text: `${top.item.broken ? "Vừa đứt cước" : top.kind.due}: ${name}`, due: true };
+  return { text: top.n === null ? name : `${name} · ${top.n}/${top.limit} buổi`, due: false };
+}
+
+function redrawGearRows() {
+  renderProfilePage();
+  const box = document.getElementById("pfm-gear");
+  if (box) box.innerHTML = pfmGearHtml();
+}
+
+// The numbers come from the groups on this phone; draw again once they are known.
+function loadGearCounts() {
+  const wait = gearData().items.filter((it) => it.since && !playKnown(it.since));
+  if (wait.length) Promise.all(wait.map((it) => playSince(it.since))).then(redrawGearRows);
+}
+
+function pfGearRowHtml() {
+  loadGearCounts();
+  const line = gearLine();
+  return `<button type="button" class="pf-passport pf-gear${line.due ? " is-due" : ""}" data-gear-open><span class="pp-lv">${iconImg("racket")}</span>
+    <span class="pp-text"><b>Tủ đồ của tôi</b><small>${escapeHtml(line.text)}</small></span><span class="pf-chev" aria-hidden="true">›</span></button>`;
+}
+
+function pfmGearHtml() {
+  loadGearCounts();
+  const line = gearLine();
+  return `<div class="sf-h">Đồ của bạn</div>
+    <div class="sf-group"><button type="button" class="sf-row sf-tap pf-gear${line.due ? " is-due" : ""}" data-gear-open><span class="sf-ic sf-mint">${iconImg("racket")}</span>
+      <span class="sf-lbl"><b>Tủ đồ của tôi</b><small>${escapeHtml(line.text)}</small></span><span class="sf-chev" aria-hidden="true">›</span></button></div>`;
 }
 
 function openGear() {
