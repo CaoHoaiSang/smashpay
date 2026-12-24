@@ -22,6 +22,9 @@ class MemberIn(BaseModel):
     is_regular: bool = True
     default_payer_id: Optional[int] = None
     gender: Optional[Gender] = None  # None = keep what is saved (older apps do not send it)
+    # DL3 (22/12/2026): a new account number is the typer's own ("self") or the person said yes to
+    # it ("given", the box "… đã đồng ý cho ghi số này"). Kept in the group's money log.
+    bank_ok: Literal["", "self", "given"] = ""
 
 
 class SessionCreate(BaseModel):

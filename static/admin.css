@@ -619,3 +619,8 @@ html[data-theme="dark"] #admin-shell .ag-pt-bar.dim > i { background: rgba(255, 
 #admin-shell .ag-sp-pick button:last-child { border-bottom: 0; }
 #admin-shell .ag-sp-link { justify-self: start; padding: 4px 0; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 #admin-shell .ag-sp-add b { color: var(--accent-text); }
+
+/* ---------- Yêu cầu dữ liệu + Sổ đồng ý (mẫu DL6, 22/12/2026) ---------- */
+#admin-shell .ag-dr-quote { font-size: 14.5px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-line; }
+#admin-shell .ag-dr-term { min-height: 50px; }
+#admin-shell .ag-dr-term > b { flex: none; font-size: 15px; font-weight: 700; }

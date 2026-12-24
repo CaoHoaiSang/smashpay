@@ -3564,6 +3564,7 @@ html[data-theme="dark"] .mt-val.is-pos { color: #34d399; }
   left: 56px;
 }
 .sheet-form .sf-switch,
+.md-body .sf-switch,
 .hb-form .sf-switch {
   appearance: none;
   -webkit-appearance: none;
@@ -3578,6 +3579,7 @@ html[data-theme="dark"] .mt-val.is-pos { color: #34d399; }
   cursor: pointer;
 }
 .sheet-form .sf-switch::after,
+.md-body .sf-switch::after,
 .hb-form .sf-switch::after {
   content: "";
   position: absolute;
@@ -3591,10 +3593,12 @@ html[data-theme="dark"] .mt-val.is-pos { color: #34d399; }
   transition: transform 0.15s ease;
 }
 .sheet-form .sf-switch:checked,
+.md-body .sf-switch:checked,
 .hb-form .sf-switch:checked {
   background: var(--accent);
 }
 .sheet-form .sf-switch:checked::after,
+.md-body .sf-switch:checked::after,
 .hb-form .sf-switch:checked::after {
   transform: translateX(18px);
 }
@@ -8939,7 +8943,7 @@ html[data-theme="dark"] .tp-c5 { --c: rgba(255, 150, 96, 0.2); --t: #ffc6a6; }
 }
 
 /* ---------- 62. Hỏi Bông — trò chuyện hỗ trợ (mẫu TC1–TC7, 22/12/2026) ---------- */
-#modal-support.modal-backdrop { align-items: center; }
+#modal-support.modal-backdrop, #modal-mydata.modal-backdrop { align-items: center; }
 .hb-screen {
   position: relative;
   display: flex;
@@ -8957,7 +8961,7 @@ html[data-theme="dark"] .tp-c5 { --c: rgba(255, 150, 96, 0.2); --t: #ffc6a6; }
   box-shadow: var(--glass-shadow);
 }
 @media (max-width: 768px) {
-  #modal-support.modal-backdrop { align-items: flex-start; padding: 0; }
+  #modal-support.modal-backdrop, #modal-mydata.modal-backdrop { align-items: flex-start; padding: 0; }
   .hb-screen { width: 100%; height: 100dvh; border-radius: 0; box-shadow: none; }
 }
 .hb-head { display: flex; align-items: center; gap: 11px; padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px; border-bottom: 1px solid var(--hair); }
@@ -9017,3 +9021,48 @@ html[data-theme="dark"] .tp-c5 { --c: rgba(255, 150, 96, 0.2); --t: #ffc6a6; }
 /* 63. Bông dạo chơi (22/12/2026): the pill over his head after a tap */
 .bong-ask { position: fixed; z-index: 99995; translate: -50% 0; height: 38px; padding: 0 18px; border: 1px solid var(--glass-edge); border-radius: 999px; font: inherit; font-size: 14px; font-weight: 750; white-space: nowrap; color: var(--mint-text); background: var(--sheet); box-shadow: 0 12px 26px -12px rgba(18, 52, 45, 0.55); cursor: pointer; animation: bongAsk 0.22s ease-out; }
 @keyframes bongAsk { from { opacity: 0; transform: translateY(8px) scale(0.9); } }
+
+/* ---------- 64. Dữ liệu của người chơi (mẫu DL1–DL7, 22/12/2026) ---------- */
+.md-body { padding: 16px 16px calc(env(safe-area-inset-bottom, 0px) + 22px); }
+.md-body .sf-h { font-size: 13.5px; letter-spacing: 0; text-transform: none; }
+.md-body .sf-row::before { left: 14px !important; }
+.md-body .sf-row .btn-xs { border: 1px solid var(--hair); background: var(--group); }
+.md-big { margin: 6px 6px 0; font-family: "Plus Jakarta Sans", Inter, sans-serif; font-size: 25px; font-weight: 800; line-height: 1.2; letter-spacing: -0.6px; color: var(--text); }
+.md-txt { margin: 0 6px; font-size: 15px; line-height: 1.5; color: var(--text-2); }
+.md-txt.is-small { font-size: 14px; }
+.modal-body > .md-txt { margin: 12px 4px 4px; font-size: 13.5px; }
+.md-two { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.md-op { height: 58px; border: 2px solid transparent; border-radius: 20px; font: inherit; font-size: 15.5px; font-weight: 700; color: var(--text); background: var(--group); box-shadow: 0 8px 18px -14px rgba(18, 52, 45, 0.5); cursor: pointer; }
+.md-op.is-on { border-color: var(--accent); color: var(--mint-text); background: linear-gradient(var(--mint-bg), var(--mint-bg)), var(--group); }
+.md-tick { align-items: flex-start !important; padding-top: 13px !important; padding-bottom: 13px !important; cursor: pointer; }
+.md-tick a { font-weight: 700; color: var(--mint-text); text-decoration: none; }
+.md-ck { appearance: none; -webkit-appearance: none; display: grid; flex: none; place-items: center; width: 26px !important; height: 26px !important; min-height: 0 !important; margin: 0; padding: 0 !important; border: 2px solid var(--text-3) !important; border-radius: 9px !important; background: var(--group) !important; box-shadow: none !important; cursor: pointer; }
+.md-ck:checked { border-color: var(--accent) !important; background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.500l4.500 4.500L19 7.500'/%3E%3C/svg%3E") center / 17px no-repeat !important; }
+.md-cta { width: 100%; min-height: 52px; margin-top: 4px; font-size: 16.5px; }
+.md-gho { height: 44px; border: 0; font: inherit; font-size: 15px; font-weight: 700; color: var(--mint-text); background: none; cursor: pointer; }
+.md-red { color: var(--money-red) !important; }
+.md-field input, .md-field select { flex: 1; min-width: 0; width: 100%; min-height: 40px; border: 0 !important; font: inherit; font-size: 16px !important; color: var(--text); background: none !important; box-shadow: none !important; }
+.md-field .sf-lbl { flex: none; }
+.md-field .sf-lbl + input, .md-field .sf-lbl + select { text-align: right; text-align-last: right; }
+.md-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.md-text { width: 100%; padding: 13px 15px; border: 1px solid var(--hair); border-radius: 20px; resize: none; font: inherit; font-size: 16px; line-height: 1.45; color: var(--text); background: var(--group); }
+.md-thread { position: relative; display: grid; gap: 8px; padding: 2px 14px 14px; font-size: 14px; line-height: 1.45; color: var(--text-2); }
+.md-thread p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.md-thread .is-team { padding: 10px 12px; border-radius: 16px; color: var(--text); background: var(--sky-bg); }
+.md-thread .is-team b { display: block; margin-bottom: 2px; font-size: 12.5px; color: var(--sky-text); }
+#modal-tin-report .sf-row::before { left: 14px; }
+#modal-tin-report .modal-body, #modal-tin-review .modal-body { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); }
+.member-bank-ok { display: grid; gap: 10px; margin-top: 10px; }
+.member-bank-ok.hidden { display: none; }
+.member-bank-ok .sf-group { margin: 0; }
+.tin-review-photo { overflow: hidden; border-radius: 22px; background: var(--chip); aspect-ratio: 1; }
+.tin-review-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tin-review-cap { margin: 10px 4px 0; font-size: 15px; font-weight: 650; }
+.tin-review-why { margin: 8px 4px 12px; font-size: 14px; line-height: 1.45; color: var(--text-2); }
+.tin-review-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* DL2: under 16 — nothing to buy, no ads, no Tin of one's own, no login */
+body.is-child :is(a[rel~="sponsored"], .ad-label, #monetization-shelf, #bank-offer-member, .bank-offer-card, .adv-aff, .ring-mine, #aff-disclosure) { display: none !important; }
+@media (max-width: 345px) {
+  .md-big { font-size: 22px; }
+  .md-op { font-size: 14px; }
+}

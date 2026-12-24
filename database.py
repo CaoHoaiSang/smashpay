@@ -236,6 +236,7 @@ def init_db() -> None:
         _ensure_court_place_tables(cur)
         _ensure_potential_tables(cur)
         _ensure_support_tables(cur)
+        _ensure_data_rights_tables(cur)
         _ensure_anonymous_events(cur)
         _attach_legacy_rows(cur)
 
@@ -570,6 +571,64 @@ def _ensure_support_tables(cur) -> None:
             updated_at TEXT NOT NULL
         )"""
     )
+
+
+def _ensure_data_rights_tables(cur) -> None:
+    """Dữ liệu của người chơi (mẫu DL1–DL7, 22/12/2026).
+
+    consents: the consent book, one row per answer, never edited (api/consents.py). data_requests:
+    "Gửi yêu cầu khác", answered by the site owner in time. Both belong to a phone (device_hash);
+    `from_group` is only a number, so a deleted group does not delete the proof, and no group
+    backup carries them. member_wishes: a phone that only picked a name asks the Trưởng nhóm to
+    correct it, delete its account number or take it out of the group."""
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS consents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_hash TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            action TEXT NOT NULL,
+            age TEXT NOT NULL DEFAULT '',
+            guardian TEXT NOT NULL DEFAULT '',
+            version TEXT NOT NULL,
+            place TEXT NOT NULL DEFAULT '',
+            at TEXT NOT NULL
+        )"""
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_consents_device ON consents(device_hash, purpose, id)")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS data_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_hash TEXT NOT NULL,
+            from_group INTEGER,
+            name TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL,
+            body TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            first_due TEXT NOT NULL,
+            due TEXT NOT NULL,
+            more_reason TEXT NOT NULL DEFAULT '',
+            reply TEXT NOT NULL DEFAULT '',
+            unread INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            answered_at TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_data_requests_device ON data_requests(device_hash, id)")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS member_wishes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+            member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+            device_hash TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            value TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at TEXT NOT NULL,
+            closed_at TEXT NOT NULL DEFAULT '',
+            closed_by TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_member_wishes_group ON member_wishes(group_id, status)")
 
 
 def _ensure_court_place_tables(cur) -> None:

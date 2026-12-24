@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api import name_claims, profiles
+from api import consents, name_claims, profiles
 from api.deps import ensure_host, login_account_id, require_access, require_owner
 from api.ledger import _assert_members_in_group
 from api.money_log import actor_of, add_log, now_vn_text
@@ -54,6 +54,7 @@ def _bank_change(
     new: Tuple[str, str, str],
     request: Optional[Request] = None,
     member_id: Optional[int] = None,
+    bank_ok: str = "",
 ) -> Optional[str]:
     """Every QR in the app (session transfers, the pay link, deposits, the fund, tournament
     fees) reads the member's account as it is now, so whoever can edit it can point other
@@ -115,6 +116,8 @@ def _bank_change(
                     detail=f"{name} đã có số tài khoản: chỉ Trưởng nhóm thay hoặc xoá được "
                     f"(hoặc chính {name} sau khi đăng nhập và nhận tên).",
                 )
+        if consents.ENFORCE and new[1] and new[:2] != old[:2] and not bank_ok:
+            raise HTTPException(status_code=400, detail=f"Hỏi {name} trước rồi bấm ô “{name} đã đồng ý cho ghi số này” nhé.")
         actor = actor_of(access)
     if not old[1]:
         line = f"Thêm tài khoản nhận tiền cho {name}: {_bank_text(new)}"
@@ -122,6 +125,9 @@ def _bank_change(
         line = f"Xóa tài khoản nhận tiền của {name} ({_bank_text(old)})"
     else:
         line = f"Đổi tài khoản nhận tiền của {name}: {_bank_text(old)} → {_bank_text(new)}"
+    # DL3: who vouched that the person said yes stays next to the number they typed.
+    if new[1] and bank_ok and not mine:
+        line += f" · {name} đã đồng ý cho ghi" if bank_ok == "given" else " · số của chính người ghi"
     add_log(cur, group_id, None, "Tài khoản nhận tiền", now_vn_text()[:10], actor, [line])
     return actor
 
@@ -190,7 +196,7 @@ def create_member(payload: MemberIn, access: Dict[str, Any] = Depends(require_ac
         if default_payer is not None:
             _assert_members_in_group(cur, [default_payer], access["group_id"])
         bank_changed = _bank_change(
-            cur, access, payload.name.strip(), ("", "", ""), _bank_key(payload.bank_id, payload.account_no, payload.account_name)
+            cur, access, payload.name.strip(), ("", "", ""), _bank_key(payload.bank_id, payload.account_no, payload.account_name), bank_ok=payload.bank_ok
         )
         cur.execute(
             """
@@ -240,6 +246,7 @@ def update_member(member_id: int, payload: MemberIn, request: Request, access: D
             _bank_key(payload.bank_id, payload.account_no, payload.account_name),
             request,
             member_id,
+            payload.bank_ok,
         )
         cur.execute(
             """

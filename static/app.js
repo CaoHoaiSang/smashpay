@@ -639,7 +639,7 @@ async function apiCall(url, options = {}) {
   if (writing) state.saving = true;
   // Fund routes show a phone only its own money; the shuttle count of an evening carries the
   // key so the phone that recorded it is not pushed the "kho sắp hết" it already shows.
-  const phone = /^\/api\/(fund|group-buy|sessions\/\d+\/shuttles)/.test(String(url)) ? { "X-Device-Key": signupDeviceKey() } : {};
+  const phone = /^\/api\/(fund|group-buy|stories$|sessions\/\d+\/shuttles)/.test(String(url)) ? { "X-Device-Key": signupDeviceKey() } : {};
   // Marking money received: the name picked here, so the receiver's own phone is not written
   // down as somebody helping (api/pay_marks.helper_name).
   if (writing && /^\/api\/settlement/.test(String(url)) && getMe()) phone["X-SmashPay-Me"] = String(getMe());
@@ -1250,6 +1250,7 @@ async function lookupCode(code) {
 
 function showRequestForm(code, info) {
   state.joinCode = code;
+  state.joinName = info.name || "";
   const box = document.getElementById("group-request-box");
   const intro = document.getElementById("group-request-intro");
   const form = document.getElementById("form-join-request");
@@ -1283,11 +1284,8 @@ async function presentJoinLink(code) {
 }
 
 async function enterWithOwnerCode(code) {
-  const res = await fetch("/api/groups/join", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
-  });
+  const res = await consentFetch("/api/groups/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) }, "join", "Vào nhóm");
+  if (!res) return void openGroupGate();
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     await openGroupGate();
@@ -1466,11 +1464,17 @@ function bindGroupEvents() {
       const name = document.getElementById("group-create-name").value.trim();
       try {
         const ref = pendingReferralCode();
-        const res = await fetch("/api/groups", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }), sport: createSportPick(), ...pendingCameFrom() }),
-        });
+        const res = await consentFetch(
+          "/api/groups",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...(ref ? { name, ref, ref_src: pendingReferralSource() || undefined } : { name }), sport: createSportPick(), ...pendingCameFrom() }),
+          },
+          "create",
+          `Tạo nhóm ${name}`
+        );
+        if (!res) return;
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           showGroupError(errorDetail(data, "Không tạo được nhóm."));
@@ -1498,11 +1502,8 @@ function bindGroupEvents() {
           if (nameInput) nameInput.focus();
           return;
         }
-        const res = await fetch("/api/groups/join", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code }),
-        });
+        const res = await consentFetch("/api/groups/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) }, "join", `Vào nhóm ${info.name}`);
+        if (!res) return;
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           showGroupError(errorDetail(data, "Không vào được nhóm."));
@@ -1522,11 +1523,13 @@ function bindGroupEvents() {
       showGroupError("");
       const displayName = document.getElementById("group-request-name").value.trim();
       try {
-        const res = await fetch("/api/groups/requests", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: state.joinCode, display_name: displayName }),
-        });
+        const res = await consentFetch(
+          "/api/groups/requests",
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: state.joinCode, display_name: displayName }) },
+          "join",
+          `Vào nhóm ${state.joinName || ""}`.trim()
+        );
+        if (!res) return;
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           showGroupError(errorDetail(data, "Không gửi được yêu cầu."));
@@ -2232,7 +2235,7 @@ function getMe() {
   }
 }
 
-function setMe(memberId) {
+function setMe(memberId, quiet = false) {
   if (!state.group) return;
   let all = {};
   try {
@@ -2244,6 +2247,7 @@ function setMe(memberId) {
   if (memberId && typeof scheduleLoginLink === "function") scheduleLoginLink();
   renderSessionHome();
   renderSessionActbar();
+  if (memberId && !quiet) setTimeout(maybeShowAboutMe, 350);
 }
 
 function myDebtPairs() {
@@ -2555,6 +2559,7 @@ function bellItems() {
   items.push(...fundBellItems());
   if (typeof courtPhotoBellItems === "function") items.push(...courtPhotoBellItems());
   items.push(...supportBellItems());
+  items.push(...myDataBellItems());
   items.push(...gearBellItems(), ...bodyBellItems(), ...shareDataBellItems());
   (noticeState.list || []).forEach((n) => {
     const section = bellSectionOf(n);
@@ -2852,7 +2857,7 @@ function discoverSubs() {
     { id: "tin", on: true },
     { id: "tuvan", on: advisorEnabled() },
     { id: "taiche", on: true }, // Tái chế (19/12/2026, mẫu T1–T2): ideas + ready TikTok searches, nothing sold
-    { id: "uu", on: !groupIsPro() },
+    { id: "uu", on: !groupIsPro() && !isChildPhone() },
   ].filter((s) => s.on).map((s) => s.id);
 }
 
@@ -11780,10 +11785,13 @@ async function onPublicOpenTourSubmit(e) {
   if (club) localStorage.setItem(OPEN_TOUR_CLUB_KEY, club);
   openTourState.busy = true;
   try {
-    const res = await api(`/api/public/open-tours/${t.token}/entries`, {
-      method: "POST",
-      body: JSON.stringify({ event_id: ev.id, player1, player2, club, contact: form.contact.value.trim(), device_key: signupDeviceKey() }),
-    });
+    const res = await consentApi(
+      `/api/public/open-tours/${t.token}/entries`,
+      { method: "POST", body: JSON.stringify({ event_id: ev.id, player1, player2, club, contact: form.contact.value.trim(), device_key: signupDeviceKey() }) },
+      "tour",
+      `Đăng ký ${t.title || "giải"}`
+    );
+    if (!res) return;
     openTourState.publicData = res;
     openTourState.publicEventId = ev.id;
     if (!res.duplicate) setOtMine(t.token, [...otMine(t.token), res.entry_id]);
@@ -12619,10 +12627,13 @@ async function submitPublicSignup(input) {
   signupState.busy = true;
   try {
     const companions = [...(form?.querySelectorAll("[data-friend-name]") || [])].map((el) => el.value.trim());
-    const res = await api(`/api/public/signups/${s.token}/entries`, {
-      method: "POST",
-      body: JSON.stringify({ name, device_key: signupDeviceKey(), gender, level, companions, passport: Boolean(form?.querySelector("[data-passport-attach]")?.checked) }),
-    });
+    const res = await consentApi(
+      `/api/public/signups/${s.token}/entries`,
+      { method: "POST", body: JSON.stringify({ name, device_key: signupDeviceKey(), gender, level, companions, passport: Boolean(form?.querySelector("[data-passport-attach]")?.checked) }) },
+      "signup",
+      `Ghi tên vào ${s.title || "buổi này"}`
+    );
+    if (!res) return;
     signupState.publicData = res;
     signupState.gaveUp = null;
     if (!res.duplicate) setSignupMine(s.token, [...signupMine(s.token), res.entry_id, ...(res.companion_ids || [])]);
@@ -17075,6 +17086,12 @@ async function submitMemberForm(e) {
     default_payer_id: defPayerVal ? Number(defPayerVal) : null,
     gender: memberFormGender(),
   };
+  const typed = memberBankTyped();
+  if (typed === "other" && !document.getElementById("input-member-bank-ok")?.checked) {
+    document.getElementById("member-bank-ok")?.scrollIntoView({ block: "center", behavior: "smooth" });
+    return showToast(`Hỏi ${payload.name || "người đó"} trước rồi bấm ô đồng ý nhé.`, "info");
+  }
+  if (typed) payload.bank_ok = typed === "self" ? "self" : "given";
   try {
     if (editId) {
       await api(`/api/members/${editId}`, { method: "PUT", body: JSON.stringify(payload) });
@@ -17117,6 +17134,8 @@ window.restoreMember = async function (memberId) {
 // ---------- Event Binding ----------
 
 function bindEvents() {
+  applyChildUi();
+  document.getElementById("form-member")?.addEventListener("input", renderMemberBankOk);
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       // Tapping Buổi chơi again while a session is open goes back to its home.
@@ -22292,6 +22311,7 @@ function bankOfferHtml(placement) {
 
 // Only people without an account number see the offer: the ones who need one to get paid.
 function updateMemberBankOffer() {
+  renderMemberBankOk();
   const box = document.getElementById("bank-offer-member");
   if (!box) return;
   const accNo = document.getElementById("input-member-accno")?.value.trim();
@@ -24450,7 +24470,8 @@ async function submitKeoAsk(e) {
   const btn = document.getElementById("btn-keo-request");
   btn.disabled = true;
   try {
-    const sent = await api(`/api/keo/${encodeURIComponent(it.keo_token)}/requests`, { method: "POST", body: JSON.stringify(body) });
+    const sent = await consentApi(`/api/keo/${encodeURIComponent(it.keo_token)}/requests`, { method: "POST", body: JSON.stringify(body) }, "keo", "Xin vào kèo");
+    if (!sent) return;
     localStorage.setItem(KEO_NAME_KEY, name);
     try {
       localStorage.setItem(SIGNUP_PROFILE_KEY, JSON.stringify({ gender: body.gender, level: body.level }));
@@ -25001,7 +25022,7 @@ function openDayCount() {
 // its own: without this the player opens an empty app and types the group code again.
 function handoffKeys() {
   // a function, not a list built at load: some of these keys are declared further down
-  return [GROUP_TOKEN_KEY, SAVED_GROUPS_KEY, ME_KEY, SIGNUP_DEVICE_KEY, SIGNUP_MINE_KEY, SIGNUP_PROFILE_KEY,
+  return [GROUP_TOKEN_KEY, SAVED_GROUPS_KEY, ME_KEY, SIGNUP_DEVICE_KEY, CONSENT_KEY, ABOUT_SEEN_KEY, SIGNUP_MINE_KEY, SIGNUP_PROFILE_KEY,
     OPEN_TOUR_MINE_KEY, OPEN_TOUR_CLUB_KEY, THEME_KEY, PAY_ME_KEY, BANK_APP_KEY, OWNER_CODE_SAVED_KEY,
     RING_SEEN_KEY, STREAK_SEEN_KEY, MATCH_LINEUP_KEY, RANK_VIEW_KEY, QUICK_SPLIT_KEY, REF_NAME_KEY, LAST_OPEN_KEY];
 }
@@ -28331,8 +28352,9 @@ function storyHeadHtml(r, page) {
   if (r.kind === "person") {
     const s = page.story;
     const del = s.can_delete && !s.mine ? `<button type="button" class="tin-remove" data-story-delete="${s.id}">Gỡ tin</button>` : "";
+    const report = s.mine ? "" : `<button type="button" class="tin-remove" data-story-report="${s.id}">Báo cáo</button>`;
     return `<div class="tin-head">${storyAvatar(r.person.name, r.person.member_id)}
-      <div class="tin-who"><b>${escapeHtml(r.person.name)}</b><small>${escapeHtml(storyAgo(s.minutes_ago))}</small></div>${del}${close}</div>`;
+      <div class="tin-who"><b>${escapeHtml(r.person.name)}</b><small>${escapeHtml(s.hidden ? "Đang ẩn với nhóm, chờ Trưởng nhóm xem" : storyAgo(s.minutes_ago))}</small></div>${del || report}${close}</div>`;
   }
   return `<div class="tin-head"><span class="tin-av is-icon">${iconImg("recap")}</span>
     <div class="tin-who"><b>${escapeHtml(r.title || r.label)}</b><small>${escapeHtml(state.group?.name || "")}</small></div>${close}</div>`;
@@ -28346,7 +28368,7 @@ function storyChipsHtml(s) {
   if (s.viewers.length && s.mine && s.viewers.length > 2 && !s.allViewers)
     chips.push(`<button type="button" class="tin-chip is-text" data-story-viewers>${escapeHtml(s.viewers.slice(0, 2).join(", "))} +${s.viewers.length - 2} đã xem ›</button>`);
   else if (s.viewers.length) chips.push(`<span class="tin-chip is-text">${escapeHtml((s.allViewers ? s.viewers : s.viewers.slice(0, 3)).join(", "))}${!s.allViewers && s.viewers.length > 3 ? ` +${s.viewers.length - 3}` : ""} đã xem</span>`);
-  else if (s.mine) chips.push(`<span class="tin-chip is-text">Chưa ai xem</span>`);
+  else if (s.mine && !s.hidden) chips.push(`<span class="tin-chip is-text">Chưa ai xem</span>`);
   return chips.length ? `<div class="tin-chips">${chips.join("")}</div>` : "";
 }
 
@@ -28734,6 +28756,7 @@ async function composePost() {
 
 function openStoryComposer() {
   if (!state.group) return;
+  if (isChildPhone()) return showToast("Máy của bạn dưới 16 tuổi nên không đăng Tin.");
   const meId = getMe();
   const meRow = (state.members || []).find((m) => Number(m.id) === Number(meId));
   if (meRow && meRow.claimed && !claimIsMine(meId))
@@ -28804,6 +28827,8 @@ function bindStatsRings() {
     if (react) return storyReact(react.dataset.storyReact);
     const del = t.closest("[data-story-delete]");
     if (del) return storyDelete(Number(del.dataset.storyDelete));
+    const report = t.closest("[data-story-report]");
+    if (report) return openTinReport(report.dataset.storyReport);
     const pfdel = t.closest("[data-story-pfdel]");
     if (pfdel) return storyPfDelete(Number(pfdel.dataset.storyPfdel));
     const pin = t.closest("[data-story-pin]");
@@ -29129,7 +29154,7 @@ function loginProviderOrder(list) {
 }
 
 function loginAvailable() {
-  return loginState.loaded && loginState.providers.length > 0;
+  return loginState.loaded && loginState.providers.length > 0 && !isChildPhone();
 }
 
 async function loadLoginState() {
@@ -29187,6 +29212,7 @@ async function startLogin(provider) {
     const tokens = getSavedGroups().map((g) => g.token).filter(Boolean);
     const body = await loginApi("/api/auth/start", {
       method: "POST",
+      headers: { "X-Device-Key": signupDeviceKey() },
       body: JSON.stringify({ provider, next: loginReturnPath(), tokens }),
     });
     trackMonetizationEvent("login", `start_${provider}`);
@@ -29307,8 +29333,8 @@ async function answerMerge(accept) {
   }
 }
 
-async function logoutLogin() {
-  if (!confirm("Đăng xuất tài khoản trên máy này? Các nhóm trên máy vẫn còn như cũ.")) return;
+async function logoutLogin(quiet = false) {
+  if (quiet !== true && !confirm("Đăng xuất tài khoản trên máy này? Các nhóm trên máy vẫn còn như cũ.")) return;
   try {
     await loginApi("/api/auth/logout", { method: "POST" });
   } catch (_) {}
@@ -30083,6 +30109,28 @@ function applyMemberBankLock(m) {
     if (el) el.disabled = lock.locked;
   });
   document.getElementById("custom-select-bank")?.classList.toggle("is-locked", lock.locked);
+  const tick = document.getElementById("input-member-bank-ok");
+  if (tick) tick.checked = false; // never ticked for them
+  renderMemberBankOk();
+}
+
+// DL3 (22/12/2026): whose number is being typed. "" = the number did not change; "self" = this
+// phone's own name (or the login that holds it); "other" = somebody else, who has to have said yes.
+function memberBankTyped() {
+  const number = document.getElementById("input-member-accno")?.value.trim() || "";
+  const bank = document.getElementById("input-member-bank")?.value || "";
+  const id = Number(document.getElementById("member-edit-id")?.value || 0);
+  const saved = state.members.find((m) => m.id === id);
+  if (!number || (saved && saved.account_no === number && (saved.bank_id || "") === bank)) return "";
+  return id && (claimIsMine(id) || getMe() === id) ? "self" : "other";
+}
+
+function renderMemberBankOk() {
+  const box = document.getElementById("member-bank-ok");
+  if (!box) return;
+  box.classList.toggle("hidden", memberBankTyped() !== "other");
+  const name = document.getElementById("input-member-name")?.value.trim() || "Người này";
+  box.querySelectorAll("[data-bank-ok-name]").forEach((el, i) => (el.textContent = name === "Người này" && i === 2 ? "người này" : name));
 }
 
 function memberClaimLineHtml(m) {
@@ -31500,7 +31548,8 @@ function openPfMore() {
           : ""
       }
     </div>
-    <p class="pfm-note">Các mục này <b>chỉ ở máy này</b>: đổi điện thoại, đổi trình duyệt thì đặt lại. Không theo nhóm, không theo tài khoản.</p>`;
+    <p class="pfm-note">Các mục này <b>chỉ ở máy này</b>: đổi điện thoại, đổi trình duyệt thì đặt lại. Không theo nhóm, không theo tài khoản.</p>
+    ${myDataRowHtml()}`;
   const head = `<div class="avp-head"><span></span><h3 id="pfs-title">Cài đặt của bạn</h3><button type="button" class="avp-txt avp-save" data-pf="story-close">Xong</button></div>`;
   if (!loginState.account) {
     // T1: a phone that is not logged in — log in (optional) + this phone's settings
@@ -31573,6 +31622,7 @@ function onPfmClick(el) {
   }
   if (what === "logout") return void logoutLogin();
   if (what === "delete") return void deleteLoginAccount();
+  if (what === "mydata") return void openMyData("data");
   closeModal("modal-pf-story");
   if (what === "support") return openSupport({}, "settings");
   if (what === "support-sent") return openSupport({ ticket: Number(el.dataset.ticket) || 0, view: "tickets" }, "settings");
@@ -43157,6 +43207,285 @@ function courtPhotoSub(ph) {
   if ((ph.old || []).length) parts.push(`${ph.old.length} ảnh sắp quá 90 ngày`);
   return parts.join(" · ");
 }
+
+// ----- Dữ liệu của người chơi (22/12/2026, mockups DL1–DL7 the owner approved) -----
+// The screens are static/mydata.js, fetched the first time one opens. Here: asking before the
+// phone stores a person's name for the first time (consentApi / consentFetch — the server says 428
+// until it has the yes), what stays off on a phone under 16, and the lines in the bell.
+const CONSENT_KEY = "smashpay.consent"; // {v, age, at}: the answer this phone gave
+const CONSENT_VERSION = "2026-12-22"; // = data_rights.VERSION
+const ABOUT_SEEN_KEY = "smashpay.aboutSeen"; // group id → name whose "Nhóm đang lưu gì về bạn" was shown
+const myDataState = { script: null, data: null, groupId: 0, me: 0, at: 0, loading: null };
+
+function consentSaved() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CONSENT_KEY) || "null");
+    return c && c.v === CONSENT_VERSION ? c : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveConsent(view) {
+  try {
+    if (view?.given) localStorage.setItem(CONSENT_KEY, JSON.stringify({ v: view.version, age: view.age, at: view.at }));
+    else localStorage.removeItem(CONSENT_KEY);
+  } catch (_) {}
+  if (myDataState.data) {
+    myDataState.data.consent = view || { ...myDataState.data.consent, given: false }; // the bell stops asking at once
+    renderBellBadge();
+  }
+  applyChildUi();
+}
+
+function isChildPhone() {
+  return consentSaved()?.age === "child";
+}
+
+// DL2: no Tin, no login, no shop links or ads on the phone of somebody under 16.
+function applyChildUi() {
+  const child = isChildPhone();
+  const changed = document.body.classList.contains("is-child") !== child;
+  document.body.classList.toggle("is-child", child);
+  if (!changed) return;
+  if (typeof renderLoginUi === "function") renderLoginUi();
+  setDiscoverSub(navState.discoverSub);
+}
+
+function injectMyDataScript(retry) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `/static/mydata.js?v=${encodeURIComponent(APP_ASSET_VERSION)}${retry ? `&r=${Date.now()}` : ""}`;
+    script.onload = () => (window.SmashData ? resolve(window.SmashData) : reject(new Error("bad")));
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("net"));
+    };
+    document.head.appendChild(script);
+  });
+}
+
+async function openMyData(view, opts = {}) {
+  if (!myDataState.script)
+    myDataState.script = injectMyDataScript(false).catch(() => new Promise((r) => setTimeout(r, 700)).then(() => injectMyDataScript(true)));
+  try {
+    const page = await myDataState.script;
+    if (document.getElementById("modal-mydata").classList.contains("hidden")) openModal("modal-mydata");
+    page.open(view, opts);
+    return true;
+  } catch (_) {
+    myDataState.script = null;
+    showToast("Chưa mở được trang này. Xem lại mạng rồi thử lại nhé.");
+    return false;
+  }
+}
+
+// DL1: true when this phone may go on. `label` is what the button at the end says.
+async function ensureConsent(place, label) {
+  if (consentSaved()) return true;
+  return new Promise((resolve) => {
+    let answered = false;
+    const done = (ok) => {
+      if (answered) return;
+      answered = true;
+      resolve(ok);
+    };
+    openMyData("consent", { place, label, done }).then((opened) => {
+      if (!opened) return done(false);
+      whenModalCloses("modal-mydata", () => done(Boolean(consentSaved())));
+    });
+  });
+}
+
+// Calls that write down a person's name: ask first, and again when the server has no yes for this
+// phone (its own copy was cleared, or the text changed). null = the person did not agree.
+async function consentFetch(url, options, place, label) {
+  if (!(await ensureConsent(place, label))) return null;
+  const send = () => fetch(url, { ...options, headers: { ...(options.headers || {}), "X-Device-Key": signupDeviceKey() } });
+  const res = await send();
+  if (res.status !== 428) return res;
+  saveConsent(null);
+  return (await ensureConsent(place, label)) ? send() : null;
+}
+
+async function consentApi(url, options, place, label) {
+  if (!(await ensureConsent(place, label))) return null;
+  const send = () => api(url, { ...options, headers: { ...(options.headers || {}), "X-Device-Key": signupDeviceKey() } });
+  try {
+    return await send();
+  } catch (err) {
+    if (err.status !== 428) throw err;
+    saveConsent(null);
+    return (await ensureConsent(place, label)) ? send() : null;
+  }
+}
+
+// Everything the bell and the pages need, kept for five minutes per group and name.
+function loadMyData(force = false) {
+  const gid = state.group?.id || 0;
+  const me = state.group ? getMe() || 0 : 0;
+  const s = myDataState;
+  const same = s.groupId === gid && s.me === me;
+  if (!force && same && Date.now() - s.at < 5 * 60 * 1000) return Promise.resolve(s.data);
+  Object.assign(s, { groupId: gid, me, at: Date.now() });
+  const work = fetch(`/api/my-data${me ? `?member_id=${me}` : ""}`, { headers: { ...authHeaders(), "X-Device-Key": signupDeviceKey() } })
+    .then(async (res) => {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(errorDetail(data, "Chưa tải được dữ liệu của bạn."));
+      if (s.groupId === gid && s.me === me) {
+        s.data = data;
+        if (data.consent) saveConsent(data.consent);
+        renderBellBadge();
+      }
+      return data;
+    });
+  work.catch(() => {});
+  return work;
+}
+
+// DL4: the first time a phone says who it is, it sees what others wrote down before it came. Not
+// over an open sheet and not inside an evening (somebody is paying there): then it waits in the bell.
+function aboutSeen() {
+  try {
+    return Number((JSON.parse(localStorage.getItem(ABOUT_SEEN_KEY) || "{}") || {})[state.group?.id] || 0) === getMe();
+  } catch (_) {
+    return true;
+  }
+}
+
+function openAboutMe() {
+  try {
+    const all = JSON.parse(localStorage.getItem(ABOUT_SEEN_KEY) || "{}") || {};
+    all[state.group.id] = getMe();
+    localStorage.setItem(ABOUT_SEEN_KEY, JSON.stringify(all));
+  } catch (_) {}
+  openMyData("about");
+}
+
+function maybeShowAboutMe() {
+  if (!state.group || state.group.is_leader || !getMe() || aboutSeen()) return;
+  const busy = document.querySelector(".modal-backdrop:not(.hidden)") || currentActiveTab === "scoreboard" || (currentActiveTab === "session" && navState.sessionView === "detail");
+  if (!busy) openAboutMe();
+}
+
+const WISH_TEXT = {
+  name: (w) => [`${w.name} muốn sửa tên thành ${w.value}`, "Sửa tên"],
+  bank: (w) => [`${w.name} muốn xoá số tài khoản`, "Xoá số tài khoản"],
+  gone: (w) => [`${w.name} muốn xoá tên khỏi nhóm`, "Xoá tên khỏi nhóm"],
+};
+
+async function answerWish(w, ok) {
+  try {
+    const host = await api(`/api/group/wishes/${w.id}`, { method: "POST", body: JSON.stringify({ ok }) });
+    if (myDataState.data) myDataState.data.host = host;
+    showToast(ok ? "Đã làm theo yêu cầu" : "Đã bỏ qua yêu cầu này", ok ? "ok" : "info");
+    if (ok) await loadMembers().catch(() => {});
+    renderBellBadge();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function openWish(w) {
+  const known = { yes: `Máy này vẫn dùng tên ${w.name}`, other: "Máy này từng dùng tên khác trong nhóm. Hỏi lại trước nhé", no: `Chưa rõ máy này có phải của ${w.name}. Hỏi lại trước nhé` }[w.known];
+  const [title, act] = WISH_TEXT[w.kind](w);
+  openGroupedSheet(title, [
+    [{ label: act, sub: known, icon: w.kind === "name" ? "foryou" : w.kind === "bank" ? "bank" : "apart", danger: w.kind !== "name", chev: false, run: () => (w.kind === "name" || confirm(`${act} của ${w.name}? Không lấy lại được.`)) && answerWish(w, true) }],
+    [{ label: "Bỏ qua yêu cầu này", chev: false, run: () => answerWish(w, false) }],
+  ]);
+}
+
+function myDataBellItems() {
+  if (!state.group) return [];
+  loadMyData();
+  const d = myDataState.groupId === state.group.id ? myDataState.data : null;
+  if (!d) return [];
+  const items = [];
+  (d.host?.wishes || []).forEach((w) =>
+    items.push({ section: "todo", counts: true, icon: "foryou", tone: "rose", label: WISH_TEXT[w.kind](w)[0], sub: `Gửi ${shortDateVi(w.at)} · bạn duyệt hoặc bỏ qua`, run: () => openWish(w) })
+  );
+  (d.host?.stories || []).forEach((s) =>
+    items.push({ section: "todo", counts: true, icon: "picture", tone: "rose", label: `Có người báo Tin của ${s.name}`, sub: `${s.reasons.join(", ")}${s.hidden ? " · đang ẩn với nhóm" : ""}`, run: () => openReportedStory(s) })
+  );
+  d.requests
+    .filter((r) => r.unread)
+    .forEach((r) => items.push({ section: "todo", counts: true, icon: "send", tone: "sky", label: "SmashPay trả lời yêu cầu dữ liệu của bạn", sub: r.reply || r.more_reason, run: () => openMyData("data", { request: r.id }) }));
+  if (!d.consent.given) items.push({ section: "todo", counts: true, icon: "shield", tone: "mint", label: "Xem SmashPay lưu gì về bạn", sub: "Trả lời giúp một lần trên máy này", run: () => openMyData("consent", { place: "settings", label: "Lưu" }) });
+  else if (getMe() && !state.group.is_leader && !aboutSeen()) items.push({ section: "todo", counts: false, icon: "shield", tone: "mint", label: "Nhóm đang lưu gì về bạn", sub: "Người trong nhóm đã ghi giúp trước khi bạn vào", run: openAboutMe });
+  return items;
+}
+
+function myDataRowHtml() {
+  return `<div class="sf-h">Dữ liệu</div>
+    <div class="sf-group"><button type="button" class="sf-row sf-tap" data-pfm="mydata"><span class="sf-ic sf-mint"><img src="/static/img/icons/shield.svg" alt="" /></span>
+      <span class="sf-lbl"><b>Dữ liệu của bạn</b><small>Xem, tải về, xoá, rút lại đồng ý</small></span><span class="sf-chev" aria-hidden="true">›</span></button></div>`;
+}
+
+// DL7: báo cáo Tin.
+const TIN_REPORTS = [
+  ["me", "Có ảnh của tôi mà tôi không đồng ý"],
+  ["bad", "Ảnh xấu, xúc phạm người khác"],
+  ["scam", "Lừa đảo, quảng cáo"],
+  ["other", "Lý do khác"],
+];
+
+function openTinReport(storyId) {
+  document.getElementById("tin-report-rows").innerHTML = TIN_REPORTS.map(
+    ([k, label]) => `<button type="button" class="sf-row sf-tap" data-tin-report="${k}" data-id="${Number(storyId)}"><span class="sf-lbl"><b>${label}</b></span><span class="sf-chev" aria-hidden="true">›</span></button>`
+  ).join("");
+  openModal("modal-tin-report");
+}
+
+async function sendTinReport(btn) {
+  btn.disabled = true;
+  try {
+    const res = await api(`/api/stories/${btn.dataset.id}/report`, { method: "POST", body: JSON.stringify({ kind: btn.dataset.tinReport }) });
+    closeModal("modal-tin-report");
+    closeModal("modal-story");
+    showToast(res.hidden_for_all ? "Đã ẩn Tin với cả nhóm\nTrưởng nhóm sẽ xem lại" : "Đã ẩn Tin trên máy bạn\nTrưởng nhóm sẽ xem lại", "ok");
+    loadStories(true);
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+// The host looks at the picture first, then decides.
+async function openReportedStory(s) {
+  document.getElementById("tin-review-body").innerHTML = `<div class="tin-review-photo"><img id="tin-review-img" alt="Tin của ${escapeHtml(s.name)}" /></div>
+    ${s.caption ? `<p class="tin-review-cap">${escapeHtml(s.caption)}</p>` : ""}
+    <p class="tin-review-why">${escapeHtml(s.reasons.join(", "))}${s.hidden ? ". Tin đang ẩn với cả nhóm." : ". Nhóm vẫn đang thấy Tin này."}</p>
+    <div class="tin-review-acts"><button type="button" class="btn btn-secondary" data-tin-keep="1" data-id="${s.id}">Để lại</button><button type="button" class="btn btn-primary" data-tin-keep="" data-id="${s.id}">Gỡ Tin</button></div>`;
+  document.getElementById("tin-review-title").textContent = `Tin của ${s.name}`;
+  openModal("modal-tin-review");
+  try {
+    const res = await fetch(`/api/stories/${s.id}/photo`, { headers: authHeaders({}) });
+    const img = document.getElementById("tin-review-img");
+    if (res.ok && img) img.src = URL.createObjectURL(await res.blob());
+  } catch (_) {}
+}
+
+async function settleTinReport(btn) {
+  btn.disabled = true;
+  try {
+    const host = await api(`/api/group/reported-stories/${btn.dataset.id}`, { method: "POST", body: JSON.stringify({ keep: Boolean(btn.dataset.tinKeep) }) });
+    if (myDataState.data) myDataState.data.host = host;
+    closeModal("modal-tin-review");
+    showToast(btn.dataset.tinKeep ? "Tin hiện lại với nhóm" : "Đã gỡ Tin", "ok");
+    renderBellBadge();
+    loadStories(true);
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const send = e.target.closest?.("[data-tin-report]");
+  if (send) return void sendTinReport(send);
+  const keep = e.target.closest?.("[data-tin-keep]");
+  if (keep) settleTinReport(keep);
+});
 
 // ----- Hỏi Bông (22/12/2026, mockups TC1–TC6 the owner approved): the support chat -----
 // The chat itself is static/support.js, fetched the first time it is opened. Here: the ways in

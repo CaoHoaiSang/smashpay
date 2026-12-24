@@ -12,7 +12,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
-from api import accounts
+from api import accounts, consents
 from api.referral_gifts import maybe_grant
 from api.deps import (
     _client_ip,
@@ -419,6 +419,7 @@ def create_group(payload: GroupCreate, request: Request):
     if not _group_create_limiter.hit(_client_ip(request)):
         raise HTTPException(status_code=429, detail="Máy này vừa tạo quá nhiều nhóm. Thử lại sau ít phút.")
     with db_cursor() as cur:
+        consents.require(cur, request)
         if _legacy_unclaimed(cur):
             raise HTTPException(status_code=409, detail="Hãy nhận sổ cũ trước khi tạo nhóm mới.")
         referrer = resolve_referrer(cur, payload.ref)
@@ -470,6 +471,7 @@ def join_group(payload: GroupJoin, request: Request):
                 status_code=400,
                 detail="Mã mời cần gõ tên và chờ chủ nhóm duyệt.",
             )
+        consents.require(cur, request)
         # The owner code is the leader's key: a phone that joins with it is Trưởng nhóm too.
         body = _group_login(cur, row, "owner", leader=True)
         account_id = login_account_id(request)
@@ -488,6 +490,7 @@ def create_join_request(payload: GroupRequestIn, request: Request):
         code, row = _find_group_by_code(cur, payload.code, ip)
         if row["owner_code"] == code:
             raise HTTPException(status_code=400, detail="Mã chủ vào thẳng, không cần chờ duyệt.")
+        consents.require(cur, request)
         if _legacy_unclaimed(cur):
             raise HTTPException(status_code=409, detail="Nhóm này chưa có chủ để duyệt. Nhờ người giữ sổ nhận nhóm trước.")
         if not _join_request_limiter.hit(ip):
@@ -895,6 +898,11 @@ _BACKUP_EMPTY_TABLES = (
     "company_members",
     # Tiềm năng: the Trưởng nhóm's answer to the Sean Ellis question is for the site owner only.
     "group_surveys",
+    # Dữ liệu của bạn: which phone agreed to / asked for what, and who reported a Tin.
+    "consents",
+    "data_requests",
+    "member_wishes",
+    "story_reports",
     # Hỏi Bông: what one phone wrote to SmashPay is between that person and the site owner.
     "support_tickets",
     "support_messages",

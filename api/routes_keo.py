@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from api import profiles
+from api import consents, profiles
 from api.deps import _client_ip, login_account_id, require_admin, require_admin_write, require_owner
 from api.routes_guests import zalo_url
 from api.routes_signups import (
@@ -232,6 +232,8 @@ def ask_to_join(keo_token: str, payload: KeoRequestIn, request: Request):
         existing = cur.fetchone()
         if existing:
             return {"request": _mine_view(cur, existing), "duplicate": True}
+        consents.require(cur, request, payload.device_key)
+        consents.ensure_adult(cur, request, payload.device_key)
         if not _keo_request_limiter.hit(_client_ip(request)):
             raise HTTPException(status_code=429, detail="Máy này đã xin vào nhiều kèo trong 1 giờ. Thử lại sau nhé.")
         cur.execute("SELECT 1 FROM keo_blocks WHERE group_id = ? AND device_hash = ?", (row["group_id"], device))

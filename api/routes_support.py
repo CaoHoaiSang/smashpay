@@ -132,8 +132,11 @@ def sweep(cur, now: Optional[datetime] = None) -> int:
 async def sweep_loop() -> None:
     while True:
         try:
+            from api import routes_data  # Dữ liệu của bạn: proofs older than two years
+
             with db_cursor() as cur:
                 sweep(cur)
+                routes_data.sweep(cur)
         except Exception as exc:  # the next round tries again
             print(f"support sweep: {type(exc).__name__}")
         await asyncio.sleep(SWEEP_SECONDS)
