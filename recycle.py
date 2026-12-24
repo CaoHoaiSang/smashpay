@@ -191,7 +191,7 @@ IDEAS: List[Dict[str, Any]] = [
     {
         "id": "give",
         "short": "Còn đánh được thì tặng",
-        "tint": "pink",
+        "tint": "lilac",
         "material": "",
         "icon": "recycle-heart",
         "kicker": "Còn đánh được",
