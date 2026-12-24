@@ -779,7 +779,7 @@ async function openGroupGate(allowCancel = false) {
   if (cancelBtn) {
     if (state.group && (allowCancel || getSavedGroups().length > 0)) {
       cancelBtn.classList.remove("hidden");
-      if (currentNameSpan) currentNameSpan.textContent = state.group.name || "Nhóm";
+      if (currentNameSpan) currentNameSpan.textContent = `nhóm đang dùng (${state.group.name || "Nhóm"})`;
     } else if (NO_GROUP_TABS.has(currentActiveTab)) {
       cancelBtn.classList.remove("hidden");
       if (currentNameSpan)
@@ -1865,6 +1865,9 @@ function pushEntry(depth) {
   try {
     history.pushState({ ...(history.state || {}), spDepth: depth }, "", location.href);
   } catch (_) {}
+  // The page may have dropped its #link since (/#tu-van… does): without this the first Back was
+  // taken for a #link change, closed nothing, and the next tab tap left the site (25/12/2026).
+  backNav.hash = location.hash;
 }
 
 function pushLayer(layer) {
@@ -4598,7 +4601,9 @@ async function initApp() {
     beginJoinWait(localStorage.getItem(JOIN_CLAIM_KEY), "nhóm", "bạn");
     return;
   }
-  await openGroupGate();
+  // A Tư vấn link (/#tu-van…) has already opened Khám phá, which needs no group: the gate
+  // must not come down over it (25/12/2026, since Tư vấn became a page instead of a popup).
+  if (!NO_GROUP_TABS.has(currentActiveTab)) await openGroupGate();
 }
 
 async function loadMembers() {
