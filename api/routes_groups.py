@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from api import accounts, consents
+from api.name_claims import person
 from api.referral_gifts import maybe_grant
 from api.deps import (
     _client_ip,
@@ -682,6 +683,15 @@ def list_devices(access: Dict[str, Any] = Depends(require_owner)):
         # The leader is a person when they are logged in: every phone of that login leads too
         # (18/12/2026 — the list showed a logged-in leader's second phone as Phó nhóm).
         leading = {r["account_id"] for r in rows if r["account_id"] and int(r["is_leader"] or 0) == 1}
+        # Who a login is in this group (hosts already see it in "Tên của bạn trong nhóm"): the
+        # name the Trưởng nhóm approved. A phone nobody logged in on belongs to nobody we know.
+        cur.execute(
+            """SELECT c.account_id, m.id, m.name FROM name_claims c JOIN members m ON m.id = c.member_id
+               WHERE c.group_id = ? AND c.status = 'approved'""",
+            (access["group_id"],),
+        )
+        people = {r["account_id"]: {"member_id": r["id"], "name": r["name"]} for r in cur.fetchall()}
+        logins = {a: person(cur, a)["provider"] for a in {r["account_id"] for r in rows if r["account_id"]}}
         devices = []
         for row in rows:
             label = (row["label"] or "").strip()
@@ -696,6 +706,9 @@ def list_devices(access: Dict[str, Any] = Depends(require_owner)):
                     "created_at": row["created_at"],
                     "is_current": row["token"] == access["token"],
                     "logged_in": bool(account),
+                    "login": logins.get(account, ""),
+                    "member_id": people.get(account, {}).get("member_id"),
+                    "name": people.get(account, {}).get("name", ""),
                     "is_leader": bool(row["is_leader"]) or (row["role"] == "owner" and bool(account) and account in leading),
                     # Phones of one login show as one person; a key, not the account id.
                     "person": hashlib.sha256(f"{access['group_id']}:{account}".encode()).hexdigest()[:10] if account else "",

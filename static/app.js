@@ -1184,6 +1184,27 @@ async function refreshOwnerQueue() {
   } catch (_) {}
 }
 
+// Phones of the group. A login with an approved name is shown as that person, never as "Máy …".
+async function fetchDevices() {
+  const list = await api("/api/group/devices");
+  list.forEach((d) => {
+    if (d.name) d.label = d.name;
+  });
+  return list;
+}
+
+// The face belongs to a member id. A phone without one gets the phone icon: a row number passed
+// as an id put a member's photo on somebody else's phone (24/12/2026).
+function deviceFaceHtml(d) {
+  return d.member_id
+    ? `<span class="avatar-sm gs-av" style="${getAvatarStyle(d.label, d.member_id)}">${escapeHtml(getInitials(d.label))}</span>`
+    : `<span class="ios-ico ${d.role === "owner" ? "is-mint" : "is-sky"}">${iconImg("phone")}</span>`;
+}
+
+function deviceSince(d) {
+  return d.created_at ? `vào ${shortDateVi(String(d.created_at).slice(0, 10))}` : "";
+}
+
 function renderDeviceLists(requests, devices) {
   if (requests) state.joinRequests = requests;
   if (devices) state.devices = devices;
@@ -1212,7 +1233,7 @@ function renderDeviceLists(requests, devices) {
           <span class="ios-ico ${d.role === "owner" ? "is-mint" : "is-sky"}">${iconImg("phone")}</span>
           <div class="ios-text">
             <strong>${escapeHtml(d.label)}</strong>
-            <div class="muted small">${d.is_leader ? "Trưởng nhóm" : d.role === "owner" ? "Phó nhóm" : "Thành viên"}${d.is_current ? " · Máy này" : d.person && devs.some((x) => x.is_current && x.person === d.person) ? " · cùng tài khoản với máy này" : ""}</div>
+            <div class="muted small">${d.is_leader ? "Trưởng nhóm" : d.role === "owner" ? "Phó nhóm" : "Thành viên"}${d.is_current ? " · Máy này" : d.person && devs.some((x) => x.is_current && x.person === d.person) ? " · cùng tài khoản với máy này" : ""}${d.created_at ? ` · ${deviceSince(d)}` : ""}</div>
           </div>
           ${
             // A Phó nhóm removes member phones only; owner phones are the Trưởng nhóm's call.
@@ -1230,7 +1251,7 @@ async function openDevices() {
   openModal("modal-devices");
   const [requests, devices] = await Promise.all([
     api("/api/group/requests"),
-    api("/api/group/devices"),
+    fetchDevices(),
   ]);
   renderDeviceLists(requests, devices);
   const count = requests.length;
@@ -35519,16 +35540,19 @@ async function renderRolesPage() {
         if (d.is_current) same.lead = { d, i };
       } else people.push({ person: d.person, items: [{ d, i }], lead: { d, i } });
     });
+    // Trưởng nhóm, then the people we know by login, then phones nobody logged in on.
+    const order = (p) => (p.lead.d.is_leader ? 0 : p.person ? 1 : 2);
     const rows = people
-      .map((p, n) => {
+      .sort((a, b) => order(a) - order(b))
+      .map((p) => {
         const { d, i } = p.lead;
         const mine = p.items.some((x) => x.d.is_current);
         const count = p.items.length;
-        const names = count > 1 ? p.items.map((x) => (x.d.is_current ? "máy này" : x.d.label)).join(", ") : "";
-        // Mockup K7: "iPhone, máy tính · đăng nhập Google" — the phones of one person, then the login.
-        const sub = [count > 1 ? names : d.is_current ? "máy này" : "1 máy", d.logged_in ? "đã đăng nhập" : "chưa đăng nhập"].join(" · ");
+        // Mockup K7: the phones of one person, how they logged in, since when.
+        const phones = count > 1 ? `${count} máy${mine ? ", gồm máy này" : ""}` : d.is_current ? "máy này" : "";
+        const sub = [phones, d.logged_in ? `đăng nhập ${d.login || ""}`.trim() : "chưa đăng nhập", count > 1 ? "" : deviceSince(d)].filter(Boolean).join(" · ");
         return `<button type="button" class="ios-row gs-who" data-role-i="${i}">
-          <span class="avatar-sm gs-av" style="${getAvatarStyle(d.label, n + 1)}">${escapeHtml(getInitials(d.label))}</span>
+          ${deviceFaceHtml(d)}
           <span class="ios-text"><b>${escapeHtml(d.label)}${mine ? " · bạn" : ""}</b><small>${escapeHtml(sub)}</small></span>
           ${roleBadgeHtml(d)}<span class="ios-chev" aria-hidden="true">›</span></button>`;
       })
@@ -35540,7 +35564,7 @@ async function renderRolesPage() {
       subpageHead("Quyền trong nhóm", "Chỉ Trưởng nhóm đổi được quyền") +
       leaderPendingHtml() +
       `<div class="ios-list">${rows || `<div class="ios-row"><span class="ios-text"><small>Đang tải…</small></span></div>`}</div>
-       <p class="gs-note">Mỗi dòng là một người. Máy đã đăng nhập cùng một tài khoản gộp làm một và có cùng quyền — Trưởng nhóm đăng nhập thì máy nào của họ cũng là Trưởng nhóm. Máy chưa đăng nhập là một dòng riêng. Gỡ máy ở Cài đặt → Duyệt máy.</p>
+       <p class="gs-note">Các máy đăng nhập cùng một tài khoản gộp làm một người và có cùng quyền. Máy chưa đăng nhập đứng riêng một dòng, vì app chưa biết là của ai. Gỡ máy ở Cài đặt → Duyệt máy.</p>
        <div class="ios-sec sd-sec"><span>Máy thành viên được</span></div>
        <div class="ios-list"><label class="ios-row gs-row has-sub"><span class="ios-ico is-lilac">${iconImg("pricebook")}</span>
          <span class="ios-text"><b>Ghi và sửa chi phí</b><small>Tắt: chỉ Trưởng nhóm, Phó nhóm ghi tiền sân, cầu, nước…</small></span>
@@ -35551,7 +35575,7 @@ async function renderRolesPage() {
   };
   draw();
   try {
-    roleState.devices = await api("/api/group/devices");
+    roleState.devices = await fetchDevices();
   } catch (err) {
     showToast(err.message);
   }
@@ -35663,7 +35687,7 @@ async function openLeaderPicker() {
   renderLeaderGive();
   openModal("modal-leader-give");
   try {
-    const devices = await api("/api/group/devices");
+    const devices = await fetchDevices();
     const mine = devices.find((d) => d.is_current);
     const seen = new Set();
     leaderGive.people = devices
@@ -35699,8 +35723,8 @@ function renderLeaderGive() {
     const rows = (leaderGive.people || [])
       .map(
         (d, i) => `<button type="button" class="ios-row gs-who" data-lg-person="${i}">
-          <span class="avatar-sm gs-av" style="${getAvatarStyle(d.label, i + 1)}">${escapeHtml(getInitials(d.label))}</span>
-          <span class="ios-text"><b>${escapeHtml(d.label)}</b><small>${d.logged_in ? "đã đăng nhập" : "chưa đăng nhập"}</small></span>
+          ${deviceFaceHtml(d)}
+          <span class="ios-text"><b>${escapeHtml(d.label)}</b><small>${[d.logged_in ? `đăng nhập ${d.login || ""}`.trim() : "chưa đăng nhập", deviceSince(d)].filter(Boolean).join(" · ")}</small></span>
           ${roleBadgeHtml(d)}<span class="ios-chev" aria-hidden="true">›</span></button>`
       )
       .join("");
