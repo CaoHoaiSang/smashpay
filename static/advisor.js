@@ -495,7 +495,9 @@
     const why = reason ? `Vì ${lowerFirst(reason)}` : p.note || "";
     p._noteShown = !reason; // the detail does not repeat the note
     const photos = !!(opts && opts.photos);
-    return `
+    const list = (opts && opts.all) || [];
+    const others = p.other_brand && i > 0 && !list[i - 1]?.other_brand ? `<p class="adv-other-brands">Hãng khác để so sánh</p>` : "";
+    return `${others}
       <div class="adv-row${open ? " is-open" : ""}${i === 0 ? " is-top" : ""}${photos ? " has-photo" : ""}" data-row="${escapeHtml(id)}">
         <button type="button" class="adv-row-main" data-adv-row="${escapeHtml(id)}" aria-expanded="${open ? "true" : "false"}">
           ${photos ? photoTile(p, opts.kind) : scoreRing(p.score)}

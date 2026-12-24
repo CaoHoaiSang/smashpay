@@ -4157,6 +4157,13 @@ function bindDiscoverEvents() {
   tab.addEventListener("change", handleLeagueMonthChange);
   // Swipe left / right between the sections, like the top tabs of a video app: the bar and
   // the section follow the finger, then settle on the neighbour or spring back.
+  // A row that scrolls sideways itself (chips, cards, a bracket) keeps the finger.
+  const inSideScroller = (el, stop) => {
+    for (let n = el; n && n !== stop; n = n.parentElement) {
+      if (n.scrollWidth > n.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
+    }
+    return false;
+  };
   const openPane = () => document.getElementById(`discover-pane-${navState.discoverSub}`);
   const springBack = () => {
     const pane = openPane();
@@ -4171,7 +4178,7 @@ function bindDiscoverEvents() {
     "touchstart",
     (e) => {
       const t = e.touches[0];
-      const busy = e.target.closest(".aff-carousel, input, textarea, select, .discover-tabs, .ot-bracket, .table-wrap");
+      const busy = e.target.closest("input, textarea, select") || inSideScroller(e.target, tab);
       navState.touchX = busy ? null : t.clientX;
       navState.touchY = t.clientY;
       navState.swiping = false;

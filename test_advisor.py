@@ -1,5 +1,6 @@
 """Badminton advisor: pure scoring (advisor.py) and the public /api/advisor endpoints."""
 
+import itertools
 import os
 import tempfile
 
@@ -9,6 +10,7 @@ if "DATA_DIR" not in os.environ:
 import pytest
 from fastapi.testclient import TestClient
 
+import advisor
 from advisor import (
     load_catalog,
     normalize_answers,
@@ -254,7 +256,40 @@ def test_advisor_events_are_accepted(client):
         assert res.status_code == 200
 
 
-def test_chosen_brand_goes_first_but_a_poor_fit_does_not():
+def test_the_chosen_brand_always_leads():
+    """25/12/2026, the owner: picked Yonex, Li-Ning came first. Every question, every brand."""
+    catalog = load_catalog()
+
+    def check(picks, brand, label):
+        own = [advisor._brand_matches(p["brand"], brand) for p in picks]
+        assert own == sorted(own, reverse=True), (label, brand, [(p["brand"], p["score"]) for p in picks])
+        assert all(bool(p.get("other_brand")) != mine for p, mine in zip(picks, own))
+
+    for brand in ("yonex", "lining", "victor"):
+        for level, style, budget in itertools.product(advisor.LEVELS, advisor.STYLES, advisor.BUDGETS):
+            out = recommend({"level": level, "style": style, "budget": budget, "brand": brand}, catalog)
+            check(out["rackets"], brand, (level, style, budget))
+        for kind, price in (("shoes", ("u1000", "1000_2000", "2000p")), ("strings", ("",)), ("shuttles", ("260_320", "any"))):
+            for budget in price:
+                out = recommend_gear(kind, {"budget": budget, "brand": brand}, catalog)
+                check(out["picks"], brand, (kind, budget))
+                if out["picks"][0].get("other_brand"):
+                    assert out["brand_note"], (kind, budget, brand)  # never another brand without saying why
+    lining = recommend({"style": "attack", "brand": "lining"}, catalog)["strings"]
+    assert advisor._brand_key(lining[0]["brand"]) == "lining"
+
+
+def test_a_better_fit_of_another_brand_is_said_not_hidden():
+    items = [
+        {"id": "own", "brand": "Yonex", "model": "A", "score": 30},
+        {"id": "other", "brand": "Victor", "model": "B", "score": 80},
+    ]
+    ranked = advisor._brand_first(sorted(items, key=lambda r: -r["score"]), "yonex")
+    assert [r["id"] for r in ranked] == ["own", "other"]
+    assert "Victor B hợp hơn" in advisor._brand_note(ranked, "yonex", items, "price_vnd", "vợt")
+
+
+def test_chosen_brand_note_when_there_is_none():
     result = recommend({"level": "advanced", "style": "control", "budget": "3000p", "brand": "yonex"}, CATALOG)
     assert result["rackets"][0]["brand"] == "Yonex"
     assert "Đúng hãng bạn thích" in result["rackets"][0]["reasons"]
