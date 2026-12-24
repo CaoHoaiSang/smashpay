@@ -186,7 +186,7 @@ def facts(cur, account_id: int) -> Dict[str, Any]:
         SELECT COUNT(*) AS n, COUNT(DISTINCT s.group_id) AS g, MIN(substr(s.played_at, 1, 7)) AS first,
                SUM(CASE WHEN substr(s.played_at, 1, 10) >= ? THEN 1 ELSE 0 END) AS recent
         FROM session_participants sp JOIN sessions s ON s.id = sp.session_id
-        WHERE sp.member_id IN ({marks})
+        WHERE sp.member_id IN ({marks}) AND COALESCE(s.is_template, 0) = 0
         """,
         (cutoff, *member_ids),
     )

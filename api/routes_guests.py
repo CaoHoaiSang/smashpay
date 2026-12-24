@@ -85,7 +85,7 @@ def guest_book(access: Dict[str, Any] = Depends(require_owner)):
             f"""
             SELECT sp.member_id, COUNT(*) AS n, MAX(substr(s.played_at, 1, 10)) AS last
             FROM session_participants sp JOIN sessions s ON s.id = sp.session_id
-            WHERE s.group_id = ? AND sp.member_id IN ({marks}) GROUP BY sp.member_id
+            WHERE s.group_id = ? AND COALESCE(s.is_template, 0) = 0 AND sp.member_id IN ({marks}) GROUP BY sp.member_id
             """,
             (group_id, *ids),
         )
