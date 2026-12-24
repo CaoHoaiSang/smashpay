@@ -55,3 +55,16 @@ def _signup_today_pinned(request, monkeypatch):
         import api.routes_signups as routes_signups
 
         monkeypatch.setattr(routes_signups, "today_vn", lambda: date(2026, 12, 12))
+    elif request.module.__name__ in ("test_reliability", "test_checkin"):
+        # These two open a sheet that began up to an hour ago. Run just after midnight, that is
+        # yesterday's evening and it would take no names, so a sheet is only over two hours later.
+        from datetime import datetime, timedelta
+
+        import api.routes_signups as routes_signups
+        from monetization import VN_TZ
+
+        monkeypatch.setattr(
+            routes_signups,
+            "_is_past",
+            lambda row: routes_signups._sheet_date(row) < (datetime.now(VN_TZ) - timedelta(hours=2)).date(),
+        )

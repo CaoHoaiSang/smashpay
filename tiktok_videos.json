@@ -1,0 +1,32 @@
+{
+ "note": "Video TikTok chọn sẵn cho từng bài tập (training.py) và từng ý tái chế (recycle.py): [kênh, số video, nhãn nút]. Chọn theo tiêu đề và độ đúng chủ đề. Kiểm video còn sống: python tools/check_tiktok_videos.py",
+ "checked": "2026-12-25",
+ "videos": {
+  "serve-short": [["badmintonun", "7618929692459977991", "Giao cầu trái tay"], ["hoccaulong04", "7666761203301092628", "3 cách giao trái tay"], ["xbsports.vn", "7388460202179284225", "Lỗi hay gặp"]],
+  "serve-return": [["cunghoccaulong", "7699164952409558292", "6 kỹ thuật đỡ giao cầu"], ["just.badminton.vn", "7652335332477685012", "7 mẹo nhỏ"], ["duongminhvnb", "7486680362182003976", "Khi đánh đôi"]],
+  "footwork-6": [["just.badminton.vn", "7644205549617204500", "Di chuyển 6 điểm"], ["lytrinhkieuanh", "7367984134410603783", "Cho người mới"], ["hoangbuu31", "7714545966250069255", "Bài đi bộ 6 điểm"]],
+  "footwork-split": [["caulongyb", "7651802496460983572", "Căn lúc bước đệm"], ["xbsports.vn", "7691273589068254472", "Các cấp bước đệm"], ["badmintonhubmyanmar", "7657471799936142613", "Video quốc tế"]],
+  "smash-throw": [["xbsports.vn", "7299330140587314433", "Nhập môn đập cầu"], ["nguyenhaidang2409", "7526427319393619208", "Hướng dẫn smash"], ["kynangcaulong", "7674137271800663316", "Xoay người khi đập"]],
+  "smash-steep": [["batamcaulong", "7674868189725035796", "Cách đập cầu cắm"], ["goodrallybadminton", "7719338015675485448", "Gập cổ tay khi đập"], ["dnv.sport", "7674874112401018132", "Hay đập ra ngoài?"]],
+  "defense-stance": [["batamcaulong", "7679388440336649493", "Tư thế và cầm vợt"], ["tips_cau_long", "7695592837089398023", "Tư thế đỡ đập"], ["tramcaulong", "7678176212379847954", "Cách đỡ đập cầu"]],
+  "defense-drive": [["goodrallybadminton", "7695295117560679687", "Đỡ cú đập ngang"], ["hocviencaulongfbshop", "7676083365631659285", "Phòng thủ phản tạt"], ["caulongyb", "7558494108474428692", "Đỡ cầu sát người"]],
+  "net-early": [["king.cu.lng", "7672011463988399367", "Bỏ nhỏ sát lưới"], ["caulong.79", "7586542584827251975", "4 kỹ thuật bỏ nhỏ"], ["caulongyb", "7397409488950660359", "Bỏ ngắn, nhanh và sát"]],
+  "net-rally": [["hai_dao96", "7649261278539648276", "Bài tập sủi xoáy"], ["ngothanhloibadminton", "7614385866206792981", "Cách kê cầu xoáy"], ["caulonghakhun", "7677919514205441300", "Ve cầu xoáy trên lưới"]],
+  "clear-deep": [["ngothanhloibadminton", "7602863586234486036", "Phông cầu cao sâu"], ["saigonsmashsquad", "7667579926467349780", "Phông chưa tới cuối sân?"], ["lining.badminton", "7536451575078784263", "5 lỗi khi phông cầu"]],
+  "clear-backhand": [["yeucaulong.com", "7628644608120982785", "Ve trái tay từng bước"], ["minhb20x", "7587043160866524424", "Kỹ thuật ve trái tay"], ["phucbadmintonlaocai", "7608886755147795733", "Combo trái tay"]],
+  "stamina-rope": [["congdongvnbadminton", "7317236857031429377", "Cách nhảy dây đôi"], ["huyhoangwear", "7632957415109184788", "Lên trình nhờ nhảy dây"], ["daycaulonghadong", "7496372642161839368", "Nhảy dây lợi gì"]],
+  "stamina-court": [["lophoccaulong", "7636757345543998741", "Bài bổ trợ thể lực"], ["hocviencaulongfbshop", "7642330150092229895", "Tập chân nhanh"], ["nguyenhaidang2409", "7468539032327277844", "Bài di chuyển đánh đơn"]],
+  "endgame-1717": [["vnbbinhthanh", "7421154428071283976", "Giữ vững tâm lý"], ["fbshop.vn", "7403945997467913489", "Tâm lý thi đấu"], ["xbsports.vn", "7387338259879202049", "Đánh giải hay run?"]],
+  "endgame-safe": [["hocviencaulongfbshop", "7574015317467254017", "6 chiến thuật ghi điểm"], ["badmintonun", "7722818638386056466", "4 chiến thuật"], ["caulongvietnam43", "7696187679788010753", "2 tư duy đánh cầu"]],
+  "doubles-shape": [["lensan.badminton", "7707178409633320212", "Lúc nào đứng ngang?"], ["saigonbadmintonacademy", "7706868138180234516", "Đứng sai là thua"], ["kieukhanhtay", "7628912157144419605", "Di chuyển theo đội hình"]],
+  "doubles-rotate": [["rainboww869", "7646610466956938512", "Xoay đôi trong 30 giây"], ["yeucaulong.com", "7628914102533983505", "Cách xoay vòng"], ["xm.cu.lng", "7722356906492235014", "Đồng đội đập, bạn đứng đâu?"]],
+  "tree": [["tinhhoacaulong", "7309490423804808450", "Cách làm"], ["thanhdobadminton", "7315314230138391813", "Cây tặng lông thủ"], ["chubaprevie", "7580592641889340679", "Cây thông kiểu mới"]],
+  "keychain": [["cu.lng.k", "7588780239627521300", "Móc khoá từ vợt"], ["bienbtbay1008", "7628633150301703431", "100 cây vợt thành móc khoá"], ["yeucaulong.com", "7361351214853819655", "Móc khoá từ cây nào?"]],
+  "frame": [["thienthienne999", "7631815810956201236", "Đóng khung vợt"], ["timibadminton", "7722793542069783826", "Khung tranh treo vợt"], ["dylan.nguyen2511", "7664945397088980245", "Góc cầu lông ở nhà"]],
+  "crochet": [["tanie.kim03", "7578733289154891028", "Móc khoá len"], ["tiemlennhagon", "7636664949753793813", "Chỉ với mũi đơn"], ["pandacraft25", "7635211468052417799", "Quả cầu mini"]],
+  "lights": [["bachhoalinhthang", "7321648572309523719", "Cách làm đèn"], ["meiwyne", "7309117925774855426", "Đèn phòng, bàn học"], ["mynmyn2911", "7402937810769988884", "Đèn trung thu"]],
+  "pot": [["yeucaulong.com", "7228041160831372550", "Tái chế ống cầu"], ["anzu_wss719", "7249441827210677510", "Gác vợt từ ống cầu"], ["logvo08", "7272397740766760210", "Đế để vợt"]],
+  "bracelet": [["thuongldiy", "7552513932733205767", "Không cần dụng cụ"], ["miuhandmade_u5x", "7631515365587143956", "Vòng tay cơ bản"], ["hvu0403", "7544658486395669767", "Làm dây đeo"]],
+  "hanger": [["huudan0820", "7400982175375461650", "Thắt dây treo chậu"], ["monroviavietnam", "7431516593915579656", "Làm tại nhà"], ["ssense_arts", "7287988994258947374", "Kiểu 5 phút"]]
+ }
+}

@@ -8,7 +8,7 @@ needs, three short steps, a safety line where it matters and ready YouTube / Tik
 from datetime import date
 from typing import Any, Dict, List
 
-from training import search_links
+from training import search_links, videos_for
 
 MATERIALS = [
     ("all", "Tất cả"),
@@ -222,6 +222,7 @@ def ideas(today: date) -> List[Dict[str, Any]]:
                 "steps": list(idea["steps"]),
                 "safety": idea.get("safety", ""),
                 "season": season,
+                "videos": videos_for(idea["id"]),
                 "searches": [{"label": label, "query": q, **search_links(q, *more)} for label, q, *more in idea["searches"]],
             }
         )

@@ -1632,8 +1632,11 @@
 :where(html[data-theme="dark"]) .coach-search-chip:hover {
   background: rgba(255, 255, 255, 0.06);
 }
-:where(html[data-theme="dark"]) .coach-tt {
-  color: rgba(179, 187, 198, 1);
+:where(html[data-theme="dark"]) .coach-more {
+  color: rgba(160, 169, 183, 1);
+}
+:where(html[data-theme="dark"]) .coach-more a {
+  color: rgba(199, 209, 222, 1);
 }
 :where(html[data-theme="dark"]) .coach-channel {
   color: rgba(243, 159, 194, 1);

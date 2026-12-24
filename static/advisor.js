@@ -1751,7 +1751,7 @@
             drills.length
               ? `<button type="button" class="acc-fold" aria-expanded="${practice.drillsOpen ? "true" : "false"}" data-practice-drills>
                   <span class="acc-ico"><img class="ico" src="/static/img/icons/coach.svg" alt="" aria-hidden="true" /></span>
-                  <span class="acc-fold-text"><b>${drills.length} bài tập ${escapeHtml(focus.name)}</b><small>Giống Góc tập luyện · có video tìm sẵn</small></span>
+                  <span class="acc-fold-text"><b>${drills.length} bài tập ${escapeHtml(focus.name)}</b><small>Giống Góc tập luyện · có video TikTok</small></span>
                   <span class="sf-chev" aria-hidden="true"></span>
                 </button>
                 ${

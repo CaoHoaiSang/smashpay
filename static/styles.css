@@ -8972,23 +8972,29 @@ body.is-pro-group .tip-nudge {
   border-radius: 999px;
 }
 
-.coach-tt {
-  margin-left: auto;
-  padding: 6px 0;
+.coach-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 14px;
+  flex-basis: 100%;
+  margin: 0;
   font-size: 0.8rem;
-  font-weight: 700;
-  color: #475569;
+  color: #64748b;
 }
 
-.coach-yt-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 6px;
-  background: #ff0033;
-  color: #fff;
-  font-size: 0.6rem;
+.coach-more span {
+  flex-basis: 100%;
+}
+
+.coach-more a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  color: #334155;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .coach-tiktok {
