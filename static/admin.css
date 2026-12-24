@@ -624,3 +624,9 @@ html[data-theme="dark"] #admin-shell .ag-pt-bar.dim > i { background: rgba(255, 
 #admin-shell .ag-dr-quote { font-size: 14.5px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-line; }
 #admin-shell .ag-dr-term { min-height: 50px; }
 #admin-shell .ag-dr-term > b { flex: none; font-size: 15px; font-weight: 700; }
+
+/* Chi tiết nhóm → Trưởng nhóm: the masked e-mail is read in full, so the button has its own line */
+#admin-shell .ag-job.ag-lead { flex-wrap: wrap; row-gap: 10px; }
+#admin-shell .ag-lead .ag-job-text { flex: 1 1 calc(100% - 48px); }
+#admin-shell .ag-lead .ag-job-text b { overflow-wrap: anywhere; }
+#admin-shell .ag-lead .ag-pill { margin-left: 48px; }

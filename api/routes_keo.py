@@ -304,7 +304,11 @@ def _known_player(cur, group_id: int, device_key: str, key: str) -> bool:
     if not ids:
         return False
     marks = ",".join("?" * len(ids))
-    cur.execute(f"SELECT COUNT(DISTINCT session_id) AS n FROM session_participants WHERE member_id IN ({marks})", ids)
+    cur.execute(
+        f"""SELECT COUNT(DISTINCT sp.session_id) AS n FROM session_participants sp JOIN sessions s ON s.id = sp.session_id
+            WHERE sp.member_id IN ({marks}) AND COALESCE(s.is_template, 0) = 0""",
+        ids,
+    )
     if int(cur.fetchone()["n"]) < KNOWN_MIN_SESSIONS:
         return False
     trust = _trust_book(cur, group_id, {key}).get(key, {})

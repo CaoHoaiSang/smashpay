@@ -520,6 +520,38 @@
     <p class="ag-job-foot">Nhóm bạn mời vẫn tính vào số nhóm đang dùng, nhưng không tính là nhóm tự đến. Bật cho nhóm bạn bè mà bạn rủ dùng, kể cả khi họ không dùng link mời.</p>`;
   }
 
+  // Cứu nhóm mất máy Trưởng nhóm (api/routes_admin_leader): only when that phone never logged in.
+  function groupLeaderHtml(g) {
+    const s = g.leader_state;
+    if (!s) return "";
+    const l = s.leader;
+    const now = l.phones ? `${l.phones} máy · ${l.logged_in ? "đã đăng nhập" : "chưa đăng nhập"}${l.since ? ` · vào ${dateShort(l.since)}` : ""}` : "Nhóm chưa có máy Trưởng nhóm";
+    return `<h3 class="ag-section-title">Trưởng nhóm</h3><div class="ag-jobs">
+      <div class="ag-job"><span class="ag-job-ico">${iconImg("crown")}</span><span class="ag-job-text"><b>Đang giữ quyền</b><small>${now}</small></span></div>
+      ${s.people.map((p) => `<div class="ag-job ag-lead"><span class="ag-job-ico">${iconImg("foryou")}</span><span class="ag-job-text"><b>${escapeHtml(p.email || "Chưa rõ email")}</b><small>${escapeHtml(p.provider)} · Phó nhóm, ${p.phones} máy · tên đã duyệt</small></span>
+        <button type="button" class="ag-pill ag-ghost" data-group-leader="${p.person}" data-login="${escapeHtml(`${p.provider} ${p.email || "(chưa rõ email)"}`)}">Trao quyền</button></div>`).join("")}
+    </div>
+    <p class="ag-job-foot">${s.why ? escapeHtml(s.why) : "Chỉ dùng khi nhóm mất máy Trưởng nhóm. So email với người nhờ bạn trước khi bấm. Mã chủ nhóm sẽ đổi, và nhóm thấy việc này trong Nhật ký sửa tiền."}</p>`;
+  }
+
+  async function giveGroupLeader(btn) {
+    const g = adminState.selectedGroup;
+    if (!g) return;
+    const typed = prompt(`Trao Trưởng nhóm cho ${btn.dataset.login}?\nMáy Trưởng nhóm cũ thành Phó nhóm, mã chủ nhóm đổi mới.\n\nGõ đúng tên nhóm “${g.name}” để xác nhận.`);
+    if (typed === null) return;
+    if (typed.trim() !== g.name.trim()) return showAdminError("Tên xác nhận chưa khớp. Chưa đổi gì.");
+    btn.disabled = true;
+    try {
+      const s = await adminFetch(`/api/admin/groups/${g.id}/leader`, { method: "POST", body: JSON.stringify({ person: btn.dataset.groupLeader, confirm_name: g.name }) });
+      if (adminState.selectedGroup?.id === g.id) adminState.selectedGroup.leader_state = s;
+      renderAdminGroups();
+      showToast("Đã trao quyền Trưởng nhóm");
+    } catch (err) {
+      btn.disabled = false;
+      if (err.status !== 401) showAdminError(err.message);
+    }
+  }
+
   function groupDetailHtml(g) {
     const facts = [["Chơi gần nhất", relativeDay(g.last_played), "phone"], ["Buổi chơi", g.sessions, "sessions"], ["Thành viên", g.members, "members"], ["Tạo ngày", dateShort(g.created_at), "phone"], ["Máy đang dùng", g.devices, "devices"], ["Đăng nhập", g.logins, "logins"]];
     const eventText = (e) => e.kind === "pro_trial" ? `Dùng thử ${Number(e.value) || 14} ngày`
@@ -535,6 +567,7 @@
       <h3 class="ag-section-title">Gói PRO</h3><div class="ag-pro-group"><div class="ag-button-grid">${[[30, "+ 1 tháng"], [365, "+ 1 năm"], [14, "Tặng 14 ngày"], [0, "Tắt PRO"]].filter(([n]) => n || ["pro", "trial"].includes(g.plan.state)).map(([n, label]) => `<button type="button" class="ag-pill ${n >= 30 ? "ag-primary" : n === 0 ? "ag-danger" : "ag-ghost"}" data-pro-activate="${n}" data-group-id="${g.id}" data-group-name="${escapeHtml(g.name)}">${label}</button>`).join("")}</div>
       <h3 class="ag-section-title ag-history-title">Lịch sử</h3><div class="ag-history">${history}${g.trial_until ? `<div class="ag-history-row"><span>Dùng thử đến ${viDate(g.trial_until)}</span></div>` : ""}${!history && !g.trial_until ? '<p class="ag-note">Chưa có lịch sử PRO.</p>' : ""}</div>
 </div>
+      ${groupLeaderHtml(g)}
       <h3 class="ag-section-title">Vùng cẩn thận</h3><div class="ag-danger-group"><button type="button" class="ag-pill ag-danger" data-group-delete="${g.id}">Xoá nhóm này…<span class="ag-chevron">›</span></button></div>`;
   }
 
@@ -544,8 +577,12 @@
     const detail = document.getElementById("admin-group-detail");
     if (detail) detail.innerHTML = '<p class="ag-note" role="status">Đang tải nhóm…</p>';
     try {
-      const g = await adminFetch(`/api/admin/groups/${Number(id)}`);
+      const [g, leader] = await Promise.all([
+        adminFetch(`/api/admin/groups/${Number(id)}`),
+        adminFetch(`/api/admin/groups/${Number(id)}/leader`).catch(() => null),
+      ]);
       if (seq !== adminState.detailSeq || !adminState.unlocked) return;
+      g.leader_state = leader;
       adminState.selectedGroup = g;
       renderAdminGroups();
       if (push) document.getElementById("modal-admin-stats").scrollTop = 0;
@@ -5851,6 +5888,8 @@
         shell.classList.remove("ag-detail-open");
         return;
       }
+      const lead = e.target.closest("[data-group-leader]");
+      if (lead) return giveGroupLeader(lead);
       const del = e.target.closest("[data-group-delete]");
       if (del) return deleteAdminGroup(Number(del.dataset.groupDelete));
       if (e.target.closest("#admin-group-detail [data-pro-activate]")) return onProPanelClick(e);

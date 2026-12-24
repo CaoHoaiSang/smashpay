@@ -1,11 +1,12 @@
 """Groups: create/join, join requests, devices, invite codes and backups."""
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict
 
@@ -301,6 +302,24 @@ def admin_delete_group(group_id: int, payload: GroupDeleteIn, _: str = Depends(r
     return {"ok": True, "deleted": deleted}
 
 
+RIGHTS_TITLE = "Quyền trong nhóm"  # money log title of who-may-do-what changes
+LEADER_MOVED_BY = "SmashPay"  # actor when the site owner moved Trưởng nhóm (api/routes_admin_leader)
+LEADER_NOTICE_DAYS = 14
+
+
+def _leader_moved(cur, group_id: int) -> Dict[str, Any]:
+    """The seat was moved by SmashPay lately: every host phone is told, the old leader too."""
+    cur.execute(
+        "SELECT id, at, lines FROM money_log WHERE group_id = ? AND session_id IS NULL AND session_title = ? AND actor = ? ORDER BY id DESC LIMIT 1",
+        (group_id, RIGHTS_TITLE, LEADER_MOVED_BY),
+    )
+    row = cur.fetchone()
+    since = (datetime.strptime(now_vn_text()[:10], "%Y-%m-%d") - timedelta(days=LEADER_NOTICE_DAYS)).strftime("%Y-%m-%d")
+    if not row or str(row["at"])[:10] < since:
+        return {}
+    return {"leader_moved": {"id": row["id"], "at": row["at"], "text": json.loads(row["lines"])[0]}}
+
+
 def _public_group(access: Dict[str, Any]) -> Dict[str, Any]:
     is_leader = bool(access.get("is_leader"))
     group = {
@@ -559,9 +578,10 @@ def get_current_group(access: Dict[str, Any] = Depends(require_access)):
         from api.routes_sports import group_sports
 
         played = group_sports(cur, access["group_id"])
+        moved = _leader_moved(cur, access["group_id"]) if access["role"] == "owner" else {}
     if gift:
         access = {**access, "plan": "pro", "pro_until": gift["pro_until"]}
-    return {**_public_group(access), "features": features, "member_costs": member_costs, "sports": played}
+    return {**_public_group(access), "features": features, "member_costs": member_costs, "sports": played, **moved}
 
 
 @router.put("/api/group/member-costs")
@@ -577,7 +597,7 @@ def set_member_costs(payload: MemberCostsIn, access: Dict[str, Any] = Depends(re
                 cur,
                 access["group_id"],
                 None,
-                "Quyền trong nhóm",
+                RIGHTS_TITLE,
                 now_vn_text()[:10],
                 actor_of(access),
                 ["Máy thành viên " + ("được ghi và sửa chi phí" if on else "không ghi, không sửa chi phí nữa — chỉ Trưởng nhóm, Phó nhóm")],

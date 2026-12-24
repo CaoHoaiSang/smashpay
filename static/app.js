@@ -35793,8 +35793,33 @@ function bankChangeBellItems() {
     }));
 }
 
+// SmashPay moved Trưởng nhóm for a group that had lost that phone: every host is told, the old
+// leader's phone too, so a wrong move is noticed (24/12/2026).
+const LEADER_MOVED_KEY = "smashpay.leaderMovedSeen";
+function leaderMovedBellItems() {
+  const m = state.group?.leader_moved;
+  if (!m || localStorage.getItem(LEADER_MOVED_KEY) === String(m.id)) return [];
+  return [
+    {
+      section: "todo",
+      counts: true,
+      icon: "crown",
+      tone: "amber",
+      label: m.text,
+      sub: `SmashPay đổi ngày ${shortDateVi(String(m.at).slice(0, 10))} · không đúng thì nhắn SmashPay`,
+      run: () => {
+        localStorage.setItem(LEADER_MOVED_KEY, String(m.id));
+        renderBellBadge();
+        switchTab("members");
+        setGroupSub("setup");
+        openGroupSubpage("roles");
+      },
+    },
+  ];
+}
+
 function leaderBellItems() {
-  const items = bankChangeBellItems();
+  const items = [...leaderMovedBellItems(), ...bankChangeBellItems()];
   const o = leaderGive.offer;
   if (!o || !o.for_me) return items;
   return [
