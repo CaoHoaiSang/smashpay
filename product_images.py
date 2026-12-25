@@ -24,7 +24,7 @@ import re
 import struct
 import unicodedata
 from typing import Any, Dict, Iterable, List, Optional, Tuple
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 # Brand -> its own site's sitemap. Checked 19/12/2026 from this machine: robots.txt lets anyone
 # read these, and the products listed there carry the brand's photo (or the page has one).
@@ -34,9 +34,95 @@ IMAGE_SITES: Dict[str, Tuple[str, ...]] = {
     "Babolat": ("https://babolat.com.vn/sitemap_index.xml",),
     "RSL": ("https://rslbadminton.com/sitemap.xml",),
     "Venson (VS)": ("https://venson.vn/wp-sitemap.xml",),
+    # Li-Ning Sport Vietnam, Hải Long: the brand's representative here (25/12/2026, found by the
+    # owner). Its terms do not forbid using the photos (the licensee's shop in India does).
+    "Li-Ning": ("https://lining.com.vn/sitemap.xml",),
+    # Kizuna Canada, the brand's own site there; no rule against using the photos (25/12/2026).
+    "Kizuna": ("https://www.kizunabadminton.com/sitemap.xml",),
 }
-# Not here (19/12/2026): Li-Ning, Mizuno, Asics, Apacs, Kumpoo, Felet… — their own site has no
-# readable product list (no sitemap, a page built by script, or bots refused), so no photo.
+# A brand site whose sitemap has no photos, but whose list pages show each product with its photo
+# and name (25/12/2026; robots.txt lets anyone read them). Read once a week like a sitemap.
+IMAGE_LISTS: Dict[str, Tuple[str, ...]] = {
+    "Kumpoo": (
+        "https://kumpoo.vn/vot-cau-long.html",
+        "https://kumpoo.vn/vot-cau-long/trang-2.html",
+        "https://kumpoo.vn/vot-cau-long/trang-3.html",
+        "https://kumpoo.vn/vot-cau-long/trang-4.html",
+        "https://kumpoo.vn/giay-kumpoo.html",
+        "https://kumpoo.vn/giay-kumpoo/trang-2.html",
+        "https://kumpoo.vn/cuoc.html",
+    ),
+}
+# The image server a brand's own site uses, by brand: Victor keeps every product photo here, and
+# the "photo on the brand's own site" rule of 20/12/2026 had been refusing all of them.
+PHOTO_HOSTS: Dict[str, Tuple[str, ...]] = {"Victor": ("dkjulgymkya8y.cloudfront.net",)}
+# A shop platform keeps the photos of all its shops on one server: only the brand's own folder.
+PHOTO_FOLDERS: Dict[str, Tuple[str, ...]] = {
+    "Li-Ning": ("https://cdn.hstatic.net/products/1000312752/", "https://product.hstatic.net/1000312752/"),
+    "Kizuna": ("https://images.squarespace-cdn.com/content/v1/6845dacc194d670e2c6f7ec6/",),
+}
+# A site whose sitemap also lists its stories: only addresses with this in them are products
+# (kizunabadminton.com/z65-premium opens with a photo of a shop, ".../p/z65-premium" with the string).
+PRODUCT_PAGES: Dict[str, str] = {"Kizuna": "/p/"}
+# READ THE SITE'S TERMS BEFORE ADDING A BRAND (25/12/2026). These say in writing that their photos
+# may not be used on another site without their permission, so no photo of theirs is looked for or
+# shown, whatever page it is found on:
+# - Mizuno (vnm.mizuno.com/en/pages/terms-and-conditions, "Copyright" and "Links")
+# - Gosen (gosensports.com/dieu-khoan-su-dung, "bản quyền")
+# - Apacs (apacssports.com.my/terms-and-conditions, "Site access")
+# A brand leaves this set when it says yes in writing.
+PHOTO_FORBIDDEN = frozenset({"Mizuno", "Gosen", "Apacs"})
+# No photo for Asics, Kawasaki and the Vietnamese shuttle makers (Hải Yến, Ba Sao, Lê Quang,
+# Thành Công, Vina Star, VBCS, Cầu 88): no site of their own that we could find.
+
+
+def photo_brands() -> set:
+    return (set(IMAGE_SITES) | set(IMAGE_LISTS)) - PHOTO_FORBIDDEN
+
+
+def photo_roots(brand: str) -> Tuple[str, ...]:
+    return tuple(IMAGE_SITES.get(brand, ())) + tuple(IMAGE_LISTS.get(brand, ()))
+
+
+# The same word written two ways by the brand itself (its site says "THRUSTER HMR LIGHT", shops
+# and boxes "Thruster Hammer Light"), and words of a series name one of the two leaves out.
+SAME_WORDS: Dict[str, Dict[str, str]] = {
+    "Victor": {"ars": "auraspeed", "hmr": "hammer", "dx": "drivex"},
+    # The Chinese series names, in letters or translated, next to the names on the frame.
+    "Li-Ning": {
+        "thunder": "axforce", "zhanji": "halbertec", "fengying": "bladex", "loong": "dragon", "windstom": "windstorm",
+        "ii": "2", "iii": "3", "bule": "blue",
+    },
+}
+SAME_EVERYWHERE = {"mens": "men", "womens": "women"}  # "SUBAXIA GT (MENS)" = "Subaxia GT Men"
+SERIES_WORDS: Dict[str, set] = {"Kumpoo": {"power", "control"}}
+# Yonex writes the version of its entry rackets as a word on its site and a letter on the frame:
+# "Nanoflare 001A" = "NANOFLARE 001 ABILITY".
+_YONEX_VERSION = re.compile(r"(?i)\b(0\d{1,2})\s*([acf])\b")
+_YONEX_VERSIONS = {"a": "ability", "c": "clear", "f": "feel"}
+# Li-Ning Việt Nam: "(Khung vợt)" = sold without strings, "P-AYPV039-4V" = the item code, and the
+# Roman numerals written as one character ("SAGA Ⅲ PRO").
+_LINING_NOISE = re.compile(r"(?i)\(?\s*khung vợt\s*\)?|\b(?:P-?)?A[A-Z]{3}\d{3}(?:-\d+[A-Z]?)?\b")
+_ROMAN = {"Ⅱ": "2", "Ⅲ": "3", "Ⅳ": "4", "Ⅴ": "5"}
+# Colour names only this brand uses.
+COLOUR_WORDS: Dict[str, set] = {"Li-Ning": {"cold", "sandalwood", "twilight", "golden", "aquarius"}}
+
+
+def _spell_out(brand: str, text: Any) -> str:
+    text = str(text or "")
+    if brand == "Yonex":
+        return _YONEX_VERSION.sub(lambda m: f"{m.group(1)} {_YONEX_VERSIONS[m.group(2).lower()]}", text)
+    if brand == "Li-Ning":
+        for sign, digit in _ROMAN.items():
+            text = text.replace(sign, digit)
+        # A name that is only the item code says nothing (the slug would then decide): left empty.
+        return _LINING_NOISE.sub(" ", text)
+    return text
+
+
+def _same(brand: str, words: List[str]) -> List[str]:
+    same, series = {**SAME_EVERYWHERE, **SAME_WORDS.get(brand, {})}, SERIES_WORDS.get(brand, set())
+    return [same.get(w, w) for w in words if w not in series]
 
 KIND_WORDS = {
     "racket": {"racket", "racquet", "racquets", "rackets", "vot"},
@@ -68,6 +154,8 @@ HARMLESS = {
 MODEL_LETTERS = {"z", "zz", "x", "xx"}
 # Words every product of a kind carries at a brand (Yonex shoes are all "Power Cushion …").
 KIND_HARMLESS = {"shoe": {"power", "cushion"}}
+# Words every product of a brand carries on its site ("Online Store - Z65 Premium").
+BRAND_HARMLESS: Dict[str, set] = {"Kizuna": {"premium", "online", "store"}}
 
 
 def fold_words(text: Any) -> List[str]:
@@ -91,6 +179,16 @@ def model_words(model: Any) -> List[str]:
     return fold_words(text)
 
 
+_VARIANTS = re.compile(r"^(.*\S)\s*\(([A-Za-z]{2,5}(?:\s*/\s*[A-Za-z]{2,5})+)\)\s*$")
+
+
+def model_variants(model: Any) -> List[str]:
+    """"P9200 (cHP / NTD)" is sold as P9200cHP and P9200NTD: a photo of either is that product.
+    Any other note in brackets (a year, a use) names no variant."""
+    m = _VARIANTS.match(str(model or ""))
+    return [m.group(1) + code.strip() for code in m.group(2).split("/")] if m else [str(model or "")]
+
+
 def _brand_words(brand: str, aliases: Iterable[str]) -> set:
     out = set(fold_words(brand))
     for a in aliases:
@@ -107,16 +205,24 @@ def _slug(url: str) -> str:
 def match(brand: str, model: str, kind: str, entries: List[Dict[str, str]], aliases: Iterable[str] = ()) -> Optional[Dict[str, str]]:
     """The entry of the brand's sitemap that is this model, or None. An entry: {page, image?,
     title?}. Best = fewest extra words; ties keep the sitemap's order."""
-    want = [w for w in model_words(model) if w not in _brand_words(brand, aliases)]
+    for name in model_variants(model):
+        hit = _match(brand, name, kind, entries, aliases)
+        if hit:
+            return hit
+    return None
+
+
+def _match(brand: str, model: str, kind: str, entries: List[Dict[str, str]], aliases: Iterable[str]) -> Optional[Dict[str, str]]:
+    want = _same(brand, [w for w in model_words(_spell_out(brand, model)) if w not in _brand_words(brand, aliases)])
     if not want:
         return None
     brand_w = _brand_words(brand, aliases)
-    allowed = HARMLESS | KIND_WORDS.get(kind, set()) | KIND_HARMLESS.get(kind, set()) | brand_w
+    allowed = HARMLESS | KIND_WORDS.get(kind, set()) | KIND_HARMLESS.get(kind, set()) | COLOUR_WORDS.get(brand, set()) | BRAND_HARMLESS.get(brand, set()) | brand_w
     foreign = OTHER_THINGS | set().union(*(v for k, v in KIND_WORDS.items() if k != kind)) - KIND_WORDS.get(kind, set())
     best, best_extra = None, 99
     for entry in entries:
         for text in (entry.get("title") or "", _slug(entry.get("page") or "")):
-            words = fold_words(text)
+            words = _same(brand, fold_words(_spell_out(brand, text)))
             if not words or any(w in foreign for w in words):
                 continue
             if any(w not in words for w in want):
@@ -178,6 +284,33 @@ def product_sitemaps(subs: List[str]) -> List[str]:
     return out
 
 
+_LINK = re.compile(r"""(?is)<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""")
+_IMG_TAG = re.compile(r"(?is)<img\b[^>]*>")
+
+
+def _attr(tag: str, name: str) -> str:
+    m = re.search(rf"""(?is)(?<![\w-]){name}\s*=\s*["']([^"']*)["']""", tag)
+    return html_lib.unescape(m.group(1)).strip() if m else ""
+
+
+def parse_list(html: str, base: str) -> List[Dict[str, str]]:
+    """The products of a list page: every link that wraps a photo with a name (its alt, else the
+    text of the link). Only https addresses; the page decides nothing else (match() is strict)."""
+    entries, seen = [], set()
+    for href, inside in _LINK.findall(html or ""):
+        img = _IMG_TAG.search(inside)
+        if not img:
+            continue
+        src = _attr(img.group(), "data-src") or _attr(img.group(), "src")  # lazy pages keep it in data-src
+        title = _attr(img.group(), "alt") or html_lib.unescape(re.sub(r"<[^>]+>", " ", inside))
+        title = re.sub(r"\s+", " ", title).strip()[:160]
+        page, image = urljoin(base, html_lib.unescape(href.strip())), urljoin(base, src)
+        if src and title and page.startswith("https://") and image.startswith("https://") and (page, image) not in seen:
+            seen.add((page, image))
+            entries.append({"page": page, "image": image, "title": title})
+    return entries
+
+
 _OG = re.compile(r"""(?is)<meta\b[^>]*?(?:property|name)\s*=\s*["']og:image(?::secure_url)?["'][^>]*>""")
 _CONTENT = re.compile(r"""(?is)\bcontent\s*=\s*["']([^"']+)["']""")
 _TITLE = re.compile(r"(?is)<title[^>]*>(.*?)</title>")
@@ -204,17 +337,34 @@ def page_title(html: str) -> str:
 
 
 SMALL_WIDTH = 480
+BIG_WIDTH = 1600  # the copy the player zooms into ("Soi ảnh", 25/12/2026)
+
+
+def _haravan(url: str, size: str) -> str:
+    """The copy Haravan's server makes ("…_large.jpg" = 480 px); '' when it is not that server."""
+    if not (urlparse(url).hostname or "").endswith(".hstatic.net"):
+        return ""
+    return re.sub(r"(?i)\.(jpe?g|png|webp)$", rf"_{size}.\1", url)
+
+
+def _shopify_width(url: str, width: int) -> str:
+    parsed = urlparse(url)
+    if parsed.hostname != "cdn.shopify.com" and "/cdn/shop/" not in parsed.path:
+        return ""
+    query = [(k, v) for k, v in parse_qsl(parsed.query) if k not in ("width", "height", "crop")]
+    return urlunparse(parsed._replace(query=urlencode(query + [("width", str(width))])))
 
 
 def small_url(url: str) -> str:
     """A smaller copy when the image server makes one on request (Shopify CDN and stores)."""
-    parsed = urlparse(url)
-    host = parsed.hostname or ""
-    if host == "cdn.shopify.com" or "/cdn/shop/" in parsed.path:
-        query = [(k, v) for k, v in parse_qsl(parsed.query) if k not in ("width", "height", "crop")]
-        query.append(("width", str(SMALL_WIDTH)))
-        return urlunparse(parsed._replace(query=urlencode(query)))
-    return url
+    return _shopify_width(url, SMALL_WIDTH) or _haravan(url, "large") or url
+
+
+def big_url(url: str) -> str:
+    """The copy to zoom into, '' when the site has only the one photo (then that one is used)."""
+    if "/uploads/.thumbs/" in url:  # kumpoo.vn: the list shows a 600 px copy of the photo
+        return url.replace("/uploads/.thumbs/", "/uploads/", 1)
+    return _shopify_width(url, BIG_WIDTH) or (url if _haravan(url, "large") else "")
 
 
 def image_kind(raw: bytes) -> str:

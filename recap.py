@@ -113,6 +113,7 @@ def money_recap(sessions: Sequence[Dict[str, Any]], kind: str = "month") -> Dict
     people: Dict[int, Dict[str, Any]] = {}
     weekdays: Dict[int, int] = {}
     months: Dict[str, int] = {}
+    bars: Dict[str, int] = {}  # evenings per month (a year's recap) or per week, by its Monday (a month's)
     for s in sessions:
         for cat, amount in (s.get("categories") or {}).items():
             categories[cat] = categories.get(cat, 0) + int(amount or 0)
@@ -126,6 +127,8 @@ def money_recap(sessions: Sequence[Dict[str, Any]], kind: str = "month") -> Dict
         if day:
             weekdays[day.weekday()] = weekdays.get(day.weekday(), 0) + 1
             months[day.strftime("%Y-%m")] = months.get(day.strftime("%Y-%m"), 0) + 1
+            bar = day.strftime("%Y-%m") if kind == "year" else (day - timedelta(days=day.weekday())).isoformat()
+            bars[bar] = bars.get(bar, 0) + 1
 
     members = sorted(
         (r for r in people.values() if r["sessions"] or r["consumed"] or r["paid"]),
@@ -161,6 +164,7 @@ def money_recap(sessions: Sequence[Dict[str, Any]], kind: str = "month") -> Dict
         "top_backer": backer,
         "favourite_weekday": weekday,
         "busiest_month": busiest,
+        "by": [{"key": k, "sessions": bars[k]} for k in sorted(bars)],
         "hours": {k: v for k, v in hours.items() if k != "people"},
     }
 

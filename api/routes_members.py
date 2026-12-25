@@ -43,7 +43,11 @@ def list_members(include_inactive: bool = False, access: Dict[str, Any] = Depend
             query += " AND m.is_active = 1"
         query += " ORDER BY m.is_regular DESC, m.name COLLATE NOCASE ASC"
         cur.execute(query, params)
-        return profiles.dress_members(cur, int(access["group_id"]), [dict(r) for r in cur.fetchall()])
+        rows = profiles.dress_members(cur, int(access["group_id"]), [dict(r) for r in cur.fetchall()])
+        roles = _money_roles(cur, int(access["group_id"]))
+        for row in rows:  # whose number only the Trưởng nhóm types (M02)
+            row["money_role"] = roles.get(int(row["id"]), "")
+        return rows
 
 
 def _bank_change(
@@ -156,24 +160,24 @@ def _guard_rename(cur, access: Dict[str, Any], member_id: int, old: str, new: st
 
 
 def _money_role(cur, group_id: int, member_id: int) -> str:
-    """What this name receives for the group (M02): thủ quỹ, người nhận cọc of a sheet that
-    still takes deposits, người nhận lệ phí of a tournament that is not over. '' = none."""
-    cur.execute("SELECT 1 FROM fund_settings WHERE group_id = ? AND holder_member_id = ?", (group_id, member_id))
-    if cur.fetchone():
-        return "thủ quỹ"
-    cur.execute(
-        "SELECT 1 FROM signups WHERE group_id = ? AND deposit_member_id = ? AND COALESCE(deposit, 0) > 0 AND session_id IS NULL LIMIT 1",
-        (group_id, member_id),
-    )
-    if cur.fetchone():
-        return "người nhận cọc giữ chỗ"
-    cur.execute(
-        "SELECT 1 FROM open_tours WHERE group_id = ? AND receiver_member_id = ? AND status != 'finished' LIMIT 1",
-        (group_id, member_id),
-    )
-    if cur.fetchone():
-        return "người nhận lệ phí giải"
-    return ""
+    return _money_roles(cur, group_id).get(int(member_id), "")
+
+
+def _money_roles(cur, group_id: int) -> Dict[int, str]:
+    """Who receives money for the group (M02): thủ quỹ, người nhận cọc of a sheet that still
+    takes deposits, người nhận lệ phí of a tournament that is not over."""
+    out: Dict[int, str] = {}
+    for role, sql in (
+        ("người nhận lệ phí giải", "SELECT receiver_member_id FROM open_tours WHERE group_id = ? AND status != 'finished'"),
+        (
+            "người nhận cọc giữ chỗ",
+            "SELECT deposit_member_id FROM signups WHERE group_id = ? AND COALESCE(deposit, 0) > 0 AND session_id IS NULL",
+        ),
+        ("thủ quỹ", "SELECT holder_member_id FROM fund_settings WHERE group_id = ?"),
+    ):
+        cur.execute(sql, (group_id,))
+        out.update({int(row[0]): role for row in cur.fetchall() if row[0]})
+    return out
 
 
 def _stamp_bank_change(cur, member_id: int, actor: str, deputy: bool = False, had_account: bool = True) -> None:

@@ -1080,6 +1080,13 @@ def _ensure_advisor_image_tables(cur) -> None:
         )
         """
     )
+    # 25/12/2026: `big` = the copy the player zooms into; `rules` = which RULES found the row.
+    cur.execute("PRAGMA table_info(advisor_images)")
+    columns = {row[1] for row in cur.fetchall()}
+    if "big" not in columns:
+        cur.execute("ALTER TABLE advisor_images ADD COLUMN big TEXT NOT NULL DEFAULT ''")
+    if "rules" not in columns:
+        cur.execute("ALTER TABLE advisor_images ADD COLUMN rules INTEGER NOT NULL DEFAULT 0")
 
 
 def _ensure_leader_offer_tables(cur) -> None:

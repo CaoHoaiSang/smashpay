@@ -63,6 +63,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "support_view",  # Hỏi Bông: open / toast / ans_ok / ans_no — never what was typed
         "practice_gear",  # Tư vấn → Đồ tập: open / focus / problem / item / drills / buy, and the row in Góc tập luyện
         "recycle",  # Khám phá → Tái chế: open / material / idea / video
+        "reload",  # the phone threw the page away: away_ios (after leaving it) / using_ios (while in use), _android, _pc
         "court_find",  # Đợt 3 (SS3, 20/12/2026): Khám phá → Sân trống / Tìm sân trống — open, filters, a court picked
         "court_sched",  # Đợt 3 (ST7): the court owner linked a Google Sheets schedule / uploaded a file
         "court_view",  # Đợt 3: the host opened a partner court's hold sheet (server records the holds as court_hold)

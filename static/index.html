@@ -33,11 +33,11 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="preload" as="script" href="/static/app.js?v=5.80" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.80" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.80" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.80" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.80" />
+  <link rel="preload" as="script" href="/static/app.js?v=5.81" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.81" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.81" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.81" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.81" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -379,6 +379,14 @@
         </div>
         <div id="ranking-body" aria-live="polite"></div>
       </div>
+      <!-- Nhìn lại tháng / năm: a page with ‹, not a popup (25/12/2026, mẫu TK1–TK6) -->
+      <section id="recap-page" class="discover-page recap-page hidden" aria-label="Nhìn lại cùng nhóm">
+        <div class="dp-bar subnav rk-bar">
+          <button type="button" id="btn-recap-back" class="dp-back"><span class="dp-back-ico" aria-hidden="true"></span><span id="recap-page-title">Thành tích</span></button>
+          <label class="rk-period"><span id="recap-period-name"></span><i class="rk-down" aria-hidden="true"></i><select id="recap-period" aria-label="Chọn tháng hoặc năm"></select></label>
+        </div>
+        <div id="recap-body" class="rk" aria-live="polite"></div>
+      </section>
     </section>
 
     <!-- KHÁM PHÁ: mục con ở trên, bấm hoặc vuốt ngang -->
@@ -1014,6 +1022,20 @@
           <button type="button" class="btn btn-primary sf-submit" id="btn-gather-save">Chuyển hết cho một người</button>
         </div>
       </div>
+    </div>
+  </div>
+  <!-- Phóng to ảnh sản phẩm trong Tư vấn (advisor.js openZoom, 25/12/2026) -->
+  <div id="modal-photo" class="modal-backdrop hidden ph-view" role="dialog" aria-modal="true" aria-label="Phóng to ảnh">
+    <div class="ph-top"><b class="ph-name"></b><button type="button" class="ph-btn" data-ph-close aria-label="Đóng">&times;</button></div>
+    <div class="ph-stage"><img class="ph-img" alt="" draggable="false" /></div>
+    <div class="ph-bottom">
+      <span class="ph-credit"></span>
+      <span class="ph-steps">
+        <button type="button" class="ph-btn" data-ph-step="-1" aria-label="Thu nhỏ">−</button>
+        <b class="ph-pct" aria-live="polite">100%</b>
+        <button type="button" class="ph-btn" data-ph-step="1" aria-label="Phóng to">+</button>
+      </span>
+      <small class="ph-hint">Bấm hai lần hoặc chụm hai ngón để xem gần, kéo để xem chỗ khác</small>
     </div>
   </div>
   <!-- SK1–SK3 (25/12/2026): whoever receives the money has no account number yet -->
@@ -1962,7 +1984,7 @@
   <div id="modal-qr" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card modal-qr-card">
       <div class="modal-head">
-        <h3>Mã VietQR chuyển khoản</h3>
+        <h3 id="qr-title">Mã VietQR chuyển khoản</h3>
         <button class="icon-close" data-close-modal="modal-qr" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body qr-body">
@@ -3416,16 +3438,6 @@
     </div>
   </div>
 
-  <div id="modal-recap" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Nhìn lại">
-    <div class="modal-card modal-lg recap-modal">
-      <div class="modal-head">
-        <h3><img class="ico-title" src="/static/img/icons/recap.svg" alt="" aria-hidden="true" /> <span id="recap-modal-title">Nhìn lại</span></h3>
-        <button class="icon-close" data-close-modal="modal-recap" aria-label="Đóng">&times;</button>
-      </div>
-      <div class="modal-body" id="recap-body"></div>
-    </div>
-  </div>
-
   <div id="modal-recap-story" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Bộ thẻ Nhìn lại">
     <div class="modal-card recap-story-modal">
       <div class="modal-head">
@@ -3958,10 +3970,10 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.80"></script>
-  <script src="/static/taste.js?v=5.80"></script>
-  <script src="/static/pickleball.js?v=5.80"></script>
-  <script src="/static/treats.js?v=5.80"></script>
-  <script src="/static/app.js?v=5.80"></script>
+  <script src="/static/vietqr.js?v=5.81"></script>
+  <script src="/static/taste.js?v=5.81"></script>
+  <script src="/static/pickleball.js?v=5.81"></script>
+  <script src="/static/treats.js?v=5.81"></script>
+  <script src="/static/app.js?v=5.81"></script>
 </body>
 </html>

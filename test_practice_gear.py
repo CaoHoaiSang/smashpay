@@ -86,6 +86,9 @@ class RecycleData(unittest.TestCase):
             for s in idea["searches"]:
                 self.assertTrue(s["tiktok"].startswith("https://www.tiktok.com/search/video?q="))
                 self.assertTrue(s["youtube"].startswith("https://www.youtube.com/results?search_query="))
+            # 25/12/2026, the owner: some videos had nothing from badminton in them. An idea without
+            # a real video is not shown at all.
+            self.assertTrue(idea["videos"] or idea["id"] == "give", idea["id"])
         # Every material chip has at least one idea.
         for m in materials - {"all"}:
             self.assertTrue(any(i["material"] == m for i in recycle.ideas(date(2026, 6, 1))), m)
@@ -93,6 +96,7 @@ class RecycleData(unittest.TestCase):
     def test_carbon_and_fire_warnings(self):
         by_id = {i["id"]: i for i in recycle.ideas(date(2026, 6, 1))}
         self.assertIn("carbon", by_id["keychain"]["safety"])
+        self.assertIn("carbon", by_id["frame"]["safety"])
         self.assertIn("LED", by_id["lights"]["safety"])
 
     def test_season_first_in_december_give_last(self):
