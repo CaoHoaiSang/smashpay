@@ -9074,3 +9074,37 @@ html[data-theme="dark"] .av-big:not(.is-photo) { background: linear-gradient(150
   .rc-hero-pic { width: 138px; }
   .rc-hero b { font-size: 23px; }
 }
+
+/* ============================================================
+   §66 Nhắc thêm số tài khoản (25/12/2026, mẫu SK1–SK5)
+   sk-: tấm lúc Chốt + dòng ở Thu tiền · pay-ask-: trang trả tiền chưa có số
+   ============================================================ */
+.sk-lead { display: flex; align-items: center; gap: 12px; margin: 2px 4px 4px; }
+.sheet-form .sk-lead .avatar-sm { flex: none; width: 42px !important; height: 42px !important; font-size: 14px !important; }
+.sk-lead p { margin: 0; font-size: 15px; line-height: 1.4; color: var(--text); }
+.sk-lead small { display: block; margin-top: 2px; font-size: 13.5px; color: var(--text-2); }
+.sk-row { gap: 12px; }
+.sk-row .avatar-sm { flex: none; }
+.sk-row .btn { flex: none; }
+.sk-ok, .sk-self { flex: none; padding: 7px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 700; color: var(--mint-text); background: var(--mint-bg); }
+.sk-self { color: var(--text-2); background: var(--chip); }
+.sk-who { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; padding: 2px 0; }
+.sf-managed .sk-who button { min-height: 60px; padding: 10px; border: 0; border-radius: 18px; font: inherit; font-size: 14.5px; font-weight: 700; line-height: 1.25; color: var(--text); background: var(--group); cursor: pointer; }
+.sk-who small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 500; color: var(--text-2); }
+.sf-managed .sk-who .is-on, .sk-who .is-on small { color: var(--mint-text); }
+.sf-managed .sk-who .is-on { background: var(--mint-bg); }
+.sf-managed .sk-later { display: block; width: 100%; padding: 12px 0 10px; border: 0; font: inherit; font-size: 15px; font-weight: 700; color: var(--mint-text); background: none; cursor: pointer; }
+.sf-managed .sk-later.hidden { display: none; }
+.sf-managed .sf-val.is-empty { color: var(--text-3); }
+#bank-ask-name:not(:placeholder-shown) { text-transform: uppercase; }
+.sk-line { display: flex; align-items: center; gap: 10px; margin: 2px 14px 10px; padding: 10px 10px 10px 12px; border-radius: 18px; font-size: 13.5px; font-weight: 600; line-height: 1.35; color: var(--warn-text); background: var(--warn-bg); }
+.sk-line .ico { flex: none; width: 26px; height: 26px; }
+.sk-line span { flex: 1; min-width: 0; }
+.sk-line .btn { flex: none; }
+.pay-noacc { text-align: left; }
+.pay-ask-lead { margin: 8px 0 0; font-size: 15px; line-height: 1.45; color: var(--text); }
+.pay-ask-msg { margin: 12px 0; padding: 12px 14px; border-radius: 18px; font-size: 14.5px; line-height: 1.45; color: var(--text); background: var(--mint-bg); overflow-wrap: anywhere; }
+.pay-card .pay-ask-copy, .pay-card .pay-ask-paid { width: 100%; min-height: 50px; font-size: 16px; }
+.pay-card .pay-ask-paid { min-height: 46px; margin-top: 14px; border: 1.5px solid color-mix(in srgb, var(--mint-text) 30%, transparent); font-size: 15px; color: var(--mint-text); background: transparent; box-shadow: none; }
+.pay-hint.is-mid { text-align: center; }
+@media (max-width: 360px) { .sf-managed #bank-ask-name::placeholder { font-size: 14px; } }

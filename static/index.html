@@ -33,11 +33,11 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="preload" as="script" href="/static/app.js?v=5.79" />
-  <link rel="stylesheet" href="/static/fonts.css?v=5.79" />
-  <link rel="stylesheet" href="/static/styles.css?v=5.79" />
-  <link rel="stylesheet" href="/static/theme-dark.css?v=5.79" />
-  <link rel="stylesheet" href="/static/theme.css?v=5.79" />
+  <link rel="preload" as="script" href="/static/app.js?v=5.80" />
+  <link rel="stylesheet" href="/static/fonts.css?v=5.80" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.80" />
+  <link rel="stylesheet" href="/static/theme-dark.css?v=5.80" />
+  <link rel="stylesheet" href="/static/theme.css?v=5.80" />
 </head>
 <body>
   <div id="group-gate" class="group-gate hidden">
@@ -1013,6 +1013,23 @@
         <div class="modal-footer sf-foot">
           <button type="button" class="btn btn-primary sf-submit" id="btn-gather-save">Chuyển hết cho một người</button>
         </div>
+      </div>
+    </div>
+  </div>
+  <!-- SK1–SK3 (25/12/2026): whoever receives the money has no account number yet -->
+  <div id="modal-bank-ask" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bank-ask-title">
+    <div class="modal-card sheet-form sf-managed sd-row-sheet">
+      <div class="modal-head">
+        <img class="sf-head-ico" src="/static/img/icons/bank.svg" alt="" aria-hidden="true" />
+        <h3 id="bank-ask-title">Thêm số tài khoản</h3>
+        <button class="icon-close" data-close-modal="modal-bank-ask" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="bank-ask-body"></div>
+        <div class="modal-footer sf-foot">
+          <button type="button" class="btn btn-primary sf-submit" id="btn-bank-ask-go">Lưu &amp; chốt</button>
+        </div>
+        <button type="button" class="sk-later" id="btn-bank-ask-later">Chốt luôn, thêm sau</button>
       </div>
     </div>
   </div>
@@ -3941,10 +3958,10 @@
     <button type="button" class="undo-bar-close" id="btn-match-undo-close" aria-label="Đóng">×</button>
   </div>
 
-  <script src="/static/vietqr.js?v=5.79"></script>
-  <script src="/static/taste.js?v=5.79"></script>
-  <script src="/static/pickleball.js?v=5.79"></script>
-  <script src="/static/treats.js?v=5.79"></script>
-  <script src="/static/app.js?v=5.79"></script>
+  <script src="/static/vietqr.js?v=5.80"></script>
+  <script src="/static/taste.js?v=5.80"></script>
+  <script src="/static/pickleball.js?v=5.80"></script>
+  <script src="/static/treats.js?v=5.80"></script>
+  <script src="/static/app.js?v=5.80"></script>
 </body>
 </html>
