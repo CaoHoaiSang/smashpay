@@ -486,8 +486,11 @@
 
   function photoSearchHtml(p, kind) {
     const name = `${p.brand || ""} ${p.model || ""}`.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
-    if (!name) return "";
-    const url = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${PHOTO_WORDS[kind] || PHOTO_WORDS.racket} ${name}`)}`;
+    return name ? seePhotoHtml(`${PHOTO_WORDS[kind] || PHOTO_WORDS.racket} ${name}`) : "";
+  }
+
+  function seePhotoHtml(words) {
+    const url = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(words)}`;
     return `<a class="adv-seephoto" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-adv-seephoto="1">
         <img src="/static/img/icons/picture.svg" alt="" aria-hidden="true" />
         <span><strong>Xem ảnh thật</strong><small>Mở Google Hình ảnh</small></span><span class="sf-chev" aria-hidden="true"></span>
@@ -1848,6 +1851,7 @@
           <p><b>Cách dùng:</b> ${escapeHtml(item.how)}</p>
           <p><b>Chọn:</b> ${escapeHtml(item.choose)}</p>
           <p><b>Lưu ý:</b> ${escapeHtml(item.note)}</p>
+          ${seePhotoHtml(item.name)}
           ${
             ttHref(item)
               ? `<div class="adv-buy-shops">

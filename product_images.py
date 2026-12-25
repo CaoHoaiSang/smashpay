@@ -34,10 +34,11 @@ IMAGE_SITES: Dict[str, Tuple[str, ...]] = {
     "Babolat": ("https://babolat.com.vn/sitemap_index.xml",),
     "RSL": ("https://rslbadminton.com/sitemap.xml",),
     "Venson (VS)": ("https://venson.vn/wp-sitemap.xml",),
-    "Mizuno": ("https://vnm.mizuno.com/sitemap.xml",),  # Mizuno Việt Nam (25/12/2026)
     # Li-Ning Sport Vietnam, Hải Long: the brand's representative here (25/12/2026, found by the
     # owner). Its terms do not forbid using the photos (the licensee's shop in India does).
     "Li-Ning": ("https://lining.com.vn/sitemap.xml",),
+    # Kizuna Canada, the brand's own site there; no rule against using the photos (25/12/2026).
+    "Kizuna": ("https://www.kizunabadminton.com/sitemap.xml",),
 }
 # A brand site whose sitemap has no photos, but whose list pages show each product with its photo
 # and name (25/12/2026; robots.txt lets anyone read them). Read once a week like a sitemap.
@@ -58,13 +59,25 @@ PHOTO_HOSTS: Dict[str, Tuple[str, ...]] = {"Victor": ("dkjulgymkya8y.cloudfront.
 # A shop platform keeps the photos of all its shops on one server: only the brand's own folder.
 PHOTO_FOLDERS: Dict[str, Tuple[str, ...]] = {
     "Li-Ning": ("https://cdn.hstatic.net/products/1000312752/", "https://product.hstatic.net/1000312752/"),
+    "Kizuna": ("https://images.squarespace-cdn.com/content/v1/6845dacc194d670e2c6f7ec6/",),
 }
-# Not here (25/12/2026): Gosen (names only in Japanese), Asics, Apacs, Kizuna, Kawasaki and the
-# Vietnamese shuttle makers: no list we can read. No photo there.
+# A site whose sitemap also lists its stories: only addresses with this in them are products
+# (kizunabadminton.com/z65-premium opens with a photo of a shop, ".../p/z65-premium" with the string).
+PRODUCT_PAGES: Dict[str, str] = {"Kizuna": "/p/"}
+# READ THE SITE'S TERMS BEFORE ADDING A BRAND (25/12/2026). These say in writing that their photos
+# may not be used on another site without their permission, so no photo of theirs is looked for or
+# shown, whatever page it is found on:
+# - Mizuno (vnm.mizuno.com/en/pages/terms-and-conditions, "Copyright" and "Links")
+# - Gosen (gosensports.com/dieu-khoan-su-dung, "bản quyền")
+# - Apacs (apacssports.com.my/terms-and-conditions, "Site access")
+# A brand leaves this set when it says yes in writing.
+PHOTO_FORBIDDEN = frozenset({"Mizuno", "Gosen", "Apacs"})
+# No photo for Asics, Kawasaki and the Vietnamese shuttle makers (Hải Yến, Ba Sao, Lê Quang,
+# Thành Công, Vina Star, VBCS, Cầu 88): no site of their own that we could find.
 
 
 def photo_brands() -> set:
-    return set(IMAGE_SITES) | set(IMAGE_LISTS)
+    return (set(IMAGE_SITES) | set(IMAGE_LISTS)) - PHOTO_FORBIDDEN
 
 
 def photo_roots(brand: str) -> Tuple[str, ...]:
@@ -81,6 +94,7 @@ SAME_WORDS: Dict[str, Dict[str, str]] = {
         "ii": "2", "iii": "3", "bule": "blue",
     },
 }
+SAME_EVERYWHERE = {"mens": "men", "womens": "women"}  # "SUBAXIA GT (MENS)" = "Subaxia GT Men"
 SERIES_WORDS: Dict[str, set] = {"Kumpoo": {"power", "control"}}
 # Yonex writes the version of its entry rackets as a word on its site and a letter on the frame:
 # "Nanoflare 001A" = "NANOFLARE 001 ABILITY".
@@ -107,7 +121,7 @@ def _spell_out(brand: str, text: Any) -> str:
 
 
 def _same(brand: str, words: List[str]) -> List[str]:
-    same, series = SAME_WORDS.get(brand, {}), SERIES_WORDS.get(brand, set())
+    same, series = {**SAME_EVERYWHERE, **SAME_WORDS.get(brand, {})}, SERIES_WORDS.get(brand, set())
     return [same.get(w, w) for w in words if w not in series]
 
 KIND_WORDS = {
@@ -140,6 +154,8 @@ HARMLESS = {
 MODEL_LETTERS = {"z", "zz", "x", "xx"}
 # Words every product of a kind carries at a brand (Yonex shoes are all "Power Cushion …").
 KIND_HARMLESS = {"shoe": {"power", "cushion"}}
+# Words every product of a brand carries on its site ("Online Store - Z65 Premium").
+BRAND_HARMLESS: Dict[str, set] = {"Kizuna": {"premium", "online", "store"}}
 
 
 def fold_words(text: Any) -> List[str]:
@@ -163,6 +179,16 @@ def model_words(model: Any) -> List[str]:
     return fold_words(text)
 
 
+_VARIANTS = re.compile(r"^(.*\S)\s*\(([A-Za-z]{2,5}(?:\s*/\s*[A-Za-z]{2,5})+)\)\s*$")
+
+
+def model_variants(model: Any) -> List[str]:
+    """"P9200 (cHP / NTD)" is sold as P9200cHP and P9200NTD: a photo of either is that product.
+    Any other note in brackets (a year, a use) names no variant."""
+    m = _VARIANTS.match(str(model or ""))
+    return [m.group(1) + code.strip() for code in m.group(2).split("/")] if m else [str(model or "")]
+
+
 def _brand_words(brand: str, aliases: Iterable[str]) -> set:
     out = set(fold_words(brand))
     for a in aliases:
@@ -179,11 +205,19 @@ def _slug(url: str) -> str:
 def match(brand: str, model: str, kind: str, entries: List[Dict[str, str]], aliases: Iterable[str] = ()) -> Optional[Dict[str, str]]:
     """The entry of the brand's sitemap that is this model, or None. An entry: {page, image?,
     title?}. Best = fewest extra words; ties keep the sitemap's order."""
+    for name in model_variants(model):
+        hit = _match(brand, name, kind, entries, aliases)
+        if hit:
+            return hit
+    return None
+
+
+def _match(brand: str, model: str, kind: str, entries: List[Dict[str, str]], aliases: Iterable[str]) -> Optional[Dict[str, str]]:
     want = _same(brand, [w for w in model_words(_spell_out(brand, model)) if w not in _brand_words(brand, aliases)])
     if not want:
         return None
     brand_w = _brand_words(brand, aliases)
-    allowed = HARMLESS | KIND_WORDS.get(kind, set()) | KIND_HARMLESS.get(kind, set()) | COLOUR_WORDS.get(brand, set()) | brand_w
+    allowed = HARMLESS | KIND_WORDS.get(kind, set()) | KIND_HARMLESS.get(kind, set()) | COLOUR_WORDS.get(brand, set()) | BRAND_HARMLESS.get(brand, set()) | brand_w
     foreign = OTHER_THINGS | set().union(*(v for k, v in KIND_WORDS.items() if k != kind)) - KIND_WORDS.get(kind, set())
     best, best_extra = None, 99
     for entry in entries:

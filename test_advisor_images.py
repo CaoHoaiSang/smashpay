@@ -332,6 +332,48 @@ def test_a_photo_only_from_the_brands_own_servers():
     assert not images.photo_host_ok("", "Victor")
 
 
+def test_two_versions_in_brackets_and_words_the_site_spells_its_own_way():
+    def found(brand, kind, model, titles):
+        entries = [{"page": f"https://x.vn/{i}", "image": f"https://x.vn/{i}.jpg", "title": t} for i, t in enumerate(titles)]
+        hit = pi.match(brand, model, kind, entries)
+        return hit["title"] if hit else None
+
+    victor = ["P9200JR D", "P9200II A", "P9200cHP B", "P9200NTD A"]
+    assert found("Victor", "shoe", "P9200 (cHP / NTD)", victor) == "P9200cHP B"
+    assert found("Victor", "shoe", "P9200 (cHP / NTD)", victor[:2]) is None
+    assert pi.model_variants("Astrox 88D Pro (2024)") == ["Astrox 88D Pro (2024)"]
+    assert pi.model_variants("Vina Star Xanh (tập luyện)") == ["Vina Star Xanh (tập luyện)"]
+    assert found("Yonex", "shoe", "Subaxia GT Men", ["SUBAXIA GT (WIDE)", "SUBAXIA GT (MENS)"]) == "SUBAXIA GT (MENS)"
+    # Kizuna's own site: Z63X and Z69T are other strings than the Z63 and Z69 sold here.
+    kizuna = ["Online Store - Z63X Premium", "Online Store - Z69T Titanium", "Online Store - Z65 Premium"]
+    assert found("Kizuna", "string", "Z65", kizuna) == "Online Store - Z65 Premium"
+    assert found("Kizuna", "string", "Z63", kizuna) is None and found("Kizuna", "string", "Z69", kizuna) is None
+
+
+def test_a_brand_whose_terms_forbid_it_has_no_photo_at_all(client):
+    """25/12/2026: Mizuno, Gosen and Apacs write that their photos may not be used elsewhere."""
+    assert pi.PHOTO_FORBIDDEN >= {"Mizuno", "Gosen", "Apacs"} and not pi.PHOTO_FORBIDDEN & pi.photo_brands()
+    assert not images.photo_host_ok("https://vnm.mizuno.com/cdn/shop/files/a.jpg", "Mizuno")
+    # A photo kept from before the terms were read: not shown, and gone after the next run.
+    stem = "ab" * 10
+    images.IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+    kept = images.IMAGES_DIR / f"{stem}.jpg"
+    kept.write_bytes(b"x")
+    with db_cursor() as cur:
+        cur.execute(
+            "INSERT INTO advisor_images (pkey, brand, model, kind, status, page, src, title, file, bytes, width, height, note, checked_at)"
+            " VALUES ('mizuno:altiussonic', 'Mizuno', 'Altius Sonic', 'racket', 'ok', 'https://vnm.mizuno.com/a', '', '', ?, 1, 200, 200, '', '2026-12-25 03:00')",
+            (kept.name,),
+        )
+    images.products._bump()
+    assert "mizuno:altiussonic" not in images.image_map()
+    images.run_once(limit=0)
+    assert not kept.exists()
+    with db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS n FROM advisor_images WHERE brand = 'Mizuno'")
+        assert cur.fetchone()["n"] == 0
+
+
 def test_the_copy_to_zoom_into_is_ours_and_goes_with_the_photo(client):
     images.run_once()
     data = client.post("/api/advisor/racket", json=ANSWERS).json()

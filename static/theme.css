@@ -9159,3 +9159,12 @@ html[data-theme="dark"] .court-arrow { stroke: #db2777; }
 .qr-image-wrap.no-qr .sk-line > .ico, .sk-line.is-page > .ico { width: 26px; height: 26px; }
 .sk-line:first-child { margin-top: 12px; }
 .gt-card .sk-line { margin: 12px 0 0; }
+
+/* Tổng kết năm / Nhìn lại (25/12/2026, owner: "chữ trùng nền khó đọc"): the green card keeps its
+   colour in the dark, so what stands on it needs its own ink instead of the washed-out one. */
+html[data-theme="dark"] .recap-hero { background: linear-gradient(135deg, #0b4f3c 0%, #0f6350 55%, #14706a 100%); }
+html[data-theme="dark"] .recap-hero .recap-period { background-color: rgba(255, 255, 255, 0.16) !important; color: #f3fffb !important; }
+html[data-theme="dark"] .recap-hero .recap-period option { color: #0c1d19; background: #ffffff; }
+html[data-theme="dark"] .recap-stat { background: rgba(4, 24, 19, 0.42); }
+html[data-theme="dark"] .recap-stat strong { color: #c3ffec; }
+html[data-theme="dark"] .recap-stat span { color: #d5ebe4; }

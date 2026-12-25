@@ -67,7 +67,7 @@ def _advisor_on() -> bool:
 
 
 def photo_host_ok(src: str, brand: str) -> bool:
-    if not str(src or "").lower().startswith("https://"):
+    if not str(src or "").lower().startswith("https://") or brand in pi.PHOTO_FORBIDDEN:
         return False
     return (
         _host(src) in IMAGE_CDNS + pi.PHOTO_HOSTS.get(brand, ())
@@ -92,8 +92,9 @@ NONE_RECHECK_DAYS = 7
 PER_RUN = 150
 # How photos are looked for. Raised when that changes, so every product is looked at again on the
 # next run instead of a week or a month later. 2 (25/12/2026): Victor's image server, Li-Ning,
-# Mizuno, Kumpoo, the names a brand writes two ways, and the bigger copy to zoom into.
-RULES = 2
+# Kumpoo, the names a brand writes two ways, and the bigger copy to zoom into. 3 (the same day):
+# Kizuna, "P9200 (cHP / NTD)", "MENS", and no brand whose terms forbid it.
+RULES = 3
 FILE_NAME = re.compile(r"^[a-f0-9]{20}(?:-b)?\.(?:jpg|png|webp)$")
 MIME = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 EXT = {"jpeg": "jpg", "png": "png", "webp": "webp"}
@@ -171,7 +172,7 @@ def image_map() -> Dict[str, Dict[str, str]]:
             off = set(settings(cur)["off_brands"])
             cur.execute("SELECT pkey, brand, page, file, big, checked_at FROM advisor_images WHERE status = 'ok' AND file != ''")
             for row in cur.fetchall():
-                if row["brand"] in off or not (IMAGES_DIR / row["file"]).is_file():
+                if row["brand"] in off or row["brand"] in pi.PHOTO_FORBIDDEN or not (IMAGES_DIR / row["file"]).is_file():
                     continue
                 stamp = hashlib.sha1(str(row["checked_at"] or "").encode()).hexdigest()[:8]
                 out[row["pkey"]] = {
@@ -258,6 +259,7 @@ def _site_entries(brand: str, max_age: float = SITEMAP_DAYS * 86400) -> List[Dic
             entries.extend(pi.parse_list(body.decode(charset or "utf-8", "replace"), page))
     # Only pages on the brand's own site, never anything a sitemap points elsewhere to.
     entries = [e for e in entries if feed.is_official(e["page"], brand) or _on_site(e["page"], roots + lists)]
+    entries = [e for e in entries if pi.PRODUCT_PAGES.get(brand, "") in e["page"]]
     if entries or not saved:
         cache.write_text(json.dumps({"at": time.time(), "entries": entries}, ensure_ascii=False), encoding="utf-8")
     return entries or (saved.get("entries") or [])
@@ -368,11 +370,17 @@ def run_once(limit: int = PER_RUN) -> Dict[str, Any]:
     today = products.now_vn()
     with db_cursor() as cur:
         off = set(settings(cur)["off_brands"])
+        for brand in sorted(pi.PHOTO_FORBIDDEN):  # kept from before its terms were read: gone for good
+            cur.execute("SELECT file, big FROM advisor_images WHERE brand = ? AND file != ''", (brand,))
+            for row in cur.fetchall():
+                _delete_file(row["file"])
+                _delete_file(row["big"])
+            cur.execute("DELETE FROM advisor_images WHERE brand = ? AND status != 'removed'", (brand,))
         cur.execute("SELECT * FROM advisor_images")
         rows = {r["pkey"]: r for r in cur.fetchall()}
     todo = []
     for item in _products():
-        if item["brand_name"] in off:
+        if item["brand_name"] in off or item["brand_name"] in pi.PHOTO_FORBIDDEN:
             continue
         if item["brand_name"] not in pi.photo_brands() and not _official_page(item):
             continue
