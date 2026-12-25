@@ -249,6 +249,8 @@ def _public_view(cur, srow, me: Optional[int], device_key: str = "") -> Dict[str
             "receive_count": len(incoming),
             "receive_total": sum(int(s["amount"]) for s in incoming),
             "receive_open": sum(int(s["amount"]) for s in incoming if not int(s["is_paid"])),
+            # Their friends see no QR: said to the receiver too (yes / no only, never typed here).
+            "receive_no_account": any(not int(s["is_paid"]) and not (s.get("to_bank_id") and s.get("to_account_no")) for s in incoming),
             "gather": _gather_view(gather, me),
         }
     # Drinks/snacks this person added from the pay page. Only their own rows.

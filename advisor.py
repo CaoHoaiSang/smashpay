@@ -394,6 +394,7 @@ def _string_pick(strings: List[Dict[str, Any]], answers: Dict[str, Any], profile
                 "gauge_mm": item.get("gauge_mm"),
                 "price_vnd": item.get("price_vnd_per_set"),
                 "note": item.get("note_vi", ""),
+                "tags": [STRING_TRAIT_TEXT[t] for t in item.get("traits") or [] if t in STRING_TRAIT_TEXT],
                 "tension": profile["tension"],
             }
         )

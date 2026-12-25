@@ -1,5 +1,5 @@
 {
- "note": "Video TikTok chọn sẵn cho từng bài tập (training.py) và từng ý tái chế (recycle.py): [kênh, số video, nhãn nút]. Chọn theo tiêu đề và độ đúng chủ đề. Kiểm video còn sống: python tools/check_tiktok_videos.py",
+ "note": "Video TikTok chọn sẵn cho từng bài tập (training.py) và từng ý tái chế (recycle.py): [kênh, số video, nhãn nút]. Phải XEM hình trước khi thêm (python tools/look_at_videos.py), tiêu đề không đủ. Kiểm video còn sống: python tools/check_tiktok_videos.py",
  "checked": "2026-12-25",
  "videos": {
   "serve-short": [["badmintonun", "7618929692459977991", "Giao cầu trái tay"], ["hoccaulong04", "7666761203301092628", "3 cách giao cầu trái tay"], ["xbsports.vn", "7388460202179284225", "Lỗi hay gặp khi giao cầu"]],
@@ -20,13 +20,15 @@
   "endgame-safe": [["hocviencaulongfbshop", "7574015317467254017", "6 chiến thuật ghi điểm"], ["badmintonun", "7722818638386056466", "4 chiến thuật nên biết"], ["caulongvietnam43", "7696187679788010753", "2 cách nghĩ khi đánh cầu"]],
   "doubles-shape": [["lensan.badminton", "7707178409633320212", "Lúc nào nên đứng ngang?"], ["saigonbadmintonacademy", "7706868138180234516", "Đứng sai chỗ là thua"], ["kieukhanhtay", "7628912157144419605", "Di chuyển theo đội hình"]],
   "doubles-rotate": [["rainboww869", "7646610466956938512", "Xoay đôi trong 30 giây"], ["yeucaulong.com", "7628914102533983505", "Cách xoay vòng khi đánh đôi"], ["xm.cu.lng", "7722356906492235014", "Đồng đội đập, bạn đứng đâu?"]],
-  "tree": [["tinhhoacaulong", "7309490423804808450", "Cách làm cây thông"], ["thanhdobadminton", "7315314230138391813", "Cây thông tặng bạn đánh cầu"], ["chubaprevie", "7580592641889340679", "Cây thông kiểu khác"]],
-  "keychain": [["cu.lng.k", "7588780239627521300", "Làm móc khoá từ vợt"], ["bienbtbay1008", "7628633150301703431", "100 cây vợt thành móc khoá"], ["yeucaulong.com", "7361351214853819655", "Đoán cây vợt qua móc khoá"]],
-  "frame": [["thienthienne999", "7631815810956201236", "Đóng khung vợt"], ["timibadminton", "7722793542069783826", "Khung tranh treo vợt"], ["dylan.nguyen2511", "7664945397088980245", "Làm góc cầu lông ở nhà"]],
-  "crochet": [["tanie.kim03", "7578733289154891028", "Móc khoá len hình quả cầu"], ["tiemlennhagon", "7636664949753793813", "Móc bằng mũi đơn cho dễ"], ["pandacraft25", "7635211468052417799", "Quả cầu len tí hon"]],
+  "tree": [["tinhhoacaulong", "7309490423804808450", "Cách làm cây thông"], ["anngucaulong", "7585855253786987784", "Cây nhỏ bằng kẽm nhung"], ["kaiibadminton", "7451155498168110344", "Kiểu ít tốn cầu"]],
+  "keychain": [["cu.lng.k", "7588780239627521300", "Làm móc khoá từ vợt"], ["bienbtbay1008", "7628633150301703431", "100 cây vợt thành móc khoá"], ["jhuy_caulong", "7649744388049898770", "Xâu từng đốt khung vợt"]],
+  "frame": [["hoangkhanhbaotran", "7675365701867146516", "Cưa vợt, xếp thành tranh"], ["ductino0910", "7398109365477133575", "Làm tranh có đèn"], ["thienthienne999", "7620292981135854869", "Vợt gãy với hoa và bướm"]],
+  "crochet": [["puta.handmade0", "7619701171795561736", "Móc len quanh quả cầu"], ["tanie.kim03", "7578733289154891028", "Kiểu một màu, dễ hơn"], ["meiwyne", "7316745614585269506", "Chuột nhỏ, khỏi móc len"]],
   "lights": [["bachhoalinhthang", "7321648572309523719", "Cách làm đèn quả cầu"], ["meiwyne", "7309117925774855426", "Đèn để phòng, bàn học"], ["mynmyn2911", "7402937810769988884", "Đèn trung thu quả cầu"]],
-  "pot": [["yeucaulong.com", "7228041160831372550", "Tái chế ống cầu"], ["anzu_wss719", "7249441827210677510", "Gác vợt làm từ ống cầu"], ["logvo08", "7272397740766760210", "Làm đế để vợt"]],
-  "bracelet": [["thuongldiy", "7552513932733205767", "Tết vòng không cần dụng cụ"], ["miuhandmade_u5x", "7631515365587143956", "Vòng tay cơ bản"], ["hvu0403", "7544658486395669767", "Làm dây đeo"]],
-  "hanger": [["huudan0820", "7400982175375461650", "Thắt dây treo chậu"], ["monroviavietnam", "7431516593915579656", "Làm dây treo tại nhà"], ["ssense_arts", "7287988994258947374", "Kiểu dễ, 5 phút"]]
+  "cork": [["danhcaucungnha_", "7695681018707201300", "Ghép tranh lớn, làm hoa"], ["bun_badminton_store", "7355837944394976520", "Khung nhỏ để bàn"], ["danhcaucungnha_", "7696143692976885012", "Sơn hoa, gắn vợt vào tranh"]],
+  "rack": [["diendancaulongvietnam", "7374628047032470792", "Làm giá để vợt"], ["haidangsport99", "7454465982552214792", "Giá nghiêng để bàn"], ["anzu_wss719", "7249441827210677510", "Gác trên bệ cửa sổ"]],
+  "feeder": [["shafiranizam", "7534406323186715925", "Cách làm máng thả cầu"]],
+  "bracelet": [["njh_playzz", "7425198382500695304", "Xỏ hạt vào cước vợt"]],
+  "scrap": [["hai_dao96", "7575078612383173906", "Đan vợt từ cước vụn"]]
  }
 }

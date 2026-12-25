@@ -486,8 +486,11 @@
 
   function photoSearchHtml(p, kind) {
     const name = `${p.brand || ""} ${p.model || ""}`.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
-    if (!name) return "";
-    const url = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${PHOTO_WORDS[kind] || PHOTO_WORDS.racket} ${name}`)}`;
+    return name ? seePhotoHtml(`${PHOTO_WORDS[kind] || PHOTO_WORDS.racket} ${name}`) : "";
+  }
+
+  function seePhotoHtml(words) {
+    const url = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(words)}`;
     return `<a class="adv-seephoto" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-adv-seephoto="1">
         <img src="/static/img/icons/picture.svg" alt="" aria-hidden="true" />
         <span><strong>Xem ảnh thật</strong><small>Mở Google Hình ảnh</small></span><span class="sf-chev" aria-hidden="true"></span>
@@ -499,6 +502,142 @@
     return hasPhoto(p)
       ? `<span class="${cls} is-photo"><img src="${escapeHtml(p.image.src)}" alt="" decoding="async" data-adv-art="${escapeHtml(art)}" /></span>`
       : `<span class="${cls}"><img src="${escapeHtml(art)}" alt="" aria-hidden="true" /></span>`;
+  }
+
+  // The product page: a real photo opens full screen to be looked at closely (openZoom).
+  function bigPictureHtml(p, kind) {
+    if (!hasPhoto(p)) return pictureHtml(p, kind, "dp-big av-big");
+    const art = KIND_ART[kind] || KIND_ART.racket;
+    return `<button type="button" class="dp-big av-big is-photo" data-av-zoom aria-label="Phóng to ảnh">
+        <img src="${escapeHtml(p.image.src)}" alt="" decoding="async" data-adv-art="${escapeHtml(art)}" />
+        <span class="av-zoom"><i aria-hidden="true">⤢</i> Phóng to</span>
+      </button>`;
+  }
+
+  // Full screen on white: pinch, two taps, the wheel or − + to come closer, drag to move. The
+  // small copy shows at once, the bigger one (when the brand has it) takes its place when loaded.
+  const zoom = { s: 1, x: 0, y: 0, pointers: new Map(), pinch: null, moved: false, tapAt: 0, bound: false };
+  const ZOOM_MAX = 6;
+
+  function zoomParts() {
+    const box = document.getElementById("modal-photo");
+    return box ? { box, stage: box.querySelector(".ph-stage"), img: box.querySelector(".ph-img"), pct: box.querySelector(".ph-pct") } : null;
+  }
+
+  function zoomDraw() {
+    const z = zoomParts();
+    if (!z) return;
+    zoom.s = Math.max(1, Math.min(ZOOM_MAX, zoom.s));
+    // Never past the edge of the photo.
+    const mx = Math.max(0, (z.img.offsetWidth * zoom.s - z.stage.clientWidth) / 2);
+    const my = Math.max(0, (z.img.offsetHeight * zoom.s - z.stage.clientHeight) / 2);
+    zoom.x = Math.max(-mx, Math.min(mx, zoom.x));
+    zoom.y = Math.max(-my, Math.min(my, zoom.y));
+    z.img.style.transform = `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})`;
+    z.pct.textContent = `${Math.round(zoom.s * 100)}%`;
+    z.box.classList.toggle("is-zoomed", zoom.s > 1.01);
+    z.box.querySelector("[data-ph-step='-1']").disabled = zoom.s <= 1.01;
+    z.box.querySelector("[data-ph-step='1']").disabled = zoom.s >= ZOOM_MAX - 0.01;
+  }
+
+  // Come closer to the point under the fingers (px, py on the screen), not to the middle.
+  function zoomTo(next, px, py, smooth) {
+    const z = zoomParts();
+    if (!z) return;
+    const r = z.stage.getBoundingClientRect();
+    const cx = px - r.left - r.width / 2;
+    const cy = py - r.top - r.height / 2;
+    const to = Math.max(1, Math.min(ZOOM_MAX, next));
+    const k = to / zoom.s;
+    zoom.x = cx - (cx - zoom.x) * k;
+    zoom.y = cy - (cy - zoom.y) * k;
+    zoom.s = to;
+    z.img.classList.toggle("is-smooth", Boolean(smooth));
+    zoomDraw();
+  }
+
+  function bindZoom() {
+    const z = zoomParts();
+    if (!z || zoom.bound) return;
+    zoom.bound = true;
+    const { stage, img, box } = z;
+    stage.addEventListener("pointerdown", (e) => {
+      stage.setPointerCapture?.(e.pointerId);
+      zoom.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (zoom.pointers.size === 1) zoom.moved = false;
+      if (zoom.pointers.size === 2) {
+        const [a, b] = [...zoom.pointers.values()];
+        zoom.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: zoom.s };
+        zoom.moved = true;
+      }
+      img.classList.remove("is-smooth");
+    });
+    stage.addEventListener("pointermove", (e) => {
+      const before = zoom.pointers.get(e.pointerId);
+      if (!before) return;
+      const now = { x: e.clientX, y: e.clientY };
+      zoom.pointers.set(e.pointerId, now);
+      if (zoom.pointers.size >= 2 && zoom.pinch) {
+        const [a, b] = [...zoom.pointers.values()];
+        zoomTo((zoom.pinch.s * Math.hypot(a.x - b.x, a.y - b.y)) / zoom.pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2);
+        return;
+      }
+      if (Math.hypot(now.x - before.x, now.y - before.y) > 2) zoom.moved = true;
+      zoom.x += now.x - before.x;
+      zoom.y += now.y - before.y;
+      zoomDraw();
+    });
+    const up = (e) => {
+      if (!zoom.pointers.delete(e.pointerId)) return;
+      if (zoom.pointers.size < 2) zoom.pinch = null;
+      if (zoom.pointers.size || zoom.moved || e.type === "pointercancel") return;
+      const at = Date.now();
+      if (at - zoom.tapAt < 320) {
+        zoom.tapAt = 0;
+        zoomTo(zoom.s > 1.5 ? 1 : 3, e.clientX, e.clientY, true);
+      } else zoom.tapAt = at;
+    };
+    stage.addEventListener("pointerup", up);
+    stage.addEventListener("pointercancel", up);
+    stage.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        zoomTo(zoom.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
+      },
+      { passive: false }
+    );
+    box.addEventListener("click", (e) => {
+      if (e.target.closest("[data-ph-close]")) return void window.closeModal?.("modal-photo");
+      const step = e.target.closest("[data-ph-step]");
+      if (!step) return;
+      const r = stage.getBoundingClientRect();
+      zoomTo(zoom.s * (step.dataset.phStep === "1" ? 1.6 : 1 / 1.6), r.left + r.width / 2, r.top + r.height / 2, true);
+    });
+    window.addEventListener("resize", () => !box.classList.contains("hidden") && zoomDraw());
+  }
+
+  function openZoom(p) {
+    const z = zoomParts();
+    if (!z || !hasPhoto(p) || typeof window.openModal !== "function") return;
+    bindZoom();
+    Object.assign(zoom, { s: 1, x: 0, y: 0, pinch: null, moved: false, tapAt: 0 });
+    zoom.pointers.clear();
+    z.box.querySelector(".ph-name").textContent = displayName(p.brand, p.model);
+    z.box.querySelector(".ph-credit").textContent = p.image.credit || `Ảnh: ${p.brand || "hãng"}`;
+    z.img.onload = zoomDraw;
+    z.img.src = p.image.src;
+    const big = typeof p.image.big === "string" && p.image.big.startsWith("/api/advisor/images/") ? p.image.big : "";
+    if (big) {
+      const next = new Image();
+      next.onload = () => {
+        if (z.img.src.endsWith(p.image.src)) z.img.src = big; // still the same product
+      };
+      next.src = big;
+    }
+    window.openModal("modal-photo");
+    zoomDraw();
+    trackMonetizationEvent("advisor_open", "zoom");
   }
 
   // Whose photo it is and a link to its page; without a photo, a tap away on Google Images.
@@ -557,8 +696,42 @@
     return adv.tab === "gear" ? (gear.result && gear.result.picks) || [] : (adv.result && adv.result.rackets) || [];
   }
 
+  // The racket tab also lists strings, which open a page of their own.
+  function stringList() {
+    return adv.tab === "gear" ? [] : (adv.result && adv.result.strings) || [];
+  }
+
+  function findProduct(id) {
+    return productList().concat(stringList()).find((x) => String(x.id) === id);
+  }
+
+  const gaugeText = (p) => `${escapeHtml(String(p.gauge_mm).replace(".", ","))} mm`;
+
+  function stringSpecs(p) {
+    const lbs = p.tension || (gear.result && gear.result.tension);
+    const mm = Number(p.gauge_mm) || 0;
+    return [
+      ["Độ dày sợi", mm ? `${String(p.gauge_mm).replace(".", ",")} mm` : ""],
+      ["Nên căng cho bạn", lbs ? `${lbs[0]}–${lbs[1]} lbs` : ""],
+    ];
+  }
+
+  // "Đọc thông số vợt trong 1 phút" (the same words as /vot-cau-long, seo_pages.py), next to the
+  // numbers it explains instead of on another page.
+  const SPEC_GUIDE = [
+    ["Trọng lượng (U)", "Số U càng lớn vợt càng nhẹ: 3U ~85–89g, 4U ~80–84g, 5U ~75–79g. Người mới, nữ, đánh đôi nên chọn 4U–5U."],
+    ["Cân bằng", "Nặng đầu: đập mạnh, hợp đánh đơn/tấn công. Nhẹ đầu: phản tạt nhanh, hợp đánh đôi. Cân bằng: dễ dùng cho mọi lối."],
+    ["Độ cứng thân", "Thân dẻo trợ lực, đỡ đau tay, hợp người mới. Thân cứng cầu đi chính xác hơn nhưng cần lực cổ tay tốt."],
+    ["Độ căng cước", "Người mới 9–10kg (20–22 lbs), phong trào 10–11kg, khá trở lên 11–12kg+. Căng quá tay dễ đau và dễ đứt cước."],
+  ];
+
+  function specGuideHtml() {
+    return `<details class="adv-fold av-guide"><summary><span>Đọc thông số vợt trong 1 phút</span><span class="sf-chev" aria-hidden="true"></span></summary>
+      <dl>${SPEC_GUIDE.map(([k, t]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(t)}</dd>`).join("")}</dl></details>`;
+  }
+
   function productHtml(p) {
-    const kind = kindNow();
+    const kind = stringList().includes(p) ? "strings" : kindNow();
     const racket = kind === "racket";
     const cost = kind === "shuttles" ? perNight(p) : null;
     const specs = racket
@@ -573,12 +746,14 @@
             [`Mỗi buổi (${gear.answers.shuttles.perNight} quả)`, vnd(cost.night)],
             ["Mỗi người", vnd(cost.each)],
           ]
-        : [];
+        : kind === "strings"
+          ? stringSpecs(p)
+          : [];
     const tags = [...(p.tags || []), p.arm_friendly ? "Êm tay" : ""].filter(Boolean);
     const others = racket ? productList().filter((x) => x.id !== p.id) : [];
     const rival = others.find((x) => x.id === adv.against);
     return `
-      ${pictureHtml(p, kind, "dp-big av-big")}
+      ${bigPictureHtml(p, kind)}
       ${photoLineHtml(p, kind)}
       <h2 class="dp-title">${escapeHtml(displayName(p.brand, p.model))}</h2>
       ${badgeHtml(p)}
@@ -587,6 +762,7 @@
       }</ul>
       ${tags.length ? `<div class="adv-tags">${tags.map((t) => `<span>${escapeHtml(t)}</span>`).join("")}</div>` : ""}
       ${specs.some(([, v]) => v) ? `<div class="av-specs">${specs.filter(([, v]) => v).map(([k, v]) => `<div>${escapeHtml(k)}<b>${escapeHtml(v)}</b></div>`).join("")}</div>` : ""}
+      ${racket ? specGuideHtml() : ""}
       ${buyHtml(p, others.length > 0)}
       ${
         adv.comparing && others.length
@@ -602,15 +778,20 @@
   }
 
   function openProduct(id) {
-    const p = productList().find((x) => String(x.id) === id);
-    if (!p || typeof window.openDiscoverPage !== "function") return;
+    const p = findProduct(id);
+    if (!p || typeof window.openDiscoverPage !== "function") return false;
     Object.assign(adv, { page: id, comparing: false, against: "" });
     window.openDiscoverPage({ title: "Tư vấn", html: productHtml(p), onClick: onPageClick, onClose: () => (adv.page = "") });
+    return true;
   }
 
+  // Where the person is, for app.js returnToPlace (the phone closed the app in between).
+  const place = () => (adv.shown ? { kind: kindNow(), product: adv.page } : null);
+
   function onPageClick(e) {
-    const p = productList().find((x) => String(x.id) === adv.page);
+    const p = findProduct(adv.page);
     if (!p) return;
+    if (e.target.closest("[data-av-zoom]")) return openZoom(p);
     const vs = e.target.closest("[data-av-with]");
     if (vs) {
       adv.against = vs.dataset.avWith;
@@ -718,30 +899,23 @@
       </div>`;
   }
 
+  // Opens the string's own page like every other product (25/12/2026): before, only the price
+  // could be tapped, and it left the app.
   function stringRow(s, photos) {
     return `
-      <div class="adv-row is-flat${photos ? " has-photo" : ""}">
-        <div class="adv-row-main">
+      <div class="adv-row is-link">
+        <button type="button" class="adv-row-main" data-av-open="${escapeHtml(s.id || "")}">
           ${photos ? photoTile(s, "strings", true) : ""}
           <span class="adv-row-text">
             <span class="adv-row-top"><small>${escapeHtml(s.brand || "")}</small>${s.fresh ? `<i class="adv-new">Mới</i>` : ""}${
-              s.gauge_mm ? `<small>· ${escapeHtml(String(s.gauge_mm).replace(".", ","))} mm</small>` : ""
+              s.gauge_mm ? `<small>· ${gaugeText(s)}</small>` : ""
             }</span>
             <strong>${escapeHtml(s.model || "")}</strong>
             ${s.note ? `<span class="adv-why">${escapeHtml(s.note)}</span>` : ""}
-            ${ttHref(s) && hasPrice(s.price_vnd) ? `<span class="adv-why">Giá tham khảo ${escapeHtml(priceShort(s.price_vnd))}</span>` : ""}
           </span>
-          ${
-            ttHref(s)
-              ? `<span class="adv-row-shops">
-              <a class="btn btn-secondary btn-xs adv-row-buy" href="${escapeHtml(s.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(s.id || "")}">Shopee</a>
-              <a class="btn btn-secondary btn-xs adv-row-buy" href="${escapeHtml(ttHref(s))}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(`tt_${s.id || ""}`.slice(0, 40))}">TikTok Shop</a>
-            </span>`
-              : `<a class="btn btn-secondary btn-xs adv-row-buy" href="${escapeHtml(s.buy_url || "#")}" target="_blank" rel="noopener noreferrer sponsored" data-advisor-click="${escapeHtml(
-                  s.id || ""
-                )}">${escapeHtml(hasPrice(s.price_vnd) ? priceShort(s.price_vnd) : "Xem giá")}</a>`
-          }
-        </div>
+          <span class="adv-price">${escapeHtml(priceShort(s.price_vnd))}</span>
+          <span class="sf-chev" aria-hidden="true">›</span>
+        </button>
       </div>`;
   }
 
@@ -769,9 +943,6 @@
           ? `<section class="adv-block">
               <div class="adv-h-row"><h4 class="adv-h">Cước nên đan</h4><small>căng ${p.tension[0]}–${p.tension[1]} lbs</small></div>
               <div class="adv-list">${data.strings.map((x) => stringRow(x, anyPhoto(data.strings))).join("")}</div>
-              <p class="adv-aff"><span class="ad-label">Link tiếp thị</span> ${
-                data.strings.some(ttHref) ? "Nút Shopee / TikTok Shop mở trang của sàn đó" : "Nút giá mở trang tìm kiếm Shopee"
-              }</p>
             </section>`
           : ""
       }
@@ -1680,6 +1851,7 @@
           <p><b>Cách dùng:</b> ${escapeHtml(item.how)}</p>
           <p><b>Chọn:</b> ${escapeHtml(item.choose)}</p>
           <p><b>Lưu ý:</b> ${escapeHtml(item.note)}</p>
+          ${seePhotoHtml(item.name)}
           ${
             ttHref(item)
               ? `<div class="adv-buy-shops">
@@ -1883,5 +2055,5 @@
     }
   }
 
-  window.SmashAdvisor = { open, leave, answers: () => ({ ...adv.answers }) };
+  window.SmashAdvisor = { open, leave, place, openProduct, answers: () => ({ ...adv.answers }) };
 })();

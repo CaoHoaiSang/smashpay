@@ -149,12 +149,14 @@ def client(monkeypatch):
         if url.startswith("https://www.yonex.com/sitemap_products_1.xml"):
             return 200, PRODUCTS.encode(), "utf-8"
         if url.startswith("https://cdn.shopify.com/"):
-            assert "width=480" in url  # the brand's server makes the small copy
-            return 200, png(), ""
+            # The brand's server makes both copies: one for the lists, one to zoom into.
+            assert "width=480" in url or "width=1600" in url
+            return 200, png(600 if "width=1600" in url else 200), ""
         return 404, b"", ""
 
     monkeypatch.setattr(images, "_fetch", fake_fetch)
     monkeypatch.setattr(pi, "IMAGE_SITES", {"Yonex": ("https://www.yonex.com/sitemap.xml",)})
+    monkeypatch.setattr(pi, "IMAGE_LISTS", {})
     c = TestClient(app)
     c.fetched = fetched
     return c
@@ -247,11 +249,196 @@ def test_a_model_approved_today_gets_its_photo_today(client, monkeypatch):
     monkeypatch.setattr(images, "_fetch", fetch)
     item = {"brand": "Yonex", "brand_name": "Yonex", "model": "Nanoflare 1000 Tour", "kind": "racket"}
     # Saved an hour ago: not read again for the new model (once a day at most)…
-    assert images._find(item, set()) == ("", "", "")
+    assert images._find(item, set()) == ("", "", "", "")
     # …saved two days ago: read again, the new model is there.
     for f in images.SITEMAP_DIR.glob("*.json"):
         data = json.loads(f.read_text(encoding="utf-8"))
         data["at"] -= 2 * 86400
         f.write_text(json.dumps(data), encoding="utf-8")
-    page, src, _ = images._find(item, set())
+    page, src, _, _ = images._find(item, set())
     assert page.endswith("/nanoflare-1000-tour") and "width=480" in src
+
+
+# ---------- 25/12/2026: more brands, and a bigger copy to zoom into ----------
+
+KUMPOO = """<div><a class="hv" title="Vợt" href="/nebula.html"><img class="lazy" src="/blank.gif" alt="Kumpoo Nebula" data-src="/uploads/.thumbs/images/nebula.jpg"></a></div>
+<div><a href="/k520.html"><img data-src="https://kumpoo.vn/uploads/.thumbs/images/k520.jpg" alt="Kumpoo K520 Pro Đen,Trắng"></a></div>
+<div><a href="/tin-tuc.html">Không có ảnh</a><a href="javascript:alert(1)"><img src="x.jpg" alt="Bẫy"></a></div>"""
+
+
+def test_a_list_page_gives_each_product_its_photo_and_name():
+    got = pi.parse_list(KUMPOO, "https://kumpoo.vn/vot-cau-long.html")
+    assert [(e["page"], e["title"]) for e in got] == [
+        ("https://kumpoo.vn/nebula.html", "Kumpoo Nebula"),
+        ("https://kumpoo.vn/k520.html", "Kumpoo K520 Pro Đen,Trắng"),
+    ]
+    assert got[0]["image"] == "https://kumpoo.vn/uploads/.thumbs/images/nebula.jpg"
+    assert pi.big_url(got[0]["image"]) == "https://kumpoo.vn/uploads/images/nebula.jpg"
+    assert pi.big_url("https://dkjulgymkya8y.cloudfront.net/x.webp") == ""  # one size only: that one is zoomed
+
+
+def test_names_the_brand_writes_two_ways_still_never_a_sibling():
+    def found(brand, kind, model, titles):
+        entries = [{"page": f"https://x.vn/{i}", "image": f"https://x.vn/{i}.jpg", "title": t} for i, t in enumerate(titles)]
+        hit = pi.match(brand, model, kind, entries)
+        return hit["title"] if hit else None
+
+    assert found("Victor", "racket", "Thruster Hammer Light", ["THRUSTER HMR", "THRUSTER HMR LIGHT G"]) == "THRUSTER HMR LIGHT G"
+    assert found("Victor", "racket", "ARS 30H", ["AURASPEED 90K", "AURASPEED 30H"]) == "AURASPEED 30H"
+    assert found("Yonex", "racket", "Nanoflare 001A", ["NANOFLARE 001 CLEAR", "NANOFLARE 001 ABILITY"]) == "NANOFLARE 001 ABILITY"
+    assert found("Yonex", "racket", "Nanoflare 001A", ["NANOFLARE 001 FEEL", "NANOFLARE 002 ABILITY"]) is None
+    assert found("Kumpoo", "racket", "Power Control K520 Pro", ["Kumpoo K520", "Kumpoo K520 Pro Đen,Trắng"]) == "Kumpoo K520 Pro Đen,Trắng"
+
+
+def test_lining_vietnam_writes_the_series_its_own_way():
+    """lining.com.vn: the Chinese series names, item codes, "(Khung vợt)", one-character numerals."""
+    entries = [
+        {"page": f"https://lining.com.vn/products/{i}", "image": f"https://cdn.hstatic.net/products/1000312752/{i}.jpg", "title": t}
+        for i, t in enumerate((
+            "Vợt cầu lông Li-Ning Axforce Thunder 10 (5U)Blue AYPU109-5 (Khung vợt)",
+            "Vợt cầu lông Axforce 100 - 4U Black Golden Unisex P-AYPT235-4V (Khung Vợt)",
+            "Vợt cầu lông Axforce 100 Gen II Unisex P-AYPV039-4V (Khung Vợt)",
+            "Vợt cầu lông Li Ning Aeronaut 6000C AYPT415-3 (Khung vợt)",
+            "Vợt cầu lông Aeronaut 6000 P-AYPT411-3 (Khung vợt)",
+            "Khung vợt cầu lông Axforce 30 EX - Light - 5U Unisex P-AYPV005-5V",
+            "Vợt cầu lông Li-ning Thunder Axforce 80 JR (5U) AYPT297-5 (Khung vợt)",
+            "Giày cầu lông SAGA Ⅲ PRO Unisex P-AYAV001-5",
+            "Băng quấn cán vợt cầu lông Unisex P-ASJU005-1V",
+        ))
+    ]
+
+    def found(kind, model):
+        hit = pi.match("Li-Ning", model, kind, entries)
+        return hit and int(hit["page"].rsplit("/", 1)[1])
+
+    assert found("racket", "Axforce 10") == 0
+    assert found("racket", "Axforce 100") == 1 and found("racket", "Axforce 100 Gen 2") == 2
+    assert found("racket", "Aeronaut 6000") == 4 and found("racket", "Aeronaut 6000C") == 3
+    assert found("racket", "Axforce 30") is None and found("racket", "Axforce 80") is None  # EX and the junior racket
+    assert found("shoe", "Saga 3 Pro") == 7 and found("shoe", "Saga 3") is None
+    src = entries[0]["image"]
+    assert pi.small_url(src).endswith("/0_large.jpg") and pi.big_url(src) == src
+    # One server for every shop of that platform: only this shop's folder.
+    assert images.photo_host_ok(src, "Li-Ning") and not images.photo_host_ok(src, "Yonex")
+    assert not images.photo_host_ok("https://cdn.hstatic.net/products/2000000000/0.jpg", "Li-Ning")
+
+
+def test_a_photo_only_from_the_brands_own_servers():
+    cloud = "https://dkjulgymkya8y.cloudfront.net/a.webp"
+    assert images.photo_host_ok(cloud, "Victor") and not images.photo_host_ok(cloud, "Yonex")
+    assert not images.photo_host_ok("https://other.cloudfront.net/a.webp", "Victor")
+    assert images.photo_host_ok("https://kumpoo.vn/uploads/images/a.jpg", "Kumpoo")
+    assert not images.photo_host_ok("https://kumpoo.vn.example.com/a.jpg", "Kumpoo")
+    assert not images.photo_host_ok("", "Victor")
+
+
+def test_two_versions_in_brackets_and_words_the_site_spells_its_own_way():
+    def found(brand, kind, model, titles):
+        entries = [{"page": f"https://x.vn/{i}", "image": f"https://x.vn/{i}.jpg", "title": t} for i, t in enumerate(titles)]
+        hit = pi.match(brand, model, kind, entries)
+        return hit["title"] if hit else None
+
+    victor = ["P9200JR D", "P9200II A", "P9200cHP B", "P9200NTD A"]
+    assert found("Victor", "shoe", "P9200 (cHP / NTD)", victor) == "P9200cHP B"
+    assert found("Victor", "shoe", "P9200 (cHP / NTD)", victor[:2]) is None
+    assert pi.model_variants("Astrox 88D Pro (2024)") == ["Astrox 88D Pro (2024)"]
+    assert pi.model_variants("Vina Star Xanh (tập luyện)") == ["Vina Star Xanh (tập luyện)"]
+    assert found("Yonex", "shoe", "Subaxia GT Men", ["SUBAXIA GT (WIDE)", "SUBAXIA GT (MENS)"]) == "SUBAXIA GT (MENS)"
+    # Kizuna's own site: Z63X and Z69T are other strings than the Z63 and Z69 sold here.
+    kizuna = ["Online Store - Z63X Premium", "Online Store - Z69T Titanium", "Online Store - Z65 Premium"]
+    assert found("Kizuna", "string", "Z65", kizuna) == "Online Store - Z65 Premium"
+    assert found("Kizuna", "string", "Z63", kizuna) is None and found("Kizuna", "string", "Z69", kizuna) is None
+
+
+def test_a_brand_whose_terms_forbid_it_has_no_photo_at_all(client):
+    """25/12/2026: Mizuno, Gosen and Apacs write that their photos may not be used elsewhere."""
+    assert pi.PHOTO_FORBIDDEN >= {"Mizuno", "Gosen", "Apacs"} and not pi.PHOTO_FORBIDDEN & pi.photo_brands()
+    assert not images.photo_host_ok("https://vnm.mizuno.com/cdn/shop/files/a.jpg", "Mizuno")
+    # A photo kept from before the terms were read: not shown, and gone after the next run.
+    stem = "ab" * 10
+    images.IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+    kept = images.IMAGES_DIR / f"{stem}.jpg"
+    kept.write_bytes(b"x")
+    with db_cursor() as cur:
+        cur.execute(
+            "INSERT INTO advisor_images (pkey, brand, model, kind, status, page, src, title, file, bytes, width, height, note, checked_at)"
+            " VALUES ('mizuno:altiussonic', 'Mizuno', 'Altius Sonic', 'racket', 'ok', 'https://vnm.mizuno.com/a', '', '', ?, 1, 200, 200, '', '2026-12-25 03:00')",
+            (kept.name,),
+        )
+    images.products._bump()
+    assert "mizuno:altiussonic" not in images.image_map()
+    images.run_once(limit=0)
+    assert not kept.exists()
+    with db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS n FROM advisor_images WHERE brand = 'Mizuno'")
+        assert cur.fetchone()["n"] == 0
+
+
+def test_the_copy_to_zoom_into_is_ours_and_goes_with_the_photo(client):
+    images.run_once()
+    data = client.post("/api/advisor/racket", json=ANSWERS).json()
+    game = next(r for r in data["rackets"] if r["model"].startswith("Astrox 88D Game"))
+    big = game["image"]["big"]
+    assert big.startswith("/api/advisor/images/") and "-b.png" in big
+    small, large = client.get(game["image"]["src"]), client.get(big)
+    assert small.status_code == large.status_code == 200 and len(large.content) > len(small.content)
+    key = feed.product_key("Yonex", game["model"])
+    client.post("/api/admin/advisor-images/remove", json={"pkey": key}, headers=ADMIN)
+    assert client.get(big).status_code == 404 and key not in images.image_map()
+    client.put("/api/admin/advisor-images/brands", json={"brand": "Yonex", "off": True}, headers=ADMIN)
+    assert not list(images.IMAGES_DIR.glob("*-b.png"))
+
+
+def test_rows_found_with_older_rules_are_looked_at_again_at_once(client):
+    images.run_once()
+    client.fetched.clear()
+    images.run_once()
+    assert not client.fetched  # nothing due
+    with db_cursor() as cur:
+        cur.execute("UPDATE advisor_images SET rules = 1 WHERE status = 'ok'")
+    images.run_once()
+    assert any(u.startswith("https://cdn.shopify.com/") for u in client.fetched)
+
+
+def test_an_older_database_gets_the_new_columns(client):
+    with db_cursor() as cur:
+        cur.execute("ALTER TABLE advisor_images DROP COLUMN big")
+        cur.execute("ALTER TABLE advisor_images DROP COLUMN rules")
+    init_db()
+    init_db()
+    with db_cursor() as cur:
+        cur.execute("PRAGMA table_info(advisor_images)")
+        assert {"big", "rules"} <= {r[1] for r in cur.fetchall()}
+
+
+# ---------- the page of a product (static files) ----------
+
+def _static(name):
+    from pathlib import Path
+
+    return (Path(__file__).parent / "static" / name).read_text(encoding="utf-8")
+
+
+def test_a_string_opens_its_page_and_the_shop_buttons_live_there():
+    js = _static("advisor.js")
+    row = js[js.index("function stringRow("):js.index("function renderRacketResult(")]
+    assert "data-av-open" in row and "advisorHref" not in row and "ttHref" not in row and "<a " not in row
+    data = TestClient(app).post("/api/advisor/racket", json=ANSWERS).json()
+    assert data["strings"] and all(s["id"] and isinstance(s["tags"], list) for s in data["strings"])
+
+
+def test_the_spec_guide_in_the_app_says_what_the_web_page_says():
+    import re
+
+    js = _static("advisor.js")
+    block = js[js.index("const SPEC_GUIDE = ["):js.index("function specGuideHtml(")]
+    pairs = re.findall(r'\["([^"]+)", "([^"]+)"\]', block)
+    page = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", TestClient(app).get("/vot-cau-long").text))
+    assert len(pairs) == 4 and all(k in page and t in page for k, t in pairs)
+
+
+def test_the_rule_cards_have_their_own_dark_colours():
+    css = _static("theme.css")
+    for card in ("faults", "let", "etiquette", "court"):
+        assert f"rules-topic-{card}" in css
+    assert 'html[data-theme="dark"] .court-label' in css

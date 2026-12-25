@@ -73,12 +73,14 @@ class VideoButtonsTest(unittest.TestCase):
 
 class ChosenVideosTest(unittest.TestCase):
     def test_every_drill_and_idea_has_three(self):
-        wanted = [d["id"] for f in training.FOCUS for d in f["drills"]] + [i["id"] for i in recycle.IDEAS if i["searches"]]
+        wanted = [d["id"] for f in training.FOCUS for d in f["drills"]] + [i["id"] for i in recycle.IDEAS if i["id"] != "give"]
         self.assertEqual(sorted(training.TIKTOK_VIDEOS), sorted(wanted))
+        # Rare ones: nobody else films these. One right video beats three wrong ones.
+        one = {"feeder", "bracelet", "scrap"}
         numbers = []
         for item in wanted:
             videos = training.videos_for(item)
-            self.assertEqual(len(videos), 3, item)
+            self.assertEqual(len(videos), 1 if item in one else 3, item)
             for v in videos:
                 self.assertTrue(ONE_VIDEO.fullmatch(v["url"]), v)
                 self.assertLessEqual(len(v["label"]), 28, v)
@@ -102,8 +104,20 @@ class LinkFormTest(unittest.TestCase):
 
     def test_an_idea_may_have_its_own_words_for_youtube(self):
         frame = {i["id"]: i for i in recycle.ideas(date(2026, 12, 24))}["frame"]["searches"][0]
-        self.assertIn("display%20frame", frame["youtube"])
-        self.assertNotIn("display%20frame", frame["tiktok"])
+        self.assertIn("old%20badminton%20racket", frame["youtube"])
+        self.assertNotIn("old%20badminton%20racket", frame["tiktok"])
+
+    def test_no_search_button_when_the_search_finds_nothing(self):
+        """25/12/2026: YouTube has no bracelet made of badminton string, so no button promises one."""
+        ideas = {i["id"]: i for i in recycle.ideas(date(2026, 12, 24))}
+        for item in ("bracelet", "scrap"):
+            page = VideoButtonsTest().html(PHONE, ideas[item])
+            self.assertIn("Xem video TikTok", page)
+            self.assertNotIn("youtube.com", page)
+            self.assertNotIn("Video khác", page)
+        feeder = VideoButtonsTest().html(PHONE, ideas["feeder"])
+        self.assertIn("youtube.com/watch?v=", feeder)
+        self.assertNotIn("results?search_query", feeder)
 
 
 class AdvisorButtonsTest(unittest.TestCase):

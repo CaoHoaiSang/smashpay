@@ -1,7 +1,7 @@
 """Are the chosen TikTok videos (tiktok_videos.json + the "khi đau" tips in app.js) still there?
 
     python tools/check_tiktok_videos.py            everything, about 5 minutes
-    python tools/check_tiktok_videos.py tree pot   only these drills / ideas
+    python tools/check_tiktok_videos.py tree rack  only these drills / ideas
 
 Opens each video's page once, one at a time, and says which ones TikTok answers "doesn't exist"
 for, or which now belong to another channel. TikTok stops answering a machine that asks quickly

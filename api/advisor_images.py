@@ -67,9 +67,14 @@ def _advisor_on() -> bool:
 
 
 def photo_host_ok(src: str, brand: str) -> bool:
-    if not str(src or "").lower().startswith("https://"):
+    if not str(src or "").lower().startswith("https://") or brand in pi.PHOTO_FORBIDDEN:
         return False
-    return _host(src) in IMAGE_CDNS or _on_site(src, pi.IMAGE_SITES.get(brand, ())) or feed.is_official(src, brand)
+    return (
+        _host(src) in IMAGE_CDNS + pi.PHOTO_HOSTS.get(brand, ())
+        or src.startswith(pi.PHOTO_FOLDERS.get(brand, ("\n",)))
+        or _on_site(src, pi.photo_roots(brand))
+        or feed.is_official(src, brand)
+    )
 from api import advisor_products as products
 from api.routes_stories import clean_jpeg
 from database import DATA_DIR, db_cursor
@@ -85,7 +90,12 @@ FRESH_SECONDS = 86400  # a product missing from the saved list: read the list ag
 OK_RECHECK_DAYS = 30
 NONE_RECHECK_DAYS = 7
 PER_RUN = 150
-FILE_NAME = re.compile(r"^[a-f0-9]{20}\.(?:jpg|png|webp)$")
+# How photos are looked for. Raised when that changes, so every product is looked at again on the
+# next run instead of a week or a month later. 2 (25/12/2026): Victor's image server, Li-Ning,
+# Kumpoo, the names a brand writes two ways, and the bigger copy to zoom into. 3 (the same day):
+# Kizuna, "P9200 (cHP / NTD)", "MENS", and no brand whose terms forbid it.
+RULES = 3
+FILE_NAME = re.compile(r"^[a-f0-9]{20}(?:-b)?\.(?:jpg|png|webp)$")
 MIME = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 EXT = {"jpeg": "jpg", "png": "png", "webp": "webp"}
 
@@ -110,10 +120,11 @@ def set_brand(cur, brand: str, off: bool) -> Dict[str, Any]:
     names = set(conf["off_brands"])
     if off:
         names.add(name)
-        cur.execute("SELECT pkey, file FROM advisor_images WHERE brand = ? AND file != ''", (name,))
+        cur.execute("SELECT pkey, file, big FROM advisor_images WHERE brand = ? AND file != ''", (name,))
         for row in cur.fetchall():
             _delete_file(row["file"])
-        cur.execute("UPDATE advisor_images SET status = 'none', file = '', note = 'hãng đã tắt' WHERE brand = ? AND status = 'ok'", (name,))
+            _delete_file(row["big"])
+        cur.execute("UPDATE advisor_images SET status = 'none', file = '', big = '', note = 'hãng đã tắt' WHERE brand = ? AND status = 'ok'", (name,))
     else:
         names.discard(name)
         cur.execute("UPDATE advisor_images SET checked_at = NULL WHERE brand = ? AND status = 'none'", (name,))
@@ -133,8 +144,9 @@ def remove(cur, pkey: str, back: bool = False) -> None:
         cur.execute("UPDATE advisor_images SET status = 'none', removed_at = NULL, checked_at = NULL, note = '' WHERE pkey = ?", (pkey,))
     else:
         _delete_file(row["file"])
+        _delete_file(row["big"])
         cur.execute(
-            "UPDATE advisor_images SET status = 'removed', file = '', removed_at = ?, note = 'chủ web đã gỡ' WHERE pkey = ?",
+            "UPDATE advisor_images SET status = 'removed', file = '', big = '', removed_at = ?, note = 'chủ web đã gỡ' WHERE pkey = ?",
             (products.now_text(), pkey),
         )
     products._bump()
@@ -158,9 +170,9 @@ def image_map() -> Dict[str, Dict[str, str]]:
     try:
         with db_cursor() as cur:
             off = set(settings(cur)["off_brands"])
-            cur.execute("SELECT pkey, brand, page, file, checked_at FROM advisor_images WHERE status = 'ok' AND file != ''")
+            cur.execute("SELECT pkey, brand, page, file, big, checked_at FROM advisor_images WHERE status = 'ok' AND file != ''")
             for row in cur.fetchall():
-                if row["brand"] in off or not (IMAGES_DIR / row["file"]).is_file():
+                if row["brand"] in off or row["brand"] in pi.PHOTO_FORBIDDEN or not (IMAGES_DIR / row["file"]).is_file():
                     continue
                 stamp = hashlib.sha1(str(row["checked_at"] or "").encode()).hexdigest()[:8]
                 out[row["pkey"]] = {
@@ -168,6 +180,8 @@ def image_map() -> Dict[str, Dict[str, str]]:
                     "credit": pi.credit(row["brand"]),
                     "page": row["page"],
                 }
+                if row["big"] and (IMAGES_DIR / row["big"]).is_file():
+                    out[row["pkey"]]["big"] = f"/api/advisor/images/{row['big']}?v={stamp}"
     except Exception:
         out = {}
     _cache.update({"n": products._version["n"], "at": time.time(), "map": out})
@@ -217,8 +231,8 @@ def _fetch(url: str, accept: str, limit: int) -> Tuple[int, bytes, str]:
 def _site_entries(brand: str, max_age: float = SITEMAP_DAYS * 86400) -> List[Dict[str, str]]:
     """The products of a brand's own sitemap(s), kept a week in DATA_DIR (a shorter max_age
     reads it again sooner: a model the feed just added may be newer than the saved list)."""
-    roots = pi.IMAGE_SITES.get(brand) or ()
-    if not roots:
+    roots, lists = pi.IMAGE_SITES.get(brand) or (), pi.IMAGE_LISTS.get(brand) or ()
+    if not roots and not lists:
         return []
     SITEMAP_DIR.mkdir(parents=True, exist_ok=True)
     cache = SITEMAP_DIR / (hashlib.sha1(brand.encode()).hexdigest()[:16] + ".json")
@@ -239,8 +253,13 @@ def _site_entries(brand: str, max_age: float = SITEMAP_DAYS * 86400) -> List[Dic
             status, body, _ = _fetch(sub, "application/xml,text/xml", MAX_SITEMAP_BYTES)
             if status == 200:
                 entries.extend(pi.parse_sitemap(body.decode("utf-8", "replace"))[1])
+    for page in lists:
+        status, body, charset = _fetch(page, "text/html", products.MAX_PAGE_BYTES)
+        if status == 200:
+            entries.extend(pi.parse_list(body.decode(charset or "utf-8", "replace"), page))
     # Only pages on the brand's own site, never anything a sitemap points elsewhere to.
-    entries = [e for e in entries if feed.is_official(e["page"], brand)]
+    entries = [e for e in entries if feed.is_official(e["page"], brand) or _on_site(e["page"], roots + lists)]
+    entries = [e for e in entries if pi.PRODUCT_PAGES.get(brand, "") in e["page"]]
     if entries or not saved:
         cache.write_text(json.dumps({"at": time.time(), "entries": entries}, ensure_ascii=False), encoding="utf-8")
     return entries or (saved.get("entries") or [])
@@ -286,15 +305,15 @@ def _download(src: str) -> Tuple[bytes, str, int, int]:
     return data, EXT[kind], w, h
 
 
-def _find(item: Dict[str, Any], refreshed: Optional[set] = None) -> Tuple[str, str, str]:
-    """(page, photo address, title) of this product on its brand's own site, or ('', '', '').
+def _find(item: Dict[str, Any], refreshed: Optional[set] = None) -> Tuple[str, str, str, str]:
+    """(page, photo address, address of the copy to zoom into or '', title) of this product on its brand's own site, or four ''.
     A product not in the saved list makes the job read the brand's list again (once a run, and
     not if it was read in the last day), so a model the feed approved today gets its photo today."""
     brand = item["brand_name"]
     aliases = feed.BRANDS.get(brand, ())
     entries = _site_entries(brand)
     hit = pi.match(brand, item["model"], item["kind"], entries, aliases) if entries else None
-    if hit is None and brand in pi.IMAGE_SITES and refreshed is not None and brand not in refreshed:
+    if hit is None and brand in pi.photo_brands() and refreshed is not None and brand not in refreshed:
         refreshed.add(brand)
         entries = _site_entries(brand, max_age=FRESH_SECONDS)
         hit = pi.match(brand, item["model"], item["kind"], entries, aliases) if entries else None
@@ -308,8 +327,27 @@ def _find(item: Dict[str, Any], refreshed: Optional[set] = None) -> Tuple[str, s
             src = pi.page_image(html, page)
             title = title or pi.page_title(html)
     if src and not feed.is_marketplace(src) and photo_host_ok(src, brand):
-        return page, pi.small_url(src), title
-    return "", "", ""
+        big = pi.big_url(src)
+        return page, pi.small_url(src), big if photo_host_ok(big, brand) else "", title
+    return "", "", "", ""
+
+
+def _save_big(stem: str, src: str, w: int, h: int) -> str:
+    """The copy to zoom into: kept only when it shows more than the one in the lists. Never a
+    reason to go without the photo: when it cannot be read, the smaller one is zoomed."""
+    for ext in EXT.values():
+        _delete_file(f"{stem}-b.{ext}")
+    if not src:
+        return ""
+    try:
+        data, ext, bw, bh = _download(src)
+    except products.FeedError:  # too big, not a picture, the site is busy (SiteBusy)
+        return ""
+    if max(bw, bh) < max(w, h) * 1.3:
+        return ""
+    name = f"{stem}-b.{ext}"
+    (IMAGES_DIR / name).write_bytes(data)
+    return name
 
 
 def _due(row, today) -> bool:
@@ -317,6 +355,8 @@ def _due(row, today) -> bool:
         return True
     if row["status"] == "removed":
         return False
+    if int(row["rules"] or 0) < RULES:
+        return True
     last = str(row["checked_at"] or "")
     days = OK_RECHECK_DAYS if row["status"] == "ok" else NONE_RECHECK_DAYS
     return not last or last[:10] <= (today - timedelta(days=days)).strftime("%Y-%m-%d")
@@ -330,13 +370,19 @@ def run_once(limit: int = PER_RUN) -> Dict[str, Any]:
     today = products.now_vn()
     with db_cursor() as cur:
         off = set(settings(cur)["off_brands"])
+        for brand in sorted(pi.PHOTO_FORBIDDEN):  # kept from before its terms were read: gone for good
+            cur.execute("SELECT file, big FROM advisor_images WHERE brand = ? AND file != ''", (brand,))
+            for row in cur.fetchall():
+                _delete_file(row["file"])
+                _delete_file(row["big"])
+            cur.execute("DELETE FROM advisor_images WHERE brand = ? AND status != 'removed'", (brand,))
         cur.execute("SELECT * FROM advisor_images")
         rows = {r["pkey"]: r for r in cur.fetchall()}
     todo = []
     for item in _products():
-        if item["brand_name"] in off:
+        if item["brand_name"] in off or item["brand_name"] in pi.PHOTO_FORBIDDEN:
             continue
-        if item["brand_name"] not in pi.IMAGE_SITES and not _official_page(item):
+        if item["brand_name"] not in pi.photo_brands() and not _official_page(item):
             continue
         key = feed.product_key(item["brand"], item["model"])
         if _due(rows.get(key), today):
@@ -344,10 +390,10 @@ def run_once(limit: int = PER_RUN) -> Dict[str, Any]:
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
     refreshed: set = set()
     for key, item in todo[:limit]:
-        page, src, title, note = "", "", "", ""
-        data, ext, w, h = b"", "", 0, 0
+        page, src, big_src, title, note = "", "", "", "", ""
+        data, ext, w, h, big = b"", "", 0, 0, ""
         try:
-            page, src, title = _find(item, refreshed)
+            page, src, big_src, title = _find(item, refreshed)
             if src:
                 data, ext, w, h = _download(src)
             else:
@@ -358,11 +404,13 @@ def run_once(limit: int = PER_RUN) -> Dict[str, Any]:
             note = str(exc)[:120]
         name = ""
         if data:
-            name = hashlib.sha1(key.encode()).hexdigest()[:20] + "." + ext
+            stem = hashlib.sha1(key.encode()).hexdigest()[:20]
+            name = f"{stem}.{ext}"
             for other in EXT.values():
                 if other != ext:
-                    _delete_file(name[:-len(ext)] + other)
+                    _delete_file(f"{stem}.{other}")
             (IMAGES_DIR / name).write_bytes(data)
+            big = _save_big(stem, big_src, w, h)
             summary["found"] += 1
         else:
             summary["none"] += 1
@@ -371,17 +419,19 @@ def run_once(limit: int = PER_RUN) -> Dict[str, Any]:
             old = rows.get(key)
             if not data and old is not None and old["status"] == "ok" and old["file"] and (IMAGES_DIR / old["file"]).is_file():
                 # The site did not answer this time: keep the photo we have, look again next week.
-                cur.execute("UPDATE advisor_images SET note = ?, checked_at = ? WHERE pkey = ?", (note, products.now_text(), key))
+                cur.execute(
+                    "UPDATE advisor_images SET note = ?, checked_at = ?, rules = ? WHERE pkey = ?", (note, products.now_text(), RULES, key)
+                )
                 continue
             cur.execute(
-                """INSERT INTO advisor_images (pkey, brand, model, kind, status, page, src, title, file, bytes, width, height, note, checked_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """INSERT INTO advisor_images (pkey, brand, model, kind, status, page, src, title, file, bytes, width, height, note, checked_at, big, rules)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(pkey) DO UPDATE SET brand = excluded.brand, model = excluded.model, kind = excluded.kind,
                      status = excluded.status, page = excluded.page, src = excluded.src, title = excluded.title,
                      file = excluded.file, bytes = excluded.bytes, width = excluded.width, height = excluded.height,
-                     note = excluded.note, checked_at = excluded.checked_at""",
+                     note = excluded.note, checked_at = excluded.checked_at, big = excluded.big, rules = excluded.rules""",
                 (key, item["brand_name"], str(item["model"])[:120], item["kind"], "ok" if data else "none", page[:400], src[:600],
-                 title[:160], name, len(data), w, h, note, products.now_text()),
+                 title[:160], name, len(data), w, h, note, products.now_text(), big, RULES),
             )
     products._bump()
     return summary
@@ -408,4 +458,4 @@ def overview(cur) -> Dict[str, Any]:
         }
         for r in cur.fetchall()
     ]
-    return {"counts": counts, "items": rows, "sites": sorted(pi.IMAGE_SITES), **settings(cur)}
+    return {"counts": counts, "items": rows, "sites": sorted(pi.photo_brands()), **settings(cur)}
