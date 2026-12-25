@@ -2587,6 +2587,7 @@ function bellItems() {
     });
   }
   items.push(...leaderBellItems());
+  items.push(...bankSelfBellItems());
   items.push(...fundBellItems());
   if (typeof courtPhotoBellItems === "function") items.push(...courtPhotoBellItems());
   items.push(...supportBellItems());
@@ -7988,6 +7989,7 @@ function startQrWatch() {
 function renderQrAutopay(s) {
   const box = document.getElementById("qr-autopay");
   if (!box) return;
+  if (!s) return box.classList.add("hidden"); // no account number yet: nothing to pay into
   let html = "";
   if (s.pay_code && !s.is_paid) {
     html = `<span class="qr-autopay-dot" aria-hidden="true"></span><span>Nội dung có mã <strong>${escapeHtml(s.pay_code)}</strong> — tiền về là app tự đánh dấu. Giữ nguyên nội dung khi chuyển nhé.</span>`;
@@ -12878,6 +12880,7 @@ async function loadDebts() {
   } finally {
     debtsState.loading = false;
     renderDebts();
+    renderBellBadge(); // "Thêm số tài khoản để nhận …" depends on what is owed
     renderSessionHome();
   }
 }
@@ -16892,12 +16895,14 @@ function renderQrModal(s, addInfo, subtitle) {
   // With a QR the card itself says who pays whom (same card as the pay page, 16/12/2026).
   sub.classList.toggle("hidden", hasQr);
 
+  document.getElementById("qr-title").textContent = hasQr ? "Mã VietQR chuyển khoản" : "Chưa có mã QR";
+
   const wrap = document.getElementById("qr-image-wrap");
   const details = document.getElementById("qr-details");
   // No account: text + bank offer do not fit the square QR box (it overflowed over the × button).
   wrap.classList.toggle("no-qr", !hasQr);
   wrap.classList.toggle("as-pay", hasQr);
-  details.classList.toggle("hidden", hasQr);
+  details.classList.add("hidden");
   if (hasQr) {
     const qrUrl = buildVietQrUrl({
       bankId: s.to_bank_id,
@@ -16920,18 +16925,8 @@ function renderQrModal(s, addInfo, subtitle) {
     </div>`;
     details.innerHTML = "";
   } else {
-    wrap.innerHTML = `<p class="muted small qr-no-account">Thành viên <strong>${escapeHtml(
-      s.to_name
-    )}</strong> chưa cập nhật ngân hàng & số tài khoản. Vào tab <strong>Nhóm</strong> để bổ sung và tự động hiện mã VietQR.</p>${bankOfferHtml(
-      "qr"
-    )}`;
-    details.innerHTML = `
-      <div><span>Ngân hàng:</span><strong>Chưa có</strong></div>
-      <div><span>Số tài khoản:</span><strong>Chưa có</strong></div>
-      <div><span>Người nhận:</span><strong>${escapeHtml(s.to_account_name || s.to_name)}</strong></div>
-      <div><span>Số tiền:</span><strong style="color:var(--primary-dark);">${vnd(s.amount)}</strong></div>
-      <div><span>Nội dung:</span><strong>${escapeHtml(addInfo)}</strong></div>
-    `;
+    wrap.innerHTML = qrNoAccountHtml(s);
+    details.innerHTML = "";
   }
 
   // R1–R4: only the receiver (verified), the Trưởng and the Phó nhóm mark it; the person who
@@ -16946,7 +16941,7 @@ function renderQrModal(s, addInfo, subtitle) {
   else if (s.claim) btnPaid.textContent = `Đã báo chuyển · chờ ${s.to_name} xác nhận`;
   else btnPaid.textContent = "✓ Mình đã chuyển";
   btnPaid.disabled = Boolean(s.is_paid) || (!canMark && Boolean(s.claim));
-  renderQrAutopay(s);
+  renderQrAutopay(hasQr ? s : null);
   renderQrAccountNote(s.to_bank_id && s.to_account_no ? s.to_member_id : 0, s.to_bank_id && s.to_account_no ? s : null);
   renderQrQuick(s, addInfo);
 
@@ -26988,7 +26983,7 @@ function renderPublicPay() {
               })
             )}" />`;
         const claim = p.claim
-          ? payClaimHtml(p)
+          ? payMyClaimHtml(p)
           : `<button type="button" class="btn pay-paid" data-pay-paid="${key}">✓ Mình đã chuyển</button>
              <small class="pay-hint">Bấm sau khi chuyển xong — ${escapeHtml(p.to_name)} kiểm tra tài khoản rồi xác nhận.</small>`;
         // R3: the mark was taken back — who, when, why.
@@ -27021,6 +27016,7 @@ function renderPublicPay() {
     ${payGatherHtml(g, open.length)}
     ${head}
     ${main}
+    ${me.receive_no_account ? `<div class="sk-line is-page">${iconImg("bank")}<span>Bạn chưa ghi số tài khoản nên bạn bè chưa có mã QR để quét. Vào nhóm trên SmashPay để thêm, hoặc nhắn số cho Trưởng nhóm thêm giúp.</span></div>` : ""}
     ${summary}
     ${paySelfHtml(d)}
     ${showInvite ? payInviteHtml(d) : ""}
@@ -27030,7 +27026,7 @@ function renderPublicPay() {
   payWatchAccount();
 }
 
-function payClaimHtml(p) {
+function payMyClaimHtml(p) {
   return `<p class="pay-claim">⏳ Đã báo chuyển ${escapeHtml(formatPaidTime(p.claim.created_at))} · chờ ${escapeHtml(p.to_name)} xác nhận${
     p.claim.mine ? ` <button type="button" class="btn-link-tip" data-pay-cancel="${p.claim.id}">Hủy</button>` : ""
   }</p>`;
@@ -27063,7 +27059,7 @@ function payNoAccountHtml(d, p, key) {
       <small>${g && g.role === "gatherer" ? "Trả lại" : "Chuyển cho"} <b>${name}</b>${payBackNote(g, p)}</small>
       <strong class="pay-amount">${vnd(p.amount)}</strong>${p.exact != null ? `<span class="pay-round">Làm tròn lên từ ${vnd(p.exact)}</span>` : ""}
     </div>
-    ${p.claim ? payClaimHtml(p) : ask}
+    ${p.claim ? payMyClaimHtml(p) : ask}
     ${payPromiseHtml(d, p, key)}
   </div>`;
 }
@@ -27494,14 +27490,6 @@ window.confirmPayClaim = async function (claimId, ok) {
   }
 };
 
-function payClaimHtml(s) {
-  if (!s.claim || s.is_paid) return "";
-  return `<div class="claim-row">📩 <span><strong>${escapeHtml(s.from_name)}</strong> báo đã chuyển ${escapeHtml(formatPaidTime(s.claim.created_at))}</span>
-    <button type="button" class="btn btn-primary btn-xs" onclick="confirmPayClaim(${s.claim.id}, true)">Đã nhận</button>
-    <button type="button" class="btn btn-ghost btn-xs" onclick="confirmPayClaim(${s.claim.id}, false)">Chưa thấy</button>
-  </div>`;
-}
-
 // Hẹn ngày chuyển, seen in the app by the receiver and the host. A passed day is grey, never red.
 function payPromiseNoteHtml(name, pr) {
   if (!pr) return "";
@@ -27588,7 +27576,7 @@ async function renderQrQuick(s, addInfo) {
   const p = { bank_id: s.to_bank_id, account_no: s.to_account_no, account_name: s.to_account_name, amount: s.amount, note: addInfo, to_name: s.to_name };
   state.qrQuick = p;
   bankPick.open = "";
-  box.innerHTML = payActionsHtml(p, "qr", "data-qr-save");
+  box.innerHTML = p.bank_id && p.account_no ? payActionsHtml(p, "qr", "data-qr-save") : "";
   if (s.to_bank_id && s.to_account_no) {
     try {
       const ref = await loadReferral();
@@ -29400,6 +29388,7 @@ const LOGIN_REASONS = {
   stats: "Đổi điện thoại vẫn giữ thành tích, điểm và tích cầu của bạn.",
   me: "Đăng nhập để có hồ sơ của bạn (ảnh, trình độ, giờ rảnh) và giữ tên, thành tích khi đổi máy. Trả tiền, ghi tên đi đánh không cần đăng nhập.",
   gear: "Đăng nhập để Tủ đồ đi theo bạn khi đổi điện thoại. Đăng nhập xong, mở Tủ đồ và bấm “Lưu vào tài khoản”.",
+  bank: "Đăng nhập rồi nhận tên của bạn trong nhóm: Trưởng nhóm duyệt một lần là bạn tự thêm, tự đổi số tài khoản nhận tiền. Không muốn đăng nhập thì nhắn số cho Trưởng nhóm thêm giúp.",
   mark: "Đăng nhập rồi nhận tên của bạn trong nhóm: Trưởng nhóm duyệt một lần là máy này tự đánh dấu được tiền người khác chuyển cho bạn.",
   add: "Thêm một cách đăng nhập nữa cho cùng tài khoản (VD: thêm Google khi đã có Zalo).",
   court: "Đặt sân cần đăng nhập: sân biết ai đặt, và chỉ bạn huỷ hay báo đã chuyển được.",
@@ -29454,6 +29443,7 @@ async function loadLoginState() {
   } catch (_) {}
   loginState.loaded = true;
   renderLoginUi();
+  if (loginState.account && state.group) loadClaims(); // the group was opened before this was known
   syncGear();
   syncTaste();
 }
@@ -30325,7 +30315,20 @@ function claimAccountRowHtml() {
     }</button>`;
 }
 
+// An evening can be on the screen before the phone knows whose login it is (a link opens it at
+// once): "Đã nhận", "Thêm số"… depend on that, so it is drawn again when the answer comes.
+let claimDrawn = "";
+function redrawForClaim() {
+  const m = myClaim();
+  const now = [state.group?.id, Boolean(loginState.account), Boolean(claimData()), m?.member_id || 0, m?.status || ""].join(":");
+  if (now === claimDrawn) return;
+  claimDrawn = now;
+  if (state.current) renderCurrentSession();
+  renderBellBadge();
+}
+
 function renderClaimUi() {
+  redrawForClaim();
   renderClaimsCard();
   if (typeof renderAccountCard === "function") renderAccountCard();
   if (state.members.length) renderMembers();
@@ -34629,7 +34632,7 @@ function sdOwedCardHtml(c, me) {
   const can = canMarkTo(me);
   const btn = (act, label, cls = "btn-primary") => `<button type="button" class="btn ${cls}" data-sd-act="${act}" data-id="${b.id}">${label}</button>`;
   const acc = s.to_bank_id && s.to_account_no ? `${escapeHtml(s.to_bank_id)} ••${escapeHtml(String(s.to_account_no).replace(/\s+/g, "").slice(-4))}` : "";
-  const into = acc ? `${from} sẽ chuyển vào ${acc}.` : `Bạn chưa có số tài khoản trong app, nhắn cho ${from} nhé.`;
+  const into = acc ? `${from} sẽ chuyển vào ${acc}.` : "";
   let text;
   let acts = "";
   if (b.is_paid) {
@@ -34646,7 +34649,7 @@ function sdOwedCardHtml(c, me) {
     <div class="gt-top"><small>Bạn được nhận từ ${from}</small></div>
     <div class="gt-big">${vnd(b.amount)}</div>
     <p class="gt-note">${text}</p>
-    ${acts ? `<div class="gt-acts">${acts}</div>` : ""}${!can && !b.is_paid ? sdUnverifiedHtml(b.to_name, me) : ""}</div>`;
+    ${acts ? `<div class="gt-acts">${acts}</div>` : ""}${b.is_paid ? "" : !acc ? bankSelfHtml(me, g.name) : !can ? sdUnverifiedHtml(b.to_name, me) : ""}</div>`;
 }
 
 // GM2: the sheet. The server works out every choice (same maths as the evening itself).
@@ -34776,7 +34779,10 @@ function bindGatherSheet() {
 // SK1–SK3 (25/12/2026): somebody is about to receive money and has no account number in the app, so
 // their friends open the link and find no QR. Asked at "Chốt" (that is when the app knows who gets
 // how much), never forced: "Chốt luôn, thêm sau" twice in a row for the same person and it stops
-// asking, only the line under Thu tiền stays. Only Trưởng / Phó nhóm (the server refuses others).
+// asking, only the line under Thu tiền stays.
+// Who is asked (25/12/2026, played through with every role): never the whole group. The phone that
+// taps "Chốt", when it may type that number; the receiver, on their own phone (a line under Thu
+// tiền, the bell, the pay page: bankSelf…); and a friend who pays gets a message to copy.
 const BANK_SKIP_KEY = "smashpay.bankSkip";
 const BANK_SKIP_MAX = 2;
 const bankAsk = { sid: 0, mode: "chot", view: "form", who: 0, list: false, bank: "", no: "", name: "", by: "", busy: false };
@@ -34802,10 +34808,99 @@ function bankReceivers(c) {
   return [...rows.values()].sort((a, b) => b.amount - a.amount);
 }
 
-// A name its person holds after logging in: only that person types the number.
+// Same rules as the server (_bank_change): a name its person holds after logging in is typed by
+// that person only, on any phone of theirs; the other names by Trưởng / Phó nhóm, except that
+// whoever receives money for the group (thủ quỹ, cọc, lệ phí) is the Trưởng nhóm's alone.
 function bankCanType(id) {
   const m = bankMember(id);
-  return Boolean(m && sdIsOwner() && (!m.claimed || claimIsMine(id)));
+  if (!m) return false;
+  if (claimIsMine(id)) return true;
+  return Boolean(sdIsOwner() && !m.claimed && (!m.money_role || state.group?.is_leader));
+}
+
+function bankLacks(id) {
+  const m = bankMember(id);
+  return Boolean(m && !(m.bank_id && m.account_no));
+}
+
+// The receiver looking at their own phone: what they can do about the missing number.
+function bankSelfState(id) {
+  if (bankCanType(id)) return "add";
+  // The first seconds: not known yet whose login this is. Say only what is sure.
+  if (!loginState.loaded || (loginState.account && !claimData())) return "load";
+  const mine = myClaim();
+  if (mine && mine.status === "pending" && Number(mine.member_id) === Number(id)) return "wait";
+  if (loginState.account) return "claim";
+  return loginAvailable() ? "login" : "ask";
+}
+
+function bankSelfText(id, payer = "bạn bè") {
+  const how = {
+    add: "",
+    load: "",
+    wait: ` Đang chờ Trưởng nhóm duyệt tên ${bankMember(id)?.name || "bạn"}. Cần gấp thì nhắn số cho Trưởng nhóm thêm giúp.`,
+    ask: " Nhắn số cho Trưởng nhóm thêm giúp nhé.",
+  }[bankSelfState(id)];
+  return `Bạn chưa có số tài khoản nên ${payer} chưa có mã QR để quét.${how ?? " Tự thêm, hoặc nhắn số cho Trưởng nhóm thêm giúp."}`;
+}
+
+function bankSelfHtml(id, payer) {
+  const go = !["wait", "ask"].includes(bankSelfState(id));
+  return `<div class="sk-line">${iconImg("bank")}<span>${escapeHtml(bankSelfText(id, payer))}</span>${
+    go ? `<button type="button" class="btn btn-sm btn-primary" data-bank-self="${Number(id)}">Thêm số</button>` : ""
+  }</div>`;
+}
+
+// The in-app "Mã QR" of a receiver without a number: the same help as on the pay page (SK4),
+// with the button for whoever can add it. The bank offer only to the person who needs an account.
+function qrNoAccountHtml(s) {
+  const id = Number(s.to_member_id);
+  const name = escapeHtml(s.to_name);
+  const pay = `<strong class="pay-amount">${vnd(s.amount)}</strong>`;
+  if (getMe() === id) return `${pay}${bankSelfHtml(id)}${bankOfferHtml("qr")}`;
+  if (bankCanType(id))
+    return `${pay}<p class="pay-ask-lead"><b>${name} chưa ghi số tài khoản</b> nên chưa có mã QR.</p>
+      <button type="button" class="btn btn-primary pay-ask-copy" data-bank-add="${id}">Thêm số của ${name}</button>`;
+  const msg = `${s.to_name} ơi, thêm số tài khoản vào SmashPay nhé, cả nhóm mở link là quét được mã. Chưa thêm được thì nhờ Trưởng nhóm.`;
+  return `${pay}<p class="pay-ask-lead"><b>${name} chưa ghi số tài khoản</b> nên chưa có mã QR. Nhắn nhóm một câu nhé:</p>
+    <div class="pay-ask-msg">${escapeHtml(msg)}</div>
+    <button type="button" class="btn btn-primary pay-ask-copy" data-qr-ask="${escapeHtml(msg)}">Chép tin này</button>`;
+}
+
+async function bankSelfAdd(id) {
+  if (loginState.account && !claimData()) await loadClaims();
+  const how = bankSelfState(id);
+  if (how === "add") return openBankAsk("later", Number(id));
+  if (how === "claim") return openClaimSheet();
+  if (how === "login") return openLogin("bank");
+  showToast(bankSelfText(id), "info");
+}
+
+// In the bell of the receiver's phone, while somebody still owes them.
+function bankSelfBellItems() {
+  const me = getMe();
+  if (!me || !bankLacks(me)) return [];
+  const owed = debtPairs()
+    .filter((p) => Number(p.to_member_id) === me)
+    .reduce((a, p) => a + (Number(p.total) || 0), 0);
+  if (!owed) return [];
+  const how = bankSelfState(me);
+  return [
+    {
+      section: "todo",
+      counts: how !== "wait",
+      icon: "bank",
+      tone: "mint",
+      label: `Thêm số tài khoản để nhận ${vnd(owed)}`,
+      sub:
+        how === "add" || how === "load"
+          ? "Có số là bạn bè mở link quét được mã"
+          : how === "wait"
+            ? "Đang chờ Trưởng nhóm duyệt tên của bạn"
+            : "Tự thêm, hoặc nhắn số cho Trưởng nhóm thêm giúp",
+      run: () => bankSelfAdd(me),
+    },
+  ];
 }
 
 function bankSkips() {
@@ -34826,7 +34921,7 @@ function bankSkipSave(change) {
 }
 
 function bankShouldAsk(c) {
-  if (!c || !sdIsOwner()) return false;
+  if (!c) return false;
   const skips = bankSkips()[state.group?.id] || {};
   return bankReceivers(c).some((r) => {
     const past = skips[r.id] || [];
@@ -34836,10 +34931,10 @@ function bankShouldAsk(c) {
 
 function openBankAsk(mode, who = 0) {
   const c = state.current;
-  if (!c) return;
+  if (!c && mode === "chot") return;
   const all = bankReceivers(c);
   const list = mode === "chot" && all.length > 1;
-  Object.assign(bankAsk, { sid: Number(c.session.id), mode, list, view: list ? "list" : "form", busy: false });
+  Object.assign(bankAsk, { sid: Number(c?.session.id || 0), mode, list, view: list ? "list" : "form", busy: false });
   bankAskPick(who || all.find((r) => !r.has && bankCanType(r.id))?.id || 0);
   renderBankAsk();
   openModal("modal-bank-ask");
@@ -34857,7 +34952,7 @@ function bankAskListHtml(all) {
         ? `<span class="sk-ok">✓ ${escapeHtml(r.bank)} ••${escapeHtml(String(r.no).replace(/\s+/g, "").slice(-4))}</span>`
         : bankCanType(r.id)
           ? `<button type="button" class="btn btn-sm btn-primary" data-bank-who="${r.id}">Thêm số</button>`
-          : `<span class="sk-self">${escapeHtml(r.name)} tự thêm</span>`;
+          : `<span class="sk-self">${bankMember(r.id)?.claimed ? escapeHtml(r.name) : "Trưởng nhóm"} thêm</span>`;
       return `<div class="sf-row sk-row">${treatFace(r)}<span class="sf-lbl">${escapeHtml(r.name)}<small>nhận ${vnd(r.amount)}</small></span>${end}</div>`;
     })
     .join("");
@@ -34909,7 +35004,7 @@ function bankAskFormHtml(r) {
 function renderBankAsk() {
   const b = bankAsk;
   const body = document.getElementById("bank-ask-body");
-  if (!body || !state.current) return;
+  if (!body || (!state.current && b.mode === "chot")) return;
   const all = bankReceivers(state.current);
   const title = document.getElementById("bank-ask-title");
   const go = document.getElementById("btn-bank-ask-go");
@@ -34939,8 +35034,17 @@ function bankAskProblem() {
 
 async function bankAskWrite() {
   const b = bankAsk;
+  await loadMembers();
   const m = bankMember(b.who);
   if (!m) throw new Error("Không tìm thấy thành viên này, mở lại buổi rồi thử lại nhé.");
+  if (!bankLacks(m.id)) {
+    // Another phone typed one while this sheet was open. Theirs stays: two people typing at once
+    // must not end with friends sending money to the number nobody looked at.
+    if (m.bank_id === b.bank && String(m.account_no) === b.no.replace(/[\s.\-]/g, "")) return;
+    b.busy = false;
+    closeModal("modal-bank-ask");
+    throw new Error(`${m.name} vừa có số ${m.bank_id} ••${String(m.account_no).slice(-4)} do máy khác thêm\nSố bạn gõ chưa được ghi, xem lại giúp nhé`);
+  }
   await api(`/api/members/${m.id}`, {
     method: "PUT",
     body: JSON.stringify({
@@ -34991,7 +35095,8 @@ async function bankAskGo() {
     if (b.list) b.view = "list";
     else closeModal("modal-bank-ask");
     if (Number(state.current?.session?.id) === b.sid) await loadSessionQuietly(b.sid).catch(() => {});
-    if (!b.list) showToast(`Đã thêm số của ${name}\nLink đã gửi có mã QR rồi, khỏi gửi lại`, "ok");
+    loadDebts();
+    if (!b.list) showToast(`Đã thêm số của ${getMe() === b.who ? "bạn" : name}\nLink đã gửi có mã QR rồi, khỏi gửi lại`, "ok");
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -35050,16 +35155,35 @@ function bindBankAsk() {
   document.getElementById("settlements-list")?.addEventListener("click", (e) => {
     const add = e.target.closest("[data-bank-add]");
     if (add) openBankAsk("later", Number(add.dataset.bankAdd));
+    const self = e.target.closest("[data-bank-self]");
+    if (self) bankSelfAdd(Number(self.dataset.bankSelf));
+  });
+  document.getElementById("modal-qr")?.addEventListener("click", (e) => {
+    const ask = e.target.closest("[data-qr-ask]");
+    if (ask) {
+      trackMonetizationEvent("bank_ask", "friend_copy");
+      return copyPlain(ask.dataset.qrAsk, ask, "Đã chép tin. Dán vào nhóm Zalo nhé!");
+    }
+    const add = e.target.closest("[data-bank-add], [data-bank-self]");
+    if (!add) return;
+    closeModal("modal-qr");
+    if (add.dataset.bankAdd) openBankAsk("later", Number(add.dataset.bankAdd));
+    else bankSelfAdd(Number(add.dataset.bankSelf));
   });
 }
 
-// SK3: under "Chuyển cho …" while the number is still missing, on the Trưởng / Phó nhóm's phones.
+// SK3: under "Chuyển cho …" while the number is still missing, on the Trưởng / Phó nhóm's phones
+// and on the receiver's own.
 function bankLineHtml(list, owner) {
   const t = list[0];
-  if (!owner || (t.to_bank_id && t.to_account_no) || list.every((s) => s.is_paid)) return "";
+  if ((t.to_bank_id && t.to_account_no) || list.every((s) => s.is_paid)) return "";
+  if (getMe() === Number(t.to_member_id)) return bankSelfHtml(t.to_member_id);
+  if (!owner) return "";
   const can = bankCanType(t.to_member_id);
   const name = escapeHtml(t.to_name);
-  return `<div class="sk-line">${iconImg("bank")}<span>Bạn bè mở link chưa có mã QR để quét.${can ? "" : ` ${name} giữ tên này nên ${name} tự thêm số.`}</span>${
+  const m = bankMember(t.to_member_id);
+  const why = can ? "" : m?.claimed || !m?.money_role ? ` ${name} giữ tên này nên ${name} tự thêm số.` : ` ${name} là ${escapeHtml(m.money_role)} nên Trưởng nhóm thêm số.`;
+  return `<div class="sk-line">${iconImg("bank")}<span>Bạn bè mở link chưa có mã QR để quét.${why}</span>${
     can ? `<button type="button" class="btn btn-sm btn-primary" data-bank-add="${Number(t.to_member_id)}">Thêm số</button>` : ""
   }</div>`;
 }
@@ -44213,6 +44337,7 @@ async function openMyData(view, opts = {}) {
     myDataState.script = injectMyDataScript(false).catch(() => new Promise((r) => setTimeout(r, 700)).then(() => injectMyDataScript(true)));
   try {
     const page = await myDataState.script;
+    if (opts.skipIf?.()) return false; // opens by itself, and the person went on meanwhile
     if (document.getElementById("modal-mydata").classList.contains("hidden")) openModal("modal-mydata");
     page.open(view, opts);
     return true;
@@ -44296,19 +44421,20 @@ function aboutSeen() {
   }
 }
 
-function openAboutMe() {
+async function openAboutMe(skipIf) {
+  const own = typeof skipIf === "function";
+  if (!(await openMyData("about", own ? { skipIf } : {}))) return;
   try {
     const all = JSON.parse(localStorage.getItem(ABOUT_SEEN_KEY) || "{}") || {};
     all[state.group.id] = getMe();
     localStorage.setItem(ABOUT_SEEN_KEY, JSON.stringify(all));
   } catch (_) {}
-  openMyData("about");
 }
 
 function maybeShowAboutMe() {
   if (!state.group || state.group.is_leader || !getMe() || aboutSeen()) return;
-  const busy = document.querySelector(".modal-backdrop:not(.hidden)") || currentActiveTab === "scoreboard" || (currentActiveTab === "session" && navState.sessionView === "detail");
-  if (!busy) openAboutMe();
+  const busy = () => document.querySelector(".modal-backdrop:not(.hidden)") || currentActiveTab === "scoreboard" || (currentActiveTab === "session" && navState.sessionView === "detail");
+  if (!busy()) openAboutMe(busy);
 }
 
 const WISH_TEXT = {

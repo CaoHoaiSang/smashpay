@@ -9151,3 +9151,11 @@ html[data-theme="dark"] .court-label { fill: #831843; }
 html[data-theme="dark"] .court-net-label { fill: #1f2f45; }
 html[data-theme="dark"] .court-net { stroke: #334155; }
 html[data-theme="dark"] .court-arrow { stroke: #db2777; }
+/* No account number yet, in the app's own "Mã QR" and on the receiver's pay page. */
+.qr-image-wrap.no-qr { display: block; width: 100%; max-width: none; height: auto; padding: 4px 2px 0; border: 0; background: none; box-shadow: none; text-align: left; }
+.qr-image-wrap.no-qr .pay-amount { display: block; font-size: 30px; }
+.qr-image-wrap.no-qr .pay-ask-copy { width: 100%; min-height: 50px; margin-top: 14px; font-size: 16px; }
+.qr-image-wrap.no-qr .sk-line, .sk-line.is-page { margin: 12px 0; }
+.qr-image-wrap.no-qr .sk-line > .ico, .sk-line.is-page > .ico { width: 26px; height: 26px; }
+.sk-line:first-child { margin-top: 12px; }
+.gt-card .sk-line { margin: 12px 0 0; }

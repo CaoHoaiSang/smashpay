@@ -1,0 +1,339 @@
+"""Đóng nhiều vai, mỗi vai một điện thoại (25/12/2026, chủ web yêu cầu).
+
+A feature that touches money or rights is played through before it is called done: Trưởng nhóm,
+Phó nhóm, a member who only picked a name, a member who logged in, a phone that picked nobody, a
+friend outside the group with the link. Each is a browser of its own against a throwaway server
+with its own empty database, so what one does is seen (or not) by the others, as on real phones.
+The first run found a member phone that was never asked, a Phó nhóm asked for a number the server
+refuses, and a payer shown the receiver's buttons. Unit tests had passed.
+
+    python tools/role_play.py              every story, at the same time
+    python tools/role_play.py thu_quy      one story
+
+Needs Chrome and `pip install playwright` (not in requirements.txt: the server never runs this)."""
+
+import datetime as dt
+import json
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parents[1]
+FAKE_ACCOUNT = "0000000000"
+ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0 Mobile Safari/537.36"
+results = []
+
+
+def check(what, ok, more=""):
+    results.append((what, bool(ok)))
+    print(("  ✓ " if ok else "  ✗ HỎNG ") + what + ("" if ok or not more else f" — {more}"))
+
+
+def start_server(port):
+    """The real app, an empty database, the switches as on the live site, a fake Google."""
+    os.environ.update(
+        DATA_DIR=tempfile.mkdtemp(prefix="smashpay-roles-"),
+        SMASHPAY_ADMIN_KEY=secrets.token_hex(12),
+        SMASHPAY_GOOGLE_CLIENT_ID="role-play",
+        SMASHPAY_GOOGLE_CLIENT_SECRET="role-play-secret",
+        SMASHPAY_ADVISOR_FEED="off",
+        SMASHPAY_COURT_SCHEDULE="off",
+        SMASHPAY_SHOP_SYNC="off",
+    )
+    sys.path.insert(0, str(ROOT))
+    os.chdir(ROOT)
+    import httpx
+    import uvicorn
+
+    import login_providers
+    import main
+
+    login_providers.fetch_profile = lambda provider, code, verifier: {"subject": f"g-{code}", "name": code, "hint": "x•••x@gmail.com"}
+    server = uvicorn.Server(uvicorn.Config(main.app, port=port, log_level="error"))
+    threading.Thread(target=server.run, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(80):
+        try:
+            httpx.get(base + "/api/health")
+            break
+        except httpx.HTTPError:
+            time.sleep(0.2)
+    admin = {"X-Admin-Key": os.environ["SMASHPAY_ADMIN_KEY"]}
+    config = httpx.get(base + "/api/admin/monetization", headers=admin).json()
+    config = config.get("config", config)
+    config["features"].update(bank_deeplink=True, host_login=True, autopay=True)
+    config["pro"]["enabled"] = False
+    httpx.put(base + "/api/admin/monetization", headers=admin, json=config).raise_for_status()
+    return server, base
+
+
+class Phone:
+    """One person's phone: its own device key, login cookie, group token and browser."""
+
+    def __init__(self, base, who):
+        import httpx
+
+        self.base, self.who = base, who
+        self.device = "role-" + secrets.token_hex(12)
+        self.http = httpx.Client(base_url=base, timeout=30)
+        self.token = self.group = self.me = self.page = None
+        self.role, self.errors = "member", []
+        self.call("POST", "/api/my-data/consent", json={"age": "adult", "agree": True, "where": "group"})
+
+    def call(self, method, url, ok=True, **more):
+        headers = {"X-SmashPay-App": "1", "X-Device-Key": self.device}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        res = self.http.request(method, url, headers=headers, **more)
+        if not ok:
+            return res
+        assert res.status_code < 400, f"{self.who} {method} {url}: {res.status_code} {res.text[:200]}"
+        return res.json()
+
+    def login(self, code):
+        url = self.call("POST", "/api/auth/start", json={"provider": "google", "next": "/", "tokens": [self.token] if self.token else []})["url"]
+        state = parse_qs(urlparse(url).query)["state"][0]
+        self.http.get("/api/auth/google/callback", params={"code": code, "state": state}, follow_redirects=False)
+        if self.token:
+            self.call("POST", "/api/account/link-device", json={"devices": [{"token": self.token, "member_id": self.me}]})
+
+    def open(self, browser, path="/", dark=False, width=390, height=844):
+        context = browser.new_context(
+            viewport={"width": width, "height": height}, device_scale_factor=2, locale="vi-VN", has_touch=True, is_mobile=True,
+            user_agent=ANDROID, color_scheme="dark" if dark else "light", reduced_motion="reduce",
+        )
+        context.grant_permissions(["clipboard-read", "clipboard-write"], origin=self.base)
+        for cookie in self.http.cookies.jar:
+            context.add_cookies([{"name": cookie.name, "value": cookie.value, "url": self.base + "/api"}])
+        saved = {"smashpay.signupDevice": self.device}
+        if self.token:
+            group = {"id": self.group, "name": "Cầu sáng", "token": self.token, "role": self.role, "lastUsed": int(time.time() * 1000)}
+            saved.update({"smashpay.groupToken": self.token, "smashpay.savedGroups": json.dumps([group])})
+            if self.me:
+                mine = json.dumps({str(self.group): self.me})
+                saved.update({"smashpay.me": mine, "smashpay.aboutSeen": mine})
+        # Once: what the app writes afterwards stays, as on a real phone.
+        context.add_init_script(
+            "if(!localStorage.getItem('role-play')){const s=" + json.dumps(saved) + ";"
+            "for(const k in s)localStorage.setItem(k,s[k]);localStorage.setItem('role-play','1')}"
+        )
+        self.page = context.new_page()
+        self.page.on("pageerror", lambda e: self.errors.append(str(e)[:160]))
+        self.page.set_default_timeout(8000)
+        self.page.goto(self.base + path)
+        return self.page
+
+    def evening(self, sid):
+        self.page.wait_for_function("state.group && state.members.length > 0")
+        self.page.evaluate(f"openSession({sid})")
+        self.page.wait_for_function(f"state.current && Number(state.current.session.id) === {sid}")
+        time.sleep(1.2)  # the login and the claimed name arrive after the evening does
+
+    def text(self, selector):
+        return self.page.evaluate("s => (document.querySelector(s)?.innerText || '').replace(/\\s+/g, ' ').trim()", selector)
+
+    def shows(self, element_id):
+        return self.page.evaluate("id => { const e = document.getElementById(id); return !!e && !e.classList.contains('hidden') }", element_id)
+
+    def tap(self, selector, wait=1.2):
+        self.page.locator(selector).first.click()
+        time.sleep(wait)
+
+
+def new_group(base, names=("Hoàng", "Lan", "Minh", "Trang", "Dũng")):
+    """The Trưởng nhóm (logged in, holds the first name) and the ids of everybody. Nobody has an
+    account number yet."""
+    boss = Phone(base, "Trưởng nhóm")
+    boss.login("truong")
+    made = boss.call("POST", "/api/groups", json={"name": "Cầu sáng"})
+    boss.token, boss.group, boss.role = made["token"], made["group"]["id"], "owner"
+    boss.invite = boss.call("GET", "/api/group")["invite_code"]
+    ids = {n: boss.call("POST", "/api/members", json={"name": n, "is_regular": True})["id"] for n in names}
+    boss.me = ids[names[0]]
+    boss.call("POST", "/api/claims", json={"member_id": boss.me})
+    return boss, ids
+
+
+def join(boss, who, me=None, deputy=False, holds_name=False):
+    """Another phone in the group. `holds_name`: logged in and the Trưởng nhóm said yes."""
+    phone = Phone(boss.base, who)
+    asked = phone.call("POST", "/api/groups/requests", json={"code": boss.invite, "display_name": who})
+    request = next(r for r in boss.call("GET", "/api/group/requests") if r["display_name"] == who)
+    boss.call("POST", f"/api/group/requests/{request['id']}/approve")
+    phone.token = phone.call("GET", "/api/groups/requests/status", params={"claim": asked["claim_code"]})["token"]
+    phone.group, phone.me = boss.group, me
+    if deputy:
+        device = next(d for d in boss.call("GET", "/api/group/devices") if who in (d.get("label") or ""))
+        boss.call("POST", f"/api/group/devices/{device['device_key']}/role", json={"role": "owner"})
+        phone.role = "owner"
+    if deputy or holds_name:
+        phone.login(who)
+        phone.call("POST", "/api/claims", json={"member_id": me})
+        for claim in boss.call("GET", "/api/claims").get("pending", []):
+            boss.call("POST", f"/api/claims/{claim['id']}/approve")
+    return phone
+
+
+def evening(boss, ids, paid_by, days_ago=0):
+    """`paid_by`: {"Lan": 300000} — who fronted how much, shared by everybody."""
+    day = (dt.datetime.utcnow() + dt.timedelta(hours=7)).date() - dt.timedelta(days=days_ago)
+    made = boss.call("POST", "/api/sessions", json={"title": "Cầu sáng", "played_at": str(day), "participant_ids": list(ids.values())})
+    sid = (made.get("session") or made)["id"]
+    for name, amount in paid_by.items():
+        cost = {"category": "court", "title": "Tiền sân", "total_amount": amount, "payer_id": ids[name], "split_type": "equal_split"}
+        boss.call("POST", f"/api/sessions/{sid}/expenses", json={**cost, "participant_ids": list(ids.values())})
+    return sid
+
+
+def is_closed(boss, sid):
+    return bool(boss.call("GET", f"/api/sessions/{sid}")["session"].get("closed_at"))
+
+
+def account_of(boss, member_id):
+    return next(m for m in boss.call("GET", "/api/members") if m["id"] == member_id)["account_no"]
+
+
+CLOSE = "#session-actbar [data-act=chot]"
+LINE = "#settlements-list .sk-line"
+
+
+# ---------- the stories ----------
+
+def hoi_ai(browser, base):
+    """Lan fronted the court and has no number. Who is asked when the evening is closed?"""
+    boss, ids = new_group(base)
+    phones = [boss, join(boss, "Phó Trang", ids["Trang"], deputy=True), join(boss, "Máy Minh", ids["Minh"]), join(boss, "Máy Lan", ids["Lan"]), join(boss, "Chưa chọn tên")]
+    sid = evening(boss, ids, {"Lan": 300000})
+    for phone in phones:
+        phone.open(browser)
+        phone.evening(sid)
+    boss.tap(CLOSE)
+    check("máy vừa bấm Chốt được hỏi", boss.shows("modal-bank-ask"))
+    check("không máy nào khác bị hỏi", not any(p.shows("modal-bank-ask") for p in phones[1:]))
+    check("đang hỏi thì chưa chốt", not is_closed(boss, sid))
+    boss.tap("#btn-bank-ask-later", 1.6)
+    check("'Chốt luôn, thêm sau' là chốt", is_closed(boss, sid))
+    lan, minh = phones[3], phones[2]
+    lan.page.reload()
+    lan.evening(sid)
+    check("Lan được nhắc trên chính máy mình", "Bạn chưa có số tài khoản" in lan.text(LINE))
+    minh.page.reload()
+    minh.evening(sid)
+    check("Minh (người trả) không thấy dòng nhắc", not minh.text(LINE))
+    minh.tap("#session-actbar button", 0.8)
+    check("Minh có tin để chép, không có quảng cáo", minh.page.locator("[data-qr-ask]").count() == 1 and not minh.page.locator("#modal-qr .bank-offer").count())
+    return phones
+
+
+def thu_quy(browser, base):
+    """A Phó nhóm closes; the money goes to the thủ quỹ, whose number only the Trưởng nhóm types."""
+    boss, ids = new_group(base)
+    deputy = join(boss, "Phó Trang", ids["Trang"], deputy=True)
+    boss.call("PUT", "/api/fund/settings", json={"holder_member_id": ids["Minh"], "monthly_amount": 100000})
+    sid = evening(boss, ids, {"Minh": 300000})
+    deputy.open(browser)
+    deputy.evening(sid)
+    deputy.tap(CLOSE, 1.6)
+    check("Phó không bị hỏi số mà máy chủ sẽ từ chối", not deputy.shows("modal-bank-ask") and is_closed(boss, sid))
+    check("dòng nhắc nói ai thêm được", "Trưởng nhóm thêm số" in deputy.text(LINE), deputy.text(LINE))
+    # Somebody ordinary: the Phó may type it. The Trưởng nhóm types another one meanwhile.
+    sid = evening(boss, ids, {"Dũng": 300000}, days_ago=1)
+    deputy.evening(sid)
+    deputy.tap(CLOSE)
+    check("người thường thì Phó được hỏi", deputy.shows("modal-bank-ask"))
+    typed = {"name": "Dũng", "bank_id": "VCB", "account_no": "1111111111", "account_name": "TRUONG GO", "is_regular": True, "bank_ok": "given"}
+    boss.call("PUT", f"/api/members/{ids['Dũng']}", json=typed)
+    deputy.page.locator("[data-bank-field=bank]").select_option("MB")
+    deputy.page.locator("#bank-ask-no").fill("2222222222")
+    deputy.page.locator("#bank-ask-name").fill("Pho go")
+    deputy.tap("[data-bank-by=given]", 0.2)
+    deputy.tap("#btn-bank-ask-go", 1.6)
+    check("hai máy cùng gõ: số đã ghi không bị đè", account_of(boss, ids["Dũng"]) == "1111111111" and not is_closed(boss, sid))
+    deputy.tap(CLOSE, 1.6)
+    check("bấm Chốt lại là xong", is_closed(boss, sid) and not deputy.shows("modal-bank-ask"))
+    return [deputy]
+
+
+def ca_buoi(browser, base):
+    """One evening from the first tap to the money, on four phones at once."""
+    boss, ids = new_group(base)
+    minh, lan = join(boss, "Máy Minh", ids["Minh"]), join(boss, "Máy Lan", ids["Lan"], holds_name=True)
+    sid = evening(boss, ids, {"Lan": 300000})
+    minh.open(browser)
+    minh.evening(sid)
+    minh.tap(CLOSE, 1.6)
+    message = minh.page.evaluate("navigator.clipboard.readText()")
+    check("thành viên cũng chốt được, có tin để dán", is_closed(boss, sid) and "tra=" in message)
+    friend = Phone(base, "Trang ở ngoài nhóm")
+    friend.open(browser, "/?tra=" + message.split("tra=")[1].split()[0])
+    time.sleep(0.8)
+    friend.page.get_by_text("Trang", exact=True).first.click()
+    time.sleep(0.8)
+    check("bạn mở link: chưa có mã, có tin nhắn sẵn", friend.page.locator("[data-pay-ask]").count() == 1)
+    lan.open(browser)
+    lan.evening(sid)
+    lan.tap("#settlements-list [data-bank-self]", 0.8)
+    lan.page.locator("[data-bank-field=bank]").select_option("MB")
+    lan.page.locator("#bank-ask-no").fill(FAKE_ACCOUNT)
+    lan.page.locator("#bank-ask-name").fill("Tran Thi Lan")
+    lan.tap("#btn-bank-ask-go", 1.6)
+    check("Lan tự thêm số trên máy thành viên", account_of(boss, ids["Lan"]) == FAKE_ACCOUNT)
+    friend.page.evaluate("payCheckAccount()")
+    time.sleep(1.2)
+    check("trang đang mở của bạn tự hiện mã QR", friend.page.locator(".pay-qr").count() == 1)
+    friend.tap("[data-pay-paid]", 1.6)
+    page = friend.text("#modal-pay-public")
+    check("bạn báo đã chuyển, chỉ thấy 'chờ Lan xác nhận'", "chờ Lan xác nhận" in page and "Chưa thấy" not in page, page[:300])
+    lan.page.reload()
+    lan.evening(sid)
+    lan.tap("#settlements-list [data-sd-take]", 1.4)
+    paid = [s["from_name"] for s in boss.call("GET", f"/api/sessions/{sid}")["settlements"] if s["is_paid"]]
+    check("Lan bấm Đã nhận: đúng một lượt, của Trang", paid == ["Trang"], paid)
+    return [minh, lan, friend]
+
+
+STORIES = {"hoi_ai": hoi_ai, "thu_quy": thu_quy, "ca_buoi": ca_buoi}
+
+
+def play(name, port):
+    from playwright.sync_api import sync_playwright
+
+    server, base = start_server(port)
+    print(f"— {name}: {STORIES[name].__doc__.strip()}")
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome", headless=True)
+        for phone in STORIES[name](browser, base):
+            check(f"không lỗi trang trên {phone.who}", not phone.errors, phone.errors[:2])
+        browser.close()
+    server.should_exit = True
+    return all(ok for _, ok in results)
+
+
+def main_():
+    sys.stdout.reconfigure(encoding="utf-8")
+    names = sys.argv[1:] or list(STORIES)
+    unknown = [n for n in names if n not in STORIES]
+    if unknown:
+        sys.exit(f"Không có chuyện {unknown}. Có: {', '.join(STORIES)}")
+    if len(names) == 1:
+        sys.exit(0 if play(names[0], 8870 + list(STORIES).index(names[0])) else 1)
+    # Each story has a server and a database of its own, so they run side by side.
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    runs = [subprocess.Popen([sys.executable, __file__, n], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env) for n in names]
+    codes = []
+    for run in runs:
+        out, _ = run.communicate(timeout=180)
+        print(out.decode("utf-8", "replace"))
+        codes.append(run.returncode)
+    print("Đạt hết." if not any(codes) else "CÓ CHỖ HỎNG.")
+    sys.exit(1 if any(codes) else 0)
+
+
+if __name__ == "__main__":
+    main_()

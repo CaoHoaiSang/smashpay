@@ -290,6 +290,39 @@ def test_names_the_brand_writes_two_ways_still_never_a_sibling():
     assert found("Kumpoo", "racket", "Power Control K520 Pro", ["Kumpoo K520", "Kumpoo K520 Pro Đen,Trắng"]) == "Kumpoo K520 Pro Đen,Trắng"
 
 
+def test_lining_vietnam_writes_the_series_its_own_way():
+    """lining.com.vn: the Chinese series names, item codes, "(Khung vợt)", one-character numerals."""
+    entries = [
+        {"page": f"https://lining.com.vn/products/{i}", "image": f"https://cdn.hstatic.net/products/1000312752/{i}.jpg", "title": t}
+        for i, t in enumerate((
+            "Vợt cầu lông Li-Ning Axforce Thunder 10 (5U)Blue AYPU109-5 (Khung vợt)",
+            "Vợt cầu lông Axforce 100 - 4U Black Golden Unisex P-AYPT235-4V (Khung Vợt)",
+            "Vợt cầu lông Axforce 100 Gen II Unisex P-AYPV039-4V (Khung Vợt)",
+            "Vợt cầu lông Li Ning Aeronaut 6000C AYPT415-3 (Khung vợt)",
+            "Vợt cầu lông Aeronaut 6000 P-AYPT411-3 (Khung vợt)",
+            "Khung vợt cầu lông Axforce 30 EX - Light - 5U Unisex P-AYPV005-5V",
+            "Vợt cầu lông Li-ning Thunder Axforce 80 JR (5U) AYPT297-5 (Khung vợt)",
+            "Giày cầu lông SAGA Ⅲ PRO Unisex P-AYAV001-5",
+            "Băng quấn cán vợt cầu lông Unisex P-ASJU005-1V",
+        ))
+    ]
+
+    def found(kind, model):
+        hit = pi.match("Li-Ning", model, kind, entries)
+        return hit and int(hit["page"].rsplit("/", 1)[1])
+
+    assert found("racket", "Axforce 10") == 0
+    assert found("racket", "Axforce 100") == 1 and found("racket", "Axforce 100 Gen 2") == 2
+    assert found("racket", "Aeronaut 6000") == 4 and found("racket", "Aeronaut 6000C") == 3
+    assert found("racket", "Axforce 30") is None and found("racket", "Axforce 80") is None  # EX and the junior racket
+    assert found("shoe", "Saga 3 Pro") == 7 and found("shoe", "Saga 3") is None
+    src = entries[0]["image"]
+    assert pi.small_url(src).endswith("/0_large.jpg") and pi.big_url(src) == src
+    # One server for every shop of that platform: only this shop's folder.
+    assert images.photo_host_ok(src, "Li-Ning") and not images.photo_host_ok(src, "Yonex")
+    assert not images.photo_host_ok("https://cdn.hstatic.net/products/2000000000/0.jpg", "Li-Ning")
+
+
 def test_a_photo_only_from_the_brands_own_servers():
     cloud = "https://dkjulgymkya8y.cloudfront.net/a.webp"
     assert images.photo_host_ok(cloud, "Victor") and not images.photo_host_ok(cloud, "Yonex")

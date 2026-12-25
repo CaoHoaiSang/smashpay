@@ -51,6 +51,14 @@ const getMe = () => me;
 const claimIsMine = (id) => Number(held) === Number(id);
 const mk = (id, name, extra = {}) => ({ id, name, bank_id: "", account_no: "", claimed: 0, ...extra });
 const state = { group: { id: 7 }, members: [], current: null };
+const loginState = { loaded: true, account: null };
+let claim = null, canLogin = true, debts = [];
+const myClaim = () => claim;
+const claimData = () => (loginState.account ? { mine: claim } : null);
+const loginAvailable = () => canLogin;
+const debtPairs = () => debts;
+const vnd = (n) => `${n}đ`;
+const bankOfferHtml = () => "[quảng cáo]";
 const pay = (from, to, amount, is_paid = false) => ({ from_name: "N" + from, to_member_id: to, to_name: "N" + to, amount, is_paid });
 const evening = (id, settlements) => (state.current = { session: { id }, settlements });
 """
@@ -179,3 +187,99 @@ def test_link_already_sent_shows_the_number_once_it_is_typed():
 
 def test_the_counter_is_accepted():
     assert client.post("/api/monetization/events", json={"event_type": "bank_ask", "target_id": "skip"}).status_code < 300
+
+
+# ---------- 25/12/2026: played through with every role ----------
+
+def test_no_function_is_defined_twice():
+    """Two "function payClaimHtml" in app.js: the later one won, and a friend who had reported
+    "Mình đã chuyển" on the pay page was shown the receiver's "Đã nhận" / "Chưa thấy" buttons."""
+    import collections
+    import re
+
+    for path in sorted((ROOT / "static").glob("*.js")):
+        text = path.read_text(encoding="utf-8")
+        for indent in ("", "  "):
+            names = re.findall(rf"(?m)^{indent}(?:async )?function (\w+)\(", text)
+            twice = [n for n, k in collections.Counter(names).items() if k > 1]
+            assert not twice, f"{path.name}: {twice}"
+
+
+def test_the_sheet_never_asks_for_a_number_the_server_would_refuse():
+    out = _node(
+        """
+        const r = {};
+        state.members = [mk(1, "Minh", { money_role: "thủ quỹ" })];
+        const list = [{ ...pay(2, 1, 50000), to_name: "Minh" }];
+        state.group.is_leader = false;
+        r.deputy = [bankShouldAsk(evening(1, list)), bankLineHtml(list, true)];
+        state.group.is_leader = true;
+        r.leader = [bankShouldAsk(evening(1, list)), bankLineHtml(list, true)];
+        console.log(JSON.stringify(r));
+        """
+    )
+    assert out["deputy"][0] is False and "Minh là thủ quỹ nên Trưởng nhóm thêm số" in out["deputy"][1] and "data-bank" not in out["deputy"][1]
+    assert out["leader"][0] is True and "data-bank-add" in out["leader"][1]
+
+
+def test_the_receiver_is_told_on_their_own_phone_and_what_they_can_do():
+    out = _node(
+        """
+        const r = {};
+        host = false; me = 1;
+        state.members = [mk(1, "Lan")];
+        const list = [pay(2, 1, 50000)];
+        debts = [{ to_member_id: 1, total: 50000 }, { to_member_id: 3, total: 9000 }];
+        const see = () => [bankSelfState(1), bankLineHtml(list, false), bankSelfBellItems().map((i) => i.label).join()];
+        r.guest = see();
+        canLogin = false; r.child = see(); canLogin = true;      // a phone that cannot log in
+        loginState.account = { id: 1 }; r.logged_in = see();
+        claim = { status: "pending", member_id: 1 }; r.waiting = see();
+        held = 1; r.holds = see();
+        r.asked = bankShouldAsk(evening(1, list));               // closes the evening: their own number
+        loginState.loaded = false; held = 0; r.first_second = see();
+        state.members = [mk(1, "Lan", { bank_id: "MB", account_no: "0000000000" })];
+        r.has_one = bankSelfBellItems().length;
+        console.log(JSON.stringify(r));
+        """
+    )
+    assert [out[k][0] for k in ("guest", "child", "logged_in", "waiting", "holds", "first_second")] == ["login", "ask", "claim", "wait", "add", "load"]
+    assert "data-bank-self" in out["guest"][1] and "nhắn số cho Trưởng nhóm" in out["guest"][1]
+    assert "data-bank-self" not in out["child"][1] and "data-bank-self" not in out["waiting"][1]
+    assert "chờ Trưởng nhóm duyệt" in out["waiting"][1] and "Trưởng nhóm" not in out["holds"][1]
+    assert "50000đ" in out["holds"][2] and out["asked"] is True and out["has_one"] == 0
+
+
+def test_the_code_of_somebody_without_a_number_says_the_next_step_to_each_role():
+    out = _node(
+        """
+        state.members = [mk(1, "Lan"), mk(2, "Minh")];
+        const s = { ...pay(2, 1, 50000), to_name: "Lan" };
+        const r = {};
+        host = false; me = 2; r.payer = qrNoAccountHtml(s);
+        host = true; r.host = qrNoAccountHtml(s);
+        host = false; me = 1; r.receiver = qrNoAccountHtml(s);
+        console.log(JSON.stringify(r));
+        """
+    )
+    assert "Chép tin này" in out["payer"] and "quảng cáo" not in out["payer"]  # never while somebody is paying
+    assert "data-bank-add" in out["host"] and "quảng cáo" not in out["host"]
+    assert "data-bank-self" in out["receiver"] and "quảng cáo" in out["receiver"]
+
+
+def test_the_server_says_whose_number_is_the_leaders_and_who_gets_no_code():
+    token = client.post("/api/groups", json={"name": "Nhóm có thủ quỹ"}).json()["token"]
+    h = {"Authorization": f"Bearer {token}"}
+    a, b = (client.post("/api/members", json={"name": n}, headers=h).json()["id"] for n in ("Hoàng", "Minh"))
+    assert client.put("/api/fund/settings", json={"holder_member_id": a, "monthly_amount": 0}, headers=h).status_code == 200
+    roles = {m["id"]: m["money_role"] for m in client.get("/api/members", headers=h).json()}
+    assert roles == {a: "thủ quỹ", b: ""}
+    s = client.post("/api/sessions", json={"title": "Cầu sáng", "played_at": "2026-12-20", "participant_ids": [a, b]}, headers=h).json()
+    sid = (s.get("session") or s)["id"]
+    cost = {"category": "court", "title": "Sân", "split_type": "equal_split", "payer_id": a, "total_amount": 100000, "participant_ids": [a, b]}
+    client.post(f"/api/sessions/{sid}/expenses", json=cost, headers=h)
+    link = client.post(f"/api/sessions/{sid}/pay-link", headers=h).json()["token"]
+    view = lambda who: client.get(f"/api/public/pay/{link}?me={who}").json()["me"]["receive_no_account"]
+    assert view(a) is True and view(b) is False
+    client.put(f"/api/members/{a}", json={"name": "Hoàng", "bank_id": "MB", "account_no": "0000000000", "account_name": "HOANG", "bank_ok": "given"}, headers=h)
+    assert view(a) is False

@@ -71,6 +71,7 @@ def photo_host_ok(src: str, brand: str) -> bool:
         return False
     return (
         _host(src) in IMAGE_CDNS + pi.PHOTO_HOSTS.get(brand, ())
+        or src.startswith(pi.PHOTO_FOLDERS.get(brand, ("\n",)))
         or _on_site(src, pi.photo_roots(brand))
         or feed.is_official(src, brand)
     )
@@ -90,8 +91,8 @@ OK_RECHECK_DAYS = 30
 NONE_RECHECK_DAYS = 7
 PER_RUN = 150
 # How photos are looked for. Raised when that changes, so every product is looked at again on the
-# next run instead of a week or a month later. 2 (25/12/2026): Victor's image server, Mizuno,
-# Kumpoo, the names a brand writes two ways, and the bigger copy to zoom into.
+# next run instead of a week or a month later. 2 (25/12/2026): Victor's image server, Li-Ning,
+# Mizuno, Kumpoo, the names a brand writes two ways, and the bigger copy to zoom into.
 RULES = 2
 FILE_NAME = re.compile(r"^[a-f0-9]{20}(?:-b)?\.(?:jpg|png|webp)$")
 MIME = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
