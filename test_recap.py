@@ -54,6 +54,14 @@ class PeriodTests(unittest.TestCase):
         self.assertEqual(recap["hours"]["minutes"], 210)
         self.assertNotIn("people", recap["hours"])
 
+    def test_evenings_per_month_or_week_with_or_without_hours(self):
+        """The small chart of the page (mẫu TK1) counts evenings, also those with no end time."""
+        sessions = [{"date": d, "members": []} for d in ("2026-03-03", "2026-03-10", "2026-12-01", "2026-11-30")]
+        self.assertEqual(money_recap(sessions, "year")["by"], [{"key": "2026-03", "sessions": 2}, {"key": "2026-11", "sessions": 1}, {"key": "2026-12", "sessions": 1}])
+        weeks = money_recap(sessions[2:3] + [{"date": "2026-12-06", "members": []}, {"date": "2026-12-07", "members": []}], "month")["by"]
+        self.assertEqual(weeks, [{"key": "2026-11-30", "sessions": 2}, {"key": "2026-12-07", "sessions": 1}])
+        self.assertEqual(money_recap([], "year")["by"], [])
+
     def test_month_year_and_default(self):
         today = date(2026, 12, 12)
         month = parse_period("2026-02", today)

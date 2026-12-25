@@ -298,7 +298,64 @@ def ca_buoi(browser, base):
     return [minh, lan, friend]
 
 
-STORIES = {"hoi_ai": hoi_ai, "thu_quy": thu_quy, "ca_buoi": ca_buoi}
+def tong_ket(browser, base):
+    """The year in review: a page, opened from three places, on the phones of four people."""
+    boss, ids = new_group(base)
+    lan, nobody = join(boss, "Máy Lan", ids["Lan"], holds_name=True), join(boss, "Chưa chọn tên")
+    for back in (3, 10, 17):
+        evening(boss, ids, {"Hoàng": 300000}, days_ago=back)
+    year = str((dt.date.today() - dt.timedelta(days=3)).year)
+    page = boss.open(browser)
+    page.wait_for_function("state.group && state.members.length > 0")
+    boss.tap(".nav-tabs-mobile [data-tab=stats]", 0.6)
+    page.evaluate(f"openRecap('{year}'); openRecap('{year}')")  # a double tap
+    page.wait_for_selector(".rk-hero")
+    seen = boss.text("#recap-page")
+    check("Trưởng nhóm thấy số buổi và tiền của nhóm", "3buổi" in seen.replace(" ", "") and "900.000đ" in seen, seen[:200])
+    check("chưa lưu trận nào thì không có mục Trên sân", "Trên sân" not in seen.replace("giờ trên sân", ""))
+    check("không vai nào thấy ai nợ ai", not any(w in seen.lower() for w in ("nợ", "chưa trả", "số tài khoản")))
+    evening(lan, ids, {"Lan": 200000}, days_ago=2)  # meanwhile, on another phone
+    page.go_back()
+    time.sleep(0.6)
+    check("Back một lần là về Thành tích", not boss.shows("recap-page") and page.evaluate("currentActiveTab") == "stats")
+    page.evaluate(f"openRecap('{year}')")
+    page.wait_for_function("document.querySelector('.rk-big')?.innerText.startsWith('4')")
+    check("mở lại thì có buổi máy khác vừa ghi", "1.100.000đ" in boss.text("#recap-page"))
+    boss.tap("[data-recap-more]", 0.6)
+    check("••• có ba kiểu gửi", page.locator("#action-sheet-body [data-sheet-row]").count() == 3)
+    boss.tap("#action-sheet-body [data-sheet-row='2']", 0.6)
+    copied = page.evaluate("navigator.clipboard.readText()")
+    check("chép chữ: có số buổi, có link", "4 buổi" in copied and "http" in copied, copied[:200])
+
+    page = lan.open(browser, dark=True, width=360)
+    page.wait_for_function("state.group && state.members.length > 0")
+    lan.tap(".nav-tabs-mobile [data-tab=discover]", 0.6)
+    page.evaluate(f"openRecap('{year}')")
+    page.wait_for_selector(".rk-hero")
+    check("mở từ Khám phá thì ‹ ghi Quay lại", lan.text("#btn-recap-back") == "Quay lại")
+    check("màn 360: không tràn ngang", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    page.context.set_offline(True)
+    page.evaluate("loadRecap('2020-01')")
+    time.sleep(0.8)
+    check("mất mạng: có nút Thử lại", page.locator("[data-recap-again]").count() == 1)
+    page.context.set_offline(False)
+    lan.tap("[data-recap-again]", 1.0)
+    check("tháng chưa có gì thì nói rõ", "chưa có buổi chơi" in lan.text("#recap-page"), lan.text("#recap-page"))
+    lan.tap("#btn-recap-back", 0.8)
+    check("‹ đưa về đúng Khám phá", page.evaluate("currentActiveTab") == "discover")
+
+    page = nobody.open(browser)
+    page.wait_for_function("state.group && state.members.length > 0")
+    page.evaluate(f"openRecap('{year}')")
+    page.wait_for_selector(".rk-hero")
+    nobody.tap(".nav-tabs-mobile [data-tab=members]", 0.6)
+    nobody.tap(".nav-tabs-mobile [data-tab=stats]", 0.6)
+    check("đổi tab rồi quay lại: Thành tích mở từ đầu", not nobody.shows("recap-page") and page.locator("#ranking-card").is_visible())
+    check("người ngoài nhóm không đọc được", Phone(base, "Người lạ").call("GET", f"/api/group/recap?period={year}", ok=False).status_code == 401)
+    return [boss, lan, nobody]
+
+
+STORIES = {"hoi_ai": hoi_ai, "thu_quy": thu_quy, "ca_buoi": ca_buoi, "tong_ket": tong_ket}
 
 
 def play(name, port):

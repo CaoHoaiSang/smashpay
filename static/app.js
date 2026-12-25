@@ -856,6 +856,7 @@ function dropGroupAccess() {
 
 async function enterGroup() {
   state.group = await api("/api/group");
+  if (recapState.group !== (Number(state.group?.id) || 0)) closeRecapPage(false, true); // another group's numbers
   const token = groupToken();
   if (state.group && token) {
     saveGroupRecord(state.group, token, state.group.role);
@@ -1843,6 +1844,7 @@ function layerIsOpen(layer) {
   if (layer.kind === "groupsub") return Boolean(document.getElementById("group-pane-setup")?.classList.contains("is-sub"));
   if (layer.kind === "moneysub") return Boolean(document.getElementById("group-pane-money")?.classList.contains("is-sub"));
   if (layer.kind === "dpage") return discoverPage.open;
+  if (layer.kind === "recap") return recapPage.open;
   if (layer.kind === "advisor") return Boolean(advisorPage.visit);
   if (layer.kind === "mdpage") return Boolean(window.SmashData?.deeper());
   return false;
@@ -1925,6 +1927,7 @@ function closeLayerFromHistory(layer) {
   else if (layer.kind === "groupsub") closeGroupSubpage(true);
   else if (layer.kind === "moneysub") closeMoneySubpage(true);
   else if (layer.kind === "dpage") closeDiscoverPage(true);
+  else if (layer.kind === "recap") closeRecapPage(true);
   else if (layer.kind === "advisor") returnFromAdvisor(true);
   else if (layer.kind === "mdpage") window.SmashData?.stepBack(true);
 }
@@ -2148,6 +2151,7 @@ function switchTab(tabName, opts = {}) {
   if (!document.getElementById(`tab-${tabName}`)) return;
   if (tabName !== "members") closeGroupSubpage(); // a Cài đặt sub-page does not wait in another tab
   closeDiscoverPage(); // nor does an idea or a racket opened in Khám phá
+  closeRecapPage(false, true); // nor Nhìn lại
   if (tabName !== "discover") hideAdvisor();
   if (currentActiveTab) {
     tabScrollPositions[scrollKeyFor(currentActiveTab)] = window.scrollY || window.pageYOffset || 0;
@@ -17318,6 +17322,7 @@ function bindEvents() {
       // Tapping Buổi chơi again while a session is open goes back to its home.
       if (btn.dataset.tab === "session" && currentActiveTab === "session" && navState.sessionView === "detail") showSessionHome();
       else if (btn.dataset.tab === currentActiveTab && discoverPage.open) closeDiscoverPage();
+      else if (btn.dataset.tab === currentActiveTab && recapPage.open) closeRecapPage(false, true);
       else if (btn.dataset.tab === currentActiveTab) scrollPageTop();
       else switchTab(btn.dataset.tab);
     });
@@ -23491,7 +23496,9 @@ async function shareImageNative() {
 
 // ---------- Nhìn lại tháng / năm của nhóm (recap + ảnh gửi Zalo) ----------
 
-const recapState = { period: "", data: null, loading: false };
+const recapState = { period: "", data: null, loading: false, group: 0, share: null };
+// The page inside Thành tích (mẫu TK1). `from` = the tab it was opened from: ‹ goes back there.
+const recapPage = { open: false, from: "", scroll: 0 };
 
 function vnNowParts() {
   // The calendar in Vietnam (UTC+7), whatever time zone the phone is set to.
@@ -23511,46 +23518,68 @@ function recapMonthKey() {
 }
 
 function renderRecapCard() {
-  renderStatsRings();
-  const card = document.getElementById("recap-card");
-  if (!card) return;
-  const show = Boolean(state.group) && Array.isArray(state.sessions) && state.sessions.length > 0;
-  card.classList.toggle("hidden", !show);
-  if (!show) return;
-  const month = vnNowParts().month;
-  const yearBtn = document.getElementById("btn-recap-year");
-  if (yearBtn) yearBtn.textContent = `Năm ${recapYearKey()}`;
-  // December and January: the year in review is the star of the card.
-  const yearTime = month === 11 || month === 0;
-  card.classList.toggle("is-year-time", yearTime);
-  const title = document.getElementById("recap-card-title");
-  if (title) title.textContent = yearTime ? `Tổng kết năm ${recapYearKey()} của nhóm` : "Nhìn lại cùng nhóm";
+  renderStatsRings(); // tháng / năm nhìn lại are two of the rings
 }
 
 async function openRecap(kind) {
   if (!state.group) return openGroupGate(true);
   const period = kind === "year" ? recapYearKey() : kind === "month" ? recapMonthKey() : String(kind || "");
   trackMonetizationEvent("recap_open", period.length === 4 ? "year" : "month");
-  openModal("modal-recap");
+  document.querySelectorAll(".modal-backdrop:not(.hidden):not(.admin-page)").forEach((el) => closeModal(el.id));
+  const from = currentActiveTab === "stats" ? "" : currentActiveTab;
+  if (from) {
+    tabScrollPositions[scrollKeyFor("stats")] = 0;
+    switchTab("stats");
+  }
+  if (!recapPage.open) {
+    Object.assign(recapPage, { open: true, from, scroll: from ? 0 : window.scrollY || 0 });
+    pushLayer({ kind: "recap" });
+  }
+  const group = Number(state.group.id) || 0;
+  if (recapState.group !== group || recapState.data?.period?.key !== period) recapState.data = null;
+  recapState.group = group;
+  document.getElementById("recap-page-title").textContent = recapPage.from ? "Quay lại" : "Thành tích";
+  document.getElementById("recap-page").classList.remove("hidden");
+  document.getElementById("tab-stats").classList.add("has-page");
+  jumpTo(0);
   await loadRecap(period);
+}
+
+// `stay` = do not go back to the tab it came from (another tab was tapped).
+function closeRecapPage(fromHistory = false, stay = false) {
+  if (!recapPage.open) return;
+  const back = stay ? "" : recapPage.from;
+  recapPage.open = false;
+  recapPage.from = "";
+  document.getElementById("recap-page").classList.add("hidden");
+  document.getElementById("tab-stats").classList.remove("has-page");
+  if (fromHistory !== true) dropLayer((l) => l.kind === "recap");
+  jumpTo(recapPage.scroll);
+  if (back) switchTab(back);
 }
 
 async function loadRecap(period) {
   recapState.period = period;
   recapState.loading = true;
+  const group = recapState.group;
   const body = document.getElementById("recap-body");
-  if (body && !recapState.data) body.innerHTML = `<p class="muted small recap-loading">Đang tổng kết…</p>`;
-  body?.classList.add("is-loading");
+  if (!recapState.data) {
+    document.getElementById("recap-period-name").textContent = period.length === 4 ? `Năm ${period}` : `Tháng ${Number(period.slice(5))}/${period.slice(0, 4)}`;
+    body.innerHTML = `<div class="rk-wait" aria-label="Đang tổng kết"><i></i><i></i><i></i></div>`;
+  }
+  body.classList.add("is-loading");
   try {
     const data = await api(`/api/group/recap?period=${encodeURIComponent(period)}`);
-    if (recapState.period !== period) return; // a newer choice is on its way
+    if (recapState.period !== period || recapState.group !== group) return; // a newer choice is on its way
     recapState.data = data;
     renderRecap();
   } catch (err) {
-    if (body) body.innerHTML = `<p class="muted small">${escapeHtml(err.message || "Không tải được tổng kết.")}</p>`;
+    if (recapState.period !== period) return;
+    recapState.data = null;
+    body.innerHTML = `<div class="rk-none"><img src="/static/img/bong/xin-loi.svg" alt="" aria-hidden="true" /><p>${escapeHtml(err.message || "Không tải được tổng kết.")}</p><button type="button" class="btn btn-secondary" data-recap-again>Thử lại</button></div>`;
   } finally {
     recapState.loading = false;
-    body?.classList.remove("is-loading");
+    body.classList.remove("is-loading");
   }
 }
 
@@ -23610,139 +23639,195 @@ function recapShuttleSpend(d) {
   return row ? row.amount : 0;
 }
 
+// ----- the page (mẫu TK1–TK6): one big number, who came, on court, money -----
+
+const RK_KINDS = { court: "Sân", shuttle: "Cầu", drink: "Nước", snack: "Bánh", parking: "Gửi xe", other: "Khoản khác" };
+
+function rkFace(id, name, size) {
+  return `<span class="rk-av" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.36)}px;${getAvatarStyle(name, id)}" aria-hidden="true">${escapeHtml(getInitials(name || "?"))}</span>`;
+}
+
+// Evenings month by month (a year) or week by week (a month), the empty ones too.
+function recapBars(d) {
+  const have = Object.fromEntries((d.money.by || []).map((b) => [b.key, b.sessions]));
+  if (d.period.kind === "year")
+    return Array.from({ length: 12 }, (_, i) => {
+      const key = `${d.period.key}-${String(i + 1).padStart(2, "0")}`;
+      return { key, label: String(i + 1), name: `tháng ${i + 1}`, n: have[key] || 0 };
+    });
+  const bars = [];
+  const day = new Date(`${d.period.start}T00:00:00Z`);
+  const end = new Date(`${d.period.end}T00:00:00Z`);
+  for (const at = new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * 864e5); at <= end; at.setUTCDate(at.getUTCDate() + 7)) {
+    const last = new Date(Math.min(at.getTime() + 6 * 864e5, end.getTime()));
+    const first = new Date(Math.max(at.getTime(), day.getTime()));
+    const label = first.getTime() === last.getTime() ? String(first.getUTCDate()) : `${first.getUTCDate()}–${last.getUTCDate()}`;
+    bars.push({ key: at.toISOString().slice(0, 10), label, name: `tuần ${label}`, n: have[at.toISOString().slice(0, 10)] || 0 });
+  }
+  return bars;
+}
+
+function recapHeroHtml(d) {
+  const m = d.money;
+  const g = d.matches;
+  const big = m.sessions || g.matches || 0;
+  const lines = [];
+  if (m.hours?.minutes) lines.push(`${playHoursText(m.hours.minutes)} trên sân`);
+  if (m.sessions && g.matches) lines.push(`${g.matches} trận đã lưu`);
+  if (d.shuttles) lines.push(`${d.shuttles} quả cầu lấy từ kho`);
+  const bars = m.sessions > 1 ? recapBars(d) : [];
+  const top = Math.max(0, ...bars.map((b) => b.n));
+  const best = bars.filter((b) => b.n === top);
+  const clear = best.length <= 2 && best.length < bars.filter((b) => b.n).length; // all the same = nothing to point at
+  const said = [];
+  if (clear) said.push(`Đông nhất ${best.map((b) => b.name).join(" và ")}.`);
+  if (m.favourite_weekday) said.push(`Hay đánh nhất ${m.favourite_weekday.label}, ${m.favourite_weekday.sessions} buổi.`);
+  if (m.hours?.minutes && m.hours.untimed_sessions) said.push(`Giờ trên sân mới tính ${m.hours.timed_sessions} buổi có ghi giờ kết thúc.`);
+  return `<section class="rk-hero${bars.length ? "" : " is-short"}">
+      <small>${escapeHtml(d.group_name || state.group?.name || "")} · ${escapeHtml(d.period.label.toLowerCase())}</small>
+      <div class="rk-big${String(big).length > 2 ? " is-long" : ""}">${big}<span>${m.sessions ? "buổi" : "trận"}</span></div>
+      ${lines.length ? `<p class="rk-sub">${lines.map(escapeHtml).join("<br />")}</p>` : ""}
+      <img class="rk-bong" src="/static/img/bong/vui.svg" alt="" aria-hidden="true" />
+      ${
+        bars.length
+          ? `<div class="rk-cols" role="img" aria-label="${escapeHtml(bars.map((b) => `${b.name}: ${b.n} buổi`).join(", "))}">${bars
+              .map((b) => `<div class="${clear && b.n === top ? "is-top" : ""}"><b>${clear && b.n === top ? b.n : ""}</b><i style="height:${b.n ? Math.max(5, Math.round((74 * b.n) / top)) : 0}px"></i><em>${b.label}</em></div>`)
+              .join("")}</div>`
+          : ""
+      }
+      ${said.length ? `<p class="rk-cap">${said.map(escapeHtml).join(" ")}</p>` : ""}
+    </section>`;
+}
+
+function recapPodiumHtml(d) {
+  const top = d.money.most_present || [];
+  if (!top.length || d.money.sessions < 2) return "";
+  const rank = (p) => 1 + d.money.members.filter((x) => x.sessions > p.sessions).length;
+  const last = top[top.length - 1];
+  const also = d.money.members.filter((p) => p.sessions === last.sessions && !top.some((t) => t.member_id === p.member_id));
+  const names = also.slice(0, 4).map((p) => p.name).join(", ") + (also.length > 4 ? ` và ${also.length - 4} bạn nữa` : "");
+  return `<h3>Chăm đi nhất</h3>
+    <section class="rk-pod">${top
+      .map((p) => {
+        const r = rank(p);
+        return `<div class="is-${r}">${r === 1 ? `<img class="rk-crown" src="/static/img/icons/crown.svg" alt="" aria-hidden="true" />` : ""}${rkFace(p.member_id, p.name, r === 1 ? 58 : 50)}<strong>${escapeHtml(p.name)}</strong><small>${p.sessions} buổi</small><b>${r}</b></div>`;
+      })
+      .join("")}</section>
+    ${also.length ? `<p class="rk-also">Cũng ${last.sessions} buổi: ${escapeHtml(names)}</p>` : ""}`;
+}
+
+function recapCourtHtml(d) {
+  const g = d.matches;
+  const name = (id, fallback) => memberById(id)?.name || (d.money.members || []).find((p) => p.member_id === id)?.name || fallback || "?";
+  const who = (ids, text) => `<span class="rk-who"><span class="rk-duo">${ids.map((id) => rkFace(id, name(id), 30)).join("")}</span><em>${escapeHtml(text)}</em></span>`;
+  const tile = (tone, label, value, foot) => ({ tone, label, value, foot });
+  const tiles = [];
+  if (g.climber) tiles.push(tile("mint", "Lên tay nhất", `+${g.climber.change} điểm`, who([g.climber.member_id], g.climber.name)));
+  if (g.most_wins) tiles.push(tile("yel", "Thắng nhiều nhất", `${g.most_wins.wins} trận`, who([g.most_wins.member_id], g.most_wins.name)));
+  if (g.best_pair) tiles.push(tile("lil", "Cặp ăn ý", `${g.best_pair.wins}/${g.best_pair.played} thắng`, who(g.best_pair.members, String(g.best_pair.name).replace(" & ", ", "))));
+  if (g.best_streak) tiles.push(tile("sky", "Chuỗi thắng dài nhất", `${g.best_streak.best_streak} trận`, who([g.best_streak.member_id], g.best_streak.name)));
+  (d.tournaments || []).slice(-3).forEach((t) => tiles.push(tile("yel", "Vô địch giải mini", t.champion, `<span class="rk-who"><img src="/static/img/icons/cup.svg" alt="" aria-hidden="true" /><em>${escapeHtml(t.title)}</em></span>`)));
+  if (!tiles.length && !g.thriller) return "";
+  const html = (list) =>
+    list
+      .map((t, i) => `<div class="rk-t is-${t.tone}${list.length % 2 && i === list.length - 1 ? " is-wide" : ""}"><small>${escapeHtml(t.label)}</small><b${String(t.value).length > 8 ? ' class="is-long"' : ""}>${escapeHtml(t.value)}</b>${t.foot}</div>`)
+      .join("");
+  let match = "";
+  if (g.thriller) {
+    const t = g.thriller;
+    const side = (ids, text) => `<div><span class="rk-duo">${(ids || []).map((id) => rkFace(id, name(id), 38)).join("")}</span>${escapeHtml(String(text).replace(" & ", ", "))}</div>`;
+    const [y, mo, day] = String(t.played_at || "").slice(0, 10).split("-").map(Number);
+    const when = y ? `${WEEKDAY_VI[new Date(y, mo - 1, day).getDay()]} ${String(day).padStart(2, "0")}/${String(mo).padStart(2, "0")}` : "";
+    const set = (t.sets || []).length > 1 ? `Ván ${t.game}` : "";
+    match = `<div class="rk-match"><small>Trận kịch tính nhất</small><div class="rk-score">${side(t.side_a, t.a_name)}<b>${t.score[0]}–${t.score[1]}</b>${side(t.side_b, t.b_name)}</div>${when ? `<p>${escapeHtml([set, when].filter(Boolean).join(" · "))}</p>` : ""}</div>`;
+  }
+  return `<h3>Trên sân</h3><section class="rk-grid">${html(tiles.slice(0, 2))}${match}${html(tiles.slice(2))}</section>`;
+}
+
+function recapMoneyHtml(d) {
+  const m = d.money;
+  if (!m.sessions || !m.total) return "";
+  const cats = m.categories.map((c) => ({ ...c, tone: RK_KINDS[c.category] ? c.category : "other", name: RK_KINDS[c.category] || CAT_META[c.category]?.label || c.category }));
+  const shop = recapShuttleSpend(d) > 0 ? shuttleShopAffiliate() : null;
+  const store = shop ? { shopee: "Shopee", tiktok: "TikTok Shop", lazada: "Lazada", tiki: "Tiki" }[shop.platform] || "" : "";
+  const people = m.members.filter((p) => p.sessions || p.consumed);
+  return `<h3>Tiền của nhóm</h3>
+    <section class="rk-money">
+      <strong class="rk-total">${vnd(m.total)}</strong><small>khoảng ${vnd(Math.round(m.avg_session / 1000) * 1000)} mỗi buổi</small>
+      <div class="rk-split" aria-hidden="true">${cats.map((c) => `<i class="k-${c.tone}" style="flex:${c.amount}"></i>`).join("")}</div>
+      <ul>${cats.map((c) => `<li><i class="k-${c.tone}" aria-hidden="true"></i><span>${escapeHtml(c.name)}</span><b>${vnd(c.amount)}</b></li>`).join("")}</ul>
+      ${m.top_backer ? `<div class="rk-row">${rkFace(m.top_backer.member_id, m.top_backer.name, 34)}<span>${escapeHtml(m.top_backer.name)} ứng trước nhiều nhất<small>${vnd(m.top_backer.paid)}, cả nhóm cảm ơn nha</small></span></div>` : ""}
+      ${
+        shop
+          ? `<a class="rk-row" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${iconImg("tube", "rk-ico")}<span>Mua cầu theo ống thường rẻ hơn mua lẻ<small>Xem giá${store ? ` trên ${store}` : ""}</small></span><em class="ad-label">Link tiếp thị</em><i class="rk-go" aria-hidden="true"></i></a>`
+          : ""
+      }
+      <details class="rk-people">
+        <summary class="rk-row">${iconImg("pairs", "rk-ico")}<span>Phần của từng người<small>${people.length} người</small></span><i class="rk-down" aria-hidden="true"></i></summary>
+        ${people.map((p) => `<div class="rk-row">${rkFace(p.member_id, p.name, 34)}<span>${escapeHtml(p.name)}<small>${p.sessions} buổi${p.sessions ? ` · ${vnd(Math.round(p.avg / 1000) * 1000)}/buổi` : ""}</small></span><b>${vnd(p.consumed)}</b></div>`).join("")}
+      </details>
+    </section>`;
+}
+
 function renderRecap() {
   const body = document.getElementById("recap-body");
   const d = recapState.data;
   if (!body || !d) return;
-  const m = d.money;
-  const g = d.matches;
-  document.getElementById("recap-modal-title").textContent = d.period.kind === "year" ? `Tổng kết ${d.period.label.toLowerCase()}` : `Nhìn lại ${d.period.label.toLowerCase()}`;
-  const stats = [
-    { value: m.sessions, label: "buổi chơi" },
-    { value: vnd(m.total), label: m.sessions ? `tổng chi · ~${vnd(m.avg_session)}/buổi` : "tổng chi" },
-  ];
-  if (g.matches) stats.push({ value: g.matches, label: `trận đã lưu · ${g.players} người` });
-  if (m.hours?.minutes) stats.push({ value: playHoursText(m.hours.minutes), label: "trên sân" });
-  if (d.shuttles) stats.push({ value: d.shuttles, label: "quả cầu trong kho" });
-  const hero = `
-    <div class="recap-hero">
-      <div class="recap-hero-head">
-        <div>
-          <small>${escapeHtml(d.group_name || state.group?.name || "")}</small>
-          <h4>${escapeHtml(d.period.label)}</h4>
-        </div>
-        <select id="recap-period" class="recap-period" aria-label="Chọn tháng hoặc năm">${recapPeriodOptions(d)}</select>
-      </div>
-      <div class="recap-stats">
-        ${stats.map((s) => `<div class="recap-stat"><strong>${escapeHtml(String(s.value))}</strong><span>${escapeHtml(s.label)}</span></div>`).join("")}
-      </div>
-    </div>`;
+  recapState.share = null;
+  document.getElementById("recap-period-name").textContent = d.period.label;
+  document.getElementById("recap-period").innerHTML = recapPeriodOptions(d);
   if (!d.has_data) {
-    body.innerHTML = `${hero}
-      <div class="recap-empty">
-        ${iconImg("recap", "recap-empty-ico")}
-        <p>Chưa có buổi chơi hay trận đấu nào trong ${escapeHtml(d.period.label.toLowerCase())}.</p>
-        <p class="muted small">Chọn tháng khác ở trên, hoặc ghi buổi chơi và lưu kết quả trận để cuối tháng có tổng kết nhé.</p>
-      </div>`;
+    body.innerHTML = `<div class="rk-none"><img src="/static/img/bong/tim.svg" alt="" aria-hidden="true" /><p>${escapeHtml(d.period.label)} chưa có buổi chơi hay trận nào.</p><small>Chọn tháng khác ở góc trên nha.</small></div>`;
     return;
   }
-  const most = m.most_present || [];
-  const present = most.length
-    ? `<section class="recap-section">
-        <h5>Chăm đi nhất</h5>
-        <ol class="recap-present">
-          ${most
-            .map(
-              (p, i) => `
-            <li>
-              <span class="recap-rank rank-${i + 1}">${i + 1}</span>
-              <span class="recap-present-name">${escapeHtml(p.name)}</span>
-              <span class="recap-present-bar" aria-hidden="true"><i style="width:${Math.max(6, p.rate)}%"></i></span>
-              <span class="recap-present-count">${p.sessions}/${m.sessions} buổi${p.minutes ? ` · ${playHoursText(p.minutes)}` : ""}</span>
-            </li>`
-            )
-            .join("")}
-        </ol>
-      </section>`
-    : "";
-  const highlights = recapHighlights(d);
-  const highlightHtml = highlights.length
-    ? `<section class="recap-section">
-        <h5>Điểm nhấn</h5>
-        <div class="recap-highlights">
-          ${highlights
-            .map(
-              (h) => `
-            <div class="recap-hl">
-              ${iconImg(h.icon, "recap-hl-ico")}
-              <div>
-                <small>${escapeHtml(h.label)}</small>
-                <strong>${escapeHtml(h.value)}</strong>
-                <span>${escapeHtml(h.note)}</span>
-              </div>
-            </div>`
-            )
-            .join("")}
-        </div>
-      </section>`
-    : "";
-  const maxCat = Math.max(1, ...m.categories.map((c) => c.amount));
-  const shuttleSpend = recapShuttleSpend(d);
-  const shop = shuttleSpend > 0 ? shuttleShopAffiliate() : null;
-  const money = m.sessions
-    ? `<section class="recap-section">
-        <h5>Tiền bạc</h5>
-        <ul class="recap-cats">
-          ${m.categories
-            .map(
-              (c) => `
-            <li>
-              <span>${escapeHtml(CAT_META[c.category]?.label || c.category)}</span>
-              <span class="recap-cat-bar" aria-hidden="true"><i style="width:${Math.max(4, Math.round((100 * c.amount) / maxCat))}%"></i></span>
-              <strong>${vnd(c.amount)}</strong>
-            </li>`
-            )
-            .join("")}
-        </ul>
-        ${
-          shop
-            ? `<div class="recap-tip">
-                ${iconImg("tube", "recap-tip-ico")}
-                <span>Tiền cầu ${escapeHtml(d.period.label.toLowerCase())}: <b>${vnd(shuttleSpend)}</b>. Mua theo ống / thùng thường rẻ hơn mua lẻ ở sân.</span>
-                <span class="recap-tip-cta">
-                  <a class="btn btn-secondary btn-xs" href="${escapeHtml(shop.url)}" target="_blank" rel="noopener noreferrer sponsored" data-monetize-event="affiliate_click" data-monetize-target="shuttle">${escapeHtml(shop.cta_text || "Xem giá cầu")} ↗</a>
-                  <small class="ad-label">Link tiếp thị</small>
-                </span>
-              </div>`
-            : ""
-        }
-        <details class="recap-members">
-          <summary>Từng người (${m.members.length})</summary>
-          <table>
-            <thead><tr><th>Tên</th><th>Buổi</th><th>Phần chịu</th><th>TB/buổi</th></tr></thead>
-            <tbody>
-              ${m.members
-                .map(
-                  (p) => `<tr><td>${escapeHtml(p.name)}</td><td>${p.sessions}</td><td>${vnd(p.consumed)}</td><td>${p.sessions ? vnd(p.avg) : "—"}</td></tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </details>
-      </section>`
-    : "";
-  const isOwner = state.group?.role === "owner";
-  const report =
-    d.period.kind === "month" && isOwner && m.sessions && (groupIsPro() || state.monetization?.pro)
-      ? `<button type="button" class="btn btn-secondary" data-recap-report>${groupIsPro() ? "Tải báo cáo Excel" : "🔒 Báo cáo Excel (PRO)"}</button>`
-      : "";
-  body.innerHTML = `${hero}${present}${recapHoursHtml(d)}${highlightHtml}${money}
-    <div class="recap-actions">
-      ${m.sessions ? `<button type="button" class="btn btn-primary" data-recap-story>${iconImg("recap")} Bộ thẻ ${d.period.kind === "year" ? `Nhìn lại ${escapeHtml(d.period.key)}` : "gửi Zalo"}</button>` : ""}
-      <button type="button" class="btn ${m.sessions ? "btn-secondary" : "btn-primary"}" data-recap-image>${iconImg("picture")} Ảnh gửi nhóm</button>
-      <button type="button" class="btn btn-secondary" data-recap-copy>Copy gửi Zalo</button>
-      ${report}
-    </div>`;
+  body.innerHTML = `${recapHeroHtml(d)}
+    <div class="rk-act"><button type="button" class="rk-send" data-recap-send><img src="/static/img/icons/send.svg" alt="" aria-hidden="true" />Gửi vào nhóm Zalo</button><button type="button" class="rk-dots" data-recap-more aria-label="Kiểu gửi khác">•••</button></div>
+    ${recapPodiumHtml(d)}${recapCourtHtml(d)}${recapMoneyHtml(d)}`;
+  prepareRecapShare(d);
+}
+
+// The picture is drawn ahead of the tap: a phone opens its share sheet only right inside one.
+async function prepareRecapShare(d) {
+  try {
+    const url = referralUrl(await loadReferral());
+    const canvas = document.createElement("canvas");
+    drawRecapImage(canvas, d, url);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (blob && recapState.data === d) recapState.share = { url, file: new File([blob], `smashpay-nhin-lai-${d.period.key}.png`, { type: "image/png" }) };
+  } catch (_) {
+    // The button then opens the picture's own popup, which says what went wrong.
+  }
+}
+
+function recapShareText(d, url) {
+  return `✨ ${d.period.label} của ${d.group_name || "nhóm"}: ${d.money.sessions} buổi, tổng chi ${vnd(d.money.total)}. Tổng kết bằng SmashPay: ${url}`;
+}
+
+async function sendRecap() {
+  const d = recapState.data;
+  const ready = recapState.share;
+  if (d && ready && navigator.share && navigator.canShare?.({ files: [ready.file] })) {
+    try {
+      await navigator.share({ files: [ready.file], text: recapShareText(d, ready.url), title: "SmashPay" });
+      trackMonetizationEvent("recap_share", "native");
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  openRecapImage();
+}
+
+function openRecapMore() {
+  const d = recapState.data;
+  if (!d) return;
+  const report = d.period.kind === "month" && state.group?.role === "owner" && d.money.sessions && (groupIsPro() || state.monetization?.pro);
+  openActionSheet("Kiểu gửi khác", [
+    { label: "Ảnh dọc", sub: "Một tấm có đủ các con số", icon: "picture", run: openRecapImage },
+    d.money.sessions ? { label: "Bộ thẻ, mỗi thẻ một ý", sub: "Đăng Tin hay Story", icon: "recap", run: openRecapStory } : null,
+    { label: "Chép chữ", sub: "Dán vào tin nhắn", icon: "copy", run: copyRecapText },
+    report ? { label: groupIsPro() ? "Tải báo cáo Excel" : "Báo cáo Excel (PRO)", icon: "sheet", run: () => downloadMonthReport(d.period.key) } : null,
+  ]);
 }
 
 // Đợt 8.10: hours on court, only from sessions with a start and an end time.
@@ -23751,36 +23836,6 @@ function playHoursText(minutes) {
   if (n < 60) return `${n} phút`;
   const h = Math.round((n / 60) * 2) / 2;
   return `${String(h).replace(".", ",")} giờ`;
-}
-
-function recapHoursHtml(d) {
-  const h = d.money?.hours;
-  if (!h || !d.money.sessions) return "";
-  const missing = h.untimed_sessions
-    ? `<p class="muted small">${h.untimed_sessions} buổi chưa ghi giờ kết thúc nên chưa tính${
-        state.group?.role === "owner" ? " — mở buổi → Sửa buổi → Giờ bắt đầu / kết thúc" : ""
-      }.</p>`
-    : "";
-  if (!h.minutes) {
-    return `<section class="recap-section"><h5>Giờ trên sân</h5><p class="muted small">Chưa buổi nào có đủ giờ bắt đầu và kết thúc, nên app chưa tính giờ chơi (không đoán).</p>${
-      state.group?.role === "owner" ? `<p class="muted small">Ghi giờ ở Sửa buổi → Giờ bắt đầu / kết thúc.</p>` : ""
-    }</section>`;
-  }
-  const top = Math.max(...h.by.map((b) => b.minutes), 1);
-  return `<section class="recap-section">
-      <h5>Giờ trên sân · ${playHoursText(h.minutes)}</h5>
-      <ol class="recap-hours">
-        ${h.by
-          .map(
-            (b) => `<li><span>${escapeHtml(d.period.kind === "year" ? b.label : `Tuần ${b.label}`)}</span><span class="recap-present-bar" aria-hidden="true"><i style="width:${Math.max(
-              6,
-              Math.round((100 * b.minutes) / top)
-            )}%"></i></span><span>${playHoursText(b.minutes)} · ${b.sessions} buổi</span></li>`
-          )
-          .join("")}
-      </ol>
-      ${missing}
-    </section>`;
 }
 
 function recapShareLines(d) {
@@ -23796,8 +23851,8 @@ function recapShareLines(d) {
 async function copyRecapText() {
   const d = recapState.data;
   if (!d) return;
-  const ref = await loadReferral().catch(() => null);
-  const text = [...recapShareLines(d), "", `Chia tiền & tổng kết cầu lông bằng SmashPay: ${referralUrl(ref)}`].join("\n");
+  const url = recapState.share?.url || referralUrl(await loadReferral().catch(() => null));
+  const text = [...recapShareLines(d), "", `Chia tiền & tổng kết cầu lông bằng SmashPay: ${url}`].join("\n");
   trackMonetizationEvent("recap_share", "copy");
   (navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject())
     .then(() => showToast("Đã copy tổng kết. Dán vào nhóm Zalo nhé!"))
@@ -23964,7 +24019,7 @@ async function openRecapImage() {
     trackMonetizationEvent("recap_share", "image");
     await presentShareImage(canvas, {
       fileName: `smashpay-nhin-lai-${d.period.key}.png`,
-      text: `✨ ${d.period.label} của ${d.group_name || "nhóm"}: ${d.money.sessions} buổi, tổng chi ${vnd(d.money.total)}. Tổng kết bằng SmashPay: ${referralUrl(ref)}`,
+      text: recapShareText(d, referralUrl(ref)),
       title: "Ảnh tổng kết",
       hint: "Gửi ảnh vào nhóm Zalo để cả nhóm cùng nhìn lại. Trên điện thoại có thể nhấn giữ ảnh để lưu hoặc chuyển tiếp.",
       source: "recap",
@@ -23981,11 +24036,11 @@ function bindRecapEvents() {
       openRecap(opener.dataset.recapOpen);
       return;
     }
-    if (!e.target.closest("#modal-recap")) return;
-    if (e.target.closest("[data-recap-image]")) openRecapImage();
-    else if (e.target.closest("[data-recap-copy]")) copyRecapText();
-    else if (e.target.closest("[data-recap-story]")) openRecapStory();
-    else if (e.target.closest("[data-recap-report]")) downloadMonthReport(recapState.data?.period?.key || "");
+    if (!e.target.closest("#recap-page")) return;
+    if (e.target.closest("#btn-recap-back")) closeRecapPage();
+    else if (e.target.closest("[data-recap-send]")) sendRecap();
+    else if (e.target.closest("[data-recap-more]")) openRecapMore();
+    else if (e.target.closest("[data-recap-again]")) loadRecap(recapState.period);
   });
   document.addEventListener("change", (e) => {
     if (e.target && e.target.id === "recap-period") loadRecap(e.target.value);
@@ -44826,6 +44881,7 @@ function placeNow() {
   if (at.tab === "session" && navState.sessionView === "detail") at.session = Number(state.current?.session?.id) || 0;
   if (at.tab === "members") at.sub = navState.groupSub;
   if (at.tab === "scoreboard") at.sub = navState.courtSub;
+  if (at.tab === "stats" && recapPage.open) at.recap = recapState.period;
   if (at.tab === "discover") {
     at.sub = navState.discoverSub;
     if (discoverPage.open && recycleState.open) at.idea = recycleState.open;
@@ -44902,6 +44958,7 @@ async function returnToPlace(p) {
       if (!touched) advisor.open(p.kind);
       for (let i = 0; p.product && !touched && i < 40 && !advisor.openProduct(p.product); i++) await new Promise((r) => setTimeout(r, 100));
     }
+    if (p.recap && !touched) await openRecap(p.recap);
     if (p.player && !touched) await openPlayerProfile(p.player);
     // The lists arrive one by one: go down once the page is long enough.
     for (let i = 0; p.y > 0 && !touched && i < 25; i++) {

@@ -83,6 +83,15 @@ class PlaceWiringTest(unittest.TestCase):
         self.assertLess(start.index("await enterGroup()"), start.index("await returnToPlace(place)"))
         self.assertIn("initApp().finally(keepPlace)", APP)
 
+    def test_the_year_in_review_is_a_page_that_comes_back(self):
+        """25/12/2026, mẫu TK1: a page with ‹ in Thành tích, not a popup."""
+        index = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn('id="modal-recap"', index)
+        self.assertIn('id="recap-page"', index)
+        self.assertIn("at.recap = recapState.period", js_function("placeNow"))
+        self.assertIn("openRecap(p.recap)", APP)
+        self.assertIn("closeRecapPage(false, true)", js_function("switchTab"))
+
     def test_the_advisor_says_which_page_is_open(self):
         self.assertRegex(ADVISOR, r"window\.SmashAdvisor = \{ open, leave, place, openProduct,")
 

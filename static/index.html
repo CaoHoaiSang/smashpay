@@ -379,6 +379,14 @@
         </div>
         <div id="ranking-body" aria-live="polite"></div>
       </div>
+      <!-- Nhìn lại tháng / năm: a page with ‹, not a popup (25/12/2026, mẫu TK1–TK6) -->
+      <section id="recap-page" class="discover-page recap-page hidden" aria-label="Nhìn lại cùng nhóm">
+        <div class="dp-bar subnav rk-bar">
+          <button type="button" id="btn-recap-back" class="dp-back"><span class="dp-back-ico" aria-hidden="true"></span><span id="recap-page-title">Thành tích</span></button>
+          <label class="rk-period"><span id="recap-period-name"></span><i class="rk-down" aria-hidden="true"></i><select id="recap-period" aria-label="Chọn tháng hoặc năm"></select></label>
+        </div>
+        <div id="recap-body" class="rk" aria-live="polite"></div>
+      </section>
     </section>
 
     <!-- KHÁM PHÁ: mục con ở trên, bấm hoặc vuốt ngang -->
@@ -3427,16 +3435,6 @@
           <button type="button" class="sf-link sf-cancel" data-close-modal="modal-shuttle-redeem">Để sau</button>
         </div>
       </form>
-    </div>
-  </div>
-
-  <div id="modal-recap" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Nhìn lại">
-    <div class="modal-card modal-lg recap-modal">
-      <div class="modal-head">
-        <h3><img class="ico-title" src="/static/img/icons/recap.svg" alt="" aria-hidden="true" /> <span id="recap-modal-title">Nhìn lại</span></h3>
-        <button class="icon-close" data-close-modal="modal-recap" aria-label="Đóng">&times;</button>
-      </div>
-      <div class="modal-body" id="recap-body"></div>
     </div>
   </div>
 
