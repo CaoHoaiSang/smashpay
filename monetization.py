@@ -120,6 +120,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "gather",  # Cả nhóm chuyển hết cho một người (GM1–GM5): open (app) / on / next / off (server)
         "cost_card",  # Chi phí buổi này: which rows were recorded with one tap (court+stock+parking…)
         "session_chot",  # Buổi chơi 3 bước (18/12/2026): "Chốt & gửi" — copied / tap_send (copy refused, second tap)
+        "bank_ask",  # SK1–SK5: show_chot / show_later / save_chot / save_later / skip / friend_copy
         "session_remind",  # the bottom button "Nhắc … chưa trả" after Chốt
         # Sent by app.js but refused (400) until 21/12/2026:
         "leader",
