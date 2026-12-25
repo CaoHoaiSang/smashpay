@@ -9108,3 +9108,46 @@ html[data-theme="dark"] .av-big:not(.is-photo) { background: linear-gradient(150
 .pay-card .pay-ask-paid { min-height: 46px; margin-top: 14px; border: 1.5px solid color-mix(in srgb, var(--mint-text) 30%, transparent); font-size: 15px; color: var(--mint-text); background: transparent; box-shadow: none; }
 .pay-hint.is-mid { text-align: center; }
 @media (max-width: 360px) { .sf-managed #bank-ask-name::placeholder { font-size: 14px; } }
+
+/* ============================================================
+   §67 Tư vấn (25/12/2026): cước mở trang riêng, phóng to ảnh, luật ở chế độ tối
+   ============================================================ */
+.adv-row.is-link .adv-row-main .sf-chev { transform: none; }
+.adv-row.is-link .adv-row-main:active { background: var(--chip); }
+.adv-row.is-link .adv-price { align-self: center; }
+button.av-big { position: relative; display: block; width: 100%; border: 0; font: inherit; cursor: zoom-in; }
+.av-zoom { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 999px; font-size: 13.5px; font-weight: 750; color: #0b3b30; background: rgba(209, 250, 229, 0.94); }
+.av-zoom i { font-size: 15px; font-style: normal; line-height: 1; }
+.av-guide { margin: 0 0 14px; }
+.av-guide dl { margin: 2px 14px 14px; }
+.av-guide dt { margin-top: 10px; font-weight: 750; color: var(--text); }
+.av-guide dd { margin: 2px 0 0; font-size: 14.5px; line-height: 1.5; color: var(--text-2); }
+/* Always white: the brands shoot on white, a dark frame around it would show a box. */
+.modal-backdrop.ph-view { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 0; background: #fff !important; -webkit-backdrop-filter: none; backdrop-filter: none; color: #0f1f1a; }
+.modal-backdrop.ph-view.hidden { display: none; }
+.ph-view > * { align-self: stretch; box-sizing: border-box; width: 100%; }
+.ph-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(env(safe-area-inset-top, 0px) + 12px) 14px 8px 18px; }
+.ph-name { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; font-weight: 800; }
+.ph-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; font: inherit; font-size: 23px; font-weight: 600; line-height: 1; color: #0b3b30; background: #e7f6f0; cursor: pointer; }
+.ph-btn:disabled { opacity: 0.4; cursor: default; }
+.ph-stage { position: relative; display: grid; place-items: center; flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: zoom-in; user-select: none; -webkit-user-select: none; }
+.is-zoomed .ph-stage { cursor: grab; }
+.ph-img { grid-area: 1 / 1; max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; transform-origin: center; will-change: transform; pointer-events: none; -webkit-touch-callout: none; }
+.ph-img.is-smooth { transition: transform 0.22s ease; }
+.ph-bottom { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; padding: 8px 14px calc(env(safe-area-inset-bottom, 0px) + 14px) 18px; }
+.ph-credit { font-size: 13.5px; color: #4c635b; }
+.ph-steps { display: inline-flex; align-items: center; gap: 8px; }
+.ph-pct { min-width: 50px; text-align: center; font-size: 15px; font-variant-numeric: tabular-nums; }
+.ph-hint { grid-column: 1 / -1; font-size: 12.5px; color: #4c635b; }
+@media (prefers-reduced-motion: reduce) { .ph-img.is-smooth { transition: none; } }
+/* The light tint of these cards stayed on in the dark theme, under a light title. */
+html[data-theme="dark"] :is(.rules-topic, .rules-faq) { --rt-tint: rgba(52, 211, 153, 0.16); --rt-edge: rgba(110, 231, 183, 0.26); --rt-ink: #6ee7b7; }
+html[data-theme="dark"] :is(.rules-topic-court, .rules-faq) { --rt-tint: rgba(56, 189, 248, 0.16); --rt-edge: rgba(125, 211, 252, 0.26); --rt-ink: #7dd3fc; }
+html[data-theme="dark"] .rules-topic-faults { --rt-tint: rgba(251, 146, 60, 0.16); --rt-edge: rgba(253, 186, 116, 0.26); --rt-ink: #fdba74; }
+html[data-theme="dark"] .rules-topic-let { --rt-tint: rgba(167, 139, 250, 0.18); --rt-edge: rgba(196, 181, 253, 0.28); --rt-ink: #c4b5fd; }
+html[data-theme="dark"] .rules-topic-etiquette { --rt-tint: rgba(244, 114, 182, 0.16); --rt-edge: rgba(249, 168, 212, 0.26); --rt-ink: #f9a8d4; }
+/* The drawn court keeps its light colours in the dark theme, so its words stay dark. */
+html[data-theme="dark"] .court-label { fill: #831843; }
+html[data-theme="dark"] .court-net-label { fill: #1f2f45; }
+html[data-theme="dark"] .court-net { stroke: #334155; }
+html[data-theme="dark"] .court-arrow { stroke: #db2777; }
