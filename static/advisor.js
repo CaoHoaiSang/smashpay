@@ -776,10 +776,14 @@
 
   function openProduct(id) {
     const p = findProduct(id);
-    if (!p || typeof window.openDiscoverPage !== "function") return;
+    if (!p || typeof window.openDiscoverPage !== "function") return false;
     Object.assign(adv, { page: id, comparing: false, against: "" });
     window.openDiscoverPage({ title: "Tư vấn", html: productHtml(p), onClick: onPageClick, onClose: () => (adv.page = "") });
+    return true;
   }
+
+  // Where the person is, for app.js returnToPlace (the phone closed the app in between).
+  const place = () => (adv.shown ? { kind: kindNow(), product: adv.page } : null);
 
   function onPageClick(e) {
     const p = findProduct(adv.page);
@@ -2047,5 +2051,5 @@
     }
   }
 
-  window.SmashAdvisor = { open, leave, answers: () => ({ ...adv.answers }) };
+  window.SmashAdvisor = { open, leave, place, openProduct, answers: () => ({ ...adv.answers }) };
 })();

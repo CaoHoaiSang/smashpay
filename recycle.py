@@ -4,6 +4,11 @@ Ideas for a broken racket, old shuttles, empty tubes and snapped strings, each w
 needs, three short steps, a safety line where it matters (Bông says it on the page) and chosen
 TikTok videos plus a search (the same links as Góc tập luyện). Nothing is sold here: no shop
 link, no affiliate. `short` + `tint` are the picture card (25/12/2026, mẫu TC1–TC2).
+
+25/12/2026 (the owner opened the videos: some had nothing from badminton in them): an idea is
+here only when somebody really made it from badminton things and we LOOKED at the video, frame
+by frame; the three steps say what the first video does. No such video = no idea (the plant pot,
+the plant hanger and the plain braided bracelet went away for that).
 """
 
 from datetime import date
@@ -20,8 +25,11 @@ MATERIALS = [
 ]
 MATERIAL_NAMES = dict(MATERIALS)
 
-# searches: (label, words) or (label, words for TikTok, words for YouTube) — YouTube finds nothing
-# useful for some of the Vietnamese words, so those have their own.
+# searches: (label, words for TikTok on a computer, words for YouTube on a phone). Only words whose
+# results are about reusing badminton things; an idea without such words has no search button.
+# youtube: one exact video, when TikTok has too few.
+CARBON = "Khung vợt là sợi carbon: cưa ngoài trời, đeo khẩu trang và găng tay, lau sạch bụi nha. Các bé đừng tự cưa."
+
 IDEAS: List[Dict[str, Any]] = [
     {
         "id": "tree",
@@ -31,19 +39,15 @@ IDEAS: List[Dict[str, Any]] = [
         "icon": "recycle-tree",
         "title": "Cây thông Noel từ quả cầu cũ",
         "time": "1 giờ",
-        "needs": "30–40 quả cầu, súng bắn keo, nơ, đèn LED nhỏ",
+        "needs": "8–10 quả cầu, súng bắn keo, hoa hoặc nơ nhỏ, đèn LED pin",
         "season": ((11, 15), (12, 31)),
         "steps": [
-            "Xếp một vòng quả cầu, đầu cầu quay vào trong, dán keo thành tầng dưới cùng.",
-            "Mỗi tầng trên ít hơn 2–3 quả, dán chồng lên tầng dưới thành hình nón.",
-            "Gắn nơ, dây đèn LED nhỏ; ngôi sao giấy trên đỉnh.",
+            "Cắt dọc một quả cầu rồi trải lông ra như cái quạt.",
+            "Quấn từng dải quanh một quả cầu còn nguyên, dán keo, xếp thành nhiều tầng từ dưới lên.",
+            "Đính hoa, nơ nhỏ hay dây đèn LED cho ra cây thông.",
         ],
         "safety": "Keo nóng lắm nha, bé nào làm thì rủ người lớn theo. Chỉ dùng đèn LED, lông cầu dễ cháy.",
-        "searches": [
-            ("Cách làm", "cây thông noel từ quả cầu lông"),
-            ("Ý tưởng khác", "đồ handmade từ quả cầu lông cũ"),
-            ("Video quốc tế", "shuttlecock christmas tree diy"),
-        ],
+        "searches": [("Tìm thêm", "cây thông noel từ quả cầu lông cũ", "shuttlecock christmas tree diy")],
     },
     {
         "id": "keychain",
@@ -51,40 +55,33 @@ IDEAS: List[Dict[str, Any]] = [
         "tint": "peach",
         "material": "racket",
         "icon": "recycle-keychain",
-        "title": "Móc khoá từ thân vợt gãy",
+        "title": "Móc khoá từ khung vợt gãy",
         "time": "30 phút",
         "needs": "cưa sắt, giấy nhám, khoen móc khoá",
         "steps": [
-            "Cưa một đoạn cán hoặc thân vợt dài 8–10 cm.",
-            "Mài nhẵn hai đầu bằng giấy nhám, quấn lại bằng quấn cán cũ.",
-            "Khoan lỗ nhỏ, gắn khoen; viết tên nhóm hay ngày giải lên đó.",
+            "Cắt bỏ cước, cưa khung thành đoạn mình thích. Khớp chữ T là đẹp nhất.",
+            "Mài nhẵn hai đầu bằng giấy nhám.",
+            "Xỏ khoen vào lỗ cước có sẵn trên khung.",
         ],
-        "safety": "Khung vợt là sợi carbon: cưa ngoài trời, đeo khẩu trang và găng tay, lau sạch bụi nha. Các bé đừng tự cưa.",
-        "searches": [
-            ("Cách làm", "làm móc khoá từ vợt cầu lông gãy"),
-            ("Ý tưởng khác", "tái chế vợt cầu lông gãy"),
-            ("Video quốc tế", "broken badminton racket diy keychain"),
-        ],
+        "safety": CARBON,
+        "searches": [("Tìm thêm", "tái chế vợt cầu lông gãy móc khoá", "tái chế vợt cầu lông gãy móc khóa")],
     },
     {
         "id": "frame",
-        "short": "Khung vợt kỷ niệm",
+        "short": "Tranh từ vợt gãy",
         "tint": "leaf",
         "material": "racket",
         "icon": "recycle-frame",
-        "title": "Đóng khung vợt kỷ niệm treo tường",
+        "title": "Tranh kỷ niệm từ vợt gãy",
         "time": "1 giờ",
-        "needs": "khung gỗ sâu (khung hộp), ảnh của nhóm",
+        "needs": "khung tranh sâu, cưa sắt, keo dán, đèn LED pin",
         "steps": [
-            "Lau sạch vợt, quấn cán mới cho đẹp.",
-            "Đặt vợt chéo trong khung hộp, giữ bằng dây cước trong hoặc keo.",
-            "Thêm ảnh nhóm, ngày giải hay chữ ký của đồng đội.",
+            "Cưa khung vợt thành từng đoạn, giữ lại khớp chữ T và đoạn có tên vợt.",
+            "Xếp các đoạn vào khung tranh, thêm vài cọng lông cầu, vừa ý rồi mới dán.",
+            "Gắn đèn LED quanh mép, ghi ngày vợt gãy hay tên giải.",
         ],
-        "searches": [
-            ("Cách làm", "đóng khung vợt cầu lông treo tường", "diy badminton racket display frame"),
-            ("Ý tưởng khác", "trang trí phòng bằng vợt cầu lông cũ", "old racket home decor diy"),
-            ("Video quốc tế", "badminton racket shadow box frame", "racket shadow box diy"),
-        ],
+        "safety": CARBON,
+        "searches": [("Tìm thêm", "làm tranh từ vợt cầu lông gãy", "old badminton racket diy craft")],
     },
     {
         "id": "crochet",
@@ -92,101 +89,113 @@ IDEAS: List[Dict[str, Any]] = [
         "tint": "lilac",
         "material": "shuttle",
         "icon": "recycle-yarn",
-        "title": "Móc len bọc quả cầu làm móc khoá",
+        "title": "Móc khoá len trên quả cầu cũ",
         "time": "1 giờ",
-        "needs": "len cotton, kim móc 2 mm",
+        "needs": "len, kim móc, kéo, khoen móc khoá",
         "steps": [
-            "Tỉa lông gãy, giữ đế cầu và vài lông còn đẹp.",
-            "Móc len bọc kín đế cầu (mũi đơn, móc tròn), thêm mắt và má hồng.",
-            "Gắn dây và khoen móc khoá ở đầu.",
+            "Cắt hết lông, chỉ giữ đế cầu và các cọng lông.",
+            "Kéo len qua từng lỗ giữa các cọng, móc một vòng quanh miệng cầu.",
+            "Đổi màu len cho từng vòng, xong thì gắn khoen.",
         ],
-        "searches": [
-            ("Cách làm", "móc len quả cầu lông móc khoá"),
-            ("Ý tưởng khác", "móc khoá handmade quả cầu lông"),
-            ("Video quốc tế", "crochet shuttlecock keychain"),
-        ],
+        "searches": [("Tìm thêm", "móc khoá từ quả cầu lông bỏ đi", "broken shuttlecock keychain diy")],
     },
     {
         "id": "lights",
-        "short": "Dây đèn quả cầu",
+        "short": "Đèn lồng quả cầu",
         "tint": "sun",
         "material": "shuttle",
-        "icon": "recycle-lights",
-        "title": "Dây đèn trang trí từ quả cầu cũ",
+        "icon": "recycle-lamp",
+        "title": "Đèn lồng từ quả cầu cũ",
         "time": "45 phút",
-        "needs": "dây đèn LED chạy pin, 10–20 quả cầu",
+        "needs": "4–5 quả cầu, súng bắn keo, đèn LED pin, dây treo",
         "steps": [
-            "Chọn quả cầu còn đủ lông, phủi bụi cho sạch.",
-            "Lồng mỗi bóng LED vào trong một quả cầu, giữ bằng chút keo ở đế.",
-            "Treo dọc rèm hoặc kệ sách.",
+            "Rút lông của vài quả cầu hỏng, cắt lấy phần cánh.",
+            "Dán từng cánh quanh một quả cầu còn nguyên, lớp này xen lớp kia như cánh hoa.",
+            "Luồn đèn LED vào trong, buộc dây treo, thêm tua cho đẹp.",
         ],
         "safety": "Chỉ dùng đèn LED không nóng thôi nha, lông cầu dễ cháy lắm.",
-        "searches": [
-            ("Cách làm", "đèn trang trí từ quả cầu lông"),
-            ("Ý tưởng khác", "decor từ quả cầu lông cũ"),
-            ("Video quốc tế", "shuttlecock fairy lights diy"),
-        ],
+        "searches": [("Tìm thêm", "làm đèn từ quả cầu lông", "đèn làm từ quả cầu lông")],
     },
     {
-        "id": "pot",
-        "short": "Ống cầu thành chậu",
+        "id": "cork",
+        "short": "Tranh từ đế cầu",
+        "tint": "peach",
+        "material": "shuttle",
+        "icon": "recycle-cork",
+        "title": "Tranh ghép từ đế cầu cũ",
+        "time": "2–3 giờ",
+        "needs": "50–100 quả cầu, khung ảnh hoặc tấm ván, kéo, keo dán",
+        "steps": [
+            "Cắt hết lông, giữ lại đế cầu. Lông để dành làm hoa.",
+            "Dán đế sát nhau cho kín khung, mặt có tem màu quay lên.",
+            "Thêm hoa bằng lông cầu, hay gắn luôn cây vợt gãy ở giữa.",
+        ],
+        "searches": [("Tìm thêm", "làm gì với quả cầu lông cũ", "used shuttlecock craft wall hanging")],
+    },
+    {
+        "id": "rack",
+        "short": "Giá để vợt từ ống cầu",
         "tint": "sky",
         "material": "tube",
-        "icon": "recycle-pot",
-        "title": "Ống cầu thành chậu cây, hộp bút",
-        "time": "20 phút",
-        "needs": "kéo, sơn, đất trồng",
+        "icon": "recycle-rack",
+        "title": "Giá để vợt từ ống cầu",
+        "time": "45 phút",
+        "needs": "6–7 ống cầu, cưa nhỏ hoặc dao rọc, súng bắn keo",
         "steps": [
-            "Cắt ống cầu theo chiều cao muốn dùng; dùng nắp ống làm đáy.",
-            "Khoét vài lỗ thoát nước ở đáy nếu trồng cây.",
-            "Sơn hoặc quấn dây thừng bên ngoài cho đẹp.",
+            "Kẻ vạch cách nhau 2 cm trên hai ống, cưa rãnh vừa cho thân vợt lọt vào.",
+            "Dựng hai ống làm chân, gác một ống có rãnh ở trên, một ống ở dưới.",
+            "Đặt thử vợt vào cho thẳng rồi mới bắn keo các chỗ nối.",
         ],
-        "searches": [
-            ("Cách làm", "tái chế ống cầu lông làm chậu cây"),
-            ("Ý tưởng khác", "tái chế ống đựng cầu lông", "tái chế ống giấy làm hộp đựng bút"),
-            ("Video quốc tế", "shuttlecock tube recycle ideas", "reuse shuttlecock tube diy"),
+        "searches": [("Tìm thêm", "giá để vợt làm từ ống cầu lông", "badminton shuttle box reuse ideas")],
+    },
+    {
+        "id": "feeder",
+        "short": "Máng thả cầu để tập",
+        "tint": "mint",
+        "material": "tube",
+        "icon": "recycle-feeder",
+        "title": "Máng thả cầu để tập từ ống cầu",
+        "time": "15 phút",
+        "needs": "2 ống cầu, băng keo, kéo",
+        "steps": [
+            "Nối hai ống lại cho dài, quấn băng keo cho chắc.",
+            "Khoét nửa thành ống ở đầu dưới, vừa đủ thò tay rút một quả.",
+            "Xếp đầy cầu vào. Người thả rút từng quả ném cho bạn tập, khỏi cúi nhặt.",
         ],
+        "youtube": "https://www.youtube.com/watch?v=UUvhB12lvu4",
+        "searches": [],
     },
     {
         "id": "bracelet",
-        "short": "Vòng tay từ cước",
+        "short": "Vòng tay cước và hạt",
         "tint": "pink",
         "material": "string",
         "icon": "recycle-bracelet",
-        "title": "Vòng tay tết từ cước đứt",
+        "title": "Vòng tay xỏ hạt từ cước đứt",
         "time": "20 phút",
-        "needs": "cước cũ 2–3 màu, bật lửa",
+        "needs": "cước đứt, hạt cườm, kéo",
         "steps": [
-            "Gỡ cước khỏi vợt, cắt các đoạn dài 40–50 cm.",
-            "Tết 3 hoặc 4 sợi kiểu bím, thắt nút hai đầu.",
-            "Hơ nhẹ đầu sợi cho khỏi tưa.",
+            "Gỡ cước khỏi vợt, cắt một đoạn dài gấp đôi vòng cổ tay.",
+            "Xỏ hạt cườm vào, chừa hai đầu để thắt.",
+            "Cước trơn nên thắt nút hai ba lần thật chặt, rồi cắt đầu thừa.",
         ],
-        "safety": "Hơ lửa thì để người lớn làm, tránh xa đồ dễ cháy nha.",
-        "searches": [
-            ("Cách làm", "làm vòng tay từ dây cước cầu lông", "cách thắt vòng tay dây đơn giản"),
-            ("Ý tưởng khác", "tái chế dây cước vợt cầu lông", "4 kiểu thắt vòng tay handmade đơn giản"),
-            ("Video quốc tế", "badminton string bracelet diy"),
-        ],
+        "searches": [],
     },
     {
-        "id": "hanger",
-        "short": "Dây treo chậu cây",
-        "tint": "mint",
+        "id": "scrap",
+        "short": "Cước vụn đan vợt",
+        "tint": "lilac",
         "material": "string",
-        "icon": "recycle-hanger",
-        "title": "Dây treo chậu cây từ cước cũ",
-        "time": "30 phút",
-        "needs": "cước cũ, một vòng gỗ hoặc khoen",
+        "icon": "recycle-scrap",
+        "title": "Gom cước vụn đan một mặt vợt",
+        "time": "Gom dần",
+        "needs": "khoảng 10 cuộn cước vụn, thợ đan quen",
         "steps": [
-            "Cắt 6–8 đoạn cước dài bằng nhau, buộc chung vào một vòng.",
-            "Thắt nút từng cặp sợi thành lưới giữ chậu (kiểu macrame).",
-            "Buộc túm đáy, đặt chậu vào rồi treo.",
+            "Mỗi lần đan vợt, xin lại đoạn cước thừa rồi cuộn thành cuộn nhỏ.",
+            "Đủ khoảng 10 cuộn thì nhờ thợ đan ghép thành một mặt lưới, chỗ nối thắt nút.",
+            "Vợt này để tập hay cho người mới mượn, đừng đem đánh giải.",
         ],
-        "searches": [
-            ("Cách làm", "làm dây treo chậu cây macrame đơn giản"),
-            ("Ý tưởng khác", "tái chế dây cước vợt cầu lông", "macrame móc treo chậu cây"),
-            ("Video quốc tế", "macrame plant hanger easy"),
-        ],
+        "searches": [],
     },
     {
         "id": "give",
@@ -246,7 +255,9 @@ def ideas(today: date) -> List[Dict[str, Any]]:
                 "safety": idea.get("safety", ""),
                 "season": season,
                 "videos": videos_for(idea["id"]),
-                "searches": [{"label": label, "query": q, **search_links(q, *more)} for label, q, *more in idea["searches"]],
+                "searches": [{"label": label, "query": q, **search_links(q, yt)} for label, q, yt in idea["searches"]],
+                "youtube": idea.get("youtube", ""),
+                "youtube_chosen": bool(idea.get("youtube")),
             }
         )
     seasonal = {i["id"] for i in IDEAS if i.get("season")}

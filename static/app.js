@@ -3073,7 +3073,7 @@ function returnFromAdvisor(fromHistory = false) {
 // three steps, a safety line and chosen TikTok videos + a search (GET /api/recycle,
 // recycle.py). Nothing is sold here: no shop link, no affiliate.
 
-const recycleState = { data: null, busy: false, error: "", material: "all", cols: 0 };
+const recycleState = { data: null, busy: false, error: "", material: "all", cols: 0, open: "" };
 
 async function loadRecycle() {
   if (recycleState.busy) return;
@@ -3094,7 +3094,7 @@ async function loadRecycle() {
 
 // 25/12/2026, mẫu TC1–TC2 (chủ web: "nhìn giống danh sách khi làm trong Công ty"): a wall of
 // colourful cards, each with its own picture and colour, Bông in between, one idea = one page.
-const RC_PIC = { tree: [118, 0], keychain: [124, -8], frame: [112, 4], crochet: [112, 0], lights: [128, 0], pot: [92, 0], bracelet: [104, -6], hanger: [104, 0], give: [88, 0] };
+const RC_PIC = { tree: [118, 0], keychain: [124, -8], frame: [112, 4], crochet: [112, 0], lights: [118, 0], cork: [112, 4], rack: [126, 0], feeder: [118, 0], bracelet: [104, -6], scrap: [116, 0], give: [88, 0] };
 const RC_SAYS = ["Hỏng rồi mới vui!", "Rụng lông vẫn xài được nha!", "Đừng vứt, để Bông chỉ cho!", "Cầu cũ mà xinh lắm đó!"];
 
 function recycleImg(idea, cls) {
@@ -3172,15 +3172,17 @@ function renderDiscoverRecycle() {
 function openRecycleIdea(idea) {
   trackMonetizationEvent("recycle", `idea_${idea.id}`.slice(0, 40));
   const needs = [idea.time, ...idea.needs].filter(Boolean);
+  recycleState.open = idea.id;
   openDiscoverPage({
     title: "Tái chế",
+    onClose: () => (recycleState.open = ""),
     html: `
       <div class="dp-big rc-${escapeHtml(idea.season ? "season" : idea.tint)}">${recycleImg(idea, "rc-big-pic")}</div>
       <h2 class="dp-title">${escapeHtml(idea.title)}</h2>
       ${needs.length ? `<ul class="rc-needs">${needs.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>` : ""}
       <ol class="rc-steps">${idea.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol>
       ${idea.safety ? recycleSayHtml(idea.safety, "chao") : ""}
-      ${idea.searches.length ? coachDrillLinksHtml(idea) : ""}`,
+      ${coachDrillLinksHtml(idea)}`,
     onClick: (e) => {
       const video = e.target.closest("[data-train-video]");
       if (video) trackMonetizationEvent("recycle", video.dataset.trainVideo === "youtube" ? "video_youtube" : "video_tiktok");
@@ -4531,6 +4533,7 @@ function bindTheme() {
 
 async function initApp() {
   if (await takeHandoffFromUrl()) return; // the page reloads into the group
+  const place = takePlace(); // the phone closed the app a moment ago: where was the person?
   bindTheme();
   registerServiceWorker();
   renderInstallCard();
@@ -4591,6 +4594,7 @@ async function initApp() {
       openTurnFromPush();
       openStockFromPush();
       openFundFromPush();
+      await returnToPlace(place);
       setTimeout(() => maybeOfferInstall("open"), 9000);
       return;
     } catch (err) {
@@ -4604,6 +4608,7 @@ async function initApp() {
   }
   // A Tư vấn link (/#tu-van…) has already opened Khám phá, which needs no group: the gate
   // must not come down over it (25/12/2026, since Tư vấn became a page instead of a popup).
+  if (place && !place.group && NO_GROUP_TABS.has(place.tab)) return returnToPlace(place);
   if (!NO_GROUP_TABS.has(currentActiveTab)) await openGroupGate();
 }
 
@@ -19377,7 +19382,7 @@ function coachDrillLinksHtml(dr) {
   if (dr.tiktok_chosen) all.push({ url: dr.tiktok, kind: "tiktok_pin", label: "Video SmashPay chọn", where: "TikTok" });
   videos.forEach((v, k) => all.push({ url: v.url, kind: `tiktok_${k}`, label: v.label, where: "TikTok" }));
   if (dr.youtube_chosen) all.push({ url: dr.youtube, kind: "youtube", label: "Video SmashPay chọn", where: "YouTube" });
-  if (search) all.push({ url: phone ? search.youtube : search.tiktok, kind: phone ? "youtube" : "tiktok", label: `Tìm trên ${phone ? "YouTube" : "TikTok"}`, where: "nhiều kiểu khác" });
+  if (search && (search.youtube || !phone)) all.push({ url: phone ? search.youtube : search.tiktok, kind: phone ? "youtube" : "tiktok", label: `Tìm trên ${phone ? "YouTube" : "TikTok"}`, where: "nhiều kiểu khác" });
   if (!all.length) return "";
   const link = (b, cls, inner) => `<a${cls} href="${escapeHtml(b.url)}" target="_blank" rel="noopener" data-train-video="${b.kind}">${inner}</a>`;
   const [main, ...rest] = all;
@@ -30527,7 +30532,7 @@ function bindClaimEvents() {
   });
 }
 
-document.addEventListener("DOMContentLoaded", initApp);
+document.addEventListener("DOMContentLoaded", () => initApp().finally(keepPlace));
 
 // ===== Ảnh đại diện + Hồ sơ của tôi (17/12/2026, owner approved mockups a0–a5, b3) =====
 // A character anyone in the group may pick for a name nobody holds; a logged-in person's own
@@ -38776,7 +38781,7 @@ const BODY_TIPS = {
     { icon: "racket", kicker: "Khi đổi vợt", title: "Vợt nhẹ đầu, thân dẻo hơn", why: "vợt nặng đầu làm vai chịu nhiều mỗi cú đánh", go: bodyAdv("racket") },
   ],
   back: [
-    { icon: "coach", kicker: "Trước buổi", side: "video TikTok", title: "Khởi động lưng – hông 5 phút", why: "lưng, hông ấm thì đỡ bị căng khi cúi cứu cầu", go: bodyVideo("khaiminh_66/video/7550590032495643911") },
+    { icon: "coach", kicker: "Sau buổi", side: "video TikTok", title: "Giãn lưng sau khi đánh", why: "cúi cứu cầu nhiều thì lưng căng, giãn ra cho đỡ mỏi", go: bodyVideo("quocvietbadminton/video/7561035745834585352") },
     { icon: "coach", kicker: "Ngoài sân", side: "video TikTok", title: "Tập cơ bụng, cơ lưng (plank)", why: "cơ giữa thân khoẻ thì lưng đỡ phải gánh", go: bodyVideo("nobitabeo97/video/7589484379991280917") },
     { icon: "gear-roller", kicker: "Đồ tập", side: "80–250k", title: "Con lăn giãn cơ", why: "giãn lưng, đùi sau buổi đỡ mỏi hôm sau", go: bodyAdv("practice") },
   ],
@@ -44795,3 +44800,118 @@ document.addEventListener("change", (e) => {
   showToast(sw.checked ? "Bông ra chơi rồi nè" : "Bông nghỉ rồi. Bật lại ở đây lúc nào cũng được");
   syncPet();
 });
+
+// ---------- Máy đóng app giữa chừng: mở lại đúng chỗ đang xem (25/12/2026) ----------
+// The owner: "đang sử dụng một thời gian thì app tự tải lại toàn bộ". Nothing in this file reloads
+// the page and no server can: a phone that is short of memory throws away the page the person has
+// left (for TikTok, Zalo, the bank app) and loads it again on the way back. So the app comes back
+// to the same place. Kept on this phone only: which tab, which page, how far down — never what was
+// typed. `bye` = the page was closed or reloaded on purpose; without it the phone did it.
+const PLACE_KEY = "smashpay.place";
+const PLACE_TRY_KEY = "smashpay.placeTry";
+const PLACE_MINUTES = 20;
+
+function placeHere() {
+  return window.location.pathname + window.location.search;
+}
+
+// Only the plain app: a payment link, a sign-up link, /quan-tri… open themselves again.
+function placeIsApp() {
+  const keys = [...new URLSearchParams(window.location.search).keys()];
+  return window.location.pathname === "/" && keys.every((k) => k === "session");
+}
+
+function placeNow() {
+  const at = { at: Date.now(), here: placeHere(), group: Number(state.group?.id) || 0, tab: currentActiveTab, y: Math.round(window.scrollY || 0) };
+  if (at.tab === "session" && navState.sessionView === "detail") at.session = Number(state.current?.session?.id) || 0;
+  if (at.tab === "members") at.sub = navState.groupSub;
+  if (at.tab === "scoreboard") at.sub = navState.courtSub;
+  if (at.tab === "discover") {
+    at.sub = navState.discoverSub;
+    if (discoverPage.open && recycleState.open) at.idea = recycleState.open;
+    const advice = at.sub === "tuvan" && window.SmashAdvisor?.place?.();
+    if (advice) Object.assign(at, advice);
+  }
+  if (!document.getElementById("modal-player")?.classList.contains("hidden")) at.player = Number(playerState.memberId) || 0;
+  return at;
+}
+
+function savePlace(extra) {
+  if (!placeIsApp() || !currentActiveTab) return;
+  try {
+    localStorage.setItem(PLACE_KEY, JSON.stringify({ ...placeNow(), ...extra }));
+  } catch (_) {}
+}
+
+function keepPlace() {
+  savePlace();
+  setInterval(() => {
+    if (!document.hidden) savePlace();
+  }, 5000);
+  document.addEventListener("visibilitychange", () => savePlace(document.hidden ? { away: 1 } : null));
+  window.addEventListener("pagehide", () => savePlace({ bye: 1 }));
+}
+
+// Read once, at the start. null = open the app as always.
+function takePlace() {
+  let p = null;
+  let tried = 0;
+  try {
+    p = JSON.parse(localStorage.getItem(PLACE_KEY) || "null");
+    tried = Number(localStorage.getItem(PLACE_TRY_KEY)) || 0;
+    if (placeIsApp()) localStorage.removeItem(PLACE_KEY);
+  } catch (_) {}
+  const age = p ? Date.now() - Number(p.at) : -1;
+  if (!p || !p.tab || !(age >= 0 && age < PLACE_MINUTES * 60000)) return null;
+  const agent = navigator.userAgent || "";
+  const phone = /iPhone|iPad/.test(agent) ? "ios" : /Android/.test(agent) ? "android" : "pc";
+  // A count only: does it happen after leaving the app, or in the middle of using it?
+  if (!p.bye) trackMonetizationEvent("reload", `${p.away ? "away" : "using"}_${phone}`);
+  if (!placeIsApp() || window.location.hash) return null;
+  if (placeHere() !== p.here && placeHere() !== "/") return null; // a link to another evening
+  // On a computer a second tab is opened on purpose: only a reload comes back to its place.
+  if (phone === "pc" && window.performance?.getEntriesByType?.("navigation")[0]?.type !== "reload") return null;
+  // The place itself may be what broke the page: once in a minute, never round and round.
+  if (!p.bye && Date.now() - tried < 60000) return null;
+  try {
+    localStorage.setItem(PLACE_TRY_KEY, String(Date.now()));
+  } catch (_) {}
+  return p;
+}
+
+async function returnToPlace(p) {
+  if (!p || Number(p.group || 0) !== (Number(state.group?.id) || 0)) return;
+  let touched = false;
+  const stop = () => (touched = true);
+  ["pointerdown", "wheel", "keydown"].forEach((e) => window.addEventListener(e, stop, { once: true, passive: true }));
+  try {
+    if (p.session && state.current?.session?.id === p.session && navState.sessionView === "detail") {
+      // ?session= has opened it already
+    } else if (p.session) await openSession(p.session);
+    else if (p.tab !== currentActiveTab) switchTab(p.tab);
+    if (p.tab === "members" && p.sub) setGroupSub(p.sub);
+    if (p.tab === "scoreboard" && p.sub) setCourtSub(p.sub);
+    if (p.tab === "discover" && p.sub) setDiscoverSub(p.sub);
+    if (p.idea) {
+      for (let i = 0; i < 40 && !recycleState.data && !recycleState.error; i++) await new Promise((r) => setTimeout(r, 100));
+      const idea = recycleState.data?.ideas.find((i) => i.id === p.idea);
+      if (idea && !touched) openRecycleIdea(idea);
+    }
+    if (p.kind) {
+      const advisor = await loadAdvisorScript();
+      if (!touched) advisor.open(p.kind);
+      for (let i = 0; p.product && !touched && i < 40 && !advisor.openProduct(p.product); i++) await new Promise((r) => setTimeout(r, 100));
+    }
+    if (p.player && !touched) await openPlayerProfile(p.player);
+    // The lists arrive one by one: go down once the page is long enough.
+    for (let i = 0; p.y > 0 && !touched && i < 25; i++) {
+      if (document.documentElement.scrollHeight >= p.y + window.innerHeight || i === 24) {
+        jumpTo(p.y);
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  } catch (_) {
+    // Something it pointed at is gone (an evening deleted meanwhile): the app is open, that is enough.
+  }
+}
