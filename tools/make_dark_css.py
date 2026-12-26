@@ -292,6 +292,10 @@ def convert_rule(selector: str, body: str):
         if text_fill and prop in BG:
             fn = dark_fg
         out = convert_value(value.strip(), fn)
+        if text_fill and prop == "background":
+            # The shorthand would also put background-clip back to its default: the letters
+            # disappeared and a coloured block stood in their place.
+            prop = "background-image"
         if out:
             lines.append(f"  {prop}: {out};")
     if not lines:
