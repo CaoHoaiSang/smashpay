@@ -141,6 +141,7 @@
     retryTimer: null,
     tab: "todo",
     section: null, // open Nội dung / Cài đặt section id (Đợt 6.3)
+    from: null, // {tab, page} the open section / group was reached from, when it is another tab
     stats: null,
     config: null, // being edited
     saved: null, // as stored on the server, to count unsaved changes per section
@@ -434,15 +435,120 @@
     updateAdminHeading();
   }
 
+  // ---------- One screen deeper and back: a group on the phone, a page, a settings section ----------
+  // (26/12/2026, owner: "chưa thể quẹt từ cạnh trái để về trang trước", "Trang nhóm bị che mất khúc
+  // trên"). Every such change goes through changeAdminScreen: it remembers where the screen above was
+  // left, draws the top band again (the title comes back without a scroll event, so the band used to
+  // stay down over it) and tells backNav in app.js, so Back and the edge swipe do what ‹ does.
+  const ADMIN_PHONE = "(max-width: 768px), ((orientation: landscape) and (max-height: 550px))"; // as in admin.css
+  const ADMIN_DEEP_PAGES = ["pages", "courtphotos", "consents"]; // their ‹ goes to another page first
+  const adminScroll = []; // depth -> scrollTop of that screen when it was left
+  let adminMoving = false;
+
+  function adminGroupOpen() {
+    return document.getElementById("admin-shell").classList.contains("ag-detail-open") && matchMedia(ADMIN_PHONE).matches;
+  }
+
+  function adminDepth() {
+    if (!adminState.unlocked) return 0;
+    const pageDepth = (id) => (!id ? 0 : ADMIN_DEEP_PAGES.includes(id) ? 2 : 1);
+    if (adminState.section || (adminGroupOpen() && !adminState.page)) return 1 + pageDepth(adminState.from?.page);
+    return pageDepth(adminState.page);
+  }
+
+  // A settings section or a group opened from another tab (a job in Hôm nay, a message in Hỗ trợ):
+  // ‹ and the swipe go back there, not to the list of the tab it lives in.
+  function adminCameFrom() {
+    return { tab: adminState.tab, page: adminState.page };
+  }
+
+  function adminBackLabel(list) {
+    const from = adminState.from;
+    if (!from) return list;
+    const title = ADMIN_PAGES[from.page]?.title;
+    return (typeof title === "function" ? title() : title) || ADMIN_NAV.find((n) => n[0] === from.tab)?.[1] || list;
+  }
+
+  function returnWhereCameFrom() {
+    const from = adminState.from;
+    if (!from) return false;
+    adminState.from = null;
+    adminState.tab = from.tab;
+    adminState.page = from.page;
+    showAdminPanels();
+    renderAdminPage();
+    if (from.tab === "todo" || from.tab === "orders") loadAdminInbox(); // the job may be done now
+    return true;
+  }
+
+  function changeAdminScreen(change) {
+    if (adminMoving) return change(); // one step made of several (a tab, then a group in it)
+    adminMoving = true;
+    const pane = document.getElementById("modal-admin-stats");
+    const before = adminDepth();
+    const at = pane.scrollTop;
+    try {
+      change();
+    } finally {
+      adminMoving = false;
+    }
+    const after = adminDepth();
+    if (after > before) adminScroll[before] = at;
+    pane.scrollTop = after < before ? adminScroll[after] || 0 : 0;
+    adminScroll.length = after;
+    drawAdminBand();
+    syncAdminLayers();
+  }
+
+  function syncAdminLayers() {
+    if (!adminState.unlocked) return;
+    const want = adminDepth();
+    let have = backNav.layers.filter((l) => l.kind === "admin").length;
+    for (; have < want; have++) pushLayer({ kind: "admin" });
+    for (; have > want; have--) dropLayer((l) => l.kind === "admin");
+  }
+
+  // Back / the edge swipe: the same as the ‹ on screen.
+  function adminStepBack() {
+    const before = adminDepth();
+    if (adminState.section) closeAdminSection();
+    else if (adminState.page) closeAdminPage();
+    else closeAdminGroup();
+    // "Bỏ các thay đổi này?" answered no: still there, so give it its history entry again. Later,
+    // because popstate is still counting the layers.
+    if (adminDepth() === before) setTimeout(syncAdminLayers, 0);
+  }
+
+  function closeAdminGroup() {
+    changeAdminScreen(() => {
+      adminState.detailSeq += 1;
+      document.getElementById("admin-shell").classList.remove("ag-detail-open");
+      returnWhereCameFrom();
+    });
+  }
+
+  // A group opened from another tab.
+  function openGroupFromHere(id) {
+    const from = adminCameFrom();
+    changeAdminScreen(() => {
+      if (!setAdminTab("groups")) return;
+      adminState.from = from;
+      openAdminGroup(id);
+    });
+  }
+
   function setAdminTab(tab) {
     const next = ADMIN_TABS.includes(tab) ? tab : "todo";
     if (adminState.section && !leaveSectionOk()) return false;
-    adminState.section = null;
-    adminState.page = null;
-    adminState.tab = next;
-    document.getElementById("admin-shell").classList.remove("ag-detail-open");
-    showAdminPanels();
-    document.getElementById("modal-admin-stats").scrollTop = 0;
+    if (!adminMoving) adminScroll.length = 0; // a tab always opens at its top
+    changeAdminScreen(() => {
+      adminState.section = null;
+      adminState.page = null;
+      adminState.from = null;
+      adminState.tab = next;
+      document.getElementById("admin-shell").classList.remove("ag-detail-open");
+      showAdminPanels();
+    });
     if (adminState.stats && (next === "todo" || next === "orders")) loadAdminInbox();
     if (next === "groups") loadAdminGroups();
     return true;
@@ -472,7 +578,8 @@
       const result = await adminFetch(`/api/admin/groups?${params}`);
       if (seq !== adminState.groupSeq || !adminState.unlocked) return;
       if (more) result.items = [...adminState.groups.items, ...result.items];
-      if (adminState.selectedGroup && !result.items.some((g) => g.id === adminState.selectedGroup.id)) {
+      // On the phone the open group fills the screen: dropping it left a page with no way back.
+      if (adminState.selectedGroup && !adminGroupOpen() && !result.items.some((g) => g.id === adminState.selectedGroup.id)) {
         adminState.detailSeq += 1;
         adminState.selectedGroup = null;
       }
@@ -560,7 +667,7 @@
       : Number(e.value) < 30 ? `Tặng ${Number(e.value)} ngày` : `Bật tay +${Number(e.value)} ngày`;
     const events = (g.pro_events || []).map((e) => `<div class="ag-history-row"><span>${dateShort(e.at)} · ${eventText(e)}</span></div>`).join("");
     const history = events + (g.pro_history || []).map((r) => `<div class="ag-history-row"><span>${dateShort(r.created_at)} · ${escapeHtml(r.plan_label || `Gói ${r.days} ngày`)}<small>${r.status === "done" ? "Đã nhận" : r.status === "contacted" ? "Đang chờ tiền" : r.status === "rejected" ? "Đã bỏ qua" : "Chờ xử lý"} ${vnd(r.price)}${r.transfer_note ? ` · ND ${escapeHtml(r.transfer_note)}` : ""}</small></span><span class="ag-history-price">${vnd(r.price)}</span></div>`).join("");
-    return `<button type="button" class="ag-back" data-group-back>‹ Nhóm</button>
+    return `<button type="button" class="ag-back" data-group-back>‹ ${escapeHtml(adminBackLabel("Nhóm"))}</button>
       <div class="ag-detail-head">${groupAvatar(g)}<div><h2>${escapeHtml(g.name)} <small class="ag-desktop-id">#${g.id}</small></h2><span class="ag-phone-meta ag-detail-id">Nhóm #${g.id} · </span>${groupTag(g, true)}</div></div>
       <div class="ag-facts">${facts.map(([label, value, type]) => `<div class="ag-fact ag-fact-${type}"><small>${label}</small><b>${value}</b></div>`).join("")}</div>
       ${groupSourceHtml(g)}
@@ -573,7 +680,10 @@
 
   async function openAdminGroup(id, push = true) {
     const seq = ++adminState.detailSeq;
-    if (push) document.getElementById("admin-shell").classList.add("ag-detail-open");
+    if (push) {
+      document.activeElement?.blur?.(); // the search box: put the keyboard away
+      changeAdminScreen(() => document.getElementById("admin-shell").classList.add("ag-detail-open"));
+    }
     const detail = document.getElementById("admin-group-detail");
     if (detail) detail.innerHTML = '<p class="ag-note" role="status">Đang tải nhóm…</p>';
     try {
@@ -585,10 +695,9 @@
       g.leader_state = leader;
       adminState.selectedGroup = g;
       renderAdminGroups();
-      if (push) document.getElementById("modal-admin-stats").scrollTop = 0;
     } catch (err) {
       if (seq === adminState.detailSeq) {
-        document.getElementById("admin-shell").classList.remove("ag-detail-open");
+        closeAdminGroup();
         if (err.status !== 401) showAdminError(err.message);
       }
     }
@@ -897,6 +1006,10 @@
 
   function openAdminPage(id) {
     if (!ADMIN_PAGES[id]) return;
+    changeAdminScreen(() => drawAdminPage(id));
+  }
+
+  function drawAdminPage(id) {
     adminState.page = id;
     adminState.tubeOpen = 0;
     if (id === "usage") loadFeatureUsage();
@@ -954,15 +1067,15 @@
       loadShopsAdmin();
     }
     renderAdminPage();
-    document.getElementById("modal-admin-stats").scrollTop = 0;
   }
 
   function closeAdminPage() {
     if (["pages", "courtphotos"].includes(adminState.page)) return openAdminPage("partners");
     if (adminState.page === "consents") return openAdminPage("data");
-    adminState.page = null;
-    renderAdminPage();
-    document.getElementById("modal-admin-stats").scrollTop = 0;
+    changeAdminScreen(() => {
+      adminState.page = null;
+      renderAdminPage();
+    });
   }
 
   function renderAdminPage() {
@@ -2990,7 +3103,7 @@
     const hit = (name) => e.target.closest(`[data-sp-${name}]`);
     let b;
     const draw = () => renderAdminPage();
-    if ((b = hit("group"))) return void (setAdminTab("groups") && openAdminGroup(b.dataset.spGroup));
+    if ((b = hit("group"))) return void openGroupFromHere(b.dataset.spGroup);
     if ((b = hit("tab"))) {
       adminState.spTab = b.dataset.spTab;
       adminState.spOpen = 0;
@@ -3257,8 +3370,7 @@
     if (redeemBtn) return closeRedemption(redeemBtn);
     const payReportOpen = e.target.closest("[data-pay-report-open]");
     if (payReportOpen) {
-      if (setAdminTab("groups")) openAdminGroup(payReportOpen.dataset.payReportOpen);
-      return;
+      return openGroupFromHere(payReportOpen.dataset.payReportOpen);
     }
     const payReportBtn = e.target.closest("[data-pay-report-dismiss]");
     if (payReportBtn) {
@@ -3899,7 +4011,7 @@
     const back = document.getElementById("btn-admin-section-back");
     if (back) {
       back.classList.toggle("hidden", !open);
-      back.textContent = `‹ ${adminState.tab === "settings" ? "Cài đặt" : "Nội dung"}`;
+      back.textContent = `‹ ${adminBackLabel("Cài đặt")}`;
     }
     document.getElementById("admin-section-bar")?.classList.toggle("hidden", !open || Boolean(open.extra));
     updateSectionBar();
@@ -3940,7 +4052,14 @@
     const def = sectionDef(id);
     if (!def) return false;
     if (adminState.section !== id && !leaveSectionOk()) return false;
+    changeAdminScreen(() => drawAdminSection(id));
+    return true;
+  }
+
+  function drawAdminSection(id) {
+    if (adminState.tab !== "settings") adminState.from = adminCameFrom();
     adminState.section = id;
+    adminState.page = null;
     if (id === "products") {
       loadAdvisorProducts();
       loadAdvisorImages();
@@ -3952,15 +4071,14 @@
     } else {
       renderConfigView();
     }
-    document.getElementById("admin-config-panel")?.scrollIntoView({ block: "start" });
-    return true;
   }
 
   function closeAdminSection() {
     if (!leaveSectionOk()) return;
-    adminState.section = null;
-    renderConfigView();
-    document.getElementById("admin-config-panel")?.scrollIntoView({ block: "start" });
+    changeAdminScreen(() => {
+      adminState.section = null;
+      if (!returnWhereCameFrom()) renderConfigView();
+    });
   }
 
   function adminJump(targetId) {
@@ -4614,8 +4732,7 @@
       const d = res.deleted || {};
       adminState.groupFind = { name: adminState.groupFind?.name || "", items: (adminState.groupFind?.items || []).filter((x) => x.id !== g.id) };
       adminState.selectedGroup = null;
-      adminState.detailSeq += 1;
-      document.getElementById("admin-shell").classList.remove("ag-detail-open");
+      closeAdminGroup();
       await Promise.all([loadAdminGroups(), loadAdminOverview(), loadAdminInbox()]);
       const out = document.getElementById("admin-group-find-result");
       if (out) out.innerHTML = `<p class="small" style="margin:0;">✓ Đã xoá nhóm “${escapeHtml(g.name)}” (#${Number(g.id)}): ${Number(d.sessions) || 0} buổi, ${Number(d.members) || 0} thành viên, ${Number(d.matches) || 0} trận.</p>`;
@@ -5673,6 +5790,8 @@
     const chip = document.getElementById("admin-session-chip");
     if (chip) chip.textContent = adminState.remember ? "Đã mở khóa · nhớ máy này 30 ngày" : "Đã mở khóa";
     setLockError("");
+    drawAdminBand();
+    syncAdminLayers(); // Back may have been pressed on the lock screen
   }
 
   function clearAdminData() {
@@ -5685,6 +5804,8 @@
       loadedTip: null,
       tab: "todo",
       section: null,
+      page: null,
+      from: null,
       adRequests: null,
       pro: null,
       redemptions: null,
@@ -5698,6 +5819,8 @@
     });
     document.getElementById("admin-todo-badge")?.classList.add("hidden");
     document.getElementById("admin-group-search").value = "";
+    document.getElementById("admin-shell")?.classList.remove("ag-detail-open");
+    adminScroll.length = 0;
     showAdminPanels();
     showAdminError("");
     document.getElementById("admin-shell")?.classList.add("hidden");
@@ -5820,21 +5943,25 @@
   }
 
   // Phone: once the big title has scrolled under the top band, a small copy shows in the band.
+  function drawAdminBand() {
+    const title = document.getElementById("admin-title");
+    if (!title) return;
+    const box = title.getBoundingClientRect(); // no height = hidden (a group is open): not scrolled away
+    const past = box.height > 0 && box.bottom < document.getElementById("modal-admin-stats").getBoundingClientRect().top + 30;
+    if (past) document.getElementById("admin-title-mini").textContent = title.textContent;
+    document.getElementById("admin-shell").classList.toggle("ag-scrolled", past);
+  }
+
   function bindAdminTitleBand() {
     const page = document.getElementById("modal-admin-stats");
-    const shell = document.getElementById("admin-shell");
-    if (!page || !shell || page.dataset.titleBand) return;
+    if (!page || page.dataset.titleBand) return;
     page.dataset.titleBand = "1";
     let raf = 0;
     page.addEventListener("scroll", () => {
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        const title = document.getElementById("admin-title");
-        if (!title) return;
-        const past = title.getBoundingClientRect().bottom < page.getBoundingClientRect().top + 30;
-        if (past) document.getElementById("admin-title-mini").textContent = title.textContent;
-        shell.classList.toggle("ag-scrolled", past);
+        drawAdminBand();
       });
     }, { passive: true });
   }
@@ -5883,11 +6010,7 @@
       if (e.target.closest("[data-group-more]")) { e.target.closest("button").disabled = true; return loadAdminGroups(true); }
       const open = e.target.closest("[data-group-open]");
       if (open) return openAdminGroup(open.dataset.groupOpen);
-      if (e.target.closest("[data-group-back]")) {
-        adminState.detailSeq += 1;
-        shell.classList.remove("ag-detail-open");
-        return;
-      }
+      if (e.target.closest("[data-group-back]")) return closeAdminGroup();
       const lead = e.target.closest("[data-group-leader]");
       if (lead) return giveGroupLeader(lead);
       const del = e.target.closest("[data-group-delete]");
@@ -5936,7 +6059,7 @@
         e.preventDefault();
         if (setAdminTab("groups")) document.getElementById("admin-group-search").focus();
       }
-      if (adminState.unlocked && e.key === "Escape") shell.classList.remove("ag-detail-open");
+      if (adminState.unlocked && e.key === "Escape" && adminGroupOpen()) closeAdminGroup();
     });
   }
 
@@ -6007,5 +6130,5 @@
   buildAdminShell();
   bindAdminEvents();
   bindAdminDirectoryEvents();
-  window.SmashAdmin = { open: openAdmin };
+  window.SmashAdmin = { open: openAdmin, depth: adminDepth, stepBack: adminStepBack };
 })();

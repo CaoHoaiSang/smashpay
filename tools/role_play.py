@@ -355,7 +355,115 @@ def tong_ket(browser, base):
     return [boss, lan, nobody]
 
 
-STORIES = {"hoi_ai": hoi_ai, "thu_quy": thu_quy, "ca_buoi": ca_buoi, "tong_ket": tong_ket}
+def quan_tri(browser, base):
+    """The site owner on /quan-tri: Back (and the iPhone edge swipe, which is Back) goes one screen
+    up, to where it was left, and nothing covers the top of the screen it returns to."""
+    import httpx
+
+    import database
+
+    boss, ids = new_group(base)
+    con = database.get_connection()
+    row = dict(con.execute("SELECT * FROM groups").fetchone())
+    for i in range(40):
+        copy = {**row, "id": 100 + i, "name": f"Nhóm thử {i:02d}", "invite_code": f"RP{i:04d}", "owner_code": f"RPOWN{i:05d}"}
+        copy.update({k: f"{k[:3]}{i:05d}" for k in ("ref_code",) if copy.get(k)})
+        con.execute(f"INSERT INTO groups ({','.join(copy)}) VALUES ({','.join('?' * len(copy))})", list(copy.values()))
+    con.commit()
+    con.close()
+    link = boss.call("POST", f"/api/sessions/{evening(boss, ids, {'Hoàng': 300000})}/pay-link")
+    httpx.put(base + "/api/admin/monetization", headers={"X-Admin-Key": os.environ["SMASHPAY_ADMIN_KEY"]}, json={"features": {"support_chat": True}}).raise_for_status()
+    boss.call("POST", "/api/support/tickets", json={"kind": "scam", "text": f"Trang này lạ {base}/?tra={link.get('token') or link.get('pay_token')}"})
+
+    me = Phone(base, "Chủ web")
+    me.http.post("/api/admin/session", json={"key": os.environ["SMASHPAY_ADMIN_KEY"], "remember": True}).raise_for_status()
+    page = me.open(browser, "/quan-tri")
+    asked = []
+    page.on("dialog", lambda d: (asked.append(d.message), d.dismiss() if len(asked) == 1 else d.accept()))
+    page.wait_for_selector("#admin-shell:not(.hidden) .ag-job")
+    pane = "document.getElementById('modal-admin-stats')"
+
+    def scroll(y):
+        page.evaluate(f"{pane}.scrollTop = {y}")
+        time.sleep(0.25)
+
+    def js_tap(selector, nth=0, wait=0.7):
+        page.evaluate("([s, n]) => document.querySelectorAll(s)[n].click()", [selector, nth])
+        time.sleep(wait)
+
+    def back():
+        page.go_back(wait_until="commit")
+        page.wait_for_timeout(600)  # not sleep(): a question on screen is answered while waiting
+
+    def now():
+        return page.evaluate(
+            "() => { const t = document.getElementById('admin-title').getBoundingClientRect(), b = document.querySelector('.ag-topband').getBoundingClientRect();"
+            f" return {{ y: Math.round({pane}.scrollTop), title: document.getElementById('admin-title').textContent, height: t.height,"
+            " clear: t.height > 0 && t.top >= b.bottom - 4, layers: backNav.layers.length, group: document.getElementById('admin-shell').classList.contains('ag-detail-open') } }"
+        )
+
+    me.tap("[data-admin-tab=groups]", 1)
+    page.fill("#admin-group-search", "thử 07")
+    page.wait_for_function("document.querySelectorAll('[data-group-open]').length === 1")
+    for how in ("nút ‹ Nhóm", "vuốt / Back"):
+        js_tap("[data-group-open]")
+        scroll(9999)
+        scroll(0)  # the ‹ is at the top, so people scroll back up to it
+        js_tap("[data-group-back]") if how.startswith("nút") else back()
+        s = now()
+        check(f"xem một nhóm rồi về bằng {how}: tên trang không bị che", s["clear"] and not s["group"] and s["layers"] == 0, str(s))
+    page.fill("#admin-group-search", "")
+    page.wait_for_function("document.querySelectorAll('[data-group-open]').length > 30")
+    scroll(700)
+    js_tap("[data-group-open]", 14)
+    check("mở một nhóm giữa danh sách thì thấy từ đầu nhóm đó", now()["y"] == 0)
+    scroll(200)
+    back()
+    check("về đúng chỗ đang xem trong danh sách", now()["y"] == 700, str(now()))
+
+    js_tap("[data-group-open]", 3)
+    js_tap("[data-pro-activate='30']")  # the first question is answered no
+    me.tap("#admin-group-detail [data-pro-activate='30']", 1.5)
+    s = now()
+    check("bấm + 1 tháng xong vẫn ở nhóm đó, còn nút về", s["group"] and page.locator("#admin-group-detail [data-group-back]").is_visible(), str(s))
+    back()
+
+    me.tap("[data-admin-tab=settings]", 0.8)
+    scroll(300)
+    js_tap("[data-admin-open=social]")
+    s = now()
+    check("mở một mục Cài đặt: tên trang và nút về không bị che", s["clear"] and s["layers"] == 1, str(s))
+    page.locator("#admin-sec-social input[type=url]").first.fill("https://www.tiktok.com/@thu")
+    asked.clear()
+    back()
+    s = now()
+    check("còn thay đổi chưa lưu, trả lời Không: vẫn ở mục đó", len(asked) == 1 and s["layers"] == 1 and page.locator("#admin-sec-social").is_visible(), str((asked, s)))
+    back()
+    s = now()
+    check("vuốt lần nữa, trả lời Có: về danh sách, đúng chỗ cũ", len(asked) == 2 and s["layers"] == 0 and s["y"] == 300, str((asked, s)))
+
+    me.tap("[data-admin-tab=todo]", 1.2)
+    page.wait_for_selector("[data-admin-page=support]")
+    js_tap("[data-admin-page=support]", wait=1.2)
+    js_tap("[data-sp-group]", wait=1.2)
+    check("nhóm mở từ Hỗ trợ có nút ‹ Hỗ trợ", me.text("[data-group-back]") == "‹ Hỗ trợ", me.text("[data-group-back]"))
+    back()
+    check("vuốt về lại Hỗ trợ", now()["title"] == "Hỗ trợ" and now()["layers"] == 1, str(now()))
+    back()
+    check("vuốt nữa về Hôm nay", now()["title"] == "Hôm nay" and now()["layers"] == 0, str(now()))
+    jump = page.locator("[data-admin-jump]")
+    if jump.count():
+        js_tap("[data-admin-jump]", wait=1.2)
+        check("việc mở từ Hôm nay có nút ‹ Hôm nay", me.text("#btn-admin-section-back") == "‹ Hôm nay", me.text("#btn-admin-section-back"))
+        back()
+        check("vuốt về lại Hôm nay", now()["title"] == "Hôm nay" and now()["layers"] == 0, str(now()))
+    js_tap("[data-admin-page=support]")
+    me.tap("[data-admin-tab=stats]", 0.8)
+    check("bấm sang tab khác thì không còn trang nào ở dưới", now()["layers"] == 0 and page.evaluate("(history.state || {}).spDepth || 0") == 0, str(now()))
+    return [me]
+
+
+STORIES = {"hoi_ai": hoi_ai, "thu_quy": thu_quy, "ca_buoi": ca_buoi, "tong_ket": tong_ket, "quan_tri": quan_tri}
 
 
 def play(name, port):
