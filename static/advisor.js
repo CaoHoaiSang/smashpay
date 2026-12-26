@@ -618,26 +618,33 @@
   }
 
   function openZoom(p) {
+    if (!hasPhoto(p)) return;
+    const big = typeof p.image.big === "string" && p.image.big.startsWith("/api/advisor/images/") ? p.image.big : "";
+    zoomPhoto({ name: displayName(p.brand, p.model), credit: p.image.credit || `Ảnh: ${p.brand || "hãng"}`, src: p.image.src, big });
+    trackMonetizationEvent("advisor_open", "zoom");
+  }
+
+  // Also for the listings the site owner looks at (admin.js → Link TikTok Shop).
+  function zoomPhoto({ name, credit, src, big }) {
     const z = zoomParts();
-    if (!z || !hasPhoto(p) || typeof window.openModal !== "function") return;
+    if (!z || typeof window.openModal !== "function") return;
     bindZoom();
     Object.assign(zoom, { s: 1, x: 0, y: 0, pinch: null, moved: false, tapAt: 0 });
     zoom.pointers.clear();
-    z.box.querySelector(".ph-name").textContent = displayName(p.brand, p.model);
-    z.box.querySelector(".ph-credit").textContent = p.image.credit || `Ảnh: ${p.brand || "hãng"}`;
+    z.box.querySelector(".ph-name").textContent = name;
+    z.box.querySelector(".ph-credit").textContent = credit;
     z.img.onload = zoomDraw;
-    z.img.src = p.image.src;
-    const big = typeof p.image.big === "string" && p.image.big.startsWith("/api/advisor/images/") ? p.image.big : "";
+    z.img.referrerPolicy = "no-referrer";
+    z.img.src = src;
     if (big) {
       const next = new Image();
       next.onload = () => {
-        if (z.img.src.endsWith(p.image.src)) z.img.src = big; // still the same product
+        if (z.img.src.endsWith(src)) z.img.src = big; // still the same product
       };
       next.src = big;
     }
     window.openModal("modal-photo");
     zoomDraw();
-    trackMonetizationEvent("advisor_open", "zoom");
   }
 
   // Whose photo it is and a link to its page; without a photo, a tap away on Google Images.
@@ -2055,5 +2062,5 @@
     }
   }
 
-  window.SmashAdvisor = { open, leave, place, openProduct, answers: () => ({ ...adv.answers }) };
+  window.SmashAdvisor = { open, leave, place, openProduct, zoomPhoto, answers: () => ({ ...adv.answers }) };
 })();

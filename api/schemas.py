@@ -358,12 +358,19 @@ class AdvisorTikTokLinkIn(BaseModel):
 class AdvisorTikTokDecisionIn(BaseModel):
     """/quan-tri → Link TikTok Shop → hàng chờ: the site owner's one tap on a listing the app found."""
 
-    action: Literal["approve", "reject"]
+    action: Literal["approve", "reject", "keep"]
     trust_shop: bool = False
 
 
+class AdvisorTikTokShopIn(BaseModel):
+    """/quan-tri → Link TikTok Shop (mẫu HT1): one answer for a whole TikTok shop."""
+
+    shop: str = Field(min_length=1, max_length=120)
+    action: Literal["trust", "block", "undo"]
+
+
 class AdvisorTikTokSettingsIn(BaseModel):
-    auto_approve: Optional[bool] = None
+    search: Optional[bool] = None
     trusted_shops: Optional[List[str]] = Field(default=None, max_length=100)
 
 
