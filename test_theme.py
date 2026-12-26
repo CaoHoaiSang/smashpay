@@ -108,6 +108,11 @@ class ConverterTests(unittest.TestCase):
         rgba = re.findall(r"rgba\((\d+), (\d+), (\d+)", out)
         self.assertTrue(rgba)
         self.assertTrue(all(int(r) + int(g) + int(b) > 450 for r, g, b in rgba))
+        # "background:" would reset the clip: a coloured block instead of the letters (26/12/2026)
+        self.assertNotRegex(out, r"(?<![-\w])background\s*:")
+
+    def test_the_group_entry_card_starts_below_the_top_bar(self):
+        self.assertRegex(THEME, r"\.group-gate \{[^}]*padding-top: calc\(var\(--topbar-h")
 
     def test_media_queries_are_kept_and_keyframes_skipped(self):
         css = "@media (max-width: 768px) { .d { color: #0f172a; } } @keyframes k { from { color: #000; } }"

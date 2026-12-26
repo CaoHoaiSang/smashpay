@@ -9281,3 +9281,8 @@ body.page-scrolled #recap-page-title { opacity: 0; }
   .recap-page { max-width: 560px; margin: 0 auto; }
 }
 @media (prefers-reduced-motion: reduce) { .rk-wait i { animation: none; } }
+
+/* Màn vào nhóm (26/12/2026, chủ web báo): the card starts below the page's top bar, which used to
+   lie over its first lines, and the login box keeps its distance from the text above it. */
+.group-gate { padding-top: calc(var(--topbar-h, 56px) + 10px) !important; }
+.group-gate-card .gate-login-box { margin-top: 14px; }
