@@ -179,6 +179,52 @@ def commission_percent(comm: Any, price: int) -> float:
     return round(rate / 100 if rate >= 100 else rate if rate >= 1 else rate * 100, 2)
 
 
+def commission_known(comm: Any) -> bool:
+    """ACCESSTRADE wrote a rate or an amount, so 0 means "pays nothing" and not "could not read"."""
+    return isinstance(comm, dict) and any(str(comm.get(k) if comm.get(k) is not None else "").strip() for k in ("rate", "amount"))
+
+
+# ---------- what is not worth the site owner's time (26/12/2026) ----------
+SKIP_LABEL = {
+    "unsold": "Chưa bán cái nào",
+    "no_commission": "Không có hoa hồng",
+    "out_of_stock": "Hết hàng",
+    "no_shop": "Không rõ tên shop",
+}
+
+
+def skip_reason(cand: Dict[str, Any]) -> str:
+    """Why the app does not even ask about this listing ('' = ask)."""
+    if not cand.get("shop"):
+        return "no_shop"
+    if not cand.get("in_stock"):
+        return "out_of_stock"
+    if cand.get("sold") == 0:
+        return "unsold"
+    if cand.get("comm_known") and not cand.get("commission"):
+        return "no_commission"
+    return ""
+
+
+PRICE_NOTE_PERCENT = 10
+
+
+def price_note(ref: Optional[Tuple[int, int]], price: int) -> Dict[str, str]:
+    """The price beside the reference one, in words. The hard limits are price_check's."""
+    if not ref or price <= 0:
+        return {"tone": "", "text": "Chưa có giá tham khảo để so"}
+    lo, hi = ref
+    if price < lo:
+        n = round((lo - price) / lo * 100)
+        if n >= PRICE_NOTE_PERCENT:
+            return {"tone": "warn", "text": f"Rẻ hơn giá tham khảo {n}%, coi chừng hàng giả"}
+    if price > hi:
+        n = round((price - hi) / hi * 100)
+        if n >= PRICE_NOTE_PERCENT:
+            return {"tone": "warn", "text": f"Đắt hơn giá tham khảo {n}%"}
+    return {"tone": "ok", "text": "Đúng tầm giá"}
+
+
 def normalize(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """One product of ACCESSTRADE's TikTok Shop search, in our words. None when unusable."""
     if not isinstance(raw, dict):
@@ -206,6 +252,7 @@ def normalize(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "price_min": amount(sale, "minimum_amount"),
         "price_max": amount(sale, "maximum_amount"),
         "commission": commission_percent(raw.get("commission"), amount(sale, "minimum_amount")),
+        "comm_known": commission_known(raw.get("commission")),
         "in_stock": bool(raw.get("has_inventory")),
         "sold": int(sold) if isinstance(sold, (int, float)) else None,
         "image": image[:600] if image.startswith("https://") else "",

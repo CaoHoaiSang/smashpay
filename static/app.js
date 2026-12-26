@@ -1847,6 +1847,7 @@ function layerIsOpen(layer) {
   if (layer.kind === "recap") return recapPage.open;
   if (layer.kind === "advisor") return Boolean(advisorPage.visit);
   if (layer.kind === "mdpage") return Boolean(window.SmashData?.deeper());
+  if (layer.kind === "admin") return Boolean(window.SmashAdmin?.depth());
   return false;
 }
 
@@ -1930,6 +1931,7 @@ function closeLayerFromHistory(layer) {
   else if (layer.kind === "recap") closeRecapPage(true);
   else if (layer.kind === "advisor") returnFromAdvisor(true);
   else if (layer.kind === "mdpage") window.SmashData?.stepBack(true);
+  else if (layer.kind === "admin") window.SmashAdmin?.stepBack();
 }
 
 window.addEventListener("popstate", (e) => {

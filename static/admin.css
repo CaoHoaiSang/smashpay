@@ -268,6 +268,7 @@ html[data-theme="dark"] #admin-shell .ag-primary, html[data-theme="dark"] #admin
 #admin-shell .ag-topband { display: none; }
 @media (max-width: 768px), ((orientation: landscape) and (max-height: 550px)) {
   #admin-shell .ag-main { padding-top: calc(env(safe-area-inset-top,0px) + 6px); padding-bottom: calc(var(--tabbar-gap, 12px) + 100px); }
+  #modal-admin-stats.admin-page { scroll-padding-top: calc(env(safe-area-inset-top,0px) + 58px); } /* scrollIntoView stops below the band */
   #admin-shell .ag-topband {
     display: flex; align-items: flex-end; justify-content: center; position: fixed; top: 0; left: 0; right: 0; z-index: 5;
     height: calc(env(safe-area-inset-top,0px) + 14px); padding: 0 60px 11px; pointer-events: none;
@@ -378,23 +379,69 @@ html[data-theme="dark"] #admin-shell .ag-job-ico.is-amber { background: rgba(251
 .ag-tt-edit { padding: 2px 12px 12px; }
 .ag-tt-edit .form-group { margin: 0 0 8px; }
 .ag-tt-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 12px; background: var(--warn-bg, #fff4d6); color: #92600a; font-size: 12.5px; line-height: 1.4; }
-.ag-tt-auto { gap: 6px; }
-.ag-tt-auto code { font-size: 11.5px; }
-.ag-tt-trust summary { cursor: pointer; font-weight: 750; }
-.ag-tt-trust textarea { width: 100%; min-height: 84px; border-radius: 12px; }
 .ag-tt-text small + b + small { margin-top: 1px; }
-.ag-ttq-list { display: flex; flex-direction: column; gap: 10px; margin: 0 0 14px; }
-.ag-ttq { padding: 12px 14px; border-radius: 18px; background: var(--group, #fff); box-shadow: inset 0 0 0 1px var(--hair, rgba(0,0,0,.08)); }
-.ag-ttq-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ag-ttq-head strong { flex: 1; min-width: 0; font-size: 15px; font-weight: 800; }
-.ag-ttq-badge { padding: 2px 8px; border-radius: 999px; background: var(--mint-bg); color: var(--mint-text); font-size: 11.5px; font-weight: 800; }
-.ag-ttq-body { display: flex; gap: 10px; margin: 8px 0 0; }
-.ag-ttq-img { flex: none; width: 72px; height: 72px; border-radius: 12px; overflow: hidden; background: #fff; }
-.ag-ttq-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.ag-ttq-text { flex: 1; min-width: 0; }
-.ag-ttq-title { margin: 0 0 2px; font-size: 13.5px; font-weight: 700; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.ag-ttq .admin-check { display: block; margin: 4px 0 8px; font-size: 13px; }
 .ag-tt-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Link TikTok Shop: one question per shop (26/12/2026, mẫu HT1–HT5) */
+#admin-shell .admin-config-section.is-plain { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+#admin-tiktok-box > .tq-lead:first-child, #admin-tiktok-box > .ag-products-tabs:first-child { margin-top: 14px !important; }
+#admin-shell .tq-pic.is-lost { opacity: 1; }
+#admin-shell .tq-lead { margin: 0 6px 9px; font-size: 13.5px; line-height: 1.45; color: var(--text-2); font-weight: 500; }
+#admin-shell .tq-shop { position: relative; }
+#admin-shell .tq-list > * + *::before { content: ""; position: absolute; left: 62px; right: 0; top: 0; height: 1px; background: var(--hair); }
+#admin-shell .tq-shop .ag-job-text b { font-size: 15.5px; overflow-wrap: anywhere; }
+#admin-shell .tq-down { flex: none; width: 9px; height: 9px; border-right: 2.2px solid var(--ag-muted); border-bottom: 2.2px solid var(--ag-muted); transform: rotate(45deg); margin: 0 4px 4px 0; }
+#admin-shell .tq-down.is-up { transform: rotate(-135deg); margin: 4px 4px 0 0; }
+#admin-shell .tq-go { flex: none; width: 9px; height: 9px; border-right: 2.2px solid var(--ag-muted); border-top: 2.2px solid var(--ag-muted); transform: rotate(45deg); margin-right: 5px; }
+#admin-shell .tq-body { padding: 0 14px 14px; }
+#admin-shell .tq-item { display: flex; gap: 12px; padding: 0 0 12px; align-items: flex-start; }
+#admin-shell .tq-item + .tq-item { border-top: 1px solid var(--hair); padding-top: 12px; }
+#admin-shell .tq-pic { position: relative; flex: none; display: grid; place-items: center; width: 76px; height: 76px; padding: 0; border: 0; border-radius: 16px; overflow: hidden; background: #fff; cursor: zoom-in; }
+#admin-shell .tq-pic::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(15, 40, 35, .1); }
+#admin-shell .tq-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#admin-shell span.tq-pic, #admin-shell .tq-pic.is-lost { cursor: default; }
+#admin-shell .tq-pic .ico, #admin-shell .tq-pic.is-lost img { width: 46px; height: 46px; object-fit: contain; }
+#admin-shell .tq-pic.is-lost i { display: none; }
+#admin-shell .tq-pic i { position: absolute; right: 4px; bottom: 4px; width: 22px; height: 22px; border-radius: 50%; background: rgba(15, 40, 35, .72); display: grid; place-items: center; }
+#admin-shell .tq-pic i svg { width: 12px; height: 12px; }
+#admin-shell .tq-text { min-width: 0; }
+#admin-shell .tq-item b { display: block; font-size: 15px; font-weight: 700; line-height: 1.3; }
+#admin-shell .tq-price { margin-top: 2px; font-size: 15px; font-weight: 750; color: var(--text); }
+#admin-shell .tq-item small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 550; line-height: 1.45; color: var(--text-2); }
+#admin-shell .tq-note { display: inline-block; margin-top: 5px; font-size: 12.5px; font-weight: 650; line-height: 1.35; color: var(--text-2); }
+#admin-shell .tq-note.is-ok, #admin-shell .tq-note.is-warn { padding: 4px 10px; border-radius: 12px; }
+#admin-shell .tq-note.is-ok { background: var(--mint-bg); color: var(--mint-text); }
+#admin-shell .tq-note.is-warn { background: #fff1cf; color: #7a5200; }
+html[data-theme="dark"] #admin-shell .tq-note.is-warn { background: rgba(251, 191, 36, .16); color: #ffd98a; }
+#admin-shell .tq-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 2px; }
+#admin-shell .tq-acts .ag-pill { min-height: 46px; font-size: 15px; }
+#admin-shell .tq-link { display: flex; align-items: center; gap: 8px; width: 100%; margin: 12px 0 0; padding: 10px 0 0; border: 0; border-top: 1px solid var(--hair); background: none; font: inherit; font-size: 14px; font-weight: 650; color: var(--accent-text); text-align: left; text-decoration: none; }
+#admin-shell .tq-link .tq-go, #admin-shell .tq-link .tq-down { margin-left: auto; border-color: var(--accent-text); }
+#admin-shell .tq-link.is-more { margin: 0; padding: 12px 14px; }
+#admin-shell .tq-check { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--mint-bg); color: var(--mint-text); font-size: 17px; font-weight: 800; }
+#admin-shell .tq-back { flex: none; min-height: 36px; padding: 0 4px; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 700; color: var(--accent-text); }
+#admin-shell .tq-done .ag-job-text b { overflow-wrap: anywhere; }
+#admin-shell .tq-group { margin: 0; padding: 12px 14px 2px; border-top: 1px solid var(--hair); font-size: 12.5px; font-weight: 700; color: var(--text-2); }
+#admin-shell .tq-skip { padding: 10px 14px; }
+#admin-shell .ag-jobs > .tq-skip + .tq-skip::before { left: 14px; }
+#admin-shell .ag-jobs > .tq-group + .tq-skip::before { display: none; }
+#admin-shell .tq-skip .ag-job-text b { font-size: 14.5px; font-weight: 650; }
+#admin-shell .tq-err { margin: 8px 14px 0; font-size: 12.5px; }
+#admin-shell .tq-foot-act { display: flex; justify-content: center; margin: 14px 0 0; }
+#admin-shell .tq-add { display: flex; gap: 8px; margin: 14px 0 0; }
+#admin-shell .tq-add input { flex: 1; min-width: 0; min-height: 44px; margin: 0; border-radius: 999px; padding: 0 16px; }
+#admin-shell .tq-add .ag-pill { min-height: 44px; padding: 0 18px; }
+#admin-shell .tq-two { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 18px; align-items: start; max-width: 1040px; }
+#admin-shell .tq-shop.is-sel { background: var(--chip, rgba(15, 40, 35, .05)); }
+#admin-shell .tq-panel { position: sticky; top: 18px; padding: 18px; border-radius: 22px; background: var(--ag-group); box-shadow: var(--glass-shadow); }
+#admin-shell .tq-panel h2 { margin: 0 0 2px; font-size: 19px; font-weight: 800; overflow-wrap: anywhere; }
+#admin-shell .tq-panel h2::after { display: none; }
+#admin-shell .tq-panel .tq-lead { margin: 0 0 12px; }
+#admin-shell .tq-qr { display: flex; gap: 14px; align-items: center; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hair); }
+#admin-shell .tq-code { flex: none; width: 112px; height: 112px; padding: 6px; border-radius: 16px; background: #fff; box-shadow: inset 0 0 0 1px rgba(15, 40, 35, .1); }
+#admin-shell .tq-code svg { width: 100%; height: 100%; display: block; }
+#admin-shell .tq-qr p { margin: 0; font-size: 13.5px; font-weight: 550; line-height: 1.45; color: var(--text-2); }
+@media (min-width: 769px) and (max-width: 1100px) { #admin-shell .tq-two { grid-template-columns: minmax(0, 1fr) 320px; } }
 
 /* Trang con Đổi ống cầu / Tính năng đang dùng (19/12/2026, mẫu D1, D4) */
 #admin-shell .ag-pageback { display: inline-flex; align-items: center; gap: 4px; font-size: 16px; font-weight: 650; color: var(--accent-text); margin: 2px 2px 0; background: none; border: 0; padding: 0; min-height: 0; }
@@ -493,7 +540,7 @@ html[data-theme="dark"] .ag-cph-why button { background: rgba(255, 255, 255, 0.0
 #admin-shell .ag-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2); transition: left .2s ease; }
 #admin-shell .ag-switch.is-on { background: var(--accent); }
 #admin-shell .ag-switch.is-on::after { left: 22px; }
-html[data-theme="dark"] #admin-shell .ag-switch { background: rgba(255, 255, 255, 0.16); }
+html[data-theme="dark"] #admin-shell .ag-switch:not(.is-on) { background: rgba(255, 255, 255, 0.16); }
 #admin-shell .ag-pt .ag-chips { margin-top: 12px; }
 #admin-shell .ag-checks li small { display: block; font-size: 12px; color: var(--text-2); margin-top: 1px; }
 #admin-shell .ag-checks li.g { color: var(--text-2); }

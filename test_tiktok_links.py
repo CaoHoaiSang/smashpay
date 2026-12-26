@@ -531,3 +531,135 @@ def test_accesstrade_v6_links_carry_the_shop_address_in_base64():
     for bad in ("https://go.isclix.com/x", "http://go.isclix.com/x?u={url}", "https://a.vn/{url}{url_b64}"):
         with pytest.raises(ValueError):
             _normalize_advisor({"link_template": bad}, strict=True)
+
+
+# ---------- 26/12/2026: one question per shop (mẫu HT1–HT5) ----------
+
+def _shops(view):
+    return {s["shop"]: s for s in view["shops"]}
+
+
+def _view(client):
+    return client.get("/api/admin/advisor-tiktok", headers=ADMIN).json()
+
+
+def _answer(client, shop, action):
+    res = client.post("/api/admin/advisor-tiktok/shops", headers=ADMIN, json={"shop": shop, "action": action})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _two_shops(at):
+    a, b = _racket("Astrox 77 Play"), _racket("Astrox 01 Ability")
+    at.listings[_keywords(a)] = [
+        _listing("331", "Vợt cầu lông Yonex Astrox 77 Play màu đỏ", "Shop Lạ", 1100000, sold=9),
+        _listing("332", "Vợt cầu lông Yonex Astrox 77 Play màu xanh", "Shop Lạ", 1100000, sold=7),
+        _listing("333", "Vợt cầu lông Yonex Astrox 77 Play", "Shop Khác", 1500000, sold=3),
+        _listing("334", "Vợt cầu lông Yonex Astrox 77 Play", "Shop Chưa Bán", 1100000, sold=0),
+    ]
+    at.listings[_keywords(b)] = [_listing("441", "Vợt cầu lông Yonex Astrox 01 Ability", "Shop Lạ", 950000, sold=2)]
+    feedtt.run_once()
+    return a, b
+
+
+def test_the_queue_asks_once_per_shop_and_skips_what_nobody_bought(at, client):
+    _two_shops(at)
+    view = _view(client)
+    assert [s["shop"] for s in view["shops"]] == ["Shop Lạ", "Shop Khác"]  # best selling first
+    mine = _shops(view)["Shop Lạ"]
+    assert mine["sold"] == 11 and sorted(i["name"] for i in mine["items"]) == ["Yonex Astrox 01 Ability", "Yonex Astrox 77 Play"]
+    assert mine["items"][0]["image"].startswith("https://")  # the seller's own photo, for the site owner only
+    assert _shops(view)["Shop Khác"]["items"][0]["note"]["tone"] == "warn"
+    assert [(g["why"], [i["shop"] for i in g["items"]]) for g in view["skipped"]] == [("unsold", ["Shop Chưa Bán"])]
+    assert client.get("/api/admin/stats", headers=ADMIN).json()["config_status"]["tiktok_links"]["queue"] == 2
+    # "Xem lại": the skipped one is asked about like the others
+    again = client.post(f"/api/admin/advisor-tiktok/candidates/{view['skipped'][0]['items'][0]['id']}", headers=ADMIN, json={"action": "keep"}).json()
+    assert "Shop Chưa Bán" in _shops(again) and not again["skipped"]
+
+
+def test_trusting_a_shop_then_undoing_it(at, client):
+    a, b = _two_shops(at)
+    out = _answer(client, "Shop Lạ", "trust")
+    assert out["answer"] == {"added": 2, "later": 0} and "Shop Lạ" in out["auto"]["trusted_shops"]
+    assert "Shop Lạ" not in _shops(out)
+    with db_cursor() as cur:
+        rows = tt.all_rows(cur)
+        assert rows[tt.catalog_key(a)]["product_id"] == "331" and rows[tt.catalog_key(b)]["source"] == "auto"
+    back = _answer(client, "Shop Lạ", "undo")
+    assert "Shop Lạ" in _shops(back) and "Shop Lạ" not in back["auto"]["trusted_shops"]
+    with db_cursor() as cur:
+        assert tt.catalog_key(a) not in tt.live_links(cur) and tt.catalog_key(b) not in tt.live_links(cur)
+
+
+def test_a_yes_when_the_days_calls_are_used_up_goes_up_the_next_night(at, client, monkeypatch):
+    a, _b = _two_shops(at)
+
+    def used_up(*_a, **_k):
+        raise feedtt.StopToday("đã dùng hết lượt gọi hôm nay")
+
+    monkeypatch.setattr(feedtt, "_request", used_up)
+    out = _answer(client, "Shop Lạ", "trust")
+    assert out["answer"] == {"added": 0, "later": 2} and "Shop Lạ" not in _shops(out)
+    monkeypatch.setattr(feedtt, "_request", at)
+    assert feedtt.run_once()["auto"] == 2
+    with db_cursor() as cur:
+        assert tt.catalog_key(a) in tt.live_links(cur)
+
+
+def test_a_refused_shop_is_not_proposed_again_until_it_is_taken_back(at, client):
+    _two_shops(at)
+    out = _answer(client, "Shop Lạ", "block")
+    assert "Shop Lạ" not in _shops(out) and out["auto"]["blocked_shops"] == ["Shop Lạ"]
+    with db_cursor() as cur:
+        st = feedtt._read_state(cur)
+        st["searched"] = {}
+        feedtt._write_state(cur, st)
+        cur.execute("DELETE FROM advisor_tiktok_candidates WHERE answered = ''")
+    at.listings[_keywords(_racket("Astrox 01 Ability"))] = [_listing("442", "Vợt cầu lông Yonex Astrox 01 Ability", "SHOP LA", 950000, sold=8)]
+    feedtt.run_once()
+    assert not any(feedtt.shop_key(n) == "shopla" for n in _shops(_view(client)))
+    back = _answer(client, "Shop Lạ", "undo")
+    assert back["auto"]["blocked_shops"] == [] and "Shop Lạ" in _shops(back)
+
+
+def test_rows_of_the_first_reader_are_read_again_the_next_night(at, client):
+    """25/12/2026: the first run wrote commission 0 for listings that pay 6%."""
+    a, _b = _two_shops(at)
+    with db_cursor() as cur:
+        cur.execute("UPDATE advisor_tiktok_candidates SET read_v = 0, comm_known = 0, commission = 0")
+    old = _shops(_view(client))["Shop Lạ"]["items"]
+    assert all(i["commission"] is None for i in old)  # "chưa rõ", never "không có hoa hồng"
+    summary = feedtt.run_once()
+    assert summary["searched"] >= 2
+    assert all(i["commission"] for i in _shops(_view(client))["Shop Lạ"]["items"])
+    assert feedtt.run_once()["searched"] == 0  # once is enough
+
+
+def test_no_commission_is_only_said_when_accesstrade_said_it():
+    base = _listing("1", "Vợt", "Shop", 1000000)
+    paid, zero, silent = dict(base), dict(base), dict(base)
+    zero["commission"] = {"rate": "0", "amount": "0"}
+    silent["commission"] = {}
+    assert [tm.skip_reason(tm.normalize(x)) for x in (paid, zero, silent)] == ["", "no_commission", ""]
+
+
+def test_the_price_note_speaks_only_when_it_matters():
+    ref = (1000000, 1260000)
+    assert tm.price_note(ref, 1292620)["text"] == "Đúng tầm giá"
+    assert tm.price_note((2750000, 2750000), 1842500) == {"tone": "warn", "text": "Rẻ hơn giá tham khảo 33%, coi chừng hàng giả"}
+    assert tm.price_note((110000, 130000), 173000)["text"] == "Đắt hơn giá tham khảo 33%"
+
+
+def test_the_night_search_can_be_turned_off_and_a_shop_untrusted(at, client):
+    _two_shops(at)
+    with db_cursor() as cur:
+        st = feedtt._read_state(cur)
+        st["searched"] = {}
+        feedtt._write_state(cur, st)
+    off = client.put("/api/admin/advisor-tiktok/settings", headers=ADMIN, json={"search": False}).json()
+    assert off["auto"]["search"] is False and feedtt.run_once()["searched"] == 0
+    client.put("/api/admin/advisor-tiktok/settings", headers=ADMIN, json={"search": True, "trusted_shops": ["Shop Lạ"]})
+    with db_cursor() as cur:
+        cur.execute("UPDATE advisor_tiktok_candidates SET status = 'accepted', answered = 'shopla' WHERE shop = 'Shop Lạ'")
+    out = client.put("/api/admin/advisor-tiktok/settings", headers=ADMIN, json={"trusted_shops": []}).json()
+    assert out["auto"]["search"] is True and "Shop Lạ" in _shops(out)

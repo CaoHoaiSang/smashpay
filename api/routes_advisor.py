@@ -20,6 +20,7 @@ from api.schemas import (
     AdvisorProductReviewIn,
     AdvisorRacketIn,
     AdvisorTikTokDecisionIn,
+    AdvisorTikTokShopIn,
     AdvisorTikTokLinkIn,
     AdvisorTikTokSettingsIn,
 )
@@ -163,6 +164,7 @@ def _tiktok_view(catalog_now) -> dict:
             if p:
                 q.append({**c, "kind_label": p["kind_label"], "name": f"{p['brand']} {p['name']}".strip()})
         out["queue"] = q
+        out.update(tiktok_feed.queue_view(cur, catalog_now))
         out["auto"] = tiktok_feed.overview(cur)
         return out
 
@@ -198,10 +200,19 @@ def admin_decide_tiktok(cand_id: int, payload: AdvisorTikTokDecisionIn, _: str =
     return {**_tiktok_view(products.catalog()), "trusted_added": more}
 
 
+@router.post("/api/admin/advisor-tiktok/shops")
+def admin_answer_tiktok_shop(payload: AdvisorTikTokShopIn, _: str = Depends(require_admin_write)):
+    try:
+        answer = tiktok_feed.answer_shop(payload.shop, payload.action)
+    except tiktok_feed.FeedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**_tiktok_view(products.catalog()), "answer": answer}
+
+
 @router.put("/api/admin/advisor-tiktok/settings")
 def admin_tiktok_settings(payload: AdvisorTikTokSettingsIn, _: str = Depends(require_admin_write)):
     with db_cursor() as cur:
-        tiktok_feed.save_settings(cur, payload.auto_approve, payload.trusted_shops)
+        tiktok_feed.save_settings(cur, payload.search, payload.trusted_shops)
     return _tiktok_view(products.catalog())
 
 

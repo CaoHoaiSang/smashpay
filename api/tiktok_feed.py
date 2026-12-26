@@ -13,11 +13,15 @@ The day's job (run_once, at the end of the advisor's daily job, or "Chạy ngay"
 1. renew: a link made RENEW_DAYS or more days ago whose product page we know is made again;
    ACCESSTRADE answering "not part of the campaign" takes the link down and looks again;
 2. find: products without a live link, most clicked first, searched at most once a week; every
-   listing is judged by tiktok_match.judge; the best one that passes every check goes up on its own
-   (switch "Tự duyệt", on by default), the others wait in the site owner's queue with the reasons;
+   listing is judged by tiktok_match.judge; the best one that passes every check goes up on its own,
+   the others wait in the site owner's queue with the reasons (switch "Tự tìm mỗi đêm", on by default;
+   off = no new products, the links that run are still renewed and checked);
 3. check: a link put up by the app is looked up again every week; gone twice or out of stock or
    its price left the band → taken down, the product is searched again;
 4. a listing waiting in the queue whose shop the site owner trusts by now goes up by itself.
+The queue asks one question per shop (26/12/2026, mẫu HT1–HT5): "Tin shop này" puts up what waits
+from it (what the day's calls cannot do goes up the next night), "Không" makes the app stop
+proposing that shop. Listings nobody bought, out of stock or paying nothing are not asked about.
 At most DAILY_CALLS calls a day (counted in the database, a restart does not reset it), CALL_GAP seconds apart; 429 → stop for the day; 401 / 403 →
 stop and tell the site owner the key is wrong.
 
@@ -53,7 +57,11 @@ RECHECK_DAYS = 7
 DAILY_CALLS = 80
 CALL_GAP = 2.0
 SEARCH_LIMIT = 20
-MAX_QUEUE_PER_PRODUCT = 3
+MAX_QUEUE_PER_PRODUCT = 3  # each from another shop
+MAX_LINKS_PER_ANSWER = 6  # made while the site owner waits; the rest the next night
+# Rows written by an older reader are looked up again on the next run instead of a week later: the
+# first run (25/12/2026) could not read the commission and wrote 0 for every listing.
+READ_VERSION = 2
 _lock = threading.Lock()
 _last_call = {"at": 0.0}
 # Calls made today, in memory (one process): never touches the database, so a call can be made
@@ -119,6 +127,23 @@ def ensure_tables(cur) -> None:
         )
         """
     )
+    cur.execute("PRAGMA table_info(advisor_tiktok_candidates)")
+    have = {r["name"] for r in cur.fetchall()}
+    for name, spec in CANDIDATE_COLUMNS.items():
+        if name not in have:
+            cur.execute(f"ALTER TABLE advisor_tiktok_candidates ADD COLUMN {name} {spec}")
+
+
+CANDIDATE_COLUMNS = {
+    "comm_known": "INTEGER NOT NULL DEFAULT 0",  # ACCESSTRADE gave a commission, so 0 is a real 0
+    "read_v": "INTEGER NOT NULL DEFAULT 0",
+    "kept": "INTEGER NOT NULL DEFAULT 0",  # "Xem lại": ask about it even though the app would skip it
+    "answered": "TEXT NOT NULL DEFAULT ''",  # shop_key of the shop answer that settled it (for undo)
+}
+
+
+def shop_key(name: Any) -> str:
+    return "".join(tm.fold_words(str(name or "")))
 
 
 def _read_state(cur) -> Dict[str, Any]:
@@ -128,8 +153,10 @@ def _read_state(cur) -> Dict[str, Any]:
         data = json.loads(row["value"]) if row else {}
     except (TypeError, ValueError):
         data = {}
-    data.setdefault("auto_approve", True)
+    data.setdefault("search", True)
     data.setdefault("trusted_shops", [])
+    data.setdefault("blocked_shops", [])
+    data.setdefault("answers", {})
     data.setdefault("searched", {})
     return data
 
@@ -143,19 +170,22 @@ def _write_state(cur, data: Dict[str, Any]) -> None:
 
 def settings(cur) -> Dict[str, Any]:
     st = _read_state(cur)
-    return {"auto_approve": bool(st["auto_approve"]), "trusted_shops": list(st["trusted_shops"])}
+    return {"search": bool(st["search"]), "trusted_shops": list(st["trusted_shops"])}
 
 
-def save_settings(cur, auto_approve: Optional[bool] = None, trusted_shops: Optional[List[str]] = None) -> None:
+def save_settings(cur, search: Optional[bool] = None, trusted_shops: Optional[List[str]] = None) -> None:
     st = _read_state(cur)
-    if auto_approve is not None:
-        st["auto_approve"] = bool(auto_approve)
+    if search is not None:
+        st["search"] = bool(search)
     if trusted_shops is not None:
         clean = []
         for s in trusted_shops:
             s = " ".join(str(s or "").split())[:120]
             if s and s.lower() not in {x.lower() for x in clean}:
                 clean.append(s)
+        # A shop no longer trusted: what it still had to put up waits for an answer again.
+        for key in {shop_key(s) for s in st["trusted_shops"]} - {shop_key(s) for s in clean}:
+            cur.execute("UPDATE advisor_tiktok_candidates SET status = 'candidate', answered = '', decided_at = NULL WHERE status = 'accepted' AND answered = ?", (key,))
         st["trusted_shops"] = clean[:100]
     _write_state(cur, st)
 
@@ -292,38 +322,55 @@ def _approve(pkey: str, cand: Dict[str, Any], who: str) -> bool:
 
 
 def _save_candidates(cur, pkey: str, found: List[Dict[str, Any]]) -> None:
+    """What this search shows for one product, one listing per shop (three colours of one shoe used
+    to fill the queue). What it no longer shows is out of date and leaves the queue."""
     cur.execute("SELECT product_id, status FROM advisor_tiktok_candidates WHERE pkey = ?", (pkey,))
     known = {r["product_id"]: r["status"] for r in cur.fetchall()}
     kept = 0
+    shops: set = set()
+    seen = [""]
     for c in found:
         if c["reject"] or known.get(c["id"]) in ("rejected", "gone"):
+            continue
+        shop = shop_key(c["shop"])
+        if shop and shop in shops:
             continue
         if kept >= MAX_QUEUE_PER_PRODUCT:
             break
         kept += 1
+        shops.add(shop)
+        seen.append(c["id"])
         cur.execute(
             """
             INSERT INTO advisor_tiktok_candidates
-                (pkey, product_id, title, shop, url, image, price_min, price_max, commission, sold, in_stock, checks, auto, score, status, found_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'candidate', ?)
+                (pkey, product_id, title, shop, url, image, price_min, price_max, commission, comm_known, read_v, sold, in_stock, checks, auto, score, status, found_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'candidate', ?)
             ON CONFLICT(pkey, product_id) DO UPDATE SET
                 title = excluded.title, shop = excluded.shop, url = excluded.url, image = excluded.image,
                 price_min = excluded.price_min, price_max = excluded.price_max, commission = excluded.commission,
+                comm_known = excluded.comm_known, read_v = excluded.read_v,
                 sold = excluded.sold, in_stock = excluded.in_stock, checks = excluded.checks,
                 auto = excluded.auto, score = excluded.score
             """,
             (
                 pkey, c["id"], c["title"], c["shop"], c["url"], c["image"], c["price_min"], c["price_max"],
-                c["commission"], c["sold"], 1 if c["in_stock"] else 0, json.dumps(c["checks"], ensure_ascii=False),
-                1 if c["auto"] else 0, c["score"], now_text(),
+                c["commission"], 1 if c.get("comm_known") else 0, READ_VERSION, c["sold"], 1 if c["in_stock"] else 0,
+                json.dumps(c["checks"], ensure_ascii=False), 1 if c["auto"] else 0, c["score"], now_text(),
             ),
         )
+    cur.execute(
+        f"DELETE FROM advisor_tiktok_candidates WHERE pkey = ? AND status = 'candidate' AND kept = 0 AND product_id NOT IN ({','.join('?' * len(seen))})",
+        (pkey, *seen),
+    )
 
 
-def _judge_all(entry: Dict[str, Any], products: List[Dict[str, Any]], trusted: List[str]) -> List[Dict[str, Any]]:
+def _judge_all(entry: Dict[str, Any], products: List[Dict[str, Any]], trusted: List[str], blocked: List[str]) -> List[Dict[str, Any]]:
+    refused = {shop_key(s) for s in blocked}
     out = []
     for p in products:
         verdict = tm.judge(entry["item"], entry["kind"], p, trusted)
+        if shop_key(p["shop"]) in refused:
+            verdict = {**verdict, "auto": False, "reject": True}
         out.append({**p, **verdict})
     return tm.rank(out)
 
@@ -386,7 +433,7 @@ def run_once(catalog: Optional[Dict[str, Any]] = None, clicks: Optional[Dict[str
                 if links.age_days(str(last)[:10], day) < RECHECK_DAYS:
                     continue
                 entry = wanted[pkey]
-                found = _judge_all(entry, search(entry["keywords"]), st["trusted_shops"])
+                found = _judge_all(entry, search(entry["keywords"]), st["trusted_shops"], st["blocked_shops"])
                 same = next((c for c in found if c["id"] == row.get("product_id")), None)
                 with db_cursor() as cur:
                     if same and same["in_stock"] and not same["reject"]:
@@ -397,20 +444,25 @@ def run_once(catalog: Optional[Dict[str, Any]] = None, clicks: Optional[Dict[str
                             links.remove(cur, pkey)
                             summary["removed"] += 1
                             st["searched"].pop(pkey, None)
-            # 3. listings already in the queue from a shop the site owner trusts by now
-            if st["auto_approve"] and st["trusted_shops"]:
+            # 3. listings the site owner said yes to, then the rest of the shops they trust by now
+            summary["auto"] += make_accepted()["added"]
+            if st["trusted_shops"]:
                 summary["auto"] += _approve_trusted_shop(st["trusted_shops"])
-            # 4. find products without a live link, most clicked first
+            # 4. find products without a live link: those read by an older reader, then most clicked first
             with db_cursor() as cur:
                 live = links.live_links(cur)
-            todo = [k for k in wanted if k not in live]
-            todo.sort(key=lambda k: -(clicks.get(links.click_id(wanted[k]["kind"], wanted[k]["item"]), 0)))
+                cur.execute("SELECT DISTINCT pkey FROM advisor_tiktok_candidates WHERE status = 'candidate' AND kept = 0 AND read_v < ?", (READ_VERSION,))
+                stale = {r["pkey"] for r in cur.fetchall()}
+            for pkey in stale:
+                st["searched"].pop(pkey, None)
+            todo = [k for k in wanted if k not in live] if st["search"] else []
+            todo.sort(key=lambda k: (k not in stale, -(clicks.get(links.click_id(wanted[k]["kind"], wanted[k]["item"]), 0))))
             for pkey in todo:
                 last = st["searched"].get(pkey)
                 if last and links.age_days(last, day) < SEARCH_EVERY_DAYS:
                     continue
                 entry = wanted[pkey]
-                found = _judge_all(entry, search(entry["keywords"]), st["trusted_shops"])
+                found = _judge_all(entry, search(entry["keywords"]), st["trusted_shops"], st["blocked_shops"])
                 summary["searched"] += 1
                 st["searched"][pkey] = day.isoformat()
                 with db_cursor() as cur:
@@ -419,7 +471,7 @@ def run_once(catalog: Optional[Dict[str, Any]] = None, clicks: Optional[Dict[str
                     refused = {r["product_id"] for r in cur.fetchall()}
                     _save_candidates(cur, pkey, found)
                 best = next((c for c in found if c["auto"] and c["id"] not in refused), None)
-                if best and st["auto_approve"]:
+                if best:
                     if _approve(pkey, {"url": best["url"], "product_id": best["id"], "title": best["title"], "shop": best["shop"]}, "auto"):
                         summary["auto"] += 1
                         continue
@@ -465,12 +517,134 @@ def queue(cur) -> List[Dict[str, Any]]:
     return out
 
 
+def _waiting(cur) -> List[Dict[str, Any]]:
+    """The queue as the site owner is asked about it: one listing per shop and product, each with
+    `why` the app would skip it ('' = ask). What goes up by itself tonight is left out."""
+    st = _read_state(cur)
+    trusted = {shop_key(s) for s in st["trusted_shops"]}
+    out, seen = [], set()
+    for r in queue(cur):
+        key = shop_key(r["shop"])
+        if (key, r["pkey"]) in seen:
+            continue
+        seen.add((key, r["pkey"]))
+        if key in trusted and r["in_stock"] and all(c.get("ok") is True for c in r["checks"] if c.get("key") != "shop"):
+            continue
+        out.append({**r, "shop_key": key, "why": "" if r["kept"] else tm.skip_reason({**r, "shop": key})})
+    return out
+
+
+def shops_waiting(cur, pkeys) -> int:
+    """How many shops the site owner still has to answer about (Hôm nay, Cài đặt)."""
+    return len({r["shop_key"] for r in _waiting(cur) if not r["why"] and r["pkey"] in pkeys})
+
+
+def queue_view(cur, catalog: Dict[str, Any]) -> Dict[str, Any]:
+    """/quan-tri → Link TikTok Shop: the shops to answer about, best selling first, and the
+    listings the app skipped by itself, grouped by reason."""
+    entries = _catalog_items(catalog)
+    names = {p["pkey"]: p for p in links.products(catalog)}
+    shops: Dict[str, Dict[str, Any]] = {}
+    skipped: Dict[str, List[Dict[str, Any]]] = {k: [] for k in tm.SKIP_LABEL}
+    for r in _waiting(cur):
+        p, entry = names.get(r["pkey"]), entries.get(r["pkey"])
+        if not p or not entry:
+            continue
+        item = {
+            "id": r["id"], "name": f"{p['brand']} {p['name']}".strip(), "kind_label": p["kind_label"], "title": r["title"],
+            "shop": r["shop"], "url": r["url"], "image": r["image"], "price": r["price_min"], "sold": r["sold"],
+            "commission": r["commission"] if r["commission"] or r["comm_known"] else None,
+            "note": tm.price_note(tm.price_ref(entry["item"], entry["kind"]), r["price_min"]),
+        }
+        if r["why"]:
+            skipped[r["why"]].append(item)
+            continue
+        s = shops.setdefault(r["shop_key"], {"key": r["shop_key"], "shop": r["shop"], "sold": 0, "items": []})
+        s["items"].append(item)
+        s["sold"] += r["sold"] or 0
+    for rows in skipped.values():
+        rows.sort(key=lambda i: (-(i["sold"] or 0), i["name"]))
+    return {
+        "shops": sorted(shops.values(), key=lambda s: (-s["sold"], s["shop"].lower())),
+        "skipped": [{"why": k, "label": tm.SKIP_LABEL[k], "items": v} for k, v in skipped.items() if v],
+    }
+
+
+def answer_shop(shop: str, action: str) -> Dict[str, int]:
+    """One answer for a whole shop. trust: what waits from it goes up (now, or the next night when
+    the day's calls are used up) and later listings that pass the checks go up alone. block: its
+    listings leave the queue and are not proposed again. undo: as before the answer, links made by
+    it taken down."""
+    name = " ".join(str(shop or "").split())[:120]
+    key = shop_key(name)
+    if not key:
+        raise FeedError("chưa rõ tên shop")
+    if action == "trust" and not api_key():
+        raise FeedError("chưa có khoá API ACCESSTRADE để tạo link — thêm SMASHPAY_ACCESSTRADE_API_KEY ở Botkeep → Environment")
+    with db_cursor() as cur:
+        ensure_tables(cur)
+        st = _read_state(cur)
+        lists = {k: [s for s in st[k] if shop_key(s) != key] for k in ("trusted_shops", "blocked_shops")}
+        was = next((k for k in lists if len(lists[k]) != len(st[k])), "")
+        if action == "trust":
+            for r in _waiting(cur):
+                if r["shop_key"] == key and not r["why"]:
+                    cur.execute("UPDATE advisor_tiktok_candidates SET status = 'accepted', answered = ?, decided_at = ? WHERE id = ?", (key, now_text(), r["id"]))
+            lists["trusted_shops"].append(name)
+        elif action == "block":
+            cur.execute("SELECT id, shop FROM advisor_tiktok_candidates WHERE status = 'candidate'")
+            for r in cur.fetchall():
+                if shop_key(r["shop"]) == key:
+                    cur.execute("UPDATE advisor_tiktok_candidates SET status = 'rejected', answered = ?, decided_at = ? WHERE id = ?", (key, now_text(), r["id"]))
+            lists["blocked_shops"].append(name)
+        else:
+            back = st["answers"].pop(key, {}).get("was", "")
+            if back in lists:
+                lists[back].append(name)
+            rows = links.all_rows(cur)
+            cur.execute("SELECT id, pkey, product_id, status FROM advisor_tiktok_candidates WHERE answered = ? AND status IN ('accepted', 'approved', 'rejected')", (key,))
+            for r in cur.fetchall():
+                if r["status"] == "approved" and (rows.get(r["pkey"]) or {}).get("product_id") == r["product_id"]:
+                    links.remove(cur, r["pkey"])
+                cur.execute("UPDATE advisor_tiktok_candidates SET status = 'candidate', answered = '', decided_at = NULL WHERE id = ?", (r["id"],))
+        if action != "undo":
+            st["answers"].pop(key, None)
+            st["answers"][key] = {"was": was}
+            st["answers"] = dict(list(st["answers"].items())[-100:])
+        st.update({k: v[-100:] for k, v in lists.items()})
+        _write_state(cur, st)
+    return make_accepted(key, MAX_LINKS_PER_ANSWER) if action == "trust" else {"added": 0, "later": 0}
+
+
+def make_accepted(key: str = "", most: int = 100) -> Dict[str, int]:
+    """Links for the listings the site owner said yes to, best seller first. later = still to do."""
+    with db_cursor() as cur:
+        live = links.live_links(cur)
+        cur.execute("SELECT * FROM advisor_tiktok_candidates WHERE status = 'accepted' ORDER BY COALESCE(sold, 0) DESC, id")
+        rows = [dict(r) for r in cur.fetchall()]
+    rows = [r for r in rows if r["pkey"] not in live and (not key or r["answered"] == key)]
+    added, done = 0, set()
+    for i, r in enumerate(rows):
+        if r["pkey"] in done:
+            continue
+        if added >= most:
+            return {"added": added, "later": len(rows) - i}
+        try:
+            if _approve(r["pkey"], {"url": r["url"], "product_id": r["product_id"], "title": r["title"], "shop": r["shop"]}, "auto"):
+                added += 1
+                done.add(r["pkey"])
+        except FeedError:
+            return {"added": added, "later": len(rows) - i}
+    return {"added": added, "later": 0}
+
+
 MAX_TRUST_FOLLOWUPS = 40
 
 
 def decide(cand_id: int, action: str, trust_shop: bool = False) -> int:
-    """The site owner's one tap in the queue. Opens its own short database cursors: the
-    affiliate link is made over the network with no write lock held."""
+    """The site owner's answer about one listing (keep = "Xem lại": ask about a listing the app
+    skipped). Opens its own short database cursors: the affiliate link is made over the network
+    with no write lock held."""
     with db_cursor() as cur:
         ensure_tables(cur)
         cur.execute("SELECT * FROM advisor_tiktok_candidates WHERE id = ?", (cand_id,))
@@ -480,6 +654,9 @@ def decide(cand_id: int, action: str, trust_shop: bool = False) -> int:
             raise FeedError("không tìm thấy sản phẩm này trong hàng chờ")
         if action == "reject":
             cur.execute("UPDATE advisor_tiktok_candidates SET status = 'rejected', decided_at = ? WHERE id = ?", (now_text(), cand_id))
+            return 0
+        if action == "keep":
+            cur.execute("UPDATE advisor_tiktok_candidates SET kept = 1 WHERE id = ?", (cand_id,))
             return 0
         if not api_key():
             raise FeedError("chưa có khoá API ACCESSTRADE để tạo link — thêm SMASHPAY_ACCESSTRADE_API_KEY ở Botkeep → Environment")
@@ -525,8 +702,9 @@ def overview(cur) -> Dict[str, Any]:
     st = _read_state(cur)
     return {
         "key": bool(api_key()),
-        "auto_approve": bool(st["auto_approve"]),
+        "search": bool(st["search"]),
         "trusted_shops": list(st["trusted_shops"]),
+        "blocked_shops": list(st["blocked_shops"]),
         "last_run": st.get("last_run") or "",
         "last": st.get("last") or {},
         "calls_today": _calls_today(cur),

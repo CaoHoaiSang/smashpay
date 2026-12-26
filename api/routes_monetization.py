@@ -12,7 +12,7 @@ from api.deps import (
     require_admin,
     require_admin_write,
 )
-from api import tiktok_feed, tiktok_links
+from api import advisor_products, tiktok_feed, tiktok_links
 from api.schemas import AdRequestIn, AdRequestStatusIn, MonetizationConfigIn, MonetizationEventIn
 from database import db_cursor
 from monetization import (
@@ -87,11 +87,12 @@ def submit_ad_request(
 
 @router.get("/api/admin/stats")
 def get_admin_stats(request: Request, _: str = Depends(require_admin)):
+    advised = {p["pkey"] for p in tiktok_links.products(advisor_products.catalog())}
     with db_cursor() as cur:
         stats = collect_admin_stats(cur)
         # Hôm nay → "Cần xử lý": TikTok Shop links in Tư vấn that are about to stop working.
         stats["config_status"]["tiktok_links"] = tiktok_links.counts(cur)
-        stats["config_status"]["tiktok_links"]["queue"] = len(tiktok_feed.queue(cur))
+        stats["config_status"]["tiktok_links"]["queue"] = tiktok_feed.shops_waiting(cur, advised)  # shops, not listings
     # So the owner can check, after a deploy, that the per-IP limits see real addresses.
     stats["client_ip"] = _client_ip(request)
     return stats

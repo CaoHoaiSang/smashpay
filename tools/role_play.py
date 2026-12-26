@@ -355,7 +355,268 @@ def tong_ket(browser, base):
     return [boss, lan, nobody]
 
 
-STORIES = {"hoi_ai": hoi_ai, "thu_quy": thu_quy, "ca_buoi": ca_buoi, "tong_ket": tong_ket}
+def quan_tri(browser, base):
+    """The site owner on /quan-tri: Back (and the iPhone edge swipe, which is Back) goes one screen
+    up, to where it was left, and nothing covers the top of the screen it returns to."""
+    import httpx
+
+    import database
+
+    boss, ids = new_group(base)
+    con = database.get_connection()
+    row = dict(con.execute("SELECT * FROM groups").fetchone())
+    for i in range(40):
+        copy = {**row, "id": 100 + i, "name": f"Nhóm thử {i:02d}", "invite_code": f"RP{i:04d}", "owner_code": f"RPOWN{i:05d}"}
+        copy.update({k: f"{k[:3]}{i:05d}" for k in ("ref_code",) if copy.get(k)})
+        con.execute(f"INSERT INTO groups ({','.join(copy)}) VALUES ({','.join('?' * len(copy))})", list(copy.values()))
+    con.commit()
+    con.close()
+    link = boss.call("POST", f"/api/sessions/{evening(boss, ids, {'Hoàng': 300000})}/pay-link")
+    httpx.put(base + "/api/admin/monetization", headers={"X-Admin-Key": os.environ["SMASHPAY_ADMIN_KEY"]}, json={"features": {"support_chat": True}}).raise_for_status()
+    boss.call("POST", "/api/support/tickets", json={"kind": "scam", "text": f"Trang này lạ {base}/?tra={link.get('token') or link.get('pay_token')}"})
+
+    me = Phone(base, "Chủ web")
+    me.http.post("/api/admin/session", json={"key": os.environ["SMASHPAY_ADMIN_KEY"], "remember": True}).raise_for_status()
+    page = me.open(browser, "/quan-tri")
+    asked = []
+    page.on("dialog", lambda d: (asked.append(d.message), d.dismiss() if len(asked) == 1 else d.accept()))
+    page.wait_for_selector("#admin-shell:not(.hidden) .ag-job")
+    pane = "document.getElementById('modal-admin-stats')"
+
+    def scroll(y):
+        page.evaluate(f"{pane}.scrollTop = {y}")
+        time.sleep(0.25)
+
+    def js_tap(selector, nth=0, wait=0.7):
+        page.evaluate("([s, n]) => document.querySelectorAll(s)[n].click()", [selector, nth])
+        time.sleep(wait)
+
+    def back():
+        page.go_back(wait_until="commit")
+        page.wait_for_timeout(600)  # not sleep(): a question on screen is answered while waiting
+
+    def now():
+        return page.evaluate(
+            "() => { const t = document.getElementById('admin-title').getBoundingClientRect(), b = document.querySelector('.ag-topband').getBoundingClientRect();"
+            f" return {{ y: Math.round({pane}.scrollTop), title: document.getElementById('admin-title').textContent, height: t.height,"
+            " clear: t.height > 0 && t.top >= b.bottom - 4, layers: backNav.layers.length, group: document.getElementById('admin-shell').classList.contains('ag-detail-open') } }"
+        )
+
+    me.tap("[data-admin-tab=groups]", 1)
+    page.fill("#admin-group-search", "thử 07")
+    page.wait_for_function("document.querySelectorAll('[data-group-open]').length === 1")
+    for how in ("nút ‹ Nhóm", "vuốt / Back"):
+        js_tap("[data-group-open]")
+        scroll(9999)
+        scroll(0)  # the ‹ is at the top, so people scroll back up to it
+        js_tap("[data-group-back]") if how.startswith("nút") else back()
+        s = now()
+        check(f"xem một nhóm rồi về bằng {how}: tên trang không bị che", s["clear"] and not s["group"] and s["layers"] == 0, str(s))
+    page.fill("#admin-group-search", "")
+    page.wait_for_function("document.querySelectorAll('[data-group-open]').length > 30")
+    scroll(700)
+    js_tap("[data-group-open]", 14)
+    check("mở một nhóm giữa danh sách thì thấy từ đầu nhóm đó", now()["y"] == 0)
+    scroll(200)
+    back()
+    check("về đúng chỗ đang xem trong danh sách", now()["y"] == 700, str(now()))
+
+    js_tap("[data-group-open]", 3)
+    js_tap("[data-pro-activate='30']")  # the first question is answered no
+    me.tap("#admin-group-detail [data-pro-activate='30']", 1.5)
+    s = now()
+    check("bấm + 1 tháng xong vẫn ở nhóm đó, còn nút về", s["group"] and page.locator("#admin-group-detail [data-group-back]").is_visible(), str(s))
+    back()
+
+    me.tap("[data-admin-tab=settings]", 0.8)
+    scroll(300)
+    js_tap("[data-admin-open=social]")
+    s = now()
+    check("mở một mục Cài đặt: tên trang và nút về không bị che", s["clear"] and s["layers"] == 1, str(s))
+    page.locator("#admin-sec-social input[type=url]").first.fill("https://www.tiktok.com/@thu")
+    asked.clear()
+    back()
+    s = now()
+    check("còn thay đổi chưa lưu, trả lời Không: vẫn ở mục đó", len(asked) == 1 and s["layers"] == 1 and page.locator("#admin-sec-social").is_visible(), str((asked, s)))
+    back()
+    s = now()
+    check("vuốt lần nữa, trả lời Có: về danh sách, đúng chỗ cũ", len(asked) == 2 and s["layers"] == 0 and s["y"] == 300, str((asked, s)))
+
+    me.tap("[data-admin-tab=todo]", 1.2)
+    page.wait_for_selector("[data-admin-page=support]")
+    js_tap("[data-admin-page=support]", wait=1.2)
+    js_tap("[data-sp-group]", wait=1.2)
+    check("nhóm mở từ Hỗ trợ có nút ‹ Hỗ trợ", me.text("[data-group-back]") == "‹ Hỗ trợ", me.text("[data-group-back]"))
+    back()
+    check("vuốt về lại Hỗ trợ", now()["title"] == "Hỗ trợ" and now()["layers"] == 1, str(now()))
+    back()
+    check("vuốt nữa về Hôm nay", now()["title"] == "Hôm nay" and now()["layers"] == 0, str(now()))
+    jump = page.locator("[data-admin-jump]")
+    if jump.count():
+        js_tap("[data-admin-jump]", wait=1.2)
+        check("việc mở từ Hôm nay có nút ‹ Hôm nay", me.text("#btn-admin-section-back") == "‹ Hôm nay", me.text("#btn-admin-section-back"))
+        back()
+        check("vuốt về lại Hôm nay", now()["title"] == "Hôm nay" and now()["layers"] == 0, str(now()))
+    js_tap("[data-admin-page=support]")
+    me.tap("[data-admin-tab=stats]", 0.8)
+    check("bấm sang tab khác thì không còn trang nào ở dưới", now()["layers"] == 0 and page.evaluate("(history.state || {}).spDepth || 0") == 0, str(now()))
+    return [me]
+
+
+def seed_tiktok(base):
+    """Listings waiting for the site owner, an ACCESSTRADE that answers here, no real call."""
+    import httpx
+
+    import database
+    from api import advisor_products, tiktok_feed
+
+    os.environ["SMASHPAY_ACCESSTRADE_API_KEY"] = "role-play"
+    httpx.put(base + "/api/admin/monetization", headers={"X-Admin-Key": os.environ["SMASHPAY_ADMIN_KEY"]}, json={"features": {"tiktok_shop": True}}).raise_for_status()
+    day = {"used_up": False}
+
+    def accesstrade(method, path, params=None, body=None):
+        if day["used_up"]:
+            raise tiktok_feed.StopToday("đã dùng hết lượt gọi hôm nay")
+        if path == tiktok_feed.SEARCH_PATH:
+            return {"data": {"products": []}}
+        return {"status": True, "data": {"aff_url": body["product_url"], "aff_short_url": "https://shorten.asia/" + body["product_url"].rsplit("/", 1)[1]}}
+
+    tiktok_feed._request = accesstrade
+    items = tiktok_feed._catalog_items(advisor_products.catalog())
+    keys = [k for k, v in items.items() if v["kind"] == "rackets"]
+    rows = [  # shop, product, times the reference price, sold, commission (None = not read)
+        ("TPickleballDeBadmintonGH", 0, 0.67, 9, 3.24), ("BISSPORT PHU NHUAN", 1, 1.33, 8, 7.45), ("THỂ THAO 86STORE", 2, 1.0, 4, 1.3),
+        ("Tblu", 3, 1.0, 2, 0.65), ("Tblu", 4, 1.0, 1, None), ("QVB Store", 5, 1.0, 1, 2),
+        *[(f"Shop chưa bán {i}", 6 + i, 1.0, 0, 5) for i in range(5)], ("Shop không hoa hồng", 11, 1.0, 24, 0),
+    ]
+    with database.db_cursor() as cur:
+        tiktok_feed.ensure_tables(cur)
+        for n, (shop, i, times, sold, pays) in enumerate(rows):
+            lo, hi = items[keys[i]]["item"].get("price_vnd") or (1000000, 1000000)
+            price = int((lo if times < 1 else hi) * times) if times != 1 else lo
+            cur.execute(
+                "INSERT INTO advisor_tiktok_candidates (pkey, product_id, title, shop, url, image, price_min, price_max, commission, comm_known, read_v, sold, in_stock, checks, status, found_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'candidate', ?)",
+                (keys[i], str(9000 + n), "Tin bán", shop, f"https://shop.tiktok.com/view/product/{9000 + n}", f"https://p16.tiktokcdn.com/{n}.svg", price, price,
+                 pays or 0, int(pays is not None), tiktok_feed.READ_VERSION, sold, json.dumps([{"key": "name", "ok": True}, {"key": "shop", "ok": False}]), tiktok_feed.now_text()),
+            )
+        tiktok_feed._write_state(cur, {**tiktok_feed._read_state(cur), "last_run": tiktok_feed.now_text(), "last": {"auto": 10, "errors": []}})
+    return day
+
+
+def quan_tri_tiktok(browser, base):
+    """The site owner answers one question per TikTok shop: trust, no, undo, and what the app skipped."""
+    day = seed_tiktok(base)
+    photo = (ROOT / "static/img/aff/racket.svg").read_text(encoding="utf-8")
+
+    def admin(width=390, height=844, dark=False):
+        who = Phone(base, f"Chủ web {width}")
+        who.http.post("/api/admin/session", json={"key": os.environ["SMASHPAY_ADMIN_KEY"], "remember": True}).raise_for_status()
+        page = who.open(browser, "/quan-tri", dark=dark, width=width, height=height)
+        page.context.route("https://p16.tiktokcdn.com/**", lambda r: r.fulfill(status=200, content_type="image/svg+xml", body=photo))
+        page.wait_for_selector("#admin-shell:not(.hidden) .ag-job")
+        return who, page
+
+    me, page = admin()
+    box = "#admin-tiktok-box "
+    title = lambda: page.evaluate("document.getElementById('admin-title').textContent")
+    wait = lambda ms=500: page.wait_for_timeout(ms)
+    names = lambda: page.eval_on_selector_all(box + ".tq-shop b", "l => l.filter(b => b.closest('.ag-job')).map(b => b.textContent)")
+
+    def back():
+        page.go_back(wait_until="commit")
+        wait()
+
+    job = page.locator("[data-admin-jump=admin-sec-tiktok]")
+    check("Hôm nay đếm theo shop, không đếm theo tin", "5 shop TikTok chờ bạn xem" in job.inner_text(), job.inner_text())
+    job.click()
+    page.wait_for_selector(box + ".tq-item")
+    check("mở ra trang riêng, có nút ‹ Hôm nay", title() == "Link TikTok Shop" and me.text("#admin-page-back") == "‹ Hôm nay", title())
+    check("shop bán chạy nhất ở đầu và mở sẵn", names()[0] == "TPickleballDeBadmintonGH" and page.locator(box + ".tq-item").count() == 1, str(names()))
+    check("rẻ bất thường thì nói rõ", "Rẻ hơn giá tham khảo 33%, coi chừng hàng giả" in me.text(box + ".tq-item"), me.text(box + ".tq-item"))
+    check("ảnh thật của tin bán hiện ra", page.evaluate("(() => { const i = document.querySelector('.tq-pic img'); return i.src.startsWith('https://p16') && i.naturalWidth > 0; })()"))
+
+    page.locator(box + ".tq-pic").click()
+    page.wait_for_selector("#modal-photo:not(.hidden)")
+    wait()
+    on_top = page.evaluate("document.elementFromPoint(195, 420).closest('#modal-photo') !== null")
+    check("bấm ảnh thì phóng to ngay trong trang", on_top and "chỉ bạn thấy ở đây" in me.text("#modal-photo .ph-credit"))
+    back()
+    check("Back chỉ đóng ảnh", page.locator("#modal-photo").is_hidden() and title() == "Link TikTok Shop", title())
+
+    page.locator(box + "[data-tq-answer=trust]").click()
+    page.wait_for_selector(box + ".tq-done")
+    check("tin một shop: ghi rõ đã lên, tự mở shop kế", "Đã tin · 1 mẫu đã lên" in me.text(box + ".tq-done") and names()[0] == "BISSPORT PHU NHUAN" and "BISSPORT" in me.text(box + ".tq-shop:has(.tq-body)"), me.text(box + ".tq-done"))
+    check("số link đang chạy tăng", me.text("#admin-subtitle") == "1 link đang chạy", me.text("#admin-subtitle"))
+    page.locator(box + "[data-tq-undo]").click()
+    page.wait_for_function("document.querySelector('#admin-subtitle').textContent === '0 link đang chạy'")
+    check("Hoàn tác: shop về đúng chỗ, link gỡ xuống", len(names()) == 5 and not page.locator(box + ".tq-done").count(), str(names()))
+    wait(600)
+
+    day["used_up"] = True
+    page.locator(box + "[data-tq-answer=trust]").click()
+    page.wait_for_selector(box + ".tq-done")
+    check("hết lượt gọi trong ngày: vẫn nhận câu trả lời, hẹn đêm tới", "Đã tin · lên lúc 3 giờ sáng" in me.text(box + ".tq-done"), me.text(box + ".tq-done"))
+    wait(600)
+    page.locator(box + "[data-tq-answer=block]").click()
+    page.wait_for_function("document.querySelector('#admin-tiktok-box .tq-done b')?.textContent === 'BISSPORT PHU NHUAN'")
+    check("không nhận một shop", "app thôi đề xuất" in me.text(box + ".tq-done") and len(names()) == 3, str(names()))
+
+    page.locator(box + "[data-tq-skip]").click()
+    check("phần app tự bỏ qua: gộp theo lý do, hiện 3 tin đầu", "Chưa bán cái nào · 5" in me.text(box) and "Không có hoa hồng · 1" in me.text(box) and page.locator(box + ".tq-skip").count() == 4)
+    page.locator(box + "[data-tq-more]").first.click()
+    check("bấm Xem thêm thì ra hết", page.locator(box + ".tq-skip").count() == 6)
+    page.locator(box + ".tq-skip:has-text('đã bán 24') [data-tq-keep]").click()
+    page.wait_for_function("[...document.querySelectorAll('#admin-tiktok-box .tq-shop b')].some(b => b.textContent === 'Shop không hoa hồng')")
+    check("Xem lại: lên danh sách chờ và mở sẵn", "hoa hồng 0%" in me.text(box + ".tq-shop:has(.tq-body)"), me.text(box + ".tq-shop:has(.tq-body)"))
+
+    page.locator("[data-tq-sub=blocked]").click()
+    wait()
+    check("trang Shop bạn không nhận", title() == "Shop bạn không nhận" and me.text("#admin-page-back") == "‹ Link TikTok Shop" and "BISSPORT" in me.text(box), title())
+    page.locator("[data-tq-unblock]").click()
+    page.wait_for_function("document.querySelector('#admin-tiktok-box').textContent.includes('Chưa có shop nào')")
+    back()
+    check("vuốt về: shop cho lại nằm trong danh sách chờ", title() == "Link TikTok Shop" and "BISSPORT PHU NHUAN" in names(), str(names()))
+    page.locator("[data-tq-sub=trusted]").click()
+    wait()
+    check("trang Shop bạn tin", title() == "Shop bạn tin" and "TPickleballDeBadmintonGH" in me.text(box), title())
+    page.fill("[data-tq-add-name]", "Shop quen ngoài đời")
+    page.locator("[data-tq-add]").click()
+    page.wait_for_function("document.querySelector('#admin-tiktok-box').textContent.includes('Shop quen ngoài đời')")
+    page.locator("#admin-page-back").click()
+    wait()
+    page.locator("[data-tq-sub=links]").click()
+    wait()
+    check("trang link cho người chơi còn đủ như trước", title() == "Link cho người chơi" and page.locator(box + ".ag-tt-row").count() > 30, title())
+    back()
+    page.locator("[data-tq-search]").click()
+    page.wait_for_selector("[data-tq-search][aria-checked=false]")
+    check("tắt được Tự tìm mỗi đêm", "Đang tắt" in me.text(box))
+    page.locator("[data-tq-search]").click()
+    page.wait_for_selector("[data-tq-search][aria-checked=true]")
+
+    while page.locator(box + "[data-tq-answer=block]").count():
+        n = len(names())
+        page.locator(box + "[data-tq-answer=block]").click()
+        page.wait_for_function(f"document.querySelectorAll('#admin-tiktok-box .tq-shop').length === {n - 1}")
+        wait(600)
+    check("xem hết thì nói là hết", "Bạn đã xem hết" in me.text(box))
+    back()
+    check("về Hôm nay thì việc này cũng hết", title() == "Hôm nay" and not page.locator("[data-admin-jump=admin-sec-tiktok]").count(), title())
+
+    for shop in ("Tblu", "QVB Store"):
+        me.http.post("/api/admin/advisor-tiktok/shops", headers={"X-SmashPay-Admin": "1"}, json={"shop": shop, "action": "undo"}).raise_for_status()
+    pc, page = admin(1280, 860)
+    page.locator("[data-admin-jump=admin-sec-tiktok]").click()
+    page.wait_for_selector(box + ".tq-panel")
+    check("máy tính: bên phải có món và mã QR đúng tin", "Tblu" in pc.text(".tq-panel h2") and page.locator(".tq-panel .tq-item").count() == 2 and page.locator(".tq-code svg").count() == 1)
+    check("chưa đọc được hoa hồng thì nói chưa rõ", "hoa hồng chưa rõ" in pc.text(".tq-panel"))
+    page.locator(box + ".tq-shop:has-text('QVB') [data-tq-open]").click()
+    check("chọn shop khác bên trái thì bên phải đổi", "QVB Store" in pc.text(".tq-panel h2"))
+    return [me, pc]
+
+
+STORIES = {"hoi_ai": hoi_ai, "thu_quy": thu_quy, "ca_buoi": ca_buoi, "tong_ket": tong_ket, "quan_tri": quan_tri, "quan_tri_tiktok": quan_tri_tiktok}
 
 
 def play(name, port):

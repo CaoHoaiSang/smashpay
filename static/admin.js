@@ -141,6 +141,7 @@
     retryTimer: null,
     tab: "todo",
     section: null, // open Nội dung / Cài đặt section id (Đợt 6.3)
+    from: null, // {tab, page} the open section / group was reached from, when it is another tab
     stats: null,
     config: null, // being edited
     saved: null, // as stored on the server, to count unsaved changes per section
@@ -390,7 +391,7 @@
 
   function updateAdminHeading() {
     const tab = adminState.tab;
-    const page = ADMIN_PAGES[adminState.page];
+    const page = adminState.section === "tiktok" ? ttScreen() : ADMIN_PAGES[adminState.page];
     const back = document.getElementById("admin-page-back");
     if (back) {
       back.classList.toggle("hidden", !page);
@@ -434,15 +435,122 @@
     updateAdminHeading();
   }
 
+  // ---------- One screen deeper and back: a group on the phone, a page, a settings section ----------
+  // (26/12/2026, owner: "chưa thể quẹt từ cạnh trái để về trang trước", "Trang nhóm bị che mất khúc
+  // trên"). Every such change goes through changeAdminScreen: it remembers where the screen above was
+  // left, draws the top band again (the title comes back without a scroll event, so the band used to
+  // stay down over it) and tells backNav in app.js, so Back and the edge swipe do what ‹ does.
+  const ADMIN_PHONE = "(max-width: 768px), ((orientation: landscape) and (max-height: 550px))"; // as in admin.css
+  const ADMIN_DEEP_PAGES = ["pages", "courtphotos", "consents"]; // their ‹ goes to another page first
+  const adminScroll = []; // depth -> scrollTop of that screen when it was left
+  let adminMoving = false;
+
+  function adminGroupOpen() {
+    return document.getElementById("admin-shell").classList.contains("ag-detail-open") && matchMedia(ADMIN_PHONE).matches;
+  }
+
+  function adminDepth() {
+    if (!adminState.unlocked) return 0;
+    const pageDepth = (id) => (!id ? 0 : ADMIN_DEEP_PAGES.includes(id) ? 2 : 1);
+    const sub = adminState.section === "tiktok" && tiktokState.sub ? 1 : 0;
+    if (adminState.section || (adminGroupOpen() && !adminState.page)) return 1 + sub + pageDepth(adminState.from?.page);
+    return pageDepth(adminState.page);
+  }
+
+  // A settings section or a group opened from another tab (a job in Hôm nay, a message in Hỗ trợ):
+  // ‹ and the swipe go back there, not to the list of the tab it lives in.
+  function adminCameFrom() {
+    return { tab: adminState.tab, page: adminState.page };
+  }
+
+  function adminBackLabel(list) {
+    const from = adminState.from;
+    if (!from) return list;
+    const title = ADMIN_PAGES[from.page]?.title;
+    return (typeof title === "function" ? title() : title) || ADMIN_NAV.find((n) => n[0] === from.tab)?.[1] || list;
+  }
+
+  function returnWhereCameFrom() {
+    const from = adminState.from;
+    if (!from) return false;
+    adminState.from = null;
+    adminState.tab = from.tab;
+    adminState.page = from.page;
+    showAdminPanels();
+    renderAdminPage();
+    if (from.tab === "todo" || from.tab === "orders") loadAdminInbox(); // the job may be done now
+    return true;
+  }
+
+  function changeAdminScreen(change) {
+    if (adminMoving) return change(); // one step made of several (a tab, then a group in it)
+    adminMoving = true;
+    const pane = document.getElementById("modal-admin-stats");
+    const before = adminDepth();
+    const at = pane.scrollTop;
+    try {
+      change();
+    } finally {
+      adminMoving = false;
+    }
+    const after = adminDepth();
+    if (after > before) adminScroll[before] = at;
+    pane.scrollTop = after < before ? adminScroll[after] || 0 : 0;
+    adminScroll.length = after;
+    drawAdminBand();
+    syncAdminLayers();
+  }
+
+  function syncAdminLayers() {
+    if (!adminState.unlocked) return;
+    const want = adminDepth();
+    let have = backNav.layers.filter((l) => l.kind === "admin").length;
+    for (; have < want; have++) pushLayer({ kind: "admin" });
+    for (; have > want; have--) dropLayer((l) => l.kind === "admin");
+  }
+
+  // Back / the edge swipe: the same as the ‹ on screen.
+  function adminStepBack() {
+    const before = adminDepth();
+    if (adminState.section === "tiktok" && tiktokState.sub) openTtSub("");
+    else if (adminState.section) closeAdminSection();
+    else if (adminState.page) closeAdminPage();
+    else closeAdminGroup();
+    // "Bỏ các thay đổi này?" answered no: still there, so give it its history entry again. Later,
+    // because popstate is still counting the layers.
+    if (adminDepth() === before) setTimeout(syncAdminLayers, 0);
+  }
+
+  function closeAdminGroup() {
+    changeAdminScreen(() => {
+      adminState.detailSeq += 1;
+      document.getElementById("admin-shell").classList.remove("ag-detail-open");
+      returnWhereCameFrom();
+    });
+  }
+
+  // A group opened from another tab.
+  function openGroupFromHere(id) {
+    const from = adminCameFrom();
+    changeAdminScreen(() => {
+      if (!setAdminTab("groups")) return;
+      adminState.from = from;
+      openAdminGroup(id);
+    });
+  }
+
   function setAdminTab(tab) {
     const next = ADMIN_TABS.includes(tab) ? tab : "todo";
     if (adminState.section && !leaveSectionOk()) return false;
-    adminState.section = null;
-    adminState.page = null;
-    adminState.tab = next;
-    document.getElementById("admin-shell").classList.remove("ag-detail-open");
-    showAdminPanels();
-    document.getElementById("modal-admin-stats").scrollTop = 0;
+    if (!adminMoving) adminScroll.length = 0; // a tab always opens at its top
+    changeAdminScreen(() => {
+      adminState.section = null;
+      adminState.page = null;
+      adminState.from = null;
+      adminState.tab = next;
+      document.getElementById("admin-shell").classList.remove("ag-detail-open");
+      showAdminPanels();
+    });
     if (adminState.stats && (next === "todo" || next === "orders")) loadAdminInbox();
     if (next === "groups") loadAdminGroups();
     return true;
@@ -472,7 +580,8 @@
       const result = await adminFetch(`/api/admin/groups?${params}`);
       if (seq !== adminState.groupSeq || !adminState.unlocked) return;
       if (more) result.items = [...adminState.groups.items, ...result.items];
-      if (adminState.selectedGroup && !result.items.some((g) => g.id === adminState.selectedGroup.id)) {
+      // On the phone the open group fills the screen: dropping it left a page with no way back.
+      if (adminState.selectedGroup && !adminGroupOpen() && !result.items.some((g) => g.id === adminState.selectedGroup.id)) {
         adminState.detailSeq += 1;
         adminState.selectedGroup = null;
       }
@@ -560,7 +669,7 @@
       : Number(e.value) < 30 ? `Tặng ${Number(e.value)} ngày` : `Bật tay +${Number(e.value)} ngày`;
     const events = (g.pro_events || []).map((e) => `<div class="ag-history-row"><span>${dateShort(e.at)} · ${eventText(e)}</span></div>`).join("");
     const history = events + (g.pro_history || []).map((r) => `<div class="ag-history-row"><span>${dateShort(r.created_at)} · ${escapeHtml(r.plan_label || `Gói ${r.days} ngày`)}<small>${r.status === "done" ? "Đã nhận" : r.status === "contacted" ? "Đang chờ tiền" : r.status === "rejected" ? "Đã bỏ qua" : "Chờ xử lý"} ${vnd(r.price)}${r.transfer_note ? ` · ND ${escapeHtml(r.transfer_note)}` : ""}</small></span><span class="ag-history-price">${vnd(r.price)}</span></div>`).join("");
-    return `<button type="button" class="ag-back" data-group-back>‹ Nhóm</button>
+    return `<button type="button" class="ag-back" data-group-back>‹ ${escapeHtml(adminBackLabel("Nhóm"))}</button>
       <div class="ag-detail-head">${groupAvatar(g)}<div><h2>${escapeHtml(g.name)} <small class="ag-desktop-id">#${g.id}</small></h2><span class="ag-phone-meta ag-detail-id">Nhóm #${g.id} · </span>${groupTag(g, true)}</div></div>
       <div class="ag-facts">${facts.map(([label, value, type]) => `<div class="ag-fact ag-fact-${type}"><small>${label}</small><b>${value}</b></div>`).join("")}</div>
       ${groupSourceHtml(g)}
@@ -573,7 +682,10 @@
 
   async function openAdminGroup(id, push = true) {
     const seq = ++adminState.detailSeq;
-    if (push) document.getElementById("admin-shell").classList.add("ag-detail-open");
+    if (push) {
+      document.activeElement?.blur?.(); // the search box: put the keyboard away
+      changeAdminScreen(() => document.getElementById("admin-shell").classList.add("ag-detail-open"));
+    }
     const detail = document.getElementById("admin-group-detail");
     if (detail) detail.innerHTML = '<p class="ag-note" role="status">Đang tải nhóm…</p>';
     try {
@@ -585,10 +697,9 @@
       g.leader_state = leader;
       adminState.selectedGroup = g;
       renderAdminGroups();
-      if (push) document.getElementById("modal-admin-stats").scrollTop = 0;
     } catch (err) {
       if (seq === adminState.detailSeq) {
-        document.getElementById("admin-shell").classList.remove("ag-detail-open");
+        closeAdminGroup();
         if (err.status !== 401) showAdminError(err.message);
       }
     }
@@ -820,11 +931,11 @@
       items.push({
         urgent: Boolean(cfg.features?.tiktok_shop),
         target: "admin-sec-tiktok",
-        icon: "foryou",
+        icon: "shop",
         tone: "mint",
         short: "TikTok Shop",
-        title: `${ttQueue} sản phẩm TikTok Shop chờ bạn xem`,
-        sub: "App đã tìm thấy nhưng chưa chắc · một chạm Đúng / Không phải",
+        title: `${ttQueue} shop TikTok chờ bạn xem`,
+        sub: "App đã kiểm mẫu và giá · bạn chỉ trả lời tin hay không",
       });
     if (ttDue && cfg.features?.tiktok_shop)
       items.push({
@@ -897,6 +1008,10 @@
 
   function openAdminPage(id) {
     if (!ADMIN_PAGES[id]) return;
+    changeAdminScreen(() => drawAdminPage(id));
+  }
+
+  function drawAdminPage(id) {
     adminState.page = id;
     adminState.tubeOpen = 0;
     if (id === "usage") loadFeatureUsage();
@@ -954,15 +1069,15 @@
       loadShopsAdmin();
     }
     renderAdminPage();
-    document.getElementById("modal-admin-stats").scrollTop = 0;
   }
 
   function closeAdminPage() {
     if (["pages", "courtphotos"].includes(adminState.page)) return openAdminPage("partners");
     if (adminState.page === "consents") return openAdminPage("data");
-    adminState.page = null;
-    renderAdminPage();
-    document.getElementById("modal-admin-stats").scrollTop = 0;
+    changeAdminScreen(() => {
+      adminState.page = null;
+      renderAdminPage();
+    });
   }
 
   function renderAdminPage() {
@@ -2990,7 +3105,7 @@
     const hit = (name) => e.target.closest(`[data-sp-${name}]`);
     let b;
     const draw = () => renderAdminPage();
-    if ((b = hit("group"))) return void (setAdminTab("groups") && openAdminGroup(b.dataset.spGroup));
+    if ((b = hit("group"))) return void openGroupFromHere(b.dataset.spGroup);
     if ((b = hit("tab"))) {
       adminState.spTab = b.dataset.spTab;
       adminState.spOpen = 0;
@@ -3257,8 +3372,7 @@
     if (redeemBtn) return closeRedemption(redeemBtn);
     const payReportOpen = e.target.closest("[data-pay-report-open]");
     if (payReportOpen) {
-      if (setAdminTab("groups")) openAdminGroup(payReportOpen.dataset.payReportOpen);
-      return;
+      return openGroupFromHere(payReportOpen.dataset.payReportOpen);
     }
     const payReportBtn = e.target.closest("[data-pay-report-dismiss]");
     if (payReportBtn) {
@@ -3866,9 +3980,9 @@
       case "tiktok": {
         const c = tiktokState.data?.counts || adminState.stats?.config_status?.tiktok_links;
         if (!c) return "Nút TikTok Shop cạnh nút Shopee · mỗi link 100 ngày";
-        const q = Number(tiktokState.data?.queue?.length ?? c.queue ?? 0);
+        const q = Number(tiktokState.data?.shops?.length ?? c.queue ?? 0);
         const due = Number(c.manual_due || 0);
-        return `${Number(c.ok || 0) + Number(c.soon || 0)} link còn hạn${q ? ` · ${q} chờ bạn xem` : ""}${due ? ` · ${due} cần tạo lại` : ""}`;
+        return `${Number(c.ok || 0) + Number(c.soon || 0)} link đang chạy${q ? ` · ${q} shop chờ bạn xem` : ""}${due ? ` · ${due} cần tạo lại` : ""}`;
       }
       case "products": {
         const c = productsState.data?.counts;
@@ -3898,11 +4012,12 @@
     });
     const back = document.getElementById("btn-admin-section-back");
     if (back) {
-      back.classList.toggle("hidden", !open);
-      back.textContent = `‹ ${adminState.tab === "settings" ? "Cài đặt" : "Nội dung"}`;
+      back.classList.toggle("hidden", !open || open.id === "tiktok"); // its ‹ is in the heading
+      back.textContent = `‹ ${adminBackLabel("Cài đặt")}`;
     }
     document.getElementById("admin-section-bar")?.classList.toggle("hidden", !open || Boolean(open.extra));
     updateSectionBar();
+    updateAdminHeading();
   }
 
   function updateSectionBar() {
@@ -3940,27 +4055,37 @@
     const def = sectionDef(id);
     if (!def) return false;
     if (adminState.section !== id && !leaveSectionOk()) return false;
+    changeAdminScreen(() => drawAdminSection(id));
+    return true;
+  }
+
+  function drawAdminSection(id) {
+    if (adminState.tab !== "settings") adminState.from = adminCameFrom();
     adminState.section = id;
+    adminState.page = null;
     if (id === "products") {
       loadAdvisorProducts();
       loadAdvisorImages();
     }
-    if (id === "tiktok") loadTikTokLinks();
+    if (id === "tiktok") {
+      Object.assign(tiktokState, { sub: "", open: "", shop: null, answered: null, skipOpen: false, skipAll: {} });
+      if (tiktokState.data) renderTikTokLinks();
+      loadTikTokLinks();
+    }
     if (adminState.tab !== "settings") {
       adminState.tab = "settings";
       showAdminPanels();
     } else {
       renderConfigView();
     }
-    document.getElementById("admin-config-panel")?.scrollIntoView({ block: "start" });
-    return true;
   }
 
   function closeAdminSection() {
     if (!leaveSectionOk()) return;
-    adminState.section = null;
-    renderConfigView();
-    document.getElementById("admin-config-panel")?.scrollIntoView({ block: "start" });
+    changeAdminScreen(() => {
+      adminState.section = null;
+      if (!returnWhereCameFrom()) renderConfigView();
+    });
   }
 
   function adminJump(targetId) {
@@ -3968,6 +4093,7 @@
     if (!target) return;
     const sec = target.classList.contains("admin-config-section") ? target : target.closest(".admin-config-section");
     if (sec && !openAdminSection(sec.id.replace(/^admin-sec-/, ""))) return;
+    if (targetId === "admin-sec-tiktok") return; // a page of its own, seen from its top
     // Opening a section draws it again: find the target in the new page.
     target = document.getElementById(targetId) || target;
     target.closest("details")?.setAttribute("open", "");
@@ -4005,16 +4131,17 @@
 
   function tiktokSectionHtml() {
     return `
-      <section class="admin-config-section" id="admin-sec-tiktok">
-        <div class="admin-section-head"><h4>🎵 Link TikTok Shop</h4></div>
+      <section class="admin-config-section is-plain" id="admin-sec-tiktok">
         <div id="admin-tiktok-box"><p class="muted small">Đang tải…</p></div>
       </section>`;
   }
 
-  // ---------- Link TikTok Shop (19/12/2026, api/tiktok_links.py) ----------
-  // One link per product, made by hand in ACCESSTRADE (Product Feeds → Tạo link tuỳ chỉnh);
-  // every link stops working 100 days after it was made, so each row counts the days left.
-  const tiktokState = { data: null, kind: "", open: "" };
+  // ---------- Link TikTok Shop (19/12/2026, api/tiktok_links.py + api/tiktok_feed.py) ----------
+  // Its first screen asks one question per TikTok shop (26/12/2026, mẫu HT1–HT5): the app already
+  // checked the model, the price and the stock, so only "is this shop trustworthy?" is left. The
+  // links themselves and the two lists of shops are one screen deeper (tiktokState.sub).
+  // Every link stops working 100 days after it was made, so each row counts the days left.
+  const tiktokState = { data: null, kind: "", open: "", sub: "", shop: null, answered: null, skipOpen: false, skipAll: {}, busy: "", hold: 0 };
   const TT_KINDS = [
     ["", "Tất cả"],
     ["rackets", "Vợt"],
@@ -4028,8 +4155,8 @@
     const box = document.getElementById("admin-tiktok-box");
     if (!box) return;
     try {
-      tiktokState.data = await adminFetch("/api/admin/advisor-tiktok");
-      renderTikTokLinks();
+      ttApply(await adminFetch("/api/admin/advisor-tiktok"));
+      loadAdvisorScript().catch(() => {}); // the full-screen photo lives there: ready for the first tap
     } catch (err) {
       box.innerHTML = `<p class="advisor-error">${escapeHtml(err.message)}</p>`;
     }
@@ -4044,57 +4171,207 @@
 
   const TT_SOURCE = { auto: "App tự tìm", approved: "Bạn đã duyệt", manual: "Bạn dán" };
 
-  function ttCheckHtml(c) {
-    const mark = c.ok === true ? "is-ok" : c.ok === false ? "is-bad" : "is-na";
-    return `<li class="${mark}">${escapeHtml(c.text)}</li>`;
+  const TT_SUBS = {
+    links: { title: "Link cho người chơi", sub: () => `${ttRunning()} link đang chạy` },
+    trusted: { title: "Shop bạn tin", sub: () => `${(tiktokState.data?.auto?.trusted_shops || []).length} shop` },
+    blocked: { title: "Shop bạn không nhận", sub: () => `${(tiktokState.data?.auto?.blocked_shops || []).length} shop` },
+  };
+
+  function ttRunning() {
+    const c = tiktokState.data?.counts || {};
+    return Number(c.ok || 0) + Number(c.soon || 0);
   }
 
-  function ttQueueCardHtml(c) {
-    const price = Number(c.price_min || 0);
-    return `<div class="ag-ttq" data-ttq="${Number(c.id)}">
-      <div class="ag-ttq-head"><span class="ag-product-kind">${escapeHtml(c.kind_label)}</span><strong>${escapeHtml(c.name)}</strong>${
-        c.auto ? `<span class="ag-ttq-badge">Qua hết phép kiểm</span>` : ""
-      }</div>
-      <div class="ag-ttq-body">
-        ${c.image ? `<span class="ag-ttq-img"><img src="${escapeHtml(c.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" /></span>` : ""}
-        <div class="ag-ttq-text">
-          <p class="ag-ttq-title">${escapeHtml(c.title)}</p>
-          <p class="muted small">${escapeHtml(c.shop || "?")} · ${price ? escapeHtml(vnd(price)) : "chưa có giá"}${c.sold != null ? ` · đã bán ${Number(c.sold)}` : ""}${
-            c.commission ? ` · hoa hồng ${String(c.commission).replace(".", ",")}%` : ""
-          }</p>
-          <a class="small" href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer">Xem tin bán trên TikTok ↗</a>
-        </div>
-      </div>
-      <ul class="ag-product-checks">${(c.checks || []).map(ttCheckHtml).join("")}</ul>
-      ${c.shop ? `<label class="admin-check"><input type="checkbox" data-ttq-trust /> Tin shop “${escapeHtml(c.shop)}” từ nay (tự đưa lên các mẫu khác của shop này)</label>` : ""}
-      <div class="admin-ads-actions">
-        <button type="button" class="btn btn-primary btn-sm" data-ttq-act="approve">Đúng sản phẩm này</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-ttq-act="reject">Không phải</button>
-      </div>
-    </div>`;
+  // What the page heading says while this section is open.
+  function ttScreen() {
+    const sub = TT_SUBS[tiktokState.sub];
+    if (sub) return { back: "Link TikTok Shop", title: sub.title, sub: sub.sub };
+    return {
+      back: adminBackLabel("Cài đặt"),
+      title: "Link TikTok Shop",
+      sub: () => (!tiktokState.data ? "" : tiktokState.data.enabled ? `${ttRunning()} link đang chạy` : `${ttRunning()} link · nút TikTok Shop đang tắt, người chơi chưa thấy`),
+    };
   }
 
-  function ttAutoHtml(d) {
+  function openTtSub(id) {
+    changeAdminScreen(() => {
+      tiktokState.sub = id;
+      tiktokState.open = "";
+      renderTikTokLinks();
+    });
+  }
+
+  function ttApply(data) {
+    tiktokState.data = data;
+    const counts = adminState.stats?.config_status?.tiktok_links;
+    if (counts) counts.queue = (data.shops || []).length; // Hôm nay says the same number
+    renderTikTokLinks();
+  }
+
+  const TQ_GLASS = `<i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></i>`;
+  const TQ_GO = `<span class="tq-go" aria-hidden="true"></span>`;
+  const tqNum = (n) => Number(n || 0).toLocaleString("vi-VN");
+  const tqDown = (open) => `<span class="tq-down${open ? " is-up" : ""}" aria-hidden="true"></span>`;
+
+  function tqAvatar(name) {
+    const words = String(name).trim().split(/\s+/);
+    const initials = (words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toLocaleUpperCase("vi");
+    const tone = [...String(name)].reduce((n, ch) => n + ch.codePointAt(0), 0) % 6;
+    return `<span class="ag-avatar ag-a${tone}" aria-hidden="true">${escapeHtml(initials)}</span>`;
+  }
+
+  // One product of that shop: the seller's own photo (only the site owner sees it here), a tap = bigger.
+  function tqItemHtml(i) {
+    const com = i.commission == null ? "hoa hồng chưa rõ" : `hoa hồng ${String(Math.round(i.commission * 100) / 100).replace(".", ",")}%`;
+    const pic = i.image
+      ? `<button type="button" class="tq-pic" data-tq-zoom="${Number(i.id)}" aria-label="Phóng to ảnh ${escapeHtml(i.name)}"><img src="${escapeHtml(i.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" />${TQ_GLASS}</button>`
+      : `<span class="tq-pic">${iconImg("picture")}</span>`;
+    return `<div class="tq-item">${pic}<div class="tq-text"><b>${escapeHtml(i.name)}</b>
+      <div class="tq-price">${i.price ? escapeHtml(vnd(i.price)) : "Chưa có giá"}</div>
+      <small>${i.sold == null ? "Chưa rõ đã bán mấy cái" : `Đã bán ${tqNum(i.sold)}`} · ${com}</small>
+      <span class="tq-note${i.note?.tone ? ` is-${i.note.tone}` : ""}">${escapeHtml(i.note?.text || "")}</span></div></div>`;
+  }
+
+  function tqActsHtml(s) {
+    const busy = tiktokState.busy === s.key;
+    return `<div class="tq-acts"><button type="button" class="ag-pill ag-primary" data-tq-answer="trust"${tiktokState.busy ? " disabled" : ""}>${busy ? "Đang tạo link…" : "Tin shop này"}</button><button type="button" class="ag-pill ag-ghost" data-tq-answer="block"${tiktokState.busy ? " disabled" : ""}>Không</button></div>`;
+  }
+
+  const tqSub = (s) => `${s.items.length} mẫu · đã bán ${tqNum(s.sold)}`;
+
+  function tqShopHtml(s, wide) {
+    const open = tiktokState.shop === s.key;
+    return `<div class="tq-shop${wide && open ? " is-sel" : ""}" data-tq-shop="${escapeHtml(s.key)}">
+      <button type="button" class="ag-job" data-tq-open ${wide ? `aria-current="${open}"` : `aria-expanded="${open}"`}>${tqAvatar(s.shop)}<span class="ag-job-text"><b>${escapeHtml(s.shop)}</b><small>${tqSub(s)}</small></span>${wide ? TQ_GO : tqDown(open)}</button>
+      ${
+        open && !wide
+          ? `<div class="tq-body">${s.items.map(tqItemHtml).join("")}${tqActsHtml(s)}
+          <a class="tq-link" href="${escapeHtml(s.items[0].url)}" target="_blank" rel="noopener noreferrer">Xem shop trong app TikTok${TQ_GO}</a></div>`
+          : ""
+      }</div>`;
+  }
+
+  function tqDoneHtml(a) {
+    return `<div class="ag-job tq-done"><span class="tq-check" aria-hidden="true">✓</span><span class="ag-job-text"><b>${escapeHtml(a.shop)}</b><small>${escapeHtml(a.text)}</small></span><button type="button" class="tq-back" data-tq-undo${tiktokState.busy ? " disabled" : ""}>Hoàn tác</button></div>`;
+  }
+
+  // On a computer: the shop picked on the left, its products and a code to open it on the phone
+  // (TikTok does not show product pages in a computer's browser).
+  function tqPanelHtml(s) {
+    let code = "";
+    try {
+      code = window.SmashQR.svg(s.items[0].url);
+    } catch (_) {}
+    return `<div class="tq-panel" data-tq-shop="${escapeHtml(s.key)}"><h2>${escapeHtml(s.shop)}</h2><p class="tq-lead">${tqSub(s)}</p>
+      ${s.items.map(tqItemHtml).join("")}${tqActsHtml(s)}
+      ${code ? `<div class="tq-qr"><span class="tq-code">${code}</span><p>Quét bằng điện thoại để xem shop trong app TikTok. Trên máy tính TikTok không cho xem trang sản phẩm.</p></div>` : ""}</div>`;
+  }
+
+  const TQ_SKIP_SHOWN = 3;
+
+  function tqSkippedHtml(d) {
+    const groups = d.skipped || [];
+    const n = groups.reduce((sum, g) => sum + g.items.length, 0);
+    if (!n) return "";
+    const open = tiktokState.skipOpen;
+    return `<h3 class="ag-section-title">App đã tự bỏ qua</h3><div class="ag-jobs">
+      <button type="button" class="ag-job" data-tq-skip aria-expanded="${open}"><span class="ag-job-ico">${iconImg("scale")}</span><span class="ag-job-text"><b>${n} tin không cần bạn xem</b><small>Chưa bán được, hoặc không hoa hồng</small></span>${tqDown(open)}</button>
+      ${
+        open
+          ? groups
+              .map((g) => {
+                const shown = tiktokState.skipAll[g.why] ? g.items : g.items.slice(0, TQ_SKIP_SHOWN);
+                const more = g.items.length - shown.length;
+                return `<p class="tq-group">${escapeHtml(g.label)} · ${g.items.length}</p>${shown
+                  .map(
+                    (i) => `<div class="ag-job tq-skip"><span class="ag-job-text"><b>${escapeHtml(i.name)}</b><small>${escapeHtml(i.shop || "không rõ shop")}${i.price ? ` · ${escapeHtml(vnd(i.price))}` : ""}${i.sold ? ` · đã bán ${tqNum(i.sold)}` : ""}</small></span><button type="button" class="ag-job-pill" data-tq-keep="${Number(i.id)}">Xem lại</button></div>`
+                  )
+                  .join("")}${more ? `<button type="button" class="tq-link is-more" data-tq-more="${escapeHtml(g.why)}">Xem thêm ${more} tin${tqDown(false)}</button>` : ""}`;
+              })
+              .join("")
+          : ""
+      }</div>`;
+  }
+
+  const TT_USED_UP = /hết lượt/;
+
+  function tqNightText(a) {
+    if (a.running) return "Đang tìm…";
+    if (!a.search) return "Đang tắt · link đang chạy vẫn tự làm mới";
+    if (!a.last_run) return "Chưa chạy lần nào";
+    const day = a.last_run.slice(0, 10);
+    const added = `${day === vnToday() ? "Hôm nay" : `Lần gần nhất ${dateShort(day)}`} thêm ${Number(a.last?.auto || 0)} mẫu`;
+    return day === vnToday() && Number(a.calls_today || 0) >= Number(a.daily_calls || 1) ? `${added} · hết lượt, mai chạy tiếp` : added;
+  }
+
+  function tqRunningHtml(d) {
     const a = d.auto || {};
-    if (!a.key)
-      return `<div class="ag-products-status ag-tt-auto">
-        <span><strong>🔌 Chưa nối API ACCESSTRADE.</strong> Khi có khoá, app tự tìm sản phẩm trên TikTok Shop qua ACCESSTRADE, tự kiểm tra (đúng tên mẫu, đúng hãng, giá không rẻ bất thường, shop chính hãng / shop bạn tin, còn hàng), tự tạo link và tự làm mới trước ngày 100. Bạn chỉ xem những món app chưa chắc.</span>
-        <span>Cách nối: ACCESSTRADE → Tài khoản → API key, chép khoá → Botkeep → Environment → thêm <code>SMASHPAY_ACCESSTRADE_API_KEY</code> → Restart. Chỉ thêm sau khi ACCESSTRADE duyệt chiến dịch và đồng ý cho dùng API tự động.</span>
-      </div>`;
-    const l = a.last || {};
-    const errs = (l.errors || []).filter(Boolean);
-    return `<div class="ag-products-status ag-tt-auto">
-      <span><strong>⚙️ Tự động đang chạy</strong>${a.last_run ? ` · lần gần nhất ${escapeHtml(a.last_run.slice(0, 16))}` : " · chưa chạy lần nào"}</span>
-      ${a.last_run ? `<span>Tìm ${Number(l.searched || 0)} mẫu · tự đưa lên ${Number(l.auto || 0)} · chờ bạn ${Number(l.queued || 0)} · làm mới ${Number(l.renewed || 0)} · gỡ ${Number(l.removed || 0)} · ${Number(a.calls_today || 0)}/${Number(a.daily_calls || 0)} lượt gọi hôm nay</span>` : ""}
-      ${errs.length ? `<span class="advisor-error">${errs.map(escapeHtml).join(" · ")}</span>` : ""}
-      <label class="admin-check"><input type="checkbox" data-tt-auto-approve ${a.auto_approve ? "checked" : ""} /> Tự đưa lên khi qua hết phép kiểm (tắt: mọi sản phẩm chờ bạn)</label>
-      <div class="admin-ads-actions"><button type="button" class="btn btn-secondary btn-sm" data-tt-run="1"${a.running ? " disabled" : ""}>${a.running ? "Đang chạy…" : "Chạy ngay"}</button></div>
-      <details class="ag-tt-trust"><summary>Shop bạn tin · ${(a.trusted_shops || []).length}</summary>
-        <p class="muted small">Mỗi dòng một tên shop TikTok. Sản phẩm của shop này qua đủ phép kiểm khác thì tự đưa lên. Shop có tên hãng + “Official / Store / Mall” đã được tin sẵn.</p>
-        <textarea rows="4" data-tt-trusted>${escapeHtml((a.trusted_shops || []).join("\n"))}</textarea>
-        <div class="admin-ads-actions"><button type="button" class="btn btn-secondary btn-sm" data-tt-trusted-save="1">Lưu danh sách shop</button></div>
-      </details>
+    const row = (sub, icon, title, small) =>
+      `<button type="button" class="ag-job" data-tq-sub="${sub}"><span class="ag-job-ico">${iconImg(icon)}</span><span class="ag-job-text"><b>${title}</b><small>${small}</small></span>${TQ_GO}</button>`;
+    const errs = (a.last?.errors || []).filter((x) => x && !TT_USED_UP.test(x));
+    const due = Number(d.counts?.manual_due || 0);
+    return `<h3 class="ag-section-title">Đang chạy</h3><div class="ag-jobs">
+      ${row("links", "send", `${ttRunning()} link cho người chơi`, due ? `${due} link dán tay sắp hết hạn, cần dán lại` : "App tự làm mới trước khi hết hạn")}
+      ${
+        a.key
+          ? `<div class="ag-job"><span class="ag-job-ico">${iconImg("clock")}</span><span class="ag-job-text"><b>Tự tìm mỗi đêm</b><small>${escapeHtml(tqNightText(a))}</small></span><button type="button" class="ag-switch${a.search ? " is-on" : ""}" role="switch" aria-checked="${Boolean(a.search)}" aria-label="Tự tìm mỗi đêm" data-tq-search></button></div>
+      ${row("trusted", "shop", `Shop bạn tin · ${(a.trusted_shops || []).length}`, "Mẫu mới của các shop này tự lên")}
+      ${row("blocked", "shield", `Shop bạn không nhận · ${(a.blocked_shops || []).length}`, "App không đề xuất nữa")}`
+          : ""
+      }</div>${errs.length ? `<p class="advisor-error tq-err">Lần chạy gần nhất: ${errs.map(escapeHtml).join(" · ")}</p>` : ""}`;
+  }
+
+  const TT_NO_KEY = `<div class="ag-products-status">
+      <span><strong>Chưa nối API ACCESSTRADE.</strong> Khi có khoá, app tự tìm sản phẩm trên TikTok Shop qua ACCESSTRADE, tự kiểm tra, tự tạo link và tự làm mới trước ngày 100. Bạn chỉ trả lời shop nào tin được.</span>
+      <span>Cách nối: ACCESSTRADE → Tài khoản → API key, chép khoá → Botkeep → Environment → thêm <code>SMASHPAY_ACCESSTRADE_API_KEY</code> → Restart.</span>
     </div>`;
+
+  function tqMainHtml(d) {
+    if (!d.auto?.key) return TT_NO_KEY + tqRunningHtml(d);
+    const wide = !matchMedia(ADMIN_PHONE).matches;
+    const shops = d.shops || [];
+    const done = tiktokState.answered;
+    if (tiktokState.shop === null || (wide && !shops.some((s) => s.key === tiktokState.shop))) tiktokState.shop = shops[0]?.key || "";
+    const rows = shops.map((s) => tqShopHtml(s, wide));
+    if (done) rows.splice(Math.min(done.at, rows.length), 0, tqDoneHtml(done));
+    if (!shops.length)
+      rows.push(`<div class="ag-job"><span class="tq-check" aria-hidden="true">✓</span><span class="ag-job-text"><b>Bạn đã xem hết</b><small>${d.auto.search ? "App tìm tiếp mỗi đêm, có shop mới sẽ báo ở Hôm nay" : "Bật Tự tìm mỗi đêm thì app tìm tiếp"}</small></span></div>`);
+    const list = `<div class="ag-jobs tq-list">${rows.join("")}</div>${
+      shops.length ? `<p class="ag-job-foot">Tin: món này lên ngay, mẫu khác của shop về sau tự lên nếu qua phép kiểm. Không: app thôi đề xuất shop này.</p>` : ""
+    }`;
+    const head = `<h3 class="ag-section-title">Shop chờ bạn xem${shops.length ? ` · ${shops.length}` : ""}</h3>${
+      shops.length ? `<p class="tq-lead">App đã kiểm đúng mẫu và còn hàng. Bạn chỉ trả lời: shop này tin được không?</p>` : ""
+    }`;
+    const picked = wide && shops.find((s) => s.key === tiktokState.shop);
+    const rest = tqSkippedHtml(d) + tqRunningHtml(d);
+    return head + (picked ? `<div class="tq-two"><div>${list}${rest}</div>${tqPanelHtml(picked)}</div>` : list + rest);
+  }
+
+  function ttLinksHtml(d) {
+    const c = d.counts || {};
+    const items = (d.items || []).filter((i) => !tiktokState.kind || i.kind === tiktokState.kind);
+    return `<div class="ag-products-tabs">${TT_KINDS.map(
+        ([k, label]) => `<button type="button" class="advisor-chip${tiktokState.kind === k ? " active" : ""}" data-tt-kind="${k}">${escapeHtml(label)}</button>`
+      ).join("")}</div>
+      <p class="tq-lead">Sản phẩm hay được bấm xem giá nhất ở trên. ↻ là số ngày tới lúc app tự làm mới; link TikTok Shop chỉ dùng được ${Number(d.link_days || 100)} ngày.${c.expired ? ` ${Number(c.expired)} link đã hết hạn.` : ""} Đừng tự bấm hay tự mua qua link của mình.</p>
+      <div class="ag-tt-list">${items.map(ttRowHtml).join("") || `<p class="muted small" style="padding:12px 14px">Không có sản phẩm.</p>`}</div>
+      ${d.auto?.key ? `<div class="tq-foot-act"><button type="button" class="ag-pill ag-ghost" data-tt-run="1"${d.auto.running ? " disabled" : ""}>${d.auto.running ? "Đang tìm…" : "Tìm thêm ngay"}</button></div>` : ""}`;
+  }
+
+  function ttShopsHtml(d) {
+    const trusted = tiktokState.sub === "trusted";
+    const names = (trusted ? d.auto?.trusted_shops : d.auto?.blocked_shops) || [];
+    return `<p class="tq-lead">${
+      trusted
+        ? "Mẫu mới của các shop này tự lên nếu đúng tên, đúng tầm giá và còn hàng. Shop có tên hãng kèm “Official”, “Store”, “Mall” đã được tin sẵn. Bỏ một shop thì link đang chạy của shop vẫn giữ."
+        : "App không đề xuất các shop này nữa. Cho lại thì tin của shop quay về mục chờ bạn xem."
+    }</p>${
+      names.length
+        ? `<div class="ag-jobs">${names
+            .map((n) => `<div class="ag-job">${tqAvatar(n)}<span class="ag-job-text"><b>${escapeHtml(n)}</b></span><button type="button" class="ag-job-pill" data-tq-${trusted ? "untrust" : "unblock"}="${escapeHtml(n)}">${trusted ? "Bỏ" : "Cho lại"}</button></div>`)
+            .join("")}</div>`
+        : `<p class="muted small" style="margin:0 6px">Chưa có shop nào.</p>`
+    }${trusted ? `<div class="tq-add"><input type="text" data-tq-add-name maxlength="120" placeholder="Tên shop trên TikTok" aria-label="Tên shop trên TikTok" autocomplete="off" /><button type="button" class="ag-pill ag-ghost" data-tq-add>Thêm</button></div>` : ""}`;
   }
 
   function ttRowHtml(i) {
@@ -4134,61 +4411,129 @@
     const box = document.getElementById("admin-tiktok-box");
     const d = tiktokState.data;
     if (!box || !d) return;
-    const c = d.counts || {};
-    const items = (d.items || []).filter((i) => !tiktokState.kind || i.kind === tiktokState.kind);
-    const due = Number(c.soon || 0) + Number(c.expired || 0);
-    box.innerHTML = `
-      <p class="muted small" style="margin:0 0 8px;">Nút <strong>“Xem trên TikTok Shop”</strong> cạnh nút Shopee trong Tư vấn và Đồ tập — người chơi tự chọn sàn. Mỗi link TikTok Shop chỉ dùng được ${Number(d.link_days || 100)} ngày; app ẩn nút trước hạn 3 ngày. Chỉ đưa lên sản phẩm của shop chính hãng hoặc shop bạn tin. Đừng tự bấm hay tự mua qua link của mình.</p>
-      <div class="ag-products-status">
-        <span>${
-          d.enabled
-            ? "✅ Công tắc “Nút TikTok Shop” đang bật — người chơi thấy nút ở sản phẩm có link còn hạn."
-            : "⚪ Công tắc “Nút TikTok Shop” đang tắt (Cài đặt → Tính năng chờ kiểm tra) — bạn vẫn dán link trước được, người chơi chưa thấy."
-        }</span>
-        <span>${Number(c.ok || 0)} link còn hạn${c.soon ? ` · ${Number(c.soon)} sắp hết hạn` : ""}${c.expired ? ` · ${Number(c.expired)} đã hết hạn` : ""}</span>
-        ${due ? `<span>Tạo link mới ở ACCESSTRADE cho các dòng “sắp hết / hết hạn” rồi dán đè vào.</span>` : ""}
-      </div>
-      ${ttAutoHtml(d)}
-      ${
-        (d.queue || []).length
-          ? `<h3 class="ag-section-title">Chờ bạn xem · ${d.queue.length}</h3><div class="ag-ttq-list">${d.queue.slice(0, 30).map(ttQueueCardHtml).join("")}</div>${
-              d.queue.length > 30 ? `<p class="muted small">Còn ${d.queue.length - 30} sản phẩm — xem xong các thẻ trên thì hiện tiếp.</p>` : ""
-            }`
-          : ""
-      }
-      <h3 class="ag-section-title">Từng sản phẩm</h3>
-      <div class="ag-products-tabs">${TT_KINDS.map(
-        ([k, label]) => `<button type="button" class="advisor-chip${tiktokState.kind === k ? " active" : ""}" data-tt-kind="${k}">${escapeHtml(label)}</button>`
-      ).join("")}</div>
-      <p class="muted small" style="margin:0 0 6px;">Sản phẩm hay được bấm xem giá nhất ở trên. ↻ = app tự làm mới link trước ngày 100.</p>
-      <div class="ag-tt-list">${items.map(ttRowHtml).join("") || `<p class="muted small">Không có sản phẩm.</p>`}</div>`;
+    box.innerHTML = tiktokState.sub === "links" ? ttLinksHtml(d) : tiktokState.sub ? ttShopsHtml(d) : tqMainHtml(d);
+    // The seller took the photo down: a drawn one, nothing to zoom.
+    box.querySelectorAll(".tq-pic img:not(.ico)").forEach((img) => {
+      img.onerror = () => {
+        img.onerror = null;
+        img.src = "/static/img/icons/picture.svg";
+        img.parentElement.classList.add("is-lost");
+        img.parentElement.disabled = true;
+      };
+    });
+    updateAdminHeading();
   }
 
   async function ttPost(url, body, method = "POST") {
-    tiktokState.data = await adminFetch(url, { method, body: JSON.stringify(body) });
+    ttApply(await adminFetch(url, { method, body: JSON.stringify(body) }));
+  }
+
+  // The nightly run starts after 3 in the morning.
+  function tqNextNight() {
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", hour12: false }).format(new Date()));
+    return hour < 3 ? "3 giờ sáng nay" : "3 giờ sáng mai";
+  }
+
+  function tqAnswerText(action, { added, later }) {
+    if (action === "block") return "Không nhận · app thôi đề xuất";
+    if (added && later) return `Đã tin · ${added} mẫu đã lên, ${later} mẫu lên lúc ${tqNextNight()}`;
+    if (added) return `Đã tin · ${added} mẫu đã lên`;
+    return later ? `Đã tin · lên lúc ${tqNextNight()}` : "Đã tin · mẫu mới của shop sẽ tự lên";
+  }
+
+  async function tqAnswer(key, action) {
+    const old = tiktokState.answered;
+    const shops = tiktokState.data?.shops || [];
+    const at = shops.findIndex((s) => s.key === key);
+    const name = action === "undo" ? old?.shop : shops[at]?.shop;
+    if (!name || tiktokState.busy) return;
+    tiktokState.busy = key;
     renderTikTokLinks();
+    try {
+      const out = await adminFetch("/api/admin/advisor-tiktok/shops", { method: "POST", body: JSON.stringify({ shop: name, action }) });
+      tiktokState.busy = "";
+      if (action === "undo") {
+        tiktokState.answered = null;
+        tiktokState.shop = key;
+      } else {
+        tiktokState.answered = { key, shop: name, at, text: tqAnswerText(action, out.answer || {}) };
+        tiktokState.shop = (shops[at + 1] || shops[at - 1])?.key || "";
+      }
+      tiktokState.hold = Date.now() + 500; // the next shop is now where the finger is
+      ttApply(out);
+    } catch (err) {
+      tiktokState.busy = "";
+      showToast(err.message);
+      renderTikTokLinks();
+    }
+  }
+
+  async function tqZoom(id) {
+    const item = (tiktokState.data?.shops || []).flatMap((s) => s.items).find((i) => i.id === id);
+    if (!item) return;
+    try {
+      (await loadAdvisorScript()).zoomPhoto({ name: item.name, src: item.image, credit: "Ảnh của shop trên TikTok, chỉ bạn thấy ở đây" });
+    } catch (err) {
+      showToast(err.message);
+    }
   }
 
   async function onTikTokClick(e) {
-    const qa = e.target.closest("[data-ttq-act]");
-    if (qa) {
-      const card = qa.closest("[data-ttq]");
-      const action = qa.dataset.ttqAct;
-      card.querySelectorAll("button").forEach((b) => (b.disabled = true));
-      try {
-        await ttPost(`/api/admin/advisor-tiktok/candidates/${card.dataset.ttq}`, {
-          action,
-          trust_shop: Boolean(card.querySelector("[data-ttq-trust]")?.checked),
+    const hit = (name) => e.target.closest(`[data-tq-${name}]`);
+    const shopKey = e.target.closest("[data-tq-shop]")?.dataset.tqShop;
+    if (hit("answer")) {
+      if (Date.now() > tiktokState.hold) tqAnswer(shopKey, hit("answer").dataset.tqAnswer);
+      return;
+    }
+    if (hit("undo")) return void tqAnswer(tiktokState.answered?.key, "undo");
+    if (hit("zoom")) return void tqZoom(Number(hit("zoom").dataset.tqZoom));
+    if (hit("open")) {
+      if (tiktokState.busy) return;
+      tiktokState.shop = tiktokState.shop === shopKey && matchMedia(ADMIN_PHONE).matches ? "" : shopKey;
+      return renderTikTokLinks();
+    }
+    if (hit("skip")) {
+      tiktokState.skipOpen = !tiktokState.skipOpen;
+      return renderTikTokLinks();
+    }
+    if (hit("more")) {
+      tiktokState.skipAll[hit("more").dataset.tqMore] = true;
+      return renderTikTokLinks();
+    }
+    if (hit("sub")) return openTtSub(hit("sub").dataset.tqSub);
+    const auto = tiktokState.data?.auto || {};
+    const settings = (body) => ttPost("/api/admin/advisor-tiktok/settings", body, "PUT");
+    let work = null;
+    if (hit("keep")) {
+      const id = Number(hit("keep").dataset.tqKeep);
+      work = () =>
+        ttPost(`/api/admin/advisor-tiktok/candidates/${id}`, { action: "keep" }).then(() => {
+          tiktokState.shop = (tiktokState.data.shops || []).find((s) => s.items.some((i) => i.id === id))?.key || "";
+          renderTikTokLinks();
+          document.querySelector(`[data-tq-shop="${CSS.escape(tiktokState.shop)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
         });
-        const more = Number(tiktokState.data?.trusted_added || 0);
-        showToast(
-          action === "approve"
-            ? `Đã tạo link và đưa lên${more ? ` · thêm ${more} món khác của shop này` : ""}.`
-            : "Đã bỏ — app không đề xuất tin này nữa."
-        );
+    } else if (hit("search")) {
+      work = () => settings({ search: !auto.search });
+    } else if (hit("untrust")) {
+      const name = hit("untrust").dataset.tqUntrust;
+      work = () => settings({ trusted_shops: (auto.trusted_shops || []).filter((n) => n !== name) });
+    } else if (hit("unblock")) {
+      const name = hit("unblock").dataset.tqUnblock;
+      work = () => ttPost("/api/admin/advisor-tiktok/shops", { shop: name, action: "undo" });
+    } else if (hit("add")) {
+      const name = String(document.querySelector("[data-tq-add-name]")?.value || "").trim();
+      if (!name) return;
+      work = () => settings({ trusted_shops: [...(auto.trusted_shops || []), name] });
+    }
+    if (work) {
+      const btn = e.target.closest("button");
+      btn.disabled = true;
+      tiktokState.answered = null; // its place in the list may not be right any more
+      try {
+        await work();
       } catch (err) {
         showToast(err.message);
-        card.querySelectorAll("button").forEach((b) => (b.disabled = false));
+        btn.disabled = false;
       }
       return;
     }
@@ -4196,16 +4541,6 @@
       try {
         const out = await adminFetch("/api/admin/advisor-tiktok/run", { method: "POST" });
         showToast(out.started ? "Đang tìm — vài phút sau mở lại mục này." : "Lần chạy trước còn đang chạy.");
-      } catch (err) {
-        showToast(err.message);
-      }
-      return;
-    }
-    if (e.target.closest("[data-tt-trusted-save]")) {
-      const lines = String(document.querySelector("[data-tt-trusted]")?.value || "").split("\n").map((s) => s.trim()).filter(Boolean);
-      try {
-        await ttPost("/api/admin/advisor-tiktok/settings", { trusted_shops: lines }, "PUT");
-        showToast("Đã lưu danh sách shop.");
       } catch (err) {
         showToast(err.message);
       }
@@ -4237,12 +4572,12 @@
     const btns = row.querySelectorAll("button");
     btns.forEach((b) => (b.disabled = true));
     try {
-      tiktokState.data = await adminFetch("/api/admin/advisor-tiktok", {
+      const saved = await adminFetch("/api/admin/advisor-tiktok", {
         method: "PUT",
         body: JSON.stringify({ pkey: row.dataset.tt, url, made_on: made }),
       });
       tiktokState.open = "";
-      renderTikTokLinks();
+      ttApply(saved);
       showToast(url ? "Đã lưu link TikTok Shop." : "Đã bỏ link.");
     } catch (err) {
       showToast(err.message);
@@ -4614,8 +4949,7 @@
       const d = res.deleted || {};
       adminState.groupFind = { name: adminState.groupFind?.name || "", items: (adminState.groupFind?.items || []).filter((x) => x.id !== g.id) };
       adminState.selectedGroup = null;
-      adminState.detailSeq += 1;
-      document.getElementById("admin-shell").classList.remove("ag-detail-open");
+      closeAdminGroup();
       await Promise.all([loadAdminGroups(), loadAdminOverview(), loadAdminInbox()]);
       const out = document.getElementById("admin-group-find-result");
       if (out) out.innerHTML = `<p class="small" style="margin:0;">✓ Đã xoá nhóm “${escapeHtml(g.name)}” (#${Number(g.id)}): ${Number(d.sessions) || 0} buổi, ${Number(d.members) || 0} thành viên, ${Number(d.matches) || 0} trận.</p>`;
@@ -5275,14 +5609,7 @@
       if (e.type === "change") onProductsChange(e);
       return;
     }
-    if (e.target.closest && e.target.closest("#admin-sec-tiktok")) {
-      if (e.type === "change" && e.target.matches("[data-tt-auto-approve]")) {
-        ttPost("/api/admin/advisor-tiktok/settings", { auto_approve: e.target.checked }, "PUT")
-          .then(() => showToast(e.target.checked ? "App tự đưa lên khi qua hết phép kiểm." : "Mọi sản phẩm sẽ chờ bạn xem."))
-          .catch((err) => showToast(err.message));
-      }
-      return;
-    }
+    if (e.target.closest && e.target.closest("#admin-sec-tiktok")) return; // saved by its own buttons
     if (e.target.id === "input-admin-reset-confirm") {
       const btn = document.getElementById("btn-admin-config-reset");
       if (btn) btn.disabled = !resetConfirmed();
@@ -5673,6 +6000,8 @@
     const chip = document.getElementById("admin-session-chip");
     if (chip) chip.textContent = adminState.remember ? "Đã mở khóa · nhớ máy này 30 ngày" : "Đã mở khóa";
     setLockError("");
+    drawAdminBand();
+    syncAdminLayers(); // Back may have been pressed on the lock screen
   }
 
   function clearAdminData() {
@@ -5685,6 +6014,8 @@
       loadedTip: null,
       tab: "todo",
       section: null,
+      page: null,
+      from: null,
       adRequests: null,
       pro: null,
       redemptions: null,
@@ -5698,6 +6029,8 @@
     });
     document.getElementById("admin-todo-badge")?.classList.add("hidden");
     document.getElementById("admin-group-search").value = "";
+    document.getElementById("admin-shell")?.classList.remove("ag-detail-open");
+    adminScroll.length = 0;
     showAdminPanels();
     showAdminError("");
     document.getElementById("admin-shell")?.classList.add("hidden");
@@ -5820,21 +6153,26 @@
   }
 
   // Phone: once the big title has scrolled under the top band, a small copy shows in the band.
+  function drawAdminBand() {
+    const title = document.getElementById("admin-title");
+    if (!title) return;
+    const box = title.getBoundingClientRect(); // no height = hidden (a group is open): not scrolled away
+    const past = box.height > 0 && box.bottom < document.getElementById("modal-admin-stats").getBoundingClientRect().top + 30;
+    if (past) document.getElementById("admin-title-mini").textContent = title.textContent;
+    document.getElementById("admin-shell").classList.toggle("ag-scrolled", past);
+  }
+
   function bindAdminTitleBand() {
     const page = document.getElementById("modal-admin-stats");
-    const shell = document.getElementById("admin-shell");
-    if (!page || !shell || page.dataset.titleBand) return;
+    if (!page || page.dataset.titleBand) return;
     page.dataset.titleBand = "1";
+    matchMedia(ADMIN_PHONE).addEventListener?.("change", () => adminState.section === "tiktok" && renderTikTokLinks());
     let raf = 0;
     page.addEventListener("scroll", () => {
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        const title = document.getElementById("admin-title");
-        if (!title) return;
-        const past = title.getBoundingClientRect().bottom < page.getBoundingClientRect().top + 30;
-        if (past) document.getElementById("admin-title-mini").textContent = title.textContent;
-        shell.classList.toggle("ag-scrolled", past);
+        drawAdminBand();
       });
     }, { passive: true });
   }
@@ -5847,7 +6185,7 @@
       if (e.target.closest("[data-admin-lock-now]")) return adminLogout();
       const page = e.target.closest("[data-admin-page]");
       if (page) return openAdminPage(page.dataset.adminPage);
-      if (e.target.closest("[data-admin-page-back]")) return closeAdminPage();
+      if (e.target.closest("[data-admin-page-back]")) return adminState.section ? adminStepBack() : closeAdminPage();
       if (onSupportAdminClick(e) !== false) return;
       if (onCourtsAdminClick(e) !== false) return;
       if (onShopsAdminClick(e) !== false) return;
@@ -5883,11 +6221,7 @@
       if (e.target.closest("[data-group-more]")) { e.target.closest("button").disabled = true; return loadAdminGroups(true); }
       const open = e.target.closest("[data-group-open]");
       if (open) return openAdminGroup(open.dataset.groupOpen);
-      if (e.target.closest("[data-group-back]")) {
-        adminState.detailSeq += 1;
-        shell.classList.remove("ag-detail-open");
-        return;
-      }
+      if (e.target.closest("[data-group-back]")) return closeAdminGroup();
       const lead = e.target.closest("[data-group-leader]");
       if (lead) return giveGroupLeader(lead);
       const del = e.target.closest("[data-group-delete]");
@@ -5936,7 +6270,7 @@
         e.preventDefault();
         if (setAdminTab("groups")) document.getElementById("admin-group-search").focus();
       }
-      if (adminState.unlocked && e.key === "Escape") shell.classList.remove("ag-detail-open");
+      if (adminState.unlocked && e.key === "Escape" && adminGroupOpen()) closeAdminGroup();
     });
   }
 
@@ -6007,5 +6341,5 @@
   buildAdminShell();
   bindAdminEvents();
   bindAdminDirectoryEvents();
-  window.SmashAdmin = { open: openAdmin };
+  window.SmashAdmin = { open: openAdmin, depth: adminDepth, stepBack: adminStepBack };
 })();

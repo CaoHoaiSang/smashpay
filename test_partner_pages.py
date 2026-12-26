@@ -134,7 +134,7 @@ def test_sponsor_page_counts_only_and_takes_codes(env, monkeypatch):
         with db_cursor() as cur:
             cur.execute("INSERT INTO challenge_entries (challenge_id, account_id, status, joined_at) VALUES (?, ?, 'given', ?)", (ch["id"], player, f"{month}-02 20:00:00"))
             eid = cur.lastrowid
-            cur.execute("UPDATE challenge_codes SET entry_id = ?, given_at = ? WHERE code = 'PHG-0001'", (eid, f"{month}-09 20:00:00"))
+            cur.execute("UPDATE challenge_codes SET entry_id = ?, given_at = ? WHERE code = 'PHG-0001' AND challenge_id = ?", (eid, f"{month}-09 20:00:00", ch["id"]))
         env["account"] = player
         assert client.post(f"/api/challenge/{ch['id']}/code-report").status_code == 403  # app header
         assert client.post(f"/api/challenge/{ch['id']}/code-report", headers=APP).json() == {"reported": True}

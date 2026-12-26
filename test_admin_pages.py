@@ -111,3 +111,18 @@ def test_keo_reports_for_the_site_owner(monkeypatch):
             cur.execute("SELECT keo_token FROM signups WHERE id = ?", (sid,))
             assert cur.fetchone()["keo_token"] is None
         assert client.post("/api/admin/keo-reports/999999/unlist", headers=ADMIN).status_code == 404
+
+
+def test_admin_screens_move_in_one_place():
+    """Going into a group / page / section and back must tell app.js (Back, the edge swipe), keep the
+    scroll and redraw the band over the title: all of it lives in changeAdminScreen."""
+    from pathlib import Path
+
+    static = Path(__file__).parent / "static"
+    admin = (static / "admin.js").read_text(encoding="utf-8")
+    app = (static / "app.js").read_text(encoding="utf-8")
+    assert admin.count("scrollTop = ") == 1
+    assert "syncAdminLayers();" in admin[admin.index("function changeAdminScreen(") :][:900]
+    assert 'layer.kind === "admin") window.SmashAdmin?.stepBack()' in app
+    for name in ("function closeAdminGroup(", "function closeAdminPage(", "function closeAdminSection("):
+        assert "changeAdminScreen(" in admin[admin.index(name) :][:420], name
